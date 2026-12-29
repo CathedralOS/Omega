@@ -611,7 +611,7 @@ machine scalar_store_path(
     outcome
 }
 
-machine exec_projected_prim_store(
+public machine exec_projected_prim_store(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     structural_types: @[|structural|::StructuralRow],
@@ -620,29 +620,34 @@ machine exec_projected_prim_store(
     let place_id_read: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     mutable origin: |storage|::PlaceLookupResult = |storage|::frame_get_place(interpreter, place_id_read.value);
     let has_place: bool8 = place_id_read.status == |codec|::CODEC_OK && origin.found;
-    let pr: |paths|::PathRead = match has_place {
-        true -> |paths|::eval_place_path(reader, semantic, structural_types, interpreter, @mutable origin.binding),
-        false -> |paths|::PathRead {
-                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                path: |storage|::empty_path(),
-                type_id: 0u64
-            }
-    };
-    let value_id_read: |wire|::ReadU64Result = match pr.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(reader, semantic),
-        false -> |wire|::ReadU64Result { status: pr.status, value: 0u64 }
-    };
-    let got: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, value_id_read.value);
-    let outcome: |engine|::OpOutcome = match value_id_read.status == |codec|::CODEC_OK && has_place && got.found {
-        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 80u8 }),
-        true -> {
-            let root_id: u64 = origin.binding.root_id;
-            let path: |storage|::PathKey = scalar_store_path(interpreter, structural_types, origin.binding, pr.path);
-            let leaf: |storage|::PathKey = |storage|::primitive_cell_path(interpreter, root_id, path);
-            let stored: bool8 = |storage|::path_is_valid(@leaf) && |storage|::cell_set_ref(interpreter, root_id, @leaf, got.val);
-            match stored {
-                true -> |engine|::cont_op(),
-                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 81u8 })
+    let outcome: |engine|::OpOutcome = match has_place && origin.binding.kind == |storage|::PLACE_SCALAR_REFERENCE {
+        true -> write_scalar_reference(reader, semantic, structural_types, interpreter, origin.binding),
+        false -> {
+            let pr: |paths|::PathRead = match has_place {
+                true -> |paths|::eval_place_path(reader, semantic, structural_types, interpreter, @mutable origin.binding),
+                false -> |paths|::PathRead {
+                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        path: |storage|::empty_path(),
+                        type_id: 0u64
+                    }
+            };
+            let value_id_read: |wire|::ReadU64Result = match pr.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, semantic),
+                false -> |wire|::ReadU64Result { status: pr.status, value: 0u64 }
+            };
+            let got: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, value_id_read.value);
+            match value_id_read.status == |codec|::CODEC_OK && has_place && got.found {
+                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 80u8 }),
+                true -> {
+                    let root_id: u64 = origin.binding.root_id;
+                    let path: |storage|::PathKey = scalar_store_path(interpreter, structural_types, origin.binding, pr.path);
+                    let leaf: |storage|::PathKey = |storage|::primitive_cell_path(interpreter, root_id, path);
+                    let stored: bool8 = |storage|::path_is_valid(@leaf) && |storage|::cell_set_ref(interpreter, root_id, @leaf, got.val);
+                    match stored {
+                        true -> |engine|::cont_op(),
+                        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 81u8 })
+                    }
+                }
             }
         }
     };
@@ -848,7 +853,637 @@ machine same_layout(
     left.element_bytes != 0 && left.element_bytes == right.element_bytes && left.tag == right.tag && left.sub_tag == right.sub_tag
 }
 
-machine establish_stored_reference(
+const SCALAR_REF_BACKING_CELL: u64 = 0u64;
+const SCALAR_REF_BACKING_HOME_BYTES: u64 = 1u64;
+const SCALAR_REF_BACKING_BYTES_SEMANTIC: u64 = 2u64;
+const SCALAR_REF_BACKING_BYTES_ARENA: u64 = 3u64;
+const SCALAR_REF_BACKING_ELEM_VIEW: u64 = 4u64;
+
+data RawScalarBits [copy] {
+    ok: bool8;
+    lo: u64;
+    hi: u64;
+}
+
+machine pack_stored_scalar_meta(
+    tag: u8,
+    sub_tag: u8,
+    width_bytes: u8
+) -> u64 {
+    (tag as u64) | ((sub_tag as u64) << 8u64) | ((width_bytes as u64) << 16u64)
+}
+
+machine unpack_stored_scalar_type(
+    packed: u64
+) -> |places|::ScalarTypeWire {
+    let tag: u8 = (packed & 255u64) as u8;
+    let sub_tag: u8 = ((packed >> 8u64) & 255u64) as u8;
+    let width_bytes: u16 = ((packed >> 16u64) & 255u64) as u16;
+    let width_bits: u16 = match tag == |places|::SCALAR_BOOLEAN {
+        true -> 0u16,
+        false -> width_bytes *| 8u16
+    };
+    |places|::ScalarTypeWire {
+        tag: tag,
+        sub_tag: sub_tag,
+        width_bits: width_bits,
+        contract_id: 0u64
+    }
+}
+
+machine is_non_address_int_layout(
+    layout: |storage|::ScalarViewLayout
+) -> bool8 {
+    layout.tag == |places|::SCALAR_INTEGER && (layout.sub_tag == |places|::INT_WIRE_SIGNED || layout.sub_tag == |places|::INT_WIRE_UNSIGNED)
+}
+
+machine is_boolean_layout(
+    layout: |storage|::ScalarViewLayout
+) -> bool8 {
+    layout.tag == |places|::SCALAR_BOOLEAN || layout.tag == |places|::SCALAR_BOOLEAN_BITS
+}
+
+machine is_float_layout(
+    layout: |storage|::ScalarViewLayout
+) -> bool8 {
+    layout.tag == |places|::SCALAR_IEEE_FLOAT && ((layout.sub_tag == |places|::FLOAT_BINARY32 && layout.element_bytes == 4u8) || (layout.sub_tag == |places|::FLOAT_BINARY64
+        && layout.element_bytes == 8u8))
+}
+
+machine access_covers_scalar_reference(
+    source_access: u8,
+    target_access: u8
+) -> bool8 {
+    transition target_access {
+        |tags|::ACCESS_SHARED_BORROW ->
+            source_access == |tags|::ACCESS_SHARED_BORROW || source_access == |tags|::ACCESS_MUTABLE_BORROW || source_access == |tags|::ACCESS_OWNED,
+        |tags|::ACCESS_MUTABLE_BORROW -> source_access == |tags|::ACCESS_MUTABLE_BORROW || source_access == |tags|::ACCESS_OWNED,
+        |tags|::ACCESS_WRITE_ONLY_BORROW ->
+            source_access == |tags|::ACCESS_WRITE_ONLY_BORROW || source_access == |tags|::ACCESS_MUTABLE_BORROW || source_access == |tags|::ACCESS_OWNED,
+        _ -> false
+    }
+}
+
+// Enforce `wiki/spec/layouts/recasts.md#shared-and-mutable-views` representation totality:
+// shared views require every stored bit pattern to be valid in `target`, write-only views
+// require the reverse, and mutable views require both directions to be total.
+machine scalar_reference_view_compatible(
+    stored: |storage|::ScalarViewLayout,
+    target: |storage|::ScalarViewLayout,
+    target_access: u8
+) -> bool8 {
+    let width_ok: bool8 = stored.element_bytes >= 1u8 && stored.element_bytes <= 16u8 && target.element_bytes == stored.element_bytes;
+    let outcome: bool8 = match !width_ok {
+        true -> false,
+        false ->
+            match {
+                same_layout(stored, target) -> true,
+                is_non_address_int_layout(stored) && is_non_address_int_layout(target) -> true,
+                (is_non_address_int_layout(stored) && is_float_layout(target)) || (is_float_layout(stored) && is_non_address_int_layout(target)) -> true,
+                is_boolean_layout(stored) && is_non_address_int_layout(target) && stored.element_bytes == 1u8 -> target_access == |tags|::ACCESS_SHARED_BORROW,
+                is_non_address_int_layout(stored) && is_boolean_layout(target) && stored.element_bytes == 1u8 ->
+                    target_access == |tags|::ACCESS_WRITE_ONLY_BORROW,
+                _ -> false
+            }
+    };
+    outcome
+}
+
+machine raw_bits_from_scalar(
+    value: |scalar_values|::ScalarVal
+) -> RawScalarBits {
+    let outcome: RawScalarBits = match value.tag {
+        |scalar_values|::VAL_BOOL ->
+            match value.hi == 0u64 && value.lo <= 1u64 {
+                true -> RawScalarBits { ok: true, lo: value.lo, hi: 0u64 },
+                false -> RawScalarBits { ok: false, lo: 0u64, hi: 0u64 }
+            },
+        |scalar_values|::VAL_INT -> RawScalarBits { ok: true, lo: value.lo, hi: value.hi },
+        |scalar_values|::VAL_FLOAT32 ->
+            match value.hi == 0u64 && value.lo <= 4294967295u64 {
+                true -> RawScalarBits { ok: true, lo: value.lo, hi: 0u64 },
+                false -> RawScalarBits { ok: false, lo: 0u64, hi: 0u64 }
+            },
+        |scalar_values|::VAL_FLOAT64 ->
+            match value.hi == 0u64 {
+                true -> RawScalarBits { ok: true, lo: value.lo, hi: 0u64 },
+                false -> RawScalarBits { ok: false, lo: 0u64, hi: 0u64 }
+            },
+        _ -> RawScalarBits { ok: false, lo: 0u64, hi: 0u64 }
+    };
+    outcome
+}
+
+machine scalar_from_raw_bits(
+    target_type: |places|::ScalarTypeWire,
+    lo: u64,
+    hi: u64
+) -> |scalar_values|::ArithResult {
+    let outcome: |scalar_values|::ArithResult = match {
+        target_type.tag == |places|::SCALAR_BOOLEAN || target_type.tag == |places|::SCALAR_BOOLEAN_BITS ->
+            match |places|::boolean_width(target_type) != 0u16 && hi == 0u64 && lo <= 1u64 {
+                true -> |scalar_values|::ArithResult {
+                        status: |scalar_values|::ARITH_OK,
+                        val: |scalar_values|::bool_val_from_type(target_type, lo != 0u64)
+                    },
+                false -> |scalar_values|::ArithResult {
+                        status: |scalar_values|::ARITH_ERR,
+                        val: |scalar_values|::zero_val()
+                    }
+            },
+        target_type.tag == |places|::SCALAR_IEEE_FLOAT && target_type.sub_tag == |places|::FLOAT_BINARY32 ->
+            match hi == 0u64 && lo <= 4294967295u64 {
+                true -> |scalar_values|::ArithResult {
+                        status: |scalar_values|::ARITH_OK,
+                        val: |scalar_values|::float32_val(lo as u32)
+                    },
+                false -> |scalar_values|::ArithResult {
+                        status: |scalar_values|::ARITH_ERR,
+                        val: |scalar_values|::zero_val()
+                    }
+            },
+        target_type.tag == |places|::SCALAR_IEEE_FLOAT && target_type.sub_tag == |places|::FLOAT_BINARY64 ->
+            match hi == 0u64 {
+                true -> |scalar_values|::ArithResult {
+                        status: |scalar_values|::ARITH_OK,
+                        val: |scalar_values|::float64_val(lo)
+                    },
+                false -> |scalar_values|::ArithResult {
+                        status: |scalar_values|::ARITH_ERR,
+                        val: |scalar_values|::zero_val()
+                    }
+            },
+        target_type.tag == |places|::SCALAR_INTEGER ->
+            match |scalar_values|::is_supported_int_carrier(target_type.sub_tag, target_type.width_bits) {
+                true -> |scalar_values|::ArithResult {
+                        status: |scalar_values|::ARITH_OK,
+                        val: |scalar_values|::int_val_from_type(target_type, lo, hi)
+                    },
+                false -> |scalar_values|::ArithResult {
+                        status: |scalar_values|::ARITH_ERR,
+                        val: |scalar_values|::zero_val()
+                    }
+            },
+        _ -> |scalar_values|::ArithResult {
+                status: |scalar_values|::ARITH_ERR,
+                val: |scalar_values|::zero_val()
+            }
+    };
+    outcome
+}
+
+machine get_u128_byte(
+    lo: u64,
+    hi: u64,
+    byte_index: u64
+) -> u8 {
+    let outcome: u8 = match byte_index < 8u64 {
+        true -> (|scalar_values|::wshr64(lo, (byte_index *| 8u64) as u8) & 255u64) as u8,
+        false ->
+            match byte_index < 16u64 {
+                true -> (|scalar_values|::wshr64(hi, ((byte_index - 8u64) *| 8u64) as u8) & 255u64) as u8,
+                false -> 0u8
+            }
+    };
+    outcome
+}
+
+machine set_u128_byte(
+    lo: u64,
+    hi: u64,
+    byte_index: u64,
+    byte_value: u8
+) -> RawScalarBits {
+    let outcome: RawScalarBits = match byte_index < 8u64 {
+        true -> {
+            let shift: u8 = (byte_index *| 8u64) as u8;
+            let mask: u64 = ~|scalar_values|::wshl64(255u64, shift);
+            RawScalarBits {
+                ok: true,
+                lo: (lo & mask) | |scalar_values|::wshl64(byte_value as u64, shift),
+                hi: hi
+            }
+        },
+        false ->
+            match byte_index < 16u64 {
+                true -> {
+                    let shift: u8 = ((byte_index - 8u64) *| 8u64) as u8;
+                    let mask: u64 = ~|scalar_values|::wshl64(255u64, shift);
+                    RawScalarBits {
+                        ok: true,
+                        lo: lo,
+                        hi: (hi & mask) | |scalar_values|::wshl64(byte_value as u64, shift)
+                    }
+                },
+                false -> RawScalarBits { ok: false, lo: 0u64, hi: 0u64 }
+            }
+    };
+    outcome
+}
+
+machine slice_u128_bytes_loop(
+    source_lo: u64,
+    source_hi: u64,
+    byte_origin: u64,
+    lane: u64,
+    width_bytes: u64,
+    acc_lo: u64,
+    acc_hi: u64
+) -> RawScalarBits
+    requires lane <= width_bytes
+    terminates by width_bytes - lane
+{
+    let outcome: RawScalarBits = match lane >= width_bytes {
+        true -> RawScalarBits { ok: true, lo: acc_lo, hi: acc_hi },
+        false -> {
+            let byte_value: u8 = get_u128_byte(source_lo, source_hi, |scalar_values|::wadd64(byte_origin, lane));
+            let next: RawScalarBits = set_u128_byte(acc_lo, acc_hi, lane, byte_value);
+            match next.ok {
+                false -> RawScalarBits { ok: false, lo: 0u64, hi: 0u64 },
+                true -> slice_u128_bytes_loop(source_lo, source_hi, byte_origin, lane + 1u64, width_bytes, next.lo, next.hi)
+            }
+        }
+    };
+    outcome
+}
+
+machine splice_u128_bytes_loop(
+    orig_lo: u64,
+    orig_hi: u64,
+    new_lo: u64,
+    new_hi: u64,
+    byte_origin: u64,
+    lane: u64,
+    width_bytes: u64
+) -> RawScalarBits
+    requires lane <= width_bytes
+    terminates by width_bytes - lane
+{
+    let outcome: RawScalarBits = match lane >= width_bytes {
+        true -> RawScalarBits { ok: true, lo: orig_lo, hi: orig_hi },
+        false -> {
+            let byte_value: u8 = get_u128_byte(new_lo, new_hi, lane);
+            let next: RawScalarBits = set_u128_byte(orig_lo, orig_hi, |scalar_values|::wadd64(byte_origin, lane), byte_value);
+            match next.ok {
+                false -> RawScalarBits { ok: false, lo: 0u64, hi: 0u64 },
+                true -> splice_u128_bytes_loop(next.lo, next.hi, new_lo, new_hi, byte_origin, lane + 1u64, width_bytes)
+            }
+        }
+    };
+    outcome
+}
+
+machine scalar_ref_byte_backing(
+    loan: |storage|::PlaceBinding,
+    for_write: bool8
+) -> |storage|::PlaceLookupResult {
+    let missing: |storage|::PlaceLookupResult = |storage|::PlaceLookupResult { found: false, binding: |storage|::empty_place() };
+    let backing_kind: u64 = loan.layout.projected_size;
+    let width_bytes: u64 = loan.layout.element_bytes as u64;
+    let outcome: |storage|::PlaceLookupResult = match {
+        width_bytes == 0u64 || width_bytes > 16u64 || loan.len < width_bytes -> missing,
+        for_write && (!loan.layout.writable || loan.access == |tags|::ACCESS_SHARED_BORROW) -> missing,
+        backing_kind == SCALAR_REF_BACKING_HOME_BYTES -> {
+            mutable view: |storage|::PlaceBinding = loan;
+            view.kind = |storage|::PLACE_HOME;
+            view.layout = |storage|::plain_layout();
+            |storage|::PlaceLookupResult { found: true, binding: view }
+        },
+        backing_kind == SCALAR_REF_BACKING_BYTES_SEMANTIC ->
+            match for_write {
+                true -> missing,
+                false -> {
+                    mutable view: |storage|::PlaceBinding = loan;
+                    view.kind = |storage|::PLACE_BYTES_SEMANTIC;
+                    view.layout = |storage|::plain_layout();
+                    |storage|::PlaceLookupResult { found: true, binding: view }
+                }
+            },
+        backing_kind == SCALAR_REF_BACKING_BYTES_ARENA -> {
+            mutable view: |storage|::PlaceBinding = loan;
+            view.kind = |storage|::PLACE_BYTES_ARENA;
+            view.layout = |storage|::plain_layout();
+            |storage|::PlaceLookupResult { found: true, binding: view }
+        },
+        backing_kind == SCALAR_REF_BACKING_ELEM_VIEW ->
+            match for_write && (loan.layout.backing_bytes != 0u8 || loan.layout.record_bytes != 0u64) {
+                true -> missing,
+                false -> {
+                    mutable view: |storage|::PlaceBinding = loan;
+                    view.kind = |storage|::PLACE_ELEM_VIEW;
+                    view.layout.projected_size = 0u64;
+                    view.layout.element_bytes = 1u8;
+                    view.layout.tag = |places|::SCALAR_INTEGER;
+                    view.layout.sub_tag = |places|::INT_WIRE_UNSIGNED;
+                    |storage|::PlaceLookupResult { found: true, binding: view }
+                }
+            },
+        _ -> missing
+    };
+    outcome
+}
+
+machine read_backing_le_bytes_loop(
+    semantic: @[u8],
+    interpreter: @|storage|::InterpreterState,
+    byte_view: |storage|::PlaceBinding,
+    lane: u64,
+    width_bytes: u64,
+    acc_lo: u64,
+    acc_hi: u64
+) -> RawScalarBits
+    requires lane <= width_bytes
+    terminates by width_bytes - lane
+{
+    let outcome: RawScalarBits = match lane >= width_bytes {
+        true -> RawScalarBits { ok: true, lo: acc_lo, hi: acc_hi },
+        false -> {
+            let read_byte: |storage|::ScalarLookupResult = |storage|::read_place_byte_at(semantic, interpreter, byte_view, lane);
+            let value: |scalar_values|::ScalarVal = read_byte.val;
+            match read_byte.found && value.tag == |scalar_values|::VAL_INT && value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == 8u16
+                    && value.hi == 0u64 && value.lo <= 255u64 {
+                false -> RawScalarBits { ok: false, lo: 0u64, hi: 0u64 },
+                true -> {
+                    let next: RawScalarBits = set_u128_byte(acc_lo, acc_hi, lane, value.lo as u8);
+                    match next.ok {
+                        false -> RawScalarBits { ok: false, lo: 0u64, hi: 0u64 },
+                        true -> read_backing_le_bytes_loop(semantic, interpreter, byte_view, lane + 1u64, width_bytes, next.lo, next.hi)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine write_backing_le_bytes_loop(
+    interpreter: @mutable |storage|::InterpreterState,
+    byte_view: |storage|::PlaceBinding,
+    lo: u64,
+    hi: u64,
+    lane: u64,
+    width_bytes: u64
+) -> bool8
+    requires lane <= width_bytes
+    terminates by width_bytes - lane
+{
+    let outcome: bool8 = match lane >= width_bytes {
+        true -> true,
+        false -> {
+            let byte_value: u8 = get_u128_byte(lo, hi, lane);
+            match |storage|::write_place_byte_at(interpreter, byte_view, lane, byte_value) {
+                false -> false,
+                true -> write_backing_le_bytes_loop(interpreter, byte_view, lo, hi, lane + 1u64, width_bytes)
+            }
+        }
+    };
+    outcome
+}
+
+machine can_write_backing_le_bytes(
+    semantic: @[u8],
+    interpreter: @|storage|::InterpreterState,
+    byte_view: |storage|::PlaceBinding,
+    width_bytes: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        width_bytes == 0u64 || width_bytes > 16u64 || byte_view.len < width_bytes || byte_view.access == |tags|::ACCESS_SHARED_BORROW -> false,
+        byte_view.kind == |storage|::PLACE_BYTES_ARENA -> |storage|::read_place_byte_at(semantic, interpreter, byte_view, width_bytes - 1u64).found,
+        (byte_view.kind == |storage|::PLACE_HOME || byte_view.kind == |storage|::PLACE_ELEM_VIEW) && byte_view.layout.backing_bytes == 0u8 ->
+            byte_view.offset <= |storage|::MAX_U64 - width_bytes,
+        _ -> false
+    };
+    outcome
+}
+
+machine scalar_val_matches_layout(
+    value: |scalar_values|::ScalarVal,
+    layout: |storage|::ScalarViewLayout
+) -> bool8 {
+    let expected_bits: u16 = (layout.element_bytes as u16) *| 8u16;
+    let outcome: bool8 = match {
+        layout.element_bytes == 0u8 || layout.element_bytes > 16u8 -> false,
+        layout.tag == |places|::SCALAR_BOOLEAN || layout.tag == |places|::SCALAR_BOOLEAN_BITS ->
+            value.tag == |scalar_values|::VAL_BOOL && layout.element_bytes == 1u8 && value.hi == 0u64 && value.lo <= 1u64,
+        layout.tag == |places|::SCALAR_INTEGER -> value.tag == |scalar_values|::VAL_INT && value.sign == layout.sub_tag && value.width_bits == expected_bits,
+        layout.tag == |places|::SCALAR_IEEE_FLOAT && layout.sub_tag == |places|::FLOAT_BINARY32 ->
+            value.tag == |scalar_values|::VAL_FLOAT32 && layout.element_bytes == 4u8 && value.hi == 0u64 && value.lo <= 4294967295u64,
+        layout.tag == |places|::SCALAR_IEEE_FLOAT && layout.sub_tag == |places|::FLOAT_BINARY64 ->
+            value.tag == |scalar_values|::VAL_FLOAT64 && layout.element_bytes == 8u8 && value.hi == 0u64,
+        _ -> false
+    };
+    outcome
+}
+
+machine form_scalar_storage_reference(
+    semantic: @[u8],
+    structural_types: @[|structural|::StructuralRow],
+    interpreter: @mutable |storage|::InterpreterState,
+    source: |storage|::PlaceBinding,
+    stored_wire: |places|::ScalarTypeWire,
+    byte_offset: u64,
+    result: u64,
+    reference: u64,
+    target_access: u8,
+    target_type: u64,
+    multiplicity: u8
+) -> |engine|::OpOutcome {
+    let invalid: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 86 });
+    let stored: |storage|::ScalarViewLayout = |indexing|::scalar_layout(stored_wire);
+    let target: |storage|::ScalarViewLayout = |paths|::scalar_view_layout(semantic, structural_types, interpreter, target_type);
+    let width_bytes: u64 = stored.element_bytes as u64;
+    let writable: bool8 = target_access != |tags|::ACCESS_SHARED_BORROW;
+    let outcome: |engine|::OpOutcome = match !scalar_reference_view_compatible(stored, target, target_access) {
+        true -> invalid,
+        false ->
+            match source.kind {
+                |storage|::PLACE_HOME -> {
+                    let source_scalar: |storage|::ScalarViewLayout = |paths|::scalar_view_layout(semantic, structural_types, interpreter, source.type_id);
+                    match source_scalar.element_bytes != 0u8 {
+                        true -> {
+                            let source_bytes: u64 = source_scalar.element_bytes as u64;
+                            let exact_cell: bool8 = byte_offset == 0u64 && width_bytes == source_bytes;
+                            let cell: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, source.root_id, source.path);
+                            let cell_valid: bool8 = match cell.found {
+                                true -> scalar_val_matches_layout(cell.val, source_scalar),
+                                false -> target_access == |tags|::ACCESS_WRITE_ONLY_BORROW
+                            };
+                            match {
+                                source_bytes > 16u64 || byte_offset > source_bytes || width_bytes > source_bytes - byte_offset -> invalid,
+                                exact_cell && !same_layout(stored, source_scalar) -> invalid,
+                                !cell_valid -> invalid,
+                                _ -> {
+                                    mutable loan: |storage|::PlaceBinding = source;
+                                    loan.kind = |storage|::PLACE_SCALAR_REFERENCE;
+                                    loan.access = target_access;
+                                    loan.type_id = reference;
+                                    loan.owned_multiplicity = multiplicity;
+                                    loan.layout = target;
+                                    loan.layout.projected_size = SCALAR_REF_BACKING_CELL;
+                                    loan.layout.backing_bytes = source_scalar.element_bytes;
+                                    loan.layout.byte_origin = byte_offset;
+                                    loan.layout.writable = writable;
+                                    loan.cap = pack_stored_scalar_meta(source_scalar.tag, source_scalar.sub_tag, source_scalar.element_bytes);
+                                    match |storage|::frame_set_place(interpreter, result, loan) {
+                                        true -> |engine|::cont_op(),
+                                        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 87 })
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let array: |storage|::ArrayShape = |storage|::lookup_array_shape(interpreter, source.type_id);
+                            let elem: |storage|::ScalarViewLayout = |paths|::scalar_view_layout(semantic, structural_types, interpreter, array.element);
+                            match {
+                                array.element == 0u64 || elem.tag != |places|::SCALAR_INTEGER || elem.sub_tag != |places|::INT_WIRE_UNSIGNED || elem.element_bytes != 1u8 ->
+                                    invalid,
+                                byte_offset > array.extent || width_bytes > array.extent - byte_offset || (source.path.len as u64) >= |storage|::CANONICAL_PATH_SEGMENTS ->
+                                    invalid,
+                                _ -> {
+                                    mutable loan: |storage|::PlaceBinding = source;
+                                    loan.kind = |storage|::PLACE_SCALAR_REFERENCE;
+                                    loan.access = target_access;
+                                    loan.type_id = reference;
+                                    loan.owned_multiplicity = multiplicity;
+                                    loan.layout = target;
+                                    loan.layout.projected_size = SCALAR_REF_BACKING_HOME_BYTES;
+                                    loan.layout.backing_bytes = 0u8;
+                                    loan.layout.byte_origin = 0u64;
+                                    loan.layout.writable = writable;
+                                    loan.offset = byte_offset;
+                                    loan.len = width_bytes;
+                                    loan.cap = array.extent;
+                                    match |storage|::frame_set_place(interpreter, result, loan) {
+                                        true -> |engine|::cont_op(),
+                                        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 87 })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                |storage|::PLACE_BYTES_SEMANTIC ->
+                    match {
+                        writable || byte_offset > source.len || width_bytes > source.len - byte_offset || source.offset > |storage|::MAX_U64 - byte_offset ->
+                            invalid,
+                        _ -> {
+                            mutable loan: |storage|::PlaceBinding = source;
+                            loan.kind = |storage|::PLACE_SCALAR_REFERENCE;
+                            loan.access = target_access;
+                            loan.type_id = reference;
+                            loan.owned_multiplicity = multiplicity;
+                            loan.layout = target;
+                            loan.layout.projected_size = SCALAR_REF_BACKING_BYTES_SEMANTIC;
+                            loan.layout.backing_bytes = 0u8;
+                            loan.layout.byte_origin = 0u64;
+                            loan.layout.writable = false;
+                            loan.offset = source.offset + byte_offset;
+                            loan.len = width_bytes;
+                            loan.cap = width_bytes;
+                            match |storage|::frame_set_place(interpreter, result, loan) {
+                                true -> |engine|::cont_op(),
+                                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 87 })
+                            }
+                        }
+                    },
+                |storage|::PLACE_BYTES_ARENA ->
+                    match {
+                        byte_offset > source.len || width_bytes > source.len - byte_offset || source.offset > |storage|::MAX_U64 - byte_offset -> invalid,
+                        _ -> {
+                            mutable loan: |storage|::PlaceBinding = source;
+                            loan.kind = |storage|::PLACE_SCALAR_REFERENCE;
+                            loan.access = target_access;
+                            loan.type_id = reference;
+                            loan.owned_multiplicity = multiplicity;
+                            loan.layout = target;
+                            loan.layout.projected_size = SCALAR_REF_BACKING_BYTES_ARENA;
+                            loan.layout.backing_bytes = 0u8;
+                            loan.layout.byte_origin = 0u64;
+                            loan.layout.writable = writable;
+                            loan.offset = source.offset + byte_offset;
+                            loan.len = width_bytes;
+                            loan.cap = width_bytes;
+                            match |storage|::frame_set_place(interpreter, result, loan) {
+                                true -> |engine|::cont_op(),
+                                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 87 })
+                            }
+                        }
+                    },
+                |storage|::PLACE_ELEM_VIEW -> {
+                    let source_converted: bool8 = source.layout.backing_bytes != 0u8;
+                    let elem_is_u8: bool8 = match source_converted {
+                        true ->
+                            source.layout.projected_size == 0u64 && source.layout.tag == |places|::SCALAR_INTEGER && source.layout.sub_tag == |places|::INT_WIRE_UNSIGNED
+                                && source.layout.element_bytes == 1u8,
+                        false -> {
+                            let elem_layout: |storage|::ScalarViewLayout = |paths|::scalar_view_layout(semantic, structural_types, interpreter, source.type_id);
+                            elem_layout.tag == |places|::SCALAR_INTEGER && elem_layout.sub_tag == |places|::INT_WIRE_UNSIGNED && elem_layout.element_bytes == 1u8
+                        }
+                    };
+                    let writable_ok: bool8 = !writable || (!source_converted && (source.path.len as u64) < |storage|::CANONICAL_PATH_SEGMENTS);
+                    match {
+                        !elem_is_u8 || !writable_ok -> invalid,
+                        byte_offset > source.len || width_bytes > source.len - byte_offset || source.offset > |storage|::MAX_U64 - byte_offset -> invalid,
+                        _ -> {
+                            mutable loan: |storage|::PlaceBinding = source;
+                            loan.kind = |storage|::PLACE_SCALAR_REFERENCE;
+                            loan.access = target_access;
+                            loan.type_id = reference;
+                            loan.owned_multiplicity = multiplicity;
+                            loan.layout.tag = target.tag;
+                            loan.layout.sub_tag = target.sub_tag;
+                            loan.layout.element_bytes = target.element_bytes;
+                            loan.layout.projected_size = SCALAR_REF_BACKING_ELEM_VIEW;
+                            loan.layout.writable = writable;
+                            loan.offset = source.offset + byte_offset;
+                            loan.len = width_bytes;
+                            loan.cap = width_bytes;
+                            match |storage|::frame_set_place(interpreter, result, loan) {
+                                true -> |engine|::cont_op(),
+                                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 87 })
+                            }
+                        }
+                    }
+                },
+                |storage|::PLACE_SCALAR_REFERENCE -> {
+                    let source_bytes: u64 = source.layout.element_bytes as u64;
+                    let writable_ok: bool8 = !writable || source.layout.writable;
+                    match {
+                        !writable_ok || source_bytes == 0u64 || byte_offset > source_bytes || width_bytes > source_bytes - byte_offset -> invalid,
+                        source.layout.projected_size == SCALAR_REF_BACKING_CELL && source.layout.byte_origin > |storage|::MAX_U64 - byte_offset -> invalid,
+                        source.layout.projected_size != SCALAR_REF_BACKING_CELL && source.offset > |storage|::MAX_U64 - byte_offset -> invalid,
+                        _ -> {
+                            mutable loan: |storage|::PlaceBinding = source;
+                            loan.access = target_access;
+                            loan.type_id = reference;
+                            loan.owned_multiplicity = multiplicity;
+                            loan.layout.tag = target.tag;
+                            loan.layout.sub_tag = target.sub_tag;
+                            loan.layout.element_bytes = target.element_bytes;
+                            loan.layout.writable = writable;
+                            match loan.layout.projected_size == SCALAR_REF_BACKING_CELL {
+                                true -> {
+                                    loan.layout.byte_origin = loan.layout.byte_origin + byte_offset;
+                                },
+                                false -> {
+                                    loan.offset = loan.offset + byte_offset;
+                                    loan.len = width_bytes;
+                                }
+                            };
+                            match |storage|::frame_set_place(interpreter, result, loan) {
+                                true -> |engine|::cont_op(),
+                                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 87 })
+                            }
+                        }
+                    }
+                },
+                _ -> invalid
+            }
+    };
+    outcome
+}
+
+public machine establish_stored_reference(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     structural_types: @[|structural|::StructuralRow],
@@ -878,40 +1513,27 @@ machine establish_stored_reference(
             let source: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, structural_types, interpreter);
             let offset: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, operation.storage_view.byte_offset);
             let row: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(structural_types, reference, 0);
-            let stored: |storage|::ScalarViewLayout = |indexing|::scalar_layout(operation.storage_view.stored_scalar);
             match {
                 source.status != |codec|::CODEC_OK || !offset.found || !row.found || row.index >= structural_types.length -> invalid,
-                structural_types[row.index].header.shape.shape_tag != |structural_type_wire|::TAG_REFERENCE || structural_types[row.index].target_access != source.binding.access ->
+                structural_types[row.index].header.shape.shape_tag != |structural_type_wire|::TAG_REFERENCE -> invalid,
+                !access_covers_scalar_reference(source.binding.access, structural_types[row.index].target_access) -> invalid,
+                !(multiplicity == |tags|::MULTIPLICITY_AFFINE || (structural_types[row.index].target_access == |tags|::ACCESS_SHARED_BORROW && multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED)) ->
                     invalid,
-                multiplicity != |tags|::MULTIPLICITY_AFFINE || offset.val.tag != |scalar_values|::VAL_INT || offset.val.sign != |places|::INT_WIRE_UNSIGNED ->
-                    invalid,
-                source.binding.access != |tags|::ACCESS_SHARED_BORROW || source.binding.kind != |storage|::PLACE_HOME || offset.val.lo != 0 || offset.val.hi != 0 ->
-                    |engine|::yield_op(|engine|::RunEvent::Unavailable),
-                !same_layout(stored, |paths|::scalar_view_layout(semantic, structural_types, interpreter, source.binding.type_id)) -> invalid,
-                _ -> {
-                    let target: |storage|::ScalarViewLayout = |paths|::scalar_view_layout(
+                offset.val.tag != |scalar_values|::VAL_INT || offset.val.sign != |places|::INT_WIRE_UNSIGNED || offset.val.hi != 0u64 -> invalid,
+                _ ->
+                    form_scalar_storage_reference(
                         semantic,
                         structural_types,
                         interpreter,
-                        structural_types[row.index].target_type
-                    );
-                    let cell: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, source.binding.root_id, source.binding.path);
-                    match {
-                        target.element_bytes != stored.element_bytes || !cell.found || !|paths|::same_scalar_type(cell.val, |indexing|::zero_scalar_for_type(operation.storage_view.stored_scalar)) ->
-                            invalid,
-                        _ -> {
-                            mutable loan: |storage|::PlaceBinding = source.binding;
-                            loan.kind = |storage|::PLACE_SCALAR_REFERENCE;
-                            loan.type_id = reference;
-                            loan.layout = target;
-                            loan.owned_multiplicity = multiplicity;
-                            match |storage|::frame_set_place(interpreter, result, loan) {
-                                true -> |engine|::cont_op(),
-                                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 87 })
-                            }
-                        }
-                    }
-                }
+                        source.binding,
+                        operation.storage_view.stored_scalar,
+                        offset.val.lo,
+                        result,
+                        reference,
+                        structural_types[row.index].target_access,
+                        structural_types[row.index].target_type,
+                        multiplicity
+                    )
             }
         }
     };
@@ -1031,7 +1653,37 @@ machine read_storage_loan(
     outcome
 }
 
-machine read_scalar_reference(
+machine verify_scalar_ref_deref_path(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    structural_types: @[|structural|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    loan: |storage|::PlaceBinding,
+    projected: bool8
+) -> bool8 {
+    let count: |wire|::ReadU32Result = match projected {
+        true -> |wire|::read_u32(reader, semantic),
+        false -> |wire|::ReadU32Result { status: |codec|::CODEC_OK, value: 0u32 }
+    };
+    let outcome: bool8 = match count.status != |codec|::CODEC_OK {
+        true -> false,
+        false ->
+            match |paths|::reference_referent(structural_types, loan.type_id, loan.access) != 0u64 {
+                true ->
+                    match count.value == 1u32 {
+                        true -> {
+                            let segment: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+                            segment.status == |codec|::CODEC_OK && segment.value == |places|::SEG_REFERENT
+                        },
+                        false -> false
+                    },
+                false -> count.value == 0u32 && same_layout(loan.layout, |paths|::scalar_view_layout(semantic, structural_types, interpreter, loan.type_id))
+            }
+    };
+    outcome
+}
+
+public machine read_scalar_reference(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     structural_types: @[|structural|::StructuralRow],
@@ -1042,31 +1694,140 @@ machine read_scalar_reference(
 ) -> |engine|::OpOutcome {
     // If the caller already selected the referent, the callee can read
     // the scalar directly. Otherwise demand one explicit dereference.
-    let count: |wire|::ReadU32Result = match projected {
-        true -> |wire|::read_u32(reader, semantic),
-        false -> |wire|::ReadU32Result { status: |codec|::CODEC_OK, value: 0 }
-    };
-    let valid: bool8 = match |paths|::shared_referent(structural_types, loan.type_id) != 0 {
-        true ->
-            match count.value == 1 {
-                true -> {
-                    let segment: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-                    segment.status == |codec|::CODEC_OK && segment.value == |places|::SEG_REFERENT
-                },
-                false -> false
-            },
-        false -> count.value == 0 && same_layout(loan.layout, |paths|::scalar_view_layout(semantic, structural_types, interpreter, loan.type_id))
-    };
-    let cell: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, loan.root_id, loan.path);
+    let valid_path: bool8 = verify_scalar_ref_deref_path(reader, semantic, structural_types, interpreter, loan, projected);
     let invalid: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 52 });
+    let width_bytes: u64 = loan.layout.element_bytes as u64;
     let outcome: |engine|::OpOutcome = match {
-        count.status != |codec|::CODEC_OK || !valid -> invalid,
-        !cell.found || !same_layout(loan.layout, |indexing|::scalar_layout(result.scalar_type)) -> invalid,
+        !valid_path || loan.access == |tags|::ACCESS_WRITE_ONLY_BORROW -> invalid,
+        !same_layout(loan.layout, |indexing|::scalar_layout(result.scalar_type)) -> invalid,
+        loan.layout.projected_size == SCALAR_REF_BACKING_CELL -> {
+            let cell: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, loan.root_id, loan.path);
+            let backing_bytes: u64 = loan.layout.backing_bytes as u64;
+            match {
+                !cell.found || backing_bytes == 0u64 || backing_bytes > 16u64 || loan.layout.byte_origin > backing_bytes || width_bytes > backing_bytes - loan.layout.byte_origin ->
+                    invalid,
+                loan.layout.byte_origin == 0u64 && width_bytes == backing_bytes -> {
+                    let viewed: |scalar_values|::ArithResult = |scalar_values|::scalar_rep_view(cell.val, result.scalar_type);
+                    match viewed.status == |scalar_values|::ARITH_OK && publish_read(interpreter, result, viewed.val) {
+                        true -> |engine|::cont_op(),
+                        false -> invalid
+                    }
+                },
+                _ -> {
+                    let raw: RawScalarBits = raw_bits_from_scalar(cell.val);
+                    let sliced: RawScalarBits = match raw.ok {
+                        true -> slice_u128_bytes_loop(raw.lo, raw.hi, loan.layout.byte_origin, 0u64, width_bytes, 0u64, 0u64),
+                        false -> RawScalarBits { ok: false, lo: 0u64, hi: 0u64 }
+                    };
+                    let decoded: |scalar_values|::ArithResult = match sliced.ok {
+                        true -> scalar_from_raw_bits(result.scalar_type, sliced.lo, sliced.hi),
+                        false -> |scalar_values|::ArithResult {
+                                status: |scalar_values|::ARITH_ERR,
+                                val: |scalar_values|::zero_val()
+                            }
+                    };
+                    match decoded.status == |scalar_values|::ARITH_OK && publish_read(interpreter, result, decoded.val) {
+                        true -> |engine|::cont_op(),
+                        false -> invalid
+                    }
+                }
+            }
+        },
         _ -> {
-            let viewed: |scalar_values|::ArithResult = |scalar_values|::scalar_rep_view(cell.val, result.scalar_type);
-            match viewed.status == |scalar_values|::ARITH_OK && publish_read(interpreter, result, viewed.val) {
+            let backing: |storage|::PlaceLookupResult = scalar_ref_byte_backing(loan, false);
+            let read_bits: RawScalarBits = match backing.found {
+                true -> read_backing_le_bytes_loop(semantic, interpreter, backing.binding, 0u64, width_bytes, 0u64, 0u64),
+                false -> RawScalarBits { ok: false, lo: 0u64, hi: 0u64 }
+            };
+            let decoded: |scalar_values|::ArithResult = match read_bits.ok {
+                true -> scalar_from_raw_bits(result.scalar_type, read_bits.lo, read_bits.hi),
+                false -> |scalar_values|::ArithResult {
+                        status: |scalar_values|::ARITH_ERR,
+                        val: |scalar_values|::zero_val()
+                    }
+            };
+            match decoded.status == |scalar_values|::ARITH_OK && publish_read(interpreter, result, decoded.val) {
                 true -> |engine|::cont_op(),
                 false -> invalid
+            }
+        }
+    };
+    outcome
+}
+
+machine write_scalar_reference(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    structural_types: @[|structural|::StructuralRow],
+    interpreter: @mutable |storage|::InterpreterState,
+    loan: |storage|::PlaceBinding
+) -> |engine|::OpOutcome {
+    let invalid_arg: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 80u8 });
+    let invalid_store: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 81u8 });
+    let valid_path: bool8 = verify_scalar_ref_deref_path(reader, semantic, structural_types, interpreter, loan, true);
+    let value_id_read: |wire|::ReadU64Result = match valid_path {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
+    };
+    let got: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, value_id_read.value);
+    let raw_new: RawScalarBits = match got.found && scalar_val_matches_layout(got.val, loan.layout) {
+        true -> raw_bits_from_scalar(got.val),
+        false -> RawScalarBits { ok: false, lo: 0u64, hi: 0u64 }
+    };
+    let width_bytes: u64 = loan.layout.element_bytes as u64;
+    let outcome: |engine|::OpOutcome = match {
+        !valid_path || value_id_read.status != |codec|::CODEC_OK || !got.found || !raw_new.ok -> invalid_arg,
+        !loan.layout.writable || loan.access == |tags|::ACCESS_SHARED_BORROW -> invalid_arg,
+        loan.layout.projected_size == SCALAR_REF_BACKING_CELL -> {
+            let backing_bytes: u64 = loan.layout.backing_bytes as u64;
+            let stored_type: |places|::ScalarTypeWire = unpack_stored_scalar_type(loan.cap);
+            match backing_bytes == 0u64 || backing_bytes > 16u64 || loan.layout.byte_origin > backing_bytes || width_bytes > backing_bytes - loan.layout.byte_origin {
+                true -> invalid_store,
+                false -> {
+                    let updated_bits: RawScalarBits = match loan.layout.byte_origin == 0u64 && width_bytes == backing_bytes {
+                        true -> raw_new,
+                        false -> {
+                            let existing: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, loan.root_id, loan.path);
+                            let base_raw: RawScalarBits = match existing.found {
+                                true -> raw_bits_from_scalar(existing.val),
+                                false ->
+                                    match loan.access == |tags|::ACCESS_WRITE_ONLY_BORROW {
+                                        true -> RawScalarBits { ok: true, lo: 0u64, hi: 0u64 },
+                                        false -> RawScalarBits { ok: false, lo: 0u64, hi: 0u64 }
+                                    }
+                            };
+                            match base_raw.ok {
+                                true -> splice_u128_bytes_loop(base_raw.lo, base_raw.hi, raw_new.lo, raw_new.hi, loan.layout.byte_origin, 0u64, width_bytes),
+                                false -> RawScalarBits { ok: false, lo: 0u64, hi: 0u64 }
+                            }
+                        }
+                    };
+                    let encoded: |scalar_values|::ArithResult = match updated_bits.ok {
+                        true -> scalar_from_raw_bits(stored_type, updated_bits.lo, updated_bits.hi),
+                        false -> |scalar_values|::ArithResult {
+                                status: |scalar_values|::ARITH_ERR,
+                                val: |scalar_values|::zero_val()
+                            }
+                    };
+                    match encoded.status == |scalar_values|::ARITH_OK && |storage|::cell_set_ref(interpreter, loan.root_id, @loan.path, encoded.val) {
+                        true -> |engine|::cont_op(),
+                        false -> invalid_store
+                    }
+                }
+            }
+        },
+        _ -> {
+            let backing: |storage|::PlaceLookupResult = scalar_ref_byte_backing(loan, true);
+            match backing.found && can_write_backing_le_bytes(semantic, interpreter, backing.binding, width_bytes) && write_backing_le_bytes_loop(
+                    interpreter,
+                    backing.binding,
+                    raw_new.lo,
+                    raw_new.hi,
+                    0u64,
+                    width_bytes
+                ) {
+                true -> |engine|::cont_op(),
+                false -> invalid_store
             }
         }
     };

@@ -4,6 +4,7 @@ use memory/storage.omg;
 use engine/fast_loop.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use instructions/values.omg as scalar_values;
+use views_and_wide_scalars_test.omg as views_wide_test;
 
 public trait FrameDirectoryTests {
     machine run()
@@ -96,4 +97,36 @@ public machine test_burst_return_then_call_preserves_suspended_frames()
     check(frames[2].op_offset == 51 && frames[2].dir_epoch == 0 && frames[2].cell_base == 3);
     check(frames[3].op_offset == 77 && frames[3].dir_epoch == 0 && frames[3].cell_base == 9 && !frames[3].has_scalar_result);
     check(frames[4].dir_epoch == 50);
+}
+
+public machine test_borrow_scalar_storage_view_mutable_and_offset_cell_twins()
+    satisfies FrameDirectoryTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |views_wide_test|::test_borrow_scalar_storage_view_mutable_and_offset_cell_twins();
+}
+
+public machine test_borrow_scalar_storage_view_non_home_backings_twins()
+    satisfies FrameDirectoryTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |views_wide_test|::test_borrow_scalar_storage_view_non_home_backings_twins();
+}
+
+public machine test_reinterpreted_element_views_non_home_and_composite_twins()
+    satisfies FrameDirectoryTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |views_wide_test|::test_reinterpreted_element_views_non_home_and_composite_twins();
+}
+
+public machine test_wide_fixed_and_unbounded_integers_twins()
+    satisfies FrameDirectoryTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |views_wide_test|::test_wide_fixed_and_unbounded_integers_twins();
 }
