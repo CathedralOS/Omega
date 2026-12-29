@@ -67,7 +67,7 @@ machine OmegaScalarCompiler::check_simd_kernel_expr_call(
         transition (call.machine_argument_count == 0) && (call.argument_count == arity) &&
             (ret_ty > 0) && (self.same_parameter_type(source, ret_ty, expected) == 1) &&
             (self.check_argument_list(source, owner, state_index, before, call.first_argument, arity, OmegaArgumentProfile::State(target, 0), 0) == 1) &&
-            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
+            (self.require_cell(source, state_index, 458752 + expression, expected) == 1) {
             true -> retain(ret_ty)
             _ -> reject()
         }

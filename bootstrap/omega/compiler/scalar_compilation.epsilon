@@ -304,6 +304,7 @@ data OmegaVmCallKind {
     case StructuralIndex;
     case SimdKernelsCovered;
     case SimdKernelsEvaluate;
+    case LexerUnitReusing;
 }
 
 data OmegaVmCallPlan {
@@ -345,6 +346,7 @@ data OmegaScalarCompiler {
     demand: OmegaDeclarationDemand;
     names: OmegaDeclarationIndex;
     entry_unit: i32;
+    entry_scoped_subject: i32;
     byte_observations: [OmegaByteObservation; 65536];
     exit_service: i32;
     exit_result: i32;
@@ -374,16 +376,16 @@ data OmegaScalarCompiler {
     // call as the last statement. state_targets
     // holds the row/expression/first-statement index; state_values is the
     // exclusive statement end for kind 5.
-    state_labels: [i32; 65536];
-    state_terminal_kind: [i32; 4096];
-    state_values: [i32; 4096];
-    state_targets: [i32; 4096];
+    state_labels: [i32; 98304];
+    state_terminal_kind: [i32; 16384];
+    state_values: [i32; 16384];
+    state_targets: [i32; 16384];
     // Resolved callee machine index for each admitted non-terminal call
     // statement, indexed by the statement's arena position.
-    call_targets: [i32; 16384];
+    call_targets: [i32; 32768];
     // Both branch labels belong to the test statement in this unit.
-    match_alternatives: [i32; 16384];
-    match_joins: [i32; 16384];
+    match_alternatives: [i32; 32768];
+    match_joins: [i32; 32768];
     // Each value retains its named realization and its operand/row handle.
     // Parameters, locals, pending arguments and expression scratch own
     // disjoint regions. Source integers never manufacture reference authority.
@@ -395,38 +397,38 @@ data OmegaScalarCompiler {
     // 32 plain u32, 33 plain i32, 64 plain u64, 288 Trapping u32, 320 Trapping u64,
     // 576 Wrapping u64. Compound codes below
     // retain their declaration/type-row identity. Zero is never admitted.
-    state_types: [i32; 65536];
-    copy_binders: [OmegaRelativeSpan; 65536];
-    result_view_sources: [OmegaReturnedViewSource; 65536];
-    state_owners: [i32; 65536];
+    state_types: [i32; 98304];
+    copy_binders: [OmegaRelativeSpan; 98304];
+    result_view_sources: [OmegaReturnedViewSource; 98304];
+    state_owners: [i32; 98304];
     value_states: [i32; 65536];
     value_befores: [i32; 65536];
-    pattern_field_definitions: [i32; 16384];
-    parameter_types: [i32; 262144];
-    transition_targets: [i32; 16384];
+    pattern_field_definitions: [i32; 32768];
+    parameter_types: [i32; 393216];
+    transition_targets: [i32; 32768];
     terminal_loans: OmegaTerminalLoanUses;
-    transition_retains_caller: [i32; 16384];
+    transition_retains_caller: [i32; 32768];
     // Case lookup and duplicate checking share a declaration-scoped name census.
     // Heads/links store arena index + 1; zero is empty. Retained bucket IDs let
     // the next compile clear only inserted entries, including failed requests.
     case_name_heads: [i32; 1024];
-    case_name_next: [i32; 16384];
-    case_name_buckets: [i32; 16384];
+    case_name_next: [i32; 32768];
+    case_name_buckets: [i32; 32768];
     case_name_count: i32;
-    case_guard_ordinals: [i32; 16384];
-    integer_guards: [OmegaIntegerGuard; 16384];
-    case_coverage: [i32; 16384];
+    case_guard_ordinals: [i32; 32768];
+    integer_guards: [OmegaIntegerGuard; 32768];
+    case_coverage: [i32; 32768];
     // Each pattern field retains its case-owned slot. Only the current
     // arm's target can resolve its binding names (zero means no arm).
-    pattern_fields: [OmegaBoundCaseField; 16384];
-    match_arm_cases: [i32; 16384];
-    match_arm_second_cases: [i32; 16384];
-    match_case_marks: [i32; 16384];
+    pattern_fields: [OmegaBoundCaseField; 32768];
+    match_arm_cases: [i32; 32768];
+    match_arm_second_cases: [i32; 32768];
+    match_case_marks: [i32; 32768];
     pattern_scope: i32;
     // Set only while checking one target of a checked Boolean transition.
     // One signed edge per flattened statement: +(test+1) is its true arm,
     // -(test+1) is its fallback, and zero is outside any statement match.
-    enclosing_match_edges: [i32; 16384];
+    enclosing_match_edges: [i32; 32768];
     value_guard: OmegaBranchFact;
     active_stmt_state: i32;
     active_stmt_before: i32;
@@ -440,30 +442,32 @@ data OmegaScalarCompiler {
     data_fields_retained: [i32; 16384];
     data_sizes: [i32; 16384];
     data_copy: [i32; 16384];
-    // Slots 0..65536 name record fields; the upper half names case payload fields.
-    field_types: [i32; 131072];
-    field_offsets: [i32; 131072];
-    field_extents: [i32; 131072];
+    // Slots 0..131072 name record fields; the upper half names case payload fields.
+    field_types: [i32; 262144];
+    field_offsets: [i32; 262144];
+    field_extents: [i32; 262144];
     // Record/sum invariant upper bounds and extent peers are omitted in
     // Omega-in-Epsilon; Omega-in-Omega enforces all data requires invariants.
     extent_domains: [OmegaExtentDomain; 16384];
     layout_depth: i32;
     // Storage keeps scalar cells and compound values in one bounded arena.
     // Every region is word aligned; array elements retain their own stride.
-    // Parameter slots occupy [0, 65536). Each file reuses the remaining
-    // cells for 16384 locals, 16384 staged arguments and 65536 expressions.
-    cell_types: [i32; 360448];
-    cell_ids: [i32; 360448];
+    // Concrete parameters occupy [0, 262144), monomorphized parameters
+    // [262144, 393216). Each file reuses the remaining cells for 32768 locals
+    // [393216, 425984), 32768 staged arguments [425984, 458752) and 65536
+    // expressions [458752, 524288).
+    cell_types: [i32; 524288];
+    cell_ids: [i32; 524288];
     cell_count: i32;
-    cell_sizes: [i32; 360448];
-    cell_offsets: [i32; 360448];
-    // Machines 0..16383 own reentrant layouts. Direct homes share
+    cell_sizes: [i32; 524288];
+    cell_offsets: [i32; 524288];
+    // Machines 0..65535 own reentrant layouts. Direct homes share
     // the final slot across all machines and construction units.
     frame_sizes: [i32; 65537];
     // Structural places retain their root and exact projected byte range.
     // A reference root is dereferenced once when its location is captured.
-    struct_field_slots: [i32; 16384];
-    place_roots: [i32; 262144];
+    struct_field_slots: [i32; 32768];
+    place_roots: [i32; 393216];
     place_offsets: [i32; 65536];
     place_types: [i32; 65536];
     place_extent: [i32; 65536];
@@ -482,7 +486,7 @@ data OmegaScalarCompiler {
     cast_output_policy: i32;
     cast_policy_error: i32;
     // Retained transfer edges inspected by finish_local_transfers.
-    state_invocations: [OmegaStateInvocation; 262144];
+    state_invocations: [OmegaStateInvocation; 524288];
     state_invocation_count: i32;
     // A service call publishes the requirement even for a narrower body.
     provider_effects: [i32; 65536];
@@ -499,7 +503,7 @@ data OmegaScalarCompiler {
     // context; neither evaluation nor literal scanning may replace them.
     operand_values: [i32; 65536];
     operand_classes: [i32; 65536];
-    eval_order: [i32; 16384];
+    eval_order: [i32; 32768];
     eval_count: i32;
     eval_scan: i32;
     fold_value: i32;
@@ -530,15 +534,15 @@ data OmegaScalarCompiler {
     direct_storage_full: i32;
     emit_current_state: i32;
     word_helper_labels: [i32; 10];
-    wide128_helper_labels: [i32; 10];
+    wide128_helper_labels: [i32; 13];
     literal_w2: i32;
     literal_w3: i32;
     const_eval_w2: i32;
     const_eval_w3: i32;
-    wide128_w0: [i32; 4096];
-    wide128_w1: [i32; 4096];
-    wide128_w2: [i32; 4096];
-    wide128_w3: [i32; 4096];
+    wide128_w0: [i32; 16384];
+    wide128_w1: [i32; 16384];
+    wide128_w2: [i32; 16384];
+    wide128_w3: [i32; 16384];
     wide128_count: i32;
     // Checked top-level constants survive per-file syntax resets.
     // const_states: 0 unvisited, 1 evaluating scalar/array, 2 executable,
@@ -569,37 +573,37 @@ data OmegaScalarCompiler {
     mono_type_node_count: i32;
     mono_type_args: [i32; 65536];
     mono_type_arg_count: i32;
-    mono_data_fields: [OmegaMonoDataFieldTemplate; 16384];
+    mono_data_fields: [OmegaMonoDataFieldTemplate; 32768];
     mono_data_field_count: i32;
-    mono_data_cases: [OmegaMonoDataCaseTemplate; 4096];
+    mono_data_cases: [OmegaMonoDataCaseTemplate; 8192];
     mono_data_case_count: i32;
-    mono_data_payloads: [OmegaMonoDataFieldTemplate; 16384];
+    mono_data_payloads: [OmegaMonoDataFieldTemplate; 32768];
     mono_data_payload_count: i32;
-    mono_data_templates: [OmegaMonoDataTemplate; 2048];
+    mono_data_templates: [OmegaMonoDataTemplate; 4096];
     mono_data_template_count: i32;
     mono_data_tmpl_of_decl: [i32; 16384];
-    mono_data_instances: [OmegaMonoDataInstance; 4096];
+    mono_data_instances: [OmegaMonoDataInstance; 8192];
     mono_data_instance_count: i32;
     mono_data_of_slot: [i32; 16384];
     mono_field_top: i32;
     mono_case_top: i32;
     mono_payload_top: i32;
     mono_eval_depth: i32;
-    mono_machine_templates: [OmegaMonoMachineTemplate; 2048];
+    mono_machine_templates: [OmegaMonoMachineTemplate; 4096];
     mono_machine_template_count: i32;
     mono_tmpl_of_machine: [i32; 65536];
-    mono_machine_param_nodes: [i32; 16384];
+    mono_machine_param_nodes: [i32; 32768];
     mono_machine_param_node_count: i32;
-    mono_machines: [OmegaMonoMachine; 2048];
+    mono_machines: [OmegaMonoMachine; 8192];
     mono_machine_count: i32;
     mono_state_next: i32;
     mono_param_next: i32;
-    mono_state_local_row: [i32; 8192];
-    mono_state_first_param: [i32; 8192];
-    mono_state_param_count: [i32; 8192];
-    mono_state_name_start: [i32; 8192];
-    mono_state_machine_id: [i32; 8192];
-    mono_param_syntax_row: [i32; 32768];
+    mono_state_local_row: [i32; 32768];
+    mono_state_first_param: [i32; 32768];
+    mono_state_param_count: [i32; 32768];
+    mono_state_name_start: [i32; 32768];
+    mono_state_machine_id: [i32; 32768];
+    mono_param_syntax_row: [i32; 131072];
     active_mono_count: i32;
     active_mono_id: i32;
     active_mono_names: [OmegaRelativeSpan; 16];
@@ -613,7 +617,7 @@ data OmegaScalarCompiler {
     slab_hetero_strides: [OmegaMonoArgs; 128];
     slab_hetero_count: i32;
     vm_expr_plans: [OmegaVmCallPlan; 65536];
-    vm_stmt_plans: [OmegaVmCallPlan; 16384];
+    vm_stmt_plans: [OmegaVmCallPlan; 32768];
     // Opt-in v3 multi-error audit collector (unused by v1/v2 construction).
     audit_mode: i32;
     audit_phase: i32;
@@ -841,13 +845,13 @@ machine OmegaScalarCompiler::resolve_machine(
 machine OmegaScalarCompiler::resolve_state(
     @mutable self, source: @[u8], caller: i32, start: i32, end: i32
 ) -> i32 {
-    transition caller >= 57344 {
+    transition caller >= 65536 {
         true -> mono_start()
         _ -> scan(caller, caller + 1, 0, 0)
     }
 
     machine mono_start() {
-        let mono_id: i32 = self.mono_state_machine_id[caller - 57344];
+        let mono_id: i32 = self.mono_state_machine_id[caller - 65536];
         let entry_mono: i32 = self.mono_machines[mono_id].entry_state;
         let tmpl_entry: i32 = self.parser.machine_items[self.mono_machines[mono_id].owner].first_state;
         let tmpl_caller: i32 = tmpl_entry + (caller - entry_mono);

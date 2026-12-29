@@ -1,27 +1,27 @@
 EpsilonSourceClosureV2
-# packed 3105835 6e41568b52fddc0de19724a130b90d76cb467d02eb8d4dddc63ca30c7d8aa640
-member 64956 representations.epsilon
+# packed 3122720 1c88327410b2eff04c380d5a2036cce35509cbaa8818423871af914f4d69a02f
+member 64957 representations.epsilon
 member 41336 request/request_and_utf8.epsilon
 member 1308 source-to-tokens/byte_classes.epsilon
 member 56762 source-to-tokens/scan.epsilon
-member 34931 parser/unit_set.epsilon
-member 737049 parser/parser.epsilon
+member 34994 parser/unit_set.epsilon
+member 737512 parser/parser.epsilon
 member 39706 parser/ast_helpers.epsilon
 member 36302 alpha/tape.epsilon
-member 32523 scalar_compilation.epsilon
+member 32708 scalar_compilation.epsilon
 member 44513 checking/arithmetic/scalar_types.epsilon
-member 115545 checking/expressions/check_value.epsilon
+member 117033 checking/expressions/check_value.epsilon
 member 38535 alpha/values/emit_value.epsilon
-member 116837 compilation/compile_units.epsilon
-member 68751 checking/layouts/types_and_arrays.epsilon
-member 45933 checking/layouts/records_and_sums.epsilon
-member 87367 checking/storage/places_and_indexes.epsilon
-member 71818 checking/consts/const_eval_and_io.epsilon
+member 117147 compilation/compile_units.epsilon
+member 69220 checking/layouts/types_and_arrays.epsilon
+member 45941 checking/layouts/records_and_sums.epsilon
+member 87368 checking/storage/places_and_indexes.epsilon
+member 71820 checking/consts/const_eval_and_io.epsilon
 member 13705 request/outcome.epsilon
 member 10416 packages/source_set.epsilon
-member 58684 resolution/declarations.epsilon
+member 58687 resolution/declarations.epsilon
 member 55976 resolution/services/services.epsilon
-member 94101 packages/units.epsilon
+member 94200 packages/units.epsilon
 member 24662 resolution/services/providers.epsilon
 member 32427 checking/storage/shared_slices.epsilon
 member 119367 packages/build/build.epsilon
@@ -30,10 +30,10 @@ member 31585 packages/build/dependencies.epsilon
 member 9987 parser/file_imports.epsilon
 member 17184 resolution/file_imports.epsilon
 member 7413 resolution/services/service_parents.epsilon
-member 56453 alpha/values/word_operations.epsilon
+member 62385 alpha/values/word_operations.epsilon
 member 14892 checking/arithmetic/integer_carriers.epsilon
 member 36645 alpha/control/activation_frames.epsilon
-member 13866 alpha/values/shared_slices.epsilon
+member 15387 alpha/values/shared_slices.epsilon
 member 1233 checking/calls/ordinary_calls.epsilon
 member 6153 checking/bounds/branch_facts.epsilon
 member 2556 checking/storage/terminal_backing.epsilon
@@ -46,7 +46,7 @@ member 6692 checking/arithmetic/policy_operators.epsilon
 member 17382 alpha/values/policy_operators.epsilon
 member 14616 resolution/byte_observations.epsilon
 member 17660 alpha/values/byte_observations.epsilon
-member 57883 resolution/type_aliases.epsilon
+member 57885 resolution/type_aliases.epsilon
 member 10018 checking/storage/stores.epsilon
 member 24133 checking/patterns/transition_blocks.epsilon
 member 10259 alpha/control/transition_blocks.epsilon
@@ -66,7 +66,7 @@ member 2456 alpha/values/constant_image.epsilon
 member 8651 parser/integer_literals.epsilon
 member 971 packages/reachability/dependency_reach.epsilon
 member 16811 packages/reachability/demand.epsilon
-member 57813 packages/reachability/declaration_demand.epsilon
+member 59411 packages/reachability/declaration_demand.epsilon
 member 11604 packages/build/optimizations.epsilon
 member 39798 checking/contracts/ordinary_traits.epsilon
 member 27251 checking/contracts/fixture_signatures.epsilon
@@ -76,8 +76,8 @@ member 5054 resolution/services/alpha_streams.epsilon
 member 3315 resolution/services/sealed_providers.epsilon
 member 5099 checking/contracts/copy_parameters.epsilon
 member 2225 checking/calls/copy_arguments.epsilon
-member 83287 checking/generics/monomorphize.epsilon
-member 47724 alpha/values/virtual_memory.epsilon
-member 30562 alpha/values/blake3_alpha.epsilon
+member 83290 checking/generics/monomorphize.epsilon
+member 52378 alpha/values/virtual_memory.epsilon
+member 30645 alpha/values/blake3_alpha.epsilon
 member 42316 alpha/values/page_slab_alpha.epsilon
 member 24379 alpha/values/simd_kernels_alpha.epsilon

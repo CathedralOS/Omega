@@ -342,7 +342,7 @@ machine OmegaScalarCompiler::emit_rt_udiv_mod(@mutable self, entry: i32, want_mo
 // 128-bit values are 16-byte indirect cells: [addr + 0] = lo64, [addr + 8] = hi64.
 machine OmegaScalarCompiler::emit_wide128_literal(@mutable self, expression: i32) -> i32 {
     let slot: i32 = self.value_payloads[expression];
-    return (self.emit_cell_address(0, self.cell_address(294912 + expression)) == 1) &&
+    return (self.emit_cell_address(0, self.cell_address(458752 + expression)) == 1) &&
         (self.tape.emit_imm(1, self.wide128_w0[slot], self.wide128_w1[slot]) == 1) &&
         (self.tape.emit_rr(11, 0, 1) == 1) &&
         (self.tape.emit_imm(2, 8, 0) == 1) &&
@@ -353,8 +353,8 @@ machine OmegaScalarCompiler::emit_wide128_literal(@mutable self, expression: i32
 
 machine OmegaScalarCompiler::emit_wide128_cast(@mutable self, expression: i32) -> i32 {
     let src_expr: i32 = self.value_payloads[expression];
-    let src_kind: i32 = self.cell_types[294912 + src_expr];
-    let dst_kind: i32 = self.cell_types[294912 + expression];
+    let src_kind: i32 = self.cell_types[458752 + src_expr];
+    let dst_kind: i32 = self.cell_types[458752 + expression];
     transition omega_is_wide_int(dst_kind) {
         1 -> to_wide(src_expr, src_kind)
         _ -> from_wide(src_expr)
@@ -377,7 +377,7 @@ machine OmegaScalarCompiler::emit_wide128_cast(@mutable self, expression: i32) -
     machine widen_unsigned(value_expr: i32) {
         return (self.emit_value(value_expr) == 1) &&
             (self.tape.emit_rr(2, 1, 0) == 1) &&
-            (self.emit_cell_address(0, self.cell_address(294912 + expression)) == 1) &&
+            (self.emit_cell_address(0, self.cell_address(458752 + expression)) == 1) &&
             (self.tape.emit_rr(11, 0, 1) == 1) &&
             (self.tape.emit_imm(2, 8, 0) == 1) &&
             (self.tape.emit_rr(3, 2, 0) == 1) &&
@@ -390,7 +390,7 @@ machine OmegaScalarCompiler::emit_wide128_cast(@mutable self, expression: i32) -
         return (neg >= 0) && (done >= 0) &&
             (self.emit_value(value_expr) == 1) &&
             (self.tape.emit_rr(2, 1, 0) == 1) &&
-            (self.emit_cell_address(0, self.cell_address(294912 + expression)) == 1) &&
+            (self.emit_cell_address(0, self.cell_address(458752 + expression)) == 1) &&
             (self.tape.emit_rr(11, 0, 1) == 1) &&
             (self.tape.emit_imm(2, 8, 0) == 1) &&
             (self.tape.emit_rr(3, 2, 0) == 1) &&
@@ -422,7 +422,7 @@ machine OmegaScalarCompiler::emit_wide128_unary(@mutable self, expression: i32) 
             (self.tape.emit_rr(4, 6, 3) == 1) &&
             (self.tape.emit_imm(7, -1, -1) == 1) &&
             (self.tape.emit_rr(4, 7, 5) == 1) &&
-            (self.emit_cell_address(0, self.cell_address(294912 + expression)) == 1) &&
+            (self.emit_cell_address(0, self.cell_address(458752 + expression)) == 1) &&
             (self.tape.emit_rr(11, 0, 6) == 1) &&
             (self.tape.emit_imm(2, 8, 0) == 1) &&
             (self.tape.emit_rr(3, 2, 0) == 1) &&
@@ -444,7 +444,7 @@ machine OmegaScalarCompiler::emit_wide128_unary(@mutable self, expression: i32) 
             (self.tape.emit_imm(1, 1, 0) == 1) &&
             (self.tape.emit_rr(4, 7, 1) == 1) &&
             (self.tape.define_label(dn) == 1) &&
-            (self.emit_cell_address(0, self.cell_address(294912 + expression)) == 1) &&
+            (self.emit_cell_address(0, self.cell_address(458752 + expression)) == 1) &&
             (self.tape.emit_rr(11, 0, 6) == 1) &&
             (self.tape.emit_imm(2, 8, 0) == 1) &&
             (self.tape.emit_rr(3, 2, 0) == 1) &&
@@ -454,34 +454,35 @@ machine OmegaScalarCompiler::emit_wide128_unary(@mutable self, expression: i32) 
 
 machine OmegaScalarCompiler::emit_wide128_binary(@mutable self, expression: i32) -> i32 {
     let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
+    let is_signed: i32 = self.cell_types[458752 + expression] == 129;
     transition row.operator {
         OmegaBinaryOperatorKind::ShiftLeft -> emit_shift(row, 4)
-        OmegaBinaryOperatorKind::ShiftRight -> emit_shift(row, 5)
+        OmegaBinaryOperatorKind::ShiftRight -> emit_shift(row, 5 + is_signed * 7)
         OmegaBinaryOperatorKind::BitwiseAnd -> emit_bitop128(row, OmegaBinaryOperatorKind::BitwiseAnd)
         OmegaBinaryOperatorKind::BitwiseOr -> emit_bitop128(row, OmegaBinaryOperatorKind::BitwiseOr)
         OmegaBinaryOperatorKind::BitwiseXor -> emit_bitop128(row, OmegaBinaryOperatorKind::BitwiseXor)
         OmegaBinaryOperatorKind::Add -> emit_arith128(row, 0)
         OmegaBinaryOperatorKind::Subtract -> emit_arith128(row, 1)
         OmegaBinaryOperatorKind::Multiply -> emit_arith128(row, 2)
-        OmegaBinaryOperatorKind::Divide -> emit_arith128(row, 3)
-        OmegaBinaryOperatorKind::Modulo -> emit_arith128(row, 8)
+        OmegaBinaryOperatorKind::Divide -> emit_arith128(row, 10 - is_signed * 7)
+        OmegaBinaryOperatorKind::Modulo -> emit_arith128(row, 11 - is_signed * 3)
         _ -> self.tape.fail_internal(expression)
     }
     machine emit_arith128(brow: OmegaBinaryExpressionSyntax, slot: i32) {
         return (self.emit_value(brow.left) == 1) &&
-            (self.emit_value_store(294912 + expression) == 1) &&
+            (self.emit_value_store(458752 + expression) == 1) &&
             (self.emit_value(brow.right) == 1) &&
             (self.tape.emit_rr(2, 2, 0) == 1) &&
-            (self.emit_cell_address(0, self.cell_address(294912 + expression)) == 1) &&
+            (self.emit_cell_address(0, self.cell_address(458752 + expression)) == 1) &&
             (self.tape.emit_rr(2, 1, 0) == 1) &&
             (self.emit_wide128_helper(slot) == 1);
     }
     machine emit_bitop128(brow: OmegaBinaryExpressionSyntax, op: OmegaBinaryOperatorKind) {
         return (self.emit_value(brow.left) == 1) &&
-            (self.emit_value_store(294912 + expression) == 1) &&
+            (self.emit_value_store(458752 + expression) == 1) &&
             (self.emit_value(brow.right) == 1) &&
             (self.tape.emit_rr(2, 200, 0) == 1) &&
-            (self.emit_cell_address(201, self.cell_address(294912 + expression)) == 1) &&
+            (self.emit_cell_address(201, self.cell_address(458752 + expression)) == 1) &&
             (self.tape.emit_rr(10, 0, 201) == 1) &&
             (self.tape.emit_rr(10, 2, 200) == 1) &&
             (self.emit_word_helper(op) == 1) &&
@@ -493,31 +494,31 @@ machine OmegaScalarCompiler::emit_wide128_binary(@mutable self, expression: i32)
             (self.tape.emit_rr(10, 2, 200) == 1) &&
             (self.emit_word_helper(op) == 1) &&
             (self.tape.emit_rr(11, 201, 0) == 1) &&
-            (self.emit_cell_address(0, self.cell_address(294912 + expression)) == 1);
+            (self.emit_cell_address(0, self.cell_address(458752 + expression)) == 1);
     }
     machine emit_shift(brow: OmegaBinaryExpressionSyntax, slot: i32) {
         transition (self.emit_value(brow.left) == 1) &&
-            (self.emit_value_store(294912 + expression) == 1) &&
+            (self.emit_value_store(458752 + expression) == 1) &&
             (self.emit_value(brow.right) == 1) {
             true -> shift_count(brow, slot)
             _ -> 0
         }
     }
     machine shift_count(brow: OmegaBinaryExpressionSyntax, slot: i32) {
-        transition omega_is_wide_int(self.cell_types[294912 + brow.right]) {
+        transition omega_is_wide_int(self.cell_types[458752 + brow.right]) {
             1 -> shift_invoke_indirect(slot)
             _ -> shift_invoke_word(slot)
         }
     }
     machine shift_invoke_indirect(slot: i32) {
         return (self.tape.emit_rr(10, 2, 0) == 1) &&
-            (self.emit_cell_address(0, self.cell_address(294912 + expression)) == 1) &&
+            (self.emit_cell_address(0, self.cell_address(458752 + expression)) == 1) &&
             (self.tape.emit_rr(2, 1, 0) == 1) &&
             (self.emit_wide128_helper(slot) == 1);
     }
     machine shift_invoke_word(slot: i32) {
         return (self.tape.emit_rr(2, 2, 0) == 1) &&
-            (self.emit_cell_address(0, self.cell_address(294912 + expression)) == 1) &&
+            (self.emit_cell_address(0, self.cell_address(458752 + expression)) == 1) &&
             (self.tape.emit_rr(2, 1, 0) == 1) &&
             (self.emit_wide128_helper(slot) == 1);
     }
@@ -525,8 +526,8 @@ machine OmegaScalarCompiler::emit_wide128_binary(@mutable self, expression: i32)
 
 machine OmegaScalarCompiler::emit_wide128_comparison(@mutable self, expression: i32) -> i32 {
     let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.value_payloads[expression]];
-    let lkind: i32 = self.cell_types[294912 + row.left];
-    let rkind: i32 = self.cell_types[294912 + row.right];
+    let lkind: i32 = self.cell_types[458752 + row.left];
+    let rkind: i32 = self.cell_types[458752 + row.right];
     let signed_order: i32 = (lkind == 129) || (rkind == 129);
     transition (lkind == 129) && (rkind != 129) {
         true -> emit_i128_u64(row)
@@ -540,10 +541,10 @@ machine OmegaScalarCompiler::emit_wide128_comparison(@mutable self, expression: 
     }
     machine emit_i128_u64(brow: OmegaBinaryExpressionSyntax) {
         transition (self.emit_value(brow.left) == 1) &&
-            (self.emit_value_store(294912 + brow.left) == 1) &&
+            (self.emit_value_store(458752 + brow.left) == 1) &&
             (self.emit_value(brow.right) == 1) &&
             (self.tape.emit_rr(2, 2, 0) == 1) &&
-            (self.emit_cell_address(0, self.cell_address(294912 + brow.left)) == 1) &&
+            (self.emit_cell_address(0, self.cell_address(458752 + brow.left)) == 1) &&
             (self.emit_wide128_helper(9) == 1) {
             true -> result(brow.operator)
             _ -> 0
@@ -551,10 +552,10 @@ machine OmegaScalarCompiler::emit_wide128_comparison(@mutable self, expression: 
     }
     machine emit_u64_i128(brow: OmegaBinaryExpressionSyntax) {
         transition (self.emit_value(brow.left) == 1) &&
-            (self.emit_value_store(294912 + brow.left) == 1) &&
+            (self.emit_value_store(458752 + brow.left) == 1) &&
             (self.emit_value(brow.right) == 1) &&
-            (self.emit_cell_address(2, self.cell_address(294912 + brow.left)) == 1) {
-            true -> load_unsigned_r2(brow, self.cell_sizes[294912 + brow.left])
+            (self.emit_cell_address(2, self.cell_address(458752 + brow.left)) == 1) {
+            true -> load_unsigned_r2(brow, self.cell_sizes[458752 + brow.left])
             _ -> 0
         }
     }
@@ -581,10 +582,10 @@ machine OmegaScalarCompiler::emit_wide128_comparison(@mutable self, expression: 
     }
     machine emit_both128(brow: OmegaBinaryExpressionSyntax, is_signed: i32) {
         transition (self.emit_value(brow.left) == 1) &&
-            (self.emit_value_store(294912 + brow.left) == 1) &&
+            (self.emit_value_store(458752 + brow.left) == 1) &&
             (self.emit_value(brow.right) == 1) &&
             (self.tape.emit_rr(2, 2, 0) == 1) &&
-            (self.emit_cell_address(0, self.cell_address(294912 + brow.left)) == 1) {
+            (self.emit_cell_address(0, self.cell_address(458752 + brow.left)) == 1) {
             true -> call_cmp(brow.operator, is_signed)
             _ -> 0
         }
@@ -623,7 +624,7 @@ machine OmegaScalarCompiler::emit_wide128_helper(@mutable self, slot: i32) -> i3
 machine OmegaScalarCompiler::emit_wide128_helpers(@mutable self) -> i32 {
     transition true { true -> next(0) }
     machine next(slot: i32) {
-        transition slot < 10 { true -> label(slot, self.wide128_helper_labels[slot]) _ -> 1 }
+        transition slot < 13 { true -> label(slot, self.wide128_helper_labels[slot]) _ -> 1 }
     }
     machine label(slot: i32, entry: i32) {
         transition entry >= 0 { true -> emit(slot, entry) _ -> next(slot + 1) }
@@ -640,6 +641,9 @@ machine OmegaScalarCompiler::emit_wide128_helpers(@mutable self) -> i32 {
             7 -> emitted(slot, self.emit_rt_cmp128(entry, 1))
             8 -> emitted(slot, self.emit_rt_sdivrem128(entry, 1))
             9 -> emitted(slot, self.emit_rt_cmp128_i128_u64(entry))
+            10 -> emitted(slot, self.emit_rt_udivrem128(entry, 0))
+            11 -> emitted(slot, self.emit_rt_udivrem128(entry, 1))
+            12 -> emitted(slot, self.emit_rt_sar128(entry))
             _ -> next(slot + 1)
         }
     }
@@ -804,6 +808,41 @@ machine OmegaScalarCompiler::emit_rt_mul128(@mutable self, entry: i32) -> i32 {
             (self.tape.emit_rr(11, 225, 223) == 1) &&
             (self.tape.emit_ret() == 1);
     }
+}
+
+// Inputs: r0 = &a, r2 = &b, r1 = &dst.
+// Output: dst = a / b (want_rem == 0) or a % b (want_rem == 1), unsigned 128-bit; r0 = dst.
+machine OmegaScalarCompiler::emit_rt_udivrem128(@mutable self, entry: i32, want_rem: i32) -> i32 {
+    let loop_top: i32 = self.tape.new_label();
+    let do_sub: i32 = self.tape.new_label();
+    let no_sub: i32 = self.tape.new_label();
+    return (loop_top >= 0) && (do_sub >= 0) && (no_sub >= 0) &&
+        (self.tape.define_label(entry) == 1) &&
+        (self.tape.emit_imm(215, 8, 0) == 1) &&
+        (self.tape.emit_rr(10, 210, 0) == 1) &&
+        (self.tape.emit_rr(3, 0, 215) == 1) &&
+        (self.tape.emit_rr(10, 211, 0) == 1) &&
+        (self.tape.emit_rr(10, 212, 2) == 1) &&
+        (self.tape.emit_rr(3, 2, 215) == 1) &&
+        (self.tape.emit_rr(10, 213, 2) == 1) &&
+        (self.tape.emit_rr(2, 225, 1) == 1) &&
+        (self.tape.emit_imm(218, 0, -2147483648) == 1) &&
+        (self.tape.emit_imm(219, 1, 0) == 1) &&
+        (self.tape.emit_imm(220, 0, 0) == 1) &&
+        (self.tape.emit_imm(222, 0, 0) == 1) &&
+        (self.tape.emit_imm(223, 0, 0) == 1) &&
+        (self.tape.emit_imm(214, 0, 0) == 1) &&
+        (self.tape.emit_imm(215, 0, 0) == 1) &&
+        (self.tape.emit_imm(216, 0, 0) == 1) &&
+        (self.tape.emit_imm(217, 0, 0) == 1) &&
+        (self.tape.emit_imm(221, 128, 0) == 1) &&
+        (self.tape.define_label(loop_top) == 1) &&
+        (self.emit_sdiv128_shift_a() == 1) &&
+        (self.emit_sdiv128_shift_rem() == 1) &&
+        (self.emit_sdiv128_shift_q() == 1) &&
+        (self.emit_sdiv128_cmp(do_sub, no_sub) == 1) &&
+        (self.emit_sdiv128_sub(do_sub, no_sub, loop_top) == 1) &&
+        (self.emit_sdiv128_finish(want_rem) == 1);
 }
 
 // Inputs: r0 = &a, r2 = &b, r1 = &dst.
@@ -1075,6 +1114,82 @@ machine OmegaScalarCompiler::emit_rt_shr128(@mutable self, entry: i32) -> i32 {
         (self.tape.emit_rr(3, 222, 0) == 1) &&
         (self.tape.emit_rr(2, 208, 222) == 1) &&
         (self.tape.emit_rr(2, 209, 223) == 1) &&
+        (self.tape.define_label(is_zero) == 1) &&
+        (self.tape.emit_rr(11, 225, 208) == 1) &&
+        (self.tape.emit_rr(2, 0, 225) == 1) &&
+        (self.tape.emit_imm(207, 8, 0) == 1) &&
+        (self.tape.emit_rr(3, 225, 207) == 1) &&
+        (self.tape.emit_rr(11, 225, 209) == 1) &&
+        (self.tape.emit_ret() == 1);
+}
+
+// Inputs: r0 = &a, r2 = count (0..127), r1 = &dst. Output: dst = a >>_s count, r0 = dst.
+// Two's-complement identity: for a < 0, a >>_s count == ~((~a) >>_u count) for every count in 0..127.
+machine OmegaScalarCompiler::emit_rt_sar128(@mutable self, entry: i32) -> i32 {
+    let is_zero: i32 = self.tape.new_label();
+    let neg_in: i32 = self.tape.new_label();
+    let do_shift: i32 = self.tape.new_label();
+    let small: i32 = self.tape.new_label();
+    let after_shift: i32 = self.tape.new_label();
+    return (is_zero >= 0) && (neg_in >= 0) && (do_shift >= 0) && (small >= 0) && (after_shift >= 0) &&
+        (self.tape.define_label(entry) == 1) &&
+        (self.tape.emit_imm(207, 8, 0) == 1) &&
+        (self.tape.emit_rr(10, 208, 0) == 1) &&
+        (self.tape.emit_rr(3, 0, 207) == 1) &&
+        (self.tape.emit_rr(10, 209, 0) == 1) &&
+        (self.tape.emit_rr(2, 225, 1) == 1) &&
+        (self.tape.emit_rr(2, 224, 2) == 1) &&
+        (self.tape.emit_rx_label(13, 224, is_zero) == 1) &&
+        (self.tape.emit_imm(205, 0, 0) == 1) &&
+        (self.tape.emit_imm(204, 0, 0) == 1) &&
+        (self.tape.emit_rrx_label(15, 209, 204, neg_in) == 1) &&
+        (self.tape.emit_jump_label(12, do_shift) == 1) &&
+        (self.tape.define_label(neg_in) == 1) &&
+        (self.tape.emit_imm(205, 1, 0) == 1) &&
+        (self.tape.emit_imm(0, -1, -1) == 1) &&
+        (self.tape.emit_rr(2, 2, 0) == 1) &&
+        (self.tape.emit_rr(4, 2, 208) == 1) &&
+        (self.tape.emit_rr(2, 208, 2) == 1) &&
+        (self.tape.emit_rr(2, 2, 0) == 1) &&
+        (self.tape.emit_rr(4, 2, 209) == 1) &&
+        (self.tape.emit_rr(2, 209, 2) == 1) &&
+        (self.tape.define_label(do_shift) == 1) &&
+        (self.tape.emit_imm(206, 64, 0) == 1) &&
+        (self.tape.emit_rrx_label(15, 224, 206, small) == 1) &&
+        // count >= 64: res_hi = 0, res_lo = (~)a_hi >> (count - 64)
+        (self.tape.emit_rr(2, 0, 209) == 1) &&
+        (self.tape.emit_rr(2, 2, 224) == 1) &&
+        (self.tape.emit_rr(4, 2, 206) == 1) &&
+        (self.emit_word_helper(OmegaBinaryOperatorKind::ShiftRight) == 1) &&
+        (self.tape.emit_rr(2, 208, 0) == 1) &&
+        (self.tape.emit_imm(209, 0, 0) == 1) &&
+        (self.tape.emit_jump_label(12, after_shift) == 1) &&
+        // 1 <= count < 64
+        (self.tape.define_label(small) == 1) &&
+        (self.tape.emit_rr(2, 0, 209) == 1) &&
+        (self.tape.emit_rr(2, 2, 224) == 1) &&
+        (self.emit_word_helper(OmegaBinaryOperatorKind::ShiftRight) == 1) &&
+        (self.tape.emit_rr(2, 223, 0) == 1) &&
+        (self.tape.emit_rr(2, 0, 208) == 1) &&
+        (self.tape.emit_rr(2, 2, 224) == 1) &&
+        (self.emit_word_helper(OmegaBinaryOperatorKind::ShiftRight) == 1) &&
+        (self.tape.emit_rr(2, 222, 0) == 1) &&
+        (self.tape.emit_rr(2, 0, 209) == 1) &&
+        (self.tape.emit_imm(2, 64, 0) == 1) &&
+        (self.tape.emit_rr(4, 2, 224) == 1) &&
+        (self.emit_word_helper(OmegaBinaryOperatorKind::ShiftLeft) == 1) &&
+        (self.tape.emit_rr(3, 222, 0) == 1) &&
+        (self.tape.emit_rr(2, 208, 222) == 1) &&
+        (self.tape.emit_rr(2, 209, 223) == 1) &&
+        (self.tape.define_label(after_shift) == 1) &&
+        (self.tape.emit_rx_label(13, 205, is_zero) == 1) &&
+        (self.tape.emit_imm(0, -1, -1) == 1) &&
+        (self.tape.emit_rr(2, 2, 0) == 1) &&
+        (self.tape.emit_rr(4, 2, 208) == 1) &&
+        (self.tape.emit_rr(2, 208, 2) == 1) &&
+        (self.tape.emit_rr(2, 2, 0) == 1) &&
+        (self.tape.emit_rr(4, 2, 209) == 1) &&
+        (self.tape.emit_rr(2, 209, 2) == 1) &&
         (self.tape.define_label(is_zero) == 1) &&
         (self.tape.emit_rr(11, 225, 208) == 1) &&
         (self.tape.emit_rr(2, 0, 225) == 1) &&

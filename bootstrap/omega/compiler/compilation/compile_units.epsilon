@@ -18,7 +18,8 @@ machine OmegaScalarCompiler::crash_effect(@mutable self, source: @[u8], row: Ome
 machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owner: i32) -> i32 {
     transition true { true -> next(self.parser.machine_items[owner].first_state) }
     machine next(index: i32) {
-        transition index < self.parser.machine_items[owner].first_state + self.parser.machine_items[owner].state_count {
+        transition (index < self.parser.machine_items[owner].first_state + self.parser.machine_items[owner].state_count) &&
+            ((index == self.parser.machine_items[owner].first_state) || (self.is_vm_machine(source, owner) == 0)) {
             true -> signature(index, self.parser.machine_states[self.local_state_row(index)])
             _ -> 1
         }
@@ -377,6 +378,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.console_byte_read = -1;
     self.console_io_result = -1;
     self.entry_unit = entry_unit;
+    self.entry_scoped_subject = self.is_multi_entry_target(source);
     self.status = OmegaScalarCompilationStatus::Pending;
     self.diagnostic_offset = 0;
     self.literal_offset = 0;
@@ -416,6 +418,9 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.wide128_helper_labels[7] = -1;
     self.wide128_helper_labels[8] = -1;
     self.wide128_helper_labels[9] = -1;
+    self.wide128_helper_labels[10] = -1;
+    self.wide128_helper_labels[11] = -1;
+    self.wide128_helper_labels[12] = -1;
     self.wide128_count = 0;
     self.state_invocation_count = 0;
     self.layout_depth = 0;
@@ -1206,7 +1211,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine bind_and_check_mono_state(index: i32, state_index: i32, mono: OmegaMonoMachine) {
-        let entry_local: i32 = self.mono_state_local_row[mono.entry_state - 57344];
+        let entry_local: i32 = self.mono_state_local_row[mono.entry_state - 65536];
         self.bind_mono_state_params(self.active_mono_id, entry_local, self.local_state_row(state_index));
         transition true { true -> state_body(index, state_index) }
     }
@@ -1672,14 +1677,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         row: OmegaTransitionStatementSyntax) {
         // A checked Boolean subject has exactly two values. An earlier
         // explicit false arm leaves true, and an earlier true arm leaves false.
-        transition (self.cell_types[294912 + row.subject] == 1) && ((covered == 1) || (covered == 2)) {
+        transition (self.cell_types[458752 + row.subject] == 1) && ((covered == 1) || (covered == 2)) {
             true -> dynamic_target_fact(index, state_index, first, last, arm, 3, covered == 1)
             _ -> dynamic_target(index, state_index, first, last, arm, 3)
         }
     }
     machine dynamic_boolean_type(index: i32, state_index: i32, first: i32, last: i32,
         arm: i32, covered: i32, row: OmegaTransitionStatementSyntax) {
-        transition self.cell_types[294912 + row.subject] == 1 {
+        transition self.cell_types[458752 + row.subject] == 1 {
             true -> dynamic_boolean(index, state_index, first, last, arm, covered, row.guard.boolean)
             _ -> reject(-1, 4, row.guard.start)
         }
@@ -1687,7 +1692,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine dynamic_integer(index: i32, state_index: i32, first: i32, last: i32,
         arm: i32, covered: i32, row: OmegaTransitionStatementSyntax) {
         let row_index: i32 = self.parser.statements[self.parser.machine_states[self.local_state_row(state_index)].first_statement + arm].item_index;
-        transition self.check_integer_guard(source, row_index, row, self.cell_types[294912 + row.subject]) {
+        transition self.check_integer_guard(source, row_index, row, self.cell_types[458752 + row.subject]) {
             1 -> dynamic_target(index, state_index, first, last, arm, covered)
             _ -> audit_fail()
         }
@@ -2074,7 +2079,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine release_unit_cell(index: i32) {
         let id: i32 = self.cell_ids[index];
-        transition (id < 229376) || (id >= 262144) {
+        transition (id < 262144) || (id >= 393216) {
             true -> release_unit_cell_clear(index, id)
             _ -> release_unit_cells(index + 1)
         }
@@ -2208,7 +2213,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine release_mono_cell(mono_id: i32, idx: i32, id: i32) {
-        transition (id < 229376) || (id >= 262144) {
+        transition (id < 262144) || (id >= 393216) {
             true -> clear_mono_cell(mono_id, idx, id)
             _ -> release_mono_cells(mono_id, idx + 1)
         }

@@ -3,8 +3,8 @@
 // compacted units are consumed before another unit reuses them.
 data OmegaTerminalLoanUses {
     first_invocation: i32;
-    unknown: [i32; 65536];
-    forwarded: [i32; 262144];
+    unknown: [i32; 98304];
+    forwarded: [i32; 393216];
 }
 
 machine OmegaScalarCompiler::clear_terminal_loan_uses(@mutable self, state: i32) {
@@ -91,7 +91,7 @@ machine OmegaScalarCompiler::finish_local_transfers(@mutable self, first: i32) {
         }
     }
     machine local(index: i32, row: OmegaStateInvocation, offset: i32, slot: i32, place: i32) {
-        transition (self.place_roots[place] >= 262144) && (self.place_roots[place] < 278528) &&
+        transition (self.place_roots[place] >= 393216) && (self.place_roots[place] < 425984) &&
             (self.place_indirect[place] == 0) && (self.terminal_loans.unknown[row.target] == 0) && (self.terminal_loans.forwarded[slot] == 0) {
             true -> arguments(index, row, offset + 1)
             _ -> edge(index + 1)

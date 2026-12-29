@@ -119,7 +119,7 @@ machine OmegaScalarCompiler::signed_i32_literal_ok(@mutable self, expression: i3
     }
     machine wide(low: i32, high: i32) {
         return ((high == 0) && (low >= 0)) ||
-            ((self.cell_types[294912 + expression] == 65) && (high == -1) && (low < 0) && (low > -2147483648));
+            ((self.cell_types[458752 + expression] == 65) && (high == -1) && (low < 0) && (low > -2147483648));
     }
 }
 

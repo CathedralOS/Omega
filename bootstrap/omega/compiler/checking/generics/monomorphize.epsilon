@@ -16,15 +16,15 @@ machine OmegaScalarCompiler::reset_monomorphization(@mutable self) {
     self.mono_data_payload_count = 0;
     self.mono_data_template_count = 0;
     self.mono_data_instance_count = 0;
-    self.mono_field_top = 63488;
-    self.mono_case_top = 16384;
-    self.mono_payload_top = 65536;
+    self.mono_field_top = 129024;
+    self.mono_case_top = 32768;
+    self.mono_payload_top = 131072;
     self.mono_eval_depth = 0;
     self.mono_machine_template_count = 0;
     self.mono_machine_param_node_count = 0;
     self.mono_machine_count = 0;
-    self.mono_state_next = 57344;
-    self.mono_param_next = 229376;
+    self.mono_state_next = 65536;
+    self.mono_param_next = 262144;
     self.active_mono_count = 0;
     self.vm_alloc_label = -1;
     self.vm_zero_label = -1;
@@ -502,7 +502,7 @@ machine OmegaScalarCompiler::capture_generic_data_template(
 ) -> i32 {
     let row: OmegaDataSyntax = self.parser.data_items[owner];
     let tmpl_id: i32 = self.mono_data_template_count;
-    transition tmpl_id < 2048 {
+    transition tmpl_id < 4096 {
         true -> init(row, tmpl_id)
         _ -> unsupported(row.start)
     }
@@ -544,7 +544,7 @@ machine OmegaScalarCompiler::capture_generic_data_template(
         }
     }
     machine capture_field_room(row: OmegaDataSyntax, id: i32, offset: i32) {
-        transition self.mono_data_field_count < 16384 {
+        transition self.mono_data_field_count < 32768 {
             true -> capture_field(row, id, offset, self.parser.data_fields[row.first_field + offset])
             _ -> unsupported(row.start)
         }
@@ -578,7 +578,7 @@ machine OmegaScalarCompiler::capture_generic_data_template(
         }
     }
     machine capture_case_room(row: OmegaDataSyntax, id: i32, offset: i32) {
-        transition self.mono_data_case_count < 4096 {
+        transition self.mono_data_case_count < 8192 {
             true -> capture_case(row, id, offset, self.parser.data_cases[row.first_case + offset])
             _ -> unsupported(row.start)
         }
@@ -598,7 +598,7 @@ machine OmegaScalarCompiler::capture_generic_data_template(
         }
     }
     machine capture_payload_room(row: OmegaDataSyntax, id: i32, case_off: i32, crow: OmegaDataCaseSyntax, poff: i32) {
-        transition self.mono_data_payload_count < 16384 {
+        transition self.mono_data_payload_count < 32768 {
             true -> capture_payload(row, id, case_off, crow, poff, self.parser.data_payload_fields[crow.first_payload_field + poff])
             _ -> unsupported(row.start)
         }
@@ -946,7 +946,7 @@ machine OmegaScalarCompiler::intern_generic_data(
     }
     machine allocate(tmpl: OmegaMonoDataTemplate, norm_args: OmegaMonoArgs) {
         let slot: i32 = self.parser.data_count + self.application_count;
-        transition (slot < 16384) && (self.mono_data_instance_count < 4096) {
+        transition (slot < 16384) && (self.mono_data_instance_count < 8192) {
             true -> install(tmpl, slot, self.mono_data_instance_count, norm_args)
             _ -> 0
         }
@@ -1090,7 +1090,7 @@ machine OmegaScalarCompiler::intern_generic_data(
     }
     machine store_payload(tmpl: OmegaMonoDataTemplate, slot: i32, first: i32, case_off: i32,
         ct: OmegaMonoDataCaseTemplate, pfirst: i32, poff: i32, pdst: i32, kind: i32) {
-        self.field_types[65536 + pdst] = kind;
+        self.field_types[131072 + pdst] = kind;
         transition true { true -> populate_payload(tmpl, slot, first, case_off, ct, pfirst, poff + 1) }
     }
     machine finish_layout(slot: i32) {
@@ -1213,7 +1213,7 @@ machine OmegaScalarCompiler::capture_generic_machine_template(
     let item: OmegaMachineSyntax = self.parser.machine_items[owner];
     let tmpl_id: i32 = self.mono_machine_template_count;
     transition (type_count > 0) && (item.is_bodyless == 0) && (item.is_boundary == 0) &&
-        (tmpl_id < 2048) && (self.mono_machine_param_node_count + row.parameter_count <= 16384) {
+        (tmpl_id < 4096) && (self.mono_machine_param_node_count + row.parameter_count <= 32768) {
         true -> init(type_count, item, tmpl_id)
         _ -> 0
     }
@@ -1312,7 +1312,7 @@ machine OmegaScalarCompiler::capture_generic_machine_template(
 }
 
 // Resolve explicit concrete type arguments on a generic machine call and intern
-// (or reuse) the concrete monomorphized entry state ID (>= 57344).
+// (or reuse) the concrete monomorphized entry state ID (>= 65536).
 // Returns -1 on failure (wrong arity, non-copy arg for [copy], unsupported).
 machine OmegaScalarCompiler::instantiate_generic_machine_call(
     @mutable self, source: @[u8], callee: i32, first_arg: i32, arg_count: i32
@@ -1381,9 +1381,9 @@ machine OmegaScalarCompiler::intern_mono_machine(
     machine allocate(tmpl: OmegaMonoMachineTemplate) {
         let entry: i32 = self.mono_state_next;
         let first_p: i32 = self.mono_param_next;
-        transition (self.mono_machine_count < 2048) &&
-            (entry + tmpl.state_count <= 65536) &&
-            (first_p + tmpl.param_count <= 262144) {
+        transition (self.mono_machine_count < 8192) &&
+            (entry + tmpl.state_count <= 98304) &&
+            (first_p + tmpl.param_count <= 393216) {
             true -> eval_return(tmpl, entry, first_p)
             _ -> -1
         }
@@ -1416,9 +1416,9 @@ machine OmegaScalarCompiler::intern_mono_machine(
         self.state_owners[entry] = callee;
         self.copy_binders[entry].start = 0;
         self.copy_binders[entry].end = 0;
-        self.mono_state_first_param[entry - 57344] = first_p;
-        self.mono_state_param_count[entry - 57344] = tmpl.param_count;
-        self.mono_state_machine_id[entry - 57344] = id;
+        self.mono_state_first_param[entry - 65536] = first_p;
+        self.mono_state_param_count[entry - 65536] = tmpl.param_count;
+        self.mono_state_machine_id[entry - 65536] = id;
         transition tmpl.return_view_input >= 0 {
             true -> set_view_input(tmpl, id, entry, first_p)
             _ -> set_view_other(tmpl, id, entry, first_p)
@@ -1479,7 +1479,7 @@ machine OmegaScalarCompiler::intern_mono_machine(
         let st: i32 = entry + offset;
         self.state_labels[st] = lbl;
         self.state_owners[st] = callee;
-        self.mono_state_machine_id[st - 57344] = id;
+        self.mono_state_machine_id[st - 65536] = id;
         self.copy_binders[st].start = 0;
         self.copy_binders[st].end = 0;
         transition true { true -> reserve_labels(tmpl, id, entry, offset + 1) }
@@ -1586,9 +1586,9 @@ machine OmegaScalarCompiler::prepare_mono_machine_states(
     machine setup_state(item: OmegaMonoMachine, entry_local: i32, offset: i32, st: i32, lrow: i32) {
         let srow: OmegaMachineStateSyntax = self.parser.machine_states[lrow];
         let tmpl_st: i32 = self.parser.machine_items[item.owner].first_state + offset;
-        self.mono_state_local_row[st - 57344] = lrow;
-        self.mono_state_name_start[st - 57344] = srow.name.start;
-        self.mono_state_param_count[st - 57344] = srow.parameter_count;
+        self.mono_state_local_row[st - 65536] = lrow;
+        self.mono_state_name_start[st - 65536] = srow.name.start;
+        self.mono_state_param_count[st - 65536] = srow.parameter_count;
         self.bind_mono_state_params(mono_id, entry_local, lrow);
         transition offset == 0 {
             true -> bind_entry_param_syntax(item, entry_local, st, tmpl_st, srow, 0)
@@ -1602,19 +1602,19 @@ machine OmegaScalarCompiler::prepare_mono_machine_states(
         }
     }
     machine store_entry_psyn(item: OmegaMonoMachine, entry_local: i32, st: i32, tmpl_st: i32, srow: OmegaMachineStateSyntax, p: i32) {
-        let slot: i32 = self.mono_state_first_param[st - 57344] + p;
-        self.mono_param_syntax_row[slot - 229376] = self.parameter_syntax_row(self.state_first_parameter(tmpl_st) + p);
+        let slot: i32 = self.mono_state_first_param[st - 65536] + p;
+        self.mono_param_syntax_row[slot - 262144] = self.parameter_syntax_row(self.state_first_parameter(tmpl_st) + p);
         transition true { true -> bind_entry_param_syntax(item, entry_local, st, tmpl_st, srow, p + 1) }
     }
     machine setup_nested(item: OmegaMonoMachine, entry_local: i32, offset: i32, st: i32, tmpl_st: i32, lrow: i32, srow: OmegaMachineStateSyntax) {
         let first_p: i32 = self.mono_param_next;
-        transition first_p + srow.parameter_count <= 262144 {
+        transition first_p + srow.parameter_count <= 393216 {
             true -> nested_return(item, entry_local, offset, st, tmpl_st, srow, first_p)
             _ -> 0
         }
     }
     machine nested_return(item: OmegaMonoMachine, entry_local: i32, offset: i32, st: i32, tmpl_st: i32, srow: OmegaMachineStateSyntax, first_p: i32) {
-        self.mono_state_first_param[st - 57344] = first_p;
+        self.mono_state_first_param[st - 65536] = first_p;
         self.mono_param_next = first_p + srow.parameter_count;
         transition srow.has_return_type {
             1 -> nested_ret_type(item, entry_local, offset, st, tmpl_st, srow, first_p, self.signature_type(source, srow.return_type))
@@ -1639,7 +1639,7 @@ machine OmegaScalarCompiler::prepare_mono_machine_states(
     machine nested_param_type(item: OmegaMonoMachine, entry_local: i32, offset: i32, st: i32, tmpl_st: i32,
         srow: OmegaMachineStateSyntax, first_p: i32, p: i32) {
         let slot: i32 = first_p + p;
-        self.mono_param_syntax_row[slot - 229376] = self.parameter_syntax_row(self.state_first_parameter(tmpl_st) + p);
+        self.mono_param_syntax_row[slot - 262144] = self.parameter_syntax_row(self.state_first_parameter(tmpl_st) + p);
         let kind: i32 = self.parameter_type(source, slot);
         self.parameter_types[slot] = kind;
         transition (kind > 0) && (self.require_cell(source, st, slot, kind) == 1) {

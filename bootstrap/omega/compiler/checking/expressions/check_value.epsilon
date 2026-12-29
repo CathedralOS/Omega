@@ -382,7 +382,7 @@ machine OmegaScalarCompiler::check_argument_list(
     machine storage(offset: i32) {
         let kind: i32 = self.argument_carrier(profile, offset);
         transition ((offset + 1 == count) && (omega_value_is_indirect(kind) == 0)) ||
-            (self.require_cell(source, state_index, 278528 + first_argument + offset, kind) == 1) {
+            (self.require_cell(source, state_index, 425984 + first_argument + offset, kind) == 1) {
             true -> value(offset, kind)
             _ -> 0
         }
@@ -427,7 +427,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine value_storage_cell(row: OmegaExpressionSyntax) {
-        transition self.require_cell(source, state_index, 294912 + expression, expected) {
+        transition self.require_cell(source, state_index, 458752 + expression, expected) {
             1 -> expression_kind(row)
             _ -> 0
         }
@@ -503,7 +503,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine membership_available(row: OmegaExpressionSyntax, kind: i32, subject: i32) {
-        transition self.require_cell(source, state_index, 294912 + subject, kind) == 1 {
+        transition self.require_cell(source, state_index, 458752 + subject, kind) == 1 {
             true -> membership_retain(row, kind, subject)
             _ -> 0
         }
@@ -542,7 +542,7 @@ machine OmegaScalarCompiler::check_value(
     machine match_pattern_phase(row: OmegaExpressionSyntax) {
         transition row.payload2 {
             1 -> match_pattern_first(row, self.expression_type(source, owner, state_index, before, row.payload0))
-            _ -> match_pattern_arm(row, self.cell_types[294912 + row.payload0])
+            _ -> match_pattern_arm(row, self.cell_types[458752 + row.payload0])
         }
     }
     machine match_pattern_first(row: OmegaExpressionSyntax, kind: i32) {
@@ -1072,7 +1072,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine checked_call(call: OmegaCallExpressionSyntax, target: i32) {
-        transition target >= 57344 {
+        transition target >= 65536 {
             true -> invoke(call, target, -1, 0)
             _ -> checked_ordinary_call(call, target)
         }
@@ -1194,21 +1194,21 @@ machine OmegaScalarCompiler::check_value(
     }
     machine io_read_in(call: OmegaCallExpressionSyntax) {
         transition (call.argument_count == 0) && (expected == 64) {
-            true -> retain(OmegaCheckedValueKind::IoIntrinsic, 16384 + self.parser.expressions[expression].payload0)
+            true -> retain(OmegaCheckedValueKind::IoIntrinsic, 65536 + self.parser.expressions[expression].payload0)
             _ -> rejected(call.start)
         }
     }
     machine io_write_out(call: OmegaCallExpressionSyntax) {
         transition (call.argument_count == 1) && (expected == 64) &&
             (self.check_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument], 64) == 1) {
-            true -> retain(OmegaCheckedValueKind::IoIntrinsic, 32768 + self.parser.expressions[expression].payload0)
+            true -> retain(OmegaCheckedValueKind::IoIntrinsic, 131072 + self.parser.expressions[expression].payload0)
             _ -> rejected(call.start)
         }
     }
     machine io_byte_get(call: OmegaCallExpressionSyntax, io_id: i32) {
         transition (call.argument_count == 1) && (expected == 8) &&
             (self.check_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument], 64) == 1) {
-            true -> retain(OmegaCheckedValueKind::IoIntrinsic, io_id * 16384 + self.parser.expressions[expression].payload0)
+            true -> retain(OmegaCheckedValueKind::IoIntrinsic, io_id * 65536 + self.parser.expressions[expression].payload0)
             _ -> rejected(call.start)
         }
     }
@@ -1237,30 +1237,30 @@ machine OmegaScalarCompiler::check_value(
     }
     machine stream_input(call: OmegaCallExpressionSyntax) {
         transition (call.argument_count == 0) && (call.acknowledgements == 1) && (expected == 33) {
-            true -> retain(OmegaCheckedValueKind::IoIntrinsic, 9 * 16384)
+            true -> retain(OmegaCheckedValueKind::IoIntrinsic, 9 * 65536)
             _ -> rejected(call.start)
         }
     }
     machine console_read_call(call: OmegaCallExpressionSyntax) {
         // Keep the full expression ID at emission. Only a call row can be
-        // packed into the low 14 bits of an intrinsic payload.
+        // packed into the low 16 bits of an intrinsic payload.
         transition (self.check_console_read(source, owner, state_index, call, expected) == 1) &&
-            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
-            true -> retain(OmegaCheckedValueKind::IoIntrinsic, 6 * 16384)
+            (self.require_cell(source, state_index, 458752 + expression, expected) == 1) {
+            true -> retain(OmegaCheckedValueKind::IoIntrinsic, 6 * 65536)
             _ -> 0
         }
     }
     machine console_read_stdin_bytes_call(call: OmegaCallExpressionSyntax) {
         transition (self.check_console_read_stdin_bytes(source, owner, state_index, before, call, expected) == 1) &&
-            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
-            true -> retain(OmegaCheckedValueKind::IoIntrinsic, 7 * 16384)
+            (self.require_cell(source, state_index, 458752 + expression, expected) == 1) {
+            true -> retain(OmegaCheckedValueKind::IoIntrinsic, 7 * 65536)
             _ -> 0
         }
     }
     machine console_write_stdout_bytes_call(call: OmegaCallExpressionSyntax) {
         transition (self.check_console_write_stdout_bytes(source, owner, state_index, before, call, expected) == 1) &&
-            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
-            true -> retain(OmegaCheckedValueKind::IoIntrinsic, 8 * 16384)
+            (self.require_cell(source, state_index, 458752 + expression, expected) == 1) {
+            true -> retain(OmegaCheckedValueKind::IoIntrinsic, 8 * 65536)
             _ -> 0
         }
     }
@@ -1358,6 +1358,19 @@ machine OmegaScalarCompiler::check_value(
     machine signed_div_mod_zero(row: OmegaBinaryExpressionSyntax, divisor: i32) {
         transition (self.signed_i32_literal_ok(divisor) == 1) && (self.signed_i32_literal_value(divisor) == 0) {
             true -> rejected(row.operator_start)
+            _ -> signed_div_mod_wide_zero(row, divisor)
+        }
+    }
+    machine signed_div_mod_wide_zero(row: OmegaBinaryExpressionSyntax, divisor: i32) {
+        transition self.value_kinds[divisor] {
+            OmegaCheckedValueKind::Wide128Literal -> signed_div_mod_wide_slot(row, self.value_payloads[divisor])
+            _ -> signed_div_mod_width(row)
+        }
+    }
+    machine signed_div_mod_wide_slot(row: OmegaBinaryExpressionSyntax, slot: i32) {
+        transition (self.wide128_w0[slot] == 0) && (self.wide128_w1[slot] == 0) &&
+            (self.wide128_w2[slot] == 0) && (self.wide128_w3[slot] == 0) {
+            true -> rejected(row.operator_start)
             _ -> signed_div_mod_width(row)
         }
     }
@@ -1377,17 +1390,31 @@ machine OmegaScalarCompiler::check_value(
     machine div_mod_divisor(row: OmegaBinaryExpressionSyntax, divisor: i32) {
         transition self.value_kinds[divisor] {
             OmegaCheckedValueKind::Literal -> div_mod_literal(row, self.value_payloads[divisor])
-            _ -> retain(OmegaCheckedValueKind::WordOperation, expression)
+            OmegaCheckedValueKind::Wide128Literal -> div_mod_wide128_literal(row, self.value_payloads[divisor])
+            _ -> div_mod_retain()
         }
     }
     machine div_mod_literal(row: OmegaBinaryExpressionSyntax, value: i32) {
         transition value == 0 {
             true -> rejected(row.operator_start)
+            _ -> div_mod_retain()
+        }
+    }
+    machine div_mod_wide128_literal(row: OmegaBinaryExpressionSyntax, slot: i32) {
+        transition (self.wide128_w0[slot] == 0) && (self.wide128_w1[slot] == 0) &&
+            (self.wide128_w2[slot] == 0) && (self.wide128_w3[slot] == 0) {
+            true -> rejected(row.operator_start)
+            _ -> div_mod_retain()
+        }
+    }
+    machine div_mod_retain() {
+        transition expected == 128 {
+            true -> retain(OmegaCheckedValueKind::Wide128Binary, expression)
             _ -> retain(OmegaCheckedValueKind::WordOperation, expression)
         }
     }
     machine unsigned_shift(row: OmegaBinaryExpressionSyntax) {
-        let width: i32 = omega_unsigned_width(expected);
+        let width: i32 = omega_unsigned_width(expected) + (expected == 129) * 128;
         transition width > 0 {
             true -> count_type(row, width, self.expression_type(source, owner, state_index, before, row.right))
             _ -> wrapping_shift(row)
@@ -1429,7 +1456,7 @@ machine OmegaScalarCompiler::check_value(
         transition count == 0 { true -> shift_operands(row, width, expected) _ -> typed_count(row, width, count) }
     }
     machine typed_count(row: OmegaBinaryExpressionSyntax, width: i32, count: i32) {
-        transition (omega_unsigned_width(count) > 0) || (count == 33) {
+        transition (omega_unsigned_width(count) > 0) || (omega_signed_width(count) > 0) {
             true -> shift_operands(row, width, count)
             _ -> unsupported(row.operator_start)
         }
@@ -1442,8 +1469,8 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine checked_shift(width: i32) {
-        transition expected == 128 {
-            true -> retain(OmegaCheckedValueKind::Wide128Binary, expression)
+        transition omega_is_wide_int(expected) {
+            1 -> retain(OmegaCheckedValueKind::Wide128Binary, expression)
             _ -> retain(OmegaCheckedValueKind::WordOperation, width)
         }
     }
@@ -1793,7 +1820,9 @@ machine OmegaScalarCompiler::check_value(
     }
     machine primitive_comparison(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
         transition (left >= 0) && (right >= 0) && (left < 1000000) && (right < 1000000) &&
-            (left != 2) && (right != 2) {
+            (left != 2) && (right != 2) &&
+            (left != omega_f32_carrier()) && (left != omega_f64_carrier()) &&
+            (right != omega_f32_carrier()) && (right != omega_f64_carrier()) {
             true -> comparison_peer(row, left, right)
             _ -> unsupported(row.operator_start)
         }

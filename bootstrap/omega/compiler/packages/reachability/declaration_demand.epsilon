@@ -32,11 +32,49 @@ data OmegaDeclarationDemand {
     type_top: i32;
 }
 
+// When a package ships multiple entry points (e.g. both `main.omg` and an
+// alternate target like `alpha_main.omg`) and compilation selects the
+// non-`main.omg` entry unit, scope subject demand to the selected entry unit
+// (plus its transitive `use` / declaration closure and Build providers) so
+// unrelated hosted siblings in the same package are not pulled in.
+machine OmegaScalarCompiler::is_multi_entry_target(@mutable self, source: @[u8]) -> i32 {
+    transition (self.entry_unit >= 0) && (self.entry_unit < self.parser.sources.unit_count) {
+        true -> check_entry(self.parser.sources.units[self.entry_unit].package,
+            self.parser.sources.units[self.entry_unit].path)
+        _ -> 0
+    }
+    machine check_entry(pkg: i32, path: OmegaRelativeSpan) {
+        transition self.span_equals(source, path.start, path.end, "main.omg") {
+            1 -> 0
+            _ -> scan(pkg, 0)
+        }
+    }
+    machine scan(pkg: i32, unit: i32) {
+        transition unit < self.parser.sources.unit_count {
+            true -> check_unit(pkg, unit, self.parser.sources.units[unit])
+            _ -> 0
+        }
+    }
+    machine check_unit(pkg: i32, unit: i32, row: OmegaSourceUnit) {
+        transition (unit != self.entry_unit) && (row.package == pkg) &&
+            (self.span_equals(source, row.path.start, row.path.end, "main.omg") == 1) {
+            true -> 1
+            _ -> scan(pkg, unit + 1)
+        }
+    }
+}
+
 machine OmegaScalarCompiler::is_subject_unit(@mutable self, unit: i32) -> i32 {
     transition (self.entry_unit >= 0) && (self.entry_unit < self.parser.sources.unit_count) &&
         (unit >= 0) && (unit < self.parser.sources.unit_count) {
-        true -> self.parser.sources.units[unit].package == self.parser.sources.units[self.entry_unit].package
+        true -> check_scope()
         _ -> 1
+    }
+    machine check_scope() {
+        transition self.entry_scoped_subject {
+            1 -> unit == self.entry_unit
+            _ -> self.parser.sources.units[unit].package == self.parser.sources.units[self.entry_unit].package
+        }
     }
 }
 

@@ -186,7 +186,9 @@ machine OmegaScalarCompiler::fixed_array_row(@mutable self, kind: i32) -> i32 {
             (row >= 16384) && (row < 73728 + self.construction.result_shape_count)) ||
             ((row >= 49152) && (row - 49152 < self.construction.parameter_shape_count)) ||
             ((row >= 65536) && (row < 73728)) ||
-            ((row >= 90112) && (row - 90112 < self.construction.element_shape_count)) {
+            ((row >= 90112) && (row - 90112 < self.construction.element_shape_count)) ||
+            ((self.parser.build_type_pool_active == 0) && (row >= 94208) &&
+            (row - 94208 < self.parser.build_array_count)) {
             true -> row
             _ -> -1
         }
@@ -206,14 +208,22 @@ machine OmegaScalarCompiler::array_handle(@mutable self, syntax: i32) -> i32 {
 machine OmegaScalarCompiler::array_syntax(@mutable self, handle: i32) -> i32 {
     transition handle < 16384 {
         true -> handle
-        _ -> self.parser.build_array_types[handle - 16384]
+        _ -> pooled()
+    }
+    machine pooled() {
+        transition handle >= 94208 {
+            true -> self.parser.build_array_types[handle - 94208]
+            _ -> self.parser.build_array_types[handle - 16384]
+        }
     }
 }
 
 machine OmegaScalarCompiler::uses_stored_array_shape(@mutable self, row: i32) -> i32 {
     // Build owns syntax handles through 65535. Product can reuse that
     // range for retained shapes after the parser leaves the Build pool.
-    return (row >= 16384) && ((self.parser.build_type_pool_active == 0) || (row >= 65536));
+    // Non-Build units exceeding 16384 type rows place high syntax array
+    // handles in 94208..98303 so they never collide with stored shapes.
+    return (row >= 16384) && (row < 94208) && ((self.parser.build_type_pool_active == 0) || (row >= 65536));
 }
 
 machine OmegaScalarCompiler::array_element_kind(@mutable self, source: @[u8], array: i32) -> i32 {

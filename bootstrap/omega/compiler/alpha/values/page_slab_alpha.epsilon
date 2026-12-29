@@ -185,7 +185,7 @@ machine OmegaScalarCompiler::check_slab_expr_call(
         transition (call.machine_argument_count == 0) && (call.argument_count == arity) &&
             (ret_ty > 0) && (ret_ty == expected) &&
             (self.check_argument_list(source, owner, state_index, before, call.first_argument, arity, OmegaArgumentProfile::State(target, 0), 0) == 1) &&
-            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
+            (self.require_cell(source, state_index, 458752 + expression, expected) == 1) {
             true -> retain(0, 0, ret_ty)
             _ -> reject()
         }
@@ -236,7 +236,7 @@ machine OmegaScalarCompiler::check_slab_expr_call(
     }
     machine check_mono1_rest(arity: i32, elem: i32, stride: i32, ret_ty: i32) {
         transition ((arity == 1) || (self.check_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument + 1], 64) == 1)) &&
-            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
+            (self.require_cell(source, state_index, 458752 + expression, expected) == 1) {
             true -> retain(elem, stride, ret_ty)
             _ -> reject()
         }
@@ -297,7 +297,7 @@ machine OmegaScalarCompiler::check_slab_expr_call(
     }
     machine finish_hetero8(ret_ty: i32, strides: OmegaMonoArgs) {
         let slot: i32 = self.slab_hetero_count;
-        transition self.require_cell(source, state_index, 294912 + expression, expected) {
+        transition self.require_cell(source, state_index, 458752 + expression, expected) {
             1 -> store_hetero8(slot, ret_ty, strides)
             _ -> 0
         }

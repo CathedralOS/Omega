@@ -190,7 +190,7 @@ machine OmegaScalarCompiler::check_place_syntax(
         }
     }
     machine payload(row: OmegaExpressionSyntax, field: i32, subject: i32) {
-        self.place_roots[expression] = 294912 + subject;
+        self.place_roots[expression] = 458752 + subject;
         self.place_offsets[expression] = self.field_offsets[field];
         self.place_fields[expression] = field;
         self.place_indirect[expression] = 0;
@@ -210,9 +210,9 @@ machine OmegaScalarCompiler::check_place_syntax(
         self.place_indirect[expression] = 0;
         self.place_writable[expression] = 0;
         self.place_fields[expression] = -1;
-        transition cell < 262144 {
+        transition cell < 393216 {
             true -> type(row, self.parameter_types[cell])
-            _ -> local(row, self.parser.local_data_statements[cell - 262144])
+            _ -> local(row, self.parser.local_data_statements[cell - 393216])
         }
     }
     machine local(row: OmegaExpressionSyntax, local: OmegaLocalDataStatementSyntax) {
@@ -346,7 +346,7 @@ machine OmegaScalarCompiler::check_place_syntax(
         }
     }
     machine payload_slot(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan, field: i32) {
-        transition field >= 65536 {
+        transition field >= 131072 {
             true -> payload_access(row, offset, declaration, name, field)
             _ -> missing(name.start)
         }
@@ -514,9 +514,9 @@ machine OmegaScalarCompiler::resolve_path_fixed_array_length(
         }
     }
     machine place_binding(row: OmegaExpressionSyntax, cell: i32) {
-        transition cell < 262144 {
+        transition cell < 393216 {
             true -> place_type(row, cell, self.parameter_types[cell])
-            _ -> place_local(row, cell, self.parser.local_data_statements[cell - 262144])
+            _ -> place_local(row, cell, self.parser.local_data_statements[cell - 393216])
         }
     }
     machine place_local(row: OmegaExpressionSyntax, cell: i32, decl: OmegaLocalDataStatementSyntax) {
@@ -787,7 +787,7 @@ machine OmegaScalarCompiler::check_array_literal(
 
 machine OmegaScalarCompiler::emit_array_literal(@mutable self, expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    let home: i32 = self.cell_address(294912 + expression);
+    let home: i32 = self.cell_address(458752 + expression);
     transition true { true -> elements(row, home, self.index_plans[expression].stride, 0) }
     machine elements(row: OmegaExpressionSyntax, home: i32, stride: i32, index: i32) {
         transition index < row.payload1 {
@@ -807,8 +807,8 @@ machine OmegaScalarCompiler::emit_array_literal(@mutable self, expression: i32) 
 
 machine OmegaScalarCompiler::emit_quoted_bytes_array(@mutable self, expression: i32) -> i32 {
     let count: i32 = self.parser.expressions[expression].payload2;
-    let home: i32 = self.cell_address(294912 + expression);
-    transition self.emit_zero_cell(294912 + expression) {
+    let home: i32 = self.cell_address(458752 + expression);
+    transition self.emit_zero_cell(458752 + expression) {
         1 -> copy(count, home)
         _ -> 0
     }
@@ -1229,7 +1229,7 @@ machine OmegaScalarCompiler::emit_record_literal(@mutable self, expression: i32)
         _ -> select_case(row)
     }
     machine zero(row: OmegaStructLiteralSyntax) {
-        transition self.emit_zero_cell(294912 + expression) {
+        transition self.emit_zero_cell(458752 + expression) {
             1 -> select_case(row)
             _ -> 0
         }
@@ -1249,14 +1249,14 @@ machine OmegaScalarCompiler::emit_record_literal(@mutable self, expression: i32)
     machine field(row: OmegaStructLiteralSyntax, offset: i32) {
         transition offset < row.field_count {
             true -> try_field_run(row, offset)
-            _ -> self.emit_cell_address(0, self.cell_address(294912 + expression))
+            _ -> self.emit_cell_address(0, self.cell_address(458752 + expression))
         }
     }
     machine try_field_run(row: OmegaStructLiteralSyntax, offset: i32) {
         let slot: i32 = row.first_field + offset;
         let def: i32 = self.struct_field_slots[slot];
         let size: i32 = self.field_extents[def];
-        let dst_off: i32 = self.cell_address(294912 + expression) + self.field_offsets[def];
+        let dst_off: i32 = self.cell_address(458752 + expression) + self.field_offsets[def];
         let src_off: i32 = self.direct_word_source_offset(
             self.parser.struct_literal_fields[slot].value, self.field_types[def], size);
         transition (offset + 1 < row.field_count) && (src_off >= 0) && ((dst_off % 8) == 0) {
@@ -1274,7 +1274,7 @@ machine OmegaScalarCompiler::emit_record_literal(@mutable self, expression: i32)
         let slot: i32 = row.first_field + cursor;
         let def: i32 = self.struct_field_slots[slot];
         let size: i32 = self.field_extents[def];
-        transition (self.cell_address(294912 + expression) + self.field_offsets[def] == dst_off + bytes) &&
+        transition (self.cell_address(458752 + expression) + self.field_offsets[def] == dst_off + bytes) &&
             (self.direct_word_source_offset(self.parser.struct_literal_fields[slot].value, self.field_types[def], size) == src_off + bytes) {
             true -> scan_field_run(row, start, cursor + 1, src_off, dst_off, bytes + size)
             _ -> finish_field_run(row, start, cursor, src_off, dst_off, bytes)
@@ -1301,7 +1301,7 @@ machine OmegaScalarCompiler::emit_record_literal(@mutable self, expression: i32)
         }
     }
     machine store(row: OmegaStructLiteralSyntax, offset: i32, field: i32) {
-        transition (self.emit_cell_address(1, self.cell_address(294912 + expression) +
+        transition (self.emit_cell_address(1, self.cell_address(458752 + expression) +
             self.field_offsets[field]) == 1) &&
             (self.emit_store_at(self.field_types[field], self.field_extents[field]) == 1) {
             true -> field(row, offset + 1)
@@ -1539,7 +1539,7 @@ machine OmegaScalarCompiler::check_index_base(@mutable self, source: @[u8], stat
         }
     }
     machine cell(slot: i32) {
-        transition (slot >= 0) && (slot < 278528) {
+        transition (slot >= 0) && (slot < 425984) {
             true -> parameter(slot, self.view_cell_type(slot))
             _ -> ordinary()
         }
@@ -1581,7 +1581,7 @@ machine OmegaScalarCompiler::check_index(
         _ -> storage(row)
     }
     machine storage(row: OmegaIndexedExpressionSyntax) {
-        transition self.require_cell(source, state_index, 294912 + expression, 8) {
+        transition self.require_cell(source, state_index, 458752 + expression, 8) {
             1 -> collection(row.base)
             _ -> 0
         }
@@ -1804,10 +1804,10 @@ machine OmegaScalarCompiler::emit_index_address(@mutable self, expression: i32) 
     }
     machine capture(plan: OmegaIndexPlan) {
         transition (self.emit_place_address(plan.collection) == 1) &&
-            (self.emit_save_address(294912 + expression) == 1) &&
+            (self.emit_save_address(458752 + expression) == 1) &&
             (self.emit_value(plan.selector) == 1) &&
             (self.tape.emit_rr(2, 2, 0) == 1) &&
-            (self.emit_restore_address(294912 + expression) == 1) &&
+            (self.emit_restore_address(458752 + expression) == 1) &&
             (self.emit_element_address(plan.stride) == 1) {
             true -> 1
             _ -> 0
@@ -1921,7 +1921,7 @@ machine OmegaScalarCompiler::check_forward_reference(
         }
     }
     machine local_view(slot: i32, at: i32) {
-        transition (slot >= 262144) && (slot < 278528) &&
+        transition (slot >= 393216) && (slot < 425984) &&
             ((omega_slice_element(self.cell_types[slot]) > 0) ||
              ((self.reference_target(self.cell_types[slot]) > 0) && (self.cell_types[slot] < 6000000))) {
             true -> type(slot, at, self.cell_types[slot])
@@ -1982,9 +1982,9 @@ machine OmegaScalarCompiler::immutable_value_source(@mutable self, expression: i
         _ -> expression
     }
     machine place(root: i32) {
-        transition (root >= 262144) && (root < 278528) && (self.place_fields[expression] < 0) &&
+        transition (root >= 393216) && (root < 425984) && (self.place_fields[expression] < 0) &&
             (self.place_offsets[expression] == 0) && (self.place_indirect[expression] == 0) {
-            true -> local(self.parser.local_data_statements[root - 262144])
+            true -> local(self.parser.local_data_statements[root - 393216])
             _ -> expression
         }
     }

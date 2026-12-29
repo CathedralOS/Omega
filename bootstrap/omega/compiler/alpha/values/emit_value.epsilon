@@ -184,7 +184,7 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
     }
     machine complement() {
         transition self.emit_value(self.value_payloads[expression]) {
-            1 -> complement_mask(omega_unsigned_width(self.cell_types[294912 + expression]))
+            1 -> complement_mask(omega_unsigned_width(self.cell_types[458752 + expression]))
             _ -> 0
         }
     }
@@ -309,10 +309,10 @@ machine OmegaScalarCompiler::emit_word_operands(
     }
     machine spilled() {
         return (self.emit_value(row.left) == 1) &&
-            (self.emit_value_store(294912 + expression) == 1) &&
+            (self.emit_value_store(458752 + expression) == 1) &&
             (self.emit_value(row.right) == 1) &&
             (self.tape.emit_rr(2, 2, 0) == 1) &&
-            (self.emit_value_load(294912 + expression) == 1);
+            (self.emit_value_load(458752 + expression) == 1);
     }
 }
 
@@ -324,11 +324,11 @@ machine OmegaScalarCompiler::emit_nullary_sum_comparison(
 ) -> i32 {
     transition (self.emit_value(row.left) == 1) &&
         (self.tape.emit_rr(10, 0, 0) == 1) &&
-        (self.emit_value_store(294912 + expression) == 1) &&
+        (self.emit_value_store(458752 + expression) == 1) &&
         (self.emit_value(row.right) == 1) &&
         (self.tape.emit_rr(10, 0, 0) == 1) &&
         (self.tape.emit_rr(2, 2, 0) == 1) &&
-        (self.emit_value_load(294912 + expression) == 1) {
+        (self.emit_value_load(458752 + expression) == 1) {
         true -> compare()
         _ -> 0
     }
@@ -632,7 +632,7 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
         _ -> subject_value(subject)
     }
     machine subject_value(subject: i32) {
-        transition self.cell_types[294912 + subject] == 1 {
+        transition self.cell_types[458752 + subject] == 1 {
             true -> boolean_subject(subject, self.next_transition_offset(state_index, first))
             _ -> capture(subject)
         }
@@ -662,7 +662,7 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
             (self.emit_transition_target(second_row) == 1);
     }
     machine capture(subject: i32) {
-        transition (self.emit_value(subject) == 1) && (self.emit_value_store(294912 + subject) == 1) {
+        transition (self.emit_value(subject) == 1) && (self.emit_value_store(458752 + subject) == 1) {
             true -> arm(first, subject)
             _ -> 0
         }
@@ -711,7 +711,7 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
     }
     machine compare(cursor: i32, subject: i32, row_index: i32, next: i32) {
         self.emission_resource = 12;
-        transition self.emit_value_load(294912 + subject) {
+        transition self.emit_value_load(458752 + subject) {
             1 -> subject_kind(cursor, subject, row_index, next)
             _ -> 0
         }

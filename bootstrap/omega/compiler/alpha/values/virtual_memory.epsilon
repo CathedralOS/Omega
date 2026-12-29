@@ -163,6 +163,49 @@ machine OmegaScalarCompiler::classify_vm_machine(
              (self.span_equals(source, name.start, name.end, "classify_string_window_64") == 1) ||
              (self.span_equals(source, name.start, name.end, "classify_string_window_64_avx2") == 1)) {
             true -> OmegaVmCallKind::UnreachableTrap
+            _ -> check_simd_tables(unit, name)
+        }
+    }
+    machine check_simd_tables(unit: i32, name: OmegaRelativeSpan) {
+        transition (self.unit_path_ends_with(source, unit, "simd_scan/tables_and_masks.omg") == 1) &&
+            ((self.span_equals(source, name.start, name.end, "run_ends_tables") == 1) ||
+             (self.span_equals(source, name.start, name.end, "run_ends_with_tables") == 1) ||
+             (self.span_equals(source, name.start, name.end, "run_ends_avx2") == 1) ||
+             (self.span_equals(source, name.start, name.end, "run_ends") == 1)) {
+            true -> OmegaVmCallKind::UnreachableTrap
+            _ -> check_simd_lexer(unit, name)
+        }
+    }
+    machine check_simd_lexer(unit: i32, name: OmegaRelativeSpan) {
+        transition self.unit_path_ends_with(source, unit, "00_source-files-to-tokens/lexer.omg") {
+            1 -> simd_lexer_name(name)
+            _ -> check_simd_cursor(unit, name)
+        }
+    }
+    machine simd_lexer_name(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "lex_unit_reusing") {
+            1 -> OmegaVmCallKind::LexerUnitReusing
+            _ -> simd_lexer_dead(name)
+        }
+    }
+    machine simd_lexer_dead(name: OmegaRelativeSpan) {
+        transition (self.span_equals(source, name.start, name.end, "fill_tokens_fast") == 1) ||
+            (self.span_equals(source, name.start, name.end, "fill_tokens_fast_avx2") == 1) ||
+            (self.span_equals(source, name.start, name.end, "scan_token_avx2") == 1) ||
+            (self.span_equals(source, name.start, name.end, "block_comment_end_avx2") == 1) {
+            true -> OmegaVmCallKind::UnreachableTrap
+            _ -> OmegaVmCallKind::None
+        }
+    }
+    machine check_simd_cursor(unit: i32, name: OmegaRelativeSpan) {
+        transition (self.unit_path_ends_with(source, unit, "00_source-files-to-tokens/cursor.omg") == 1) &&
+            ((self.span_equals(source, name.start, name.end, "packed_run_avx2") == 1) ||
+             (self.span_equals(source, name.start, name.end, "scan_one_raw_avx2") == 1) ||
+             (self.span_equals(source, name.start, name.end, "prepare_count_chunk64") == 1) ||
+             (self.span_equals(source, name.start, name.end, "prepare_chunk64") == 1) ||
+             (self.span_equals(source, name.start, name.end, "prepare_count_chunk64_avx2") == 1) ||
+             (self.span_equals(source, name.start, name.end, "prepare_chunk64_avx2") == 1)) {
+            true -> OmegaVmCallKind::UnreachableTrap
             _ -> self.classify_slab_machine(source, unit, name)
         }
     }
@@ -197,6 +240,7 @@ machine OmegaScalarCompiler::vm_expr_call_type(
         OmegaVmCallKind::Blake3UpdateNonfinalGroup -> 2
         OmegaVmCallKind::Blake3PushOneBlock -> 64
         OmegaVmCallKind::Blake3HashBatch -> 1
+        OmegaVmCallKind::LexerUnitReusing -> self.state_types[self.parser.machine_items[callee].first_state]
         OmegaVmCallKind::UnreachableTrap -> self.state_types[self.parser.machine_items[callee].first_state]
         _ -> self.vm_slab_expr_call_type(source, kind, callee, call)
     }
@@ -279,6 +323,7 @@ machine OmegaScalarCompiler::check_vm_expr_call(
         OmegaVmCallKind::PagesReleasePlain -> check_release_expr()
         OmegaVmCallKind::Blake3CompressSliceInPlace -> check_blake3_compress_expr()
         OmegaVmCallKind::Blake3UpdateNonfinalGroup -> check_blake3_nonfinal_expr()
+        OmegaVmCallKind::LexerUnitReusing -> check_lexer_unit_reusing_expr()
         OmegaVmCallKind::UnreachableTrap -> check_unreachable_expr()
         OmegaVmCallKind::Blake3PushOneBlock -> check_blake3_push()
         OmegaVmCallKind::Blake3HashBatch -> check_blake3_batch()
@@ -290,7 +335,7 @@ machine OmegaScalarCompiler::check_vm_expr_call(
         let stride: i32 = self.array_element_stride(source, elem);
         transition (call.machine_argument_count == 1) && (call.argument_count == 0) &&
             (result_ty > 0) && (result_ty == expected) && (stride > 0) &&
-            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
+            (self.require_cell(source, state_index, 458752 + expression, expected) == 1) {
             true -> retain(OmegaVmCallKind::PagesAllocateEmptyZeroed, elem, stride, result_ty)
             _ -> reject()
         }
@@ -328,7 +373,7 @@ machine OmegaScalarCompiler::check_vm_expr_call(
     machine check_borrow_first_arg(elem: i32, result_ty: i32, arg_ty: i32) {
         transition (arg_ty > 0) &&
             (self.check_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument], arg_ty) == 1) &&
-            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
+            (self.require_cell(source, state_index, 458752 + expression, expected) == 1) {
             true -> retain(OmegaVmCallKind::PagesBorrowFirst, elem, 0, result_ty)
             _ -> reject()
         }
@@ -374,6 +419,22 @@ machine OmegaScalarCompiler::check_vm_expr_call(
             _ -> reject()
         }
     }
+    machine check_lexer_unit_reusing_expr() {
+        let scalar_machine: i32 = self.resolve_unit_machine_by_name(source,
+            self.declaration_unit(OmegaDeclarationKind::Machine, callee), "lex_unit_scalar");
+        transition (scalar_machine >= 0) && (self.demand.machines[scalar_machine] == 1) {
+            true -> check_lexer_unit_reusing_expr_args(self.parser.machine_items[scalar_machine].first_state)
+            _ -> reject()
+        }
+    }
+    machine check_lexer_unit_reusing_expr_args(scalar_state: i32) {
+        transition (call.machine_argument_count == 0) && (call.argument_count == 2) &&
+            (self.same_parameter_type(source, self.state_types[scalar_state], expected) == 1) &&
+            (self.check_ordinary_call(source, state_index, before, scalar_state, call.first_argument, 2, call.start, call.acknowledgements, -1, self.value_tail_expr == expression, 0) == 1) {
+            true -> redirect_expr(scalar_state)
+            _ -> reject()
+        }
+    }
     machine redirect_expr(target_state: i32) {
         self.value_kinds[expression] = OmegaCheckedValueKind::Call;
         self.value_payloads[expression] = target_state;
@@ -392,7 +453,7 @@ machine OmegaScalarCompiler::check_vm_expr_call(
         transition (call.machine_argument_count == 0) && (call.argument_count == self.state_parameter_count(target)) &&
             (self.same_parameter_type(source, self.state_types[target], expected) == 1) &&
             (self.check_argument_list(source, owner, state_index, before, call.first_argument, call.argument_count, OmegaArgumentProfile::State(target, 0), 0) == 1) &&
-            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
+            (self.require_cell(source, state_index, 458752 + expression, expected) == 1) {
             true -> retain(OmegaVmCallKind::UnreachableTrap, 0, 0, expected)
             _ -> reject()
         }
@@ -434,7 +495,7 @@ machine OmegaScalarCompiler::check_vm_expr_call(
     }
     machine check_alloc_arg(vm_kind: OmegaVmCallKind, elem: i32, stride: i32, result_ty: i32) {
         transition (self.check_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument], 64) == 1) &&
-            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
+            (self.require_cell(source, state_index, 458752 + expression, expected) == 1) {
             true -> retain(vm_kind, elem, stride, result_ty)
             _ -> 0
         }
@@ -453,7 +514,7 @@ machine OmegaScalarCompiler::check_vm_expr_call(
     machine check_slice_arg(vm_kind: OmegaVmCallKind, elem: i32, stride: i32, result_ty: i32, arg_ty: i32) {
         transition (arg_ty > 0) &&
             (self.check_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument], arg_ty) == 1) &&
-            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
+            (self.require_cell(source, state_index, 458752 + expression, expected) == 1) {
             true -> retain(vm_kind, elem, stride, result_ty)
             _ -> 0
         }
@@ -471,7 +532,7 @@ machine OmegaScalarCompiler::check_vm_expr_call(
         transition (self.check_owned_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument], result_ty, 0) == 1) &&
             (self.check_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument + 1], 64) == 1) &&
             (self.check_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument + 2], 64) == 1) &&
-            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
+            (self.require_cell(source, state_index, 458752 + expression, expected) == 1) {
             true -> retain(OmegaVmCallKind::DynamicBufferZeroSubrange, elem, stride, result_ty)
             _ -> 0
         }
@@ -499,6 +560,7 @@ machine OmegaScalarCompiler::check_vm_stmt_call(
         OmegaVmCallKind::PagesReleasePlain -> check_release()
         OmegaVmCallKind::Blake3CompressSliceInPlace -> check_blake3_compress()
         OmegaVmCallKind::Blake3UpdateNonfinalGroup -> check_blake3_nonfinal()
+        OmegaVmCallKind::LexerUnitReusing -> check_lexer_unit_reusing_stmt()
         OmegaVmCallKind::UnreachableTrap -> check_unreachable_stmt()
         _ -> self.check_slab_stmt_call(source, owner, state_index, before, statement, callee, call, kind)
     }
@@ -522,6 +584,21 @@ machine OmegaScalarCompiler::check_vm_stmt_call(
         transition (call.machine_argument_count == 0) && (call.argument_count == 2) &&
             (self.check_ordinary_call(source, state_index, before, us_state, call.first_argument, 2, call.start, call.acknowledgements, -1, 0, 0) == 1) {
             true -> redirect_stmt(us_state)
+            _ -> reject()
+        }
+    }
+    machine check_lexer_unit_reusing_stmt() {
+        let scalar_machine: i32 = self.resolve_unit_machine_by_name(source,
+            self.declaration_unit(OmegaDeclarationKind::Machine, callee), "lex_unit_scalar");
+        transition (scalar_machine >= 0) && (self.demand.machines[scalar_machine] == 1) {
+            true -> check_lexer_unit_reusing_stmt_args(self.parser.machine_items[scalar_machine].first_state)
+            _ -> reject()
+        }
+    }
+    machine check_lexer_unit_reusing_stmt_args(scalar_state: i32) {
+        transition (call.machine_argument_count == 0) && (call.argument_count == 2) &&
+            (self.check_ordinary_call(source, state_index, before, scalar_state, call.first_argument, 2, call.start, call.acknowledgements, -1, 0, 0) == 1) {
+            true -> redirect_stmt(scalar_state)
             _ -> reject()
         }
     }
@@ -713,7 +790,7 @@ machine OmegaScalarCompiler::emit_rt_vm_zero_bytes(@mutable self, entry: i32) ->
 machine OmegaScalarCompiler::emit_vm_intrinsic(@mutable self, expression: i32) -> i32 {
     let plan: OmegaVmCallPlan = self.vm_expr_plans[expression];
     let call: OmegaCallExpressionSyntax = self.parser.call_expressions[self.parser.expressions[expression].payload0];
-    let cell: i32 = self.cell_address(294912 + expression);
+    let cell: i32 = self.cell_address(458752 + expression);
     transition plan.kind {
         OmegaVmCallKind::PagesAllocateZeroed -> emit_alloc(call, cell, plan.element_stride, 0)
         OmegaVmCallKind::PagesAllocateBytes -> emit_alloc(call, cell, 1, 1)
@@ -848,7 +925,7 @@ machine OmegaScalarCompiler::emit_vm_intrinsic(@mutable self, expression: i32) -
         let skip_lbl: i32 = self.tape.new_label();
         transition (skip_lbl >= 0) &&
             (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
-            (self.emit_value_store(294912 + expression) == 1) &&
+            (self.emit_value_store(458752 + expression) == 1) &&
             // Evaluate start into r10, end into r11.
             (self.emit_value(self.parser.call_arguments[call.first_argument + 1]) == 1) &&
             (self.tape.emit_rr(2, 10, 0) == 1) &&
