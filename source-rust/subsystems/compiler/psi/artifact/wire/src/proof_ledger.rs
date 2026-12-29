@@ -6,17 +6,21 @@
 
 use std::sync::Arc;
 
-use semantic_vocabulary::{EvidenceIdentity, MachineId, ObligationId};
-use terminal_psi::VocabularyMarker;
+use semantic_vocabulary::{
+    BlockId, EvidenceIdentity, MachineId, ObligationId, Proposition, ValueId,
+};
+use terminal_psi::{ProofEvidenceEnvelope, VocabularyMarker};
 use wire::{crypto::blake3, cursor::Cursor};
 
 use psi_callable_encoding::oracle_bitstream::{
-    read_bounded_count, read_uleb128, read_usize, write_uleb128, write_usize,
+    read_bounded_count, read_oracle_proof_evidence, read_uleb128, read_usize,
+    write_compact_proposition, write_oracle_proof_evidence, write_uleb128, write_usize,
 };
 
 use crate::obligation_evidence::codec::{
-    PropositionBytePool, decode_proposition_pool, read_len_ranges_column, read_marker_column,
-    read_pooled_seal_rows, unpack_machine_psioevd_columns, validate_and_materialize_pooled_seals,
+    PropositionBytePool, decode_proposition_pool, read_hybrid_pool_index,
+    read_hypothesis_pool_refs, read_len_ranges_column, read_marker_column, read_pooled_seal_rows,
+    unpack_machine_psioevd_columns, validate_and_materialize_pooled_seals,
     with_seal_decode_scratch, write_hybrid_pool_index, write_hypothesis_pool_refs_from_indices,
 };
 use crate::{
@@ -189,6 +193,204 @@ pub fn decode_machine_seals_blob(
         return None;
     }
     Some(seals)
+}
+
+/// Kernel-verified Pass 1 proof for one `ArrivalInvariant` obligation retained
+/// in compact form across optimization until Pass 2 re-checks the machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArrivalCertificateRecord {
+    pub obligation: ObligationId,
+    pub edge_scalar_arguments: Box<[ValueId]>,
+    pub has_erased_arguments: bool,
+    pub goal: Proposition,
+    pub assumptions: Arc<[Proposition]>,
+    pub axioms: Arc<[Proposition]>,
+    pub proof_evidence: ProofEvidenceEnvelope,
+}
+
+/// Compresses one machine's Pass 1 settled join predicates and arrival
+/// certificates into a deduplicated proposition-pool + oracle-bitstream blob so
+/// Pass 1 never holds hundreds of MiB of unpacked `ProofNode` ASTs across
+/// optimization.
+pub fn encode_join_witness_blob(
+    settled_predicates: &[(BlockId, Proposition)],
+    arrival_certificates: &[ArrivalCertificateRecord],
+) -> Option<Vec<u8>> {
+    let mut pool = PropositionBytePool::with_capacity(
+        settled_predicates.len() + arrival_certificates.len().saturating_mul(4),
+        (settled_predicates.len() + arrival_certificates.len()).saturating_mul(64),
+    );
+    let mut next_expected_new_id = 0usize;
+    let mut body = Writer::with_capacity(256);
+    let mut prop_bytes = Vec::with_capacity(128);
+    let mut intern_prop =
+        |prop: &Proposition, pool: &mut PropositionBytePool| -> Result<usize, CodecError> {
+            prop_bytes.clear();
+            let mut prop_writer = Writer::with_bytes(std::mem::take(&mut prop_bytes));
+            let res = write_compact_proposition(&mut prop_writer, prop);
+            prop_bytes = prop_writer.finish();
+            res?;
+            pool.intern(&prop_bytes)
+        };
+
+    write_usize(&mut body, settled_predicates.len()).ok()?;
+    for (block, predicate) in settled_predicates {
+        write_uleb128(&mut body, block.get());
+        let pool_index = intern_prop(predicate, &mut pool).ok()?;
+        write_hybrid_pool_index(&mut body, pool_index, &mut next_expected_new_id).ok()?;
+    }
+
+    write_usize(&mut body, arrival_certificates.len()).ok()?;
+    let mut previous_assumptions: Vec<usize> = Vec::new();
+    let mut previous_axioms: Vec<usize> = Vec::new();
+    let mut scratch_indices: Vec<usize> = Vec::new();
+    for cert in arrival_certificates {
+        write_uleb128(&mut body, cert.obligation.get());
+        body.u8(u8::from(cert.has_erased_arguments));
+        write_usize(&mut body, cert.edge_scalar_arguments.len()).ok()?;
+        for &arg in cert.edge_scalar_arguments.iter() {
+            write_uleb128(&mut body, arg.get());
+        }
+        let goal_index = intern_prop(&cert.goal, &mut pool).ok()?;
+        write_hybrid_pool_index(&mut body, goal_index, &mut next_expected_new_id).ok()?;
+
+        scratch_indices.clear();
+        scratch_indices.reserve(cert.assumptions.len());
+        for assumption in cert.assumptions.iter() {
+            scratch_indices.push(intern_prop(assumption, &mut pool).ok()?);
+        }
+        write_hypothesis_pool_refs_from_indices(
+            &mut body,
+            &scratch_indices,
+            &mut next_expected_new_id,
+            &mut previous_assumptions,
+        )
+        .ok()?;
+
+        scratch_indices.clear();
+        scratch_indices.reserve(cert.axioms.len());
+        for axiom in cert.axioms.iter() {
+            scratch_indices.push(intern_prop(axiom, &mut pool).ok()?);
+        }
+        write_hypothesis_pool_refs_from_indices(
+            &mut body,
+            &scratch_indices,
+            &mut next_expected_new_id,
+            &mut previous_axioms,
+        )
+        .ok()?;
+
+        write_oracle_proof_evidence(
+            &mut body,
+            &cert.goal,
+            &cert.assumptions,
+            &cert.axioms,
+            &cert.proof_evidence,
+        )
+        .ok()?;
+    }
+
+    let body_bytes = body.finish();
+    let mut output = Writer::with_capacity(pool.raw_bytes().len() + body_bytes.len() + 16);
+    write_usize(&mut output, pool.len()).ok()?;
+    output.bytes(pool.raw_bytes());
+    output.bytes(&body_bytes);
+    Some(output.finish())
+}
+
+/// Decodes one machine's compressed join-witness blob produced by
+/// [`encode_join_witness_blob`], failing closed (`None`) on any malformed data.
+pub fn decode_join_witness_blob(
+    blob: &[u8],
+) -> Option<(
+    Arc<[(BlockId, Proposition)]>,
+    Arc<[ArrivalCertificateRecord]>,
+)> {
+    with_seal_decode_scratch(|scratch| {
+        let mut reader = Reader::new_untracked(blob);
+        let pool = decode_proposition_pool(&mut reader, scratch).ok()?;
+        let pool_len = pool.propositions.len();
+        let mut next_expected_new_id = 0usize;
+
+        let settled_count = read_bounded_count(&mut reader, 2).ok()?;
+        let mut settled = Vec::with_capacity(settled_count);
+        for _ in 0..settled_count {
+            let block = BlockId::new(read_uleb128(&mut reader).ok()?)?;
+            let prop_index =
+                read_hybrid_pool_index(&mut reader, pool_len, &mut next_expected_new_id).ok()?;
+            settled.push((block, pool.propositions[prop_index].clone()));
+        }
+
+        let cert_count = read_bounded_count(&mut reader, 4).ok()?;
+        let mut certs = Vec::with_capacity(cert_count);
+        let mut previous_assumptions: Vec<usize> = Vec::new();
+        let mut previous_axioms: Vec<usize> = Vec::new();
+        for _ in 0..cert_count {
+            let obligation = ObligationId::new(read_uleb128(&mut reader).ok()?)?;
+            let has_erased_arguments = match reader.u8().ok()? {
+                0 => false,
+                1 => true,
+                _ => return None,
+            };
+            let arg_count = read_bounded_count(&mut reader, 1).ok()?;
+            let mut args = Vec::with_capacity(arg_count);
+            for _ in 0..arg_count {
+                args.push(ValueId::new(read_uleb128(&mut reader).ok()?)?);
+            }
+            let goal_index =
+                read_hybrid_pool_index(&mut reader, pool_len, &mut next_expected_new_id).ok()?;
+            let goal = pool.propositions[goal_index].clone();
+
+            let assumption_indices = read_hypothesis_pool_refs(
+                &mut reader,
+                pool_len,
+                &mut next_expected_new_id,
+                &mut previous_assumptions,
+            )
+            .ok()?;
+            let assumptions: Arc<[Proposition]> = assumption_indices
+                .into_iter()
+                .map(|index| pool.propositions[index].clone())
+                .collect();
+
+            let axiom_indices = read_hypothesis_pool_refs(
+                &mut reader,
+                pool_len,
+                &mut next_expected_new_id,
+                &mut previous_axioms,
+            )
+            .ok()?;
+            let axioms: Arc<[Proposition]> = axiom_indices
+                .into_iter()
+                .map(|index| pool.propositions[index].clone())
+                .collect();
+
+            let proof_evidence = read_oracle_proof_evidence(
+                &mut reader,
+                &goal,
+                &assumptions,
+                &axioms,
+                &mut scratch.prop_scratch,
+                &mut scratch.scalar_scratch,
+                &mut scratch.integer_scratch,
+            )
+            .ok()?;
+
+            certs.push(ArrivalCertificateRecord {
+                obligation,
+                edge_scalar_arguments: args.into_boxed_slice(),
+                has_erased_arguments,
+                goal,
+                assumptions,
+                axioms,
+                proof_evidence,
+            });
+        }
+        if reader.remaining() != 0 {
+            return None;
+        }
+        Some((Arc::from(settled), Arc::from(certs)))
+    })
 }
 
 #[derive(Debug)]
@@ -1738,5 +1940,79 @@ mod tests {
             .unwrap();
             assert!(bad.encode(&[prefix], module()).is_none(), "{label}");
         }
+    }
+
+    #[test]
+    fn join_witness_blob_round_trips_and_rejects_tampering() {
+        use semantic_vocabulary::{
+            BlockId, EvidenceIdentity, IntegerSign, IntegerType, IntegerValue, ObligationId,
+            Proposition, ScalarTerm, ScalarType, ValueId,
+        };
+        use terminal_psi::{ProofEvidenceEnvelope, ProofNode, ProofRule, ProofSystemMarker};
+
+        let i32_type = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
+        let first_value = ValueId::new(1).unwrap();
+        let second_value = ValueId::new(2).unwrap();
+        let first_term = ScalarTerm::value(first_value, i32_type);
+        let second_term = ScalarTerm::value(second_value, i32_type);
+        let zero_term = ScalarTerm::integer(
+            IntegerType::new(IntegerSign::Signed, 32).unwrap(),
+            IntegerValue::Signed(0),
+        )
+        .unwrap();
+        let predicate = Proposition::Equal(first_term.clone(), zero_term.clone());
+        let assumption = Proposition::Equal(second_term.clone(), zero_term);
+        let proof_node = ProofNode {
+            conclusion: predicate.clone(),
+            rule: ProofRule::Assumption { index: 0 },
+        };
+        let settled = vec![
+            (BlockId::new(2).unwrap(), predicate.clone()),
+            (BlockId::new(3).unwrap(), assumption.clone()),
+        ];
+        let certificates = vec![
+            ArrivalCertificateRecord {
+                obligation: ObligationId::new(11).unwrap(),
+                edge_scalar_arguments: vec![first_value, second_value].into_boxed_slice(),
+                has_erased_arguments: false,
+                goal: predicate.clone(),
+                assumptions: Arc::from([predicate.clone(), assumption.clone()]),
+                axioms: Arc::from([assumption.clone()]),
+                proof_evidence: ProofEvidenceEnvelope {
+                    identity: EvidenceIdentity::new(7).unwrap(),
+                    proof_system_marker: ProofSystemMarker::CURRENT,
+                    proof: proof_node.clone(),
+                },
+            },
+            ArrivalCertificateRecord {
+                obligation: ObligationId::new(12).unwrap(),
+                edge_scalar_arguments: Box::default(),
+                has_erased_arguments: true,
+                goal: predicate.clone(),
+                assumptions: Arc::from([predicate, assumption]),
+                axioms: Arc::from([]),
+                proof_evidence: ProofEvidenceEnvelope {
+                    identity: EvidenceIdentity::new(8).unwrap(),
+                    proof_system_marker: ProofSystemMarker::CURRENT,
+                    proof: proof_node,
+                },
+            },
+        ];
+
+        let encoded = encode_join_witness_blob(&settled, &certificates)
+            .expect("valid join witness encodes cleanly");
+        let (decoded_settled, decoded_certificates) =
+            decode_join_witness_blob(&encoded).expect("encoded join witness decodes cleanly");
+        assert_eq!(decoded_settled.as_ref(), settled.as_slice());
+        assert_eq!(decoded_certificates.as_ref(), certificates.as_slice());
+
+        // Fail-closed: trailing bytes, truncation, and flipped payload bits must reject.
+        let mut with_trailing = encoded.clone();
+        with_trailing.push(0);
+        assert!(decode_join_witness_blob(&with_trailing).is_none());
+        assert!(decode_join_witness_blob(&encoded[..encoded.len() - 1]).is_none());
+        let mut flipped = encoded;
+        *flipped.last_mut().unwrap() ^= 0xff;
+        assert!(decode_join_witness_blob(&flipped).is_none());
     }
 }

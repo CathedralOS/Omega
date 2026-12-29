@@ -151,6 +151,9 @@ impl SourceHost<'_, '_> {
                 }
             }
             let Some(next_entry) = stage.returned().successor_entry().cloned() else {
+                if dependency.is_some() {
+                    project_build::purge_phase_memory();
+                }
                 return Ok(ExecutedBuild {
                     receiving,
                     stage,

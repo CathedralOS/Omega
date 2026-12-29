@@ -678,7 +678,7 @@ mod tests {
                 |_| None,
                 &[StructuralArgument {
                     place: target,
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     access,
                 }],
             );

@@ -27,12 +27,12 @@ fn retained_direct_byte_access_projects_and_audits_exact_operands() {
     };
     let read_source = terminal_psi::StructuralArgument {
         place,
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::SharedBorrow,
     };
     let write_destination = terminal_psi::StructuralArgument {
         place,
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::MutableBorrow,
     };
     let read = AbstractOperation::ByteSequenceRead {
@@ -185,7 +185,8 @@ fn retained_byte_field_read_preserves_both_bounds_and_audits_the_field() {
         path: vec![StructuralPathSegment::RuntimeIndex {
             index: val(1),
             obligation: selector_bound,
-        }],
+        }]
+        .into(),
     };
     let result = AbstractResult {
         value: val(4),
@@ -290,7 +291,7 @@ fn retained_view_inputs_project_without_bodies_and_keep_independent_custody() {
     let source = terminal_psi::StructuralArgument {
         place: place(1),
         access: StructuralAccess::SharedBorrow,
-        path: Vec::new(),
+        path: Vec::new().into(),
     };
     let result = structural_result(place(2), ty(3));
     let operation = AbstractOperation::EstablishElementView {
@@ -519,7 +520,8 @@ fn retained_reference_selectors_project_without_bodies_and_audit_exact_geometry(
         path: vec![StructuralPathSegment::RuntimeIndex {
             index: index.source_value(),
             obligation,
-        }],
+        }]
+        .into(),
     };
     let mut result = structural_result(place(2), ty(3));
     result.multiplicity = StructuralMultiplicity::Affine;

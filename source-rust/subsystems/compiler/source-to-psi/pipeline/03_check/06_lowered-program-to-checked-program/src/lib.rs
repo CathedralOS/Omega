@@ -459,7 +459,7 @@ pub(crate) fn boundary_envelope_or_generated(
 /// demand.
 pub fn warm_integer_proof_prefix() {
     let _ = mathematical_kernel::arithmetic::CheckedIntegerPrefix::get(
-        mathematical_kernel::arithmetic::IntegerTheoryTier::Div,
+        mathematical_kernel::arithmetic::IntegerTheoryTier::Standard,
     );
 }
 

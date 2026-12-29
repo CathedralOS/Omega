@@ -214,7 +214,7 @@ fn transfer_descriptor_origins(
     *segment = terminal_psi::StructuralPathSegment::Field(field.schema_field);
     let resident = terminal_psi::StructuralArgument {
         place,
-        path,
+        path: path.into(),
         access: StructuralAccess::Owned,
     };
     let mut outgoing = Vec::new();

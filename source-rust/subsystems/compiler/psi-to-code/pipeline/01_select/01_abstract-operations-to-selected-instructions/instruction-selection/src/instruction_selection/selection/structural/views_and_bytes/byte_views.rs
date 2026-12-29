@@ -566,7 +566,7 @@ fn backing_pointer_without_active_view(
         row,
         &terminal_psi::StructuralArgument {
             place: source,
-            path: Vec::new(),
+            path: terminal_psi::ThinList::new(),
             access: terminal_psi::StructuralAccess::SharedBorrow,
         },
         &[],
@@ -857,9 +857,9 @@ mod tests {
                             structural_type,
                             multiplicity: StructuralMultiplicity::Unrestricted,
                             access: StructuralAccess::SharedBorrow,
-                            qualifications: Vec::new(),
-                            projected_qualifications: Vec::new(),
-                            additional_input_qualifications: Vec::new(),
+                            qualifications: Vec::new().into(),
+                            projected_qualifications: Vec::new().into(),
+                            additional_input_qualifications: Vec::new().into(),
                         },
                         target: target_vocabulary::TargetStructuralParameter {
                             place,
@@ -913,7 +913,7 @@ mod tests {
                         source: StructuralArgument {
                             place,
                             access: StructuralAccess::SharedBorrow,
-                            path: Vec::new(),
+                            path: Vec::new().into(),
                         },
                         indices: Vec::new().into(),
                         index: index_val,

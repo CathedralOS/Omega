@@ -505,7 +505,7 @@ mod tests {
                 Vec::new(),
                 Terminator::ReturnUnit {
                     edge: EdgeId::new(1).unwrap(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             );
             body.operations = operations;

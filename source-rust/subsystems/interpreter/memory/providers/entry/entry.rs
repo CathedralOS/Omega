@@ -318,7 +318,7 @@ impl TerminalExecution<'_> {
         }
         let argument = StructuralArgument {
             place: parameter.place,
-            path: input.path.clone(),
+            path: (input.path.clone()).into(),
             access: StructuralAccess::Owned,
         };
         let root = self

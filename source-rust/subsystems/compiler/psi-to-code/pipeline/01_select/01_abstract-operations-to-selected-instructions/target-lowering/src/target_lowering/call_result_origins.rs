@@ -19,7 +19,7 @@ pub(super) fn project(
             TargetDescriptorOrigin::Argument {
                 source: terminal_psi::StructuralArgument {
                     place: source,
-                    path: projection.path,
+                    path: (projection.path).into(),
                     access: terminal_psi::StructuralAccess::SharedBorrow,
                 },
                 exact: projection.exact,

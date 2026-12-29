@@ -423,9 +423,9 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
             structural_type: registers_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::SharedBorrow,
-            qualifications: vec![],
-            projected_qualifications: vec![],
-            additional_input_qualifications: Vec::new(),
+            qualifications: vec![].into(),
+            projected_qualifications: vec![].into(),
+            additional_input_qualifications: Vec::new().into(),
         };
         let shape = ValueShape::integer(8, 8);
         let target_parameter = TargetStructuralParameter {
@@ -771,9 +771,9 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
                 structural_type: frame_ty,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::SharedBorrow,
-                qualifications: vec![],
-                projected_qualifications: vec![],
-                additional_input_qualifications: Vec::new(),
+                qualifications: vec![].into(),
+                projected_qualifications: vec![].into(),
+                additional_input_qualifications: Vec::new().into(),
             },
             target: TargetStructuralParameter {
                 place: frame_place,
@@ -801,9 +801,9 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
                     structural_type: ack_type,
                     multiplicity: StructuralMultiplicity::Linear,
                     access: StructuralAccess::Owned,
-                    qualifications: vec![],
-                    projected_qualifications: vec![],
-                    additional_input_qualifications: Vec::new(),
+                    qualifications: vec![].into(),
+                    projected_qualifications: vec![].into(),
+                    additional_input_qualifications: Vec::new().into(),
                 },
                 target: TargetStructuralParameter {
                     place: ack_place,

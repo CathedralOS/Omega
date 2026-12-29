@@ -30,7 +30,7 @@ fn planning_refusal(machine: MachineId, error: Error, sources: Option<&MachineSo
 
 fn candidates_refusal(
     error: terminal_semantics::reference_ends::Error,
-    sources: &IdTable<MachineId, MachineSources>,
+    sources: &terminal_check_tables::CheckingRows<MachineId, MachineSources>,
 ) -> Refusal {
     let machine_sources = sources.get(error.machine);
     let source_span = machine_sources.and_then(|sources| {
@@ -73,7 +73,7 @@ fn plan_machine_reference_ends(
     walks: &ModuleWalks<'_>,
     machine: &terminal_psi::TerminalMachine,
     candidates: &IdTable<MachineId, terminal_semantics::reference_ends::Candidates>,
-    sources: &IdTable<MachineId, MachineSources>,
+    sources: &terminal_check_tables::CheckingRows<MachineId, MachineSources>,
 ) -> Checked<Option<Vec<terminal_semantics::plain_affine::ReferenceEnd>>> {
     let owner = machine.id;
     let candidates = candidates
@@ -112,7 +112,7 @@ pub(crate) fn install(
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     tables: &mut CheckTables,
-    sources: &mut IdTable<MachineId, MachineSources>,
+    sources: &mut terminal_check_tables::CheckingRows<MachineId, MachineSources>,
     further: &mut Vec<terminal_check_tables::Refusal>,
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     local_only_dirty: &[usize],
@@ -390,7 +390,7 @@ pub(crate) fn install(
                         OperationResult::Unit,
                         OperationKind::ReleaseReference {
                             source: argument.place,
-                            path: argument.path,
+                            path: (argument.path).to_vec(),
                         },
                     ));
                     revised_before = ProgramPoint::AfterOperation(id);
@@ -522,7 +522,9 @@ mod tests {
         let block = machine_sources
             .blocks
             .push(SourceOrigin::Authored(block_span).into());
-        let all_sources = IdTable::from_rows([(machine, machine_sources)]).unwrap();
+        let all_sources = terminal_check_tables::CheckingRows::from(
+            IdTable::from_rows([(machine, machine_sources)]).unwrap(),
+        );
 
         let from_edge = candidates_refusal(
             terminal_semantics::reference_ends::Error {
@@ -598,7 +600,7 @@ mod tests {
             .push(super::super::empty_machine(machine_id));
         let walks = ModuleWalks::from_reusable_split(&module, &[], None, &[], &[]);
         let candidates = IdTable::default();
-        let sources = IdTable::default();
+        let sources = terminal_check_tables::CheckingRows::default();
         let error =
             match plan_machine_reference_ends(&walks, &module.machines[0], &candidates, &sources) {
                 Ok(_) => panic!("missing machine candidates must be refused"),
@@ -614,7 +616,7 @@ mod tests {
     #[test]
     fn candidates_refusal_separates_ir_defects_from_analysis_limits() {
         let machine = MachineId::new(1).unwrap();
-        let sources = IdTable::default();
+        let sources = terminal_check_tables::CheckingRows::default();
         let defect = candidates_refusal(
             terminal_semantics::reference_ends::Error {
                 kind: terminal_semantics::reference_ends::ErrorKind::InvalidIdentity,

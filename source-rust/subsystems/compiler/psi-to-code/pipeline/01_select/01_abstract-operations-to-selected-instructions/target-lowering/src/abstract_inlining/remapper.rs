@@ -357,18 +357,18 @@ impl<'a> Remapper<'a> {
                 path.extend(mapped_tail);
                 StructuralArgument {
                     place: arg.place,
-                    path,
+                    path: path.into(),
                     access: formal.access,
                 }
             }
             Some(PlaceSubst::Fresh(fresh)) => StructuralArgument {
                 place: *fresh,
-                path: mapped_tail,
+                path: (mapped_tail).into(),
                 access: formal.access,
             },
             None => StructuralArgument {
                 place: formal.place,
-                path: mapped_tail,
+                path: (mapped_tail).into(),
                 access: formal.access,
             },
         }

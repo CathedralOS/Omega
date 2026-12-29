@@ -1279,9 +1279,9 @@ mod tests {
                 structural_type: ty(1),
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::SharedBorrow,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             });
         // A logical u64 can arrive through a u32 codec. Looking at its
         // displayed type alone cannot establish an eight-byte byte view.

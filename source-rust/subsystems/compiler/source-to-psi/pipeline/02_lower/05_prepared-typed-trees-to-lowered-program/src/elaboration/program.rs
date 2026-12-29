@@ -37,9 +37,9 @@ pub(crate) type TailIdentityCapture<'a> = (
 
 /// Optional metadata and prelude-reuse hooks for [`lower_side_table_program`].
 #[derive(Default)]
-pub(crate) struct SideTableProgramOptions<'a, 'source> {
+pub(crate) struct SideTableProgramOptions<'a> {
     pub(crate) entry: Option<MachineId>,
-    pub(crate) declarations: &'a mut [crate::side_table_lowering::PlannedDeclaration<'source>],
+    pub(crate) declarations: &'a mut [crate::side_table_lowering::PlannedDeclaration],
     pub(crate) domains: &'a [qualifications::ScalarApplication],
     pub(crate) theorems: &'a [terminal_psi::TheoremParameter],
     pub(crate) records: Option<&'a IdTable<StructuralTypeId, RecordType>>,
@@ -64,7 +64,7 @@ pub(crate) struct SideTableProgramOptions<'a, 'source> {
 pub(crate) fn lower_side_table_program(
     bodies: &mut IdTable<MachineId, Body>,
     signatures: &mut IdTable<MachineId, Signature>,
-    options: SideTableProgramOptions<'_, '_>,
+    options: SideTableProgramOptions<'_>,
 ) -> Checked<Elaboration> {
     let SideTableProgramOptions {
         entry,
@@ -103,7 +103,7 @@ pub(crate) fn lower_side_table_program(
     for declaration in declarations.iter() {
         if declaration.is_core_synchronization() {
             eligible.insert(declaration.machine_id());
-            if declaration.name == "park" {
+            if declaration.name.as_ref() == "park" {
                 park_machines.insert(declaration.machine_id());
             }
         }
@@ -119,7 +119,7 @@ pub(crate) fn lower_side_table_program(
             let declaration = declarations
                 .iter()
                 .find(|row| row.machine_id() == machine)?;
-            Some((declaration.name.to_owned(), declaration.origin?))
+            Some((declaration.name.as_ref().to_owned(), declaration.origin?))
         },
     )?;
     let sigs = body::Signatures {
@@ -195,7 +195,7 @@ pub(super) fn lower_program(
     callables: &callables::CallableNamespace,
     boundaries: &declare::boundaries::BoundaryNamespace,
     publication: terminal_codec::TerminalPublication,
-    declarations: &mut [crate::side_table_lowering::PlannedDeclaration<'_>],
+    declarations: &mut [crate::side_table_lowering::PlannedDeclaration],
     packages: Option<(
         &read::field_openings::FieldOpenings,
         &[terminal_psi::TerminalPackageSchema],
@@ -654,7 +654,7 @@ pub(super) fn lower_program(
     // `MachineScratch` per thread, never materialize a whole-program `Lowered`
     // buffer, and release each source `Body` as soon as its last reader finishes.
     let workers = worker_budget::current_workers();
-    let lower_wave = (workers * 32).max(crate::ANALYSIS_WAVE);
+    let lower_wave = crate::MACHINE_WAVE;
     type Lane = (
         lower::places::contents::MachineScratch,
         Vec<usize>,
@@ -921,6 +921,16 @@ pub(super) fn lower_program(
             let (_, member_slot) = deferred_body_releases[next_deferred_release];
             release_body_slot(bodies, member_slot);
             next_deferred_release += 1;
+        }
+        TerminalModule::compact_stage05a_wave(&mut module.machines[wave_start..wave_end]);
+        CheckTables::pack_stage05a_immutable_wave(
+            &mut tables.machines.values_mut()[wave_start..wave_end],
+        );
+        if body_count >= 2048 && wave_end / 4096 > wave_start / 4096 {
+            // Reclaim freshly released source `Body` arenas and worker heap
+            // pages periodically so Stage 05a does not stack dead pages on top
+            // of lowered IR.
+            worker_budget::purge_phase_memory();
         }
         wave_start = wave_end;
     }
@@ -1411,8 +1421,6 @@ pub(crate) fn finish_side_table_storage(
             }
         };
     if program.module.machines.len() >= 256 {
-        program.module.compact_machine_vecs();
-        program.module.rehome_stage05a_immutable();
         worker_budget::purge_phase_memory();
     }
     let parallel = program.module.machines.len() > 1 && worker_budget::current_workers() > 1;
@@ -1460,14 +1468,16 @@ pub(crate) fn finish_side_table_storage(
     if program.module.machines.len() >= 256 {
         worker_budget::purge_phase_memory();
     }
-    // Pack into independent 256-machine wave slabs so worker-allocated columns
-    // release fragmented allocator segments while Stage 07 streams and frees
-    // each wave independently.
-    program
-        .module
-        .pack_machine_columns_in_waves(crate::MACHINE_WAVE);
+    // Re-pack any waves mutated by `publish_crossings`; unchanged waves were
+    // already packed before write-frame inference.
     if program.module.machines.len() >= 256 {
-        worker_budget::purge_phase_memory();
+        program
+            .module
+            .pack_mutated_machine_waves(crate::MACHINE_WAVE);
+    } else {
+        program
+            .module
+            .pack_machine_columns_in_waves(crate::MACHINE_WAVE);
     }
     Ok(captured_tail)
 }

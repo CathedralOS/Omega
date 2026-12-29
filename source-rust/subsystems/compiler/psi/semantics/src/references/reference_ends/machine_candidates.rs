@@ -245,7 +245,7 @@ pub(super) fn machine_candidates(
                         // The retained region, which can be narrower than the input.
                         let source = StructuralArgument {
                             place: input.place,
-                            path: retained.path,
+                            path: retained.path.into(),
                             access: input.access,
                         };
                         let parents = add_dependencies(
@@ -306,7 +306,7 @@ pub(super) fn machine_candidates(
                     {
                         native_lenders.push(StructuralArgument {
                             place: source,
-                            path,
+                            path: path.into(),
                             access: StructuralAccess::SharedBorrow,
                         });
                     }
@@ -1163,7 +1163,7 @@ pub(super) fn machine_candidates(
                 Some(Candidate {
                     argument: StructuralArgument {
                         place: root,
-                        path: resolved_segments.to_vec(),
+                        path: resolved_segments.into(),
                         access: StructuralAccess::Owned,
                     },
                 }),

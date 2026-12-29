@@ -308,7 +308,7 @@ mod tests {
             vec![],
             Terminator::ReturnUnit {
                 edge: EdgeId::new(block).unwrap(),
-                cleanup_actions: vec![],
+                cleanup_actions: vec![].into(),
             },
         );
         for (index, &callee) in callees.iter().enumerate() {
@@ -317,13 +317,13 @@ mod tests {
                 OperationResult::Unit,
                 OperationKind::CallUnit {
                     callee,
-                    arguments: vec![],
-                    erased_arguments: vec![],
-                    erased_proof_arguments: vec![],
-                    structural_arguments: vec![],
-                    claim_transfers: vec![],
-                    requirement_obligations: vec![],
-                    crash_continuations: vec![],
+                    arguments: vec![].into(),
+                    erased_arguments: vec![].into(),
+                    erased_proof_arguments: vec![].into(),
+                    structural_arguments: vec![].into(),
+                    claim_transfers: vec![].into(),
+                    requirement_obligations: vec![].into(),
+                    crash_continuations: vec![].into(),
                 },
             ));
         }
@@ -334,11 +334,11 @@ mod tests {
         let successor = |edge, target| SuccessorEdge {
             edge: EdgeId::new(edge).unwrap(),
             target: BlockId::new(target).unwrap(),
-            arguments: vec![],
-            erased_arguments: vec![],
-            erased_proof_arguments: vec![],
-            structural_arguments: vec![],
-            cleanup_actions: vec![],
+            arguments: vec![].into(),
+            erased_arguments: vec![].into(),
+            erased_proof_arguments: vec![].into(),
+            structural_arguments: vec![].into(),
+            cleanup_actions: vec![].into(),
         };
         let condition = ValueDeclaration {
             id: ValueId::new(1).unwrap(),
@@ -350,8 +350,8 @@ mod tests {
             vec![condition],
             Terminator::Conditional {
                 condition: condition.id,
-                when_true: successor(4, 2),
-                when_false: successor(5, 3),
+                when_true: successor(4, 2).into(),
+                when_false: successor(5, 3).into(),
             },
         )
     }
@@ -366,10 +366,10 @@ mod tests {
             edge: EdgeId::new(2).unwrap(),
             boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
             kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
-            arguments: vec![],
-            structural_arguments: vec![],
-            requirement_obligations: vec![],
-            frontier_lower_bound: vec![],
+            arguments: vec![].into(),
+            structural_arguments: vec![].into(),
+            requirement_obligations: vec![].into(),
+            frontier_lower_bound: vec![].into(),
         };
         module.machines = vec![
             machine(root, vec![returning(1, &[helper])]),
@@ -452,10 +452,10 @@ mod tests {
                 edge: EdgeId::new(3).unwrap(),
                 boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
                 kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
-                arguments: vec![],
-                structural_arguments: vec![],
-                requirement_obligations: vec![],
-                frontier_lower_bound: vec![],
+                arguments: vec![].into(),
+                structural_arguments: vec![].into(),
+                requirement_obligations: vec![].into(),
+                frontier_lower_bound: vec![].into(),
             },
         ] {
             module.machines[0].blocks[2].terminator = terminator;

@@ -2006,6 +2006,7 @@ pub struct NativeAddressObservation {
     pub(crate) storage_address: bool,
 }
 
+#[derive(Clone)]
 pub struct NativeAddressActual {
     pub(crate) opaque: bool,
     pub parameter: ValueId,

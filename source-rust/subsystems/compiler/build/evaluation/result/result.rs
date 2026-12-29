@@ -53,6 +53,25 @@ pub struct EvaluatedBuild {
 }
 
 impl EvaluatedBuild {
+    /// Drops review-only retained Build program code (`accepted_builds`) once
+    /// Product compilation starts and no package review can inspect them.
+    pub fn release_review_only_builds(&mut self) {
+        fn clear_config(config: &mut std::sync::Arc<ComputedBuildConfig>) {
+            if let Some(unique) = std::sync::Arc::get_mut(config)
+                && !unique.accepted_builds.is_empty()
+            {
+                unique.accepted_builds = Vec::new();
+            }
+        }
+        clear_config(&mut self.configuration);
+        for (_, config) in &mut self.preparations {
+            clear_config(config);
+        }
+        for subject in &mut self.dependency_validation {
+            clear_config(&mut subject.configuration);
+        }
+    }
+
     // Two independently executed registrations can share one Product when their
     // Build choices, staged outputs, and accepted demands agree.
     pub fn same_product_and_observations(&self, other: &Self) -> bool {

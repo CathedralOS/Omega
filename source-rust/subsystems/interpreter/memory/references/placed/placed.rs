@@ -803,7 +803,7 @@ impl TerminalExecution<'_> {
                 arguments: arguments.to_vec(),
                 byte_sequence_arguments: vec![None; presentations.len()],
                 structural_arguments: presentations,
-                completion_receipts: completion_receipts.clone(),
+                completion_receipts: completion_receipts.to_vec(),
                 result: declaration.result.clone(),
             });
         Ok(true)

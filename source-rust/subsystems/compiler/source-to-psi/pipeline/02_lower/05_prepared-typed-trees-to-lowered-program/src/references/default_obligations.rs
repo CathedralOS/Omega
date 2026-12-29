@@ -4,7 +4,7 @@
 
 use super::identity;
 use crate::{Unserved, refuse};
-use arena::{IdTable, NumericId};
+use arena::NumericId;
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::obligations::{ObligationKind, ObligationRow};
 use terminal_check_tables::program::MachineSources;
@@ -43,7 +43,7 @@ pub(crate) fn install(
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     data_type_requires_origins: &[(semantic_vocabulary::StructuralTypeId, Vec<Option<usize>>)],
     tables: &mut CheckTables,
-    sources: &mut IdTable<MachineId, MachineSources>,
+    sources: &mut terminal_check_tables::CheckingRows<MachineId, MachineSources>,
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     reuse: DefaultObligationReuse<'_>,
 ) -> Checked<(
@@ -139,7 +139,7 @@ pub(crate) fn install(
                         "default restoration position exceeds the descriptor graph",
                     )
                 })?;
-                let origin = *source.operations.get(operation.id).ok_or_else(|| {
+                let origin = source.operations.get(operation.id).ok_or_else(|| {
                     identity(machine.id, "default restoration lost its operation source")
                 })?;
                 let clauses = required
@@ -351,65 +351,65 @@ pub(crate) fn install(
             *first_error = Some((slot, error));
         }
     };
-    let run_wave = |analyses: &ModuleAnalyses<'_>,
-                    wave_slots: &[usize],
-                    with_graph: bool,
-                    tables: &mut CheckTables,
-                    sources: &mut IdTable<MachineId, MachineSources>,
-                    per_slot_origins: &mut [Vec<(
-        semantic_vocabulary::OperationId,
-        u32,
-        u32,
-    )>],
-                    first_error: &mut Option<(usize, terminal_check_tables::Refusal)>|
-     -> Checked<()> {
-        if wave_slots.is_empty() {
-            return Ok(());
-        }
-        let graph = if with_graph {
-            analyses
-                .descriptor_closure(
-                    DescriptorSlotKind::BorrowedStorage,
-                    wave_slots.iter().map(|&slot| module.machines[slot].id),
-                )
-                .map_err(no_graph)?
-        } else {
-            analyses
-                .descriptor_closure(DescriptorSlotKind::BorrowedStorage, std::iter::empty())
-                .map_err(no_graph)?
-        };
-        let tables_ref = &tables.machines;
-        let sources_ref = &*sources;
-        let solve_slot =
-            |references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
-             slot: usize|
-             -> (usize, Checked<PendingMachineDefaults<'_>>) {
-                let machine = &module.machines[slot];
-                let result = (|| {
-                    let machine_tables = tables_ref.get(machine.id).ok_or_else(|| {
-                        identity(machine.id, "default restoration lost its check tables")
-                    })?;
-                    let source = sources_ref.get(machine.id).ok_or_else(|| {
-                        identity(machine.id, "default restoration lost its source owner")
-                    })?;
-                    let required = build_defaults(module, machine, analyses.type_index())?;
-                    let has_borrowed_read = flags[slot].is_some_and(|(has_read, _)| has_read);
-                    compute_machine(
-                        module,
-                        data_type_requires_origins,
-                        machine,
-                        required,
-                        has_borrowed_read,
-                        machine_tables,
-                        source,
-                        references,
+    let run_wave =
+        |analyses: &ModuleAnalyses<'_>,
+         wave_slots: &[usize],
+         with_graph: bool,
+         tables: &mut CheckTables,
+         sources: &mut terminal_check_tables::CheckingRows<MachineId, MachineSources>,
+         per_slot_origins: &mut [Vec<(semantic_vocabulary::OperationId, u32, u32)>],
+         first_error: &mut Option<(usize, terminal_check_tables::Refusal)>|
+         -> Checked<()> {
+            if wave_slots.is_empty() {
+                return Ok(());
+            }
+            let graph = if with_graph {
+                analyses
+                    .descriptor_closure(
+                        DescriptorSlotKind::BorrowedStorage,
+                        wave_slots.iter().map(|&slot| module.machines[slot].id),
                     )
-                })();
-                references.release_storage_snapshots();
-                (slot, result)
+                    .map_err(no_graph)?
+            } else {
+                analyses
+                    .descriptor_closure(DescriptorSlotKind::BorrowedStorage, std::iter::empty())
+                    .map_err(no_graph)?
             };
-        let computed: Vec<(usize, Checked<PendingMachineDefaults<'_>>)> =
-            if parallel && wave_slots.len() > 1 {
+            let tables_ref = &tables.machines;
+            let sources_ref = &*sources;
+            let solve_slot =
+                |references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<
+                    '_,
+                >,
+                 slot: usize|
+                 -> (usize, Checked<PendingMachineDefaults<'_>>) {
+                    let machine = &module.machines[slot];
+                    let result = (|| {
+                        let machine_tables = tables_ref.get(machine.id).ok_or_else(|| {
+                            identity(machine.id, "default restoration lost its check tables")
+                        })?;
+                        let source = sources_ref.get(machine.id).ok_or_else(|| {
+                            identity(machine.id, "default restoration lost its source owner")
+                        })?;
+                        let required = build_defaults(module, machine, analyses.type_index())?;
+                        let has_borrowed_read = flags[slot].is_some_and(|(has_read, _)| has_read);
+                        compute_machine(
+                            module,
+                            data_type_requires_origins,
+                            machine,
+                            required,
+                            has_borrowed_read,
+                            machine_tables,
+                            source,
+                            references,
+                        )
+                    })();
+                    references.release_storage_snapshots();
+                    (slot, result)
+                };
+            let computed: Vec<(usize, Checked<PendingMachineDefaults<'_>>)> = if parallel
+                && wave_slots.len() > 1
+            {
                 use worker_budget::prelude::*;
                 wave_slots
                     .par_iter()
@@ -427,27 +427,28 @@ pub(crate) fn install(
                     .map(|slot| solve_slot(&mut references, slot))
                     .collect()
             };
-        for (slot, outcome) in computed {
-            match outcome {
-                Ok(pending) => {
-                    let machine = &module.machines[slot];
-                    let machine_tables = tables.machines.get_mut(machine.id).ok_or_else(|| {
-                        identity(machine.id, "default restoration lost its check tables")
-                    })?;
-                    let source = sources.get_mut(machine.id).ok_or_else(|| {
-                        identity(machine.id, "default restoration lost its source owner")
-                    })?;
-                    match apply_pending(machine, pending, machine_tables, source) {
-                        Ok(origins) => per_slot_origins[slot] = origins,
-                        Err(error) => record_error(first_error, slot, error),
+            for (slot, outcome) in computed {
+                match outcome {
+                    Ok(pending) => {
+                        let machine = &module.machines[slot];
+                        let machine_tables =
+                            tables.machines.get_mut(machine.id).ok_or_else(|| {
+                                identity(machine.id, "default restoration lost its check tables")
+                            })?;
+                        let source = sources.get_mut(machine.id).ok_or_else(|| {
+                            identity(machine.id, "default restoration lost its source owner")
+                        })?;
+                        match apply_pending(machine, pending, machine_tables, source) {
+                            Ok(origins) => per_slot_origins[slot] = origins,
+                            Err(error) => record_error(first_error, slot, error),
+                        }
                     }
+                    Err(error) => record_error(first_error, slot, error),
                 }
-                Err(error) => record_error(first_error, slot, error),
             }
-        }
-        drop(graph);
-        Ok(())
-    };
+            drop(graph);
+            Ok(())
+        };
     run_wave(
         &analyses,
         &plain_slots,
@@ -621,7 +622,7 @@ mod tests {
             .machines
             .push(super::super::empty_machine(machine_id));
         let mut tables = CheckTables::default();
-        let mut sources = IdTable::default();
+        let mut sources = terminal_check_tables::CheckingRows::default();
         let error = match install(
             &module,
             &[],

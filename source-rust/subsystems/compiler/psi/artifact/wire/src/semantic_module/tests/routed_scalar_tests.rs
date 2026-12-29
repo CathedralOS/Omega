@@ -57,7 +57,7 @@ fn module() -> TerminalModule {
     machine.blocks[0].terminator = Terminator::Return {
         edge: EdgeId::new(1).unwrap(),
         value: subject,
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     machine.contract.ensures.push(ContractClause {
         obligation: ObligationId::new(1).unwrap(),
@@ -252,10 +252,10 @@ fn scalar_boundary_result_retains_membership_and_rejects_detached_types() {
             }),
             OperationKind::BoundaryCall {
                 boundary,
-                arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                completion_receipts: Vec::new(),
-                requirement_obligations: Vec::new(),
+                arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                completion_receipts: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
             },
         ));
     assert_module_round_trip(&module);
@@ -300,16 +300,16 @@ fn routed_scalar_completion_retains_the_exact_formation_edge() {
     completion.terminator = Terminator::Return {
         edge: EdgeId::new(2).unwrap(),
         value: destination,
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     machine.blocks[0].terminator = Terminator::Jump {
         edge: EdgeId::new(1).unwrap(),
         target: completion.id,
-        arguments: vec![machine.parameters[0].id],
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        cleanup_actions: Vec::new(),
+        arguments: vec![machine.parameters[0].id].into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        cleanup_actions: Vec::new().into(),
     };
     machine.blocks.push(completion);
     let formation = &mut module.types.scalar_qualifications.returns[0];
@@ -601,13 +601,13 @@ fn declaration_contract_roundtrip_keeps_public_promises_separate_from_body() {
         OperationResult::Unit,
         OperationKind::CallUnit {
             callee: MachineId::new(required.get()).unwrap(),
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
         },
     ));
     assert!(
@@ -735,7 +735,8 @@ fn const_telescope_wire_round_trips_static_callable_records_and_refuses_bad_prof
         vec![ClosedReachParameter::Const {
             argument: argument.clone(),
         }],
-    ));
+    ))
+    .into();
     let bytes = assert_module_round_trip(&module);
     let decoded = decode_module(&bytes).unwrap();
     assert_eq!(encode_module(&decoded).unwrap(), bytes);
@@ -847,7 +848,8 @@ fn routed_specialization_retains_its_callback_contract_and_exact_issuer() {
         commitment,
         Vec::new(),
         Vec::new(),
-    ));
+    ))
+    .into();
     assert_module_round_trip(&module);
 
     type Mutation = fn(&mut TerminalModule);
@@ -871,7 +873,7 @@ fn routed_specialization_retains_its_callback_contract_and_exact_issuer() {
             "machine application arguments differ from their retained commitment",
         ),
         (
-            |candidate| candidate.machines[0].closed_reach_application = None,
+            |candidate| candidate.machines[0].closed_reach_application = None.into(),
             "checked specialization has no retained application",
         ),
         (
@@ -1172,10 +1174,10 @@ fn boundary_operational_dependencies_and_forwarded_boundary_calls_roundtrip_and_
         OperationResult::Unit,
         OperationKind::BoundaryCall {
             boundary: boundary_id,
-            arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            completion_receipts: Vec::new(),
-            requirement_obligations: Vec::new(),
+            arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            completion_receipts: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
         },
     ));
     let wrapper_declaration = wrapper.declaration.as_mut().unwrap();
@@ -1220,7 +1222,7 @@ fn boundary_operational_dependencies_and_forwarded_boundary_calls_roundtrip_and_
         bindings: vec![(0, 0)],
     }];
     recompute_template_commitment(&mut application);
-    wrapper.closed_reach_application = Some(application);
+    wrapper.closed_reach_application = Some(application).into();
     module.machines.push(worker);
     module.machines.push(wrapper);
 

@@ -6,17 +6,32 @@ pub(super) const fn intern_tag(hash: u64) -> u32 {
 }
 
 impl TermInternTable {
-    pub(super) fn with_capacity(expected_entries: usize) -> Self {
+    /// Exact-fit read-only table for frozen prefixes (`<= 75%` load, never grown).
+    pub(super) fn with_frozen_capacity(expected_entries: usize) -> Self {
         if expected_entries == 0 {
             return Self::default();
         }
-        let min_slots = expected_entries.saturating_mul(10).div_ceil(7).max(64);
+        let min_slots = expected_entries.saturating_mul(4).div_ceil(3).max(64);
         let cap = min_slots.next_power_of_two();
         Self {
             slots: vec![[0u32; 2]; cap],
             len: 0,
             dirty: Vec::new(),
             dirty_limit: 0,
+        }
+    }
+
+    pub(super) fn insert_unique_frozen(&mut self, hash: u64, index: u32) {
+        let mask = self.slots.len() - 1;
+        let tag = intern_tag(hash);
+        let mut slot_pos = (hash as usize) & mask;
+        loop {
+            if self.slots[slot_pos][0] == 0 {
+                self.slots[slot_pos] = [tag, index];
+                self.len += 1;
+                return;
+            }
+            slot_pos = (slot_pos + 1) & mask;
         }
     }
 
@@ -242,17 +257,31 @@ pub(super) const fn hash_binary_key(kind: u32, first: u32, second: u32) -> usize
 }
 
 impl BinaryInternTable {
-    pub(super) fn with_capacity(expected_entries: usize) -> Self {
+    /// Exact-fit read-only table for frozen prefixes (`<= 75%` load, never grown).
+    pub(super) fn with_frozen_capacity(expected_entries: usize) -> Self {
         if expected_entries == 0 {
             return Self::default();
         }
-        let min_slots = expected_entries.saturating_mul(2).max(64);
+        let min_slots = expected_entries.saturating_mul(4).div_ceil(3).max(64);
         let cap = min_slots.next_power_of_two();
         Self {
             slots: vec![[0u32; 3]; cap],
             len: 0,
             dirty: Vec::new(),
             dirty_limit: 0,
+        }
+    }
+
+    pub(super) fn insert_unique_frozen(&mut self, kind: u32, first: u32, second: u32, result: u32) {
+        let mask = self.slots.len() - 1;
+        let mut slot_pos = hash_binary_key(kind, first, second) & mask;
+        loop {
+            if self.slots[slot_pos][0] == 0 {
+                self.slots[slot_pos] = pack_binary_slot(kind, first, second, result);
+                self.len += 1;
+                return;
+            }
+            slot_pos = (slot_pos + 1) & mask;
         }
     }
 
@@ -379,12 +408,6 @@ impl BinaryInternTable {
             }
             slot_pos = (slot_pos + 1) & mask;
         }
-    }
-
-    #[inline]
-    pub(super) fn insert_unique(&mut self, kind: u32, first: u32, second: u32, result: u32) {
-        let hash = hash_binary_key(kind, first, second);
-        self.insert_unique_with_hash(hash, kind, first, second, result);
     }
 
     #[cold]

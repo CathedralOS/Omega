@@ -51,9 +51,9 @@ fn field_storage_access_retains_write_only_attenuation_and_rejects_widening() {
                         structural_type,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         access: available,
-                        qualifications: Vec::new(),
-                        projected_qualifications: Vec::new(),
-                        additional_input_qualifications: Vec::new(),
+                        qualifications: Vec::new().into(),
+                        projected_qualifications: Vec::new().into(),
+                        additional_input_qualifications: Vec::new().into(),
                     },
                     target: target_vocabulary::TargetStructuralParameter {
                         place,
@@ -76,7 +76,7 @@ fn field_storage_access_retains_write_only_attenuation_and_rejects_widening() {
         let source = StructuralArgument {
             place,
             access: requested,
-            path: Vec::new(),
+            path: Vec::new().into(),
         };
         assert_eq!(
             root_type(&NativeFunction::new(&function, &geometry), &source),

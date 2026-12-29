@@ -691,9 +691,10 @@ fn queue_pre_extracted_native_callback_conformances(
                         .expect("nonzero result place id"),
                         structural_type: structural.structural_type,
                         multiplicity: structural.multiplicity,
-                        qualifications: structural.qualifications.clone(),
-                        projected_qualifications: structural.projected_qualifications.clone(),
-                        reference_sources: Vec::new(),
+                        qualifications: (structural.qualifications.clone()).into(),
+                        projected_qualifications: (structural.projected_qualifications.clone())
+                            .into(),
+                        reference_sources: terminal_psi::ThinList::new(),
                     },
                 )
             }
@@ -723,7 +724,7 @@ fn queue_pre_extracted_native_callback_conformances(
         let proof = terminal_psi::MachineContract {
             id: semantic_vocabulary::ContractId::new(1).expect("nonzero contract id"),
             declaration: None,
-            selected_application: None,
+            selected_application: Default::default(),
             parameters: scalar_parameters.clone(),
             parameter_order: boundary.parameter_order.clone(),
             structural_parameters: boundary.structural_parameters.clone(),
@@ -746,7 +747,7 @@ fn queue_pre_extracted_native_callback_conformances(
                 .declaration
                 .as_ref()
                 .is_some_and(|decl| decl.source.published_may_block),
-            closed_reach_application: None,
+            closed_reach_application: Default::default(),
             published_service_ceiling: boundary.published_service_ceiling.clone(),
             published_synchronous_entries: boundary.published_synchronous_entries.clone(),
             published_writes: None,
@@ -1333,27 +1334,28 @@ fn apply_pre_extracted_closed_reach_applications(
                 commitment: specialization_commitment,
             });
         }
-        module.machines[machine_index].closed_reach_application = Some(ClosedReachApplication {
-            template_identity,
-            template_base_commitment: base_commitment,
-            template_commitment,
-            suspension_dependency,
-            blocking_dependency,
-            crash_dependencies,
-            termination_dependency,
-            write_frame_dependency,
-            specialization_commitment,
-            parameter_kinds,
-            telescope,
-            capture: None,
-            reach_dependency: ContractDependency {
-                concrete: concrete_services,
-                parameters: called_binders,
-            },
-            calls,
-            forwarded_calls,
-            forwarded_boundary_calls,
-        });
+        module.machines[machine_index].closed_reach_application =
+            terminal_psi::SlabOption::some(ClosedReachApplication {
+                template_identity,
+                template_base_commitment: base_commitment,
+                template_commitment,
+                suspension_dependency,
+                blocking_dependency,
+                crash_dependencies,
+                termination_dependency,
+                write_frame_dependency,
+                specialization_commitment,
+                parameter_kinds,
+                telescope,
+                capture: None,
+                reach_dependency: ContractDependency {
+                    concrete: concrete_services,
+                    parameters: called_binders,
+                },
+                calls,
+                forwarded_calls,
+                forwarded_boundary_calls,
+            });
         if !allow_idle {
             remaining = pending.len();
         }
@@ -1507,26 +1509,27 @@ fn apply_pre_extracted_boundary_slot_specs(
                 commitment: specialization_commitment,
             });
         }
-        module.machines[machine_index].closed_reach_application = Some(ClosedReachApplication {
-            template_identity,
-            template_base_commitment: base_commitment,
-            template_commitment,
-            suspension_dependency,
-            blocking_dependency,
-            crash_dependencies,
-            termination_dependency,
-            write_frame_dependency,
-            specialization_commitment,
-            parameter_kinds: spec.parameter_kinds.clone(),
-            telescope: spec.telescope.clone(),
-            capture: None,
-            reach_dependency: ContractDependency {
-                concrete: concrete_services,
-                parameters: Vec::new(),
-            },
-            calls: Vec::new(),
-            forwarded_calls: Vec::new(),
-            forwarded_boundary_calls: Vec::new(),
-        });
+        module.machines[machine_index].closed_reach_application =
+            terminal_psi::SlabOption::some(ClosedReachApplication {
+                template_identity,
+                template_base_commitment: base_commitment,
+                template_commitment,
+                suspension_dependency,
+                blocking_dependency,
+                crash_dependencies,
+                termination_dependency,
+                write_frame_dependency,
+                specialization_commitment,
+                parameter_kinds: spec.parameter_kinds.clone(),
+                telescope: spec.telescope.clone(),
+                capture: None,
+                reach_dependency: ContractDependency {
+                    concrete: concrete_services,
+                    parameters: Vec::new(),
+                },
+                calls: Vec::new(),
+                forwarded_calls: Vec::new(),
+                forwarded_boundary_calls: Vec::new(),
+            });
     }
 }

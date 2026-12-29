@@ -252,7 +252,7 @@ where
             }
             O::MoveStructuralValue { result, source, .. }
             | O::TransformContent { result, source, .. } => {
-                let owned_path = StructuralCopyPath::Ordinary(source.path.clone());
+                let owned_path = StructuralCopyPath::Ordinary(source.path.to_vec());
                 self.adapt_structural_transport(
                     position,
                     result,

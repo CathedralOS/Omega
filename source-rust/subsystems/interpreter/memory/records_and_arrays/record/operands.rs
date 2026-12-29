@@ -221,7 +221,7 @@ impl TerminalExecution<'_> {
             )?;
             actual.insert(StructuralAffineDiscard {
                 place: source.place,
-                path: source.path.clone(),
+                path: source.path.to_vec(),
                 structural_type: result.structural_type,
             });
         }
@@ -540,10 +540,10 @@ mod claim_binding_tests {
             place: PlaceId::new(1).unwrap(),
             structural_type: StructuralTypeId::new(1).unwrap(),
             multiplicity,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
             claims: paths
                 .iter()
                 .map(|(id, path)| StructuralResultClaimBinding {

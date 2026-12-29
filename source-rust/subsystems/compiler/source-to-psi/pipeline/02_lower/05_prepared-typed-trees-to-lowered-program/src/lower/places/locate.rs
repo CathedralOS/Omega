@@ -106,7 +106,7 @@ impl<'a> Lowering<'a> {
         .unwrap_or(type_multiplicity);
         self.draft()?.operations.push(Operation::unsuspended(
             operation,
-            OperationResult::Structural(std::sync::Arc::new(owned_result(
+            OperationResult::Structural(terminal_psi::SlabItem::new(owned_result(
                 place,
                 record,
                 multiplicity,
@@ -567,11 +567,13 @@ impl<'a> Lowering<'a> {
                 );
                 let source = StructuralArgument {
                     place: lent.argument.0,
-                    path: self.storage_path(
-                        &lent.argument.1,
-                        ExecutionSite::Operation(operation),
-                        expression.source,
-                    )?,
+                    path: self
+                        .storage_path(
+                            &lent.argument.1,
+                            ExecutionSite::Operation(operation),
+                            expression.source,
+                        )?
+                        .into(),
                     access: lent.argument.2,
                 };
                 let (root, place) = self.root(
@@ -616,7 +618,7 @@ impl<'a> Lowering<'a> {
                 let memberships = self.memberships(record, value_type.qualification())?;
                 self.draft()?.operations.push(Operation::unsuspended(
                     operation,
-                    OperationResult::Structural(std::sync::Arc::new(owned_result(
+                    OperationResult::Structural(terminal_psi::SlabItem::new(owned_result(
                         root,
                         record,
                         multiplicity,
@@ -673,7 +675,7 @@ impl<'a> Lowering<'a> {
                 };
                 let source = StructuralArgument {
                     place: captured,
-                    path: Vec::new(),
+                    path: terminal_psi::ThinList::new(),
                     access,
                 };
                 let (_, length) = self.measure_slice_window(view, &source, expression.source)?;
@@ -741,7 +743,7 @@ impl<'a> Lowering<'a> {
                 };
                 let source = StructuralArgument {
                     place: captured,
-                    path: Vec::new(),
+                    path: terminal_psi::ThinList::new(),
                     // A window of a descriptor reads it as the descriptor
                     // measurement does. A mutable byte formal has no access in
                     // its carrier (its slot holds the permission), so its
@@ -1251,7 +1253,7 @@ impl<'a> Lowering<'a> {
                 );
                 let source = StructuralArgument {
                     place: lent.argument.0,
-                    path,
+                    path: path.into(),
                     access: lent.argument.2,
                 };
                 let (root, place) = self.produce(
@@ -1302,11 +1304,13 @@ impl<'a> Lowering<'a> {
                 );
                 let source = StructuralArgument {
                     place: lent.argument.0,
-                    path: self.storage_path(
-                        &lent.argument.1,
-                        ExecutionSite::Operation(operation),
-                        expression.source,
-                    )?,
+                    path: self
+                        .storage_path(
+                            &lent.argument.1,
+                            ExecutionSite::Operation(operation),
+                            expression.source,
+                        )?
+                        .into(),
                     access: lent.argument.2,
                 };
                 let (root, place) = self.produce(
@@ -1413,7 +1417,7 @@ impl<'a> Lowering<'a> {
                             OperationKind::UpgradeMutability {
                                 source: StructuralArgument {
                                     place: at.root,
-                                    path,
+                                    path: path.into(),
                                     access: StructuralAccess::SharedBorrow,
                                 },
                             },

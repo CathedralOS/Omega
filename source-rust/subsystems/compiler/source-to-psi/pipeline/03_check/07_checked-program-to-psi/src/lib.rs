@@ -137,7 +137,7 @@ pub(crate) fn empty_test_machine(
         contract: terminal_psi::MachineContract {
             id: contract_id,
             declaration: None,
-            selected_application: None,
+            selected_application: Default::default(),
             parameters: Vec::new(),
             parameter_order: Vec::new(),
             structural_parameters: Vec::new(),
@@ -154,7 +154,7 @@ pub(crate) fn empty_test_machine(
             declared_must_crash: false,
             published_may_suspend: false,
             published_may_block: false,
-            closed_reach_application: None,
+            closed_reach_application: Default::default(),
             published_service_ceiling: Vec::new(),
             published_synchronous_entries: Vec::new(),
             published_writes: None,

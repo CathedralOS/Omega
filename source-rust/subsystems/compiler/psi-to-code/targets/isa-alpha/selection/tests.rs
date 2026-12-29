@@ -1870,7 +1870,7 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
                     value: RecordFieldValue::Structural(StructuralArgument {
                         place: p(2),
                         access: StructuralAccess::Owned,
-                        path: vec![StructuralPathSegment::FixedIndex(0)],
+                        path: vec![StructuralPathSegment::FixedIndex(0)].into(),
                     }),
                 }],
             )
@@ -2314,7 +2314,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
     let view = StructuralArgument {
         place: p(1),
         access: StructuralAccess::Owned,
-        path: vec![StructuralPathSegment::Case(c(3))],
+        path: vec![StructuralPathSegment::Case(c(3))].into(),
     };
     selected.place_meta_mut(p(4)).byte_local =
         Some(LocalByteSequence::ViewSlot { writable: false });
@@ -2546,7 +2546,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
                     value: RecordFieldValue::Structural(StructuralArgument {
                         place: p(2),
                         access: StructuralAccess::Owned,
-                        path: vec![],
+                        path: vec![].into(),
                     }),
                 },
             ],
@@ -2651,7 +2651,7 @@ fn write_subslice_concat_equal_and_predicates_execute_on_alpha_vm() {
         source: StructuralArgument {
             place,
             access: StructuralAccess::SharedBorrow,
-            path: vec![],
+            path: vec![].into(),
         },
         length,
     };
@@ -3002,7 +3002,7 @@ fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
     let owned_arg = |place| StructuralArgument {
         place,
         access: StructuralAccess::Owned,
-        path: vec![],
+        path: vec![].into(),
     };
     sel_arr
         .establish_structural_array(p(3), &[owned_arg(p(1)), owned_arg(p(2))], 32)
@@ -3164,7 +3164,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     let shared_arg = |place| StructuralArgument {
         place,
         access: StructuralAccess::SharedBorrow,
-        path: vec![],
+        path: vec![].into(),
     };
     instruction_selector
         .establish_element_view(
@@ -3294,7 +3294,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     let owned_arg = |place| StructuralArgument {
         place,
         access: StructuralAccess::Owned,
-        path: vec![],
+        path: vec![].into(),
     };
     sel_proj
         .establish_structural_array(p(3), &[owned_arg(p(1)), owned_arg(p(2))], 32)
@@ -3430,7 +3430,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
             &StructuralArgument {
                 place: p(3),
                 access: StructuralAccess::SharedBorrow,
-                path: vec![],
+                path: vec![].into(),
             },
             record_type,
             ElementViewRegion::WholeCollection,
@@ -3454,7 +3454,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
                 &StructuralArgument {
                     place: p(5),
                     access: StructuralAccess::SharedBorrow,
-                    path: vec![],
+                    path: vec![].into(),
                 },
                 record_type,
                 ElementViewRegion::WholeCollection,
@@ -3522,7 +3522,7 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
                 argument: StructuralArgument {
                     place,
                     access,
-                    path: vec![],
+                    path: vec![].into(),
                 },
             },
             indices: vec![].into(),
@@ -3987,12 +3987,12 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
     let owned_holder = StructuralArgument {
         place: p(1),
         access: StructuralAccess::Owned,
-        path: vec![],
+        path: vec![].into(),
     };
     let shared_holder = StructuralArgument {
         place: p(1),
         access: StructuralAccess::SharedBorrow,
-        path: vec![],
+        path: vec![].into(),
     };
     // Fail-closed: cannot write/store through SharedBorrow or write into immutable view field.
     assert!(
@@ -4055,7 +4055,7 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
         source: StructuralArgument {
             place: p(3),
             access: StructuralAccess::SharedBorrow,
-            path: vec![],
+            path: vec![].into(),
         },
         length: v(7),
     };
@@ -4065,7 +4065,8 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
             access: StructuralAccess::SharedBorrow,
             path: vec![terminal_psi::StructuralPathSegment::Field(
                 TerminalIdentityIndex(10),
-            )],
+            )]
+            .into(),
         },
         length: v(5),
     };
@@ -4073,7 +4074,7 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
         source: StructuralArgument {
             place: p(2),
             access: StructuralAccess::SharedBorrow,
-            path: vec![],
+            path: vec![].into(),
         },
         length: v(5),
     };
@@ -4206,12 +4207,12 @@ fn atomics_and_storage_location_execute_on_alpha_vm() {
 
     let loc1 = StructuralArgument {
         place: p(1),
-        path: vec![],
+        path: vec![].into(),
         access: StructuralAccess::Owned,
     };
     let loc2 = StructuralArgument {
         place: p(2),
-        path: vec![],
+        path: vec![].into(),
         access: StructuralAccess::Owned,
     };
 
@@ -5245,12 +5246,12 @@ fn storage_and_access_references_execute_on_alpha_vm() {
     let mutable_owner_argument = StructuralArgument {
         place: p(2),
         access: StructuralAccess::MutableBorrow,
-        path: vec![],
+        path: vec![].into(),
     };
     let shared_owner_argument = StructuralArgument {
         place: p(2),
         access: StructuralAccess::SharedBorrow,
-        path: vec![],
+        path: vec![].into(),
     };
 
     asel.establish_access_reference(p(3), &mutable_owner_argument, &resident_backing, &[])
@@ -5312,7 +5313,7 @@ fn storage_and_access_references_execute_on_alpha_vm() {
             &StructuralArgument {
                 place: p(2),
                 access: StructuralAccess::Owned,
-                path: vec![],
+                path: vec![].into(),
             },
             &resident_backing,
             &[],
@@ -8157,7 +8158,8 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
         path: vec![
             StructuralPathSegment::Referent,
             StructuralPathSegment::Field(TerminalIdentityIndex(20)),
-        ],
+        ]
+        .into(),
     };
     let delta_loc = StructuralArgument {
         place: p(2),
@@ -8165,7 +8167,8 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
         path: vec![
             StructuralPathSegment::Referent,
             StructuralPathSegment::Field(TerminalIdentityIndex(21)),
-        ],
+        ]
+        .into(),
     };
 
     // 1. Scalar i16 Read (-12) -> v(2), Swap (-12 -> +25 in v(1)) -> v(3), Read (+25) -> v(4).
@@ -8215,11 +8218,11 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
         place,
         structural_type,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: vec![],
-        projected_qualifications: vec![],
-        additional_input_qualifications: vec![],
-        qualification_establishments: vec![],
-        claims: vec![],
+        qualifications: vec![].into(),
+        projected_qualifications: vec![].into(),
+        additional_input_qualifications: vec![].into(),
+        qualification_establishments: vec![].into(),
+        claims: vec![].into(),
     };
 
     // 2. Structural Token Swap ((17, 101) -> (43, 303) from p(3), displaced -> p(4)),
@@ -8238,7 +8241,7 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
                     StructuralArgument {
                         place: p(3),
                         access: StructuralAccess::Owned,
-                        path: vec![],
+                        path: vec![].into(),
                     },
                     vec![],
                 )),
@@ -8707,7 +8710,7 @@ fn packed_argument(index: u64) -> terminal_psi::StructuralArgument {
     terminal_psi::StructuralArgument {
         place: pid(index),
         access: StructuralAccess::SharedBorrow,
-        path: vec![],
+        path: vec![].into(),
     }
 }
 
@@ -8807,7 +8810,7 @@ fn packed_integer_14_ops_execute_bit_exact_on_alpha_vm() {
     let arg = |place: PlaceId| StructuralArgument {
         place,
         access: StructuralAccess::SharedBorrow,
-        path: vec![],
+        path: vec![].into(),
     };
 
     let eval_16 = |build: &dyn Fn(&mut Selector<'_>) -> Result<(), String>| -> [u8; 16] {
@@ -9301,7 +9304,7 @@ fn packed_integer_bitcasts_halves_concat_and_wide_bitwise_execute_on_alpha_vm() 
     let arg = |place: PlaceId| StructuralArgument {
         place,
         access: StructuralAccess::SharedBorrow,
-        path: vec![],
+        path: vec![].into(),
     };
     let emit_write_words = |sel: &mut Selector<'_>, place: PlaceId, words: &[u64]| {
         sel.local_address(place).unwrap();

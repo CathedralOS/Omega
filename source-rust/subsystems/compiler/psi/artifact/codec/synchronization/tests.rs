@@ -248,13 +248,13 @@ fn serial_entry_must_prove_reviewed_registrars_are_dormant() {
     let mut call = module.machines[0].blocks[0].operations[0].clone();
     call.kind = OperationKind::CallUnit {
         callee: registrar,
-        arguments: vec![],
-        erased_arguments: vec![],
-        erased_proof_arguments: vec![],
-        structural_arguments: vec![],
-        claim_transfers: vec![],
-        requirement_obligations: vec![],
-        crash_continuations: vec![],
+        arguments: vec![].into(),
+        erased_arguments: vec![].into(),
+        erased_proof_arguments: vec![].into(),
+        structural_arguments: vec![].into(),
+        claim_transfers: vec![].into(),
+        requirement_obligations: vec![].into(),
+        crash_continuations: vec![].into(),
     };
     module.machines[2].blocks[0].operations.push(call);
     assert!(registration_visible(&module));
@@ -273,13 +273,13 @@ fn policy_review_is_closed_under_direct_calls_and_cannot_enter_callbacks() {
     let leaf = MachineId::new(4).unwrap();
     let direct = |callee| OperationKind::CallUnit {
         callee,
-        arguments: vec![],
-        erased_arguments: vec![],
-        erased_proof_arguments: vec![],
-        structural_arguments: vec![],
-        claim_transfers: vec![],
-        requirement_obligations: vec![],
-        crash_continuations: vec![],
+        arguments: vec![].into(),
+        erased_arguments: vec![].into(),
+        erased_proof_arguments: vec![].into(),
+        structural_arguments: vec![].into(),
+        claim_transfers: vec![].into(),
+        requirement_obligations: vec![].into(),
+        crash_continuations: vec![].into(),
     };
     let mut policy = module.machines[0].clone();
     policy.id = root;
@@ -534,7 +534,7 @@ fn an_optional_suspension_needs_no_plan_until_a_call_can_suspend() {
         vec![],
         Terminator::ReturnUnit {
             edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
-            cleanup_actions: vec![],
+            cleanup_actions: vec![].into(),
         },
     )]
     .into();
@@ -554,13 +554,13 @@ fn an_optional_suspension_needs_no_plan_until_a_call_can_suspend() {
             terminal_psi::OperationResult::Unit,
             OperationKind::CallUnit {
                 callee: leaf_id,
-                arguments: vec![],
-                erased_arguments: vec![],
-                erased_proof_arguments: vec![],
-                structural_arguments: vec![],
-                claim_transfers: vec![],
-                requirement_obligations: vec![],
-                crash_continuations: vec![],
+                arguments: vec![].into(),
+                erased_arguments: vec![].into(),
+                erased_proof_arguments: vec![].into(),
+                structural_arguments: vec![].into(),
+                claim_transfers: vec![].into(),
+                requirement_obligations: vec![].into(),
+                crash_continuations: vec![].into(),
             },
         ));
     assert_eq!(
@@ -684,7 +684,7 @@ fn dormant_portable_provider_calls_requires_unreachable_bijection_and_entry() {
         vec![],
         Terminator::ReturnUnit {
             edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
-            cleanup_actions: vec![],
+            cleanup_actions: vec![].into(),
         },
     )]
     .into();
@@ -723,13 +723,13 @@ fn dormant_portable_provider_calls_requires_unreachable_bijection_and_entry() {
             terminal_psi::OperationResult::Unit,
             OperationKind::CallUnit {
                 callee: dormant_id,
-                arguments: vec![],
-                erased_arguments: vec![],
-                erased_proof_arguments: vec![],
-                structural_arguments: vec![],
-                claim_transfers: vec![],
-                requirement_obligations: vec![],
-                crash_continuations: vec![],
+                arguments: vec![].into(),
+                erased_arguments: vec![].into(),
+                erased_proof_arguments: vec![].into(),
+                structural_arguments: vec![].into(),
+                claim_transfers: vec![].into(),
+                requirement_obligations: vec![].into(),
+                crash_continuations: vec![].into(),
             },
         ));
     assert!(!dormant_portable_provider_calls(&module, module.entry));
@@ -784,7 +784,7 @@ fn package_inventory_admits_open_callable_parameter_call_but_rejects_foreign_des
         vec![],
         Terminator::ReturnUnit {
             edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
-            cleanup_actions: vec![],
+            cleanup_actions: vec![].into(),
         },
     )]
     .into();
@@ -796,13 +796,13 @@ fn package_inventory_admits_open_callable_parameter_call_but_rejects_foreign_des
             OperationKind::CallMachine {
                 callee: semantic_vocabulary::ValueId::new(1).unwrap(),
                 contract: semantic_vocabulary::CallableContractId::new(1).unwrap(),
-                arguments: vec![],
-                erased_arguments: vec![],
-                erased_proof_arguments: vec![],
-                structural_arguments: vec![],
-                claim_transfers: vec![],
-                requirement_obligations: vec![],
-                crash_continuations: vec![],
+                arguments: vec![].into(),
+                erased_arguments: vec![].into(),
+                erased_proof_arguments: vec![].into(),
+                structural_arguments: vec![].into(),
+                claim_transfers: vec![].into(),
+                requirement_obligations: vec![].into(),
+                crash_continuations: vec![].into(),
             },
         ));
     module.machines.push(machine);

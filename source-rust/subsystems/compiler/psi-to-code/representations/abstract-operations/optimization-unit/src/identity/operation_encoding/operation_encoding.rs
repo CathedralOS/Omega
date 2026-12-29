@@ -31,6 +31,11 @@ impl<T: OperationField> OperationField for Vec<T> {
         bytes.slice(self, |bytes, field| field.encode(bytes));
     }
 }
+impl<T: OperationField> OperationField for terminal_psi::ThinList<T> {
+    fn encode(&self, bytes: &mut CanonicalBytes) {
+        bytes.slice(self, |bytes, field| field.encode(bytes));
+    }
+}
 impl<T: OperationField> OperationField for std::sync::Arc<[T]> {
     fn encode(&self, bytes: &mut CanonicalBytes) {
         bytes.slice(self, |bytes, field| field.encode(bytes));

@@ -24,7 +24,7 @@ pub(crate) struct PreparedMachineInputs<'sources> {
 impl<'sources> PreparedMachineInputs<'sources> {
     pub fn new(
         module: &TerminalModule,
-        sources: &'sources IdTable<MachineId, MachineSources>,
+        sources: &'sources terminal_check_tables::CheckingRows<MachineId, MachineSources>,
         tables: &IdTable<MachineId, MachineTables>,
         requirements: &[MachineId],
         carried: &[Carried<'_>],
@@ -121,6 +121,7 @@ mod tests {
             });
         }
         let tables = sources.map(|_, _| MachineTables::default());
+        let sources = terminal_check_tables::CheckingRows::from(sources);
         let carried = [3, 99, 1, 3].map(|specialization| Carried {
             specialization: id(specialization),
             forms: Vec::new(),
@@ -166,6 +167,7 @@ mod tests {
                 });
             }
             let tables = sources.map(|_, _| MachineTables::default());
+            let sources = terminal_check_tables::CheckingRows::from(sources);
             let carried: Vec<_> = tables
                 .keys()
                 .rev()

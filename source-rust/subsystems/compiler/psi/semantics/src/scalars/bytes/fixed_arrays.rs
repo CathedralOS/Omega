@@ -154,7 +154,7 @@ fn immediate_argument_predicates_bounded(
                 OperationKind::StructuralLeafCopy { source, path } if path.is_empty() => {
                     let copied = StructuralArgument {
                         place: *source,
-                        path: Vec::new(),
+                        path: terminal_psi::ThinList::new(),
                         access: StructuralAccess::SharedBorrow,
                     };
                     let mut supplied = argument_predicates(module, machine, &copied)

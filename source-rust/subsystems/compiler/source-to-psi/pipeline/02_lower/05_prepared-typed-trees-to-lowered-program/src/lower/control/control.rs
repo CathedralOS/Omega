@@ -98,7 +98,7 @@ impl Lowering<'_> {
         let edge = self.tables.edges.push(EdgeRow {
             source: block,
             destination,
-            dispositions: Vec::new(),
+            dispositions: Default::default(),
         });
         self.sources.edges.push(source.into());
         Ok(edge)
@@ -140,8 +140,8 @@ impl Lowering<'_> {
         let false_edge = self.edge(Destination::Block(when_false.0), source)?;
         self.terminate(Terminator::Conditional {
             condition,
-            when_true: successor(true_edge, when_true.0, when_true.1),
-            when_false: successor(false_edge, when_false.0, when_false.1),
+            when_true: successor(true_edge, when_true.0, when_true.1).into(),
+            when_false: successor(false_edge, when_false.0, when_false.1).into(),
         })
     }
 
@@ -165,11 +165,11 @@ impl Lowering<'_> {
         self.terminate(Terminator::Jump {
             edge,
             target,
-            arguments,
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments,
-            cleanup_actions: Vec::new(),
+            arguments: arguments.into(),
+            erased_arguments: terminal_psi::ThinList::new(),
+            erased_proof_arguments: terminal_psi::ThinList::new(),
+            structural_arguments: structural_arguments.into(),
+            cleanup_actions: terminal_psi::ThinList::new(),
         })
     }
 
@@ -217,11 +217,11 @@ impl Lowering<'_> {
         self.terminate(Terminator::Jump {
             edge,
             target,
-            arguments,
-            erased_arguments,
-            erased_proof_arguments: Vec::new(),
-            structural_arguments,
-            cleanup_actions,
+            arguments: arguments.into(),
+            erased_arguments: erased_arguments.into(),
+            erased_proof_arguments: terminal_psi::ThinList::new(),
+            structural_arguments: structural_arguments.into(),
+            cleanup_actions: cleanup_actions.into(),
         })?;
         {}
         // `Lowering::arrivals` creates this edge's `ArrivalInvariant` and adds
@@ -291,7 +291,7 @@ impl Lowering<'_> {
         self.terminate(Terminator::Return {
             edge,
             value,
-            cleanup_actions: self.selected_temporary_cleanup(),
+            cleanup_actions: (self.selected_temporary_cleanup()).into(),
         })?;
         self.guarantee(edge, source)
     }
@@ -319,7 +319,7 @@ impl Lowering<'_> {
             edge,
             source: source_root,
             returned_claims: Vec::new(),
-            cleanup_actions: self.selected_temporary_cleanup(),
+            cleanup_actions: (self.selected_temporary_cleanup()).into(),
         })?;
         if no_normal_value {
             Ok(())
@@ -339,7 +339,7 @@ impl Lowering<'_> {
         let edge = self.edge(Destination::Return, source)?;
         self.terminate(Terminator::ReturnUnit {
             edge,
-            cleanup_actions: self.selected_temporary_cleanup(),
+            cleanup_actions: (self.selected_temporary_cleanup()).into(),
         })?;
         self.guarantee(edge, source)
     }
@@ -1171,7 +1171,7 @@ impl Lowering<'_> {
         let edge = self.tables.edges.push(EdgeRow {
             source: block,
             destination: Destination::NoNormal,
-            dispositions,
+            dispositions: dispositions.into(),
         });
         self.sources.edges.push(source.into());
         Ok(edge)
@@ -1861,9 +1861,9 @@ impl Lowering<'_> {
             structural_type: record,
             multiplicity: self.records.multiplicity(record, self.id)?,
             access: StructuralAccess::Owned,
-            qualifications,
-            projected_qualifications,
-            additional_input_qualifications: Vec::new(),
+            qualifications: qualifications.into(),
+            projected_qualifications: projected_qualifications.into(),
+            additional_input_qualifications: terminal_psi::ThinList::new(),
         };
         let id = self.id;
         self.blocks

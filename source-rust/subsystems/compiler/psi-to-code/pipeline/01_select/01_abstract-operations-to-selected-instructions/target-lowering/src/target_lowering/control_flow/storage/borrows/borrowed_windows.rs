@@ -91,7 +91,7 @@ pub(crate) fn move_field<'a>(
         result.structural_type,
         &StructuralArgument {
             place: storage,
-            path: storage_path,
+            path: (storage_path).into(),
             access: StructuralAccess::Owned,
         },
         true,

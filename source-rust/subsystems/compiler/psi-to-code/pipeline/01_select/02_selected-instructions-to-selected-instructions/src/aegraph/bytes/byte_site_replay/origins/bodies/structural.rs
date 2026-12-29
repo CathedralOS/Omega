@@ -287,7 +287,7 @@ mod tests {
         let write = OperationKind::ByteSequenceWrite {
             destination: StructuralArgument {
                 place,
-                path: Vec::new(),
+                path: Vec::new().into(),
                 access: MutableBorrow,
             },
             index,

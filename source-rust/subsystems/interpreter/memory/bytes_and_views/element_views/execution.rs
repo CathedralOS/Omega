@@ -378,7 +378,7 @@ impl TerminalExecution<'_> {
         };
         let backing_source = terminal_psi::StructuralArgument {
             place: source.place,
-            path: backing_path.to_vec(),
+            path: (backing_path.to_vec()).into(),
             access: source.access,
         };
         let source = &backing_source;
@@ -616,7 +616,7 @@ impl TerminalExecution<'_> {
                     .allocate_staged(&mut cursor)?,
                 structural_type: result.structural_type,
                 qualifications: Vec::new(),
-                projected_qualifications: result.projected_qualifications.clone(),
+                projected_qualifications: result.projected_qualifications.to_vec(),
                 path: Vec::new(),
             };
             let view = ElementView {
@@ -721,7 +721,7 @@ impl TerminalExecution<'_> {
                     .allocate_staged(&mut cursor)?,
                 structural_type: result.structural_type,
                 qualifications: Vec::new(),
-                projected_qualifications: result.projected_qualifications.clone(),
+                projected_qualifications: result.projected_qualifications.to_vec(),
                 path: Vec::new(),
             };
             let (byte_row, view_row) = if descriptor.is_borrowed_byte_view() {
@@ -829,7 +829,7 @@ impl TerminalExecution<'_> {
                     .allocate_staged(&mut cursor)?,
                 structural_type: result.structural_type,
                 qualifications: Vec::new(),
-                projected_qualifications: result.projected_qualifications.clone(),
+                projected_qualifications: result.projected_qualifications.to_vec(),
                 path: Vec::new(),
             };
             let mut view_row = crate::storage::runtime_rows::DensePlaceRows::from_rows(
@@ -908,7 +908,7 @@ impl TerminalExecution<'_> {
                 .allocate_staged(&mut cursor)?,
             structural_type: result.structural_type,
             qualifications: Vec::new(),
-            projected_qualifications: result.projected_qualifications.clone(),
+            projected_qualifications: result.projected_qualifications.to_vec(),
             path: Vec::new(),
         };
         let (byte_row, view_row) = match descriptor {
@@ -1053,7 +1053,7 @@ impl TerminalExecution<'_> {
                 collection: None,
                 home: Some(ElementViewHome {
                     storage: self.capture_primitive_home(source.place)?,
-                    path: source.path.clone(),
+                    path: source.path.to_vec(),
                 }),
                 view: None,
                 byte_region: None,
@@ -1717,7 +1717,7 @@ impl TerminalExecution<'_> {
         };
         let mut identity_cursor = self.local_structural_identities.cursor();
         let mut destination = self.mint_staged(&mut identity_cursor, result.structural_type)?;
-        destination.projected_qualifications = result.projected_qualifications.clone();
+        destination.projected_qualifications = result.projected_qualifications.to_vec();
         let window = view
             .subslice(start, end, access)
             .ok_or(malformed())?

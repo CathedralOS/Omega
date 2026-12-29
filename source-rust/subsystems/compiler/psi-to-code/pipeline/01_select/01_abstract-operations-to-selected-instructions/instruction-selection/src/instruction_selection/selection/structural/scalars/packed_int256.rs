@@ -2742,11 +2742,11 @@ mod tests {
             place: PlaceId::new(3).unwrap(),
             structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         }
     }
 
@@ -2762,7 +2762,7 @@ mod tests {
                 source: terminal_psi::StructuralArgument {
                     place: source,
                     access: StructuralAccess::SharedBorrow,
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                 },
                 result: result.clone(),
             };
@@ -2811,7 +2811,7 @@ mod tests {
             let argument = |place| StructuralArgument {
                 place,
                 access: StructuralAccess::SharedBorrow,
-                path: Vec::new(),
+                path: Vec::new().into(),
             };
             let mut row = row.clone();
             row.kind = LegalizedScalarInstructionKind::PackedIntegerBinary {

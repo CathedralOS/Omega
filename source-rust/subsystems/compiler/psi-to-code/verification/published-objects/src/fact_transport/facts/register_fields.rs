@@ -736,7 +736,7 @@ mod tests {
         };
         let argument = StructuralArgument {
             place,
-            path: Vec::new(),
+            path: Vec::new().into(),
             access: StructuralAccess::Owned,
         };
 
@@ -746,9 +746,9 @@ mod tests {
             structural_type: type_id,
             access: StructuralAccess::Owned,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         };
 
         let mut legalized_instructions = vec![
@@ -1189,7 +1189,7 @@ mod tests {
                 arguments: vec![LegalizedScalarArgument::Structural {
                     semantic: StructuralArgument {
                         place: target_place,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                         access,
                     },
                     target: target_operations::TargetStructuralArgument {

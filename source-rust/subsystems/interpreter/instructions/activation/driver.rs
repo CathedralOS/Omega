@@ -714,7 +714,7 @@ impl TerminalExecution<'_> {
         let carrier = crate::boundary::values::TerminalStructuralValue::minted(
             self.local_structural_identities.allocate()?,
             destination.structural_type,
-            destination.qualifications.clone(),
+            destination.qualifications.to_vec(),
         );
         self.reference_referents.insert(
             crate::boundary::values::StructuralRuntimePlace::from(&carrier),

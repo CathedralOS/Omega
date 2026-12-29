@@ -512,7 +512,7 @@ pub(crate) mod tests {
         Terminator::Return {
             edge: EdgeId::new(1).unwrap(),
             value: ValueId::new(1).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         }
     }
 }

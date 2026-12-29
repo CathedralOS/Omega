@@ -28,11 +28,11 @@ fn result() -> StructuralOperationResult {
         place: PlaceId::new(1).unwrap(),
         structural_type: StructuralTypeId::new(2).unwrap(),
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: Vec::new(),
-        claims: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
+        qualification_establishments: Vec::new().into(),
+        claims: Vec::new().into(),
     }
 }
 
@@ -200,7 +200,7 @@ fn origins(
         &StructuralArgument {
             place: result().place,
             access: StructuralAccess::SharedBorrow,
-            path,
+            path: path.into(),
         },
     )
 }
@@ -498,7 +498,7 @@ fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
     let field_segment = StructuralPathSegment::Field(field_identity);
     let parent = StructuralArgument {
         place: parameter_place,
-        path: vec![index_segment.clone()],
+        path: vec![index_segment.clone()].into(),
         access: StructuralAccess::SharedBorrow,
     };
     let suffix = [field_segment.clone()];
@@ -520,9 +520,9 @@ fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
             structural_type: view_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::SharedBorrow,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         },
         target: target_vocabulary::TargetStructuralParameter {
             place: parameter_place,

@@ -44,11 +44,11 @@ fn only_a_checked_worker_home_can_hide_views_outside_the_result() {
             place,
             structural_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         }
     }
 

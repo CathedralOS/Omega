@@ -108,7 +108,7 @@ mod tests {
                 subject: crate::StructuralArgument {
                     place: semantic_vocabulary::PlaceId::new(1).unwrap(),
                     access: crate::StructuralAccess::SharedBorrow,
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                 },
                 witnesses: vec![StructuralTypeId::new(7).unwrap()],
             }],
@@ -137,7 +137,7 @@ mod tests {
                 subject: crate::StructuralArgument {
                     place: semantic_vocabulary::PlaceId::new(1).unwrap(),
                     access: crate::StructuralAccess::SharedBorrow,
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                 },
                 witnesses: vec![
                     StructuralTypeId::new(2).unwrap(),

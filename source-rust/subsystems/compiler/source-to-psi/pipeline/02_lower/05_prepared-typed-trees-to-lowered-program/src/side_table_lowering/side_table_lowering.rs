@@ -84,8 +84,9 @@ use orchestration::{
     core_marker_revision,
 };
 use orchestration::{
-    boundary_boolean_identity, ensure_side_table_structural_scalar, finish_provider_roots,
-    lower_side_table_bodies_internal, provider_contract, scalar_identity, storage_location_operand,
+    boundary_boolean_identity, ensure_side_table_structural_scalar,
+    extract_side_table_bodies_internal, finish_extracted_side_table_bodies_internal,
+    finish_provider_roots, provider_contract, scalar_identity, storage_location_operand,
 };
 
 #[cfg(test)]
@@ -111,6 +112,7 @@ use self::declarations::{DeclarationLoweringOptions, lower_declarations_and_sign
 ///
 /// All frontend tables are dropped at the translation cliff once [`lower_from_side_tables`]
 /// returns canonical Terminal Psi (`Elaboration`).
+#[derive(Clone, Copy)]
 pub struct SideTableLoweringInput<'a> {
     pub syntax: &'a SyntaxTrees, // Frozen Stage 01 syntax trees; never mutated or cloned.
     pub dense_index: &'a DenseSyntaxIndex, // Dense handle-to-slot lookup shared by Stages 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“05.
@@ -692,13 +694,16 @@ pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elab
     Ok(lower_side_table_compilation(input, SideTableLoweringRequest::default())?.elaboration)
 }
 
-/// Runs Stage 05a: lowers declarations, machine bodies, envelopes, services,
-/// and provider contracts from frozen syntax and Stages 02–04 side-tables into
-/// a frontend-free [`LoweredSideTableBodies`] handoff.
-pub fn lower_side_table_bodies(
+pub use orchestration::roots_lowering::ExtractedSideTableBodies;
+
+/// Stage 05a phase 1: extracts machine bodies and signatures from frozen
+/// syntax and Stages 02–04 side-tables into a frontend-borrow-free
+/// [`ExtractedSideTableBodies`] handoff so callers can drop body arenas before
+/// canonical IR elaboration.
+pub fn extract_side_table_bodies(
     input: SideTableLoweringInput<'_>,
-    request: SideTableLoweringRequest<'_>,
-) -> Checked<LoweredSideTableBodies> {
+    request: &SideTableLoweringRequest<'_>,
+) -> Checked<ExtractedSideTableBodies> {
     let SideTableLoweringRequest {
         sources,
         target,
@@ -712,6 +717,17 @@ pub fn lower_side_table_bodies(
         collect_mathematics,
         prelude_reuse,
     } = request;
+    let sources = *sources;
+    let target = *target;
+    let entry_scope = *entry_scope;
+    let extra_root_symbols = *extra_root_symbols;
+    let provider_conformance_symbols = *provider_conformance_symbols;
+    let calling_policy_specs = *calling_policy_specs;
+    let prepared_provider_selections = *prepared_provider_selections;
+    let closed_native_specializations = *closed_native_specializations;
+    let publication = *publication;
+    let collect_mathematics = *collect_mathematics;
+    let prelude_reuse = *prelude_reuse;
 
     let mut owned_initializer_roots: Vec<u32> = Vec::new();
     let (scope, roots): (EntryScope, &[u32]) = match entry_scope {
@@ -757,7 +773,7 @@ pub fn lower_side_table_bodies(
         }
     };
 
-    lower_side_table_bodies_internal(
+    extract_side_table_bodies_internal(
         input,
         orchestration::SideTableLoweringContext {
             sources,
@@ -775,6 +791,57 @@ pub fn lower_side_table_bodies(
         },
         collect_mathematics,
     )
+}
+
+/// Stage 05a phase 2: elaborates [`ExtractedSideTableBodies`] into canonical
+/// Terminal Psi (`TerminalModule` + `CheckTables`) and finishes envelopes,
+/// services, and provider roots.
+pub fn finish_extracted_side_table_bodies(
+    extracted: ExtractedSideTableBodies,
+    input: SideTableLoweringInput<'_>,
+    request: &SideTableLoweringRequest<'_>,
+) -> Checked<LoweredSideTableBodies> {
+    let SideTableLoweringRequest {
+        sources,
+        target,
+        extra_root_symbols,
+        provider_conformance_symbols,
+        calling_policy_specs,
+        prepared_provider_selections,
+        closed_native_specializations,
+        publication,
+        prelude_reuse,
+        ..
+    } = request;
+    finish_extracted_side_table_bodies_internal(
+        extracted,
+        input,
+        orchestration::SideTableLoweringContext {
+            sources: *sources,
+            target: *target,
+            publication: *publication,
+            scope: EntryScope::PrimaryFile,
+            prelude_reuse: *prelude_reuse,
+        },
+        orchestration::SideTableRootSelections {
+            extra_root_symbols,
+            provider_conformance_symbols,
+            calling_policy_specs,
+            prepared_provider_selections,
+            closed_native_specializations,
+        },
+    )
+}
+
+/// Runs Stage 05a: lowers declarations, machine bodies, envelopes, services,
+/// and provider contracts from frozen syntax and Stages 02–04 side-tables into
+/// a frontend-free [`LoweredSideTableBodies`] handoff.
+pub fn lower_side_table_bodies(
+    input: SideTableLoweringInput<'_>,
+    request: SideTableLoweringRequest<'_>,
+) -> Checked<LoweredSideTableBodies> {
+    let extracted = extract_side_table_bodies(input, &request)?;
+    finish_extracted_side_table_bodies(extracted, input, &request)
 }
 
 /// Runs Stage 05b: finishes storage elaboration, provider policies, WebAssembly
@@ -806,17 +873,17 @@ pub fn lower_side_table_compilation(
 
 /// The storage proof needs the original declaration of each machine before
 /// it can authorize decomposition of a record with a selected cleanup.
-pub(crate) struct PlannedDeclaration<'source> {
+pub(crate) struct PlannedDeclaration {
     member_path: Option<std::sync::Arc<str>>,
     machine: MachineId, // Lowered `MachineId` that this declaration row describes.
     pub(crate) origin: Option<crate::SourceOrigin>, // Authored span of the machine name; `None` for synthetic initializer wrappers.
-    pub(crate) name: &'source str, // Machine (or constant) name from `SyntaxTrees`.
-    state: &'source str,           // Active state name, or `"entry"` / `"initializer"` fallback.
+    pub(crate) name: std::sync::Arc<str>, // Machine (or constant) name from `SyntaxTrees`.
+    state: std::sync::Arc<str>, // Active state name, or `"entry"` / `"initializer"` fallback.
     nominal: Option<declarations::NominalSource>, // Package-qualified nominal path when `SourceMap` is available.
     scalar: Option<crate::declare::BoundaryDeclarationSource>, // Present only for closed, single-state, effect-free scalar bodies.
 }
 
-impl PlannedDeclaration<'_> {
+impl PlannedDeclaration {
     fn declaration_path(&self) -> String {
         self.member_path
             .as_deref()
@@ -889,7 +956,7 @@ impl PlannedDeclaration<'_> {
         }
         let nominal = self.nominal.as_ref()?;
         let owner_str = nominal.identity(None);
-        let entry_str = nominal.identity(Some(self.state));
+        let entry_str = nominal.identity(Some(self.state.as_ref()));
         let path = self.declaration_path();
         let callable_str = format!("machine {path}");
         let owner_id = identities.intern(&owner_str);

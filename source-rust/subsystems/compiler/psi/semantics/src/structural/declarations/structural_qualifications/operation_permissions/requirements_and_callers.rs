@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl<'a> Permissions<'_, 'a> {
+impl<'m, 'g> Permissions<'_, 'm, 'g> {
     pub(super) fn requirements(
         &mut self,
         machine: MachineId,
@@ -621,7 +621,7 @@ impl<'a> Permissions<'_, 'a> {
         }
         let mut result = SubjectCallers::default();
         for index in range {
-            let (_, caller, position, owner, ref invocation) = self.incoming[index];
+            let (_, caller, position, owner, ref invocation) = self.ctx.incoming[index];
             let (actuals, active_principal, public_input) = match invocation {
                 IncomingAccess::Direct(public, arguments) => {
                     let public_input = public
@@ -634,13 +634,16 @@ impl<'a> Permissions<'_, 'a> {
                         .transpose()?;
                     (
                         if public_input.is_some() {
-                            self.analysis.substitute_input_source(
-                                caller,
-                                position,
-                                subject.machine,
-                                *arguments,
-                                &subject.source,
-                            )
+                            match arguments {
+                                Some(owned) => self.analysis.substitute_input_source(
+                                    caller,
+                                    position,
+                                    subject.machine,
+                                    owned.as_borrowed(),
+                                    &subject.source,
+                                ),
+                                None => None,
+                            }
                         } else {
                             self.analysis.substitute_call_source_at(
                                 caller,
@@ -658,7 +661,7 @@ impl<'a> Permissions<'_, 'a> {
                         caller,
                         position,
                         subject.machine,
-                        *inputs,
+                        inputs.as_borrowed(),
                         &subject.source,
                     ),
                     false,

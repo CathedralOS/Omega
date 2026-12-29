@@ -452,6 +452,15 @@ fn run_thread_local_purge_and_collect(collect: fn()) {
     collect();
 }
 
+/// Drain thread-local scratch pools and return freed allocator pages on the
+/// calling thread only, with zero cross-thread barrier.
+pub fn purge_current_thread() {
+    let Some(&hook) = PHASE_PURGE_HOOK.get() else {
+        return;
+    };
+    run_thread_local_purge_and_collect(hook);
+}
+
 /// Return freed allocator pages to the OS at a major compiler phase boundary
 /// (`Build -> Psi`, `Psi -> Native`) without triggering steady-state page
 /// faults inside stages.
@@ -472,11 +481,19 @@ pub fn purge_phase_memory() {
             pool.wake();
             run_thread_local_purge_and_collect(hook);
             let deadline = std::time::Instant::now() + Duration::from_millis(500);
+            let mut wait_step = 0u32;
             while pool.purge_completed.load(Ordering::Acquire) < target_completed {
-                if std::time::Instant::now() >= deadline {
-                    break;
+                if wait_step < 256 {
+                    std::hint::spin_loop();
+                } else if wait_step < 272 {
+                    thread::yield_now();
+                } else {
+                    if std::time::Instant::now() >= deadline {
+                        break;
+                    }
+                    thread::sleep(Duration::from_micros(200));
                 }
-                thread::sleep(Duration::from_millis(1));
+                wait_step = wait_step.saturating_add(1);
             }
         }
     }

@@ -37,8 +37,8 @@ fn machine(identity: u64, kind: OperationKind) -> TerminalMachine {
             assembly_exit: None,
             id: BlockId::new(1).unwrap(),
             parameters: Default::default(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
             structural_parameters: Default::default(),
             operations: vec![Operation::unsuspended(
                 OperationId::new(1).unwrap(),
@@ -49,7 +49,7 @@ fn machine(identity: u64, kind: OperationKind) -> TerminalMachine {
             terminator: Terminator::Return {
                 edge: EdgeId::new(1).unwrap(),
                 value: result.id,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         }]
         .into(),
@@ -57,7 +57,7 @@ fn machine(identity: u64, kind: OperationKind) -> TerminalMachine {
         content_identity_reshuffles: Default::default(),
         content_partition_compositions: Default::default(),
         contract: terminal_psi::MachineContract {
-            selected_application: None,
+            selected_application: Default::default(),
             declaration: None,
             parameters: Vec::new(),
             parameter_order: Vec::new(),
@@ -66,7 +66,7 @@ fn machine(identity: u64, kind: OperationKind) -> TerminalMachine {
             content_entry_claims: Vec::new(),
             result: TerminalMachineResult::Scalar(result),
             declared_service_reach: None,
-            closed_reach_application: None,
+            closed_reach_application: Default::default(),
             published_synchronous_entries: Vec::new(),
             published_service_ceiling: Vec::new(),
             ..MachineContract::empty(ContractId::new(identity).unwrap())
@@ -79,11 +79,11 @@ fn machine(identity: u64, kind: OperationKind) -> TerminalMachine {
 fn call(callee: u64) -> OperationKind {
     OperationKind::Call {
         callee: machine_id(callee),
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        requirement_obligations: Vec::new(),
-        crash_continuations: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        requirement_obligations: Vec::new().into(),
+        crash_continuations: Vec::new().into(),
     }
 }
 
@@ -359,9 +359,9 @@ fn hardware_entry_binds_x86_64_arrival_contracts_and_rejects_mismatched_targets_
                     structural_type: ty,
                     multiplicity: StructuralMultiplicity::Unrestricted,
                     access: StructuralAccess::SharedBorrow,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
                 });
             body.structural_places.push(StructuralPlaceDeclaration {
                 id: place,
@@ -382,9 +382,9 @@ fn hardware_entry_binds_x86_64_arrival_contracts_and_rejects_mismatched_targets_
                     structural_type: ack_id,
                     multiplicity: StructuralMultiplicity::Linear,
                     access: StructuralAccess::Owned,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
                 });
             body.structural_places.push(StructuralPlaceDeclaration {
                 id: place,
@@ -515,7 +515,7 @@ fn selected_scope_omits_dormant_scalar_work_and_retains_calls_from_all_blocks() 
     block.terminator = Terminator::Return {
         edge: EdgeId::new(2).unwrap(),
         value: ValueId::new(2).unwrap(),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     blocks.machines[0].blocks.push(block);
     assert_eq!(
@@ -664,15 +664,15 @@ fn emission_records_a_callback_only_when_its_registrar_runs() {
     module.machines[1].blocks[0].operations[0].id = registrar;
     module.machines[1].blocks[0].operations[0].kind = OperationKind::BoundaryCall {
         boundary,
-        arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        completion_receipts: Vec::new(),
-        requirement_obligations: Vec::new(),
+        arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        completion_receipts: Vec::new().into(),
+        requirement_obligations: Vec::new().into(),
     };
     module.machines[2].blocks[0].operations.clear();
     module.machines[2].blocks[0].terminator = Terminator::ReturnUnit {
         edge: EdgeId::new(3).unwrap(),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     module.machines[2].contract.result = TerminalMachineResult::Unit;
     module.machines[2].contract.declaration = Some(declaration.clone());

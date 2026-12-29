@@ -437,7 +437,7 @@ impl<'function> ScalarExpressions<'function> {
                     AddressDefinition::Storage(
                         terminal_psi::StructuralArgument {
                             place: *source,
-                            path: path.clone(),
+                            path: path.clone().into(),
                             access: terminal_psi::StructuralAccess::SharedBorrow,
                         },
                         (block, index),

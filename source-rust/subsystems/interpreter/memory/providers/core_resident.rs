@@ -645,9 +645,7 @@ impl TerminalExecution<'_> {
             result.structural_type,
             Vec::new(),
         );
-        carrier
-            .projected_qualifications
-            .clone_from(&result.projected_qualifications);
+        carrier.projected_qualifications = result.projected_qualifications.to_vec();
         let mut ref_row = RuntimeRows::from_rows(
             self.account.as_ref(),
             [(StructuralRuntimePlace::from(&carrier), referent)],
@@ -787,8 +785,8 @@ impl TerminalExecution<'_> {
         }
 
         let mut res_value = self.mint_staged(&mut identity_cursor, result.structural_type)?;
-        res_value.qualifications = result.qualifications.clone();
-        res_value.projected_qualifications = result.projected_qualifications.clone();
+        res_value.qualifications = result.qualifications.to_vec();
+        res_value.projected_qualifications = result.projected_qualifications.to_vec();
         let storage = ConstructorStorage::new(self.account.as_ref());
         self.stage_result_affine_frontier(result, &mut frontier, &|region| {
             storage.case_at_projection(self, &res_value, &region.path)
@@ -858,8 +856,8 @@ impl TerminalExecution<'_> {
 
         let mut identity_cursor = self.local_structural_identities.cursor();
         let mut out_value = self.mint_staged(&mut identity_cursor, result.structural_type)?;
-        out_value.qualifications = result.qualifications.clone();
-        out_value.projected_qualifications = result.projected_qualifications.clone();
+        out_value.qualifications = result.qualifications.to_vec();
+        out_value.projected_qualifications = result.projected_qualifications.to_vec();
         let out_home = StructuralRuntimePlace::from(&out_value);
 
         let mut storage = ConstructorStorage::new(self.account.as_ref());
@@ -1207,8 +1205,8 @@ impl TerminalExecution<'_> {
             .id;
         let mut cursor = self.local_structural_identities.cursor();
         let mut value = self.mint_staged(&mut cursor, result.structural_type)?;
-        value.qualifications = result.qualifications.clone();
-        value.projected_qualifications = result.projected_qualifications.clone();
+        value.qualifications = result.qualifications.to_vec();
+        value.projected_qualifications = result.projected_qualifications.to_vec();
         let mut storage = ConstructorStorage::new(self.account.as_ref());
         let endpoint = PrimitiveStorageEndpoint::ScalarField(StructuralScalarRuntimeField::member(
             StructuralRuntimePlace::from(&value),
@@ -1312,8 +1310,8 @@ impl TerminalExecution<'_> {
 
         let mut cursor = self.local_structural_identities.cursor();
         let mut value = self.mint_staged(&mut cursor, result.structural_type)?;
-        value.qualifications = result.qualifications.clone();
-        value.projected_qualifications = result.projected_qualifications.clone();
+        value.qualifications = result.qualifications.to_vec();
+        value.projected_qualifications = result.projected_qualifications.to_vec();
         let mut storage = ConstructorStorage::new(self.account.as_ref());
         let endpoint = PrimitiveStorageEndpoint::ScalarField(StructuralScalarRuntimeField::member(
             StructuralRuntimePlace::from(&value),
@@ -1486,7 +1484,7 @@ impl TerminalExecution<'_> {
         let mut identity_cursor = self.local_structural_identities.cursor();
         let mut descriptor_value =
             self.mint_staged(&mut identity_cursor, result.structural_type)?;
-        descriptor_value.projected_qualifications = result.projected_qualifications.clone();
+        descriptor_value.projected_qualifications = result.projected_qualifications.to_vec();
 
         match plan {
             SlicePlan::ByteView(layout) => {
@@ -1942,8 +1940,8 @@ impl TerminalExecution<'_> {
         }
         let mut identity_cursor = self.local_structural_identities.cursor();
         let mut res_value = self.mint_staged(&mut identity_cursor, result.structural_type)?;
-        res_value.qualifications = result.qualifications.clone();
-        res_value.projected_qualifications = result.projected_qualifications.clone();
+        res_value.qualifications = result.qualifications.to_vec();
+        res_value.projected_qualifications = result.projected_qualifications.to_vec();
         let storage = ConstructorStorage::new(self.account.as_ref());
         self.stage_result_affine_frontier(result, &mut frontier, &|region| {
             storage.case_at_projection(self, &res_value, &region.path)

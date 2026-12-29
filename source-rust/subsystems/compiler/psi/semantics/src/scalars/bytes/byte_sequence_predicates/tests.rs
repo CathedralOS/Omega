@@ -77,7 +77,7 @@ fn whole_byte_windows_require_zero_and_their_own_immediate_measurement() {
         Vec::new(),
         Terminator::ReturnUnit {
             edge: EdgeId::new(1).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     entry.operations = vec![
@@ -97,16 +97,16 @@ fn whole_byte_windows_require_zero_and_their_own_immediate_measurement() {
         ),
         Operation::unsuspended(
             OperationId::new(3).unwrap(),
-            OperationResult::Structural(std::sync::Arc::new(
+            OperationResult::Structural(terminal_psi::SlabItem::new(
                 terminal_psi::StructuralOperationResult {
                     place: PlaceId::new(2).unwrap(),
                     structural_type: StructuralTypeId::new(1).unwrap(),
                     multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                    qualification_establishments: Vec::new(),
-                    claims: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
+                    qualification_establishments: Vec::new().into(),
+                    claims: Vec::new().into(),
                 },
             )),
             OperationKind::ByteSequenceSubslice {
@@ -244,11 +244,11 @@ fn boolean_forwarding_machine() -> TerminalMachine {
         Terminator::Jump {
             edge: EdgeId::new(1).unwrap(),
             target: second,
-            arguments: vec![ValueId::new(2).unwrap()],
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            cleanup_actions: Vec::new(),
+            arguments: vec![ValueId::new(2).unwrap()].into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     entry.operations.push(constant(
@@ -261,7 +261,7 @@ fn boolean_forwarding_machine() -> TerminalMachine {
         vec![value(3, ScalarType::Boolean)],
         Terminator::ReturnUnit {
             edge: EdgeId::new(2).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     TerminalMachine {
@@ -305,22 +305,22 @@ fn completion_operands_must_have_one_runtime_definition_dominating_the_exit() {
         edge: EdgeId::new(edge).unwrap(),
         target,
         arguments,
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        cleanup_actions: Vec::new(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        cleanup_actions: Vec::new().into(),
     };
     machine.blocks[0].terminator = Terminator::Conditional {
         condition: sent,
-        when_true: successor(1, left, vec![sent]),
-        when_false: successor(3, right, Vec::new()),
+        when_true: successor(1, left, vec![sent].into()).into(),
+        when_false: successor(3, right, Vec::new().into()).into(),
     };
     machine.blocks.push(Block::plain(
         right,
         Vec::new(),
         Terminator::ReturnUnit {
             edge: EdgeId::new(4).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     ));
     let index = MachineScalarIndex::new(&machine);

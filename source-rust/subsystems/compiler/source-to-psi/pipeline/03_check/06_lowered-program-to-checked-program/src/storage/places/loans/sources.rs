@@ -408,7 +408,7 @@ impl<'a> super::super::Storage<'a> {
                         self.types,
                         &terminal_psi::StructuralArgument {
                             place: raw.root,
-                            path,
+                            path: path.into(),
                             access: StructuralAccess::SharedBorrow,
                         },
                     )
@@ -1083,7 +1083,7 @@ impl<'a> super::super::Storage<'a> {
                     self.types,
                     &terminal_psi::StructuralArgument {
                         place: raw.root,
-                        path: path.to_vec(),
+                        path: path.into(),
                         access: StructuralAccess::SharedBorrow,
                     },
                 )
@@ -1128,7 +1128,7 @@ impl<'a> super::super::Storage<'a> {
                     self.types,
                     &terminal_psi::StructuralArgument {
                         place: raw.root,
-                        path: prefix_path.to_vec(),
+                        path: prefix_path.into(),
                         access: StructuralAccess::SharedBorrow,
                     },
                 )
@@ -1346,7 +1346,7 @@ impl<'a> super::super::Storage<'a> {
                 };
                 let region = terminal_psi::StructuralArgument {
                     place: argument.place,
-                    path: narrower.path,
+                    path: narrower.path.into(),
                     access: argument.access,
                 };
                 let raw = self.argument(&region, concerns)?;

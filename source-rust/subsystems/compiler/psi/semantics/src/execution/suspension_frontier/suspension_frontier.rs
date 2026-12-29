@@ -808,7 +808,7 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
                     rows.push(TerminalSuspensionLiveValue {
                         place: TerminalSuspensionPlace::Structural(StructuralArgument {
                             place: root,
-                            path: Vec::new(),
+                            path: terminal_psi::ThinList::new(),
                             access,
                         }),
                         value_type: TerminalSuspensionValueType::Structural(structural_type),

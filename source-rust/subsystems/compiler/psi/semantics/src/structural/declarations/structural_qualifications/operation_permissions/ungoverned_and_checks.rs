@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl<'a> Permissions<'_, 'a> {
+impl<'m, 'g> Permissions<'_, 'm, 'g> {
     pub(super) fn subject(
         &mut self,
         original: Subject,

@@ -165,9 +165,9 @@ fn semantic_and_target_parameters_bind_ordered_projected_qualifications() {
         structural_type: semantic_vocabulary::StructuralTypeId::new(2).unwrap(),
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::WriteOnlyBorrow,
-        qualifications: Vec::new(),
-        projected_qualifications: rows.clone(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: rows.clone().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     let shape = ValueShape::integer(8, 8);
     let target = crate::TargetStructuralParameter {
@@ -207,7 +207,7 @@ fn semantic_and_target_parameters_bind_ordered_projected_qualifications() {
             _ => changed.clear(),
         }
         let mut changed_semantic = semantic.clone();
-        changed_semantic.projected_qualifications = changed.clone();
+        changed_semantic.projected_qualifications = changed.clone().into();
         let mut changed_target = target.clone();
         changed_target.projected_qualifications = changed.into();
         assert_ne!(

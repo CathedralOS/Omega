@@ -588,7 +588,12 @@ impl TerminalExecution<'_> {
                 let (elem, _, _) = fixed_index_step(&types, current_type, segment)?;
                 current_type = elem;
             }
-            Some((frame_depth, source.place, source.path.clone(), current_type))
+            Some((
+                frame_depth,
+                source.place,
+                source.path.to_vec(),
+                current_type,
+            ))
         } else if let Ok(selected) = self.element_collection_storage(source)
             && let Some(home) = selected.home
         {

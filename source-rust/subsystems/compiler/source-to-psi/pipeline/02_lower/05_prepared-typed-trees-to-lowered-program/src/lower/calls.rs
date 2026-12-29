@@ -266,7 +266,7 @@ pub(crate) fn publish_write_frames(
             }
         }
         for machine in &mut module.machines {
-            if let Some(app) = &mut machine.contract.closed_reach_application {
+            if let Some(app) = machine.contract.closed_reach_application.as_mut() {
                 for param in app
                     .capture
                     .iter_mut()
@@ -1020,7 +1020,7 @@ impl<'a> Lowering<'a> {
             .map(|(place, steps, access)| {
                 Ok(StructuralArgument {
                     place,
-                    path: self.storage_path(&steps, site, source)?,
+                    path: self.storage_path(&steps, site, source)?.into(),
                     access,
                 })
             })
@@ -1356,13 +1356,13 @@ impl<'a> Lowering<'a> {
                 .signatures
                 .canonical_contract(required_contract, self.id)?,
             callee: machine,
-            structural_arguments,
-            arguments: arguments.scalars,
-            erased_arguments: arguments.erased,
-            erased_proof_arguments: arguments.proofs,
-            claim_transfers: Vec::new(),
-            requirement_obligations: requirements,
-            crash_continuations,
+            structural_arguments: structural_arguments.into(),
+            arguments: (arguments.scalars).into(),
+            erased_arguments: (arguments.erased).into(),
+            erased_proof_arguments: (arguments.proofs).into(),
+            claim_transfers: terminal_psi::ThinList::new(),
+            requirement_obligations: (requirements).into(),
+            crash_continuations: crash_continuations.into(),
         })
     }
 
@@ -1411,8 +1411,8 @@ impl<'a> Lowering<'a> {
                     semantic_vocabulary::TargetMachineCallable::Boundary(boundary),
                 ),
             },
-            actuals: actuals.to_vec(),
-            requirements: Vec::new(),
+            actuals: actuals.to_vec().into(),
+            requirements: Default::default(),
         });
         if clauses == 0 {
             return Ok(Vec::new());
@@ -1440,8 +1440,7 @@ impl<'a> Lowering<'a> {
                 detail: Box::from("invocation is past the end of this machine"),
                 obligation: None,
             })?
-            .requirements
-            .clone_from(&requirements);
+            .requirements = requirements.clone().into();
         Ok(requirements)
     }
 
@@ -1673,13 +1672,13 @@ impl<'a> Lowering<'a> {
             EvaluatedCallTarget::Selected { callable, contract } => OperationKind::CallMachine {
                 callee: callable,
                 contract,
-                arguments: scalars,
-                erased_arguments,
-                erased_proof_arguments,
-                structural_arguments,
-                claim_transfers: Vec::new(),
-                requirement_obligations: requirements,
-                crash_continuations,
+                arguments: (scalars).into(),
+                erased_arguments: erased_arguments.into(),
+                erased_proof_arguments: erased_proof_arguments.into(),
+                structural_arguments: structural_arguments.into(),
+                claim_transfers: terminal_psi::ThinList::new(),
+                requirement_obligations: (requirements).into(),
+                crash_continuations: crash_continuations.into(),
             },
             EvaluatedCallTarget::Boundary { boundary } => {
                 if !erased_arguments.is_empty() || !erased_proof_arguments.is_empty() {
@@ -1687,10 +1686,10 @@ impl<'a> Lowering<'a> {
                 }
                 OperationKind::BoundaryCall {
                     boundary,
-                    arguments: scalars,
-                    structural_arguments,
-                    completion_receipts: Vec::new(),
-                    requirement_obligations: requirements,
+                    arguments: (scalars).into(),
+                    structural_arguments: structural_arguments.into(),
+                    completion_receipts: terminal_psi::ThinList::new(),
+                    requirement_obligations: (requirements).into(),
                 }
             }
             EvaluatedCallTarget::Machine(callee) => match result {
@@ -1699,45 +1698,45 @@ impl<'a> Lowering<'a> {
                 {
                     OperationKind::Call {
                         callee,
-                        arguments: scalars,
-                        erased_arguments,
-                        erased_proof_arguments,
-                        requirement_obligations: requirements,
-                        crash_continuations,
+                        arguments: (scalars).into(),
+                        erased_arguments: erased_arguments.into(),
+                        erased_proof_arguments: erased_proof_arguments.into(),
+                        requirement_obligations: (requirements).into(),
+                        crash_continuations: crash_continuations.into(),
                     }
                 }
                 Some(ValueType::Scalar(..) | ValueType::Rigid(_)) => {
                     OperationKind::CallStructuralScalar {
                         callee,
-                        arguments: scalars,
-                        erased_arguments,
-                        erased_proof_arguments,
-                        structural_arguments,
-                        claim_transfers: Vec::new(),
-                        requirement_obligations: requirements,
-                        crash_continuations,
+                        arguments: (scalars).into(),
+                        erased_arguments: erased_arguments.into(),
+                        erased_proof_arguments: erased_proof_arguments.into(),
+                        structural_arguments: structural_arguments.into(),
+                        claim_transfers: terminal_psi::ThinList::new(),
+                        requirement_obligations: (requirements).into(),
+                        crash_continuations: crash_continuations.into(),
                     }
                 }
                 None => OperationKind::CallUnit {
                     callee,
-                    arguments: scalars,
-                    erased_arguments,
-                    erased_proof_arguments,
-                    structural_arguments,
-                    claim_transfers: Vec::new(),
-                    requirement_obligations: requirements,
-                    crash_continuations,
+                    arguments: (scalars).into(),
+                    erased_arguments: erased_arguments.into(),
+                    erased_proof_arguments: erased_proof_arguments.into(),
+                    structural_arguments: structural_arguments.into(),
+                    claim_transfers: terminal_psi::ThinList::new(),
+                    requirement_obligations: (requirements).into(),
+                    crash_continuations: crash_continuations.into(),
                 },
                 Some(ValueType::Record(..)) => OperationKind::CallStructuralWithScalarArguments {
                     callee,
-                    arguments: scalars,
-                    erased_arguments,
-                    erased_proof_arguments,
-                    structural_arguments,
-                    claim_transfers: Vec::new(),
-                    requirement_obligations: requirements,
-                    crash_continuations,
-                    selected_evidence: Vec::new(),
+                    arguments: (scalars).into(),
+                    erased_arguments: erased_arguments.into(),
+                    erased_proof_arguments: erased_proof_arguments.into(),
+                    structural_arguments: structural_arguments.into(),
+                    claim_transfers: terminal_psi::ThinList::new(),
+                    requirement_obligations: (requirements).into(),
+                    crash_continuations: crash_continuations.into(),
+                    selected_evidence: terminal_psi::ThinList::new(),
                 },
             },
         };

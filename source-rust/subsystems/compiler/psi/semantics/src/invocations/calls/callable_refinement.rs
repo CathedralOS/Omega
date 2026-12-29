@@ -1309,9 +1309,9 @@ mod correspondence_and_obligation_tests {
             structural_type,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             access: terminal_psi::StructuralAccess::SharedBorrow,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         };
         let selected_structural = [structural_param(p1, 0), structural_param(p2, 1)];
         let colliding_structural = [structural_param(p1, 0), structural_param(p1, 0)];

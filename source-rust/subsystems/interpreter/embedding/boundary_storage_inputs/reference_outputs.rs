@@ -291,8 +291,10 @@ pub(crate) fn stage(
                 return Err(malformed());
             }
             let mut argument = selected.source_argument.clone();
-            argument.path.reserve(relative.len());
-            argument.path.extend(relative);
+            let mut combined = Vec::with_capacity(argument.path.len() + relative.len());
+            combined.extend_from_slice(&argument.path);
+            combined.extend(relative);
+            argument.path = combined.into();
             argument.access = output.access;
             let actual =
                 execution.resolve_live_projection(argument.place, &argument.path, output.access)?;

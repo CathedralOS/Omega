@@ -24,36 +24,36 @@ pub enum Terminator {
         static_reach_binding: Option<u32>,
         required_contract: Option<semantic_vocabulary::ContractId>,
         callee: MachineId,
-        arguments: Vec<ValueId>,
-        erased_arguments: Vec<ScalarTerm>,
-        erased_proof_arguments: Vec<ProofTerm>,
-        structural_arguments: Vec<StructuralArgument>,
-        claim_transfers: Vec<crate::ClaimTransfer>,
-        requirement_obligations: Vec<ObligationId>,
-        crash_continuations: Vec<crate::CrashRouteBucket>,
+        arguments: crate::ThinList<ValueId>,
+        erased_arguments: crate::ThinList<ScalarTerm>,
+        erased_proof_arguments: crate::ThinList<ProofTerm>,
+        structural_arguments: crate::ThinList<StructuralArgument>,
+        claim_transfers: crate::ThinList<crate::ClaimTransfer>,
+        requirement_obligations: crate::ThinList<ObligationId>,
+        crash_continuations: crate::ThinList<crate::CrashRouteBucket>,
     },
     ExternalCompletion {
         edge: EdgeId,
         boundary: BoundaryMachineId,
         kind: ExternalCompletionKind,
-        arguments: Vec<ValueId>,
-        structural_arguments: Vec<StructuralArgument>,
-        requirement_obligations: Vec<ObligationId>,
-        frontier_lower_bound: Vec<ClaimId>,
+        arguments: crate::ThinList<ValueId>,
+        structural_arguments: crate::ThinList<StructuralArgument>,
+        requirement_obligations: crate::ThinList<ObligationId>,
+        frontier_lower_bound: crate::ThinList<ClaimId>,
     },
     Jump {
         edge: EdgeId,
         target: BlockId,
-        arguments: Vec<ValueId>,
-        erased_arguments: Vec<ScalarTerm>,
-        erased_proof_arguments: Vec<ProofTerm>,
-        structural_arguments: Vec<StructuralArgument>,
-        cleanup_actions: Vec<TerminalAffineCleanupAction>,
+        arguments: crate::ThinList<ValueId>,
+        erased_arguments: crate::ThinList<ScalarTerm>,
+        erased_proof_arguments: crate::ThinList<ProofTerm>,
+        structural_arguments: crate::ThinList<StructuralArgument>,
+        cleanup_actions: crate::ThinList<TerminalAffineCleanupAction>,
     },
     Conditional {
         condition: ValueId,
-        when_true: SuccessorEdge,
-        when_false: SuccessorEdge,
+        when_true: crate::SlabItem<SuccessorEdge>,
+        when_false: crate::SlabItem<SuccessorEdge>,
     },
     StructuralCase {
         source: PlaceId,
@@ -63,17 +63,17 @@ pub enum Terminator {
     Return {
         edge: EdgeId,
         value: ValueId,
-        cleanup_actions: Vec<TerminalAffineCleanupAction>,
+        cleanup_actions: crate::ThinList<TerminalAffineCleanupAction>,
     },
     ReturnUnit {
         edge: EdgeId,
-        cleanup_actions: Vec<TerminalAffineCleanupAction>,
+        cleanup_actions: crate::ThinList<TerminalAffineCleanupAction>,
     },
     ReturnStructural {
         edge: EdgeId,
         source: PlaceId,
         returned_claims: Vec<StructuralResultClaimBinding>,
-        cleanup_actions: Vec<TerminalAffineCleanupAction>,
+        cleanup_actions: crate::ThinList<TerminalAffineCleanupAction>,
     },
     Crash {
         edge: EdgeId,
@@ -345,7 +345,7 @@ impl Terminator {
 
     pub fn cleanup_rosters_mut(
         &mut self,
-    ) -> impl Iterator<Item = (EdgeId, &mut Vec<TerminalAffineCleanupAction>)> {
+    ) -> impl Iterator<Item = (EdgeId, &mut crate::ThinList<TerminalAffineCleanupAction>)> {
         let (first, second, cases): (_, _, &mut [StructuralCaseSuccessorEdge]) = match self {
             Self::Jump {
                 edge,
@@ -561,7 +561,7 @@ impl Terminator {
                 when_true,
                 when_false,
                 ..
-            } => (None, Some([when_true, when_false]), &[][..]),
+            } => (None, Some([&**when_true, &**when_false]), &[][..]),
             Self::StructuralCase { cases, .. } => (None, None, cases.as_slice()),
             Self::EliminateEmpty { .. }
             | Self::Return { .. }
@@ -681,11 +681,11 @@ struct Successor<'a> {
 pub struct SuccessorEdge {
     pub edge: EdgeId,
     pub target: BlockId,
-    pub arguments: Vec<ValueId>, // Runtime scalar actuals matching `target.parameters` positionally.
-    pub erased_arguments: Vec<ScalarTerm>, // Proof-only scalar actuals matching `target.erased_scalar_formals`.
-    pub erased_proof_arguments: Vec<ProofTerm>, // Proof-only witnesses matching `target.erased_proof_formals`.
-    pub structural_arguments: Vec<StructuralArgument>, // Structural actuals transferred to `target.structural_parameters`.
-    pub cleanup_actions: Vec<TerminalAffineCleanupAction>, // Affine disposals executed on this edge before entering `target`.
+    pub arguments: crate::ThinList<ValueId>, // Runtime scalar actuals matching `target.parameters` positionally.
+    pub erased_arguments: crate::ThinList<ScalarTerm>, // Proof-only scalar actuals matching `target.erased_scalar_formals`.
+    pub erased_proof_arguments: crate::ThinList<ProofTerm>, // Proof-only witnesses matching `target.erased_proof_formals`.
+    pub structural_arguments: crate::ThinList<StructuralArgument>, // Structural actuals transferred to `target.structural_parameters`.
+    pub cleanup_actions: crate::ThinList<TerminalAffineCleanupAction>, // Affine disposals executed on this edge before entering `target`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -695,7 +695,7 @@ pub struct StructuralCaseSuccessorEdge {
     pub case: StructuralCaseId, // Variant matched by this arm.
     pub payload_fields: Vec<StructuralFieldId>, // Fields extracted from the matched case payload into `target`.
     pub structural_arguments: Vec<StructuralArgument>, // Additional structural arguments forwarded alongside the case payload.
-    pub cleanup_actions: Vec<TerminalAffineCleanupAction>, // Affine disposals executed on this arm before entering `target`.
+    pub cleanup_actions: crate::ThinList<TerminalAffineCleanupAction>, // Affine disposals executed on this arm before entering `target`.
 }
 
 #[macro_export]
@@ -739,7 +739,8 @@ mod tests {
                         place(2),
                         StructuralAccess::Owned,
                     )],
-                    cleanup_actions: vec![TerminalAffineCleanupAction::DiscardRoot(place(3))],
+                    cleanup_actions: vec![TerminalAffineCleanupAction::DiscardRoot(place(3))]
+                        .into(),
                 },
                 StructuralCaseSuccessorEdge {
                     edge: edge(2),
@@ -747,7 +748,7 @@ mod tests {
                     case: case(2),
                     payload_fields: Vec::new(),
                     structural_arguments: Vec::new(),
-                    cleanup_actions: vec![TerminalAffineCleanupAction::RetireHome(place(4))],
+                    cleanup_actions: vec![TerminalAffineCleanupAction::RetireHome(place(4))].into(),
                 },
             ],
         };
@@ -793,21 +794,23 @@ mod tests {
             when_true: SuccessorEdge {
                 edge: edge(10),
                 target: block(2),
-                arguments: vec![value(2), value(3)],
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                cleanup_actions: Vec::new(),
-            },
+                arguments: vec![value(2), value(3)].into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                cleanup_actions: Vec::new().into(),
+            }
+            .into(),
             when_false: SuccessorEdge {
                 edge: edge(11),
                 target: block(3),
-                arguments: vec![value(4)],
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                cleanup_actions: Vec::new(),
-            },
+                arguments: vec![value(4)].into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                cleanup_actions: Vec::new().into(),
+            }
+            .into(),
         };
         let mut visited_values = Vec::new();
         conditional.visit_scalar_uses(&mut |scalar_value| visited_values.push(scalar_value));

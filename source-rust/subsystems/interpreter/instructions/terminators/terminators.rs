@@ -500,7 +500,7 @@ impl TerminalExecution<'_> {
             boundary: requirement,
             kind: *kind,
             return_code,
-            frontier_lower_bound: frontier_lower_bound.clone(),
+            frontier_lower_bound: frontier_lower_bound.to_vec(),
         };
         self.external_completion = Some(completion.clone());
         Ok(TerminatorFlow::Yield(

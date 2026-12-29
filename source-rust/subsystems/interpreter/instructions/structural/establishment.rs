@@ -74,7 +74,7 @@ impl TerminalExecution<'_> {
             self.local_structural_identities
                 .allocate_staged(&mut cursor)?,
             result.structural_type,
-            result.qualifications.clone(),
+            result.qualifications.to_vec(),
         );
         let mut storage = ConstructorStorage::new(self.account.as_ref());
         self.stage_structural_result_contents(
@@ -123,7 +123,7 @@ impl TerminalExecution<'_> {
             self.local_structural_identities
                 .allocate_staged(&mut cursor)?,
             result.structural_type,
-            result.qualifications.clone(),
+            result.qualifications.to_vec(),
         );
         self.local_structural_identities.commit_cursor(cursor);
         let view = self.stage_host_referent(result.place, referent, access, &supply)?;
@@ -511,7 +511,7 @@ impl TerminalExecution<'_> {
             self.local_structural_identities
                 .allocate_staged(&mut cursor)?,
             result.structural_type,
-            result.qualifications.clone(),
+            result.qualifications.to_vec(),
         );
         let member_root = StructuralRuntimePlace::from(&value);
         let mut storage = ConstructorStorage::new(self.account.as_ref());
@@ -799,8 +799,8 @@ impl TerminalExecution<'_> {
                 .local_structural_identities
                 .allocate_staged(&mut cursor)?,
             structural_type: result.structural_type,
-            qualifications: result.qualifications.clone(),
-            projected_qualifications: result.projected_qualifications.clone(),
+            qualifications: result.qualifications.to_vec(),
+            projected_qualifications: result.projected_qualifications.to_vec(),
             path: Vec::new(),
         };
         let mut value_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
@@ -1325,7 +1325,7 @@ impl TerminalExecution<'_> {
             self.local_structural_identities
                 .allocate_staged(&mut cursor)?,
             result.structural_type,
-            result.qualifications.clone(),
+            result.qualifications.to_vec(),
         );
         if result.multiplicity == StructuralMultiplicity::Linear {
             self.linear_homes.insert(result.place, home)?;

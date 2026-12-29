@@ -23,15 +23,15 @@ fn plain_structural_op_result(
     place: PlaceId,
     structural_type: StructuralTypeId,
 ) -> OperationResult {
-    OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+    OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
         place,
         structural_type,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: vec![],
-        projected_qualifications: vec![],
-        additional_input_qualifications: vec![],
-        qualification_establishments: vec![],
-        claims: vec![],
+        qualifications: vec![].into(),
+        projected_qualifications: vec![].into(),
+        additional_input_qualifications: vec![].into(),
+        qualification_establishments: vec![].into(),
+        claims: vec![].into(),
     }))
 }
 
@@ -634,7 +634,7 @@ fn operations_and_terminators_own_each_nested_array_bound() {
                     case: *case,
                     payload_fields: vec![],
                     structural_arguments: vec![],
-                    cleanup_actions: vec![],
+                    cleanup_actions: vec![].into(),
                 },
             )
             .collect(),
@@ -644,7 +644,7 @@ fn operations_and_terminators_own_each_nested_array_bound() {
         arm.id = semantic_vocabulary::BlockId::new(raw).unwrap();
         arm.terminator = terminal_psi::Terminator::ReturnUnit {
             edge: semantic_vocabulary::EdgeId::new(raw + 1).unwrap(),
-            cleanup_actions: vec![],
+            cleanup_actions: vec![].into(),
         };
         dispatch.machines[0].blocks.push(arm);
     }

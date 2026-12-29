@@ -28,18 +28,19 @@ fn machine(selected_origins: usize, operations: Vec<OperationKind>) -> TerminalM
             structural_type: StructuralTypeId::new(1).unwrap(),
             multiplicity: StructuralMultiplicity::Affine,
             qualifications: Default::default(),
-            projected_qualifications: Vec::new(),
+            projected_qualifications: Vec::new().into(),
             reference_sources: vec![StructuralReferenceResultSource {
                 path: Vec::new(),
                 sources: (1..=selected_origins)
                     .map(|index| StructuralArgument {
                         place: PlaceId::new(index as u64).unwrap(),
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                         access: StructuralAccess::MutableBorrow,
                     })
                     .map(Into::into)
                     .collect(),
-            }],
+            }]
+            .into(),
         })
     };
     let block_id = BlockId::new(1).unwrap();
@@ -47,8 +48,8 @@ fn machine(selected_origins: usize, operations: Vec<OperationKind>) -> TerminalM
         assembly_exit: None,
         id: block_id,
         parameters: Default::default(),
-        erased_scalar_formals: Vec::new(),
-        erased_proof_formals: Vec::new(),
+        erased_scalar_formals: Vec::new().into(),
+        erased_proof_formals: Vec::new().into(),
         structural_parameters: Default::default(),
         operations: operations
             .into_iter()
@@ -67,12 +68,12 @@ fn machine(selected_origins: usize, operations: Vec<OperationKind>) -> TerminalM
                 edge: EdgeId::new(1).unwrap(),
                 source: PlaceId::new(1).unwrap(),
                 returned_claims: Vec::new(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             }
         } else {
             Terminator::ReturnUnit {
                 edge: EdgeId::new(1).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             }
         },
     };
@@ -99,7 +100,7 @@ fn machine(selected_origins: usize, operations: Vec<OperationKind>) -> TerminalM
         content_identity_reshuffles: Default::default(),
         content_partition_compositions: Default::default(),
         contract: terminal_psi::MachineContract {
-            selected_application: None,
+            selected_application: Default::default(),
             declaration: None,
             parameters: Vec::new(),
             parameter_order: Vec::new(),
@@ -108,7 +109,7 @@ fn machine(selected_origins: usize, operations: Vec<OperationKind>) -> TerminalM
             content_entry_claims: Vec::new(),
             result,
             declared_service_reach: None,
-            closed_reach_application: None,
+            closed_reach_application: Default::default(),
             published_synchronous_entries: Vec::new(),
             published_service_ceiling: Vec::new(),
             ..MachineContract::empty(semantic_vocabulary::ContractId::new(1).unwrap())
@@ -788,10 +789,10 @@ fn raw_start_requires_a_bound_import_and_rejects_synchronous_reentry() {
     let fixture = std::sync::Arc::get_mut(&mut fixture).unwrap();
     let call = OperationKind::BoundaryCall {
         boundary: slot,
-        arguments: vec![],
-        structural_arguments: vec![],
-        completion_receipts: vec![],
-        requirement_obligations: vec![],
+        arguments: vec![].into(),
+        structural_arguments: vec![].into(),
+        completion_receipts: vec![].into(),
+        requirement_obligations: vec![].into(),
     };
     set_machine(fixture, entry, machine(0, vec![call]));
     let module = fixture.fixture_module_mut();
@@ -1007,10 +1008,10 @@ fn discarding_a_consumer_mid_call_settles_its_component_providers_host_operation
     let host = BoundaryMachineId::new(3).unwrap();
     let call = |boundary| OperationKind::BoundaryCall {
         boundary,
-        arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        completion_receipts: Vec::new(),
-        requirement_obligations: Vec::new(),
+        arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        completion_receipts: Vec::new().into(),
+        requirement_obligations: Vec::new().into(),
     };
     let mut fixture = crate::engine::calls::frames::tests::empty_program();
     let fixture = std::sync::Arc::get_mut(&mut fixture).unwrap();
@@ -1184,8 +1185,8 @@ fn opaque_inputs_retain_write_only_authority_through_stored_descriptors() {
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::WriteOnlyBorrow,
             qualifications: Default::default(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         });
     assert!(boundary.requires_checked_non_observation(|id| catalogs.structural_type(id)));
     boundary.structural_parameters[0].access = StructuralAccess::SharedBorrow;
@@ -1239,10 +1240,10 @@ fn mark_boundary_external_completion(
 fn boundary_call(boundary: BoundaryMachineId) -> OperationKind {
     OperationKind::BoundaryCall {
         boundary,
-        arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        completion_receipts: Vec::new(),
-        requirement_obligations: Vec::new(),
+        arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        completion_receipts: Vec::new().into(),
+        requirement_obligations: Vec::new().into(),
     }
 }
 
@@ -1404,18 +1405,18 @@ fn native_address_formation_is_refused_only_when_reachable() {
             ),
             qualifications: Default::default(),
         });
-    forming.blocks[0].operations[1].result = OperationResult::Structural(std::sync::Arc::new(
-        terminal_psi::StructuralOperationResult {
+    forming.blocks[0].operations[1].result = OperationResult::Structural(
+        terminal_psi::SlabItem::new(terminal_psi::StructuralOperationResult {
             place: PlaceId::new(1).unwrap(),
             structural_type: StructuralTypeId::new(1).unwrap(),
             multiplicity: StructuralMultiplicity::Affine,
             qualifications: Default::default(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
-        },
-    ));
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
+        }),
+    );
     set_machine(&mut program, entry, machine(0, Vec::new()));
     set_machine(&mut program, helper, forming.clone());
     check(&program, None).expect("the reachable entry is empty");
@@ -1527,13 +1528,13 @@ fn capability_graph_external_completion_does_not_hide_malformed_closure() {
 fn unit_call(callee: MachineId) -> OperationKind {
     OperationKind::CallUnit {
         callee,
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        claim_transfers: Vec::new(),
-        requirement_obligations: Vec::new(),
-        crash_continuations: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        claim_transfers: Vec::new().into(),
+        requirement_obligations: Vec::new().into(),
+        crash_continuations: Vec::new().into(),
     }
 }
 
@@ -1580,7 +1581,7 @@ fn capability_graph_collects_scalar_jobs_only_from_reached_execution() {
     disconnected.id = BlockId::new(2).unwrap();
     disconnected.terminator = Terminator::ReturnUnit {
         edge: EdgeId::new(2).unwrap(),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     root.blocks.push(disconnected);
     set_machine(&mut program, MachineId::new(1).unwrap(), root);
@@ -1615,10 +1616,10 @@ fn selected_external_exit_still_demands_process_domain_admission() {
         edge: EdgeId::new(2).unwrap(),
         boundary,
         kind,
-        arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        requirement_obligations: Vec::new(),
-        frontier_lower_bound: Vec::new(),
+        arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        requirement_obligations: Vec::new().into(),
+        frontier_lower_bound: Vec::new().into(),
     };
     set_machine(&mut source, MachineId::new(1).unwrap(), caller);
     let sibling = MachineId::new(3).unwrap();
@@ -1748,16 +1749,16 @@ fn import_cleanup_program() -> (
         });
     entry.blocks[0].operations.push(Operation::unsuspended(
         producer,
-        OperationResult::Structural(std::sync::Arc::new(
+        OperationResult::Structural(terminal_psi::SlabItem::new(
             terminal_psi::StructuralOperationResult {
                 place,
                 structural_type,
                 multiplicity: StructuralMultiplicity::Affine,
                 qualifications: Default::default(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             },
         )),
         OperationKind::EstablishRecord { fields: Vec::new() },
@@ -1780,9 +1781,9 @@ fn import_cleanup_program() -> (
         structural_type,
         multiplicity: StructuralMultiplicity::Affine,
         access: StructuralAccess::Owned,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }];
     consumer.structural_places = vec![terminal_psi::StructuralPlaceDeclaration {
         id: place,
@@ -1791,7 +1792,7 @@ fn import_cleanup_program() -> (
     .into();
     consumer.blocks[0].terminator = Terminator::ReturnUnit {
         edge: EdgeId::new(1).unwrap(),
-        cleanup_actions: vec![TerminalAffineCleanupAction::RetireHome(place)],
+        cleanup_actions: vec![TerminalAffineCleanupAction::RetireHome(place)].into(),
     };
     set_machine(&mut program, cleanup_machine, consumer);
     let action = TerminalAffineCleanupAction::InvokeOwned(OwnedCleanupInvocation {
@@ -1857,17 +1858,17 @@ fn capability_graph_demands_successor_cleanup_import() {
     destination.operations.clear();
     destination.terminator = Terminator::ReturnUnit {
         edge: EdgeId::new(2).unwrap(),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     entry.blocks.push(destination);
     entry.blocks.first_mut().unwrap().terminator = Terminator::Jump {
         edge: EdgeId::new(1).unwrap(),
         target: successor,
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        cleanup_actions: vec![action],
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        cleanup_actions: vec![action].into(),
     };
     let mut paths = TerminalImportPaths::default();
     let requirements = super::check(
@@ -1894,7 +1895,7 @@ fn capability_graph_ignores_unreachable_cleanup_import() {
     unreachable.id = BlockId::new(2).unwrap();
     unreachable.terminator = Terminator::ReturnUnit {
         edge: EdgeId::new(2).unwrap(),
-        cleanup_actions: vec![action],
+        cleanup_actions: vec![action].into(),
     };
     entry.blocks.first_mut().unwrap().operations.clear();
     entry.blocks.push(unreachable);
@@ -1940,10 +1941,10 @@ fn capability_graph_separates_imports_and_provider_installations() {
     let target = MachineId::new(2).unwrap();
     let kind = OperationKind::BoundaryCall {
         boundary,
-        arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        completion_receipts: Vec::new(),
-        requirement_obligations: Vec::new(),
+        arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        completion_receipts: Vec::new().into(),
+        requirement_obligations: Vec::new().into(),
     };
     set!(&mut program => MachineId::new(1).unwrap() => machine(0, vec![kind]));
     assert_eq!(check(&program, None).unwrap().imports, vec![boundary]);

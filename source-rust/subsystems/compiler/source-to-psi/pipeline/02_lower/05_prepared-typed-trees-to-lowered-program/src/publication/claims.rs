@@ -3,7 +3,6 @@
 // checks them independently.
 
 use crate::{MachineNames, MachineSources};
-use arena::IdTable;
 use semantic_vocabulary::{ClaimId, MachineId, StructuralTypeId};
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
 use terminal_psi::{
@@ -50,8 +49,8 @@ impl MachineOrdinals {
 }
 
 pub(crate) struct ClaimOrigins<'a> {
-    pub(crate) sources: &'a IdTable<MachineId, MachineSources>,
-    pub(crate) names: &'a IdTable<MachineId, MachineNames>,
+    pub(crate) sources: &'a terminal_check_tables::CheckingRows<MachineId, MachineSources>,
+    pub(crate) names: &'a terminal_check_tables::CheckingRows<MachineId, MachineNames>,
 }
 
 pub(crate) fn preparation_error(
@@ -399,7 +398,7 @@ fn publish_header_claims(
                     entries.push(EntryClaim {
                         claim,
                         input: formal.place,
-                        path: path.clone(),
+                        path: (path.clone()).into(),
                     });
                 }
             }
@@ -656,9 +655,9 @@ mod tests {
         let synthetic = body
             .edges
             .push(SourceOrigin::Unpositioned(Unpositioned::SpanAbsent).into());
-        let mut sources = IdTable::default();
+        let mut sources = terminal_check_tables::CheckingRows::default();
         let machine = sources.push(body);
-        let mut names = IdTable::default();
+        let mut names = terminal_check_tables::CheckingRows::default();
         names.push(MachineNames {
             declared: Some(declared),
             ..Default::default()
@@ -691,7 +690,7 @@ mod tests {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: id::<EdgeId>(1),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         );
         block.operations = operations.into();
@@ -734,17 +733,18 @@ mod tests {
                 OperationResult::Unit,
                 OperationKind::CallUnit {
                     callee: id(callee),
-                    arguments: Vec::new(),
-                    erased_arguments: Vec::new(),
-                    erased_proof_arguments: Vec::new(),
+                    arguments: Vec::new().into(),
+                    erased_arguments: Vec::new().into(),
+                    erased_proof_arguments: Vec::new().into(),
                     structural_arguments: vec![StructuralArgument {
                         place: id(1),
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                         access: StructuralAccess::Owned,
-                    }],
-                    claim_transfers: Vec::new(),
-                    requirement_obligations: Vec::new(),
-                    crash_continuations: Vec::new(),
+                    }]
+                    .into(),
+                    claim_transfers: Vec::new().into(),
+                    requirement_obligations: Vec::new().into(),
+                    crash_continuations: Vec::new().into(),
                 },
             )
         };
@@ -767,9 +767,9 @@ mod tests {
                     structural_type: id(1),
                     access: StructuralAccess::Owned,
                     multiplicity: StructuralMultiplicity::Affine,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
                 });
             machine.structural_places.push(StructuralPlaceDeclaration {
                 id: id(1),
@@ -781,8 +781,8 @@ mod tests {
                 id(1),
                 ClaimPublishInputs {
                     origins: ClaimOrigins {
-                        sources: &IdTable::default(),
-                        names: &IdTable::default(),
+                        sources: &terminal_check_tables::CheckingRows::default(),
+                        names: &terminal_check_tables::CheckingRows::default(),
                     },
                     nominal_calls: &[],
                     finished_slots: &[],
@@ -876,9 +876,9 @@ mod tests {
                         structural_type: id(raw),
                         access: StructuralAccess::Owned,
                         multiplicity: StructuralMultiplicity::Linear,
-                        qualifications: Vec::new(),
-                        projected_qualifications: Vec::new(),
-                        additional_input_qualifications: Vec::new(),
+                        qualifications: Vec::new().into(),
+                        projected_qualifications: Vec::new().into(),
+                        additional_input_qualifications: Vec::new().into(),
                     },
                 );
             }
@@ -963,18 +963,18 @@ mod tests {
             .push(terminal_psi::EntryClaim {
                 claim: id(1),
                 input: id(1),
-                path: Vec::new(),
+                path: Vec::new().into(),
             });
         let call_claiming = Operation::unsuspended(
             id::<OperationId>(1),
             OperationResult::Unit,
             OperationKind::Call {
                 callee: id(2),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
             },
         );
         let caller = unit_machine(3, vec![call_claiming]);
@@ -1010,10 +1010,10 @@ mod tests {
             OperationResult::Unit,
             OperationKind::BoundaryCall {
                 boundary: id(1),
-                arguments: Vec::new(),
-                structural_arguments,
-                requirement_obligations: Vec::new(),
-                completion_receipts: Vec::new(),
+                arguments: Vec::new().into(),
+                structural_arguments: structural_arguments.into(),
+                requirement_obligations: Vec::new().into(),
+                completion_receipts: Vec::new().into(),
             },
         )
     }
@@ -1032,15 +1032,15 @@ mod tests {
             vec![terminal_psi::CompletionReceipt {
                 claim: id(1),
                 argument_index: 0,
-                path: Vec::new(),
+                path: Vec::new().into(),
             }],
         );
         let mut install = |plan| {
             install_claim_wave(
                 &mut module,
                 &ClaimOrigins {
-                    sources: &IdTable::default(),
-                    names: &IdTable::default(),
+                    sources: &terminal_check_tables::CheckingRows::default(),
+                    names: &terminal_check_tables::CheckingRows::default(),
                 },
                 std::iter::once((1, Ok(plan))),
             )

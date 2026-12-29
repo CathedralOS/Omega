@@ -46,7 +46,7 @@ pub(crate) fn project_call<'facts>(
             .into(),
             semantic: terminal_psi::StructuralArgument {
                 place: argument.place,
-                path: argument.path.to_vec(),
+                path: (argument.path.to_vec()).into(),
                 access: argument.access,
             },
             target: argument.clone(),
@@ -72,7 +72,7 @@ pub(crate) fn project_call<'facts>(
             legalized_operations::LegalizedDescriptorOrigin::Argument {
                 source: terminal_psi::StructuralArgument {
                     place: root,
-                    path,
+                    path: path.into(),
                     access: terminal_psi::StructuralAccess::SharedBorrow,
                 },
                 exact,

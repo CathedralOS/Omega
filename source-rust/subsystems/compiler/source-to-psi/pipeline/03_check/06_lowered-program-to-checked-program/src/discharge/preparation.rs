@@ -307,10 +307,10 @@ pub(crate) type InferenceAnalyses<'a> = Result<
 /// structural storage, non-scalar scalar operands, `ranked_scc`, or callee
 /// summaries.
 pub(crate) struct PassOnePreparedReuse {
-    pub(crate) structure: std::sync::Arc<MachineStructure>,
-    pub(crate) storage_plan: std::sync::Arc<places::StoragePlan>,
-    pub(crate) storage_facts: terminal_check_tables::MachineKnowledge,
-    pub(crate) storage_propositions: terminal_check_tables::MachinePropositions,
+    /// Pass 1 proposition context retained for fail-closed Pass 2 goal/join
+    /// reuse without retaining the ~650 MiB of `MachineStructure`, `StoragePlan`,
+    /// `MachineKnowledge`, and `MachinePropositions` across optimization.
+    pub(crate) context: std::sync::Arc<PropositionContext>,
     /// Present when Pass 1 `loans_with_index_proof` succeeded with zero conflicts,
     /// zero index-oracle queries, and the recorded `(lent_obligations, borrow_ends)`.
     pub(crate) loans_clean: Option<(
@@ -345,40 +345,37 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
     let local_inputs = std::sync::OnceLock::new();
     let owned_inputs;
     let from_owned = owned_formed.is_some();
-    let reused_structure = pass_one_prepared.as_ref().map(|p| p.structure.clone());
-    let (structure, inputs) = if let Some(structure) = reused_structure {
-        (structure, &local_inputs)
-    } else {
-        match owned_formed {
-            Some(row) => {
-                let machine = row?;
-                owned_inputs = machine.inputs;
-                (machine.structure, &owned_inputs)
-            }
-            None => match formed.structures {
-                Some(rows) => {
-                    let machine = terminal_check_tables::row(rows, id, id, Construct::Machine)?
-                        .get_or_init(|| {
-                            MachineStructure::new(lowered, tables, &module.types.structural_types)
-                                .map(|structure| FormedMachine {
-                                    structure: std::sync::Arc::new(structure),
-                                    inputs: Default::default(),
-                                })
-                        })
-                        .as_ref()
-                        .map_err(Clone::clone)?;
-                    (machine.structure.clone(), &machine.inputs)
-                }
-                None => (
-                    std::sync::Arc::new(MachineStructure::new(
-                        lowered,
-                        tables,
-                        &module.types.structural_types,
-                    )?),
-                    &local_inputs,
-                ),
-            },
+    let _ = pass_one_prepared;
+    let (structure, inputs) = match owned_formed {
+        Some(row) => {
+            let machine = row?;
+            owned_inputs = machine.inputs;
+            (machine.structure, &owned_inputs)
         }
+        None => match formed.structures {
+            Some(rows) => {
+                let machine = terminal_check_tables::row(rows, id, id, Construct::Machine)?
+                    .get_or_init(|| {
+                        MachineStructure::new(lowered, tables, &module.types.structural_types).map(
+                            |structure| FormedMachine {
+                                structure: std::sync::Arc::new(structure),
+                                inputs: Default::default(),
+                            },
+                        )
+                    })
+                    .as_ref()
+                    .map_err(Clone::clone)?;
+                (machine.structure.clone(), &machine.inputs)
+            }
+            None => (
+                std::sync::Arc::new(MachineStructure::new(
+                    lowered,
+                    tables,
+                    &module.types.structural_types,
+                )?),
+                &local_inputs,
+            ),
+        },
     };
     let MachineStructure {
         rankings,
@@ -457,11 +454,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 )
             }
         };
-        let reused_storage_plan = pass_one_prepared.as_ref().map(|p| p.storage_plan.clone());
-        let mut storage = match reused_storage_plan
-            .as_ref()
-            .or_else(|| inputs.get().map(|input| &input.storage))
-        {
+        let mut storage = match inputs.get().map(|input| &input.storage) {
             Some(plan) => places::Storage::for_plan(
                 id,
                 lowered,
@@ -494,7 +487,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
         // Form the body facts during the first real check. The descriptor
         // analysis and storage are already live here, including for a witness.
         // Requirements with no body never request these facts.
-        if formed.structures.is_some() && inputs.get().is_none() && pass_one_prepared.is_none() {
+        if formed.structures.is_some() && inputs.get().is_none() {
             let prior_facts = std::mem::take(&mut tables.knowledge);
             let prior_propositions = std::mem::take(&mut tables.propositions);
             let formed_facts = form_body_facts(
@@ -523,29 +516,14 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 .admit(&storage, &mut references, module)?;
         if fill {
             storage.owed_are_minted(tables)?;
-            if let Some(reused) = pass_one_prepared {
-                tables.knowledge.clone_from(&reused.storage_facts);
-                tables.propositions.clone_from(&reused.storage_propositions);
-                super::machine::form_scalar_op_facts(module, id, lowered, tables, types)?;
-            } else if capture_prepared {
-                super::machine::form_storage_facts(
-                    id,
-                    lowered,
-                    tables,
-                    (&storage, &mut references),
-                )?;
-                tables.knowledge.share_body();
-                tables.propositions.share_body();
+            if capture_prepared {
                 captured_prepared = Some(PassOnePreparedReuse {
-                    structure: structure.clone(),
-                    storage_plan: storage.shared_plan(),
-                    storage_facts: tables.knowledge.clone(),
-                    storage_propositions: tables.propositions.clone(),
+                    context: std::sync::Arc::new(structure.branch_inputs.context.clone()),
                     loans_clean: None,
                     storage_clean: false,
                 });
-                super::machine::form_scalar_op_facts(module, id, lowered, tables, types)?;
-            } else if let Some(input) = inputs.get() {
+            }
+            if let Some(input) = inputs.get() {
                 tables.knowledge.clone_from(&input.facts);
                 tables.propositions.clone_from(&input.propositions);
             } else {

@@ -769,17 +769,17 @@ mod tests {
                 structural_type: carrier_id,
                 multiplicity: StructuralMultiplicity::Linear,
                 access: StructuralAccess::Owned,
-                qualifications: vec![domain_id],
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: vec![domain_id].into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             });
         contract.result = TerminalMachineResult::Structural(StructuralResultDeclaration {
             place: id(2),
             structural_type: carrier_id,
             multiplicity: StructuralMultiplicity::Linear,
-            qualifications: vec![domain_id],
-            projected_qualifications: Vec::new(),
-            reference_sources: Vec::new(),
+            qualifications: vec![domain_id].into(),
+            projected_qualifications: Vec::new().into(),
+            reference_sources: Vec::new().into(),
         });
         let law = ContentConservation::new(
             algebra.clone(),
@@ -836,7 +836,7 @@ mod tests {
                 Vec::new(),
                 Terminator::ReturnUnit {
                     edge: id(1),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             )]
             .into(),
@@ -844,7 +844,7 @@ mod tests {
         };
         let subject = StructuralArgument {
             place: id(1),
-            path: Vec::new(),
+            path: Vec::new().into(),
             access: StructuralAccess::Owned,
         };
 

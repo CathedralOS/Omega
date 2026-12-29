@@ -1087,7 +1087,7 @@ mod content_identity_tests {
         });
         machine.blocks[0].terminator = Terminator::ReturnUnit {
             edge: EdgeId::new(1).unwrap(),
-            cleanup_actions: vec![discard.clone(), discard],
+            cleanup_actions: vec![discard.clone(), discard].into(),
         };
         module.machines.push(machine);
         assert_eq!(
@@ -1133,11 +1133,11 @@ mod content_identity_tests {
             suspension_crossing: None,
             kind: OperationKind::CallStructural {
                 callee: MachineId::new(1).unwrap(),
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-                selected_evidence: vec![binding(2), binding(1)],
+                structural_arguments: Vec::new().into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
+                selected_evidence: vec![binding(2), binding(1)].into(),
             },
             result: OperationResult::Unit,
         });

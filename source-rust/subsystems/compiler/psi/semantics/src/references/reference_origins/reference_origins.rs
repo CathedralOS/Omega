@@ -132,7 +132,7 @@ pub fn bind_reference_origin<'types, 'origin>(
         .collect::<Result<Vec<_>, _>>()?;
     let source = terminal_psi::StructuralArgument {
         place: origin.place,
-        path: crate::reference_source_storage_path(types, root, &prefix).to_vec(),
+        path: crate::reference_source_storage_path(types, root, &prefix).into(),
         access: origin.access,
     };
     Ok(ReferenceOriginBinding {

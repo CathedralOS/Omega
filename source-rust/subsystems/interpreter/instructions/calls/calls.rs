@@ -779,7 +779,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             arguments: scalar_arguments,
             structural_arguments: exported_values,
             byte_sequence_arguments: std::mem::take(&mut boundary_arguments.bytes),
-            completion_receipts: completion_receipts.clone(),
+            completion_receipts: completion_receipts.to_vec(),
             result: boundary_declaration.result.clone(),
         };
         let mut pending = PendingBoundaryCall {

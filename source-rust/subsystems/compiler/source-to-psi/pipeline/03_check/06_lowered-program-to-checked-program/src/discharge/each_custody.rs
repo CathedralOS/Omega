@@ -96,7 +96,7 @@ impl SparseState {
     ) -> Option<SparseKey> {
         let mut resolved = self.resolve_argument(&StructuralArgument {
             place,
-            path: path.to_vec(),
+            path: path.into(),
             access: StructuralAccess::Owned,
         })?;
         if let Some(field_id) = field {

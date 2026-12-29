@@ -57,7 +57,7 @@ mod tests {
         StructuralArgument {
             place: PlaceId::new(place).expect("place"),
             access,
-            path: Vec::new(),
+            path: Vec::new().into(),
         }
     }
 

@@ -97,7 +97,7 @@ pub(super) fn publish_layout_observation_scalar_applications(
 }
 
 pub(crate) fn publish_machine_declarations(
-    declarations: &[PlannedDeclaration<'_>],
+    declarations: &[PlannedDeclaration],
     signatures: &arena::IdTable<MachineId, crate::body::Signature>,
     module: &mut terminal_psi::TerminalModule,
 ) -> Checked<()> {
@@ -108,8 +108,8 @@ pub(crate) fn publish_machine_declarations(
     let mut identities = std::mem::take(&mut module.identities).into_builder();
     for declaration in declarations {
         let machine_id = declaration.machine;
-        let machine_name = declaration.name;
-        let state_name = declaration.state;
+        let machine_name = declaration.name.as_ref();
+        let state_name = declaration.state.as_ref();
         let missing =
             || Unserved::Machine("planned machine has no declaration row").at_machine(machine_id);
         let signature = signatures.get(machine_id).ok_or_else(missing)?;

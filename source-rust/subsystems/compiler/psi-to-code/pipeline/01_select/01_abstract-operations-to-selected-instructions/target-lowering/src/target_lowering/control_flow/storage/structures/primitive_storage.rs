@@ -87,7 +87,7 @@ pub(crate) fn byte_field_observation(
     Ok(terminal_psi::StructuralArgument {
         place: source,
         access,
-        path: path.to_vec(),
+        path: (path.to_vec()).into(),
     })
 }
 
@@ -423,7 +423,7 @@ pub(crate) fn lower<'a>(
                     source: terminal_psi::StructuralArgument {
                         place,
                         access,
-                        path: runtime_path,
+                        path: (runtime_path).into(),
                     },
                     case,
                     field,

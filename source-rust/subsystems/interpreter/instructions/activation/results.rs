@@ -246,7 +246,7 @@ impl ActivationCase {
         let value = TerminalStructuralValue::minted(
             exec.local_structural_identities.allocate()?,
             result.structural_type,
-            result.qualifications.clone(),
+            result.qualifications.to_vec(),
         );
         let mut storage = ConstructorStorage::new(exec.account.as_ref());
         storage.stage_case(
@@ -516,7 +516,7 @@ impl TerminalExecution<'_> {
         let value = TerminalStructuralValue::minted(
             self.local_structural_identities.allocate()?,
             result.structural_type,
-            result.qualifications.clone(),
+            result.qualifications.to_vec(),
         );
         let place = StructuralRuntimePlace::from(&value);
         let [binding] = result.claims.as_slice() else {

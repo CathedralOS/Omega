@@ -100,7 +100,7 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
     let argument = |id, access| StructuralArgument {
         place: place(id),
         access,
-        path: vec![],
+        path: vec![].into(),
     };
     let transport = |id, access, offset, source, destination| LegalizedScalarArgument::Structural {
         semantic: argument(id, access),
@@ -575,18 +575,18 @@ fn direct_slice_parameters_skip_homes_for_writes_subslices_byte_ops_and_upgrade(
     let arg = |place_id: u64| StructuralArgument {
         place: place(place_id),
         access: StructuralAccess::MutableBorrow,
-        path: vec![],
+        path: vec![].into(),
     };
     let field_ident = names.intern("payload");
     let subslice_result = |place_id: u64, type_id: u64| StructuralOperationResult {
         place: place(place_id),
         structural_type: ty(type_id),
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: vec![],
-        projected_qualifications: vec![],
-        additional_input_qualifications: vec![],
-        qualification_establishments: vec![],
-        claims: vec![],
+        qualifications: vec![].into(),
+        projected_qualifications: vec![].into(),
+        additional_input_qualifications: vec![].into(),
+        qualification_establishments: vec![].into(),
+        claims: vec![].into(),
     };
     let instr = |op_id: u64, kind: LegalizedScalarInstructionKind| LegalizedScalarInstruction {
         operation: op(op_id),
@@ -686,7 +686,7 @@ fn direct_slice_parameters_skip_homes_for_writes_subslices_byte_ops_and_upgrade(
                 destination: StructuralArgument {
                     place: place(16),
                     access: StructuralAccess::MutableBorrow,
-                    path: vec![StructuralPathSegment::Field(field_ident)],
+                    path: vec![StructuralPathSegment::Field(field_ident)].into(),
                 },
                 indices: vec![].into(),
                 index: val(1),

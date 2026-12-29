@@ -1977,7 +1977,7 @@ impl Normalize<'_> {
                         )?;
                         Ok(self.ranks.push(RankValue::Length {
                             place: source.place,
-                            path: source.path,
+                            path: source.path.into_vec(),
                             source_value: substitution.is_none().then_some(value),
                             interval,
                         }))
@@ -2003,7 +2003,7 @@ impl Normalize<'_> {
                         ));
                         let observed = StructuralArgument {
                             place: *source,
-                            path: full_path,
+                            path: full_path.into(),
                             access: terminal_psi::StructuralAccess::SharedBorrow,
                         };
                         let (mut resolved, interval) = self.normalize_storage_observation(
@@ -2021,7 +2021,7 @@ impl Normalize<'_> {
                         }
                         Ok(self.ranks.push(RankValue::FieldLength {
                             place: resolved.place,
-                            path: resolved.path,
+                            path: resolved.path.into_vec(),
                             field: *field,
                             source_value: substitution.is_none().then_some(value),
                             interval,
@@ -2030,7 +2030,7 @@ impl Normalize<'_> {
                     OperationKind::PrimitiveScalarRead { source, path } => {
                         let observed = StructuralArgument {
                             place: *source,
-                            path: path.clone(),
+                            path: path.clone().into(),
                             access: terminal_psi::StructuralAccess::SharedBorrow,
                         };
                         let (resolved, interval) = self.normalize_storage_observation(

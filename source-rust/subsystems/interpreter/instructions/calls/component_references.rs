@@ -58,11 +58,9 @@ impl TerminalExecution<'_> {
             self.local_structural_identities
                 .allocate_staged(&mut cursor)?,
             result.structural_type,
-            result.qualifications.clone(),
+            result.qualifications.to_vec(),
         );
-        carrier
-            .projected_qualifications
-            .clone_from(&result.projected_qualifications);
+        carrier.projected_qualifications = result.projected_qualifications.to_vec();
         // Only a single-case tag can accompany the borrowed descriptors.
         // Verify the active child case before staging any caller storage.
         let mut cases = RuntimeRows::new(self.account.as_ref());
@@ -191,7 +189,7 @@ impl TerminalExecution<'_> {
                 path.extend(relative);
                 let operand = StructuralArgument {
                     place: argument.place,
-                    path,
+                    path: path.into(),
                     access,
                 };
                 captured = Some(self.capture_reference(

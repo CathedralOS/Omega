@@ -538,11 +538,11 @@ impl Lowering<'_> {
         self.terminate(terminal_psi::Terminator::Jump {
             edge,
             target: successor,
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            cleanup_actions: Vec::new(),
+            arguments: terminal_psi::ThinList::new(),
+            erased_arguments: terminal_psi::ThinList::new(),
+            erased_proof_arguments: terminal_psi::ThinList::new(),
+            structural_arguments: terminal_psi::ThinList::new(),
+            cleanup_actions: terminal_psi::ThinList::new(),
         })?;
         self.outputs
             .theorem_applications

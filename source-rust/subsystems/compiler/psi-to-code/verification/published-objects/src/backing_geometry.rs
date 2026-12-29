@@ -259,7 +259,7 @@ mod incoming_calls {
                 let argument = StructuralArgument {
                     place: PlaceId::new(5).unwrap(),
                     access: StructuralAccess::SharedBorrow,
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                 };
                 let block = |id, operations| AbstractBlock {
                     block: BlockId::new(id).unwrap(),
@@ -382,14 +382,14 @@ mod incoming_calls {
                     subject: StructuralArgument {
                         place: PlaceId::new(place).unwrap(),
                         access: StructuralAccess::Owned,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                     },
                     structural_type: StructuralTypeId::new(1).unwrap(),
                     cleanup_machine: MachineId::new(2).unwrap(),
                     claim_transfers: vec![terminal_psi::ClaimTransfer {
                         claim: semantic_vocabulary::ClaimId::new(place).unwrap(),
                         argument_index: 0,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                     }],
                     requirement_obligations: vec![ObligationId::new(requirement).unwrap()],
                 };

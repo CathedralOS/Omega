@@ -27,7 +27,7 @@ fn structural_edge_liveness_retains_selector_evidence() {
                     parameter: id(500),
                     argument: terminal_psi::StructuralArgument {
                         place: id(504),
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                         access: terminal_psi::StructuralAccess::SharedBorrow,
                     },
                 },
@@ -72,12 +72,13 @@ fn lifecycle_liveness_retains_original_owner_and_projection_evidence() {
                     path: vec![terminal_psi::StructuralPathSegment::RuntimeIndex {
                         index: id(403),
                         obligation: id(404),
-                    }],
+                    }]
+                    .into(),
                     access: terminal_psi::StructuralAccess::SharedBorrow,
                 },
                 profile: terminal_psi::StructuralArgument {
                     place: id(412),
-                    path: vec![],
+                    path: vec![].into(),
                     access: terminal_psi::StructuralAccess::SharedBorrow,
                 },
             },
@@ -95,11 +96,11 @@ fn lifecycle_liveness_retains_original_owner_and_projection_evidence() {
                 place: id(405),
                 structural_type: id(406),
                 multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-                qualifications: vec![],
-                projected_qualifications: vec![],
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: vec![],
-                claims: vec![],
+                qualifications: vec![].into(),
+                projected_qualifications: vec![].into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: vec![].into(),
+                claims: vec![].into(),
             },
         },
         work: vec![].into(),
@@ -127,9 +128,9 @@ fn primitive_store_plan() -> LegalizedOperationPlan {
             structural_type: id(502),
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::WriteOnlyBorrow,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         }
         .into(),
         value: operation_operands::values::AbstractResult {
@@ -157,7 +158,7 @@ fn decomposition_keeps_no_result_or_scalar_use() {
     row.kind = LegalizedScalarInstructionKind::DecomposeStructuralValue {
         subject: terminal_psi::StructuralArgument {
             place: id(201),
-            path: vec![],
+            path: vec![].into(),
             access: StructuralAccess::Owned,
         },
     };

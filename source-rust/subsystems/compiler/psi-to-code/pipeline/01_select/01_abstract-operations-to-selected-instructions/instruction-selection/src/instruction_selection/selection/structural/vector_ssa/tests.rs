@@ -15,7 +15,7 @@ fn dummy_arg() -> StructuralArgument {
     StructuralArgument {
         place: PlaceId::new(1).expect("nonzero place"),
         access: StructuralAccess::SharedBorrow,
-        path: Vec::new(),
+        path: Vec::new().into(),
     }
 }
 
@@ -24,11 +24,11 @@ fn dummy_result() -> StructuralOperationResult {
         place: PlaceId::new(2).expect("nonzero place"),
         structural_type: StructuralTypeId::new(1).expect("nonzero type"),
         multiplicity: StructuralMultiplicity::Unrestricted,
-        claims: Vec::new(),
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: Vec::new(),
+        claims: Vec::new().into(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
+        qualification_establishments: Vec::new().into(),
     }
 }
 
@@ -289,16 +289,16 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
         place: simd_place,
         structural_type: array_type,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        claims: Vec::new(),
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: Vec::new(),
+        claims: Vec::new().into(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
+        qualification_establishments: Vec::new().into(),
     };
     let input_argument = StructuralArgument {
         place: input_place,
         access: StructuralAccess::SharedBorrow,
-        path: Vec::new(),
+        path: Vec::new().into(),
     };
     let call_plan = evaluate_call_plan(
         CallingPolicy::native_for_target(target),
@@ -504,16 +504,16 @@ fn vector_ssa_rejects_multiple_staged_scalar_lane_reads_on_same_chunk() {
             place: simd_place,
             structural_type: array_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            claims: Vec::new(),
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
+            claims: Vec::new().into(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
         };
         let input_argument = StructuralArgument {
             place: input_place,
             access: StructuralAccess::SharedBorrow,
-            path: Vec::new(),
+            path: Vec::new().into(),
         };
         let mut instructions = vec![LegalizedScalarInstruction {
             operation: OperationId::new(1).unwrap(),
@@ -747,16 +747,16 @@ fn vector_ssa_retains_block_parameter_with_multiple_staged_lane_reads() {
         place: init_place,
         structural_type: array_type,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        claims: Vec::new(),
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: Vec::new(),
+        claims: Vec::new().into(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
+        qualification_establishments: Vec::new().into(),
     };
     let input_arg = StructuralArgument {
         place: input_place,
         access: StructuralAccess::SharedBorrow,
-        path: Vec::new(),
+        path: Vec::new().into(),
     };
     let call_plan = evaluate_call_plan(
         CallingPolicy::native_for_target(target),
@@ -829,7 +829,7 @@ fn vector_ssa_retains_block_parameter_with_multiple_staged_lane_reads() {
                                 argument: StructuralArgument {
                                     place: init_place,
                                     access: StructuralAccess::Owned,
-                                    path: Vec::new(),
+                                    path: Vec::new().into(),
                                 },
                             },
                             indices: Vec::new().into(),
@@ -853,9 +853,9 @@ fn vector_ssa_retains_block_parameter_with_multiple_staged_lane_reads() {
                     structural_type: array_type,
                     access: StructuralAccess::Owned,
                     multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
                 }]),
                 instructions: (0..2usize)
                     .map(|lane| {

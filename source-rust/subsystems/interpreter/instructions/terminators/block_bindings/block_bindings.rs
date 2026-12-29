@@ -352,19 +352,40 @@ impl BlockBindings {
         use terminal_psi::TerminalAffineCleanupAction;
         let mut selected = actions.to_vec();
         for (action, selected) in actions.iter().zip(&mut selected) {
-            let path = match selected {
-                TerminalAffineCleanupAction::DiscardResidual(discard) => &mut discard.path,
-                TerminalAffineCleanupAction::InvokeOwned(cleanup) => &mut cleanup.subject.path,
+            match selected {
+                TerminalAffineCleanupAction::DiscardResidual(discard) => {
+                    if discard
+                        .path
+                        .iter()
+                        .any(|segment| segment.runtime_index().is_some())
+                    {
+                        execution.select_runtime_projection(
+                            action.place(),
+                            execution.live_structural_type(action.place())?,
+                            action.path(),
+                            &mut discard.path,
+                        )?;
+                    }
+                }
+                TerminalAffineCleanupAction::InvokeOwned(cleanup) => {
+                    if cleanup
+                        .subject
+                        .path
+                        .iter()
+                        .any(|segment| segment.runtime_index().is_some())
+                    {
+                        let mut owned = cleanup.subject.path.to_vec();
+                        execution.select_runtime_projection(
+                            action.place(),
+                            execution.live_structural_type(action.place())?,
+                            action.path(),
+                            &mut owned,
+                        )?;
+                        cleanup.subject.path = owned.into();
+                    }
+                }
                 TerminalAffineCleanupAction::DiscardRoot(_)
-                | TerminalAffineCleanupAction::RetireHome(_) => continue,
-            };
-            if path.iter().any(|segment| segment.runtime_index().is_some()) {
-                execution.select_runtime_projection(
-                    action.place(),
-                    execution.live_structural_type(action.place())?,
-                    action.path(),
-                    path,
-                )?;
+                | TerminalAffineCleanupAction::RetireHome(_) => {}
             }
         }
         let account = execution.account.as_ref();
@@ -491,7 +512,7 @@ impl BlockBindings {
                             );
                         let component = terminal_psi::StructuralAffineDiscard {
                             place: cleanup.subject.place,
-                            path: cleanup.subject.path.clone(),
+                            path: cleanup.subject.path.to_vec(),
                             structural_type: cleanup.structural_type,
                         };
                         if decomposed_linear_component
@@ -704,13 +725,11 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
-        value.qualifications.clone_from(&parameter.qualifications);
+        value.qualifications = parameter.qualifications.to_vec();
         // Whole-value casts normally preserve every projected membership.
         // Keep the captured paths when the descriptor already presents them.
         if value.projected_qualifications != parameter.projected_qualifications {
-            value
-                .projected_qualifications
-                .clone_from(&parameter.projected_qualifications);
+            value.projected_qualifications = parameter.projected_qualifications.to_vec();
         }
         Ok(value)
     }
@@ -1160,12 +1179,12 @@ impl TerminalExecution<'_> {
                         let path = if source.path.is_empty() {
                             prefix
                         } else if prefix.is_empty() {
-                            &source.path
+                            source.path.as_slice()
                         } else {
                             selected = Vec::with_capacity(source.path.len() + prefix.len());
                             selected.extend_from_slice(&source.path);
                             selected.extend_from_slice(prefix);
-                            &selected
+                            selected.as_slice()
                         };
                         let carrier = self.resolve_case_guard_carrier(source.place, path)?;
                         Ok(stored_case_at_projection(&types, &carrier, get_cases(), &[]))

@@ -50,7 +50,7 @@ impl AccessReferenceBacking {
                 Some(terminal_psi::StructuralArgument {
                     place: source.place,
                     access: source.access,
-                    path,
+                    path: path.into(),
                 })
             }
             Self::BorrowedExtent(_) => None,

@@ -207,14 +207,14 @@ mod tests {
                 subject: StructuralArgument {
                     place: PlaceId::new(1).unwrap(),
                     access: terminal_psi::StructuralAccess::Owned,
-                    path,
+                    path: path.into(),
                 },
                 structural_type: StructuralTypeId::new(2).unwrap(),
                 cleanup_machine: MachineId::new(3).unwrap(),
                 claim_transfers: vec![terminal_psi::ClaimTransfer {
                     claim: ClaimId::new(4).unwrap(),
                     argument_index: 0,
-                    path: vec![StructuralPathSegment::FixedIndex(2)],
+                    path: vec![StructuralPathSegment::FixedIndex(2)].into(),
                 }],
                 requirement_obligations: vec![ObligationId::new(6).unwrap()],
             });

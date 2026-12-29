@@ -243,7 +243,7 @@ impl TerminalExecution<'_> {
                 PrimitiveStorageEndpoint::OwnedArrayElement { .. } => (
                     self.local_structural_identities
                         .allocate_staged(identity_cursor)?,
-                    argument.path.clone(),
+                    argument.path.to_vec(),
                 ),
                 PrimitiveStorageEndpoint::CaseTagByte { .. }
                 | PrimitiveStorageEndpoint::RepresentationByte(_)
@@ -373,7 +373,7 @@ impl TerminalExecution<'_> {
         }
         let source = StructuralArgument {
             place: argument.place,
-            path: prefix.to_vec(),
+            path: (prefix.to_vec()).into(),
             access: argument.access,
         };
         self.validate_descriptor_borrow(&source, argument.access)?;

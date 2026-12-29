@@ -405,7 +405,7 @@ impl Field<TerminalIndexedTheorem> for IndexedTheorem {
         super::super::mathematical_proof_evidence_wire::decode_mathematical_proof_evidence(
             &proof_evidence,
         )?;
-        let assumption_closure = List::<U32>::read(reader)?;
+        let assumption_closure: Vec<_> = List::<U32>::read(reader)?;
         if type_identity.is_absent() || !strictly_increasing(assumption_closure.iter().copied()) {
             return Err(CodecError::MalformedMathematicalProofEvidence(
                 "invalid indexed theorem root",
@@ -766,12 +766,20 @@ impl StreamingFormat330Encoder {
 pub(crate) fn encode_raw_closed(
     module: &TerminalModule,
 ) -> Result<(Vec<u8>, crate::ClosedTypeCatalog), CodecError> {
-    const STREAM_WAVE_MACHINES: usize = 512;
-    let mut encoder = StreamingFormat330Encoder::new(module.machines.len())?;
-    for wave in module.machines.chunks(STREAM_WAVE_MACHINES) {
+    const STREAM_WAVE_MACHINES: usize = 256;
+    let total_machines = module.machines.len();
+    let mut encoder = StreamingFormat330Encoder::new(total_machines)?;
+    for (wave_index, wave) in module.machines.chunks(STREAM_WAVE_MACHINES).enumerate() {
         encoder.push_machines_slice(wave)?;
+        if total_machines >= 1024 && (wave_index + 1).is_multiple_of(4) {
+            terminal_semantics::ordered_work::purge_phase_memory();
+        }
     }
-    encoder.finish(module)
+    let result = encoder.finish(module)?;
+    if total_machines >= 512 {
+        terminal_semantics::ordered_work::purge_phase_memory();
+    }
+    Ok(result)
 }
 
 /// Consumes `module.machines` wave-by-wave into `StreamingFormat330Encoder`,
@@ -787,11 +795,13 @@ pub(crate) fn encode_raw_closed_consuming(
     ),
     CodecError,
 > {
-    const STREAM_WAVE_MACHINES: usize = 512;
+    const STREAM_WAVE_MACHINES: usize = 256;
     const CHUNK_MACHINES: usize = 32;
     let machines = std::mem::take(&mut module.machines);
-    let mut encoder = StreamingFormat330Encoder::new(machines.len())?;
+    let total_machines = machines.len();
+    let mut encoder = StreamingFormat330Encoder::new(total_machines)?;
     let mut drain = machines.into_iter();
+    let mut wave_index = 0usize;
     loop {
         let mut wave_chunks: Vec<Vec<terminal_psi::TerminalMachine>> =
             Vec::with_capacity(STREAM_WAVE_MACHINES / CHUNK_MACHINES);
@@ -809,9 +819,16 @@ pub(crate) fn encode_raw_closed_consuming(
             break;
         }
         encoder.push_owned_machines_wave(wave_chunks, wave_count)?;
+        wave_index += 1;
+        if total_machines >= 1024 && wave_index.is_multiple_of(4) {
+            terminal_semantics::ordered_work::purge_phase_memory();
+        }
     }
     drop(drain);
     let (bytes, mut types) = encoder.finish(&module)?;
+    if total_machines >= 512 {
+        terminal_semantics::ordered_work::purge_phase_memory();
+    }
     types.record_callables(&module);
     let identity = terminal_psi::TerminalPsiIdentity {
         vocabulary_marker: module.vocabulary_marker,

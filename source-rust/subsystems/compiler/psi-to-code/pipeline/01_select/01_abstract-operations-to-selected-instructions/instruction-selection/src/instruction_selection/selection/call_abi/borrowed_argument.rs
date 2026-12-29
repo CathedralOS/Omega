@@ -254,9 +254,9 @@ fn retained_root<'input>(
                 structural_type: established_view_input::element_view_type(source, semantic.place)?,
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 access: established_view_input::view_access(source, semantic.place)?,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: terminal_psi::ThinList::new(),
+                projected_qualifications: terminal_psi::ThinList::new(),
+                additional_input_qualifications: terminal_psi::ThinList::new(),
             })
         }
         Source::EstablishedPrimitiveLocal { .. } | Source::EstablishedByteView { .. } => {

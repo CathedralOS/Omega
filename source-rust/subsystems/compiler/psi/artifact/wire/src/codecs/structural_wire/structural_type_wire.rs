@@ -75,7 +75,7 @@ fn decode_authored_record_fields(
     reader: &mut Reader<'_>,
 ) -> Result<(AuthoredRecordStorage, Vec<StructuralFieldDeclaration>), CodecError> {
     let geometry = RecordGeometry::read(reader)?;
-    let mut fields = List::<FieldDecl>::read(reader)?;
+    let mut fields: Vec<_> = List::<FieldDecl>::read(reader)?;
     for field in &mut fields {
         field.storage = decode_authored_field_storage(reader)?;
     }
@@ -386,7 +386,7 @@ pub(crate) fn decode_structural_type(
         tag => return Err(CodecError::InvalidTag("StructuralTypeShape", tag)),
     };
     let requires = if declares_requires {
-        let requires = List::<Proposition>::read(reader)?;
+        let requires: Vec<_> = List::<Proposition>::read(reader)?;
         if requires.is_empty() {
             // The tags without clauses already say "none"; a second
             // spelling of no clauses would give one declaration two

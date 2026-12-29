@@ -33,16 +33,18 @@ fn body(count: u64) -> TerminalMachine {
         body.blocks[0].operations.extend([
             Operation::unsuspended(
                 producer,
-                OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-                    place,
-                    structural_type: structural_type_id,
-                    multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: vec![],
-                    projected_qualifications: vec![],
-                    additional_input_qualifications: vec![],
-                    qualification_establishments: vec![],
-                    claims: vec![],
-                })),
+                OperationResult::Structural(terminal_psi::SlabItem::new(
+                    StructuralOperationResult {
+                        place,
+                        structural_type: structural_type_id,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        qualifications: vec![].into(),
+                        projected_qualifications: vec![].into(),
+                        additional_input_qualifications: vec![].into(),
+                        qualification_establishments: vec![].into(),
+                        claims: vec![].into(),
+                    },
+                )),
                 OperationKind::EstablishRecord { fields: vec![] },
             ),
             Operation::unsuspended(
@@ -139,9 +141,9 @@ fn parameter_types_follow_declaration_order_and_definitions_follow_the_owner() {
         structural_type: StructuralTypeId::new(1).unwrap(),
         access: StructuralAccess::Owned,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: vec![],
-        projected_qualifications: vec![],
-        additional_input_qualifications: vec![],
+        qualifications: vec![].into(),
+        projected_qualifications: vec![].into(),
+        additional_input_qualifications: vec![].into(),
     };
     let second = StructuralParameterDeclaration {
         position: 7,

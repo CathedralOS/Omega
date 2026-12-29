@@ -647,7 +647,7 @@ mod tests {
                         kind: Kind::ByteSequenceLength {
                             source: StructuralArgument {
                                 place,
-                                path: Vec::new(),
+                                path: Vec::new().into(),
                                 access: StructuralAccess::SharedBorrow,
                             },
                             indices: Vec::new().into(),
@@ -670,7 +670,7 @@ mod tests {
                         kind: Kind::ByteSequenceRead {
                             source: StructuralArgument {
                                 place,
-                                path: Vec::new(),
+                                path: Vec::new().into(),
                                 access: StructuralAccess::SharedBorrow,
                             },
                             indices: Vec::new().into(),
@@ -737,7 +737,7 @@ mod tests {
         };
         let arg = |place| StructuralArgument {
             place,
-            path: Vec::new(),
+            path: Vec::new().into(),
             access: StructuralAccess::SharedBorrow,
         };
         let function = LegalizedScalarFunction {
@@ -892,7 +892,7 @@ mod tests {
         };
         let arg = |place| StructuralArgument {
             place,
-            path: Vec::new(),
+            path: Vec::new().into(),
             access: StructuralAccess::Owned,
         };
         let call_plan = evaluate_call_plan(

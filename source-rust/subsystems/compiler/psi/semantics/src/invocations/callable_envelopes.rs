@@ -848,9 +848,9 @@ mod tests {
             structural_type: StructuralTypeId::new(1).unwrap(),
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::Owned,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         };
         let high = (1_u64 << 32) + 7;
         let parameters = [parameter(7, 1), parameter(high, 3)];
@@ -1111,9 +1111,9 @@ mod tests {
             structural_type: type_id(1),
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::Owned,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         }];
         let check = |envelope: &TerminalCallableEnvelope| {
             validate_callable_envelope(
@@ -1179,9 +1179,9 @@ mod tests {
             structural_type: StructuralTypeId::new(number).unwrap(),
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::Owned,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         };
         let structures = [structure(1, 1), structure(2, 3)];
         let check = |positions: &[u32], order: &[BoundaryParameterKind]| {

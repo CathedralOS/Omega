@@ -47,23 +47,23 @@ fn instance(
         structural_type,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::SharedBorrow,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }];
     machine.result = TerminalMachineResult::Structural(StructuralResultDeclaration {
         place,
         structural_type,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        reference_sources: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        reference_sources: Vec::new().into(),
     });
     machine.blocks[0].terminator = Terminator::ReturnStructural {
         edge: EdgeId::new(1).unwrap(),
         source: place,
         returned_claims: Vec::new(),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     let program = publish_fixture(&program);
     let execution = TerminalExecution::start_with_program(
@@ -149,9 +149,9 @@ fn projected_fixture(
         structural_type: StructuralTypeId::new(1).unwrap(),
         multiplicity: StructuralMultiplicity::Affine,
         access: StructuralAccess::MutableBorrow,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }];
     let atom = crate::TerminalProjectedHostAtom {
         argument_index: 0,
@@ -749,23 +749,23 @@ fn direct_walker_matches_cursor_observe_and_refuses_mismatched_or_restricted_fie
         structural_type: root_type,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::SharedBorrow,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }];
     machine.result = TerminalMachineResult::Structural(StructuralResultDeclaration {
         place,
         structural_type: root_type,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        reference_sources: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        reference_sources: Vec::new().into(),
     });
     machine.blocks[0].terminator = Terminator::ReturnStructural {
         edge: EdgeId::new(1).unwrap(),
         source: place,
         returned_claims: Vec::new(),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
 
     let program = publish_fixture(&program);

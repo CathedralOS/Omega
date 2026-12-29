@@ -398,7 +398,7 @@ fn machine(id: MachineId, identity: terminal_psi::TerminalIdentityIndex) -> Term
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: EdgeId::new(1).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         )]
         .into(),
@@ -422,7 +422,7 @@ fn machine(id: MachineId, identity: terminal_psi::TerminalIdentityIndex) -> Term
             result: TerminalMachineResult::Unit,
             entry_claims: Vec::new(),
             declared_service_reach: None,
-            closed_reach_application: None,
+            closed_reach_application: Default::default(),
             published_synchronous_entries: Vec::new(),
             published_service_ceiling: Vec::new(),
             content_entry_claims: Vec::new(),
@@ -461,13 +461,13 @@ fn every_emitted_call_keeps_its_actual_source_selection() {
             OperationResult::Unit,
             OperationKind::CallUnit {
                 callee: target,
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
             },
         ));
     let mut row = source_question(
@@ -598,13 +598,13 @@ fn authority_walks_follow_the_evaluated_machine_and_leave_unused_code_out() {
             OperationKind::CallMachine {
                 callee: ValueId::new(1).unwrap(),
                 contract,
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
             },
         ));
     let walk = |module: &TerminalModule| {
@@ -658,7 +658,7 @@ fn a_folded_cycle_machine_starts_its_own_declaration_at_entry_and_folded_head() 
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: EdgeId::new(edge).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         ));
     }
@@ -724,7 +724,7 @@ fn machine_heads_require_unique_declarations_and_calls_require_entry_origin() {
         Vec::new(),
         Terminator::ReturnUnit {
             edge: EdgeId::new(2).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     ));
 
@@ -780,13 +780,13 @@ fn machine_heads_require_unique_declarations_and_calls_require_entry_origin() {
             OperationResult::Unit,
             OperationKind::CallUnit {
                 callee: target_id,
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
             },
         ));
     caller_machine.blocks[0]

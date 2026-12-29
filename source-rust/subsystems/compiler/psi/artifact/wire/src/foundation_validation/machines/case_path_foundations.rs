@@ -289,10 +289,9 @@ mod tests {
     }
 
     fn result(place: PlaceId) -> terminal_psi::OperationResult {
-        terminal_psi::OperationResult::Structural(std::sync::Arc::new(plain_structural_result(
-            place,
-            StructuralTypeId::new(1).unwrap(),
-        )))
+        terminal_psi::OperationResult::Structural(terminal_psi::SlabItem::new(
+            plain_structural_result(place, StructuralTypeId::new(1).unwrap()),
+        ))
     }
 
     #[test]
@@ -406,7 +405,7 @@ mod tests {
                     case: StructuralCaseId::new(case).unwrap(),
                     payload_fields: Vec::new(),
                     structural_arguments: Vec::new(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 })
                 .collect(),
         };
@@ -448,7 +447,7 @@ mod tests {
         let block = &mut module.machines[0].blocks[2];
         block.terminator = Terminator::ReturnUnit {
             edge: EdgeId::new(4).unwrap(),
-            cleanup_actions: vec![retire],
+            cleanup_actions: vec![retire].into(),
         };
         block.operations.push(release.clone());
         let analyses = terminal_semantics::ModuleAnalyses::new(&module).unwrap();

@@ -38,7 +38,7 @@ pub struct MachineContract {
     /// Closing an open effect promise depends on the exact selected
     /// application. Retain that association with this public header,
     /// rather than assigning the implementation's private contract to it.
-    pub selected_application: Option<crate::StaticRequirementDispatch>,
+    pub selected_application: crate::SlabOption<crate::StaticRequirementDispatch>,
     pub parameters: Vec<crate::ValueDeclaration>,
     pub parameter_order: Vec<crate::BoundaryParameterKind>,
     pub structural_parameters: Vec<crate::StructuralParameterDeclaration>,
@@ -66,7 +66,7 @@ pub struct MachineContract {
     pub declared_must_crash: bool,
     pub published_may_suspend: bool,
     pub published_may_block: bool,
-    pub closed_reach_application: Option<crate::ClosedReachApplication>,
+    pub closed_reach_application: crate::SlabOption<crate::ClosedReachApplication>,
     pub published_service_ceiling: Vec<semantic_vocabulary::ServiceId>,
     /// Exact published synchronous entries, strictly increasing. Empty
     /// enters nothing; a boundary's parents are not added implicitly.
@@ -171,7 +171,7 @@ impl MachineContract {
         Self {
             id,
             declaration: None,
-            selected_application: None,
+            selected_application: crate::SlabOption::none(),
             parameters: Vec::new(),
             parameter_order: Vec::new(),
             structural_parameters: Vec::new(),
@@ -188,7 +188,7 @@ impl MachineContract {
             declared_must_crash: false,
             published_may_suspend: false,
             published_may_block: false,
-            closed_reach_application: None,
+            closed_reach_application: crate::SlabOption::none(),
             published_service_ceiling: Vec::new(),
             published_synchronous_entries: Vec::new(),
             published_writes: None,

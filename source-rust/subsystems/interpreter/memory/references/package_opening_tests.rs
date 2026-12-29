@@ -161,12 +161,13 @@ fn returned_package_reference_must_keep_its_arguments_backing() {
         place: PlaceId::new(2).unwrap(),
         structural_type: package,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: vec![],
-        projected_qualifications: vec![],
+        qualifications: vec![].into(),
+        projected_qualifications: vec![].into(),
         reference_sources: vec![StructuralReferenceResultSource {
             path: field_path.clone(),
             sources: vec![],
-        }],
+        }]
+        .into(),
     };
     let mut parameter = StructuralParameterDeclaration {
         place: input,
@@ -174,9 +175,9 @@ fn returned_package_reference_must_keep_its_arguments_backing() {
         structural_type: package,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access,
-        qualifications: vec![],
-        projected_qualifications: vec![],
-        additional_input_qualifications: vec![],
+        qualifications: vec![].into(),
+        projected_qualifications: vec![].into(),
+        additional_input_qualifications: vec![].into(),
     };
     // Repacking reads the loan in the incoming package. First-time
     // construction borrows the concrete input directly. Both keep its address.
@@ -196,7 +197,7 @@ fn returned_package_reference_must_keep_its_arguments_backing() {
             StructuralArgument {
                 place: input,
                 access,
-                path,
+                path: path.into(),
             }
             .into(),
         )];

@@ -162,7 +162,7 @@ pub(crate) fn decode_suspension_call_plan(
     let crossing = reader.id("SuspensionCrossingId")?;
     let target = CallTarget::read(reader)?;
     let live_value_count = reader.u32()?;
-    let live_values = List::<LiveValue>::read(reader)?;
+    let live_values: Vec<_> = List::<LiveValue>::read(reader)?;
     let loans = decode_loans(reader)?;
     validate_loan_coordinates(&loans, &live_values)?;
     Ok(TerminalSuspensionCallPlan {
@@ -170,7 +170,7 @@ pub(crate) fn decode_suspension_call_plan(
         crossing,
         target,
         live_value_count,
-        live_values,
+        live_values: live_values.to_vec(),
         loans,
     })
 }
@@ -612,7 +612,8 @@ mod tests {
                                 index: selector,
                                 obligation: ObligationId::new(8).expect("nonzero obligation"),
                             },
-                        ],
+                        ]
+                        .into(),
                     }),
                     value_type: TerminalSuspensionValueType::Structural(
                         StructuralTypeId::new(6).expect("nonzero structural type"),

@@ -15,7 +15,7 @@ use crate::ExactPlaceId;
 pub struct EdgeRow {
     pub source: BlockId,
     pub destination: Destination,
-    pub dispositions: Vec<Disposition>, // Every live conserved obligation on `source` appears exactly once.
+    pub dispositions: terminal_psi::SlabRange<Disposition>, // Every live conserved obligation on `source` appears exactly once.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -67,10 +67,10 @@ pub struct InvocationRow {
     pub required_contract: Option<semantic_vocabulary::ContractId>,
     /// Arguments in parameter order (calls_and_outcomes.md: scalar and
     /// structural arguments share one ordered list).
-    pub actuals: Vec<Actual>,
+    pub actuals: terminal_psi::SlabRange<Actual>,
     /// One `CallRequirement` check per callee `requires` clause in clause order
     /// (calls_and_outcomes.md).
-    pub requirements: Vec<ObligationId>,
+    pub requirements: terminal_psi::SlabRange<ObligationId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

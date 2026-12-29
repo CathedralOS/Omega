@@ -31,12 +31,12 @@ fn machine(id: u64) -> TerminalMachine {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: EdgeId::new(1).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         )]
         .into(),
         contract: terminal_psi::MachineContract {
-            selected_application: None,
+            selected_application: Default::default(),
             declaration: None,
             parameters: Vec::new(),
             parameter_order: Vec::new(),
@@ -44,7 +44,7 @@ fn machine(id: u64) -> TerminalMachine {
             result: TerminalMachineResult::Unit,
             entry_claims: Vec::new(),
             declared_service_reach: None,
-            closed_reach_application: None,
+            closed_reach_application: Default::default(),
             published_synchronous_entries: Vec::new(),
             published_service_ceiling: Vec::new(),
             content_entry_claims: Vec::new(),
@@ -79,9 +79,9 @@ fn module_activation_batch_preserves_global_error_priority_and_machine_order() {
         structural_type: StructuralTypeId::new(ty).unwrap(),
         multiplicity: StructuralMultiplicity::Affine,
         access: StructuralAccess::Owned,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     module.machines[0].structural_parameters = vec![parameter(1), parameter(2)];
     let roots = Err("activation carrier root has inconsistent structural types");
@@ -208,18 +208,19 @@ fn cycle_claim_lifetime_distinguishes_in_cycle_multi_block_release_from_escape()
     let establish_site = OperationId::new(10).unwrap();
     let establish_operation = Operation::unsuspended(
         establish_site,
-        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
             place: attempt_place,
             structural_type: attempt_type,
             multiplicity: StructuralMultiplicity::Affine,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
             claims: vec![StructuralResultClaimBinding {
                 path: claim_path.clone().into(),
                 claim: claim_id,
-            }],
+            }]
+            .into(),
         })),
         OperationKind::EstablishActivationClaim {
             bound: 64,
@@ -235,7 +236,7 @@ fn cycle_claim_lifetime_distinguishes_in_cycle_multi_block_release_from_escape()
         OperationKind::ReleaseActivationClaim {
             source: StructuralArgument {
                 place: attempt_place,
-                path: claim_path,
+                path: claim_path.into(),
                 access: StructuralAccess::Owned,
             },
             claim: claim_id,
@@ -250,11 +251,11 @@ fn cycle_claim_lifetime_distinguishes_in_cycle_multi_block_release_from_escape()
     let jump = |edge: u64, target: BlockId| Terminator::Jump {
         edge: EdgeId::new(edge).unwrap(),
         target,
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        cleanup_actions: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        cleanup_actions: Vec::new().into(),
     };
     let case_edge =
         |edge: u64, case: StructuralCaseId, target: BlockId| StructuralCaseSuccessorEdge {
@@ -263,7 +264,7 @@ fn cycle_claim_lifetime_distinguishes_in_cycle_multi_block_release_from_escape()
             case,
             payload_fields: Vec::new(),
             structural_arguments: Vec::new(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         };
 
     let entry_block = BlockId::new(1).unwrap();
@@ -300,7 +301,7 @@ fn cycle_claim_lifetime_distinguishes_in_cycle_multi_block_release_from_escape()
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: EdgeId::new(6).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         ),
     ]
@@ -328,7 +329,7 @@ fn cycle_claim_lifetime_distinguishes_in_cycle_multi_block_release_from_escape()
             vec![release_operation],
             Terminator::ReturnUnit {
                 edge: EdgeId::new(4).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         ),
     ]

@@ -111,9 +111,9 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
         place: place(99),
         structural_type: ty(4),
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        reference_sources: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        reference_sources: Vec::new().into(),
     };
     let establish_result = structural_result(place(2), ty(4));
     let field_inits = vec![RecordFieldInitializer {
@@ -121,7 +121,7 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
         value: RecordFieldValue::Structural(StructuralArgument {
             place: place(1),
             access: StructuralAccess::Owned,
-            path: Vec::new(),
+            path: Vec::new().into(),
         }),
     }];
     let establish_op = AbstractOperation::EstablishRecord {

@@ -83,9 +83,9 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
                 structural_type: extent_type,
                 multiplicity: StructuralMultiplicity::Linear,
                 access: StructuralAccess::Owned,
-                qualifications: vec![granted],
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: vec![granted].into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             },
             target: target_vocabulary::TargetStructuralParameter {
                 place,
@@ -106,7 +106,7 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
                 indices: std::sync::Arc::from([]),
                 semantic: StructuralArgument {
                     place: parameter.semantic.place,
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                     access: StructuralAccess::Owned,
                 },
                 target: target_vocabulary::TargetStructuralArgument {
@@ -224,12 +224,12 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
                     EntryClaim {
                         claim: id(1),
                         input: image_place,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                     },
                     EntryClaim {
                         claim: id(2),
                         input: storage_place,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                     },
                 ]),
                 block_entry_claims: std::sync::Arc::from([]),
@@ -258,12 +258,12 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
                                 ClaimTransfer {
                                     claim: id(1),
                                     argument_index: 0,
-                                    path: Vec::new(),
+                                    path: Vec::new().into(),
                                 },
                                 ClaimTransfer {
                                     claim: id(2),
                                     argument_index: 1,
-                                    path: Vec::new(),
+                                    path: Vec::new().into(),
                                 },
                             ]
                             .into(),
@@ -339,8 +339,8 @@ pub(super) fn installed_provider_plan() -> LegalizedOperationPlan {
                     structural_type: parameter.semantic.structural_type,
                     multiplicity: parameter.semantic.multiplicity,
                     access: parameter.semantic.access,
-                    qualifications: parameter.semantic.qualifications.clone(),
-                    projected_qualifications: parameter.semantic.projected_qualifications.clone(),
+                    qualifications: parameter.semantic.qualifications.to_vec(),
+                    projected_qualifications: parameter.semantic.projected_qualifications.to_vec(),
                 })
                 .collect(),
         },
@@ -521,12 +521,12 @@ fn completion_receipts() -> Vec<terminal_psi::CompletionReceipt> {
         terminal_psi::CompletionReceipt {
             claim: id(1),
             argument_index: 0,
-            path: Vec::new(),
+            path: Vec::new().into(),
         },
         terminal_psi::CompletionReceipt {
             claim: id(2),
             argument_index: 1,
-            path: Vec::new(),
+            path: Vec::new().into(),
         },
     ]
 }
@@ -578,7 +578,7 @@ fn installed_call_origin_retains_projected_operands_and_structural_receipt_ordin
     else {
         panic!("structural fixture argument");
     };
-    semantic.path = path.clone();
+    semantic.path = path.clone().into();
     target.path = path.clone().into();
     let NativeCallOrigin::InstalledProvider {
         completion_claim_sources,
@@ -587,7 +587,7 @@ fn installed_call_origin_retains_projected_operands_and_structural_receipt_ordin
     else {
         panic!("installed fixture origin");
     };
-    completion_claim_sources[0].entry.as_mut().unwrap().path = path;
+    completion_claim_sources[0].entry.as_mut().unwrap().path = path.into();
     let placement = call.call_plan.parameters[0].clone();
     arguments.insert(
         0,
@@ -663,7 +663,7 @@ fn structural_call_source_validation_preserves_installed_completion_custody() {
         entry: Some(EntryClaim {
             claim: id(3),
             input: id(1),
-            path: Vec::new(),
+            path: Vec::new().into(),
         }),
         content: None,
     });
@@ -724,14 +724,14 @@ fn empty_aggregate_result_shape_retains_some_and_rejects_fake_storage() {
         .unwrap();
         call.result_placement = call.call_plan.result.clone();
         call.structural_result = Some(terminal_psi::StructuralOperationResult {
-            qualification_establishments: Vec::new(),
+            qualification_establishments: Vec::new().into(),
             place: semantic_vocabulary::PlaceId::new(1).unwrap(),
             structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            claims: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            claims: Vec::new().into(),
         });
         assert_eq!(call.validate_shape(), Ok(()));
         assert_eq!(

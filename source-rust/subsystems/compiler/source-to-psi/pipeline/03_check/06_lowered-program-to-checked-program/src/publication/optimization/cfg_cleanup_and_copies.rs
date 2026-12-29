@@ -459,13 +459,17 @@ pub(super) fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &mut M
             &mut block.terminator,
             Terminator::ReturnUnit {
                 edge: dead_edge,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: terminal_psi::ThinList::new(),
             },
         )
         else {
             unreachable!()
         };
-        block.terminator = jump_from_successor(if take_true { when_true } else { when_false });
+        block.terminator = jump_from_successor(if take_true {
+            when_true.into_inner()
+        } else {
+            when_false.into_inner()
+        });
     }
     if !swapped_pairs.is_empty()
         && let Some(mut ranked_scc) = machine.ranked_scc.take()

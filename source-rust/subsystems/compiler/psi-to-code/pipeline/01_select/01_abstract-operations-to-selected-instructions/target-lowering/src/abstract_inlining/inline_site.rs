@@ -126,11 +126,11 @@ pub(super) fn inline_call_site(
                 place: copy_place,
                 structural_type: param.structural_type,
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             };
             place_map.insert(param.place, PlaceSubst::Fresh(copy_place));
             new_window_roots.insert(
@@ -487,7 +487,7 @@ pub(super) fn inline_call_site(
                 } else {
                     let move_source = remapper.map_structural_arg(&StructuralArgument {
                         place: *source,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                         access: StructuralAccess::Owned,
                     });
                     spliced_ops.push(AbstractOperation::MoveStructuralValue {
@@ -568,7 +568,7 @@ pub(super) fn inline_call_site(
                     multiplicity: result.multiplicity,
                     qualifications: result.qualifications.clone(),
                     projected_qualifications: result.projected_qualifications.clone(),
-                    additional_input_qualifications: Vec::new(),
+                    additional_input_qualifications: terminal_psi::ThinList::new(),
                 };
                 producer_subst = Some((
                     *call_op,
@@ -716,7 +716,7 @@ pub(super) fn inline_call_site(
                             parameter: result.place,
                             argument: remapper.map_structural_arg(&StructuralArgument {
                                 place: *source,
-                                path: Vec::new(),
+                                path: Vec::new().into(),
                                 access: StructuralAccess::Owned,
                             }),
                         }],

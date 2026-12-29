@@ -4805,7 +4805,7 @@ fn static_callback_template_retains_the_declared_contract() {
     .unwrap();
     let mut applications = 0;
     for machine in &artifact.view().module().machines {
-        if let Some(application) = &machine.closed_reach_application {
+        if let Some(application) = machine.closed_reach_application.as_ref() {
             let declaration = machine.declaration.as_ref().unwrap();
             assert_eq!(application.template_base_commitment, declaration.contract);
             assert_ne!(application.template_base_commitment, [0; 32]);

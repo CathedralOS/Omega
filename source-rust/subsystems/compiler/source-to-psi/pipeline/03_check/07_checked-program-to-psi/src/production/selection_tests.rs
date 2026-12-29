@@ -57,7 +57,7 @@ fn selection_scaling() {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: EdgeId::new(1).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         );
         body.operations = (1..=100)
@@ -66,19 +66,19 @@ fn selection_scaling() {
                 let kind = if operation == row.operation {
                     OperationKind::BoundaryCall {
                         boundary: BoundaryMachineId::new(1).unwrap(),
-                        arguments: Vec::new(),
-                        structural_arguments: Vec::new(),
-                        completion_receipts: Vec::new(),
-                        requirement_obligations: Vec::new(),
+                        arguments: Vec::new().into(),
+                        structural_arguments: Vec::new().into(),
+                        completion_receipts: Vec::new().into(),
+                        requirement_obligations: Vec::new().into(),
                     }
                 } else {
                     OperationKind::Call {
                         callee: MachineId::new(1).unwrap(),
-                        arguments: Vec::new(),
-                        erased_arguments: Vec::new(),
-                        erased_proof_arguments: Vec::new(),
-                        requirement_obligations: Vec::new(),
-                        crash_continuations: Vec::new(),
+                        arguments: Vec::new().into(),
+                        erased_arguments: Vec::new().into(),
+                        erased_proof_arguments: Vec::new().into(),
+                        requirement_obligations: Vec::new().into(),
+                        crash_continuations: Vec::new().into(),
                     }
                 };
                 Operation::unsuspended(operation, OperationResult::Unit, kind)

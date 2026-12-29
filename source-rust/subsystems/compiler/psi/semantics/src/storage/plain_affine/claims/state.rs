@@ -651,7 +651,7 @@ impl ClaimsState {
                     claim: claim.identity,
                     argument_index: u32::try_from(ordinal)
                         .map_err(|_| Error::malformed("claim argument ordinal overflows"))?,
-                    path: claim.path,
+                    path: claim.path.into(),
                 });
             }
         }

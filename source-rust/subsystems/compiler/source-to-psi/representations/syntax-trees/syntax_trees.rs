@@ -156,6 +156,15 @@ impl SyntaxTrees {
         self.type_references.share_pages();
     }
 
+    /// Drops expression and statement body arenas once Stage 05 has extracted
+    /// all machine bodies, keeping declarations (`items`, `type_references`,
+    /// `text`, and root handles) intact for post-lowering metadata assembly.
+    pub fn release_body_arenas(&mut self) {
+        self.tables.expressions = ExpressionTable::default();
+        self.tables.statements = StatementTable::default();
+        self.roots.constant_extent_probes = Vec::new();
+    }
+
     /// Shrinks every owned syntax arena and root list to exact length,
     /// releasing empty pre-reserved buffers before pages enter the forest.
     pub fn shrink_to_fit_exact(&mut self) {

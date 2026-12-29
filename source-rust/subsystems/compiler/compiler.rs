@@ -858,6 +858,11 @@ impl Program<'_> {
 
 /// Register all compiler thread-local scratch drains with `worker_budget` so
 /// phase-boundary memory purges release worker-pinned pools before `mi_collect`.
+/// Reclaim freed allocator pages across worker threads at phase transitions.
+pub fn purge_phase_memory() {
+    worker_budget::purge_phase_memory();
+}
+
 pub fn register_phase_purge_hooks() {
     static REGISTERED: std::sync::Once = std::sync::Once::new();
     REGISTERED.call_once(|| {

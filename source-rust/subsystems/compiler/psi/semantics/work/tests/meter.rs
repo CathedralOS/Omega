@@ -99,21 +99,21 @@ fn current_vocabulary_has_explicit_costs_and_attribution() {
             value: value_id(1),
         },
         OperationKind::CallUnit {
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            arguments: Vec::new(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            arguments: Vec::new().into(),
             callee: MachineId::new(1).unwrap(),
-            structural_arguments: Vec::new(),
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            structural_arguments: Vec::new().into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
         },
         OperationKind::BoundaryCall {
-            requirement_obligations: Vec::new(),
+            requirement_obligations: Vec::new().into(),
             boundary: BoundaryMachineId::new(1).unwrap(),
-            arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            completion_receipts: Vec::new(),
+            arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            completion_receipts: Vec::new().into(),
         },
         OperationKind::PortWrite {
             service: ServiceId::new(1).unwrap(),
@@ -129,29 +129,30 @@ fn current_vocabulary_has_explicit_costs_and_attribution() {
     }
     let operation = operation();
     let jump = Terminator::Jump {
-        structural_arguments: Vec::new(),
+        structural_arguments: Vec::new().into(),
         edge: edge_id(1),
         target: semantic_vocabulary::BlockId::new(2).unwrap(),
-        arguments: vec![value_id(1)],
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
+        arguments: vec![value_id(1)].into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
         cleanup_actions: vec![terminal_psi::TerminalAffineCleanupAction::DiscardRoot(
             place_id(1),
-        )],
+        )]
+        .into(),
     };
     let return_edge = Terminator::Return {
         edge: edge_id(2),
         value: value_id(1),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     let unit_return_edge = Terminator::ReturnUnit {
         edge: edge_id(4),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     let scalar_cleanup_edge = Terminator::Return {
         edge: edge_id(5),
         value: value_id(1),
-        cleanup_actions: vec![TerminalAffineCleanupAction::DiscardRoot(place_id(1))],
+        cleanup_actions: vec![TerminalAffineCleanupAction::DiscardRoot(place_id(1))].into(),
     };
     let structural_return_edge = Terminator::ReturnStructural {
         edge: edge_id(6),
@@ -160,7 +161,7 @@ fn current_vocabulary_has_explicit_costs_and_attribution() {
             claim: semantic_vocabulary::ClaimId::new(1).unwrap(),
             path: [].into(),
         }],
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     let crash_edge = Terminator::Crash {
         edge: edge_id(3),
@@ -262,16 +263,16 @@ fn primitive_local_actions_charge_one_unit_atomically_at_their_own_sites() {
         required_contract: None,
         suspension_crossing: None,
         id: operation_id(31),
-        result: terminal_psi::OperationResult::Structural(std::sync::Arc::new(
+        result: terminal_psi::OperationResult::Structural(terminal_psi::SlabItem::new(
             terminal_psi::StructuralOperationResult {
-                qualification_establishments: Vec::new(),
+                qualification_establishments: Vec::new().into(),
                 place: place_id(23),
                 structural_type: semantic_vocabulary::StructuralTypeId::new(7).unwrap(),
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                claims: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                claims: Vec::new().into(),
             },
         )),
         kind: OperationKind::EstablishPrimitiveLocal {
@@ -405,11 +406,11 @@ fn dense_and_sparse_sites_preserve_canonical_order_and_record_round_trip() {
     op_sparse_lo.id = operation_id(70_000);
     let edge_dense = Terminator::ReturnUnit {
         edge: edge_id(3),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     let edge_sparse = Terminator::ReturnUnit {
         edge: edge_id(90_000),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
 
     let mut meter = WorkMeter::unbounded();

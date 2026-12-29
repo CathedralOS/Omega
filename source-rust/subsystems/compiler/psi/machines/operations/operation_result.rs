@@ -9,7 +9,7 @@ use semantic_vocabulary::{ClaimId, PlaceId, StructuralDomainId, StructuralTypeId
 pub enum OperationResult {
     Unit,
     Scalar(ValueDeclaration),
-    Structural(std::sync::Arc<StructuralOperationResult>), // Stored behind `Arc` so every `Operation` stays compact (<= 48 bytes; guarded by `size_tests`).
+    Structural(crate::SlabItem<StructuralOperationResult>), // Wave-packed 16-byte slab handle so `OperationResult` stays <= 48 bytes with zero per-result `Arc` allocations.
 }
 
 impl OperationResult {
@@ -24,7 +24,7 @@ impl OperationResult {
         let OperationResult::Structural(structural) = self else {
             return None;
         };
-        Some(std::sync::Arc::make_mut(structural))
+        Some(&mut **structural)
     }
 
     pub const fn as_scalar(&self) -> Option<ValueDeclaration> {
@@ -40,11 +40,11 @@ pub struct StructuralOperationResult {
     pub place: PlaceId,
     pub structural_type: StructuralTypeId,
     pub multiplicity: StructuralMultiplicity,
-    pub qualifications: Vec<StructuralDomainId>,
-    pub projected_qualifications: Vec<StructuralPathQualification>,
-    pub additional_input_qualifications: Vec<StructuralPathQualification>,
-    pub qualification_establishments: Vec<crate::ResultQualificationEstablishment>,
-    pub claims: Vec<StructuralResultClaimBinding>,
+    pub qualifications: crate::ThinList<StructuralDomainId>,
+    pub projected_qualifications: crate::ThinList<StructuralPathQualification>,
+    pub additional_input_qualifications: crate::ThinList<StructuralPathQualification>,
+    pub qualification_establishments: crate::ThinList<crate::ResultQualificationEstablishment>,
+    pub claims: crate::ThinList<StructuralResultClaimBinding>,
 }
 
 impl StructuralOperationResult {

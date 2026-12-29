@@ -28,9 +28,9 @@ fn machine() -> TerminalMachine {
             structural_type: type_id(),
             access: StructuralAccess::Owned,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         });
     contract
         .parameter_order
@@ -39,9 +39,9 @@ fn machine() -> TerminalMachine {
         place: PlaceId::new(2).unwrap(),
         structural_type: type_id(),
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        reference_sources: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        reference_sources: Vec::new().into(),
     });
     let entry = BlockId::new(1).unwrap();
     TerminalMachine {
@@ -74,7 +74,7 @@ fn machine() -> TerminalMachine {
                 edge: EdgeId::new(1).unwrap(),
                 source: place,
                 returned_claims: Vec::new(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         )]
         .into(),

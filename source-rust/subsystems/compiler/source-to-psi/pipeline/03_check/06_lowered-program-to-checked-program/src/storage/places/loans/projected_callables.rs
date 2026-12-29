@@ -2202,7 +2202,7 @@ mod tests {
         let arg = |place_raw: u64| StructuralArgument {
             place: PlaceId::new(place_raw).unwrap(),
             access: StructuralAccess::SharedBorrow,
-            path: Vec::new(),
+            path: Vec::new().into(),
         };
         let make_op = |kind| Operation {
             id: OperationId::new(1).unwrap(),

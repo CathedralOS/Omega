@@ -786,7 +786,8 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
                         Ok(StructuralArgument {
                             place: parameter.place,
                             path: descriptor_path(types.catalog, parameter.structural_type, path)
-                                .ok_or("stored-reference destination path has no typed storage")?,
+                                .ok_or("stored-reference destination path has no typed storage")?
+                                .into(),
                             access: parameter.access,
                         })
                     }).collect::<Result<Vec<_>, &'static str>>()?;
@@ -805,7 +806,9 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
                                 types.catalog,
                                 parameter.structural_type,
                                 &path,
-                            ).ok_or("stored-reference incoming path has no typed storage")?,
+                            )
+                            .ok_or("stored-reference incoming path has no typed storage")?
+                            .into(),
                             access: parameter.access,
                         }));
                         continue;
@@ -837,7 +840,7 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
                             }
                             sources.push(Source::Backing(StructuralArgument {
                                 place: source.place,
-                                path: projection.path,
+                                path: projection.path.into(),
                                 access,
                             }));
                         }

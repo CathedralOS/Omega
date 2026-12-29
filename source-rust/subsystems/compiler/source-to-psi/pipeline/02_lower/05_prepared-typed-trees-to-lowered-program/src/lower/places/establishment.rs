@@ -771,7 +771,7 @@ impl<'a> Lowering<'a> {
                 case: case.id,
                 payload_fields,
                 structural_arguments: Vec::new(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: terminal_psi::ThinList::new(),
             });
         }
         self.terminate(Terminator::StructuralCase {

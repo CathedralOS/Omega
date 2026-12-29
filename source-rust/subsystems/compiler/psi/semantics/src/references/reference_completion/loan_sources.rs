@@ -475,7 +475,7 @@ pub(crate) fn provider_loan_access_indexed(
             type_index,
             &terminal_psi::StructuralArgument {
                 place: descriptor.root,
-                path,
+                path: path.into(),
                 access,
             },
         ) != Some(access)

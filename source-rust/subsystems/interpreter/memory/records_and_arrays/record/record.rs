@@ -76,7 +76,7 @@ impl TerminalExecution<'_> {
             self.local_structural_identities
                 .allocate_staged(&mut cursor)?,
             result.structural_type,
-            result.qualifications.clone(),
+            result.qualifications.to_vec(),
         );
         let mut storage = ConstructorStorage::new(self.account.as_ref());
 

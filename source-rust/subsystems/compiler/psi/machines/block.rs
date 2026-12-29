@@ -12,7 +12,7 @@ pub enum AssemblyExitConstraint {
     Adjacent {
         target: BlockId,
         /// Each register holds the scalar argument at the same position on this edge.
-        registers: Vec<crate::AsmRegisterView>,
+        registers: crate::ThinList<crate::AsmRegisterView>,
     },
     /// At return the named register view holds exactly the returned SSA value.
     ScalarReturn(crate::AsmRegisterView),
@@ -26,8 +26,8 @@ pub enum AssemblyExitConstraint {
 pub struct Block {
     pub id: BlockId, // 1-based; checked machines place block `n` at index `n - 1`.
     pub parameters: crate::SlabRange<ValueDeclaration>, // Runtime SSA scalar arguments bound on entry.
-    pub erased_scalar_formals: Vec<ValueDeclaration>, // Proof-only scalar formals; never materialized at runtime.
-    pub erased_proof_formals: Vec<ErasedProofFormal>, // Proof-only witness formals; erased before codegen.
+    pub erased_scalar_formals: crate::ThinList<ValueDeclaration>, // Proof-only scalar formals; never materialized at runtime.
+    pub erased_proof_formals: crate::ThinList<ErasedProofFormal>, // Proof-only witness formals; erased before codegen.
     pub structural_parameters: crate::SlabRange<StructuralParameterDeclaration>,
     pub operations: crate::SlabRange<Operation>,
     pub terminator: Terminator,
@@ -39,8 +39,8 @@ impl Block {
         Self {
             id,
             parameters: parameters.into(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: crate::ThinList::new(),
+            erased_proof_formals: crate::ThinList::new(),
             structural_parameters: Default::default(),
             operations: Default::default(),
             terminator,

@@ -35,6 +35,21 @@ pub(crate) mod contract_wire {
         }
     }
 
+    impl super::wire_fields::Field<terminal_psi::SlabItem<SuccessorEdge>> for Successor {
+        fn write(
+            writer: &mut super::wire::Writer,
+            value: &terminal_psi::SlabItem<SuccessorEdge>,
+        ) -> Result<(), super::CodecError> {
+            <Self as super::wire_fields::Field<SuccessorEdge>>::write(writer, value)
+        }
+        fn read(
+            reader: &mut super::wire::Reader<'_>,
+        ) -> Result<terminal_psi::SlabItem<SuccessorEdge>, super::CodecError> {
+            <Self as super::wire_fields::Field<SuccessorEdge>>::read(reader)
+                .map(terminal_psi::SlabItem::new)
+        }
+    }
+
     #[cfg(test)]
     pub(crate) use psi_declaration_encoding::crash_routes::RouteGuard;
     pub(crate) use psi_declaration_encoding::crash_routes::{Bucket, Cause, CrashPredicate};
@@ -908,7 +923,7 @@ pub(crate) mod proof_term_wire {
             PROOF_TERM_CONSTRUCTION => {
                 let type_identity = reader.arc_str("proof term type identity")?;
                 let case_identity = Optional::<Text>::read(reader)?;
-                let identities = List::<Text>::read(reader)?;
+                let identities: Vec<std::sync::Arc<str>> = List::<Text>::read(reader)?;
                 let terms = children.take(reader, identities.len())?;
                 let fields = identities
                     .into_iter()

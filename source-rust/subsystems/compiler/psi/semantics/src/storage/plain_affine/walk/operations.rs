@@ -847,7 +847,7 @@ impl<'a> Analysis<'a> {
                 let cleanup = terminal_psi::OwnedCleanupInvocation {
                     subject: StructuralArgument {
                         place,
-                        path,
+                        path: path.into(),
                         access: StructuralAccess::Owned,
                     },
                     structural_type,

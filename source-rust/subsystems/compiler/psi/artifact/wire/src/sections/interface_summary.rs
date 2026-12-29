@@ -1746,13 +1746,13 @@ mod tests {
                 assembly_exit: None,
                 id: block_id,
                 parameters: Default::default(),
-                erased_scalar_formals: Vec::new(),
-                erased_proof_formals: Vec::new(),
+                erased_scalar_formals: Vec::new().into(),
+                erased_proof_formals: Vec::new().into(),
                 structural_parameters: Default::default(),
                 operations: operations.into(),
                 terminator: Terminator::ReturnUnit {
                     edge: edge_id,
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             }]
             .into();

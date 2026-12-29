@@ -324,7 +324,7 @@ impl StolenParameterVectors {
             access: declaration.access,
             qualifications: std::mem::take(&mut declaration.qualifications),
             projected_qualifications: std::mem::take(&mut declaration.projected_qualifications),
-            additional_input_qualifications: Vec::new(),
+            additional_input_qualifications: terminal_psi::ThinList::new(),
         });
         (!stolen.is_empty()).then_some(stolen)
     }
@@ -473,9 +473,9 @@ mod tests {
             structural_type: StructuralTypeId::new(1).unwrap(),
             multiplicity: StructuralMultiplicity::Affine,
             access: StructuralAccess::SharedBorrow,
-            qualifications: vec![StructuralDomainId::new(domain).unwrap()],
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: vec![StructuralDomainId::new(domain).unwrap()].into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         }
     }
 
@@ -512,11 +512,11 @@ mod tests {
             place: PlaceId::new(7).unwrap(),
             structural_type: StructuralTypeId::new(1).unwrap(),
             multiplicity: StructuralMultiplicity::Affine,
-            qualifications: vec![StructuralDomainId::new(99).unwrap()],
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualifications: vec![StructuralDomainId::new(99).unwrap()].into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         });
         restore_case_source(&mut source, StolenTerminatorVectors::Result(mismatched));
     }

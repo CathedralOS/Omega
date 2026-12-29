@@ -45,7 +45,7 @@ fn u8_ty() -> ScalarType {
 fn whole_arg(place_id: PlaceId) -> StructuralArgument {
     StructuralArgument {
         place: place_id,
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::SharedBorrow,
     }
 }
@@ -60,9 +60,9 @@ fn param_decl(
         structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
         access,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }
 }
 
@@ -1970,11 +1970,11 @@ fn substitute_and_visit_cover_non_loop_surviving_block_operations() {
             place: place(21),
             structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         },
         instantiated: abstract_operations::InstantiatedFieldTypes::default(),
         fields: vec![

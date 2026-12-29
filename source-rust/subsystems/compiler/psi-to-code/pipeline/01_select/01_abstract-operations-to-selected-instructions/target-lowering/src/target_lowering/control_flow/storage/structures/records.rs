@@ -370,7 +370,7 @@ pub(crate) fn establish<'a>(
                     return Err(LoweringError::unsupported_control_flow(function.machine));
                 }
                 if multiplicity != StructuralMultiplicity::Unrestricted {
-                    consumed.push((argument.place, argument.path.clone()));
+                    consumed.push((argument.place, argument.path.to_vec()));
                 }
                 if reference_bearing && !descriptor_member {
                     super::references::subtree_leaves(

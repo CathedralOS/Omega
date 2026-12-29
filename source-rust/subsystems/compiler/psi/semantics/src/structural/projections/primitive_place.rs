@@ -1486,9 +1486,9 @@ mod declaration_lookup_tests {
             structural_type: id(1),
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::Owned,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         }];
         let check = |module: &TerminalModule, path| {
             let envelope = TerminalCallableEnvelope {

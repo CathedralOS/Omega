@@ -182,7 +182,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     block_claims.push(EntryClaim {
                         claim: row.claim,
                         input: formal.place,
-                        path: row.path.to_vec(),
+                        path: row.path.as_ref().into(),
                     });
                 }
             }

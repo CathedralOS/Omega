@@ -31,7 +31,10 @@ mod terminator;
 
 pub(crate) use calls::{call_contexts, invocations};
 pub use calls::{direct_calls, generic_calls};
-pub use module_slab::{ModuleSlab, SlabRange};
+pub use module_slab::{
+    ModuleSlab, SlabItem, SlabOption, SlabRange, ThinList, pack_slab_items, pack_slab_options,
+    pack_slab_ranges, pack_slab_ranges_dedup, pack_thin_lists_dedup, rehome_thin_list,
+};
 use operations::{operands, operation_result};
 pub(crate) use operations::{record_field, scalar_case_field};
 pub(crate) use primitives::{atomic, float_result_policy, register_access, trapping_integer};

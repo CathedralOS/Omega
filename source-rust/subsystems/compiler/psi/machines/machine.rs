@@ -305,7 +305,7 @@ mod tests {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: EdgeId::new(raw_block_id).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         );
         block.operations = operation_ids.iter().copied().map(test_operation).collect();
@@ -333,7 +333,7 @@ mod tests {
             contract: MachineContract {
                 id: ContractId::new(1).unwrap(),
                 declaration: None,
-                selected_application: None,
+                selected_application: Default::default(),
                 parameters: Vec::new(),
                 parameter_order: Vec::new(),
                 structural_parameters: Vec::new(),
@@ -350,7 +350,7 @@ mod tests {
                 declared_must_crash: false,
                 published_may_suspend: false,
                 published_may_block: false,
-                closed_reach_application: None,
+                closed_reach_application: Default::default(),
                 published_service_ceiling: Vec::new(),
                 published_synchronous_entries: Vec::new(),
                 published_writes: None,

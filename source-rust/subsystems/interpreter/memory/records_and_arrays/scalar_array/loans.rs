@@ -239,7 +239,7 @@ impl TerminalExecution<'_> {
             None if self.scalar_array_values.contains_key(&argument.place) => {
                 Some(ElementViewHome {
                     storage: self.capture_primitive_home(argument.place)?,
-                    path: argument.path.clone(),
+                    path: argument.path.to_vec(),
                 })
             }
             None => None,
@@ -335,22 +335,28 @@ mod tests {
             multiplicity: StructuralMultiplicity::Unrestricted,
             access,
             qualifications,
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         };
         assert!(borrowed_array_memberships_match(
             &value,
-            &param(StructuralAccess::SharedBorrow, vec![structural_domain_1]),
+            &param(
+                StructuralAccess::SharedBorrow,
+                vec![structural_domain_1].into()
+            ),
         ));
         assert!(!borrowed_array_memberships_match(
             &value,
-            &param(StructuralAccess::MutableBorrow, vec![structural_domain_1]),
+            &param(
+                StructuralAccess::MutableBorrow,
+                vec![structural_domain_1].into()
+            ),
         ));
         assert!(borrowed_array_memberships_match(
             &value,
             &param(
                 StructuralAccess::MutableBorrow,
-                vec![structural_domain_1, structural_domain_2]
+                vec![structural_domain_1, structural_domain_2].into()
             ),
         ));
     }

@@ -8,7 +8,7 @@ use terminal_psi::{StructuralAccess, StructuralArgument};
 fn argument(number: u64) -> StructuralArgument {
     StructuralArgument {
         place: PlaceId::new(number).unwrap(),
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::SharedBorrow,
     }
 }
@@ -52,11 +52,11 @@ fn operation_inputs_keep_content_parents_even_when_descriptor_query_selects_sour
         place: PlaceId::new(6).unwrap(),
         structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: Vec::new(),
-        claims: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
+        qualification_establishments: Vec::new().into(),
+        claims: Vec::new().into(),
     };
     let transform = O::TransformContent {
         psi_operation: OperationId::new(1).unwrap(),

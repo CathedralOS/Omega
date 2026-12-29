@@ -114,9 +114,9 @@ pub(super) fn legalized_structural_parameter(
             structural_type,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             access,
-            qualifications: vec![],
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: vec![],
+            qualifications: vec![].into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: vec![].into(),
         },
         target: target_vocabulary::TargetStructuralParameter {
             place,

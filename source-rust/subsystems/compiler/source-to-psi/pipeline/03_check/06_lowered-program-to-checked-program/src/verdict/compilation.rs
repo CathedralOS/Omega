@@ -337,9 +337,7 @@ pub(crate) fn rejudge_optimized_closure(
                     && changes[slot_index] != Recheck::Body
                     && let Some(prepared) = slot.prepared_reuse.as_ref()
                 {
-                    slot.pass_one_context = Some(std::sync::Arc::new(
-                        prepared.structure.branch_inputs.context.clone(),
-                    ));
+                    slot.pass_one_context = Some(std::sync::Arc::clone(&prepared.context));
                 }
                 slot.prepared_reuse = None;
             }
@@ -363,14 +361,19 @@ pub(crate) fn rejudge_optimized_closure(
                 snapshots.slots.len(),
             );
         }
-        Some(crate::PassOneMachineReuse::build(
+        let snapshot_count = snapshots.slots.len();
+        let built = crate::PassOneMachineReuse::build(
             snapshots,
             accepted.discharge,
             accepted.seals,
             accepted.semantic_facts,
             &body_changes,
             structural_changes,
-        ))
+        );
+        if snapshot_count >= 256 {
+            worker_budget::purge_phase_memory();
+        }
+        Some(built)
     };
     let form_count = reuse.form_templates.len();
     if additional.len() < form_count {

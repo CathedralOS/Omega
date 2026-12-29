@@ -132,16 +132,16 @@ fn copy(
         place: PlaceId::new(9).unwrap(),
         structural_type: ty(RECORD),
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications,
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: Vec::new(),
-        claims: Vec::new(),
+        qualifications: qualifications.into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
+        qualification_establishments: Vec::new().into(),
+        claims: Vec::new().into(),
     };
     let destination = result.place;
     let operation = terminal_psi::Operation::unsuspended(
         semantic_vocabulary::OperationId::new(1).unwrap(),
-        terminal_psi::OperationResult::Structural(std::sync::Arc::new(result)),
+        terminal_psi::OperationResult::Structural(terminal_psi::SlabItem::new(result)),
         OperationKind::StructuralLeafCopy {
             source,
             path: vec![StructuralPathSegment::FixedIndex(start)],
@@ -414,15 +414,15 @@ fn shared_byte_view_reborrow_from_structural_mutable_descriptor_succeeds() {
         place: dest_place,
         structural_type: ty(VIEW),
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: Vec::new(),
-        claims: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
+        qualification_establishments: Vec::new().into(),
+        claims: Vec::new().into(),
     };
     let operation = terminal_psi::Operation::unsuspended(
         semantic_vocabulary::OperationId::new(1).unwrap(),
-        terminal_psi::OperationResult::Structural(std::sync::Arc::new(result)),
+        terminal_psi::OperationResult::Structural(terminal_psi::SlabItem::new(result)),
         OperationKind::StructuralLeafCopy {
             source: source_place,
             path: Vec::new(),
@@ -523,15 +523,15 @@ fn record_leaf_copy_still_refuses_nested_mutable_byte_descriptor() {
         place: dest_place,
         structural_type: ty(HOLDER),
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: Vec::new(),
-        claims: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
+        qualification_establishments: Vec::new().into(),
+        claims: Vec::new().into(),
     };
     let operation = terminal_psi::Operation::unsuspended(
         semantic_vocabulary::OperationId::new(1).unwrap(),
-        terminal_psi::OperationResult::Structural(std::sync::Arc::new(result)),
+        terminal_psi::OperationResult::Structural(terminal_psi::SlabItem::new(result)),
         OperationKind::StructuralLeafCopy {
             source: holder_place,
             path: Vec::new(),

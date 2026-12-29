@@ -644,7 +644,7 @@ pub fn byte_transfer_qualifications_hold_indexed(
         combined_path.extend_from_slice(path);
         let argument = terminal_psi::StructuralArgument {
             place: source,
-            path: combined_path,
+            path: combined_path.into(),
             access,
         };
         // A copy of an aggregate can carry an element-wise contract.

@@ -117,7 +117,7 @@ fn a_root_binding_never_supplies_a_missing_or_stale_view_home() {
     let place = PlaceId::new(1).unwrap();
     let argument = terminal_psi::StructuralArgument {
         place,
-        path: vec![],
+        path: vec![].into(),
         access: StructuralAccess::SharedBorrow,
     };
     let array = TerminalStructuralValue::minted(17, StructuralTypeId::new(1).unwrap(), vec![]);

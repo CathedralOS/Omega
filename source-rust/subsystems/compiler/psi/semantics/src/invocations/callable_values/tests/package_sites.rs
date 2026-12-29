@@ -31,9 +31,9 @@ fn param(slot: u64, structural_type: StructuralTypeId) -> StructuralParameterDec
         structural_type,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::MutableBorrow,
-        qualifications: vec![],
-        projected_qualifications: vec![],
-        additional_input_qualifications: vec![],
+        qualifications: vec![].into(),
+        projected_qualifications: vec![].into(),
+        additional_input_qualifications: vec![].into(),
     }
 }
 
@@ -118,7 +118,8 @@ fn readers() -> TerminalModule {
             path: vec![
                 StructuralPathSegment::Field(TerminalIdentityIndex(1)),
                 StructuralPathSegment::Referent,
-            ],
+            ]
+            .into(),
         });
     }
     consumer.blocks[0].operations = vec![project, call].into();
@@ -306,7 +307,7 @@ fn a_case_edge_exposes_only_the_reader_it_forwards_to_a_mutating_callback() {
                     forwarded,
                     StructuralAccess::MutableBorrow,
                 )],
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             }],
         };
         let mut call = indirect_call(1, callback.id);
@@ -556,15 +557,15 @@ fn add_two_constructions(program: &mut TerminalModule) {
         let operation = operation_id(3 + i as u64);
         m.blocks[0].operations.push(Operation::unsuspended(
             operation,
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
                 place: place(5 + i as u64),
                 structural_type: ty(7),
                 multiplicity: StructuralMultiplicity::Affine,
-                qualifications: vec![],
-                projected_qualifications: vec![],
-                additional_input_qualifications: vec![],
-                qualification_establishments: vec![],
-                claims: vec![],
+                qualifications: vec![].into(),
+                projected_qualifications: vec![].into(),
+                additional_input_qualifications: vec![].into(),
+                qualification_establishments: vec![].into(),
+                claims: vec![].into(),
             })),
             O::EstablishRecord {
                 fields: vec![
@@ -724,15 +725,15 @@ fn shared_pair_projections() -> TerminalModule {
 
 fn result(slot: u64, type_id: StructuralTypeId) -> OperationResult {
     use terminal_psi::StructuralOperationResult;
-    OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+    OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
         place: place(slot),
         structural_type: type_id,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: vec![],
-        projected_qualifications: vec![],
-        additional_input_qualifications: vec![],
-        qualification_establishments: vec![],
-        claims: vec![],
+        qualifications: vec![].into(),
+        projected_qualifications: vec![].into(),
+        additional_input_qualifications: vec![].into(),
+        qualification_establishments: vec![].into(),
+        claims: vec![].into(),
     }))
 }
 
@@ -765,7 +766,7 @@ fn only_a_move_can_use_the_checked_owner_substitution() {
     operation.kind = O::MoveStructuralValue {
         source: StructuralArgument {
             place: place(1),
-            path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))],
+            path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))].into(),
             access: StructuralAccess::Owned,
         },
     };
@@ -1413,15 +1414,18 @@ fn package_sites_keep_a_fixed_reader_index_across_a_scalar_output_write() {
             .path
             .push(selector.clone());
         for operation in &mut indexed.machines[0].blocks[0].operations {
-            let path = match &mut operation.kind {
-                O::PrimitiveScalarRead { path, .. } => path,
+            match &mut operation.kind {
+                O::PrimitiveScalarRead { path, .. } => path.insert(0, selector.clone()),
                 O::CallMachine {
                     structural_arguments,
                     ..
-                } => &mut structural_arguments[0].path,
+                } => {
+                    let mut path = structural_arguments[0].path.to_vec();
+                    path.insert(0, selector.clone());
+                    structural_arguments[0].path = path.into();
+                }
                 _ => unreachable!(),
-            };
-            path.insert(0, selector.clone());
+            }
         }
         indexed
     };
@@ -1510,11 +1514,11 @@ fn a_saved_callback_at_a_join_requires_both_paths_to_keep_the_same_package() {
     let edge = |id, target| terminal_psi::SuccessorEdge {
         edge: EdgeId::new(id).unwrap(),
         target,
-        arguments: vec![],
-        erased_arguments: vec![],
-        erased_proof_arguments: vec![],
-        structural_arguments: vec![],
-        cleanup_actions: vec![],
+        arguments: vec![].into(),
+        erased_arguments: vec![].into(),
+        erased_proof_arguments: vec![].into(),
+        structural_arguments: vec![].into(),
+        cleanup_actions: vec![].into(),
     };
     let first_store = machine.blocks[0].operations.pop().unwrap();
     let mut last_store = first_store.clone();
@@ -1528,8 +1532,8 @@ fn a_saved_callback_at_a_join_requires_both_paths_to_keep_the_same_package() {
         &mut machine.blocks[0].terminator,
         Terminator::Conditional {
             condition: value(2).id,
-            when_true: edge(2, branch),
-            when_false: edge(3, join),
+            when_true: edge(2, branch).into(),
+            when_false: edge(3, join).into(),
         },
     );
     // A receiver can serialize the join before its predecessor.
@@ -1541,11 +1545,11 @@ fn a_saved_callback_at_a_join_requires_both_paths_to_keep_the_same_package() {
         Terminator::Jump {
             edge: EdgeId::new(4).unwrap(),
             target: join,
-            arguments: vec![],
-            erased_arguments: vec![],
-            erased_proof_arguments: vec![],
-            structural_arguments: vec![],
-            cleanup_actions: vec![],
+            arguments: vec![].into(),
+            erased_arguments: vec![].into(),
+            erased_proof_arguments: vec![].into(),
+            structural_arguments: vec![].into(),
+            cleanup_actions: vec![].into(),
         },
     ));
     machine.blocks[2].operations.push(first_store);
@@ -1760,7 +1764,8 @@ fn a_consuming_descriptor_replays_its_nominal_owner_and_custody() {
                 path: [StructuralPathSegment::Field(storage)].into(),
                 domain: domain(id),
             })
-            .to_vec();
+            .to_vec()
+            .into();
         info.structural_parameters = vec![owned];
         info.proof.structural_parameters = info.structural_parameters.clone();
     }
@@ -1792,8 +1797,8 @@ fn a_consuming_descriptor_replays_its_nominal_owner_and_custody() {
             BoundaryMachineResult::Structural(terminal_psi::BoundaryStructuralResultDeclaration {
                 structural_type: carrier.structural_type,
                 multiplicity: carrier.multiplicity,
-                qualifications: carrier.qualifications.clone(),
-                projected_qualifications: carrier.projected_qualifications.clone(),
+                qualifications: carrier.qualifications.to_vec(),
+                projected_qualifications: carrier.projected_qualifications.to_vec(),
             });
         contract.proof_result =
             TerminalMachineResult::Structural(terminal_psi::StructuralResultDeclaration {
@@ -1802,7 +1807,7 @@ fn a_consuming_descriptor_replays_its_nominal_owner_and_custody() {
                 multiplicity: carrier.multiplicity,
                 qualifications: carrier.qualifications.clone(),
                 projected_qualifications: carrier.projected_qualifications.clone(),
-                reference_sources: Vec::new(),
+                reference_sources: Vec::new().into(),
             });
         contract.proof.result = contract.proof_result.clone();
     }
@@ -1959,7 +1964,9 @@ fn a_call_can_change_a_local_readers_lender_without_overwriting_a_neighboring_ca
             },
         });
     }
-    entry.blocks[0].operations.splice(2..2, prepared);
+    entry.blocks[0].operations.edit_vec(|operations| {
+        operations.splice(2..2, prepared);
+    });
     let mut visit = direct_call(17, 2, vec![]);
     let O::CallUnit {
         structural_arguments,
@@ -2067,7 +2074,8 @@ fn stored_callable_read_through_runtime_element_borrow_resolves_without_invalid_
                 path: vec![StructuralPathSegment::RuntimeIndex {
                     index: index.id,
                     obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
-                }],
+                }]
+                .into(),
             },
             storage: None,
         },
@@ -2093,7 +2101,7 @@ fn stored_callable_read_through_runtime_element_borrow_resolves_without_invalid_
         subject: StructuralArgument {
             place: place(2),
             access: StructuralAccess::MutableBorrow,
-            path: vec![StructuralPathSegment::Referent],
+            path: vec![StructuralPathSegment::Referent].into(),
         },
         witnesses: vec![ty(2)],
     }];

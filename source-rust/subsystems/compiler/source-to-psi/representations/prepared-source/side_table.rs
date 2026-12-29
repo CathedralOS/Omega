@@ -911,6 +911,35 @@ impl PartialEq for PreparedSideTable {
 impl Eq for PreparedSideTable {}
 
 impl PreparedSideTable {
+    /// Releases per-expression specialization, call-target, and constant tables
+    /// once Stage 05 has extracted all machine bodies, keeping specialization
+    /// headers/type arguments (`specs`, `spec_type_args`) and layout/policy
+    /// tables intact for post-lowering assembly.
+    pub fn release_body_tables(&mut self) {
+        self.syntax_arguments = Vec::new();
+        self.const_values = Vec::new();
+        self.scalar_index = SparseEntryIndex::default();
+        self.evaluated_constants = Vec::new();
+        self.evaluated_constants_index = EvaluatedConstantIndex::default();
+        self.expression_consts = ExpressionConstants::default();
+        self.unbound_extent_slots = Vec::new();
+        self.const_eval_states = Vec::new();
+        self.const_eval_states_index = SparseEntryIndex::default();
+        self.record_visitors = Vec::new();
+        self.spec_type_arg_refs = Vec::new();
+        self.spec_lookup_index = SpecLookupIndex::default();
+        self.spec_expr_types = Vec::new();
+        self.spec_expr_symbols = Vec::new();
+        self.spec_expr_coercions = Vec::new();
+        self.spec_expr_consts = Vec::new();
+        self.closed_calls = Vec::new();
+        self.closed_call_index = SparseEntryIndex::default();
+        self.initializer_calls = Vec::new();
+        self.initializer_callees = Vec::new();
+        self.initializer_callbacks = Vec::new();
+        self.provider_bindings = Vec::new();
+    }
+
     // :SpecArgTagSpace
     pub fn syntax_argument(&mut self, key: StaticSyntaxArgument) -> Option<u32> {
         let index = self

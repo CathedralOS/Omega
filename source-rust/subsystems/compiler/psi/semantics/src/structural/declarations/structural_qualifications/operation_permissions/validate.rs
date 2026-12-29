@@ -276,9 +276,9 @@ pub(super) fn closed_callers(
     Some(summary.reached_machines)
 }
 
-pub(in crate::structural::structural_qualifications) fn validate(
-    permissions: PermissionRoots<'_>,
-    rows: &DescriptorRowSource<'_, '_>,
+pub(in crate::structural::structural_qualifications) fn validate<'m>(
+    permissions: PermissionRoots<'m>,
+    rows: &mut DescriptorRowSource<'_, 'm>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
     private_helpers: &[MachineId],
@@ -294,9 +294,9 @@ pub(in crate::structural::structural_qualifications) fn validate(
     .map_err(|mut errors| errors.remove(0))
 }
 
-pub(in crate::structural::structural_qualifications) fn validate_all(
-    permissions: PermissionRoots<'_>,
-    rows: &DescriptorRowSource<'_, '_>,
+pub(in crate::structural::structural_qualifications) fn validate_all<'m>(
+    permissions: PermissionRoots<'m>,
+    rows: &mut DescriptorRowSource<'_, 'm>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
     private_helpers: &[MachineId],
@@ -321,9 +321,9 @@ pub(in crate::structural::structural_qualifications) fn validate_all(
     }
 }
 
-pub(super) fn validate_collecting(
-    permissions: PermissionRoots<'_>,
-    rows: &DescriptorRowSource<'_, '_>,
+pub(super) fn validate_collecting<'m>(
+    permissions: PermissionRoots<'m>,
+    rows: &mut DescriptorRowSource<'_, 'm>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
     private_helpers: &[MachineId],
@@ -414,62 +414,6 @@ pub(super) fn validate_collecting(
     if let Some(live) = &live {
         roots.retain(|id| sorted_index_by_u64_id(live, id.get(), |row| row.get()).is_some());
     }
-    let analyses = rows
-        .analyses()
-        .map_err(|error| StructuralQualificationError {
-            violation: None,
-            machine: Some(error.machine()),
-            detail: error
-                .detail()
-                .unwrap_or("memory access storage history cannot be reconstructed"),
-        })?;
-    #[cfg(feature = "publication-profile")]
-    let closure = crate::publication_profile::CLOSURE.start(roots.len());
-    let graph = analyses
-        .descriptor_closure(DescriptorSlotKind::BorrowedStorage, roots.iter().copied())
-        .map_err(|error| StructuralQualificationError {
-            violation: None,
-            machine: Some(error.machine()),
-            detail: error
-                .detail()
-                .unwrap_or("memory access storage history cannot be reconstructed"),
-        })?;
-    #[cfg(feature = "publication-profile")]
-    drop(closure);
-    let mut by_id = graph.iter().collect::<Vec<_>>();
-    if !by_id.is_sorted_by_key(|row| row.id) {
-        by_id.sort_unstable_by_key(|row| row.id);
-    }
-    let mut declarations = module
-        .machines
-        .iter()
-        .filter(|body| sorted_index_by_u64_id(&by_id, body.id.get(), |row| row.id.get()).is_some())
-        .map(|body| {
-            let mut blocks = body.blocks.iter().collect::<Vec<_>>();
-            if !blocks.is_sorted_by_key(|block| block.id) {
-                blocks.sort_unstable_by_key(|block| block.id);
-            }
-            if blocks.windows(2).any(|rows| rows[0].id == rows[1].id) {
-                return Err(failure(
-                    body.id,
-                    "memory access function repeats a block identity",
-                ));
-            }
-            Ok((body, blocks))
-        })
-        .collect::<Judged<Vec<_>>>()?;
-    if !declarations.is_sorted_by_key(|(body, _)| body.id) {
-        declarations.sort_unstable_by_key(|(body, _)| body.id);
-    }
-    if let Some(rows) = declarations
-        .windows(2)
-        .find(|rows| rows[0].0.id == rows[1].0.id)
-    {
-        return Err(failure(
-            rows[0].0.id,
-            "memory access repeats a function identity",
-        ));
-    }
     let mut private_helpers = private_helpers.to_vec();
     if !private_helpers.is_empty() {
         let mut separately_callable: Vec<_> = module
@@ -495,30 +439,130 @@ pub(super) fn validate_collecting(
         private_helpers.sort_unstable();
         private_helpers.dedup();
     }
-    let mut context = PermissionsContext {
-        bare_inputs: Default::default(),
-        module,
-        checked_boundaries: std::sync::OnceLock::new(),
-        any_scalar_rules,
-        governed_scalars,
-        routed_providers,
-        review_members,
-        private_helpers,
-        graph: graph.view(),
-        by_id: by_id.clone(),
-        declarations,
-        incoming: Vec::new(),
+
+    let passes_storage_or_handle =
+        |callee: MachineId, call: &crate::descriptor_results::DescriptorInvocation| -> bool {
+            !call.arguments.is_empty()
+                || !matches!(
+                    module.machine(callee),
+                    Some(target)
+                        if target
+                            .parameters
+                            .iter()
+                            .all(|param| boundary_accesses::non_address_scalar(param.scalar_type))
+                )
+        };
+
+    let build_sorted_blocks = |body: &'m TerminalMachine| -> Judged<Vec<&'m terminal_psi::Block>> {
+        let mut blocks = body.blocks.iter().collect::<Vec<_>>();
+        if !blocks.is_sorted_by_key(|block| block.id) {
+            blocks.sort_unstable_by_key(|block| block.id);
+        }
+        if blocks.windows(2).any(|rows| rows[0].id == rows[1].id) {
+            return Err(failure(
+                body.id,
+                "memory access function repeats a block identity",
+            ));
+        }
+        Ok(blocks)
     };
+
     let applications = std::cell::OnceCell::new();
-    for caller in &by_id {
+    struct CallerExtraction<'m> {
+        declarations: Vec<(&'m TerminalMachine, Vec<&'m terminal_psi::Block>)>,
+        incoming: Vec<(
+            MachineId,
+            MachineId,
+            DescriptorPosition,
+            terminal_psi::InvocationOwner,
+            IncomingAccess,
+        )>,
+        extracted_bare_inputs: Vec<(MachineId, BlockId, Vec<(PlaceId, StructuralTypeId)>)>,
+        outgoing_work_edges: Vec<(MachineId, Vec<MachineId>)>,
+    }
+    impl CallerExtraction<'_> {
+        fn clear(&mut self) {
+            self.declarations.clear();
+            self.incoming.clear();
+            self.extracted_bare_inputs.clear();
+            self.outgoing_work_edges.clear();
+        }
+    }
+    let mut extraction = CallerExtraction {
+        declarations: Vec::new(),
+        incoming: Vec::new(),
+        extracted_bare_inputs: Vec::new(),
+        outgoing_work_edges: Vec::new(),
+    };
+
+    let extract_caller = |extraction: &mut CallerExtraction<'m>,
+                          caller: &DescriptorMachine|
+     -> Judged<()> {
+        let body = module.machine(caller.id).ok_or_else(|| {
+            failure(
+                caller.id,
+                "the compiler cannot find the function performing this access",
+            )
+        })?;
+        let blocks = build_sorted_blocks(body)?;
+        extraction
+            .extracted_bare_inputs
+            .push(BareInputRows::extract_for_machine(body, caller));
+        let find_block = |block_id: BlockId| -> Judged<&'m terminal_psi::Block> {
+            sorted_index_by_u64_id(&blocks, block_id.get(), |row| row.id.get())
+                .map(|index| blocks[index])
+                .ok_or_else(|| failure(caller.id, "memory access has no original block"))
+        };
+        let original_call = |position: DescriptorPosition,
+                             owner: terminal_psi::InvocationOwner|
+         -> Judged<terminal_psi::ModuleInvocationInputs<'m>> {
+            let block = find_block(position.0)?;
+            match owner {
+                terminal_psi::InvocationOwner::Operation(id) => block
+                    .operations
+                    .get(position.1 as usize)
+                    .filter(|operation| operation.id == id)
+                    .and_then(|operation| operation.module_invocation()),
+                terminal_psi::InvocationOwner::InvokeNoNormal(edge)
+                    if position.1 as usize == block.operations.len()
+                        && matches!(
+                            block.terminator,
+                            terminal_psi::Terminator::InvokeNoNormal { edge: actual, .. }
+                                if actual == edge
+                        ) =>
+                {
+                    block.terminator.module_invocation()
+                }
+                _ => None,
+            }
+            .ok_or_else(|| {
+                failure(
+                    caller.id,
+                    "memory access call has no supported original invocation",
+                )
+            })
+        };
+        let mut work_callees = Vec::new();
         for (position, call) in caller.known_invocations() {
-            let original = context.original_call(caller.id, *position, call.owner);
-            // A public result is described by its requirement, but a selected
-            // call still executes one concrete body on these actual arguments.
+            let original = original_call(*position, call.owner);
             let selected = original
                 .as_ref()
                 .ok()
                 .filter(|call| call.required_contract.is_some());
+            if let Some(ActivationAccess::Step(worker)) =
+                caller.activation_access(*position, call.owner)
+            {
+                work_callees.push(worker);
+            } else if let Some(callee) = call.callee() {
+                if passes_storage_or_handle(callee, call) {
+                    work_callees.push(callee);
+                }
+            } else if let Some(source) = selected
+                && passes_storage_or_handle(source.callee, call)
+            {
+                work_callees.push(source.callee);
+            }
+
             if let Some(callee) = call.callee().or_else(|| selected.map(|call| call.callee)) {
                 let invocation = original.and_then(|invocation| {
                     if invocation.callee != callee {
@@ -558,40 +602,39 @@ pub(super) fn validate_collecting(
                     .map_err(|detail| failure(caller.id, detail))?;
                     Ok(Some(PublicRequirement::Checked(public.id)))
                 });
-                context.incoming.push((
+                let owned_inputs = invocation
+                    .as_ref()
+                    .ok()
+                    .and_then(|req| req.as_ref())
+                    .map(|_| OwnedActualInputs::from_borrowed(call.actual_inputs()));
+                extraction.incoming.push((
                     callee,
                     caller.id,
                     *position,
                     call.owner,
-                    IncomingAccess::Direct(invocation, call.actual_inputs()),
+                    IncomingAccess::Direct(invocation, owned_inputs),
                 ));
-            } else if let Some(call_operation) = context
-                .block(caller.id, position.0)?
-                .operations
-                .get(position.1 as usize)
+            } else if let Some(call_operation) =
+                find_block(position.0)?.operations.get(position.1 as usize)
                 && call.owner == terminal_psi::InvocationOwner::Operation(call_operation.id)
                 && let OperationKind::BoundaryCall { boundary, .. } = &call_operation.kind
-                && let Some(bodies) =
-                    boundary_accesses::routed_bodies(&context.routed_providers, *boundary)
+                && let Some(bodies) = boundary_accesses::routed_bodies(&routed_providers, *boundary)
             {
                 for &(_, callee) in bodies {
-                    context.incoming.push((
+                    extraction.incoming.push((
                         callee,
                         caller.id,
                         *position,
                         call.owner,
                         IncomingAccess::Direct(
                             Ok(Some(PublicRequirement::Boundary(*boundary))),
-                            call.actual_inputs(),
+                            Some(OwnedActualInputs::from_borrowed(call.actual_inputs())),
                         ),
                     ));
                 }
             } else if let Some(ActivationAccess::Prepare(worker)) =
                 caller.activation_access(*position, call.owner)
             {
-                // prepare(A, backing) captures only A for the selected worker.
-                // Scalar A has no structural actual; the final view is always
-                // stack storage, never an argument passed to worker code.
                 let mut inputs = call.actual_inputs();
                 inputs.arguments = inputs
                     .arguments
@@ -605,29 +648,123 @@ pub(super) fn validate_collecting(
                         failure(caller.id, "preparation has no retained stack contents")
                     })?
                     .1;
-                context.incoming.push((
+                extraction.incoming.push((
                     worker,
                     caller.id,
                     *position,
                     call.owner,
-                    IncomingAccess::Prepared(inputs),
+                    IncomingAccess::Prepared(OwnedActualInputs::from_borrowed(inputs)),
                 ));
             }
         }
+        if !work_callees.is_empty() {
+            extraction
+                .outgoing_work_edges
+                .push((caller.id, work_callees));
+        }
+        extraction.declarations.push((body, blocks));
+        Ok(())
+    };
+
+    const PERMISSION_WAVE_MACHINES: usize = 256;
+    let streamed_members: Option<Vec<usize>> = {
+        let maybe_mut = rows
+            .analyses_mut()
+            .map_err(|error| StructuralQualificationError {
+                violation: None,
+                machine: Some(error.machine()),
+                detail: error
+                    .detail()
+                    .unwrap_or("memory access storage history cannot be reconstructed"),
+            })?;
+        if let Some(analyses_mut) = maybe_mut {
+            #[cfg(feature = "publication-profile")]
+            let closure = crate::publication_profile::CLOSURE.start(roots.len());
+            let streamed = analyses_mut.stream_borrowed_storage_closure(
+                roots.iter().copied(),
+                PERMISSION_WAVE_MACHINES,
+                |caller| extract_caller(&mut extraction, caller),
+            )?;
+            #[cfg(feature = "publication-profile")]
+            drop(closure);
+            streamed.map_err(|error| StructuralQualificationError {
+                violation: None,
+                machine: Some(error.machine()),
+                detail: error
+                    .detail()
+                    .unwrap_or("memory access storage history cannot be reconstructed"),
+            })?
+        } else {
+            None
+        }
+    };
+
+    let fallback_graph = if streamed_members.is_none() {
+        extraction.clear();
+        let analyses = rows
+            .analyses()
+            .map_err(|error| StructuralQualificationError {
+                violation: None,
+                machine: Some(error.machine()),
+                detail: error
+                    .detail()
+                    .unwrap_or("memory access storage history cannot be reconstructed"),
+            })?;
+        #[cfg(feature = "publication-profile")]
+        let closure = crate::publication_profile::CLOSURE.start(roots.len());
+        let graph = analyses
+            .descriptor_closure(DescriptorSlotKind::BorrowedStorage, roots.iter().copied())
+            .map_err(|error| StructuralQualificationError {
+                violation: None,
+                machine: Some(error.machine()),
+                detail: error
+                    .detail()
+                    .unwrap_or("memory access storage history cannot be reconstructed"),
+            })?;
+        #[cfg(feature = "publication-profile")]
+        drop(closure);
+        let mut by_id = graph.iter().collect::<Vec<_>>();
+        if !by_id.is_sorted_by_key(|row| row.id) {
+            by_id.sort_unstable_by_key(|row| row.id);
+        }
+        for caller in by_id {
+            extract_caller(&mut extraction, caller)?;
+        }
+        Some(graph)
+    } else {
+        None
+    };
+
+    let CallerExtraction {
+        mut declarations,
+        mut incoming,
+        extracted_bare_inputs,
+        mut outgoing_work_edges,
+    } = extraction;
+
+    if !declarations.is_sorted_by_key(|(body, _)| body.id) {
+        declarations.sort_unstable_by_key(|(body, _)| body.id);
     }
+    if let Some(window) = declarations
+        .windows(2)
+        .find(|window| window[0].0.id == window[1].0.id)
+    {
+        return Err(failure(
+            window[0].0.id,
+            "memory access repeats a function identity",
+        ));
+    }
+    if !outgoing_work_edges.is_sorted_by_key(|row| row.0) {
+        outgoing_work_edges.sort_unstable_by_key(|row| row.0);
+    }
+
     if let Some(live) = &live {
-        context.incoming.retain(|(callee, caller, ..)| {
+        incoming.retain(|(callee, caller, ..)| {
             sorted_index_by_u64_id(live, callee.get(), |row| row.get()).is_none()
                 || sorted_index_by_u64_id(live, caller.get(), |row| row.get()).is_some()
         });
-    } else if !context.private_helpers.is_empty() {
-        // A private helper folded into an enclosing SCC can leave an uncalled
-        // body whose stale calls would otherwise look like unauthorized callers
-        // of the SCC entry (both in package mode and in entry/witness closures
-        // when `closed_callers` returns `None`). Keep only private helpers
-        // reachable from an entry, provider, callback, or separately callable root.
-        let mut edges: Vec<(MachineId, MachineId)> = context
-            .incoming
+    } else if !private_helpers.is_empty() {
+        let mut edges: Vec<(MachineId, MachineId)> = incoming
             .iter()
             .map(|&(callee, caller, ..)| (caller, callee))
             .chain(module.machines.iter().flat_map(|machine| {
@@ -649,8 +786,7 @@ pub(super) fn validate_collecting(
         let mut reachable_machines = vec![false; machine_ids.len()];
         let mut worklist: Vec<MachineId> = Vec::new();
         for machine in &module.machines {
-            if sorted_index_by_u64_id(&context.private_helpers, machine.id.get(), |row| row.get())
-                .is_none()
+            if sorted_index_by_u64_id(&private_helpers, machine.id.get(), |row| row.get()).is_none()
                 && let Some(machine_index) =
                     sorted_index_by_u64_id(&machine_ids, machine.id.get(), |row| row.get())
                 && !reachable_machines[machine_index]
@@ -671,28 +807,21 @@ pub(super) fn validate_collecting(
                 }
             }
         }
-        context.incoming.retain(|(_, caller, ..)| {
-            sorted_index_by_u64_id(&context.private_helpers, caller.get(), |row| row.get())
-                .is_none()
+        incoming.retain(|(_, caller, ..)| {
+            sorted_index_by_u64_id(&private_helpers, caller.get(), |row| row.get()).is_none()
                 || sorted_index_by_u64_id(&machine_ids, caller.get(), |row| row.get())
                     .is_some_and(|machine_index| reachable_machines[machine_index])
         });
         roots.retain(|id| {
-            sorted_index_by_u64_id(&context.private_helpers, id.get(), |row| row.get()).is_none()
+            sorted_index_by_u64_id(&private_helpers, id.get(), |row| row.get()).is_none()
                 || sorted_index_by_u64_id(&machine_ids, id.get(), |row| row.get())
                     .is_some_and(|machine_index| reachable_machines[machine_index])
         });
     }
-    if !context
-        .incoming
-        .is_sorted_by_key(|row| (row.0, row.1, row.2, row.3))
-    {
-        context
-            .incoming
-            .sort_by_key(|row| (row.0, row.1, row.2, row.3));
+    if !incoming.is_sorted_by_key(|row| (row.0, row.1, row.2, row.3)) {
+        incoming.sort_by_key(|row| (row.0, row.1, row.2, row.3));
     }
-    // A dependency used only to recover the worker's eventual result is not
-    // an executing helper. Charge the worker's own accesses only when stepped.
+
     let mut policies = module
         .types
         .structural_domains
@@ -710,82 +839,146 @@ pub(super) fn validate_collecting(
     let only_memory_rules =
         policies.all(|policy| policy.observations.is_empty() && policy.reach.services().len() == 0);
 
-    let passes_storage_or_handle =
-        |callee: MachineId, call: &crate::descriptor_results::DescriptorInvocation| -> bool {
-            !call.arguments.is_empty()
-                || !matches!(
-                    module.machine(callee),
-                    Some(target)
-                        if target
-                            .parameters
-                            .iter()
-                            .all(|param| boundary_accesses::non_address_scalar(param.scalar_type))
-                )
-        };
-    let mut checked_declarations = vec![false; context.declarations.len()];
+    let mut checked_declarations = vec![false; declarations.len()];
     let mut checked_missing: Vec<MachineId> = Vec::new();
-    let mut work = Vec::new();
+    let mut work: Vec<Judged<MachineId>> = Vec::new();
     while let Some(identity) = roots.pop() {
-        match context.declaration(identity) {
-            Ok(declaration_index) => {
+        match sorted_index_by_u64_id(&declarations, identity.get(), |(body, _)| body.id.get()) {
+            Some(declaration_index) => {
                 if checked_declarations[declaration_index] {
                     continue;
                 }
                 checked_declarations[declaration_index] = true;
-                if context.declarations[declaration_index].0.blocks.is_empty() {
+                if declarations[declaration_index].0.blocks.is_empty() {
                     continue;
                 }
             }
-            Err(error) => {
+            None => {
                 if !insert_sorted_unique(&mut checked_missing, identity) {
                     continue;
                 }
-                work.push(Err(error));
+                work.push(Err(failure(
+                    identity,
+                    "the compiler cannot find the function performing this access",
+                )));
                 continue;
             }
         }
         work.push(Ok(identity));
-        let Ok(machine) = context.descriptor(identity) else {
-            continue;
-        };
-        for (position, call) in machine.known_invocations() {
-            if let Some(ActivationAccess::Step(worker)) =
-                machine.activation_access(*position, call.owner)
-            {
-                roots.push(worker);
-            } else if let Some(callee) = call.callee() {
-                if passes_storage_or_handle(callee, call) {
-                    roots.push(callee);
-                }
-            } else if let Ok(source) = context.original_call(identity, *position, call.owner)
-                && source.required_contract.is_some()
-                && passes_storage_or_handle(source.callee, call)
-            {
-                roots.push(source.callee);
-            }
+        if let Some(edge_index) =
+            sorted_index_by_u64_id(&outgoing_work_edges, identity.get(), |row| row.0.get())
+        {
+            roots.extend_from_slice(&outgoing_work_edges[edge_index].1);
         }
     }
-    context.bare_inputs = std::sync::Arc::new(BareInputRows::new(&context));
-    let context = &context;
+    drop(outgoing_work_edges);
+    let bare_inputs = std::sync::Arc::new(BareInputRows::from_extracted(extracted_bare_inputs));
     #[cfg(feature = "publication-profile")]
     drop(setup);
-    let new_analysis = || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
-    let states = crate::descriptors::dataflow::engine::PermissionStates::new(&new_analysis());
-    let checked = crate::ordered_work::map_in_order(
-        work,
-        || Permissions::new(context, new_analysis().with_permission_states(&states)),
-        |permissions, entry: Judged<MachineId>| {
-            let checked = permissions.check_machine(
-                entry?,
-                check_reads,
-                only_memory_rules,
-                static_parameters,
+
+    if let Some(members) = streamed_members {
+        let analyses_mut = rows
+            .analyses_mut()
+            .expect("mutable analyses already checked")
+            .expect("mutable analyses present");
+        let mut routed_providers = routed_providers;
+        let mut review_members = review_members;
+        let mut private_helpers = private_helpers;
+        let mut declarations = declarations;
+        let mut incoming = incoming;
+        let mut governed_scalars = governed_scalars;
+        for (wave_index, wave) in work.chunks(PERMISSION_WAVE_MACHINES).enumerate() {
+            let graph = analyses_mut
+                .shared_rows_from_members(DescriptorSlotKind::BorrowedStorage, members.clone());
+            let wave_context = PermissionsContext {
+                bare_inputs: std::sync::Arc::clone(&bare_inputs),
+                module,
+                checked_boundaries: std::sync::OnceLock::new(),
+                any_scalar_rules,
+                governed_scalars,
+                routed_providers,
+                review_members,
+                private_helpers,
+                graph: graph.view(),
+                declarations,
+                incoming,
+            };
+            let new_analysis =
+                || analyses_mut.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
+            let states =
+                crate::descriptors::dataflow::engine::PermissionStates::new(&new_analysis());
+            let checked = crate::ordered_work::map_in_order(
+                wave.to_vec(),
+                || {
+                    Permissions::new(
+                        &wave_context,
+                        new_analysis().with_permission_states(&states),
+                    )
+                },
+                |permissions, entry: Judged<MachineId>| {
+                    let checked = permissions.check_machine(
+                        entry?,
+                        check_reads,
+                        only_memory_rules,
+                        static_parameters,
+                    );
+                    permissions.analysis.release_storage_snapshots();
+                    checked
+                },
             );
-            permissions.analysis.release_storage_snapshots();
-            checked
-        },
-    );
-    errors.extend(checked.into_iter().filter_map(Result::err));
+            errors.extend(checked.into_iter().filter_map(Result::err));
+            drop(states);
+            governed_scalars = wave_context.governed_scalars;
+            routed_providers = wave_context.routed_providers;
+            review_members = wave_context.review_members;
+            private_helpers = wave_context.private_helpers;
+            declarations = wave_context.declarations;
+            incoming = wave_context.incoming;
+            drop(graph);
+            analyses_mut.evict_descriptor_rows();
+            if module.machines.len() >= 1024 && (wave_index + 1).is_multiple_of(2) {
+                worker_budget::purge_phase_memory();
+            }
+        }
+        if module.machines.len() >= 1024 {
+            worker_budget::purge_phase_memory();
+        }
+    } else {
+        let graph = fallback_graph.expect("fallback graph present when not streamed");
+        let analyses = rows
+            .analyses()
+            .expect("analyses present for fallback graph");
+        let context = PermissionsContext {
+            bare_inputs,
+            module,
+            checked_boundaries: std::sync::OnceLock::new(),
+            any_scalar_rules,
+            governed_scalars,
+            routed_providers,
+            review_members,
+            private_helpers,
+            graph: graph.view(),
+            declarations,
+            incoming,
+        };
+        let new_analysis = || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
+        let states = crate::descriptors::dataflow::engine::PermissionStates::new(&new_analysis());
+        let checked = crate::ordered_work::map_in_order(
+            work,
+            || Permissions::new(&context, new_analysis().with_permission_states(&states)),
+            |permissions, entry: Judged<MachineId>| {
+                let checked = permissions.check_machine(
+                    entry?,
+                    check_reads,
+                    only_memory_rules,
+                    static_parameters,
+                );
+                permissions.analysis.release_storage_snapshots();
+                checked
+            },
+        );
+        errors.extend(checked.into_iter().filter_map(Result::err));
+    }
     Ok(())
 }
 

@@ -52,8 +52,12 @@ fn whole(machine: &TerminalMachine, place: PlaceId, active: &mut Vec<PlaceId>) -
         }
         if let Some((operation, ty)) = machine.producing_operation(place) {
             let selected = match &operation.kind {
-                OperationKind::StructuralLeafCopy { source, path } => Some((*source, path)),
-                OperationKind::MoveStructuralValue { source } => Some((source.place, &source.path)),
+                OperationKind::StructuralLeafCopy { source, path } => {
+                    Some((*source, path.as_slice()))
+                }
+                OperationKind::MoveStructuralValue { source } => {
+                    Some((source.place, source.path.as_slice()))
+                }
                 _ => None,
             };
             if let Some((source, path)) = selected

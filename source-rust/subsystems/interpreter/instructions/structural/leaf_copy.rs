@@ -41,7 +41,7 @@ impl TerminalExecution<'_> {
             self.publish_immutable_bytes(
                 result.place,
                 result.structural_type,
-                result.qualifications.clone(),
+                result.qualifications.to_vec(),
                 bytes.owned_snapshot(),
             )?;
             return Ok(OperationFlow::Advance);
@@ -85,7 +85,7 @@ impl TerminalExecution<'_> {
         {
             let argument = StructuralArgument {
                 place: *source,
-                path: path.clone(),
+                path: (path.clone()).into(),
                 access: StructuralAccess::SharedBorrow,
             };
             let value = if self.scalar_array_values.contains_key(source) {
@@ -118,7 +118,7 @@ impl TerminalExecution<'_> {
                 if scalar_array_result && result.is_unrestricted_plain() {
                     let mut copied =
                         self.scalar_array_snapshot(&argument, result.structural_type)?;
-                    copied.qualifications.clone_from(&result.qualifications);
+                    copied.qualifications = result.qualifications.to_vec();
                     self.scalar_array_values.publish(result.place, copied)?;
                     return Ok(OperationFlow::Advance);
                 }
@@ -135,8 +135,8 @@ impl TerminalExecution<'_> {
                         .local_structural_identities
                         .allocate_staged(&mut identity_cursor)?,
                     structural_type: result.structural_type,
-                    qualifications: result.qualifications.clone(),
-                    projected_qualifications: result.projected_qualifications.clone(),
+                    qualifications: result.qualifications.to_vec(),
+                    projected_qualifications: result.projected_qualifications.to_vec(),
                     path: Vec::new(),
                 };
                 let mut storage = ConstructorStorage::new(self.account.as_ref());
@@ -353,7 +353,7 @@ impl TerminalExecution<'_> {
             return self.copy_scalar_array_payload(
                 &StructuralArgument {
                     place: source,
-                    path: copy_path,
+                    path: (copy_path).into(),
                     access: StructuralAccess::Owned,
                 },
                 result,
@@ -427,14 +427,14 @@ impl TerminalExecution<'_> {
                 .local_structural_identities
                 .allocate_staged(&mut cursor)?,
             structural_type: result.structural_type,
-            qualifications: result.qualifications.clone(),
-            projected_qualifications: result.projected_qualifications.clone(),
+            qualifications: result.qualifications.to_vec(),
+            projected_qualifications: result.projected_qualifications.to_vec(),
             path: Vec::new(),
         };
         let (byte_row, view_row) = if result_kind == 2 {
             let argument = StructuralArgument {
                 place: source,
-                path: copy_path,
+                path: (copy_path).into(),
                 access: StructuralAccess::SharedBorrow,
             };
             self.validate_descriptor_borrow(&argument, StructuralAccess::SharedBorrow)?;
@@ -458,7 +458,7 @@ impl TerminalExecution<'_> {
             // rather than assuming a whole source must have a frame binding.
             let argument = StructuralArgument {
                 place: source,
-                path: copy_path,
+                path: (copy_path).into(),
                 access: StructuralAccess::SharedBorrow,
             };
             let descriptor = self.element_view_argument(&argument, &leaf)?;
@@ -578,7 +578,7 @@ impl TerminalExecution<'_> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         let argument = StructuralArgument {
             place: source,
-            path: Vec::new(),
+            path: terminal_psi::ThinList::new(),
             access: StructuralAccess::SharedBorrow,
         };
         self.validate_descriptor_borrow(&argument, argument.access)?;
@@ -656,8 +656,8 @@ impl TerminalExecution<'_> {
                     .local_structural_identities
                     .allocate_staged(&mut cursor)?,
                 structural_type: result.structural_type,
-                qualifications: result.qualifications.clone(),
-                projected_qualifications: result.projected_qualifications.clone(),
+                qualifications: result.qualifications.to_vec(),
+                projected_qualifications: result.projected_qualifications.to_vec(),
                 path: Vec::new(),
             }
         } else {
@@ -775,8 +775,8 @@ impl TerminalExecution<'_> {
         }
         let mut copied = self.scalar_array_snapshot(source, result.structural_type)?;
         self.validate_scalar_array_qualifications(&copied, &result.qualifications)?;
-        copied.qualifications = result.qualifications.clone();
-        copied.projected_qualifications = result.projected_qualifications.clone();
+        copied.qualifications = result.qualifications.to_vec();
+        copied.projected_qualifications = result.projected_qualifications.to_vec();
         self.scalar_array_values.publish(result.place, copied)?;
         Ok(OperationFlow::Advance)
     }
@@ -932,16 +932,16 @@ mod tests {
         let whole_place = PlaceId::new(2).unwrap();
         let whole_op = terminal_psi::Operation::unsuspended(
             OperationId::new(1).unwrap(),
-            terminal_psi::OperationResult::Structural(std::sync::Arc::new(
+            terminal_psi::OperationResult::Structural(terminal_psi::SlabItem::new(
                 StructuralOperationResult {
                     place: whole_place,
                     structural_type: outer,
                     multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                    qualification_establishments: Vec::new(),
-                    claims: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
+                    qualification_establishments: Vec::new().into(),
+                    claims: Vec::new().into(),
                 },
             )),
             OperationKind::StructuralLeafCopy {
@@ -980,16 +980,16 @@ mod tests {
         let projected_place = PlaceId::new(3).unwrap();
         let projected_op = terminal_psi::Operation::unsuspended(
             OperationId::new(2).unwrap(),
-            terminal_psi::OperationResult::Structural(std::sync::Arc::new(
+            terminal_psi::OperationResult::Structural(terminal_psi::SlabItem::new(
                 StructuralOperationResult {
                     place: projected_place,
                     structural_type: inner,
                     multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                    qualification_establishments: Vec::new(),
-                    claims: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
+                    qualification_establishments: Vec::new().into(),
+                    claims: Vec::new().into(),
                 },
             )),
             OperationKind::StructuralLeafCopy {
@@ -1109,16 +1109,16 @@ mod tests {
         let copied_place = PlaceId::new(2).unwrap();
         let operation = terminal_psi::Operation::unsuspended(
             OperationId::new(1).unwrap(),
-            terminal_psi::OperationResult::Structural(std::sync::Arc::new(
+            terminal_psi::OperationResult::Structural(terminal_psi::SlabItem::new(
                 StructuralOperationResult {
                     place: copied_place,
                     structural_type: record,
                     multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                    qualification_establishments: Vec::new(),
-                    claims: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
+                    qualification_establishments: Vec::new().into(),
+                    claims: Vec::new().into(),
                 },
             )),
             OperationKind::StructuralLeafCopy {

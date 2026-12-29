@@ -198,6 +198,16 @@ impl<Id: NumericId, T> IdTable<Id, T> {
     }
 
     #[inline]
+    pub fn first_raw(&self) -> u64 {
+        self.first
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[T] {
+        &self.values
+    }
+
+    #[inline]
     pub fn values(&self) -> std::slice::Iter<'_, T> {
         self.values.iter()
     }

@@ -397,13 +397,7 @@ impl<'source> FileQualifiers<'source> {
         role: QualifierUse,
     ) {
         use syntax_trees::types::FixedArrayLength;
-        enum Operand {
-            Type(TypeReferenceHandle),
-            Application(std::sync::Arc<syntax_trees::expression::StaticSymbolApplication>),
-        }
-        thread_local! {
-            static OPERANDS: RefCell<Vec<Operand>> = const { RefCell::new(Vec::new()) };
-        }
+        type Operand = QualifierOperand;
         let enqueue = |argument: &StaticMachineArgument, pending: &mut Vec<Operand>| {
             self.mark(&argument.path, role);
             if argument.type_reference.is_valid() {
@@ -689,4 +683,19 @@ mod tests {
         assert_eq!(next.alias_at(30), None);
         assert!(matches!(next.uses.borrow()[0].role, QualifierUse::Host));
     }
+}
+
+enum QualifierOperand {
+    Type(TypeReferenceHandle),
+    Application(std::sync::Arc<syntax_trees::expression::StaticSymbolApplication>),
+}
+
+thread_local! {
+    static OPERANDS: RefCell<Vec<QualifierOperand>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn purge_thread_local_scratch() {
+    let _ = OPERANDS.try_with(|cell| {
+        *cell.borrow_mut() = Vec::new();
+    });
 }

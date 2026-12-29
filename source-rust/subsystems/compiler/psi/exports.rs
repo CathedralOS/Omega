@@ -77,13 +77,15 @@ pub use crate::machines::{
     CallableInvocationInputs, CrashCause, ElementViewRegion, ExternalReach, FenceOrdering,
     FloatResultPolicy, MemoryOrdering, ModuleInvocation, ModuleInvocationInputs, ModuleSlab,
     Operation, OperationKind, OperationResult, RecordFieldInitializer, RecordFieldValue,
-    ReferenceStorageView, RegisterAccessEvent, ScalarCaseField, SlabRange, StorageLocationQuery,
-    StructuralCaseSuccessorEdge, StructuralOperationResult, StructuralResultClaimBinding,
-    StructuralStoreDisposition, SuccessorEdge, TargetMachineCallable, TerminalBlockNaturalRank,
-    TerminalIntegerRankValue, TerminalMachine, TerminalNaturalCycle, TerminalNaturalRankComparison,
-    TerminalNaturalRankEdge, TerminalRankedScc, TerminalSynchronizationRetryCycle,
-    TerminalSynchronizationRetryEdge, TerminalSynchronizationRetryKind, Terminator,
-    TrappingIntegerOperation, TrappingIntegerPrimitive, structural_parameter_position,
+    ReferenceStorageView, RegisterAccessEvent, ScalarCaseField, SlabItem, SlabOption, SlabRange,
+    StorageLocationQuery, StructuralCaseSuccessorEdge, StructuralOperationResult,
+    StructuralResultClaimBinding, StructuralStoreDisposition, SuccessorEdge, TargetMachineCallable,
+    TerminalBlockNaturalRank, TerminalIntegerRankValue, TerminalMachine, TerminalNaturalCycle,
+    TerminalNaturalRankComparison, TerminalNaturalRankEdge, TerminalRankedScc,
+    TerminalSynchronizationRetryCycle, TerminalSynchronizationRetryEdge,
+    TerminalSynchronizationRetryKind, Terminator, ThinList, TrappingIntegerOperation,
+    TrappingIntegerPrimitive, pack_slab_items, pack_slab_options, pack_slab_ranges,
+    pack_slab_ranges_dedup, pack_thin_lists_dedup, rehome_thin_list, structural_parameter_position,
 };
 pub use crate::proofs::evidence::*;
 pub use crate::proofs::proof_application_scope::{

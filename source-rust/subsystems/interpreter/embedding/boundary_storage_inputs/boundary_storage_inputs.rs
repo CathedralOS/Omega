@@ -463,7 +463,7 @@ impl BoundaryStorageInputs {
             identity,
             argument_index,
             source: argument.place,
-            source_path: argument.path.clone(),
+            source_path: argument.path.to_vec(),
             access: parameter.access,
             referent: referent.clone(),
             aggregate: aggregate.cloned(),

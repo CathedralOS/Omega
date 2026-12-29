@@ -16,7 +16,7 @@ fn fixture(count: usize, edges: &[(usize, usize)]) -> (TerminalMachine, MachineT
         tables.edges.push(EdgeRow {
             source: block(source),
             destination: Destination::Block(block(target)),
-            dispositions: Vec::new(),
+            dispositions: Default::default(),
         });
     }
     let lowered = TerminalMachine {
@@ -39,7 +39,7 @@ fn fixture(count: usize, edges: &[(usize, usize)]) -> (TerminalMachine, MachineT
                     Vec::new(),
                     Terminator::ReturnUnit {
                         edge: EdgeId::new(1).unwrap(),
-                        cleanup_actions: Vec::new(),
+                        cleanup_actions: Vec::new().into(),
                     },
                 )
             })
@@ -482,7 +482,7 @@ fn extra_table_edges_remove_dominance_without_changing_terminators() {
     tables.edges.push(EdgeRow {
         source: block(0),
         destination: Destination::Block(block(2)),
-        dispositions: Vec::new(),
+        dispositions: Default::default(),
     });
     assert!(
         !Graph::new(lowered.id, &lowered, &tables)
@@ -529,16 +529,16 @@ fn cleanup_proof_points_are_ordered_only_on_their_selected_edge() {
     let successor = |raw, target| terminal_psi::SuccessorEdge {
         edge: EdgeId::new(raw).unwrap(),
         target: block(target),
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        cleanup_actions: actions(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        cleanup_actions: actions().into(),
     };
     lowered.blocks[0].terminator = Terminator::Conditional {
         condition: semantic_vocabulary::ValueId::new(1).unwrap(),
-        when_true: successor(1, 1),
-        when_false: successor(2, 2),
+        when_true: successor(1, 1).into(),
+        when_false: successor(2, 2).into(),
     };
     let graph = Graph::new(lowered.id, &lowered, &tables).unwrap();
     let before = |raw, action_ordinal| ProgramPoint::BeforeCleanup {

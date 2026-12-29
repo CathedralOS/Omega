@@ -29,9 +29,9 @@ fn parameter(
         structural_type: StructuralTypeId::new(1).unwrap(),
         multiplicity: StructuralMultiplicity::Unrestricted,
         access,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }
 }
 
@@ -46,7 +46,7 @@ fn replacement(destination: u64, source: u64) -> Operation {
         opened_value_type: None,
         value: StructuralArgument {
             place: PlaceId::new(source).unwrap(),
-            path: Vec::new(),
+            path: Vec::new().into(),
             access: StructuralAccess::Owned,
         },
     }
@@ -365,12 +365,12 @@ fn saved_case_membership_does_not_survive_replacement_or_call() {
         structural_arguments: vec![
             StructuralArgument {
                 place: PlaceId::new(1).unwrap(),
-                path: Vec::new(),
+                path: Vec::new().into(),
                 access: StructuralAccess::MutableBorrow,
             },
             StructuralArgument {
                 place: PlaceId::new(2).unwrap(),
-                path: Vec::new(),
+                path: Vec::new().into(),
                 access: StructuralAccess::Owned,
             },
         ],

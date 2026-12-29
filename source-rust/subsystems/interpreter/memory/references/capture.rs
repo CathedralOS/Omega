@@ -84,7 +84,7 @@ fn capture_argument(
     path.extend(window);
     std::borrow::Cow::Owned(StructuralArgument {
         place: source.place,
-        path,
+        path: path.into(),
         access,
     })
 }
@@ -111,9 +111,9 @@ fn source_param_decl(
         structural_type,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access,
-        qualifications,
-        projected_qualifications,
-        additional_input_qualifications: Vec::new(),
+        qualifications: qualifications.into(),
+        projected_qualifications: projected_qualifications.into(),
+        additional_input_qualifications: terminal_psi::ThinList::new(),
     }
 }
 
@@ -1303,7 +1303,7 @@ impl TerminalExecution<'_> {
         }
         let parent = StructuralArgument {
             place: source.place,
-            path: prefix.to_vec(),
+            path: (prefix.to_vec()).into(),
             access,
         };
         let Some((backing, loan)) = self.prepare_scalar_array_reference(
@@ -1437,7 +1437,7 @@ impl TerminalExecution<'_> {
         }
         let prepared = PreparedReference {
             referent,
-            projected_qualifications: result.projected_qualifications.clone(),
+            projected_qualifications: result.projected_qualifications.to_vec(),
         };
         self.install_formed_reference(
             operation,
@@ -1480,9 +1480,7 @@ impl TerminalExecution<'_> {
         self.validate_descriptor_borrow(source, source.access)?;
         let mut cursor = self.local_structural_identities.cursor();
         let mut destination = self.mint_staged(&mut cursor, result.structural_type)?;
-        destination
-            .projected_qualifications
-            .clone_from(&result.projected_qualifications);
+        destination.projected_qualifications = result.projected_qualifications.to_vec();
         let (byte_row, view_row) = if input.is_borrowed_byte_carrier() {
             let binding = self.byte_descriptor_binding(source, descriptor)?;
             let length = self.byte_descriptor_length(&binding, descriptor)?;
@@ -1605,7 +1603,7 @@ impl TerminalExecution<'_> {
         let declaration = self.structural_declaration(carrier.structural_type)?;
         let argument = StructuralArgument {
             place: source,
-            path: path.to_vec(),
+            path: (path.to_vec()).into(),
             access: StructuralAccess::Owned,
         };
         let view = declaration.shape.is_view_descriptor();
@@ -1755,7 +1753,7 @@ fn capture_argument_preserves_the_source_when_adjusting_paths_and_access() {
     use StructuralPathSegment::{FixedIndex, FixedRange, Referent};
     let source = StructuralArgument {
         place: PlaceId::new(1).unwrap(),
-        path: vec![FixedIndex(4), Referent],
+        path: vec![FixedIndex(4), Referent].into(),
         access: StructuralAccess::MutableBorrow,
     };
     let unchanged = capture_argument(&source, 2, None, source.access);
@@ -1906,15 +1904,15 @@ fn install_formed_reference_requires_declared_result_and_rolls_back_on_storage_b
     let make_op = |multiplicity: StructuralMultiplicity| {
         Operation::unsuspended(
             op_id,
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
                 place: destination_place,
                 structural_type: reference_type,
                 multiplicity,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             })),
             OperationKind::EstablishReference {
                 source: StructuralArgument::whole(source_place, StructuralAccess::SharedBorrow),
@@ -2124,20 +2122,20 @@ fn establish_reference_to_representation_element_preserves_byte_region_for_field
     let ref_place = PlaceId::new(2).unwrap();
     let ref_source = StructuralArgument {
         place: slice_place,
-        path: vec![StructuralPathSegment::FixedIndex(1)],
+        path: vec![StructuralPathSegment::FixedIndex(1)].into(),
         access: StructuralAccess::SharedBorrow,
     };
     let establish = Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
             place: ref_place,
             structural_type: reference_type,
             multiplicity: StructuralMultiplicity::Affine,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         })),
         OperationKind::EstablishReference {
             source: ref_source.clone(),

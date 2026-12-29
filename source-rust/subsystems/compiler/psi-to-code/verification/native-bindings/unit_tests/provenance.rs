@@ -147,9 +147,9 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
             structural_type,
             access: StructuralAccess::SharedBorrow,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications,
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: qualifications.into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         };
     let make_checked_decl = |name: TerminalIdentityIndex| CheckedMachineDeclaration {
         crypto_round: None,
@@ -233,7 +233,7 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
                 contract: MachineContract {
                     id: semantic_vocabulary::ContractId::new(id.get()).unwrap(),
                     declaration: Some(make_checked_decl(name)),
-                    selected_application: None,
+                    selected_application: Default::default(),
                     parameters: Vec::new(),
                     parameter_order: vec![
                         BoundaryParameterKind::Structural;
@@ -253,7 +253,7 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
                     declared_must_crash: false,
                     published_may_suspend: false,
                     published_may_block: false,
-                    closed_reach_application: None,
+                    closed_reach_application: Default::default(),
                     published_service_ceiling: Vec::new(),
                     published_synchronous_entries: Vec::new(),
                     published_writes: Default::default(),
@@ -633,7 +633,7 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
     // Extent::Granted, whose route is forge_unrelated_extent over PlainRecord).
     let mut unrelated_extent = base.clone();
     unrelated_extent.interfaces.boundary_machines[1].structural_parameters[0].qualifications =
-        vec![granted_domain_id];
+        vec![granted_domain_id].into();
     assert!(
         function_field::check_table_issuers(
             &unrelated_extent,
@@ -722,7 +722,7 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
         });
     }
     access_view.interfaces.boundary_machines[1].structural_parameters[0].qualifications =
-        vec![granted_domain_id];
+        vec![granted_domain_id].into();
     access_view.types.structural_domains[2].establishment_routes =
         Some(vec![StructuralEstablishmentRoute::BoundaryRequirement {
             declaration: NominalDeclarationIdentity::new(handoff_extent_req),
@@ -750,20 +750,20 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
         Vec::new(),
         Terminator::ReturnUnit {
             edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     block.operations.push(Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
             place: PlaceId::new(2).unwrap(),
             structural_type: ref_boot_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         })),
         OperationKind::EstablishAccessReference {
             source: StructuralArgument::whole(
@@ -929,9 +929,9 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
             structural_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access,
-            qualifications,
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: qualifications.into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         }
     };
     let make_checked_decl = |name: TerminalIdentityIndex| CheckedMachineDeclaration {
@@ -1013,7 +1013,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         contract: MachineContract {
             id: semantic_vocabulary::ContractId::new(id.get()).unwrap(),
             declaration: Some(make_checked_decl(name)),
-            selected_application: None,
+            selected_application: Default::default(),
             parameters: Vec::new(),
             parameter_order: vec![BoundaryParameterKind::Structural; structural_parameters.len()],
             structural_parameters,
@@ -1030,7 +1030,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
             declared_must_crash: false,
             published_may_suspend: false,
             published_may_block: false,
-            closed_reach_application: None,
+            closed_reach_application: Default::default(),
             published_service_ceiling: Vec::new(),
             published_synchronous_entries: Vec::new(),
             published_writes: Default::default(),
@@ -1110,30 +1110,31 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         Vec::new(),
         Terminator::ReturnUnit {
             edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     wrapper_block.operations.push(Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
             place: PlaceId::new(10).unwrap(),
             structural_type: ref_view_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         })),
         OperationKind::BoundaryCall {
             boundary: view_boundary_id,
-            arguments: Vec::new(),
+            arguments: Vec::new().into(),
             structural_arguments: vec![StructuralArgument::whole(
                 PlaceId::new(1).unwrap(),
                 StructuralAccess::SharedBorrow,
-            )],
-            completion_receipts: Vec::new(),
-            requirement_obligations: Vec::new(),
+            )]
+            .into(),
+            completion_receipts: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
         },
     ));
 
@@ -1593,7 +1594,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
     assert!(check_laid(&unsealed).is_err());
     let mut unrelated = laid.clone();
     unrelated.machines[1].contract.structural_parameters[0].qualifications =
-        vec![granted_domain_id];
+        vec![granted_domain_id].into();
     assert!(check_laid(&unrelated).is_err());
     let mut wrong_schema = laid.clone();
     wrong_schema.access.access_lifecycle_plans[0].schema = schema_id;
@@ -1604,15 +1605,15 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         .operations
         .push(Operation::unsuspended(
             OperationId::new(2).unwrap(),
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
                 place: PlaceId::new(11).unwrap(),
                 structural_type: view_id,
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             })),
             OperationKind::EstablishRecord { fields: Vec::new() },
         ));
@@ -1643,7 +1644,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
     // Negative 2: wrapper taking an unrelated `Extent` (missing admitted domain) rejects.
     let mut unrelated_extent = module.clone();
     unrelated_extent.machines[1].contract.structural_parameters[0].qualifications =
-        vec![granted_domain_id];
+        vec![granted_domain_id].into();
     assert!(
         function_field::check_table_issuers(
             &unrelated_extent,
@@ -1661,22 +1662,22 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         .operations
         .push(Operation::unsuspended(
             OperationId::new(2).unwrap(),
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
                 place: PlaceId::new(11).unwrap(),
                 structural_type: extent_id,
                 multiplicity: StructuralMultiplicity::Linear,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             })),
             OperationKind::BoundaryCall {
                 boundary: forge_extent_boundary_id,
-                arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                completion_receipts: Vec::new(),
-                requirement_obligations: Vec::new(),
+                arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                completion_receipts: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
             },
         ));
     assert!(
@@ -1812,13 +1813,13 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         domain: granted_domain_id,
     };
     backed_module.machines[1].contract.structural_parameters[0].qualifications =
-        vec![bs_extent_domain_id];
+        vec![bs_extent_domain_id].into();
     backed_module.machines[1].contract.structural_parameters[0].projected_qualifications =
-        vec![region_projection.clone()];
+        vec![region_projection.clone()].into();
     backed_module.interfaces.boundary_machines[1].structural_parameters[0].qualifications =
-        Vec::new();
+        Vec::new().into();
     backed_module.interfaces.boundary_machines[1].structural_parameters[0]
-        .projected_qualifications = vec![region_projection];
+        .projected_qualifications = vec![region_projection].into();
 
     // Positive: BackedRange carrying admitted table backing domain + projected Region::Backed.
     function_field::check_table_issuers(

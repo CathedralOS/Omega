@@ -276,19 +276,19 @@ mod tests {
         let successor = |target, ordinal| SuccessorEdge {
             edge: EdgeId::new(id * 2 + ordinal).unwrap(),
             target: BlockId::new(target).unwrap(),
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            cleanup_actions: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            cleanup_actions: Vec::new().into(),
         };
         Block::plain(
             BlockId::new(id).unwrap(),
             Vec::new(),
             Terminator::Conditional {
                 condition: ValueId::new(id).unwrap(),
-                when_true: successor(taken, 0),
-                when_false: successor(other, 1),
+                when_true: successor(taken, 0).into(),
+                when_false: successor(other, 1).into(),
             },
         )
     }

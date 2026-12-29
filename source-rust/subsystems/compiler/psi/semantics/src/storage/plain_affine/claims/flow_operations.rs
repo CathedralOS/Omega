@@ -214,7 +214,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 // availability judgments still require an intact return.
                 state.take(&StructuralArgument {
                     place: completion.place,
-                    path: completion.path.clone(),
+                    path: completion.path.clone().into(),
                     access: StructuralAccess::Owned,
                 })?;
                 for binding in &completion.claims {
@@ -315,7 +315,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                             state,
                             &StructuralArgument {
                                 place: source,
-                                path: selected,
+                                path: selected.into(),
                                 access: StructuralAccess::Owned,
                             },
                             result.place,
@@ -570,7 +570,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         claim: claim.identity,
                         argument_index: u32::try_from(ordinal)
                             .map_err(|_| Error::malformed("terminal claim ordinal overflows"))?,
-                        path: claim.path,
+                        path: claim.path.into(),
                     });
                 }
             }
@@ -672,7 +672,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 .map(|claim| ClaimTransfer {
                     claim: claim.identity,
                     argument_index: 0,
-                    path: claim.path,
+                    path: claim.path.into(),
                 })
                 .collect::<Vec<_>>();
             if transfers.len() > 1 && !transfers.is_sorted_by_key(|row| row.claim) {

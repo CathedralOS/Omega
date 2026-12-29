@@ -164,9 +164,9 @@ mod tests {
                     structural_type: structural_type_id,
                     multiplicity,
                     access: StructuralAccess::Owned,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
                 });
             arguments.push(TerminalStructuralValue::minted(
                 u64::from(position) + 1,

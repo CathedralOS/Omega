@@ -23,9 +23,9 @@ fn transferring(
         structural_type,
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         access: StructuralAccess::Owned,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     let mut contract = MachineContract::empty(id(1));
     contract.structural_parameters = sources
@@ -40,11 +40,11 @@ fn transferring(
         Terminator::Jump {
             edge: id(1),
             target: id(2),
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: arguments,
-            cleanup_actions: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: arguments.into(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     let mut target = Block::plain(
@@ -52,7 +52,7 @@ fn transferring(
         Vec::new(),
         Terminator::ReturnUnit {
             edge: id(2),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     target.structural_parameters = destinations
@@ -141,7 +141,8 @@ fn field_argument(field: u32) -> StructuralArgument {
         place: id(1),
         path: vec![StructuralPathSegment::Field(
             terminal_psi::TerminalIdentityIndex(field),
-        )],
+        )]
+        .into(),
         access: StructuralAccess::Owned,
     }
 }
@@ -183,9 +184,9 @@ fn returning_relay(linear: bool) -> TerminalMachine {
         place: id(3),
         structural_type: id(3),
         multiplicity,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        reference_sources: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        reference_sources: Vec::new().into(),
     });
     machine.structural_places.push(StructuralPlaceDeclaration {
         id: id(3),
@@ -195,12 +196,12 @@ fn returning_relay(linear: bool) -> TerminalMachine {
         machine.contract.entry_claims.push(EntryClaim {
             claim: id(1),
             input: id(1),
-            path: Vec::new(),
+            path: Vec::new().into(),
         });
         machine.block_entry_claims.push(EntryClaim {
             claim: id(2),
             input: id(2),
-            path: Vec::new(),
+            path: Vec::new().into(),
         });
         vec![StructuralResultClaimBinding {
             claim: id(2),
@@ -213,7 +214,7 @@ fn returning_relay(linear: bool) -> TerminalMachine {
         edge: id(2),
         source: id(2),
         returned_claims,
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     machine
 }
@@ -276,15 +277,15 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
     };
     let empty = Operation::unsuspended(
         id(2),
-        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
             place: id(3),
             structural_type: types[1].id,
             multiplicity: types[1].multiplicity,
-            qualifications: vec![],
-            projected_qualifications: vec![],
-            additional_input_qualifications: vec![],
-            qualification_establishments: vec![],
-            claims: vec![],
+            qualifications: vec![].into(),
+            projected_qualifications: vec![].into(),
+            additional_input_qualifications: vec![].into(),
+            qualification_establishments: vec![].into(),
+            claims: vec![].into(),
         })),
         Op::EstablishStructuralCase {
             result_case: id(2),
@@ -295,7 +296,7 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
         let mut result = empty.result.structural().unwrap().clone();
         result.place = place;
         result.claims = claims;
-        OperationResult::Structural(std::sync::Arc::new(result))
+        OperationResult::Structural(terminal_psi::SlabItem::new(result))
     };
     let call = |ordinal, result, replacement: bool| {
         let mut structural_arguments = vec![StructuralArgument::whole(
@@ -310,10 +311,10 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
             result,
             Op::BoundaryCall {
                 boundary: id(if replacement { 2 } else { 1 }),
-                arguments: vec![],
-                structural_arguments,
-                completion_receipts: vec![],
-                requirement_obligations: vec![],
+                arguments: vec![].into(),
+                structural_arguments: structural_arguments.into(),
+                completion_receipts: vec![].into(),
+                requirement_obligations: vec![].into(),
             },
         )
     };
@@ -324,7 +325,8 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
             vec![Binding {
                 claim: id(11),
                 path: guarded.clone().into(),
-            }],
+            }]
+            .into(),
         ),
         false,
     );
@@ -388,12 +390,15 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
             true,
         )
     };
-    verify(vec![]).unwrap();
+    verify(vec![].into()).unwrap();
     assert!(matches!(
-        verify(vec![Binding {
-            claim: id(12),
-            path: guarded.into()
-        }]),
+        verify(
+            vec![Binding {
+                claim: id(12),
+                path: guarded.into()
+            }]
+            .into()
+        ),
         Err(Error::Malformed {
             detail: "operation result claims do not match transported custody",
             ..
@@ -580,7 +585,7 @@ fn affine_parents_retain_exact_linear_siblings_and_active_case_claims() {
         &claim_types,
         id(2),
         &[],
-        siblings.iter().map(Vec::as_slice),
+        siblings.iter().map(terminal_psi::ThinList::as_slice),
         &|_, _| false,
     )
     .unwrap();
@@ -732,35 +737,35 @@ fn a_complete_linear_call_transfers_custody_once_without_implicit_disposal() {
     ));
     machine.blocks[1].terminator = Terminator::ReturnUnit {
         edge: id(2),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     let owner = StructuralArgument::whole(id(2), StructuralAccess::Owned);
     let transfer = ClaimTransfer {
         claim: id(2),
         argument_index: 0,
-        path: Vec::new(),
+        path: Vec::new().into(),
     };
     for kind in [
         OperationKind::CallUnit {
             callee: id(2),
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: vec![owner.clone()],
-            claim_transfers: vec![transfer.clone()],
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: vec![owner.clone()].into(),
+            claim_transfers: vec![transfer.clone()].into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
         },
         OperationKind::CallMachine {
             callee: id(1),
             contract: id(1),
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: vec![owner],
-            claim_transfers: vec![transfer],
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: vec![owner].into(),
+            claim_transfers: vec![transfer].into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
         },
     ] {
         let call = Operation::unsuspended(id(1), OperationResult::Unit, kind);
@@ -784,15 +789,15 @@ fn diagnosing_a_second_move_requires_the_same_owned_field() {
     let moved = |op, field, output| {
         Operation::unsuspended(
             id(op),
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
                 place: id(output),
                 structural_type: id(2),
                 multiplicity: StructuralMultiplicity::Affine,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             })),
             OperationKind::MoveStructuralValue {
                 source: field_argument(field),
@@ -851,7 +856,7 @@ fn an_unread_linear_value_survives_an_internal_edge_to_a_crash() {
     machine.contract.entry_claims.push(EntryClaim {
         claim: id(1),
         input: id(1),
-        path: Vec::new(),
+        path: Vec::new().into(),
     });
     machine.blocks[1].terminator = Terminator::Crash {
         edge: id(2),
@@ -870,7 +875,7 @@ fn an_unread_linear_value_survives_an_internal_edge_to_a_crash() {
     // for the same declared value and its still-live entry claim.
     machine.blocks[1].terminator = Terminator::ReturnUnit {
         edge: id(2),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     for mode in [None, Some(claims::Mode::Verify)] {
         let error = analyze(&machine, &types, true, None, None, mode).unwrap_err();
@@ -924,7 +929,7 @@ fn a_normal_return_cannot_forget_a_transfer_only_value() {
         ));
         machine.blocks[1].terminator = terminal_psi::Terminator::ReturnUnit {
             edge: id(2),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         };
         // A linear value is the program's error; an affine value with no
         // disposition is a limit of this check.
@@ -963,7 +968,7 @@ fn partial_moves_cannot_retire_an_intrinsic_linear_claim_even_after_all_fields_m
         machine.contract.entry_claims.push(EntryClaim {
             claim: id(1),
             input: id(1),
-            path: Vec::new(),
+            path: Vec::new().into(),
         });
         for parameter in &mut machine.blocks[1].structural_parameters {
             parameter.multiplicity = StructuralMultiplicity::Affine;
@@ -1046,7 +1051,7 @@ fn a_direct_initialization_store_transfers_the_omitted_field_to_the_destination(
     machine.blocks.truncate(1);
     machine.blocks[0].terminator = Terminator::ReturnUnit {
         edge: id(1),
-        cleanup_actions: vec![],
+        cleanup_actions: vec![].into(),
     };
     machine.structural_places.push(StructuralPlaceDeclaration {
         id: id(4),
@@ -1057,15 +1062,15 @@ fn a_direct_initialization_store_transfers_the_omitted_field_to_the_destination(
     });
     let aggregate = Operation::unsuspended(
         id(1),
-        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
             place: id(4),
             structural_type: id(1),
             multiplicity: StructuralMultiplicity::Affine,
-            qualifications: vec![],
-            projected_qualifications: vec![],
-            additional_input_qualifications: vec![],
-            qualification_establishments: vec![],
-            claims: vec![],
+            qualifications: vec![].into(),
+            projected_qualifications: vec![].into(),
+            additional_input_qualifications: vec![].into(),
+            qualification_establishments: vec![].into(),
+            claims: vec![].into(),
         })),
         OperationKind::EstablishRecord {
             fields: vec![
@@ -1279,14 +1284,14 @@ fn successor_values_are_captured_before_source_cleanup_and_destination_binding()
     else {
         unreachable!()
     };
-    *cleanup_actions = planned.cleanup[0].1.clone();
+    *cleanup_actions = planned.cleanup[0].1.clone().into();
     let Terminator::ReturnUnit {
         cleanup_actions, ..
     } = &mut machine.blocks[1].terminator
     else {
         unreachable!()
     };
-    *cleanup_actions = planned.cleanup[1].1.clone();
+    *cleanup_actions = planned.cleanup[1].1.clone().into();
     verify(&machine, &types).unwrap();
     let Terminator::Jump {
         cleanup_actions, ..
@@ -1358,11 +1363,11 @@ fn borrowed_backedge(access: StructuralAccess) -> TerminalMachine {
     machine.blocks[1].terminator = terminal_psi::Terminator::Jump {
         edge: id(2),
         target: id(2),
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: vec![StructuralArgument::whole(id(2), access)],
-        cleanup_actions: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: vec![StructuralArgument::whole(id(2), access)].into(),
+        cleanup_actions: Vec::new().into(),
     };
     machine
 }
@@ -1474,16 +1479,17 @@ fn a_borrowed_successor_keeps_its_owned_backing_until_the_last_use() {
         OperationResult::Unit,
         OperationKind::CallUnit {
             callee: id(2),
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
             structural_arguments: vec![StructuralArgument::whole(
                 id(2),
                 StructuralAccess::SharedBorrow,
-            )],
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            )]
+            .into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
         },
     );
     let finish = std::mem::replace(
@@ -1491,11 +1497,11 @@ fn a_borrowed_successor_keeps_its_owned_backing_until_the_last_use() {
         Terminator::Jump {
             edge: id(3),
             target: id(3),
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            cleanup_actions: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     let mut later = Block::plain(id(3), Vec::new(), finish);
@@ -1540,14 +1546,14 @@ fn a_backedge_keeps_candidate_and_backing_uses_live_until_their_definition() {
     let jump = |edge, target, places: &[u64]| Terminator::Jump {
         edge: id(edge),
         target: id(target),
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
         structural_arguments: places
             .iter()
             .map(|&place| StructuralArgument::whole(id(place), StructuralAccess::Owned))
             .collect(),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     machine.blocks[0].terminator = jump(1, 2, &[1]);
     machine.blocks[1].terminator = jump(2, 3, &[]);
@@ -1607,11 +1613,11 @@ fn a_dead_borrowed_header_can_rejoin_a_path_that_never_entered_it() {
     let edge = |raw, target, structural_arguments| SuccessorEdge {
         edge: id(raw),
         target: id(target),
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
         structural_arguments,
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     machine.blocks[0].terminator = Terminator::Conditional {
         condition: id(1),
@@ -1621,43 +1627,46 @@ fn a_dead_borrowed_header_can_rejoin_a_path_that_never_entered_it() {
             vec![StructuralArgument::whole(
                 id(1),
                 StructuralAccess::SharedBorrow,
-            )],
-        ),
-        when_false: edge(2, 3, Vec::new()),
+            )]
+            .into(),
+        )
+        .into(),
+        when_false: edge(2, 3, Vec::new().into()).into(),
     };
     let use_header = Operation::unsuspended(
         id(1),
         OperationResult::Unit,
         OperationKind::CallUnit {
             callee: id(2),
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
             structural_arguments: vec![StructuralArgument::whole(
                 id(2),
                 StructuralAccess::SharedBorrow,
-            )],
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            )]
+            .into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
         },
     );
     machine.blocks[1].operations.push(use_header.clone());
     machine.blocks[1].terminator = Terminator::Jump {
         edge: id(3),
         target: id(3),
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        cleanup_actions: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        cleanup_actions: Vec::new().into(),
     };
     machine.blocks.push(Block::plain(
         id(3),
         Vec::new(),
         Terminator::ReturnUnit {
             edge: id(4),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     ));
     let planned = plan(&machine, &types)
@@ -1750,22 +1759,23 @@ fn borrowed_address_names_and_their_contained_descriptors_have_independent_liven
         OperationResult::Unit,
         OperationKind::CallUnit {
             callee: id(2),
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
             structural_arguments: vec![StructuralArgument::whole(
                 id(2),
                 StructuralAccess::MutableBorrow,
-            )],
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            )]
+            .into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
         },
     ));
     let forwarding = machine.blocks[1].terminator.clone();
     machine.blocks[1].terminator = Terminator::ReturnUnit {
         edge: id(2),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     let names = borrowed_address_liveness(&machine, &types).unwrap();
     assert!(names.is_address_header(id(2)));
@@ -1824,7 +1834,7 @@ fn a_byte_element_successor_keeps_its_actual_scalar_and_access() {
     machine.blocks[1].structural_parameters[0].structural_type = id(2);
     let arguments = [StructuralArgument {
         place: id(1),
-        path: vec![StructuralPathSegment::FixedIndex(0)],
+        path: vec![StructuralPathSegment::FixedIndex(0)].into(),
         access: StructuralAccess::SharedBorrow,
     }];
     let contracts = [Some((
@@ -1869,7 +1879,7 @@ fn a_successor_keeps_the_transferred_field_out_of_its_sources_disposal() {
                     TerminalAffineCleanupAction::DiscardResidual(
                         terminal_psi::StructuralAffineDiscard {
                             place: id(1),
-                            path: field_argument(4).path,
+                            path: field_argument(4).path.to_vec(),
                             structural_type: id(3),
                         }
                     ),
@@ -1905,11 +1915,11 @@ fn a_backedge_captures_both_swapped_owners_before_rebinding_their_names() {
     let edge = |raw, target, structural_arguments| SuccessorEdge {
         edge: id(raw),
         target: id(target),
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
         structural_arguments,
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     machine.blocks[1].terminator = Terminator::Conditional {
         condition: id(1),
@@ -1919,16 +1929,18 @@ fn a_backedge_captures_both_swapped_owners_before_rebinding_their_names() {
             vec![
                 StructuralArgument::whole(id(4), StructuralAccess::Owned),
                 StructuralArgument::whole(id(3), StructuralAccess::Owned),
-            ],
-        ),
-        when_false: edge(3, 3, Vec::new()),
+            ]
+            .into(),
+        )
+        .into(),
+        when_false: edge(3, 3, Vec::new().into()).into(),
     };
     machine.blocks.push(Block::plain(
         id(3),
         Vec::new(),
         Terminator::ReturnUnit {
             edge: id(4),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     ));
     let planned = plan(&machine, &types).unwrap();
@@ -2334,7 +2346,7 @@ fn an_invalid_last_use_path_keeps_its_scheduled_operation() {
     ));
     let argument = StructuralArgument {
         place,
-        path: vec![StructuralPathSegment::FixedIndex(7)],
+        path: vec![StructuralPathSegment::FixedIndex(7)].into(),
         access: StructuralAccess::Owned,
     };
     let candidates = crate::reference_ends::Candidates::from([(
@@ -2555,7 +2567,7 @@ fn nominal_reference_components_end_only_after_the_wrapper_is_decomposed() {
         vec![crate::reference_ends::Candidate {
             argument: StructuralArgument {
                 place,
-                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))],
+                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))].into(),
                 access: StructuralAccess::Owned,
             },
         }],
@@ -2633,7 +2645,8 @@ fn a_reference_observation_needs_its_descriptor_without_owning_its_backing() {
         path: vec![
             StructuralPathSegment::Referent,
             StructuralPathSegment::Field(Identity(3)),
-        ],
+        ]
+        .into(),
         access: StructuralAccess::SharedBorrow,
     };
     assert_eq!(
@@ -3366,9 +3379,9 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
         structural_type,
         multiplicity: StructuralMultiplicity::Affine,
         access,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
 
     // Block 1 jumps to Block 2 without mentioning `value` (place 2).
@@ -3409,11 +3422,11 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
             Terminator::Jump {
                 edge: id(1),
                 target: id(2),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                cleanup_actions: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                cleanup_actions: Vec::new().into(),
             },
         );
         if consume_before_jump {
@@ -3426,16 +3439,18 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
             });
             block1.operations.push(Operation::unsuspended(
                 id(1),
-                OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-                    place: id(4),
-                    structural_type: id(2),
-                    multiplicity: StructuralMultiplicity::Affine,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                    qualification_establishments: Vec::new(),
-                    claims: Vec::new(),
-                })),
+                OperationResult::Structural(terminal_psi::SlabItem::new(
+                    StructuralOperationResult {
+                        place: id(4),
+                        structural_type: id(2),
+                        multiplicity: StructuralMultiplicity::Affine,
+                        qualifications: Vec::new().into(),
+                        projected_qualifications: Vec::new().into(),
+                        additional_input_qualifications: Vec::new().into(),
+                        qualification_establishments: Vec::new().into(),
+                        claims: Vec::new().into(),
+                    },
+                )),
                 OperationKind::MoveStructuralValue {
                     source: StructuralArgument::whole(id(2), StructuralAccess::Owned),
                 },
@@ -3457,7 +3472,7 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
                             id(2),
                             StructuralAccess::Owned,
                         )],
-                        cleanup_actions: Vec::new(),
+                        cleanup_actions: Vec::new().into(),
                     },
                     StructuralCaseSuccessorEdge {
                         edge: id(3),
@@ -3465,7 +3480,7 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
                         case: StructuralCaseId::new(2).unwrap(),
                         payload_fields: Vec::new(),
                         structural_arguments: Vec::new(),
-                        cleanup_actions: Vec::new(),
+                        cleanup_actions: Vec::new().into(),
                     },
                 ],
             },
@@ -3475,7 +3490,7 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: id(4),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         );
         block3.structural_parameters = vec![param(id(3), 0, id(2), StructuralAccess::Owned)].into();
@@ -3484,7 +3499,7 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: id(5),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         );
         let mut module = TerminalModule::for_entry(id(1));
@@ -3598,9 +3613,9 @@ fn structural_case_arm_keeps_forwarded_borrowed_address_live() {
         structural_type,
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         access,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
 
     let mut contract = MachineContract::empty(id(1));
@@ -3618,14 +3633,15 @@ fn structural_case_arm_keeps_forwarded_borrowed_address_live() {
         Terminator::Jump {
             edge: id(1),
             target: id(2),
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
             structural_arguments: vec![StructuralArgument::whole(
                 id(2),
                 StructuralAccess::MutableBorrow,
-            )],
-            cleanup_actions: Vec::new(),
+            )]
+            .into(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     let mut block2 = Block::plain(
@@ -3643,7 +3659,7 @@ fn structural_case_arm_keeps_forwarded_borrowed_address_live() {
                     id(3),
                     StructuralAccess::MutableBorrow,
                 )],
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             }],
         },
     );
@@ -3654,7 +3670,7 @@ fn structural_case_arm_keeps_forwarded_borrowed_address_live() {
         Vec::new(),
         Terminator::ReturnUnit {
             edge: id(3),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     block3.structural_parameters =
@@ -3739,9 +3755,9 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
         structural_type: id(1),
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::Owned,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }];
     contract.parameter_order = vec![
         BoundaryParameterKind::Scalar,
@@ -3750,11 +3766,11 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
     let edge = |raw, target| SuccessorEdge {
         edge: id(raw),
         target: id(target),
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        cleanup_actions: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        cleanup_actions: Vec::new().into(),
     };
     let field_path = vec![StructuralPathSegment::Field(Identity(1))];
     let block1 = Block::plain(
@@ -3762,8 +3778,8 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
         Vec::new(),
         Terminator::Conditional {
             condition: id(1),
-            when_true: edge(1, 2),
-            when_false: edge(2, 3),
+            when_true: edge(1, 2).into(),
+            when_false: edge(2, 3).into(),
         },
     );
     let mut block2 = Block::plain(
@@ -3772,11 +3788,11 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
         Terminator::Jump {
             edge: id(3),
             target: id(3),
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            cleanup_actions: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     block2.operations.push(Operation::unsuspended(
@@ -3792,7 +3808,7 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
         Vec::new(),
         Terminator::ReturnUnit {
             edge: id(4),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     );
     let machine = TerminalMachine {
@@ -3838,7 +3854,7 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
                     cleanup_actions,
                     ..
                 } if at == edge => {
-                    *cleanup_actions = actions.clone();
+                    *cleanup_actions = actions.clone().into();
                 }
                 Terminator::Conditional {
                     when_true,
@@ -3846,10 +3862,10 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
                     ..
                 } => {
                     if when_true.edge == *edge {
-                        when_true.cleanup_actions = actions.clone();
+                        when_true.cleanup_actions = actions.clone().into();
                     }
                     if when_false.edge == *edge {
-                        when_false.cleanup_actions = actions.clone();
+                        when_false.cleanup_actions = actions.clone().into();
                     }
                 }
                 _ => {}
@@ -3919,16 +3935,16 @@ fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
     let edge = |number, target| SuccessorEdge {
         edge: id(number),
         target: id(target),
-        arguments: vec![],
-        erased_arguments: vec![],
-        erased_proof_arguments: vec![],
-        structural_arguments: vec![],
-        cleanup_actions: vec![],
+        arguments: vec![].into(),
+        erased_arguments: vec![].into(),
+        erased_proof_arguments: vec![].into(),
+        structural_arguments: vec![].into(),
+        cleanup_actions: vec![].into(),
     };
     let retire = TerminalAffineCleanupAction::RetireHome(place);
     let finish = |number| Terminator::ReturnUnit {
         edge: id(number),
-        cleanup_actions: vec![retire.clone()],
+        cleanup_actions: vec![retire.clone()].into(),
     };
     machine.blocks = vec![
         Block::plain(
@@ -3936,8 +3952,8 @@ fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
             vec![],
             Terminator::Conditional {
                 condition: id(1),
-                when_true: edge(1, 2),
-                when_false: edge(2, 3),
+                when_true: edge(1, 2).into(),
+                when_false: edge(2, 3).into(),
             },
         ),
         Block::plain(id(2), vec![], finish(3)),
@@ -3946,15 +3962,15 @@ fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
     .into();
     machine.blocks[1].operations.push(Operation::unsuspended(
         id(1),
-        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
             place,
             structural_type: value_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: vec![],
-            projected_qualifications: vec![],
-            additional_input_qualifications: vec![],
-            qualification_establishments: vec![],
-            claims: vec![],
+            qualifications: vec![].into(),
+            projected_qualifications: vec![].into(),
+            additional_input_qualifications: vec![].into(),
+            qualification_establishments: vec![].into(),
+            claims: vec![].into(),
         })),
         OperationKind::EstablishRecord { fields: vec![] },
     ));
@@ -4207,7 +4223,8 @@ fn an_indexed_move_cannot_drop_a_live_logical_claim() {
         path: vec![StructuralPathSegment::RuntimeIndex {
             index: id(1),
             obligation: id(1),
-        }],
+        }]
+        .into(),
         access: StructuralAccess::Owned,
     };
     let machine = transferring(&[id(1)], &[id(3)], vec![argument.clone()]);
@@ -4357,11 +4374,11 @@ fn missing_module_handoffs_and_borrowed_window_join_violations_classify_precisel
     let edge = |raw, target, structural_arguments| SuccessorEdge {
         edge: id(raw),
         target: id(target),
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
         structural_arguments,
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     join_machine.blocks[0].terminator = Terminator::Conditional {
         condition: id(1),
@@ -4372,27 +4389,30 @@ fn missing_module_handoffs_and_borrowed_window_join_violations_classify_precisel
                 place: id(1),
                 path: vec![StructuralPathSegment::Field(
                     terminal_psi::TerminalIdentityIndex(1),
-                )],
+                )]
+                .into(),
                 access: StructuralAccess::Owned,
-            }],
-        ),
-        when_false: edge(2, 3, Vec::new()),
+            }]
+            .into(),
+        )
+        .into(),
+        when_false: edge(2, 3, Vec::new().into()).into(),
     };
     join_machine.blocks[1].terminator = Terminator::Jump {
         edge: id(3),
         target: id(3),
-        arguments: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        cleanup_actions: Vec::new(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        cleanup_actions: Vec::new().into(),
     };
     join_machine.blocks.push(Block::plain(
         id(3),
         Vec::new(),
         Terminator::ReturnUnit {
             edge: id(4),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     ));
     let joined = plan(&join_machine, &plain_types);
@@ -4439,7 +4459,7 @@ fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
         OperationKind::DecomposeStructuralValue {
             subject: StructuralArgument {
                 place: id(1),
-                path: Vec::new(),
+                path: Vec::new().into(),
                 access: StructuralAccess::MutableBorrow,
             },
         },
@@ -4460,7 +4480,7 @@ fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
         OperationKind::DecomposeStructuralValue {
             subject: StructuralArgument {
                 place: id(1),
-                path: Vec::new(),
+                path: Vec::new().into(),
                 access: StructuralAccess::Owned,
             },
         },
@@ -4578,7 +4598,7 @@ fn claim_custody_splits_open_vacancies_and_stable_discards_classify_as_violation
     // 1. Projected move out of a record with an intrinsic whole-record claim -> Violation.
     let sub_field = StructuralArgument {
         place: id(1),
-        path: vec![StructuralPathSegment::Field(field_one)],
+        path: vec![StructuralPathSegment::Field(field_one)].into(),
         access: StructuralAccess::Owned,
     };
     assert!(matches!(
@@ -4594,10 +4614,10 @@ fn claim_custody_splits_open_vacancies_and_stable_discards_classify_as_violation
         id: id(20),
         kind: OperationKind::BoundaryCall {
             boundary: id(1),
-            arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            completion_receipts: Vec::new(),
-            requirement_obligations: Vec::new(),
+            arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            completion_receipts: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
         },
         result: OperationResult::Unit,
         required_contract: None,
@@ -4633,7 +4653,8 @@ fn claim_custody_splits_open_vacancies_and_stable_discards_classify_as_violation
                 index: id(1),
                 obligation: id(1),
             },
-        ],
+        ]
+        .into(),
         access: StructuralAccess::Owned,
     };
     assert!(matches!(
@@ -4666,16 +4687,16 @@ fn claim_custody_splits_open_vacancies_and_stable_discards_classify_as_violation
         length: terminal_psi::ArrayExtent::Literal(2),
     };
     let mut take_op = boundary_op;
-    take_op.result = OperationResult::Structural(std::sync::Arc::new(
+    take_op.result = OperationResult::Structural(terminal_psi::SlabItem::new(
         terminal_psi::StructuralOperationResult {
             place: id(2),
             structural_type: id(3),
             multiplicity: terminal_psi::StructuralMultiplicity::Linear,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         },
     ));
     let mut array_machine = transferring(&[id(1)], &[id(3)], Vec::new());

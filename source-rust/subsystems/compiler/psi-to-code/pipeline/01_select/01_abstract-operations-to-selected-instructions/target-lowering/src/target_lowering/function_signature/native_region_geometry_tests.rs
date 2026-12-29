@@ -889,7 +889,8 @@ fn record_slice_loans_keep_the_descriptor_separate_from_the_element() {
                 path: vec![
                     StructuralPathSegment::Field(TerminalIdentityIndex(14)),
                     selector,
-                ],
+                ]
+                .into(),
             };
             let geometry = projected_loan(&root, &argument, id(1), &types).unwrap();
             let StructuralArgumentDerivation::IndirectLoan(slots) =

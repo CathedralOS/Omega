@@ -437,16 +437,17 @@ mod tests {
             OperationResult::Unit,
             OperationKind::CallUnit {
                 callee: MachineId::new(2).unwrap(),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
                 structural_arguments: vec![StructuralArgument::whole(
                     seq,
                     StructuralAccess::SharedBorrow,
-                )],
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
+                )]
+                .into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
             },
         );
         lengths.observe(&shared_call, &mut fuel).unwrap();
@@ -473,16 +474,17 @@ mod tests {
             OperationResult::Unit,
             OperationKind::CallUnit {
                 callee: MachineId::new(2).unwrap(),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
                 structural_arguments: vec![StructuralArgument::whole(
                     seq,
                     StructuralAccess::MutableBorrow,
-                )],
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
+                )]
+                .into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
             },
         );
         lengths.observe(&mutable_call, &mut fuel).unwrap();
@@ -504,15 +506,15 @@ mod tests {
         lengths.observe(&establish, &mut fuel).unwrap();
         let overwrite_result = op(
             7,
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
                 place: seq,
                 structural_type: StructuralTypeId::new(1).unwrap(),
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             })),
             OperationKind::EstablishStructuralLocal {},
         );

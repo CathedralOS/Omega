@@ -48,13 +48,13 @@ pub(crate) fn empty_program() -> Arc<AdmittedTerminalProgram<'static>> {
             assembly_exit: None,
             id: entry,
             parameters: Default::default(),
-            erased_scalar_formals: Vec::new(),
-            erased_proof_formals: Vec::new(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
             structural_parameters: Default::default(),
             operations: Default::default(),
             terminator: Terminator::ReturnUnit {
                 edge: EdgeId::new(1).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         }]
         .into(),
@@ -62,7 +62,7 @@ pub(crate) fn empty_program() -> Arc<AdmittedTerminalProgram<'static>> {
         content_identity_reshuffles: Default::default(),
         content_partition_compositions: Default::default(),
         contract: terminal_psi::MachineContract {
-            selected_application: None,
+            selected_application: Default::default(),
             declaration: None,
             parameters: Vec::new(),
             parameter_order: Vec::new(),
@@ -71,7 +71,7 @@ pub(crate) fn empty_program() -> Arc<AdmittedTerminalProgram<'static>> {
             content_entry_claims: Vec::new(),
             result: TerminalMachineResult::Unit,
             declared_service_reach: None,
-            closed_reach_application: None,
+            closed_reach_application: Default::default(),
             published_synchronous_entries: Vec::new(),
             published_service_ceiling: Vec::new(),
             ..MachineContract::empty(ContractId::new(1).unwrap())

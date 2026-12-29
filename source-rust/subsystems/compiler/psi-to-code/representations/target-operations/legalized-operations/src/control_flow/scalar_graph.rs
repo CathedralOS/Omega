@@ -2185,7 +2185,8 @@ mod operand_visitor_tests {
                     path: vec![terminal_psi::StructuralPathSegment::RuntimeIndex {
                         index: cleanup_argument,
                         obligation: ObligationId::new(1).unwrap(),
-                    }],
+                    }]
+                    .into(),
                 },
                 case: None,
                 field: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),

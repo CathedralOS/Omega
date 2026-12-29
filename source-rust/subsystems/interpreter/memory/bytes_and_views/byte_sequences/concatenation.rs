@@ -37,7 +37,7 @@ impl TerminalExecution<'_> {
         self.publish_immutable_bytes(
             result.place,
             result.structural_type,
-            result.qualifications.clone(),
+            result.qualifications.to_vec(),
             ByteSequenceView::new(bytes),
         )?;
         self.track_affine_result(result);
@@ -125,9 +125,9 @@ mod tests {
                         structural_type: structural_type_id,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         access: StructuralAccess::SharedBorrow,
-                        qualifications: Vec::new(),
-                        projected_qualifications: Vec::new(),
-                        additional_input_qualifications: Vec::new(),
+                        qualifications: Vec::new().into(),
+                        projected_qualifications: Vec::new().into(),
+                        additional_input_qualifications: Vec::new().into(),
                     });
                 arguments.push(TerminalStructuralValue::minted(
                     u64::from(position) + 1,
@@ -173,15 +173,15 @@ mod tests {
 
         let operation = Operation::unsuspended(
             OperationId::new(1).unwrap(),
-            OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
                 place: dest_place,
                 structural_type: structural_type_id,
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                claims: Vec::new(),
-                qualification_establishments: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                claims: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
             })),
             OperationKind::EstablishByteSequenceConcatenation {
                 left: ByteSequenceOperand::Whole {

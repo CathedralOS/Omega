@@ -658,7 +658,7 @@ mod boundary_tests {
         let callee = MachineId::new(2).unwrap();
         let subject = crate::StructuralArgument {
             place,
-            path: Vec::new(),
+            path: Vec::new().into(),
             access: crate::StructuralAccess::Owned,
         };
         let cleanup = crate::OwnedCleanupInvocation {
@@ -677,7 +677,8 @@ mod boundary_tests {
                     crate::TerminalAffineCleanupAction::RetireHome(place),
                     crate::TerminalAffineCleanupAction::InvokeOwned(cleanup.clone()),
                     crate::TerminalAffineCleanupAction::InvokeOwned(cleanup),
-                ],
+                ]
+                .into(),
             },
         );
         let calls = block.module_invocations().collect::<Vec<_>>();
@@ -708,7 +709,7 @@ mod boundary_tests {
         let contract = semantic_vocabulary::ContractId::new(high).unwrap();
         let argument = crate::StructuralArgument {
             place: semantic_vocabulary::PlaceId::new(high).unwrap(),
-            path: Vec::new(),
+            path: Vec::new().into(),
             access: crate::StructuralAccess::SharedBorrow,
         };
         let mut block = Block::plain(
@@ -719,13 +720,13 @@ mod boundary_tests {
                 callee,
                 static_reach_binding: Some(0),
                 required_contract: Some(contract),
-                arguments: vec![ValueId::new(high).unwrap()],
-                structural_arguments: vec![argument],
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: vec![ObligationId::new(high).unwrap()],
-                crash_continuations: Vec::new(),
+                arguments: vec![ValueId::new(high).unwrap()].into(),
+                structural_arguments: vec![argument].into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: vec![ObligationId::new(high).unwrap()].into(),
+                crash_continuations: Vec::new().into(),
             },
         );
         block.operations.push(Operation::unsuspended(
@@ -733,13 +734,13 @@ mod boundary_tests {
             OperationResult::Unit,
             OperationKind::CallUnit {
                 callee,
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
             },
         ));
         let mut calls = block.module_invocations();
@@ -783,7 +784,7 @@ mod boundary_tests {
                 crate::OwnedCleanupInvocation {
                     subject: crate::StructuralArgument {
                         place,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                         access: crate::StructuralAccess::Owned,
                     },
                     structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
@@ -795,11 +796,11 @@ mod boundary_tests {
             crate::SuccessorEdge {
                 edge,
                 target: BlockId::new(2).unwrap(),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                cleanup_actions,
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                cleanup_actions: cleanup_actions.into(),
             }
         };
         let first = EdgeId::new(1).unwrap();
@@ -809,8 +810,8 @@ mod boundary_tests {
             Vec::new(),
             Terminator::Conditional {
                 condition: ValueId::new(1).unwrap(),
-                when_true: successor(first, true),
-                when_false: successor(second, false),
+                when_true: successor(first, true).into(),
+                when_false: successor(second, false).into(),
             },
         );
         assert!(block.module_invocations().map(|call| call.site).eq([
@@ -839,10 +840,10 @@ mod boundary_tests {
                 edge,
                 boundary,
                 kind: ExternalCompletionKind::ProcessExit,
-                arguments: vec![external_value],
-                structural_arguments: Vec::new(),
-                requirement_obligations: Vec::new(),
-                frontier_lower_bound: Vec::new(),
+                arguments: vec![external_value].into(),
+                structural_arguments: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                frontier_lower_bound: Vec::new().into(),
             },
         );
         block.operations.push(Operation::unsuspended(
@@ -850,10 +851,10 @@ mod boundary_tests {
             OperationResult::Unit,
             OperationKind::BoundaryCall {
                 boundary,
-                arguments: vec![normal_value],
-                structural_arguments: Vec::new(),
-                completion_receipts: Vec::new(),
-                requirement_obligations: Vec::new(),
+                arguments: vec![normal_value].into(),
+                structural_arguments: Vec::new().into(),
+                completion_receipts: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
             },
         ));
         let occurrences: Vec<_> = block.boundary_invocations().collect();

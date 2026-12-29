@@ -176,13 +176,13 @@ fn returned_storage_preserves_nested_projections() {
     let mut source = StructuralArgument {
         place: PlaceId::new(65).unwrap(),
         access,
-        path: vec![Segment::Referent, Segment::Referent, field.clone()],
+        path: vec![Segment::Referent, Segment::Referent, field.clone()].into(),
     };
     let intermediate = StructuralArgument::whole(PlaceId::new(1).unwrap(), access);
     let parent = StructuralArgument {
         place: PlaceId::new(2).unwrap(),
         access,
-        path: vec![Segment::FixedIndex(2)],
+        path: vec![Segment::FixedIndex(2)].into(),
     };
     let classify = |source: &StructuralArgument,
                     intermediate: &StructuralArgument,
@@ -231,10 +231,10 @@ fn returned_storage_preserves_nested_projections() {
 
     // Two nonempty suffixes must follow the parent's projection in order.
     let intermediate = StructuralArgument {
-        path: vec![Segment::Referent, Segment::FixedIndex(4)],
+        path: vec![Segment::Referent, Segment::FixedIndex(4)].into(),
         ..intermediate
     };
-    source.path = vec![Segment::Referent, field.clone()];
+    source.path = vec![Segment::Referent, field.clone()].into();
     let expected = vec![Segment::FixedIndex(2), Segment::FixedIndex(4), field];
     assert_eq!(
         classify(&source, &intermediate, &expected),
@@ -253,12 +253,12 @@ fn returned_storage_consumes_a_referent_from_a_stacked_suffix() {
     let source = StructuralArgument {
         place: PlaceId::new(1).unwrap(),
         access,
-        path: vec![Segment::Referent, Segment::Referent, Segment::FixedIndex(7)],
+        path: vec![Segment::Referent, Segment::Referent, Segment::FixedIndex(7)].into(),
     };
     let intermediate = StructuralArgument {
         place: PlaceId::new(2).unwrap(),
         access,
-        path: vec![Segment::Referent],
+        path: vec![Segment::Referent].into(),
     };
     let empty = StructuralArgument::whole(PlaceId::new(3).unwrap(), access);
     let parent = StructuralArgument::whole(PlaceId::new(4).unwrap(), access);

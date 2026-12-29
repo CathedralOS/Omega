@@ -98,14 +98,15 @@ mod tests {
             place: PlaceId::new(1).unwrap(),
             structural_type: structural_type_id,
             multiplicity: StructuralMultiplicity::Affine,
-            qualifications: vec![domain],
+            qualifications: vec![domain].into(),
             projected_qualifications: vec![StructuralPathQualification {
                 path: [StructuralPathSegment::Field(TerminalIdentityIndex(2))].into(),
                 domain,
-            }],
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            }]
+            .into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         };
         assert_eq!(
             validate_vacant_structural_local_declaration(&declaration, &result),

@@ -61,43 +61,44 @@ fn edge_module(conditional: bool) -> TerminalModule {
         let fallthrough = SuccessorEdge {
             edge,
             target,
-            arguments,
-            erased_arguments: vec![],
-            erased_proof_arguments: vec![],
-            structural_arguments: vec![],
-            cleanup_actions: vec![],
+            arguments: arguments.into(),
+            erased_arguments: vec![].into(),
+            erased_proof_arguments: vec![].into(),
+            structural_arguments: vec![].into(),
+            cleanup_actions: vec![].into(),
         };
         Terminator::Conditional {
             condition: id,
             when_true: SuccessorEdge {
                 edge: EdgeId::new(3).unwrap(),
                 target: taken_target,
-                arguments: vec![],
+                arguments: vec![].into(),
                 ..fallthrough.clone()
-            },
-            when_false: fallthrough,
+            }
+            .into(),
+            when_false: fallthrough.into(),
         }
     } else {
         Terminator::Jump {
             edge,
             target,
-            arguments,
-            erased_arguments: vec![],
-            erased_proof_arguments: vec![],
-            structural_arguments: vec![],
-            cleanup_actions: vec![],
+            arguments: arguments.into(),
+            erased_arguments: vec![].into(),
+            erased_proof_arguments: vec![].into(),
+            structural_arguments: vec![].into(),
+            cleanup_actions: vec![].into(),
         }
     };
     entry.assembly_exit = Some(AssemblyExitConstraint::Adjacent {
         target,
-        registers: vec![register(2), register(0)],
+        registers: vec![register(2), register(0)].into(),
     });
     machine.blocks.push(Block::plain(
         target,
         vec![declaration(3, unsigned(32)), declaration(4, unsigned(32))],
         Terminator::ReturnUnit {
             edge: EdgeId::new(2).unwrap(),
-            cleanup_actions: vec![],
+            cleanup_actions: vec![].into(),
         },
     ));
     if conditional {
@@ -106,7 +107,7 @@ fn edge_module(conditional: bool) -> TerminalModule {
             vec![],
             Terminator::ReturnUnit {
                 edge: EdgeId::new(4).unwrap(),
-                cleanup_actions: vec![],
+                cleanup_actions: vec![].into(),
             },
         ));
     }

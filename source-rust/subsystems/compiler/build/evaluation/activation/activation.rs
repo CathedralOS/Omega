@@ -388,9 +388,9 @@ impl TerminalBuildHost {
         let mut original = TerminalStructuralValue::minted(
             1,
             parameter.structural_type,
-            parameter.qualifications.clone(),
+            parameter.qualifications.to_vec(),
         );
-        original.projected_qualifications = parameter.projected_qualifications.clone();
+        original.projected_qualifications = parameter.projected_qualifications.to_vec();
         let filesystem =
             crate::build_execution::host::filesystem::TerminalBuildFilesystemHost::new(
                 &produced,

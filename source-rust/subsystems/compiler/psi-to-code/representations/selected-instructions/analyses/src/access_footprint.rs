@@ -1402,9 +1402,9 @@ mod tests {
                         structural_type,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         access,
-                        qualifications: Vec::new(),
-                        projected_qualifications: Vec::new(),
-                        additional_input_qualifications: Vec::new(),
+                        qualifications: Vec::new().into(),
+                        projected_qualifications: Vec::new().into(),
+                        additional_input_qualifications: Vec::new().into(),
                     },
                     target: TargetStructuralParameter {
                         place: place_id(raw_place),

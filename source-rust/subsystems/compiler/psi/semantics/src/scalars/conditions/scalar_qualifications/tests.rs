@@ -61,9 +61,9 @@ fn element_view_write_module(written_qualifications: ScalarQualificationSetId) -
             structural_type: view_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::MutableBorrow,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         });
 
     let mut module = TerminalModule::for_entry(entry);

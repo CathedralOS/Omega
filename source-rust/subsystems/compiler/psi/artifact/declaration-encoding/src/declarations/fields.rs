@@ -107,6 +107,14 @@ impl<T: NumericId> Field<Vec<T>> for Ids {
         decode_ids(reader, label::<T>())
     }
 }
+impl<T: NumericId> Field<terminal_psi::ThinList<T>> for Ids {
+    fn write(writer: &mut Writer, value: &terminal_psi::ThinList<T>) -> Result<(), CodecError> {
+        writer.ids("operation identities", value)
+    }
+    fn read(reader: &mut Reader<'_>) -> Result<terminal_psi::ThinList<T>, CodecError> {
+        decode_ids(reader, label::<T>()).map(terminal_psi::ThinList::from)
+    }
+}
 
 // Encodes `Option<StructuralFieldId>` as a single `u64` using 0 for `None`
 // (valid `StructuralFieldId`s are non-zero), avoiding a separate tag byte.
@@ -250,6 +258,21 @@ impl<T, K: Field<T>, const MIN_ELEMENT_BYTES: usize> Field<Vec<T>> for List<K, M
         Ok(values)
     }
 }
+impl<T, K: Field<T>, const MIN_ELEMENT_BYTES: usize> Field<terminal_psi::ThinList<T>>
+    for List<K, MIN_ELEMENT_BYTES>
+{
+    fn write(writer: &mut Writer, value: &terminal_psi::ThinList<T>) -> Result<(), CodecError> {
+        writer.reserve(4usize.saturating_add(value.len().saturating_mul(MIN_ELEMENT_BYTES)));
+        writer.len("wire roster", value.len())?;
+        for element in value {
+            K::write(writer, element)?;
+        }
+        Ok(())
+    }
+    fn read(reader: &mut Reader<'_>) -> Result<terminal_psi::ThinList<T>, CodecError> {
+        <Self as Field<Vec<T>>>::read(reader).map(terminal_psi::ThinList::from)
+    }
+}
 
 pub struct Optional<K>(std::marker::PhantomData<K>);
 impl<T, K: Field<T>> Field<Option<T>> for Optional<K> {
@@ -265,6 +288,22 @@ impl<T, K: Field<T>> Field<Option<T>> for Optional<K> {
             Some(K::read(reader)?)
         } else {
             None
+        })
+    }
+}
+impl<T, K: Field<T>> Field<terminal_psi::SlabOption<T>> for Optional<K> {
+    fn write(writer: &mut Writer, value: &terminal_psi::SlabOption<T>) -> Result<(), CodecError> {
+        writer.boolean(value.is_some());
+        if let Some(value) = value.as_ref() {
+            K::write(writer, value)?;
+        }
+        Ok(())
+    }
+    fn read(reader: &mut Reader<'_>) -> Result<terminal_psi::SlabOption<T>, CodecError> {
+        Ok(if reader.boolean()? {
+            terminal_psi::SlabOption::some(K::read(reader)?)
+        } else {
+            terminal_psi::SlabOption::none()
         })
     }
 }
@@ -482,6 +521,19 @@ impl Field<Vec<terminal_psi::StructuralPathSegment>> for Path<STRUCTURAL_PATH> {
         reader: &mut Reader<'_>,
     ) -> Result<Vec<terminal_psi::StructuralPathSegment>, CodecError> {
         crate::places::decode_structural_path(reader)
+    }
+}
+impl Field<terminal_psi::ThinList<terminal_psi::StructuralPathSegment>> for Path<STRUCTURAL_PATH> {
+    fn write(
+        writer: &mut Writer,
+        value: &terminal_psi::ThinList<terminal_psi::StructuralPathSegment>,
+    ) -> Result<(), CodecError> {
+        crate::places::encode_structural_path(writer, "operation path", value)
+    }
+    fn read(
+        reader: &mut Reader<'_>,
+    ) -> Result<terminal_psi::ThinList<terminal_psi::StructuralPathSegment>, CodecError> {
+        crate::places::decode_structural_path(reader).map(terminal_psi::ThinList::from)
     }
 }
 

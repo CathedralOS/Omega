@@ -634,9 +634,9 @@ mod tests {
                 structural_type: domains[0].carrier,
                 access: StructuralAccess::Owned,
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                qualifications: vec![domains[0].id],
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: vec![domains[0].id].into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             });
         for ambiguous in [false, true] {
             if ambiguous {

@@ -79,11 +79,11 @@ fn test_result(
         place,
         structural_type: type_id,
         multiplicity,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: Vec::new(),
-        claims: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
+        qualification_establishments: Vec::new().into(),
+        claims: Vec::new().into(),
     }
 }
 
@@ -430,7 +430,7 @@ fn linear_and_block_parameter_places_never_alias() {
                                 argument: StructuralArgument {
                                     place: passed,
                                     access: StructuralAccess::SharedBorrow,
-                                    path: Vec::new(),
+                                    path: Vec::new().into(),
                                 },
                             },
                             indices: Vec::new().into(),
@@ -453,9 +453,9 @@ fn linear_and_block_parameter_places_never_alias() {
                     structural_type: structural_type_id,
                     access: StructuralAccess::SharedBorrow,
                     multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
                 }]),
                 instructions: Vec::new(),
                 terminator: ret_unit(2),
@@ -579,7 +579,7 @@ fn fragment_eligibility_accepts_direct_reads_and_owned_calls_and_rejects_borrows
             semantic: StructuralArgument {
                 place: borrowed_place,
                 access: StructuralAccess::SharedBorrow,
-                path: Vec::new(),
+                path: Vec::new().into(),
             },
             indices: std::sync::Arc::from([]),
             target: target_vocabulary::TargetStructuralArgument {
@@ -781,7 +781,7 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
             semantic: StructuralArgument {
                 place: bad_dest,
                 access: StructuralAccess::SharedBorrow,
-                path: Vec::new(),
+                path: Vec::new().into(),
             },
             indices: std::sync::Arc::from([]),
             target: target_vocabulary::TargetStructuralArgument {
@@ -973,12 +973,12 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
                     left: StructuralArgument {
                         place: a,
                         access: StructuralAccess::SharedBorrow,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                     },
                     right: StructuralArgument {
                         place: b,
                         access: StructuralAccess::SharedBorrow,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                     },
                     result: test_result(packed, array_type, StructuralMultiplicity::Unrestricted),
                 },
@@ -1030,12 +1030,12 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
                     left: StructuralArgument {
                         place: packed,
                         access: StructuralAccess::SharedBorrow,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                     },
                     right: StructuralArgument {
                         place: b,
                         access: StructuralAccess::SharedBorrow,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                     },
                     result: test_result(
                         PlaceId::new(5).unwrap(),
@@ -1193,12 +1193,12 @@ fn packed_local_vector_only_accepts_deferred_chain_and_rejects_escape() {
                     left: StructuralArgument {
                         place: a,
                         access: StructuralAccess::SharedBorrow,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                     },
                     right: StructuralArgument {
                         place: b,
                         access: StructuralAccess::SharedBorrow,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                     },
                     result: test_result(prod_tmp, array_type, StructuralMultiplicity::Unrestricted),
                 },
@@ -1230,12 +1230,12 @@ fn packed_local_vector_only_accepts_deferred_chain_and_rejects_escape() {
                     left: StructuralArgument {
                         place: a,
                         access: StructuralAccess::SharedBorrow,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                     },
                     right: StructuralArgument {
                         place: prod_local,
                         access: StructuralAccess::SharedBorrow,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                     },
                     result: test_result(
                         out_place,
@@ -1554,9 +1554,9 @@ fn direct_indirect_return_record_accepts_direct_and_deferred_and_rejects_extra_u
                     place: ret_place,
                     structural_type: big_type,
                     multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    reference_sources: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    reference_sources: Vec::new().into(),
                 }),
                 structural_types: big_types.clone().into(),
                 parameters: std::sync::Arc::from([]),
@@ -1643,7 +1643,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
                 semantic: StructuralArgument {
                     place: copy_place,
                     access,
-                    path: Vec::new(),
+                    path: Vec::new().into(),
                 },
                 indices: std::sync::Arc::from([]),
                 target: target_vocabulary::TargetStructuralArgument {
@@ -1905,9 +1905,9 @@ fn direct_zero_store_admits_single_use_zeroed_and_rejects_streaming_multi_use_or
         structural_type: array_type,
         access: StructuralAccess::MutableBorrow,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     let call_plan = evaluate_call_plan(
         CallingPolicy::native_for_target(NativeTarget::host()),
@@ -2106,9 +2106,9 @@ fn entry_vector128_parameter_retains_mention_index_without_packed_ops() {
             structural_type: array_type,
             access: StructuralAccess::Owned,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         };
         let function = LegalizedScalarFunction {
             machine: MachineId::new(1).unwrap(),
@@ -2187,9 +2187,9 @@ fn byte_sequence_literal_and_float_classify_do_not_poison_unrelated_aliasing() {
         structural_type: array_type,
         access: StructuralAccess::MutableBorrow,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     };
     let array_shape = ValueShape::integer(16, 4);
     let literal_declaration = terminal_psi::StructuralPlaceDeclaration {
@@ -2273,7 +2273,7 @@ fn byte_sequence_literal_and_float_classify_do_not_poison_unrelated_aliasing() {
             source: StructuralArgument {
                 place: copy_place,
                 access: StructuralAccess::SharedBorrow,
-                path: Vec::new(),
+                path: Vec::new().into(),
             },
             case: None,
             field: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
@@ -2286,7 +2286,7 @@ fn byte_sequence_literal_and_float_classify_do_not_poison_unrelated_aliasing() {
             destination: StructuralArgument {
                 place: destination_place,
                 access: StructuralAccess::MutableBorrow,
-                path: Vec::new(),
+                path: Vec::new().into(),
             },
             field: None,
             source: source_place,

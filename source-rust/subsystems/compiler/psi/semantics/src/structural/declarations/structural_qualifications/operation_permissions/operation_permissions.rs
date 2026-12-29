@@ -310,12 +310,36 @@ struct RuleJudgment<'a> {
     answers: FlatMap<(Subject, bool, bool), Option<Judged<bool>>>,
 }
 
-enum IncomingAccess<'a> {
-    Direct(
-        Judged<Option<PublicRequirement>>,
-        DescriptorActualInputs<'a>,
-    ),
-    Prepared(DescriptorActualInputs<'a>),
+struct OwnedActualInputs {
+    native_address_arguments: Box<[crate::descriptor_results::NativeAddressActual]>,
+    scalar_arguments: Box<[(ValueId, semantic_vocabulary::ScalarTerm)]>,
+    arguments: Box<[Option<crate::descriptor_lifetimes::DescriptorLocation>]>,
+    argument_contents: Box<[Option<crate::descriptor_results::DescriptorContentsQuery>]>,
+}
+
+impl OwnedActualInputs {
+    fn from_borrowed(inputs: DescriptorActualInputs<'_>) -> Self {
+        Self {
+            native_address_arguments: inputs.native_address_arguments.into(),
+            scalar_arguments: inputs.scalar_arguments.into(),
+            arguments: inputs.arguments.into(),
+            argument_contents: inputs.argument_contents.into(),
+        }
+    }
+
+    fn as_borrowed(&self) -> DescriptorActualInputs<'_> {
+        DescriptorActualInputs {
+            native_address_arguments: &self.native_address_arguments,
+            scalar_arguments: &self.scalar_arguments,
+            arguments: &self.arguments,
+            argument_contents: &self.argument_contents,
+        }
+    }
+}
+
+enum IncomingAccess {
+    Direct(Judged<Option<PublicRequirement>>, Option<OwnedActualInputs>),
+    Prepared(OwnedActualInputs),
 }
 
 // Only declared, unqualified inputs with no producing instruction can
@@ -373,42 +397,71 @@ struct BareInputs {
 }
 
 impl BareInputRows {
-    fn new(context: &PermissionsContext<'_>) -> Self {
+    fn extract_for_machine(
+        body: &TerminalMachine,
+        descriptor: &DescriptorMachine,
+    ) -> (MachineId, BlockId, Vec<(PlaceId, StructuralTypeId)>) {
+        let mut inputs = Vec::new();
+        for formal in &body.structural_parameters {
+            let root = formal.place;
+            if formal.qualifications.is_empty()
+                && formal.projected_qualifications.is_empty()
+                && descriptor.place_types.get(&root) == Some(&formal.structural_type)
+                && descriptor.unique_place(root).is_some_and(|row| {
+                    row.producer.is_none()
+                        && matches!(row.definition, DescriptorDefinition::Parameter { .. })
+                })
+                && crate::arrival_parameter(body, root)
+                    .is_some_and(|declared| std::ptr::eq(declared, formal))
+            {
+                inputs.push((root, formal.structural_type));
+            }
+        }
+        (body.id, body.entry, inputs)
+    }
+
+    fn from_extracted(
+        mut extracted: Vec<(MachineId, BlockId, Vec<(PlaceId, StructuralTypeId)>)>,
+    ) -> Self {
+        if !extracted.is_sorted_by_key(|row| row.0) {
+            extracted.sort_unstable_by_key(|row| row.0);
+        }
         let mut next_slot = 0usize;
-        let machines = context
-            .by_id
-            .iter()
-            .filter_map(|descriptor| {
-                let body = context.machine(descriptor.id).ok()?;
-                let mut inputs = Vec::new();
-                for formal in &body.structural_parameters {
-                    let root = formal.place;
-                    if formal.qualifications.is_empty()
-                        && formal.projected_qualifications.is_empty()
-                        && descriptor.place_types.get(&root) == Some(&formal.structural_type)
-                        && descriptor.unique_place(root).is_some_and(|row| {
-                            row.producer.is_none()
-                                && matches!(row.definition, DescriptorDefinition::Parameter { .. })
-                        })
-                        && crate::arrival_parameter(body, root)
-                            .is_some_and(|declared| std::ptr::eq(declared, formal))
-                    {
+        let machines = extracted
+            .into_iter()
+            .map(|(machine, entry, raw_inputs)| {
+                let inputs = raw_inputs
+                    .into_iter()
+                    .map(|(root, structural_type)| {
                         let slot = next_slot;
                         next_slot += 1;
-                        inputs.push((root, formal.structural_type, slot));
-                    }
-                }
-                Some(BareInputs {
-                    machine: body.id,
-                    entry: body.entry,
+                        (root, structural_type, slot)
+                    })
+                    .collect();
+                BareInputs {
+                    machine,
+                    entry,
                     inputs,
-                })
+                }
             })
             .collect();
         Self {
             machines,
             slot_count: next_slot,
         }
+    }
+
+    #[cfg(test)]
+    fn new(context: &PermissionsContext<'_, '_>) -> Self {
+        let extracted = context
+            .graph
+            .iter()
+            .filter_map(|descriptor| {
+                let body = context.machine(descriptor.id).ok()?;
+                Some(Self::extract_for_machine(body, descriptor))
+            })
+            .collect();
+        Self::from_extracted(extracted)
     }
 }
 
@@ -475,12 +528,12 @@ struct UnrestrictedBinding {
 }
 
 /// The module facts every permission check reads. Workers share one context.
-struct PermissionsContext<'a> {
+struct PermissionsContext<'m, 'g> {
     bare_inputs: std::sync::Arc<BareInputRows>,
-    module: &'a TerminalModule,
+    module: &'m TerminalModule,
     any_scalar_rules: bool,
-    governed_scalars: GovernedScalars<'a>,
-    graph: DescriptorRowView<'a>,
+    governed_scalars: GovernedScalars<'m>,
+    graph: DescriptorRowView<'g>,
     // All checked alternatives, including those without a policy route.
     checked_boundaries: std::sync::OnceLock<Vec<semantic_vocabulary::BoundaryMachineId>>,
     // Each public requirement accounts for every selected target body.
@@ -490,41 +543,38 @@ struct PermissionsContext<'a> {
     // Sorted private helpers that cannot be entered directly from outside a
     // package (never public, separately callable, or provider realizations).
     private_helpers: Vec<MachineId>,
-    /// The same rows sorted by machine, for lookup and for checking callers
-    /// in a fixed order.
-    by_id: Vec<&'a DescriptorMachine>,
     // One borrowed lookup serves this pass. Source declarations and
     // blocks keep their original order in the module.
-    declarations: Vec<(&'a TerminalMachine, Vec<&'a terminal_psi::Block>)>,
-    // These rows borrow original calls. No operand vectors, descriptor
-    // queries or transitive call paths are copied into this index.
+    declarations: Vec<(&'m TerminalMachine, Vec<&'m terminal_psi::Block>)>,
+    // Owned call summaries so adapted `DescriptorMachine` rows can be evicted
+    // between bounded waves without dangling references.
     incoming: Vec<(
         MachineId,
         MachineId,
         DescriptorPosition,
         terminal_psi::InvocationOwner,
-        IncomingAccess<'a>,
+        IncomingAccess,
     )>,
 }
 
-struct Permissions<'ctx, 'a> {
-    ctx: &'ctx PermissionsContext<'a>,
+struct Permissions<'ctx, 'm, 'g> {
+    ctx: &'ctx PermissionsContext<'m, 'g>,
     unrestricted: std::rc::Rc<UnrestrictedBranches>,
-    analysis: DescriptorAnalysis<'a>,
+    analysis: DescriptorAnalysis<'g>,
     unrestricted_bindings: FlatMap<UnrestrictedBinding, ()>,
     subject_callers: FlatMap<Subject, std::sync::Arc<SubjectCallers>>,
 }
 
-impl<'a> std::ops::Deref for Permissions<'_, 'a> {
-    type Target = PermissionsContext<'a>;
+impl<'m, 'g> std::ops::Deref for Permissions<'_, 'm, 'g> {
+    type Target = PermissionsContext<'m, 'g>;
 
     fn deref(&self) -> &Self::Target {
         self.ctx
     }
 }
 
-impl<'ctx, 'a> Permissions<'ctx, 'a> {
-    fn new(ctx: &'ctx PermissionsContext<'a>, analysis: DescriptorAnalysis<'a>) -> Self {
+impl<'ctx, 'm, 'g> Permissions<'ctx, 'm, 'g> {
+    fn new(ctx: &'ctx PermissionsContext<'m, 'g>, analysis: DescriptorAnalysis<'g>) -> Self {
         Self {
             ctx,
             unrestricted: std::rc::Rc::new(UnrestrictedBranches::new(BareParameters::new(
@@ -544,7 +594,7 @@ fn failure(machine: MachineId, detail: &'static str) -> StructuralQualificationE
         detail,
     }
 }
-impl<'a> PermissionsContext<'a> {
+impl<'m, 'g> PermissionsContext<'m, 'g> {
     fn direct_calling_signature(&self, boundary: semantic_vocabulary::BoundaryMachineId) -> bool {
         let Ok(signature) = self.module.boundary_calling_abi(boundary) else {
             return false;
@@ -598,10 +648,10 @@ impl<'a> PermissionsContext<'a> {
             )
         })
     }
-    fn machine(&self, identity: MachineId) -> Judged<&'a TerminalMachine> {
+    fn machine(&self, identity: MachineId) -> Judged<&'m TerminalMachine> {
         Ok(self.declarations[self.declaration(identity)?].0)
     }
-    fn block(&self, identity: MachineId, block: BlockId) -> Judged<&'a terminal_psi::Block> {
+    fn block(&self, identity: MachineId, block: BlockId) -> Judged<&'m terminal_psi::Block> {
         let blocks = &self.declarations[self.declaration(identity)?].1;
         sorted_index_by_u64_id(blocks, block.get(), |row| row.id.get())
             .map(|index| blocks[index])
@@ -612,7 +662,7 @@ impl<'a> PermissionsContext<'a> {
         caller: MachineId,
         position: DescriptorPosition,
         owner: terminal_psi::InvocationOwner,
-    ) -> Judged<terminal_psi::ModuleInvocationInputs<'a>> {
+    ) -> Judged<terminal_psi::ModuleInvocationInputs<'m>> {
         let block = self.block(caller, position.0)?;
         match owner {
             terminal_psi::InvocationOwner::Operation(id) => block.operations
@@ -629,18 +679,16 @@ impl<'a> PermissionsContext<'a> {
         }.ok_or_else(|| failure(caller,
             "memory access call has no supported original invocation"))
     }
-    fn descriptor(&self, identity: MachineId) -> Judged<&'a DescriptorMachine> {
-        sorted_index_by_u64_id(&self.by_id, identity.get(), |row| row.id.get())
-            .map(|index| self.by_id[index])
-            .ok_or_else(|| {
-                failure(
-                    identity,
-                    "the compiler cannot trace this value through its storage history",
-                )
-            })
+    fn descriptor(&self, identity: MachineId) -> Judged<&'g DescriptorMachine> {
+        self.graph.find(identity).ok_or_else(|| {
+            failure(
+                identity,
+                "the compiler cannot trace this value through its storage history",
+            )
+        })
     }
 }
-impl<'a> Permissions<'_, 'a> {
+impl<'m, 'g> Permissions<'_, 'm, 'g> {
     fn callers_with_root(
         &mut self,
         subject: &Subject,

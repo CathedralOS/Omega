@@ -725,11 +725,11 @@ pub(crate) mod tests {
                 place: PlaceId::new(1).unwrap(),
                 structural_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                qualification_establishments: Vec::new(),
-                claims: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
+                claims: Vec::new().into(),
             };
             let expected = BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
                 structural_type,
@@ -742,7 +742,7 @@ pub(crate) mod tests {
                     crate::boundary::effects::boundary_predicates::tests::idle_boundary();
                 boundary.result = expected.clone();
                 let operation_result =
-                    OperationResult::Structural(std::sync::Arc::new(declaration.clone()));
+                    OperationResult::Structural(terminal_psi::SlabItem::new(declaration.clone()));
                 assert!(
                     execution
                         .preflight_boundary_result(&boundary, &operation_result)
@@ -840,7 +840,7 @@ pub(crate) mod tests {
                 })
             };
             let accepted = execution.commit_boundary_result(
-                &OperationResult::Structural(std::sync::Arc::new(declaration.clone())),
+                &OperationResult::Structural(terminal_psi::SlabItem::new(declaration.clone())),
                 &expected,
                 response,
             );
@@ -924,11 +924,11 @@ pub(crate) mod tests {
                     place: PlaceId::new(1).unwrap(),
                     structural_type,
                     multiplicity: StructuralMultiplicity::Unrestricted,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                    qualification_establishments: Vec::new(),
-                    claims: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
+                    qualification_establishments: Vec::new().into(),
+                    claims: Vec::new().into(),
                 };
                 let expected =
                     BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
@@ -949,7 +949,7 @@ pub(crate) mod tests {
                     )
                 };
                 let accepted = execution.commit_boundary_result(
-                    &OperationResult::Structural(std::sync::Arc::new(declaration.clone())),
+                    &OperationResult::Structural(terminal_psi::SlabItem::new(declaration.clone())),
                     &expected,
                     response,
                 );
@@ -983,7 +983,7 @@ pub(crate) mod tests {
                     assert!(
                         execution
                             .commit_boundary_result(
-                                &OperationResult::Structural(std::sync::Arc::new(
+                                &OperationResult::Structural(terminal_psi::SlabItem::new(
                                     declaration.clone()
                                 )),
                                 &expected,
@@ -1131,11 +1131,11 @@ pub(crate) mod tests {
             place,
             structural_type: opaque_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            claims: Vec::new(),
-            qualification_establishments: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            claims: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
         };
         let expected_opaque =
             BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
@@ -1147,7 +1147,7 @@ pub(crate) mod tests {
         assert!(
             bounded
                 .commit_boundary_result(
-                    &OperationResult::Structural(std::sync::Arc::new(result_declaration)),
+                    &OperationResult::Structural(terminal_psi::SlabItem::new(result_declaration)),
                     &expected_opaque,
                     TerminalEffectResult::Structural(TerminalStructuralValue {
                         opaque_identity: 99,
@@ -1289,11 +1289,11 @@ pub(crate) mod tests {
                 place: PlaceId::new(1).unwrap(),
                 structural_type: structural_type_id,
                 multiplicity: StructuralMultiplicity::Unrestricted,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-                claims: Vec::new(),
-                qualification_establishments: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+                claims: Vec::new().into(),
+                qualification_establishments: Vec::new().into(),
             };
             let expected = BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
                 structural_type: structural_type_id,
@@ -1302,7 +1302,7 @@ pub(crate) mod tests {
                 projected_qualifications: Vec::new(),
             });
             let result = execution.commit_boundary_result(
-                &OperationResult::Structural(std::sync::Arc::new(declaration)),
+                &OperationResult::Structural(terminal_psi::SlabItem::new(declaration)),
                 &expected,
                 TerminalEffectResult::Structural(TerminalStructuralValue::minted(
                     7,

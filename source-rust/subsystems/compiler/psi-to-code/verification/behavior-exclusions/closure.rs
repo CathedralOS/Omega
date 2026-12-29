@@ -1552,7 +1552,7 @@ mod boundary_reach_tests {
                 entry,
                 Terminator::ReturnUnit {
                     edge,
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             ),
             machine(
@@ -1574,7 +1574,7 @@ mod boundary_reach_tests {
         // still answer for the original operation retained in the published input.
         module.machines[1].blocks[0].terminator = Terminator::ReturnUnit {
             edge,
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         };
         let exclusions =
             BehaviorExclusions::from_selections([BehaviorExclusion::CrashCause(CrashCause::Trap)]);
@@ -1880,7 +1880,7 @@ mod boundary_reach_tests {
                 Vec::new(),
                 Terminator::ReturnUnit {
                     edge,
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             )]
             .into(),
@@ -2049,7 +2049,7 @@ mod boundary_reach_tests {
                 Vec::new(),
                 Terminator::ReturnUnit {
                     edge,
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             );
             entry_block.operations = operations;
@@ -2082,13 +2082,13 @@ mod boundary_reach_tests {
             OperationKind::CallMachine {
                 callee: ValueId::new(1).unwrap(),
                 contract,
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
             },
         );
         module.machines = vec![

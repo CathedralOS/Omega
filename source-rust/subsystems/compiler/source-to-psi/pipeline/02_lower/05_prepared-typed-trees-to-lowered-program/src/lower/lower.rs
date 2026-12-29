@@ -228,7 +228,7 @@ pub(crate) fn machine_with_read_only_qualifications(
     // Bodyless requirements keep only their signature and drop the entry block.
     if requirement {
         lowering.blocks = IdTable::default();
-        lowering.sources.blocks = IdTable::default();
+        lowering.sources.blocks = Default::default();
     } else if component.is_empty() {
         // Acyclic machines still check well-formedness of any authored ranking measure.
         lowering.begin_ranking(id)?;
@@ -435,7 +435,7 @@ fn contract_header(
     outcome: &Outcome,
 ) -> MachineContract {
     MachineContract {
-        selected_application: None,
+        selected_application: Default::default(),
         parameters: formals.scalars,
         parameter_order: formals.order,
         structural_parameters: formals.records,
@@ -732,9 +732,9 @@ impl Lowering<'_> {
                     structural_type: referent,
                     multiplicity: StructuralMultiplicity::Unrestricted,
                     access: places::borrowed_access(borrowed.access),
-                    qualifications,
-                    projected_qualifications,
-                    additional_input_qualifications: Vec::new(),
+                    qualifications: qualifications.into(),
+                    projected_qualifications: projected_qualifications.into(),
+                    additional_input_qualifications: terminal_psi::ThinList::new(),
                 });
                 formals.order.push(BoundaryParameterKind::Structural);
                 self.borrowed_roots
@@ -801,9 +801,9 @@ impl Lowering<'_> {
                         structural_type: record,
                         multiplicity: self.records.multiplicity(record, self.id)?,
                         access: StructuralAccess::Owned,
-                        qualifications,
-                        projected_qualifications,
-                        additional_input_qualifications: Vec::new(),
+                        qualifications: qualifications.into(),
+                        projected_qualifications: projected_qualifications.into(),
+                        additional_input_qualifications: terminal_psi::ThinList::new(),
                     });
                     formals.order.push(BoundaryParameterKind::Structural);
                     *self.slot_mut(position)? = Some(Bound::Record(place));
@@ -855,9 +855,9 @@ impl Lowering<'_> {
                     place,
                     structural_type: record,
                     multiplicity: self.records.multiplicity(record, self.id)?,
-                    qualifications,
-                    projected_qualifications,
-                    reference_sources: Vec::new(),
+                    qualifications: qualifications.into(),
+                    projected_qualifications: projected_qualifications.into(),
+                    reference_sources: terminal_psi::ThinList::new(),
                 })
             }
         };
@@ -1016,11 +1016,11 @@ fn successor(edge: EdgeId, target: BlockId, arguments: Vec<ValueId>) -> Successo
     SuccessorEdge {
         edge,
         target,
-        arguments,
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        cleanup_actions: Vec::new(),
+        arguments: arguments.into(),
+        erased_arguments: terminal_psi::ThinList::new(),
+        erased_proof_arguments: terminal_psi::ThinList::new(),
+        structural_arguments: terminal_psi::ThinList::new(),
+        cleanup_actions: terminal_psi::ThinList::new(),
     }
 }
 
@@ -1143,7 +1143,6 @@ impl<'a> Lowering<'a> {
             .sources
             .blocks
             .get(entry)
-            .copied()
             .ok_or_else(|| self.internal("a body entry has no source correspondence"))?;
         let source = match source {
             terminal_check_tables::program::SourceOrigin::Authored(span) => {
@@ -1709,7 +1708,7 @@ impl<'a> Lowering<'a> {
                 if !has_runtime_arguments && !has_invariant {
                     continue;
                 }
-                let source = *self
+                let source = self
                     .sources
                     .edges
                     .get(edge)
@@ -1810,7 +1809,7 @@ impl<'a> Lowering<'a> {
                 return Err(self.internal("a block was left without a terminator"));
             };
             let mut block = Block::plain(block, block_parameters, terminator);
-            block.erased_scalar_formals = std::mem::take(&mut draft.erased_scalar_formals);
+            block.erased_scalar_formals = std::mem::take(&mut draft.erased_scalar_formals).into();
             block.structural_parameters = std::mem::take(&mut draft.structural_parameters).into();
             block.assembly_exit = draft.assembly_exit.take();
             block.operations = operations.into();

@@ -314,9 +314,9 @@ mod tests {
             structural_type: StructuralTypeId::new(1).unwrap(),
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::SharedBorrow,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         };
         let block = TargetControlBlock {
             block: BlockId::new(1).unwrap(),
@@ -344,7 +344,7 @@ mod tests {
             parameter: place(parameter),
             argument: StructuralArgument {
                 place: place(source),
-                path: Vec::new(),
+                path: Vec::new().into(),
                 access: StructuralAccess::SharedBorrow,
             },
         };

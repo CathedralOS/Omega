@@ -298,10 +298,10 @@ fn owned_result(
         place,
         structural_type: record,
         multiplicity,
-        qualifications,
-        projected_qualifications,
-        additional_input_qualifications: Vec::new(),
-        qualification_establishments: Vec::new(),
-        claims: Vec::new(),
+        qualifications: qualifications.into(),
+        projected_qualifications: projected_qualifications.into(),
+        additional_input_qualifications: terminal_psi::ThinList::new(),
+        qualification_establishments: terminal_psi::ThinList::new(),
+        claims: terminal_psi::ThinList::new(),
     }
 }

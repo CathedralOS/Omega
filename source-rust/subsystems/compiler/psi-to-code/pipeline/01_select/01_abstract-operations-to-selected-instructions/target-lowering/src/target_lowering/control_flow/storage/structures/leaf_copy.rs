@@ -44,7 +44,7 @@ pub(crate) fn transport<'a>(
             source,
             package_storage_type,
         } => {
-            owned_path = source.path.clone().into();
+            owned_path = source.path.to_vec().into();
             (
                 *psi_operation,
                 result,
@@ -60,7 +60,7 @@ pub(crate) fn transport<'a>(
             source,
             ..
         } => {
-            owned_path = source.path.clone().into();
+            owned_path = source.path.to_vec().into();
             (
                 *psi_operation,
                 result,

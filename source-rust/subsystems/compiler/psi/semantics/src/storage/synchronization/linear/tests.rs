@@ -52,9 +52,9 @@ fn module_with_token(name: &str) -> TerminalModule {
                 } else {
                     StructuralAccess::SharedBorrow
                 },
-                qualifications: vec![],
-                projected_qualifications: vec![],
-                additional_input_qualifications: vec![],
+                qualifications: vec![].into(),
+                projected_qualifications: vec![].into(),
+                additional_input_qualifications: vec![].into(),
             });
     }
     module.identities = identities.build();
@@ -101,11 +101,11 @@ fn a_loop_cannot_keep_an_obligation_or_receiver_without_a_rank() {
         module.machines[0].blocks[0].terminator = Terminator::Jump {
             edge: EdgeId::new(1).unwrap(),
             target: BlockId::new(1).unwrap(),
-            arguments: vec![],
-            erased_arguments: vec![],
-            erased_proof_arguments: vec![],
-            structural_arguments: vec![],
-            cleanup_actions: vec![],
+            arguments: vec![].into(),
+            erased_arguments: vec![].into(),
+            erased_proof_arguments: vec![].into(),
+            structural_arguments: vec![].into(),
+            cleanup_actions: vec![].into(),
         };
         assert_eq!(verdict(&module), Some(ProgressFailure::TokenBackEdge));
     }
@@ -114,26 +114,27 @@ fn a_loop_cannot_keep_an_obligation_or_receiver_without_a_rank() {
 fn acquire() -> Operation {
     Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
             place: PlaceId::new(3).unwrap(),
             structural_type: StructuralTypeId::new(1).unwrap(),
             multiplicity: StructuralMultiplicity::Linear,
-            qualifications: vec![],
-            projected_qualifications: vec![],
-            additional_input_qualifications: vec![],
-            qualification_establishments: vec![],
-            claims: vec![],
+            qualifications: vec![].into(),
+            projected_qualifications: vec![].into(),
+            additional_input_qualifications: vec![].into(),
+            qualification_establishments: vec![].into(),
+            claims: vec![].into(),
         })),
         OperationKind::CallStructural {
             callee: MachineId::new(2).unwrap(),
             structural_arguments: vec![StructuralArgument::whole(
                 PlaceId::new(2).unwrap(),
                 StructuralAccess::SharedBorrow,
-            )],
-            claim_transfers: vec![],
-            requirement_obligations: vec![],
-            crash_continuations: vec![],
-            selected_evidence: vec![],
+            )]
+            .into(),
+            claim_transfers: vec![].into(),
+            requirement_obligations: vec![].into(),
+            crash_continuations: vec![].into(),
+            selected_evidence: vec![].into(),
         },
     )
 }
@@ -161,10 +162,10 @@ fn an_imported_wait_is_checked_against_the_callers_mask() {
             OperationResult::Unit,
             OperationKind::BoundaryCall {
                 boundary: BoundaryMachineId::new(1).unwrap(),
-                arguments: vec![],
-                structural_arguments: vec![],
-                completion_receipts: vec![],
-                requirement_obligations: vec![],
+                arguments: vec![].into(),
+                structural_arguments: vec![].into(),
+                completion_receipts: vec![].into(),
+                requirement_obligations: vec![].into(),
             },
         ));
     let failure = token_wait_failure(
@@ -194,18 +195,18 @@ fn a_sparse_callee_retains_the_callers_guard_until_consumption() {
             OperationResult::Unit,
             OperationKind::CallUnit {
                 callee: MachineId::new(callee).unwrap(),
-                arguments: vec![],
-                erased_arguments: vec![],
-                erased_proof_arguments: vec![],
+                arguments: vec![].into(),
+                erased_arguments: vec![].into(),
+                erased_proof_arguments: vec![].into(),
                 structural_arguments,
-                claim_transfers: vec![],
-                requirement_obligations: vec![],
-                crash_continuations: vec![],
+                claim_transfers: vec![].into(),
+                requirement_obligations: vec![].into(),
+                crash_continuations: vec![].into(),
             },
         )
     };
     module.machines.push(callee);
-    module.machines[0].blocks[0].operations = vec![call(2, 29, vec![])].into();
+    module.machines[0].blocks[0].operations = vec![call(2, 29, vec![].into())].into();
     assert_eq!(verdict(&module), Some(ProgressFailure::TokenCrash));
     module.machines[0].blocks[0].operations.insert(
         0,
@@ -215,7 +216,8 @@ fn a_sparse_callee_retains_the_callers_guard_until_consumption() {
             vec![StructuralArgument::whole(
                 PlaceId::new(1).unwrap(),
                 StructuralAccess::Owned,
-            )],
+            )]
+            .into(),
         ),
     );
     assert_eq!(verdict(&module), None);
@@ -231,10 +233,10 @@ fn an_ambiguous_import_fails_at_the_receiving_operation() {
             OperationResult::Unit,
             OperationKind::BoundaryCall {
                 boundary: BoundaryMachineId::new(1).unwrap(),
-                arguments: vec![],
-                structural_arguments: vec![],
-                completion_receipts: vec![],
-                requirement_obligations: vec![],
+                arguments: vec![].into(),
+                structural_arguments: vec![].into(),
+                completion_receipts: vec![].into(),
+                requirement_obligations: vec![].into(),
             },
         ));
     let failure = token_wait_failure(
@@ -329,10 +331,10 @@ fn fallible_wait_wake_boundary_reports_recoverable_crash_before_unchecked_wait_w
                 OperationResult::Unit,
                 OperationKind::BoundaryCall {
                     boundary: boundary_id,
-                    arguments: vec![],
-                    structural_arguments: vec![],
-                    completion_receipts: vec![],
-                    requirement_obligations: vec![],
+                    arguments: vec![].into(),
+                    structural_arguments: vec![].into(),
+                    completion_receipts: vec![].into(),
+                    requirement_obligations: vec![].into(),
                 },
             ));
         token_wait_failure(

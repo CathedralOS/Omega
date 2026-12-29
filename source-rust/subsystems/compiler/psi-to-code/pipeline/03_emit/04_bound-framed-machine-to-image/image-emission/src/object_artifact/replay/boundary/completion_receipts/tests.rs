@@ -54,7 +54,7 @@ fn receipt(claim: u64, argument_index: u32) -> CompletionReceipt {
     CompletionReceipt {
         claim: ClaimId::new(claim).expect("claim"),
         argument_index,
-        path: Vec::new(),
+        path: Vec::new().into(),
     }
 }
 
@@ -62,7 +62,7 @@ fn argument(place: u64) -> StructuralArgument {
     StructuralArgument {
         access: terminal_psi::StructuralAccess::Owned,
         place: semantic_vocabulary::PlaceId::new(place).expect("place"),
-        path: Vec::new(),
+        path: Vec::new().into(),
     }
 }
 
@@ -73,7 +73,7 @@ fn source(claim: u64, place: u64) -> CompletionClaimSource {
         entry: Some(terminal_psi::EntryClaim {
             claim,
             input: semantic_vocabulary::PlaceId::new(place).expect("place"),
-            path: Vec::new(),
+            path: Vec::new().into(),
         }),
         content: None,
     }
@@ -128,10 +128,11 @@ fn exact_completion_receipt_custody_replays_the_claim_catalog() {
     let projected = StructuralArgument {
         access: terminal_psi::StructuralAccess::Owned,
         place: semantic_vocabulary::PlaceId::new(1).expect("place"),
-        path: vec![StructuralPathSegment::FixedIndex(2)],
+        path: vec![StructuralPathSegment::FixedIndex(2)].into(),
     };
     let mut entry_projection = source(1, 1);
-    entry_projection.entry.as_mut().unwrap().path = vec![StructuralPathSegment::FixedIndex(1)];
+    entry_projection.entry.as_mut().unwrap().path =
+        vec![StructuralPathSegment::FixedIndex(1)].into();
     assert!(!completion_receipts_have_exact_custody(
         &Default::default(),
         std::slice::from_ref(&projected),
@@ -172,7 +173,7 @@ fn exact_completion_receipt_custody_replays_the_claim_catalog() {
     combined.entry = Some(terminal_psi::EntryClaim {
         claim,
         input: semantic_vocabulary::PlaceId::new(1).expect("place"),
-        path: vec![StructuralPathSegment::FixedIndex(1)],
+        path: vec![StructuralPathSegment::FixedIndex(1)].into(),
     });
     assert!(completion_receipts_have_exact_custody(
         &Default::default(),
@@ -201,7 +202,8 @@ fn complete_custody_replay_preserves_validation_precedence() {
     let mut arguments = invalid_argument.arguments.to_vec();
     arguments[0].path = vec![StructuralPathSegment::Field(
         terminal_psi::TerminalIdentityIndex(0),
-    )];
+    )]
+    .into();
     invalid_argument.arguments = arguments.into();
     let mut receipts = invalid_argument.completion_receipts.to_vec();
     receipts[0].argument_index = 2;

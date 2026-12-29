@@ -1195,7 +1195,7 @@ mod tests {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: EdgeId::new(1).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         );
         block.operations.push(Operation::unsuspended(
@@ -1203,10 +1203,10 @@ mod tests {
             OperationResult::Unit,
             OperationKind::BoundaryCall {
                 boundary: boundary_id,
-                arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                completion_receipts: Vec::new(),
-                requirement_obligations: Vec::new(),
+                arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                completion_receipts: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
             },
         ));
         let machine = TerminalMachine {

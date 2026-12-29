@@ -120,7 +120,7 @@ mod tests {
                     record: ty(7),
                     subject: StructuralArgument {
                         place: place(1),
-                        path: vec![],
+                        path: vec![].into(),
                         access: StructuralAccess::SharedBorrow,
                     },
                     witnesses: vec![ty(2)],

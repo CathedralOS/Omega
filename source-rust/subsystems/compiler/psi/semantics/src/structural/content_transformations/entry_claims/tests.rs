@@ -77,9 +77,9 @@ fn input(position: u32, carrier: StructuralTypeId) -> StructuralParameterDeclara
         structural_type: carrier,
         multiplicity: StructuralMultiplicity::Linear,
         access: StructuralAccess::Owned,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }
 }
 
@@ -89,7 +89,7 @@ fn qualified_entry_content_uses_the_actual_owned_input_and_revision() {
     let domains = [owner(1, types[0].id), owner(2, types[0].id)];
     let mut contract = MachineContract::empty(id(1));
     contract.structural_parameters = vec![input(0, types[0].id), input(1, types[0].id)];
-    contract.structural_parameters[1].qualifications = vec![id(1), id(2)];
+    contract.structural_parameters[1].qualifications = vec![id(1), id(2)].into();
     crate::plain_affine::publish_contract_claims(&mut contract, &types).unwrap();
     let derive = |contract: &MachineContract| {
         declared_entry_contents(&types, &domains, &Default::default(), contract)

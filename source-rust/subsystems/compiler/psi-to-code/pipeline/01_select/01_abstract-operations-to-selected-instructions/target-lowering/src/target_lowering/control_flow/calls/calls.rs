@@ -954,9 +954,9 @@ pub(crate) fn structural_argument(
         structural_type: formal.structural_type,
         multiplicity: formal.multiplicity,
         access: formal.access,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: terminal_psi::ThinList::new(),
+        projected_qualifications: terminal_psi::ThinList::new(),
+        additional_input_qualifications: terminal_psi::ThinList::new(),
     };
     let destination = &TargetStructuralParameter {
         place: argument.place,

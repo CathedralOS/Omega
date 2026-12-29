@@ -208,7 +208,7 @@ pub(super) fn prepare(
                 operation.result
             )));
         }
-        let arguments: Vec<terminal_psi::StructuralArgument> = structural_arguments.clone();
+        let arguments: Vec<terminal_psi::StructuralArgument> = structural_arguments.to_vec();
         if arguments.len() != declaration.structural_parameters.len() {
             return Err("installation must retain all six or seven ordinary operands".into());
         }

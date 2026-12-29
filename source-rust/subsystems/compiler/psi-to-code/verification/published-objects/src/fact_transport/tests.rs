@@ -99,7 +99,7 @@ pub(super) fn sample_terminal_module_with_contract()
             Terminator::Return {
                 edge: EdgeId::new(1).unwrap(),
                 value: index_parameter,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         )]
         .into(),

@@ -174,15 +174,7 @@ impl HashedPremises {
 
 /// Kernel-verified Pass 1 proof for one `ArrivalInvariant` obligation kept in
 /// memory until Pass 2 finishes re-checking the optimized body.
-pub(crate) struct PassOneArrivalCertificate {
-    pub(crate) obligation: ObligationId,
-    pub(crate) edge_scalar_arguments: Box<[ValueId]>,
-    pub(crate) has_erased_arguments: bool,
-    pub(crate) goal: Proposition,
-    pub(crate) assumptions: std::sync::Arc<[Proposition]>,
-    pub(crate) axioms: std::sync::Arc<[Proposition]>,
-    pub(crate) proof_evidence: ProofEvidenceEnvelope,
-}
+pub(crate) type PassOneArrivalCertificate = terminal_codec::proof_ledger::ArrivalCertificateRecord;
 
 /// Settled Pass 1 join predicates and arrival certificates kept in memory only
 /// for machines that Pass 2 re-checks after optimization. Every Pass 2 arrival
@@ -190,6 +182,47 @@ pub(crate) struct PassOneArrivalCertificate {
 pub(crate) struct PassOneJoinWitness {
     pub(crate) settled_predicates: std::sync::Arc<[(BlockId, Proposition)]>,
     pub(crate) arrival_certificates: std::sync::Arc<[PassOneArrivalCertificate]>,
+}
+
+/// Compact per-machine join witness held across optimization until Pass 2
+/// either drops it (for whole-machine reused slots) or decodes it lazily.
+pub(crate) enum CompressedPassOneJoinWitness {
+    Compressed(Box<[u8]>),
+    Raw(PassOneJoinWitness),
+}
+
+impl CompressedPassOneJoinWitness {
+    fn compress(witness: PassOneJoinWitness) -> Self {
+        match terminal_codec::proof_ledger::encode_join_witness_blob(
+            &witness.settled_predicates,
+            &witness.arrival_certificates,
+        ) {
+            Some(blob) => Self::Compressed(blob.into_boxed_slice()),
+            None => Self::Raw(witness),
+        }
+    }
+
+    fn rehome_on_coordinator(&mut self) {
+        if let Self::Compressed(blob) = self
+            && !blob.is_empty()
+        {
+            *blob = blob.to_vec().into_boxed_slice();
+        }
+    }
+
+    fn into_witness(self) -> Option<PassOneJoinWitness> {
+        match self {
+            Self::Compressed(blob) => {
+                let (settled_predicates, arrival_certificates) =
+                    terminal_codec::proof_ledger::decode_join_witness_blob(&blob)?;
+                Some(PassOneJoinWitness {
+                    settled_predicates,
+                    arrival_certificates,
+                })
+            }
+            Self::Raw(witness) => Some(witness),
+        }
+    }
 }
 
 /// Accepted Pass 1 per-machine snapshot surviving until the optimizer reports changes.
@@ -200,7 +233,7 @@ pub(crate) struct PassOneSnapshotSlot {
     /// Per-machine Pass 1 seals compressed inline on the worker thread so Pass
     /// 1 never retains ~250 MiB of unpacked `ProofNode` trees across optimization.
     pub(crate) seals: Option<PassOneMachineSeals>,
-    pub(crate) join_witness: Option<PassOneJoinWitness>,
+    pub(crate) join_witness: Option<CompressedPassOneJoinWitness>,
     pub(crate) prepared_reuse: Option<preparation::PassOnePreparedReuse>,
     pub(crate) pass_one_context: Option<std::sync::Arc<semantic_vocabulary::PropositionContext>>,
 }
@@ -242,9 +275,6 @@ impl PassOneMachineSeals {
                 blob: Box::default(),
             };
         }
-        if seals.len() <= 32 {
-            return Self::Raw(seals.into_boxed_slice());
-        }
         match terminal_codec::proof_ledger::encode_machine_seals_blob(slot, &seals) {
             Some((count, blob)) => Self::Compressed {
                 count,
@@ -261,6 +291,14 @@ impl PassOneMachineSeals {
                 terminal_codec::proof_ledger::decode_machine_seals_blob(slot, *count, blob)
             }
             Self::Raw(seals) => Some(seals.to_vec()),
+        }
+    }
+
+    fn rehome_on_coordinator(&mut self) {
+        if let Self::Compressed { blob, .. } = self
+            && !blob.is_empty()
+        {
+            *blob = blob.to_vec().into_boxed_slice();
         }
     }
 
@@ -287,7 +325,7 @@ pub(crate) struct PassOneMachineEntry {
 #[derive(Default)]
 pub(crate) struct PassOneReusePending {
     pub(crate) entry: Option<PassOneMachineEntry>,
-    pub(crate) join_witness: Option<PassOneJoinWitness>,
+    pub(crate) join_witness: Option<CompressedPassOneJoinWitness>,
     pub(crate) prepared_reuse: Option<preparation::PassOnePreparedReuse>,
     pub(crate) pass_one_context: Option<std::sync::Arc<semantic_vocabulary::PropositionContext>>,
 }
@@ -1588,7 +1626,10 @@ pub fn discharge_carrying(
 #[derive(Clone, Copy)]
 pub(crate) struct ElaborationView<'a> {
     pub(crate) module: &'a TerminalModule,
-    pub(crate) sources: &'a IdTable<MachineId, terminal_check_tables::program::MachineSources>,
+    pub(crate) sources: &'a terminal_check_tables::CheckingRows<
+        MachineId,
+        terminal_check_tables::program::MachineSources,
+    >,
     pub(crate) requirements: &'a [MachineId],
     pub(crate) nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
     pub(crate) schemas: &'a [terminal_check_tables::contracts::StaticSchemaQuestion],
@@ -1876,31 +1917,30 @@ pub(crate) struct DischargeExecutionContext<'a, 'r> {
     pub(crate) monitor: &'a crate::reports::slow_check::SlowCheckMonitor,
 }
 
-const HEAVY_WAVE_MACHINES: usize = 48;
+const HEAVY_WAVE_MACHINES: usize = 128;
+const HEAVY_WAVE_LIMIT: usize = 2 * HEAVY_WAVE_MACHINES;
 const DISCHARGE_WAVE_MACHINES: usize = 512;
 
-// The largest machines retain the most descriptor and proof state. Bound
-// their concurrency, then amortize wave setup and teardown over more of the
-// smaller jobs. Both transitions land on a complete wave boundary.
+// The largest machines retain the most descriptor and proof state. Run the
+// top heavy machines in two 128-machine waves (keeping all workers saturated
+// while capping concurrent monsters in `machine_batch`), then amortize wave
+// setup over 512-machine waves.
 fn discharge_waves<Row>(ranked: &[Row]) -> impl Iterator<Item = &[Row]> {
-    let (leading, remaining) = ranked.split_at(ranked.len().min(DISCHARGE_WAVE_MACHINES));
-    let (heavy, medium) = leading.split_at(leading.len().min(4 * HEAVY_WAVE_MACHINES));
+    let (heavy, tail) = ranked.split_at(ranked.len().min(HEAVY_WAVE_LIMIT));
     heavy
         .chunks(HEAVY_WAVE_MACHINES)
-        .chain(medium.chunks(DISCHARGE_WAVE_MACHINES))
-        .chain(remaining.chunks(DISCHARGE_WAVE_MACHINES))
+        .chain(tail.chunks(DISCHARGE_WAVE_MACHINES))
 }
 
 #[test]
 fn discharge_waves_keep_rank_order_across_group_boundaries() {
-    for count in [0, 1, 48, 49, 191, 192, 193, 511, 512, 513, 1025] {
+    for count in [0, 1, 127, 128, 129, 255, 256, 257, 767, 768, 769, 1281] {
         let ranked: Vec<_> = (0..count).collect();
         let mut offset = 0;
         for wave in discharge_waves(&ranked) {
             let width: usize = match offset {
-                0..192 => 48,
-                192..512 => 320,
-                512.. => 512,
+                0..HEAVY_WAVE_LIMIT => HEAVY_WAVE_MACHINES,
+                HEAVY_WAVE_LIMIT.. => DISCHARGE_WAVE_MACHINES,
             };
             assert_eq!(wave.len(), width.min(count - offset));
             assert_eq!(wave, &ranked[offset..offset + wave.len()]);
@@ -2038,6 +2078,14 @@ pub(crate) fn finish_discharge_with_reuse(
             reusable_analyses: None,
         });
     }
+    enum MachineOutcomeSeals {
+        Ready(Vec<ObligationEvidenceSeal>),
+        Compressed {
+            machine: MachineId,
+            slot: usize,
+            seals: PassOneMachineSeals,
+        },
+    }
     enum StreamedMachineOutcome {
         ReferenceError(terminal_semantics::reference_ends::Error),
         Skipped,
@@ -2049,14 +2097,14 @@ pub(crate) fn finish_discharge_with_reuse(
         },
         Checked {
             machine: MachineDischarge,
-            seals: Vec<ObligationEvidenceSeal>,
+            seals: MachineOutcomeSeals,
             facts: Option<checked_program::CheckedSemanticFacts>,
             capture: Option<(
                 usize,
                 PassOneMachineSnapshot,
                 Option<std::sync::Arc<[(EdgeId, PlaceId)]>>,
                 Option<PassOneMachineSeals>,
-                Option<PassOneJoinWitness>,
+                Option<CompressedPassOneJoinWitness>,
                 Option<preparation::PassOnePreparedReuse>,
             )>,
             unavailable: Vec<crate::verdict::UnestablishedUse>,
@@ -2248,7 +2296,7 @@ pub(crate) fn finish_discharge_with_reuse(
                     release_accepted_machine_tables(tables, retention, !inputs.branches.is_empty());
                     return Ok(StreamedMachineOutcome::Checked {
                         machine: reused_discharge,
-                        seals: reused_seals,
+                        seals: MachineOutcomeSeals::Ready(reused_seals),
                         facts: None,
                         capture: None,
                         unavailable: Vec::new(),
@@ -2287,40 +2335,42 @@ pub(crate) fn finish_discharge_with_reuse(
                         && call_witnesses.as_slice() == entry.snapshot.call_witnesses.as_ref();
                     if analyses_match && let Some(reused) = pending_guard.entry.take() {
                         drop(pending_guard);
-                        if let Some(reused_seals) = reused.seals.into_seals(machine_slot) {
-                            if let Some(machine_proofs) = batch
-                                .as_ref()
-                                .and_then(|batch| batch.machines.get(machine_slot))
-                            {
-                                machine_proofs.mark_pass_reused();
-                            }
-                            pass_hits.fetch_add(1, Ordering::Relaxed);
-                            drop(owned_formed);
-                            release_accepted_machine_tables(
-                                tables,
-                                retention,
-                                !inputs.branches.is_empty(),
-                            );
-                            let discharge = reused.discharge.unwrap_or_else(|| MachineDischarge {
-                                verdicts: tables.obligations.map(|_, _| Ok(Discharged::Verified)),
-                                uses: Vec::new(),
-                                windows: Vec::new(),
-                                #[cfg(any(test, feature = "test-support"))]
-                                weakened_joins: Vec::new(),
-                                conflicts: Vec::new(),
-                                counterexamples: Vec::new(),
-                                branch_warnings: branch_warnings::Deferred::default(),
-                                reused_seals: Vec::new(),
-                            });
-                            return Ok(StreamedMachineOutcome::Checked {
-                                machine: discharge,
-                                seals: reused_seals,
-                                facts: reused.facts,
-                                capture: None,
-                                unavailable: Vec::new(),
-                                prelude_affine: None,
-                            });
+                        if let Some(machine_proofs) = batch
+                            .as_ref()
+                            .and_then(|batch| batch.machines.get(machine_slot))
+                        {
+                            machine_proofs.mark_pass_reused();
                         }
+                        pass_hits.fetch_add(1, Ordering::Relaxed);
+                        drop(owned_formed);
+                        release_accepted_machine_tables(
+                            tables,
+                            retention,
+                            !inputs.branches.is_empty(),
+                        );
+                        let discharge = reused.discharge.unwrap_or_else(|| MachineDischarge {
+                            verdicts: tables.obligations.map(|_, _| Ok(Discharged::Verified)),
+                            uses: Vec::new(),
+                            windows: Vec::new(),
+                            #[cfg(any(test, feature = "test-support"))]
+                            weakened_joins: Vec::new(),
+                            conflicts: Vec::new(),
+                            counterexamples: Vec::new(),
+                            branch_warnings: branch_warnings::Deferred::default(),
+                            reused_seals: Vec::new(),
+                        });
+                        return Ok(StreamedMachineOutcome::Checked {
+                            machine: discharge,
+                            seals: MachineOutcomeSeals::Compressed {
+                                machine: id,
+                                slot: machine_slot,
+                                seals: reused.seals,
+                            },
+                            facts: reused.facts,
+                            capture: None,
+                            unavailable: Vec::new(),
+                            prelude_affine: None,
+                        });
                     }
                     full_reuse_mismatched = true;
                 }
@@ -2458,7 +2508,7 @@ pub(crate) fn finish_discharge_with_reuse(
                             branch_warnings: branch_warnings::Deferred::default(),
                             reused_seals: Vec::new(),
                         },
-                        seals: Vec::new(),
+                        seals: MachineOutcomeSeals::Ready(Vec::new()),
                         facts: None,
                         capture: None,
                         unavailable: local_affine_unavailable,
@@ -2512,7 +2562,7 @@ pub(crate) fn finish_discharge_with_reuse(
                 } else {
                     (minted::MachineClaims::Module, None)
                 };
-                let (pass_one_joins, pass_one_prepared, pass_one_context) = reuse_ref
+                let (pass_one_joins_compressed, pass_one_prepared, pass_one_context) = reuse_ref
                     .and_then(|reuse| reuse.slots.get(machine_slot))
                     .and_then(|slot| {
                         let mut pending = slot.pending.lock().ok()?;
@@ -2523,6 +2573,8 @@ pub(crate) fn finish_discharge_with_reuse(
                         ))
                     })
                     .unwrap_or((None, None, None));
+                let pass_one_joins = pass_one_joins_compressed
+                    .and_then(CompressedPassOneJoinWitness::into_witness);
                 let used_pass_one_joins = pass_one_joins.is_some();
                 let used_pass_one_prepared = pass_one_prepared.is_some();
                 let summaries = ModuleCheckContext {
@@ -2710,6 +2762,8 @@ pub(crate) fn finish_discharge_with_reuse(
                 }
                 let (machine_capture, out_seals) = if let Some((snapshot, ends)) = captured_snapshot
                 {
+                    let compressed_joins =
+                        captured_join_witness.map(CompressedPassOneJoinWitness::compress);
                     if !capture_prelude {
                         let compressed =
                             PassOneMachineSeals::compress(machine_slot, machine_seals);
@@ -2719,7 +2773,7 @@ pub(crate) fn finish_discharge_with_reuse(
                                 snapshot,
                                 ends,
                                 Some(compressed),
-                                captured_join_witness,
+                                compressed_joins,
                                 captured_prepared,
                             )),
                             Vec::new(),
@@ -2731,7 +2785,7 @@ pub(crate) fn finish_discharge_with_reuse(
                                 snapshot,
                                 ends,
                                 None,
-                                captured_join_witness,
+                                compressed_joins,
                                 captured_prepared,
                             )),
                             machine_seals,
@@ -2742,17 +2796,34 @@ pub(crate) fn finish_discharge_with_reuse(
                 };
                 Ok(StreamedMachineOutcome::Checked {
                     machine: result,
-                    seals: out_seals,
+                    seals: MachineOutcomeSeals::Ready(out_seals),
                     facts: machine_facts,
                     capture: machine_capture,
                     unavailable: local_affine_unavailable,
                     prelude_affine,
                 })
             },
-            |rank, outcome| {
+            |rank, mut outcome| {
                 if let StreamedMachineOutcome::ReferenceError(error) = outcome {
                     wave_error.get_or_insert(error);
                     return;
+                }
+                if let StreamedMachineOutcome::Checked {
+                    capture: Some((_, _, ends, compressed_seals, compressed_joins, _)),
+                    ..
+                } = &mut outcome
+                {
+                    if let Some(seals) = compressed_seals.as_mut() {
+                        seals.rehome_on_coordinator();
+                    }
+                    if let Some(joins) = compressed_joins.as_mut() {
+                        joins.rehome_on_coordinator();
+                    }
+                    if let Some(ends_arc) = ends.as_mut()
+                        && !ends_arc.is_empty()
+                    {
+                        *ends_arc = std::sync::Arc::from(&**ends_arc);
+                    }
                 }
                 let (_, slot_index) = wave_chunk[rank];
                 outcome_slots[slot_index] = Some(outcome);
@@ -2779,10 +2850,11 @@ pub(crate) fn finish_discharge_with_reuse(
         if processed < total_machines {
             wave_analyses.evict_descriptor_rows();
             borrowed_storage_summaries.evict_validated_graphs();
-            // Return the large transient pages before another heavy wave.
-            if total_machines >= DISCHARGE_WAVE_MACHINES
-                && (processed <= DISCHARGE_WAVE_MACHINES || processed.is_multiple_of(2048))
-            {
+            // Reclaim peak wave descriptor state after the two heavy waves and
+            // every 2048 tail machines thereafter so allocator purges stay rare.
+            let should_purge = processed <= HEAVY_WAVE_LIMIT
+                || (processed - HEAVY_WAVE_LIMIT).is_multiple_of(4 * DISCHARGE_WAVE_MACHINES);
+            if total_machines >= DISCHARGE_WAVE_MACHINES && should_purge {
                 worker_budget::purge_phase_memory();
             }
         }
@@ -2833,7 +2905,7 @@ pub(crate) fn finish_discharge_with_reuse(
             }
             StreamedMachineOutcome::Checked {
                 machine,
-                seals: mut machine_seals,
+                seals: outcome_seals,
                 facts: machine_facts,
                 capture: machine_capture,
                 mut unavailable,
@@ -2847,7 +2919,27 @@ pub(crate) fn finish_discharge_with_reuse(
                     prelude_claims.push((machine_id, claims));
                 }
                 if earliest_discharge_failure.is_none() {
-                    seals.append(&mut machine_seals);
+                    match outcome_seals {
+                        MachineOutcomeSeals::Ready(mut machine_seals) => {
+                            seals.append(&mut machine_seals);
+                        }
+                        MachineOutcomeSeals::Compressed {
+                            machine: seal_machine,
+                            slot: seal_slot,
+                            seals: compressed,
+                        } => match compressed.into_seals(seal_slot) {
+                            Some(mut machine_seals) => seals.append(&mut machine_seals),
+                            None => {
+                                earliest_discharge_failure = Some(refusal(
+                                    RefusalReason::ForeignIdentity,
+                                    seal_machine,
+                                    Construct::Machine,
+                                    "pass 1 compressed obligation seals failed decoding",
+                                ));
+                                continue;
+                            }
+                        },
+                    }
                     if let (Some(collected), Some(mut extracted)) =
                         (&mut collected_facts, machine_facts)
                     {

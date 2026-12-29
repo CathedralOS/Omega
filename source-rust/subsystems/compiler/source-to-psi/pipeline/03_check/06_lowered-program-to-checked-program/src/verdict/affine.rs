@@ -408,7 +408,10 @@ pub(crate) fn compute_reference_ends(
 
 /// Convert a machine's affine unavailable-use findings into located diagnostics.
 pub(crate) fn locate_unavailable(
-    sources: &arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
+    sources: &terminal_check_tables::CheckingRows<
+        MachineId,
+        terminal_check_tables::program::MachineSources,
+    >,
     names: &terminal_check_tables::CheckingRows<
         MachineId,
         terminal_check_tables::names::MachineNames,

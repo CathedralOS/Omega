@@ -579,7 +579,7 @@ mod tests {
             } else {
                 Terminator::ReturnUnit {
                     edge,
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 }
             }
         };

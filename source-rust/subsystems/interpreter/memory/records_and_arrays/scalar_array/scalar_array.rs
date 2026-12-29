@@ -281,8 +281,8 @@ impl TerminalExecution<'_> {
         }
         let mut snapshot = self.scalar_array_snapshot(argument, parameter.structural_type)?;
         self.validate_scalar_array_qualifications(&snapshot, &parameter.qualifications)?;
-        snapshot.qualifications = parameter.qualifications.clone();
-        snapshot.projected_qualifications = parameter.projected_qualifications.clone();
+        snapshot.qualifications = parameter.qualifications.to_vec();
+        snapshot.projected_qualifications = parameter.projected_qualifications.to_vec();
         Ok(snapshot)
     }
 
@@ -613,12 +613,12 @@ impl TerminalExecution<'_> {
         });
         let mut packed = PackedScalarArrayValue::collect(
             result.structural_type,
-            result.qualifications.clone(),
+            result.qualifications.to_vec(),
             count,
             contents,
             self.account.as_ref(),
         )?;
-        packed.projected_qualifications = result.projected_qualifications.clone();
+        packed.projected_qualifications = result.projected_qualifications.to_vec();
         self.validate_structural_array_qualifications(
             packed.structural_type,
             &result.qualifications,

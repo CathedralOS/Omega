@@ -94,7 +94,7 @@ fn invocation_ceiling_cannot_be_changed_by_the_meter() {
     meter.replenish(100).unwrap();
     let edge = Terminator::ReturnUnit {
         edge: edge_id(3),
-        cleanup_actions: Vec::new(),
+        cleanup_actions: Vec::new().into(),
     };
     assert!(matches!(
         meter.charge_terminator(&edge),

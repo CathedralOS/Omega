@@ -771,7 +771,7 @@ impl<'a> super::super::Storage<'a> {
                             };
                             resolved
                         } else {
-                            value.path.clone()
+                            value.path.to_vec()
                         };
                         let dest_root_type = self.root_type(*destination, concerns)?;
                         let source_root_type = self.root_type(value.place, concerns)?;

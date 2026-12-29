@@ -452,7 +452,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             .declaration
             .as_ref()
             .and_then(|declaration| declaration.specialization.as_ref());
-        let Some(application) = &machine.closed_reach_application else {
+        let Some(application) = machine.closed_reach_application.as_ref() else {
             if declaration.is_some() {
                 return Err("checked specialization has no retained application");
             }

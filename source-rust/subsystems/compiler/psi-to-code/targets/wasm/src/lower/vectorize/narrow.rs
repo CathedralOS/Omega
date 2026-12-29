@@ -218,11 +218,11 @@ mod tests {
             place: PlaceId::new(place).unwrap(),
             structural_type: StructuralTypeId::new(1).unwrap(),
             multiplicity,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         }
     }
 
@@ -287,7 +287,7 @@ mod tests {
                         source: StructuralArgument {
                             place: slot.place,
                             access,
-                            path: Vec::new(),
+                            path: Vec::new().into(),
                         },
                         storage: Some(ReferenceStorageView {
                             byte_offset: offset_val,

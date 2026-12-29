@@ -150,7 +150,7 @@ fn source_declaration<'a>(
                 multiplicity: result.multiplicity,
                 access: StructuralAccess::Owned,
                 qualifications: result.qualifications.clone(),
-                projected_qualifications: Vec::new(),
+                projected_qualifications: terminal_psi::ThinList::new(),
                 additional_input_qualifications: result.additional_input_qualifications.clone(),
             }))
         }

@@ -1062,7 +1062,7 @@ impl TerminalExecution<'_> {
         }
         let mut view = owner.clone();
         view.structural_type = parameter.structural_type;
-        view.qualifications = parameter.qualifications.clone();
+        view.qualifications = parameter.qualifications.to_vec();
         let bytes = bytes.with_descriptor_home(view.clone());
         Ok(Some((view, ByteSequenceBinding::Immutable(bytes))))
     }
@@ -1093,8 +1093,8 @@ impl TerminalExecution<'_> {
 
         let parent_type = parent.structural_type;
         parent.structural_type = parameter.structural_type;
-        parent.qualifications = parameter.qualifications.clone();
-        parent.projected_qualifications = parameter.projected_qualifications.clone();
+        parent.qualifications = parameter.qualifications.to_vec();
+        parent.projected_qualifications = parameter.projected_qualifications.to_vec();
         parent.path.push(StructuralPathSegment::Field(identity));
 
         let binding = ByteSequenceBinding::MutableField {
@@ -1346,8 +1346,8 @@ impl TerminalExecution<'_> {
             }
         };
         parent.structural_type = parameter.structural_type;
-        parent.qualifications = parameter.qualifications.clone();
-        parent.projected_qualifications = parameter.projected_qualifications.clone();
+        parent.qualifications = parameter.qualifications.to_vec();
+        parent.projected_qualifications = parameter.projected_qualifications.to_vec();
         parent.path.push(StructuralPathSegment::Field(identity));
         let bytes = bytes.with_descriptor_home(parent.clone());
         Ok((parent, ByteSequenceBinding::Immutable(bytes)))

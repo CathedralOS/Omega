@@ -460,13 +460,13 @@ mod tests {
                 OperationResult::Unit,
                 OperationKind::CallUnit {
                     callee,
-                    arguments: Vec::new(),
-                    erased_arguments: Vec::new(),
-                    erased_proof_arguments: Vec::new(),
-                    structural_arguments: Vec::new(),
-                    claim_transfers: Vec::new(),
-                    requirement_obligations: vec![ObligationId::new(1).unwrap()],
-                    crash_continuations: Vec::new(),
+                    arguments: Vec::new().into(),
+                    erased_arguments: Vec::new().into(),
+                    erased_proof_arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    claim_transfers: Vec::new().into(),
+                    requirement_obligations: vec![ObligationId::new(1).unwrap()].into(),
+                    crash_continuations: Vec::new().into(),
                 },
             ));
 

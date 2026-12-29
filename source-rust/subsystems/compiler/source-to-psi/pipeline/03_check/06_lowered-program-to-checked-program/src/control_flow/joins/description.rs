@@ -1644,11 +1644,11 @@ mod dominance_row_index_tests {
             Terminator::Jump {
                 edge: edge_1,
                 target: block_2,
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                cleanup_actions: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                cleanup_actions: Vec::new().into(),
             },
         );
         block1.operations = vec![make_const(op1, value_1), make_const(op2, value_2)].into();
@@ -1658,7 +1658,7 @@ mod dominance_row_index_tests {
             Vec::new(),
             Terminator::ReturnUnit {
                 edge: edge_2,
-                cleanup_actions: Vec::new(),
+                cleanup_actions: Vec::new().into(),
             },
         );
 
@@ -1683,12 +1683,12 @@ mod dominance_row_index_tests {
         let e1_check = tables.edges.push(EdgeRow {
             source: block_1,
             destination: Destination::Block(block_2),
-            dispositions: Vec::new(),
+            dispositions: Default::default(),
         });
         let e2_check = tables.edges.push(EdgeRow {
             source: block_2,
             destination: Destination::Return,
-            dispositions: Vec::new(),
+            dispositions: Default::default(),
         });
         assert_eq!(e1_check, edge_1);
         assert_eq!(e2_check, edge_2);

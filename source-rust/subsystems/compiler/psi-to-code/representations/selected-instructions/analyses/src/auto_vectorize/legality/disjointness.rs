@@ -1305,7 +1305,7 @@ mod tests {
                                 parameter: source_place,
                                 argument: StructuralArgument {
                                     place: root_place,
-                                    path: Vec::new(),
+                                    path: Vec::new().into(),
                                     access: StructuralAccess::SharedBorrow,
                                 },
                             },
@@ -1322,7 +1322,7 @@ mod tests {
                                 parameter: dst_place,
                                 argument: StructuralArgument {
                                     place: root_place,
-                                    path: Vec::new(),
+                                    path: Vec::new().into(),
                                     access: dst_access,
                                 },
                             },
@@ -1598,7 +1598,7 @@ mod tests {
                         parameter: src_place,
                         argument: StructuralArgument {
                             place: root_place,
-                            path: Vec::new(),
+                            path: Vec::new().into(),
                             access: StructuralAccess::SharedBorrow,
                         },
                     },
@@ -1610,7 +1610,7 @@ mod tests {
                         parameter: dst_place,
                         argument: StructuralArgument {
                             place: root_place,
-                            path: Vec::new(),
+                            path: Vec::new().into(),
                             access: StructuralAccess::MutableBorrow,
                         },
                     },

@@ -507,6 +507,7 @@ impl PlannedProduct {
                 supplier.release_unique_build_state(false);
             }
         }
+        self.evaluated.release_review_only_builds();
     }
 
     /// Release Build-stage frontend snapshots on this Product and its dependency

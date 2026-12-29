@@ -328,7 +328,7 @@ fn hash_machine_contract(hasher: &mut CustodyHasher, contract: &MachineContract)
     declared_must_crash.hash(hasher);
     published_may_suspend.hash(hasher);
     published_may_block.hash(hasher);
-    match closed_reach_application {
+    match closed_reach_application.as_ref() {
         None => 0u8.hash(hasher),
         Some(application) => {
             1u8.hash(hasher);
@@ -1098,14 +1098,14 @@ mod tests {
             blocks: vec![terminal_psi::Block {
                 id: entry_block,
                 parameters: Default::default(),
-                erased_scalar_formals: Vec::new(),
-                erased_proof_formals: Vec::new(),
+                erased_scalar_formals: Vec::new().into(),
+                erased_proof_formals: Vec::new().into(),
                 structural_parameters: Default::default(),
                 operations: Default::default(),
                 assembly_exit: None,
                 terminator: terminal_psi::Terminator::ReturnUnit {
                     edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
-                    cleanup_actions: Vec::new(),
+                    cleanup_actions: Vec::new().into(),
                 },
             }]
             .into(),

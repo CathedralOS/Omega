@@ -351,9 +351,9 @@ fn structural_argument_source_in(
             (
                 structural_type,
                 terminal_psi::StructuralMultiplicity::Unrestricted,
-                qualifications.clone(),
-                Vec::new(),
-                Vec::new(),
+                terminal_psi::ThinList::from(qualifications.clone()),
+                terminal_psi::ThinList::new(),
+                terminal_psi::ThinList::new(),
             )
         }
         StructuralPlaceKind::TrivialAffineLocal {
@@ -377,9 +377,9 @@ fn structural_argument_source_in(
             (
                 structural_type,
                 terminal_psi::StructuralMultiplicity::Affine,
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
+                terminal_psi::ThinList::new(),
+                terminal_psi::ThinList::new(),
+                terminal_psi::ThinList::new(),
             )
         }
         _ => return None,

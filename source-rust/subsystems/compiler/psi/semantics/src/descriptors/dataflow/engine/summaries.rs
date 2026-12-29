@@ -838,7 +838,7 @@ impl<'a> DescriptorDataflow<'a> {
                         structural_type,
                         &StructuralArgument {
                             place: row.place,
-                            path: Vec::new(),
+                            path: terminal_psi::ThinList::new(),
                             access,
                         },
                     )

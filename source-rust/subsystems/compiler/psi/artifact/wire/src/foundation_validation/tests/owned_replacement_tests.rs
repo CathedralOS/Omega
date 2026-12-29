@@ -54,9 +54,9 @@ fn replacing_an_owned_root_requires_its_prior_contents_to_be_discardable() {
                 structural_type: record,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::Owned,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
             });
     }
     let operation = Operation {
@@ -89,7 +89,7 @@ fn replacing_an_owned_root_requires_its_prior_contents_to_be_discardable() {
     machine.entry_claims.push(EntryClaim {
         claim: ClaimId::new(1).unwrap(),
         input: destination,
-        path: Vec::new(),
+        path: Vec::new().into(),
     });
     assert!(!admitted(&module, &machine));
     machine.entry_claims.clear();

@@ -480,9 +480,9 @@ mod tests {
                     structural_type: sum_id,
                     multiplicity: StructuralMultiplicity::Unrestricted,
                     access: StructuralAccess::MutableBorrow,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
                 },
             );
         let direct_path = [

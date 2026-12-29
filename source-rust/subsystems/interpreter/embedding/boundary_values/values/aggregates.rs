@@ -726,11 +726,11 @@ pub(crate) mod tests {
             place: semantic_vocabulary::PlaceId::new(1).unwrap(),
             structural_type: payload.structural_type,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         };
         let expected = terminal_psi::BoundaryMachineResult::Structural(
             terminal_psi::BoundaryStructuralResultDeclaration {
@@ -743,7 +743,7 @@ pub(crate) mod tests {
         let mut boundary = crate::boundary::effects::boundary_predicates::tests::idle_boundary();
         boundary.result = expected.clone();
         let operation_result =
-            terminal_psi::OperationResult::Structural(std::sync::Arc::new(result));
+            terminal_psi::OperationResult::Structural(terminal_psi::SlabItem::new(result));
         execution
             .preflight_boundary_result(&boundary, &operation_result)
             .unwrap();

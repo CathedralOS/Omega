@@ -59,9 +59,9 @@ pub(super) fn machine() -> TerminalMachine {
             structural_type: StructuralTypeId::new(2).unwrap(),
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::MutableBorrow,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         });
     TerminalMachine {
         assembly_target_requirement: RegisterTargetApplicability::Any,
@@ -111,19 +111,19 @@ fn byte_checks_validate_declarations_even_without_matching_changes() {
     machine.blocks.push(terminal_psi::Block {
         id: machine.entry,
         parameters: Default::default(),
-        erased_scalar_formals: Vec::new(),
-        erased_proof_formals: Vec::new(),
+        erased_scalar_formals: Vec::new().into(),
+        erased_proof_formals: Vec::new().into(),
         structural_parameters: Default::default(),
         assembly_exit: None,
         operations: Default::default(),
         terminator: terminal_psi::Terminator::Jump {
             edge: EdgeId::new(1).unwrap(),
             target: BlockId::new(2).unwrap(),
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            structural_arguments: Vec::new(),
-            cleanup_actions: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: Vec::new().into(),
+            cleanup_actions: Vec::new().into(),
         },
     });
     let error = check(&module, &machine, &mut analysis).unwrap_err();
@@ -553,17 +553,18 @@ fn exclusive_calls_owe_the_same_owner_defaults_as_a_store() {
             OperationResult::Unit,
             OperationKind::CallUnit {
                 callee: MachineId::new(2).unwrap(),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
                 structural_arguments: vec![StructuralArgument {
                     place: PlaceId::new(2).unwrap(),
-                    path,
+                    path: path.into(),
                     access,
-                }],
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
+                }]
+                .into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
             },
         );
         let actual = defaults.declared_operation(&call).unwrap();
@@ -591,9 +592,9 @@ fn additional_input_membership_is_not_a_declared_default() {
             place: result_place,
             structural_type: types[1].id,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: vec![StructuralDomainId::new(1).unwrap()],
-            projected_qualifications: Vec::new(),
-            reference_sources: Vec::new(),
+            qualifications: vec![StructuralDomainId::new(1).unwrap()].into(),
+            projected_qualifications: Vec::new().into(),
+            reference_sources: Vec::new().into(),
         },
     );
     machine.structural_places.push(StructuralPlaceDeclaration {
@@ -626,7 +627,8 @@ fn a_window_write_must_preserve_domains_on_its_backing_elements() {
             vec![StructuralPathQualification {
                 path: [qualified].into(),
                 domain: domains[0].id,
-            }];
+            }]
+            .into();
         let defaults = DefaultRequirements::new(&types, &domains, &machine).unwrap();
         let range = StructuralPathSegment::FixedRange { start: 1, end: 3 };
         assert_eq!(
@@ -749,7 +751,8 @@ fn a_universal_marker_leaves_only_the_sparse_element_predicate() {
             path: [FixedIndex(index)].into(),
             domain: predicated.id,
         },
-    ];
+    ]
+    .into();
     let domains = [marker, predicated];
     let defaults = DefaultRequirements::new(&types, &domains, &machine).unwrap();
     let rows = defaults.declared(|_, _, _| None).unwrap();
@@ -989,11 +992,11 @@ fn zero_initialization_skips_inactive_sum_variant_wildcard_qualifications() {
     let zero_place = PlaceId::new(3).unwrap();
     let zero_op = Operation::unsuspended(
         OperationId::new(1).unwrap(),
-        OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
+        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
             place: zero_place,
             structural_type: array_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
             projected_qualifications: vec![StructuralPathQualification {
                 path: [
                     StructuralPathSegment::AllElements,
@@ -1002,10 +1005,11 @@ fn zero_initialization_skips_inactive_sum_variant_wildcard_qualifications() {
                 ]
                 .into(),
                 domain: domains[0].id,
-            }],
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            }]
+            .into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         })),
         OperationKind::EstablishZeroedStructural {},
     );
@@ -1022,14 +1026,14 @@ fn zero_initialization_skips_inactive_sum_variant_wildcard_qualifications() {
     machine.blocks.push(Block {
         id: BlockId::new(1).unwrap(),
         parameters: Default::default(),
-        erased_scalar_formals: Vec::new(),
-        erased_proof_formals: Vec::new(),
+        erased_scalar_formals: Vec::new().into(),
+        erased_proof_formals: Vec::new().into(),
         structural_parameters: Default::default(),
         assembly_exit: None,
         operations: vec![zero_op.clone()].into(),
         terminator: Terminator::ReturnUnit {
             edge: EdgeId::new(1).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
     });
 
@@ -1117,9 +1121,9 @@ fn exclusive_call_honors_callee_membership_ensures_and_reference_display() {
             structural_type: carrier_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::MutableBorrow,
-            qualifications: vec![granted.id, vacant.id],
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
+            qualifications: vec![granted.id, vacant.id].into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
         },
         StructuralParameterDeclaration {
             place: weaker_ref_place,
@@ -1127,12 +1131,13 @@ fn exclusive_call_honors_callee_membership_ensures_and_reference_display() {
             structural_type: ref_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::Owned,
-            qualifications: Vec::new(),
+            qualifications: Vec::new().into(),
             projected_qualifications: vec![StructuralPathQualification {
                 path: [StructuralPathSegment::Referent].into(),
                 domain: granted.id,
-            }],
-            additional_input_qualifications: Vec::new(),
+            }]
+            .into(),
+            additional_input_qualifications: Vec::new().into(),
         },
     ];
     caller.structural_places = vec![
@@ -1157,9 +1162,9 @@ fn exclusive_call_honors_callee_membership_ensures_and_reference_display() {
         structural_type: carrier_id,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::MutableBorrow,
-        qualifications: vec![granted.id],
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: vec![granted.id].into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }];
     callee.membership_ensures = vec![RuntimeDomainMembership::Structural {
         root: callee_formal,
@@ -1173,17 +1178,18 @@ fn exclusive_call_honors_callee_membership_ensures_and_reference_display() {
         OperationResult::Unit,
         OperationKind::CallUnit {
             callee: callee_id,
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
             structural_arguments: vec![StructuralArgument {
                 place: weaker_ref_place,
-                path: Vec::new(),
+                path: Vec::new().into(),
                 access: StructuralAccess::MutableBorrow,
-            }],
-            claim_transfers: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            }]
+            .into(),
+            claim_transfers: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
         },
     );
 
@@ -1243,7 +1249,8 @@ fn a_byte_of_a_byte_view_is_plain_unless_its_view_declares_an_element_membership
         vec![StructuralPathQualification {
             path: [StructuralPathSegment::AllElements].into(),
             domain: domains[0].id,
-        }];
+        }]
+        .into();
     assert!(
         !DefaultRequirements::new(&types, &domains, &machine)
             .unwrap()
@@ -1319,9 +1326,9 @@ fn routed_domain_weakening_checks_restoration_without_blocking_field_writes() {
         structural_type: carrier_id,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::MutableBorrow,
-        qualifications: vec![routed.id],
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: vec![routed.id].into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }];
     caller.structural_places = vec![
         StructuralPlaceDeclaration {
@@ -1346,8 +1353,8 @@ fn routed_domain_weakening_checks_restoration_without_blocking_field_writes() {
     caller.blocks = vec![Block {
         id: block_id,
         parameters: Default::default(),
-        erased_scalar_formals: Vec::new(),
-        erased_proof_formals: Vec::new(),
+        erased_scalar_formals: Vec::new().into(),
+        erased_proof_formals: Vec::new().into(),
         structural_parameters: Default::default(),
         operations: vec![
             Operation::unsuspended(
@@ -1362,20 +1369,22 @@ fn routed_domain_weakening_checks_restoration_without_blocking_field_writes() {
             ),
             Operation::unsuspended(
                 borrow_op,
-                OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
-                    place: weak_ref_place,
-                    structural_type: ref_id,
-                    multiplicity: StructuralMultiplicity::Affine,
-                    qualifications: Vec::new(),
-                    projected_qualifications: Vec::new(),
-                    additional_input_qualifications: Vec::new(),
-                    qualification_establishments: Vec::new(),
-                    claims: Vec::new(),
-                })),
+                OperationResult::Structural(terminal_psi::SlabItem::new(
+                    StructuralOperationResult {
+                        place: weak_ref_place,
+                        structural_type: ref_id,
+                        multiplicity: StructuralMultiplicity::Affine,
+                        qualifications: Vec::new().into(),
+                        projected_qualifications: Vec::new().into(),
+                        additional_input_qualifications: Vec::new().into(),
+                        qualification_establishments: Vec::new().into(),
+                        claims: Vec::new().into(),
+                    },
+                )),
                 OperationKind::EstablishReference {
                     source: StructuralArgument {
                         place: lender_place,
-                        path: Vec::new(),
+                        path: Vec::new().into(),
                         access: StructuralAccess::MutableBorrow,
                     },
                     storage: None,
@@ -1386,24 +1395,25 @@ fn routed_domain_weakening_checks_restoration_without_blocking_field_writes() {
                 OperationResult::Unit,
                 OperationKind::CallUnit {
                     callee: callee_id,
-                    arguments: Vec::new(),
-                    erased_arguments: Vec::new(),
-                    erased_proof_arguments: Vec::new(),
+                    arguments: Vec::new().into(),
+                    erased_arguments: Vec::new().into(),
+                    erased_proof_arguments: Vec::new().into(),
                     structural_arguments: vec![StructuralArgument {
                         place: weak_ref_place,
-                        path: vec![StructuralPathSegment::Referent],
+                        path: vec![StructuralPathSegment::Referent].into(),
                         access: StructuralAccess::MutableBorrow,
-                    }],
-                    claim_transfers: Vec::new(),
-                    requirement_obligations: Vec::new(),
-                    crash_continuations: Vec::new(),
+                    }]
+                    .into(),
+                    claim_transfers: Vec::new().into(),
+                    requirement_obligations: Vec::new().into(),
+                    crash_continuations: Vec::new().into(),
                 },
             ),
         ]
         .into(),
         terminator: Terminator::ReturnUnit {
             edge: EdgeId::new(1).unwrap(),
-            cleanup_actions: Vec::new(),
+            cleanup_actions: Vec::new().into(),
         },
         assembly_exit: None,
     }]
@@ -1417,9 +1427,9 @@ fn routed_domain_weakening_checks_restoration_without_blocking_field_writes() {
         structural_type: carrier_id,
         multiplicity: StructuralMultiplicity::Unrestricted,
         access: StructuralAccess::MutableBorrow,
-        qualifications: Vec::new(),
-        projected_qualifications: Vec::new(),
-        additional_input_qualifications: Vec::new(),
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
     }];
     callee.membership_ensures = vec![RuntimeDomainMembership::Structural {
         root: callee_formal,
@@ -1435,14 +1445,14 @@ fn routed_domain_weakening_checks_restoration_without_blocking_field_writes() {
 
     // Positive: field write keeps the existing issued value, and the callee's
     // checked `membership_ensures` restores the routed domain at handback.
-    let rows = DescriptorRowSource::new(&module);
-    validate_routed_replacements(&rows).expect("field write and restored weakened loan pass");
+    let mut rows = DescriptorRowSource::new(&module);
+    validate_routed_replacements(&mut rows).expect("field write and restored weakened loan pass");
 
     // Negative twin: without restoring `membership_ensures`, passing the
     // weakened `@mutable` reference to a non-issuer rejects at the call.
     module.machines[1].membership_ensures.clear();
-    let rows = DescriptorRowSource::new(&module);
-    let error = validate_routed_replacements(&rows).unwrap_err();
+    let mut rows = DescriptorRowSource::new(&module);
+    let error = validate_routed_replacements(&mut rows).unwrap_err();
     assert_eq!(
         error.violation,
         Some(QualificationViolation::Operation {

@@ -180,22 +180,22 @@ mod tests {
         let direct = |id| {
             operation(OperationKind::CallUnit {
                 callee: MachineId::new(id).unwrap(),
-                arguments: vec![],
-                erased_arguments: vec![],
-                erased_proof_arguments: vec![],
-                structural_arguments: vec![],
-                claim_transfers: vec![],
-                requirement_obligations: vec![],
-                crash_continuations: vec![],
+                arguments: vec![].into(),
+                erased_arguments: vec![].into(),
+                erased_proof_arguments: vec![].into(),
+                structural_arguments: vec![].into(),
+                claim_transfers: vec![].into(),
+                requirement_obligations: vec![].into(),
+                crash_continuations: vec![].into(),
             })
         };
         let boundary = |id| {
             operation(OperationKind::BoundaryCall {
                 boundary: BoundaryMachineId::new(id).unwrap(),
-                arguments: vec![],
-                structural_arguments: vec![],
-                completion_receipts: vec![],
-                requirement_obligations: vec![],
+                arguments: vec![].into(),
+                structural_arguments: vec![].into(),
+                completion_receipts: vec![].into(),
+                requirement_obligations: vec![].into(),
             })
         };
         let original = direct(1);

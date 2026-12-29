@@ -1,5 +1,10 @@
 // Runs independent checks on the worker budget and returns their results in input order.
 
+/// Return freed worker-thread allocator pages to the OS at a streaming wave boundary.
+pub fn purge_phase_memory() {
+    worker_budget::purge_phase_memory();
+}
+
 /// Fewer items than this stay on the calling thread, where starting workers
 /// would cost more than the checks themselves.
 const PARALLEL_ITEMS: usize = 16;

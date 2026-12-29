@@ -667,18 +667,20 @@ mod tests {
         let jump = Terminator::Jump {
             edge: inlined_edge,
             target,
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
             structural_arguments: vec![StructuralArgument {
                 place,
                 path: vec![StructuralPathSegment::RuntimeIndex {
                     index,
                     obligation: inlined_obligation,
-                }],
+                }]
+                .into(),
                 access: StructuralAccess::MutableBorrow,
-            }],
-            cleanup_actions: Vec::new(),
+            }]
+            .into(),
+            cleanup_actions: Vec::new().into(),
         };
         let mut jump_obligations = Vec::new();
         collect_inlined_terminator_edge_obligations(
@@ -694,35 +696,41 @@ mod tests {
             when_true: SuccessorEdge {
                 edge: inlined_edge,
                 target,
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
                 structural_arguments: vec![StructuralArgument {
                     place,
                     path: vec![StructuralPathSegment::RuntimeIndex {
                         index,
                         obligation: inlined_obligation,
-                    }],
+                    }]
+                    .into(),
                     access: StructuralAccess::MutableBorrow,
-                }],
-                cleanup_actions: Vec::new(),
-            },
+                }]
+                .into(),
+                cleanup_actions: Vec::new().into(),
+            }
+            .into(),
             when_false: SuccessorEdge {
                 edge: uninlined_edge,
                 target,
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
                 structural_arguments: vec![StructuralArgument {
                     place,
                     path: vec![StructuralPathSegment::RuntimeIndex {
                         index,
                         obligation: uninlined_obligation,
-                    }],
+                    }]
+                    .into(),
                     access: StructuralAccess::MutableBorrow,
-                }],
-                cleanup_actions: Vec::new(),
-            },
+                }]
+                .into(),
+                cleanup_actions: Vec::new().into(),
+            }
+            .into(),
         };
         let mut cond_obligations = Vec::new();
         collect_inlined_terminator_edge_obligations(

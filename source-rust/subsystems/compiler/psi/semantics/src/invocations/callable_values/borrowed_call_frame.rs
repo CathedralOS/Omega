@@ -411,7 +411,8 @@ impl CallableValueProgram<'_> {
                         Some(terminal_psi::StructuralArgument {
                             place: loc.root,
                             path: type_index
-                                .descriptor_path(*flow.place_types.get(&loc.root)?, &loc.path)?,
+                                .descriptor_path(*flow.place_types.get(&loc.root)?, &loc.path)?
+                                .into(),
                             access: *access,
                         })
                     })

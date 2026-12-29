@@ -127,8 +127,8 @@ impl TerminalExecution<'_> {
         }
         let mut cursor = self.local_structural_identities.cursor();
         let mut value = self.mint_staged(&mut cursor, result.structural_type)?;
-        value.qualifications = result.qualifications.clone();
-        value.projected_qualifications = result.projected_qualifications.clone();
+        value.qualifications = result.qualifications.to_vec();
+        value.projected_qualifications = result.projected_qualifications.to_vec();
         let storage = ConstructorStorage::new(self.account.as_ref());
         let mut claims =
             complete_claims(&self.live_claims, structural_arguments, completion_receipts)?;

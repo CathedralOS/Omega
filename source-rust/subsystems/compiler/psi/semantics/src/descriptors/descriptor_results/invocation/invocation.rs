@@ -863,7 +863,7 @@ fn moving_an_opaque_owner_invalidates_the_loans_inside_that_value() {
     let places = FlatIdMap::from([(home, structural_type_id)]);
     let mut argument = StructuralArgument {
         place: home,
-        path: Vec::new(),
+        path: Vec::new().into(),
         access: StructuralAccess::Owned,
     };
     let kind = DescriptorSlotKind::References;

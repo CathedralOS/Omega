@@ -101,9 +101,9 @@ fn may_alias(
         structural_type: declaration.id,
         access: StructuralAccess::SharedBorrow,
         multiplicity: StructuralMultiplicity::Unrestricted,
-        qualifications: vec![],
-        projected_qualifications: vec![],
-        additional_input_qualifications: Vec::new(),
+        qualifications: vec![].into(),
+        projected_qualifications: vec![].into(),
+        additional_input_qualifications: Vec::new().into(),
     }];
     atomic_projections_may_alias(
         &places,

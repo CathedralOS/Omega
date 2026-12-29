@@ -192,11 +192,11 @@ mod tests {
         let callee = MachineId::new(1).unwrap();
         step.kind = OperationKind::Call {
             callee,
-            arguments: Vec::new(),
-            erased_arguments: Vec::new(),
-            erased_proof_arguments: Vec::new(),
-            requirement_obligations: Vec::new(),
-            crash_continuations: Vec::new(),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
         };
         assert!(!inspect(&step));
         assert!(preserves(&step, |target| target == callee, |_| false));

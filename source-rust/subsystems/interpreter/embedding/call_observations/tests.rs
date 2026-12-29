@@ -71,9 +71,9 @@ fn structural_observations_read_only_the_active_case_at_the_selected_call() {
             structural_type: structural_type_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::Owned,
-            qualifications: vec![],
-            projected_qualifications: vec![],
-            additional_input_qualifications: vec![],
+            qualifications: vec![].into(),
+            projected_qualifications: vec![].into(),
+            additional_input_qualifications: vec![].into(),
         });
     let callee = helper.id;
     module.machines.push(helper);
@@ -82,13 +82,14 @@ fn structural_observations_read_only_the_active_case_at_the_selected_call() {
         OperationResult::Unit,
         OperationKind::CallUnit {
             callee,
-            arguments: vec![ValueId::new(1).unwrap()],
-            erased_arguments: vec![],
-            erased_proof_arguments: vec![],
-            structural_arguments: vec![StructuralArgument::whole(place, StructuralAccess::Owned)],
-            claim_transfers: vec![],
-            requirement_obligations: vec![],
-            crash_continuations: vec![],
+            arguments: vec![ValueId::new(1).unwrap()].into(),
+            erased_arguments: vec![].into(),
+            erased_proof_arguments: vec![].into(),
+            structural_arguments: vec![StructuralArgument::whole(place, StructuralAccess::Owned)]
+                .into(),
+            claim_transfers: vec![].into(),
+            requirement_obligations: vec![].into(),
+            crash_continuations: vec![].into(),
         },
     );
     module.machines[0].blocks[0]
@@ -253,13 +254,13 @@ fn exact_calls_retain_executed_integer_arguments_and_discard_crashed_invocations
                 OperationResult::Unit,
                 OperationKind::CallUnit {
                     callee: callee.id,
-                    arguments: vec![value.id],
-                    erased_arguments: vec![],
-                    erased_proof_arguments: vec![],
-                    structural_arguments: vec![],
-                    claim_transfers: vec![],
-                    requirement_obligations: vec![],
-                    crash_continuations: vec![],
+                    arguments: vec![value.id].into(),
+                    erased_arguments: vec![].into(),
+                    erased_proof_arguments: vec![].into(),
+                    structural_arguments: vec![].into(),
+                    claim_transfers: vec![].into(),
+                    requirement_obligations: vec![].into(),
+                    crash_continuations: vec![].into(),
                 },
             ));
         }

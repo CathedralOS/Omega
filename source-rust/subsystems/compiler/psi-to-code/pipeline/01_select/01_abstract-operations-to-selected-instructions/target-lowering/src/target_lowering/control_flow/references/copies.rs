@@ -32,7 +32,7 @@ fn local_storage_regions(
         let mut cursors = Vec::with_capacity(sources.len());
         for candidate in sources {
             for storage in borrowed_arrivals::storage_sources(function, live, types, candidate)? {
-                let cursor = (storage.place, storage.path);
+                let cursor = (storage.place, storage.path.into_vec());
                 if !cursors.contains(&cursor) {
                     cursors.push(cursor);
                 }
@@ -570,11 +570,11 @@ mod tests {
             place: destination,
             structural_type: StructuralTypeId::new(1).unwrap(),
             multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            additional_input_qualifications: Vec::new(),
-            qualification_establishments: Vec::new(),
-            claims: Vec::new(),
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: Vec::new().into(),
         }
     }
 
@@ -589,7 +589,7 @@ mod tests {
             destination,
             source: StructuralArgument {
                 place: source_place,
-                path,
+                path: path.into(),
                 access: StructuralAccess::SharedBorrow,
             },
             element: StructuralTypeId::new(2).unwrap(),
@@ -607,7 +607,7 @@ mod tests {
             result: result(destination),
             source: StructuralArgument {
                 place: source_place,
-                path,
+                path: path.into(),
                 access: StructuralAccess::SharedBorrow,
             },
             start: ValueId::new(1).unwrap(),

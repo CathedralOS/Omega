@@ -821,7 +821,7 @@ impl Lowering<'_> {
                                 self.draft()?.assembly_exit =
                                     Some(terminal_psi::AssemblyExitConstraint::Adjacent {
                                         target: dest,
-                                        registers: adjacent_registers,
+                                        registers: (adjacent_registers).into(),
                                     });
                             }
                         }
