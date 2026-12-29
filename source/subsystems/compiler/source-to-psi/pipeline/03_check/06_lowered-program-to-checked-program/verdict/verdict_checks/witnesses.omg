@@ -412,3 +412,273 @@ public machine collect_carried_forms(
     };
     outcome
 }
+
+// ============================================================================
+// Unsupported per-machine deduplication & verdict ordering (`witnesses.rs:234-256`)
+// ============================================================================
+
+public const UNSUPPORTED_SITE_PROGRAM: u8 = 0u8;
+public const UNSUPPORTED_SITE_MACHINE: u8 = 1u8;
+
+public data UnsupportedRefusalRow [copy] {
+    machine_id: u64;
+    refusal_code: u8;
+    site_kind: u8;
+    site_block: u32;
+    site_inst: u32;
+}
+
+public data UnsupportedNoteOutcome [copy] {
+    ok: bool8;
+    inserted: bool8;
+    count: u64;
+}
+
+public data UnsupportedVerdictOutcome [copy] {
+    has_primary: bool8;
+    primary: UnsupportedRefusalRow;
+    further_count: u64;
+}
+
+machine unsupported_contains_machine_loop(
+    rows: @[UnsupportedRefusalRow],
+    count: u64,
+    machine_id: u64,
+    index: u64
+) -> bool8
+    requires index <= count && count <= rows.length
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
+        true -> false,
+        false ->
+            match rows[index].machine_id == machine_id {
+                true -> true,
+                false -> unsupported_contains_machine_loop(rows, count, machine_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+// Record at most one unsupported refusal per machine (first wins, preserving order).
+public machine note_unsupported_machine(
+    rows: @mutable [UnsupportedRefusalRow],
+    count: u64,
+    entry: UnsupportedRefusalRow
+) -> UnsupportedNoteOutcome
+    requires count <= rows.length
+    ensures result.count <= rows.length
+{
+    let outcome: UnsupportedNoteOutcome = match unsupported_contains_machine_loop(@rows[..], count, entry.machine_id, 0u64) {
+        true -> UnsupportedNoteOutcome { ok: true, inserted: false, count: count },
+        false ->
+            match count >= rows.length {
+                true -> UnsupportedNoteOutcome { ok: false, inserted: false, count: count },
+                false -> {
+                    rows[count] = entry;
+                    UnsupportedNoteOutcome { ok: true, inserted: true, count: count + 1u64 }
+                }
+            }
+    };
+    outcome
+}
+
+machine lift_program_site(
+    entry: UnsupportedRefusalRow
+) -> UnsupportedRefusalRow {
+    transition entry.site_kind == UNSUPPORTED_SITE_PROGRAM {
+        true ->
+            UnsupportedRefusalRow {
+                machine_id: entry.machine_id,
+                refusal_code: entry.refusal_code,
+                site_kind: UNSUPPORTED_SITE_MACHINE,
+                site_block: 0u32,
+                site_inst: 0u32
+            },
+        false -> entry
+    }
+}
+
+machine copy_further_unsupported_loop(
+    rows: @[UnsupportedRefusalRow],
+    count: u64,
+    index: u64,
+    further_out: @mutable [UnsupportedRefusalRow],
+    written: u64
+) -> u64
+    requires index <= count && count <= rows.length && written <= further_out.length
+    ensures result <= further_out.length
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count || written >= further_out.length {
+        true -> written,
+        false -> {
+            further_out[written] = lift_program_site(rows[index]);
+            copy_further_unsupported_loop(rows, count, index + 1u64, further_out, written + 1u64)
+        }
+    };
+    outcome
+}
+
+// 1:1 port of `Unsupported::verdict`: lifts Program sites to Machine sites,
+// promotes the first entry to primary verdict, and emits the remainder in order.
+public machine finalize_unsupported_verdict(
+    rows: @[UnsupportedRefusalRow],
+    count: u64,
+    further_out: @mutable [UnsupportedRefusalRow]
+) -> UnsupportedVerdictOutcome
+    requires count <= rows.length
+    ensures result.further_count <= further_out.length
+{
+    let outcome: UnsupportedVerdictOutcome = match count == 0u64 {
+        true -> UnsupportedVerdictOutcome {
+                has_primary: false,
+                primary: UnsupportedRefusalRow { .. },
+                further_count: 0u64
+            },
+        false -> {
+            let primary: UnsupportedRefusalRow = lift_program_site(rows[0u64]);
+            let further_count: u64 = copy_further_unsupported_loop(rows, count, 1u64, further_out, 0u64);
+            UnsupportedVerdictOutcome {
+                has_primary: true,
+                primary: primary,
+                further_count: further_count
+            }
+        }
+    };
+    outcome
+}
+
+// ============================================================================
+// FormIdentityTableLookup (`witnesses.rs:598-657`) & carried compatibility
+// ============================================================================
+
+public const IDENTITY_LOOKUP_LINEAR: u8 = 0u8;
+public const IDENTITY_LOOKUP_STRICTLY_SORTED: u8 = 1u8;
+public const IDENTITY_LOOKUP_SORTED_ENTRIES: u8 = 2u8;
+
+public data FormIdentityRow [copy] {
+    declaration: u32;
+    position: u32;
+    table_index: u64;
+}
+
+public data FormIdentityLookupResult [copy] {
+    found: bool8;
+    table_index: u64;
+}
+
+machine form_key_lt(
+    left_decl: u32,
+    left_pos: u32,
+    right_decl: u32,
+    right_pos: u32
+) -> bool8 {
+    left_decl < right_decl || (left_decl == right_decl && left_pos < right_pos)
+}
+
+machine form_identities_strictly_sorted_loop(
+    rows: @[FormIdentityRow],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match rows.length <= 1u64 || index >= rows.length - 1u64 {
+        true -> true,
+        false ->
+            match form_key_lt(rows[index].declaration, rows[index].position, rows[index + 1u64].declaration, rows[index + 1u64].position) {
+                false -> false,
+                true -> form_identities_strictly_sorted_loop(rows, index + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine classify_form_identity_lookup_mode(
+    rows: @[FormIdentityRow]
+) -> u8 {
+    let strictly_sorted: bool8 = form_identities_strictly_sorted_loop(rows, 0u64);
+    transition {
+        rows.length <= 4u64 -> IDENTITY_LOOKUP_LINEAR,
+        strictly_sorted -> IDENTITY_LOOKUP_STRICTLY_SORTED,
+        _ -> IDENTITY_LOOKUP_SORTED_ENTRIES
+    }
+}
+
+machine find_identity_linear_loop(
+    rows: @[FormIdentityRow],
+    declaration: u32,
+    position: u32,
+    index: u64
+) -> FormIdentityLookupResult
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let outcome: FormIdentityLookupResult = match index >= rows.length {
+        true -> FormIdentityLookupResult { found: false, table_index: 0u64 },
+        false ->
+            match rows[index].declaration == declaration && rows[index].position == position {
+                true -> FormIdentityLookupResult { found: true, table_index: rows[index].table_index },
+                false -> find_identity_linear_loop(rows, declaration, position, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine find_identity_bsearch_loop(
+    rows: @[FormIdentityRow],
+    declaration: u32,
+    position: u32,
+    low: u64,
+    high: u64
+) -> FormIdentityLookupResult
+    requires low <= high && high <= rows.length
+    terminates by high - low
+{
+    let outcome: FormIdentityLookupResult = match low >= high {
+        true -> FormIdentityLookupResult { found: false, table_index: 0u64 },
+        false -> {
+            let mid: u64 = low + ((high - low) / 2u64);
+            let row: FormIdentityRow = rows[mid];
+            match {
+                row.declaration == declaration && row.position == position -> FormIdentityLookupResult { found: true, table_index: row.table_index },
+                form_key_lt(row.declaration, row.position, declaration, position) -> find_identity_bsearch_loop(rows, declaration, position, mid + 1u64, high),
+                _ -> find_identity_bsearch_loop(rows, declaration, position, low, mid)
+            }
+        }
+    };
+    outcome
+}
+
+public machine find_form_identity_table(
+    rows: @[FormIdentityRow],
+    mode: u8,
+    declaration: u32,
+    position: u32
+) -> FormIdentityLookupResult {
+    transition {
+        mode == IDENTITY_LOOKUP_LINEAR -> find_identity_linear_loop(rows, declaration, position, 0u64),
+        mode == IDENTITY_LOOKUP_STRICTLY_SORTED -> find_identity_bsearch_loop(rows, declaration, position, 0u64, rows.length),
+        mode == IDENTITY_LOOKUP_SORTED_ENTRIES -> find_identity_bsearch_loop(rows, declaration, position, 0u64, rows.length),
+        _ -> FormIdentityLookupResult { found: false, table_index: 0u64 }
+    }
+}
+
+public data CarriedFormShape [copy] {
+    template_id: u64;
+    block_count: u64;
+    param_count: u64;
+    examined_ok: bool8;
+}
+
+// Fail-closed shape compatibility gate matching `Carry::new`:
+// never reuses proof evidence unless the template ID, block count, and
+// parameter arity all agree exactly and the form was proved (`examined_ok`).
+public machine verify_carried_form_compatibility(
+    specialized: CarriedFormShape,
+    generic_form: CarriedFormShape
+) -> bool8 {
+    generic_form.examined_ok && specialized.template_id != 0u64 && specialized.template_id == generic_form.template_id && specialized.block_count == generic_form.block_count
+        && specialized.param_count == generic_form.param_count
+}

@@ -488,3 +488,134 @@ public machine test_ceilings_unsorted_and_crashes_large_path_parts()
     );
     fail_if(max_goal.kind != |crashes|::PROP_CONJUNCTION || max_goal.part_count != 18446744073709551615u64);
 }
+
+public machine test_static_reach_call_reach_substitution_and_fail_closed_twins()
+    satisfies Stage06EffectsTests::run
+    crashes? Trap
+{
+    // Callee 10 reaches concrete {5} and callback param 0 (originating requirement 100).
+    let summaries: [|static_reach|::StaticReachSummaryRow; 1] = [|static_reach|::StaticReachSummaryRow { machine_id: 10u64, concrete_start: 0u64, concrete_count: 1u64, param_start: 0u64, param_count: 1u64 }];
+    let summary_concrete: [u64; 1] = [5u64];
+    let summary_params: [u64; 1] = [100u64];
+    // Site (1, 0, 2) substitutes param 0 with concrete {2, 5} + forwarded req 101 (authored {9}).
+    // Site (1, 0, 3) has mismatched callee 99 (fail closed!).
+    let applications: [|static_reach|::StaticReachCallAppRow; 2] = [
+        |static_reach|::StaticReachCallAppRow {
+            caller: 1u64,
+            site_block: 0u64,
+            site_inst: 2u64,
+            callee: 10u64,
+            arg_start: 0u64,
+            arg_count: 1u64
+        },
+        |static_reach|::StaticReachCallAppRow {
+            caller: 1u64,
+            site_block: 0u64,
+            site_inst: 3u64,
+            callee: 99u64,
+            arg_start: 0u64,
+            arg_count: 0u64
+        }
+    ];
+    let arguments: [|static_reach|::StaticReachCallArgRow; 1] = [|static_reach|::StaticReachCallArgRow { param_index: 0u64, concrete_start: 0u64, concrete_count: 2u64, forwarded_start: 0u64, forwarded_count: 1u64 }];
+    let arg_services: [u64; 2] = [5u64, 2u64];
+    let arg_forwarded: [u64; 1] = [101u64];
+    let ceilings: [|static_reach|::RequirementReachCeilingRow; 2] = [
+        |static_reach|::RequirementReachCeilingRow {
+            requirement_id: 100u64,
+            ceiling_kind: |static_reach|::CEILING_KIND_INFERRED,
+            service_start: 0u64,
+            service_count: 0u64
+        },
+        |static_reach|::RequirementReachCeilingRow {
+            requirement_id: 101u64,
+            ceiling_kind: |static_reach|::CEILING_KIND_AUTHORED,
+            service_start: 0u64,
+            service_count: 1u64
+        }
+    ];
+    let ceiling_services: [u64; 1] = [9u64];
+    mutable out_buf: [u64; 8];
+
+    // Positive 1: substituted call sorts and deduplicates {5, 5, 2, 9} -> {2, 5, 9}, open=false.
+    let sub_out: |static_reach|::CallReachOutcome = |static_reach|::resolve_call_reach_into(
+        1u64,
+        0u64,
+        2u64,
+        10u64,
+        false,
+        @summaries[..],
+        @summary_concrete[..],
+        @summary_params[..],
+        @applications[..],
+        @arguments[..],
+        @arg_services[..],
+        @arg_forwarded[..],
+        @ceilings[..],
+        @ceiling_services[..],
+        @mutable out_buf[..]
+    );
+    fail_if(sub_out.status != |static_reach|::CALL_REACH_OK || sub_out.open || sub_out.service_count != 3u64);
+    fail_if(out_buf[0u64] != 2u64 || out_buf[1u64] != 5u64 || out_buf[2u64] != 9u64);
+
+    // Positive 2: unsubstituted site uses originating requirement 100 (CEILING_KIND_INFERRED) -> open=true, {5}.
+    let unsub_out: |static_reach|::CallReachOutcome = |static_reach|::resolve_call_reach_into(
+        1u64,
+        0u64,
+        7u64,
+        10u64,
+        false,
+        @summaries[..],
+        @summary_concrete[..],
+        @summary_params[..],
+        @applications[..],
+        @arguments[..],
+        @arg_services[..],
+        @arg_forwarded[..],
+        @ceilings[..],
+        @ceiling_services[..],
+        @mutable out_buf[..]
+    );
+    fail_if(unsub_out.status != |static_reach|::CALL_REACH_OK || !unsub_out.open || unsub_out.service_count != 1u64 || out_buf[0u64] != 5u64);
+
+    // Negative 1: static substitution changed exact callee (99 != 10) -> CALL_REACH_REFUSED.
+    let bad_callee: |static_reach|::CallReachOutcome = |static_reach|::resolve_call_reach_into(
+        1u64,
+        0u64,
+        3u64,
+        10u64,
+        false,
+        @summaries[..],
+        @summary_concrete[..],
+        @summary_params[..],
+        @applications[..],
+        @arguments[..],
+        @arg_services[..],
+        @arg_forwarded[..],
+        @ceilings[..],
+        @ceiling_services[..],
+        @mutable out_buf[..]
+    );
+    fail_if(bad_callee.status != |static_reach|::CALL_REACH_REFUSED);
+
+    // Negative 2: missing originating requirement ceiling -> CALL_REACH_REFUSED.
+    let empty_ceilings: [|static_reach|::RequirementReachCeilingRow; 0] = [];
+    let missing_ceiling: |static_reach|::CallReachOutcome = |static_reach|::resolve_call_reach_into(
+        1u64,
+        0u64,
+        7u64,
+        10u64,
+        false,
+        @summaries[..],
+        @summary_concrete[..],
+        @summary_params[..],
+        @applications[..],
+        @arguments[..],
+        @arg_services[..],
+        @arg_forwarded[..],
+        @empty_ceilings[..],
+        @ceiling_services[..],
+        @mutable out_buf[..]
+    );
+    fail_if(missing_ceiling.status != |static_reach|::CALL_REACH_REFUSED);
+}

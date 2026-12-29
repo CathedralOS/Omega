@@ -1,0 +1,313 @@
+// Positive and fail-closed negative twin tests for:
+//   - SG-04b: Standalone bodyless boundary machine `crashes` and `requires` clauses
+//             lowered in `lower_source_batch.omg`
+//   - A3:     Complete per-symbol scratch reset across all body-writable Resolved,
+//             Typed, and Prepared columns in `stream_source_batch.omg`
+
+use driver/source_batch/tests/envelope_test_helpers.omg;
+use driver/source_batch/tests/test_helpers.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {lowered_program_names}/lowered_types.omg;
+use {lowered_program_to_checked_program}/check_lowered.omg as checking;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use source-syntax/source_syntax.omg as syntax;
+use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
+use driver/source_batch/stages/type_source_batch.omg as type_batch;
+use driver/source_batch/stages/prepare_source_batch.omg as prepare_batch;
+use driver/source_batch/stages/lower_source_batch.omg as lower_batch;
+use driver/source_batch/stages/stream_source_batch.omg as streaming;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
+use {system}/virtual_memory/dynamic_buffer.omg;
+
+machine set_slice_u32(
+    slice: @mutable [u32],
+    slot: u64,
+    value: u32
+)
+    crashes? Trap
+{
+    |test_helpers|::require_true(slot < slice.length);
+    slice[slot] = value;
+}
+
+machine get_slice_u32(
+    slice: @mutable [u32],
+    slot: u64
+) -> u32
+    crashes? Trap
+{
+    |test_helpers|::require_true(slot < slice.length);
+    slice[slot]
+}
+
+machine set_slice_u8(
+    slice: @mutable [u8],
+    slot: u64,
+    value: u8
+)
+    crashes? Trap
+{
+    |test_helpers|::require_true(slot < slice.length);
+    slice[slot] = value;
+}
+
+machine get_slice_u8(
+    slice: @mutable [u8],
+    slot: u64
+) -> u8
+    crashes? Trap
+{
+    |test_helpers|::require_true(slot < slice.length);
+    slice[slot]
+}
+
+machine set_slice_bool8(
+    slice: @mutable [bool8],
+    slot: u64,
+    value: bool8
+)
+    crashes? Trap
+{
+    |test_helpers|::require_true(slot < slice.length);
+    slice[slot] = value;
+}
+
+machine get_slice_bool8(
+    slice: @mutable [bool8],
+    slot: u64
+) -> bool8
+    crashes? Trap
+{
+    |test_helpers|::require_true(slot < slice.length);
+    slice[slot]
+}
+
+machine set_slice_callable(
+    slice: @mutable [|typed_table|::CallableContract],
+    slot: u64,
+    value: |typed_table|::CallableContract
+)
+    crashes? Trap
+{
+    |test_helpers|::require_true(slot < slice.length);
+    slice[slot] = value;
+}
+
+machine get_slice_callable_div(
+    slice: @mutable [|typed_table|::CallableContract],
+    slot: u64
+) -> bool8
+    crashes? Trap
+{
+    |test_helpers|::require_true(slot < slice.length);
+    slice[slot].may_diverge
+}
+
+machine set_slice_const(
+    slice: @mutable [|prepared_table|::ConstValue],
+    slot: u64,
+    value: |prepared_table|::ConstValue
+)
+    crashes? Trap
+{
+    |test_helpers|::require_true(slot < slice.length);
+    slice[slot] = value;
+}
+
+machine get_slice_const_kind(
+    slice: @mutable [|prepared_table|::ConstValue],
+    slot: u64
+) -> u8
+    crashes? Trap
+{
+    |test_helpers|::require_true(slot < slice.length);
+    slice[slot].kind
+}
+
+machine run_batch_and_check(
+    source_bytes: @[u8],
+    expect_lower_ok: bool8,
+    expect_check_ok: bool8,
+    expected_refusal: u8,
+    expected_boundary_requires: u64,
+    expected_boundary_crashes: u64
+)
+    crashes? Trap
+{
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    |test_helpers|::require_true(|syntax|::parse_text(source_bytes, @mutable parsed) in |syntax|::ParseResult::Complete);
+    match |streaming|::streaming_scratch_arena_create() {
+        |streaming|::StreamingScratchArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |streaming|::StreamingScratchArenaCreateOutcome::Ok { arena as scratch_init } -> {
+            mutable scratch: |streaming|::StreamingScratchArena = move scratch_init;
+            mutable program: |lowered_ir|::LoweredProgram = |envelope_test_helpers|::open_lowered_program();
+            |resolve_batch|::resolve_parsed_file(source_bytes, @parsed.roots, @mutable scratch.resolved);
+            |test_helpers|::require_true(|resolved_table|::is_ok(@scratch.resolved));
+            // Register root 0 (`IoSvc`) + root 1 (`checked_io`) as a standalone installed boundary primitive
+            // so Stages 03-05 treat `checked_io` as a standalone bodyless boundary machine.
+            let svc_sym: u32 = |resolved_table|::find_child_by_decl_and_kind(
+                @scratch.resolved,
+                |resolved_table|::ROOT_SYMBOL,
+                0u32,
+                |resolved_table|::KIND_CAPABILITY
+            );
+            let boundary_sym: u32 = |resolved_table|::find_child_by_decl_and_kind(
+                @scratch.resolved,
+                |resolved_table|::ROOT_SYMBOL,
+                1u32,
+                |resolved_table|::KIND_MACHINE
+            );
+            |test_helpers|::require_true(svc_sym != |resolved_table|::SYMBOL_NONE && boundary_sym != |resolved_table|::SYMBOL_NONE);
+            let boundary_slot: u64 = (boundary_sym - 1u32) as u64;
+            scratch.resolved.primitives.write_byte.service = svc_sym;
+            scratch.resolved.primitives.write_byte.primitive = boundary_sym;
+            |resolved_table|::mark_cold(@mutable scratch.resolved, |resolved_table|::COLD_INSTALLED_MACHINE_HEADER, boundary_slot);
+            |resolved_table|::installed_machine_header_set(@mutable scratch.resolved, boundary_slot, true);
+            |type_batch|::type_resolved_file(source_bytes, @parsed.roots, @scratch.resolved, @mutable scratch.typed);
+            |test_helpers|::require_true(|typed_table|::is_ok(@scratch.typed));
+            |prepare_batch|::prepare_typed_file(@parsed.roots, @scratch.resolved, @mutable scratch.typed, @mutable scratch.prepared);
+            |test_helpers|::require_true(|prepared_table|::is_ok(@scratch.prepared));
+            |lower_batch|::lower_prepared_file(source_bytes, @parsed, @scratch.resolved, @scratch.typed, @scratch.prepared, @mutable program);
+            |test_helpers|::require_true(|lowered_ir|::is_ok(@program) == expect_lower_ok);
+            match expect_lower_ok {
+                true -> {
+                    |test_helpers|::require_true(program.boundary_requires_count == expected_boundary_requires);
+                    |test_helpers|::require_true(program.boundary_crash_count == expected_boundary_crashes);
+                    |test_helpers|::require_true((|lowered_types|::boundary_crash_at(@program.types, boundary_slot) & |lowered_types|::BOUNDARY_CRASH_TRAP) != 0u8);
+                    mutable check_out: |verdict|::CheckedProgramVerdict = |envelope_test_helpers|::open_checked_verdict();
+                    |checking|::check_lowered_program(@program, @mutable check_out);
+                    |test_helpers|::require_true(|verdict|::is_ok(@check_out) == expect_check_ok);
+                    match !expect_check_ok {
+                        true -> |test_helpers|::require_true(check_out.refusal.kind == expected_refusal),
+                        false -> {}
+                    };
+                    |verdict|::verdict_release(move check_out);
+                },
+                false -> {}
+            };
+            |syntax|::parsed_text_release(move parsed);
+            |lowered_ir|::lowered_program_release(move program);
+            |streaming|::streaming_scratch_arena_release(move scratch);
+        }
+    };
+}
+
+// SG-04b: Standalone bodyless boundary machines lower `requires`, `crashes`, and `ensures`,
+// enforcing caller preconditions and crash coverage (positive + fail-closed negative twins).
+public machine test_standalone_boundary_requires_and_crashes_twins()
+    crashes? Trap
+{
+    // Positive twin: caller establishes `x >= 10u64`, relies on `ensures result >= 10u64`, and covers `crashes? Trap`.
+    let valid_source: @[u8] = "capability IoSvc {} boundary machine checked_io(x: u64) -> u64 requires x >= 10u64 ensures result >= 10u64 crashes? Trap reaches none; machine caller(v: u64) -> u64 requires v >= 10u64 ensures result >= 10u64 crashes? Trap { checked_io(v) }";
+    run_batch_and_check(valid_source, true, true, 0u8, 1u64, 1u64);
+
+    // Negative twin 1: caller violates standalone boundary `requires x >= 10u64` -> refused PRECONDITION.
+    let bad_requires: @[u8] = "capability IoSvc {} boundary machine checked_io(x: u64) -> u64 requires x >= 10u64 crashes? Trap reaches none; machine caller(v: u64) -> u64 crashes? Trap { checked_io(v) }";
+    run_batch_and_check(bad_requires, true, false, |verdict|::CHECK_REFUSAL_PRECONDITION, 1u64, 1u64);
+
+    // Negative twin 2: caller omits `crashes? Trap` when calling standalone boundary `crashes? Trap` -> refused UNCOVERED_CRASH.
+    let bad_crash: @[u8] = "capability IoSvc {} boundary machine checked_io(x: u64) -> u64 requires x >= 10u64 crashes? Trap reaches none; machine caller(v: u64) -> u64 requires v >= 10u64 { checked_io(v) }";
+    run_batch_and_check(bad_crash, true, false, |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH, 1u64, 1u64);
+}
+
+// A3: `reset_body_scratch` clears every body-writable per-symbol column above
+// `checkpoint.symbol_count` while preserving header symbol slots `< checkpoint`.
+public machine test_streaming_reset_clears_all_body_symbol_columns_twins()
+    crashes? Trap
+{
+    let source_bytes: @[u8] = "machine m1(a: u64) -> u64 { let x: u64 = a +| 1u64; x } machine m2(b: u64) -> u64 { let y: u64 = b +| 2u64; y }";
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    |test_helpers|::require_true(|syntax|::parse_text(source_bytes, @mutable parsed) in |syntax|::ParseResult::Complete);
+
+    match |streaming|::streaming_scratch_arena_create() {
+        |streaming|::StreamingScratchArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |streaming|::StreamingScratchArenaCreateOutcome::Ok { arena as scratch_init } -> {
+            mutable scratch: |streaming|::StreamingScratchArena = move scratch_init;
+            |resolve_batch|::resolve_parsed_file(source_bytes, @parsed.roots, @mutable scratch.resolved);
+            |type_batch|::type_resolved_file(source_bytes, @parsed.roots, @scratch.resolved, @mutable scratch.typed);
+            |prepare_batch|::prepare_typed_file(@parsed.roots, @scratch.resolved, @mutable scratch.typed, @mutable scratch.prepared);
+
+            let base_slot: u64 = 1u64;
+            let dirty_slot: u64 = 4u64;
+            let required_len: u64 = dirty_slot + 2u64;
+            |test_helpers|::require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable scratch.resolved.stored_view_owner, required_len));
+            |test_helpers|::require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable scratch.resolved.multiplicity, required_len));
+            |test_helpers|::require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable scratch.resolved.parameter_role, required_len));
+            |test_helpers|::require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable scratch.resolved.erased_field, required_len));
+            |test_helpers|::require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable scratch.typed.binding_domains, required_len));
+            |test_helpers|::require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable scratch.typed.receiver_captures, required_len));
+            |test_helpers|::require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable scratch.typed.sym_storage_usage, required_len));
+            |test_helpers|::require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable scratch.typed.membership_domains, required_len));
+            |test_helpers|::require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<|typed_table|::CallableContract>(
+                @mutable scratch.typed.callable_contracts,
+                required_len
+            ));
+            |test_helpers|::require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<|prepared_table|::ConstValue>(
+                @mutable scratch.prepared.sym_const,
+                required_len
+            ));
+            |test_helpers|::require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable scratch.prepared.const_eval_state, required_len));
+            |test_helpers|::require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable scratch.prepared.forwarded_callback, required_len));
+            |test_helpers|::require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable scratch.prepared.runtime_formals, required_len));
+
+            // Mark header slot (`base_slot < checkpoint`) AND body-local slot (`dirty_slot >= checkpoint`).
+            set_slice_u32(|resolved_table|::stored_view_owner_mut_slice(@mutable scratch.resolved), base_slot, 77u32);
+            set_slice_u32(|resolved_table|::stored_view_owner_mut_slice(@mutable scratch.resolved), dirty_slot, 99u32);
+            set_slice_u8(|resolved_table|::multiplicity_mut_slice(@mutable scratch.resolved), base_slot, 2u8);
+            set_slice_u8(|resolved_table|::multiplicity_mut_slice(@mutable scratch.resolved), dirty_slot, 3u8);
+            set_slice_u8(|resolved_table|::parameter_role_mut_slice(@mutable scratch.resolved), dirty_slot, 4u8);
+            set_slice_bool8(|resolved_table|::erased_field_mut_slice(@mutable scratch.resolved), dirty_slot, true);
+
+            set_slice_u32(|typed_table|::binding_domains_mut_slice(@mutable scratch.typed), base_slot, 55u32);
+            set_slice_u32(|typed_table|::binding_domains_mut_slice(@mutable scratch.typed), dirty_slot, 66u32);
+            set_slice_u32(|typed_table|::receiver_captures_mut_slice(@mutable scratch.typed), dirty_slot, 44u32);
+            set_slice_u8(|typed_table|::sym_storage_usage_mut_slice(@mutable scratch.typed), dirty_slot, 5u8);
+            set_slice_u32(|typed_table|::membership_domains_mut_slice(@mutable scratch.typed), dirty_slot, 33u32);
+            set_slice_callable(
+                |typed_table|::callable_contracts_mut_slice(@mutable scratch.typed),
+                dirty_slot,
+                |typed_table|::CallableContract { may_diverge: true, signature: 12u32, .. }
+            );
+
+            set_slice_const(|prepared_table|::sym_const_mut_slice(@mutable scratch.prepared), dirty_slot, |prepared_table|::ConstValue { kind: 1u8,.. });
+            set_slice_u8(|prepared_table|::const_eval_state_mut_slice(@mutable scratch.prepared), dirty_slot, 2u8);
+            set_slice_u32(|prepared_table|::forwarded_callback_mut_slice(@mutable scratch.prepared), dirty_slot, 88u32);
+            set_slice_u32(|prepared_table|::runtime_formals_mut_slice(@mutable scratch.prepared), dirty_slot, 9u32);
+
+            scratch.resolved.symbol_count = (dirty_slot + 1u64) as u32;
+            mutable checkpoint: |streaming|::ScratchCheckpoint = |streaming|::capture_checkpoint(@scratch.resolved, @scratch.prepared);
+            checkpoint.symbol_count = 3u32;
+            |streaming|::reset_body_scratch(checkpoint, @mutable scratch.resolved, @mutable scratch.typed, @mutable scratch.prepared);
+
+            // Positive twin: all body-local dirty slots (`>= 3`) are zeroed cleanly.
+            |test_helpers|::require_true(scratch.resolved.symbol_count == 3u32);
+            |test_helpers|::require_true(get_slice_u32(|resolved_table|::stored_view_owner_mut_slice(@mutable scratch.resolved), dirty_slot) == 0u32);
+            |test_helpers|::require_true(get_slice_u8(|resolved_table|::multiplicity_mut_slice(@mutable scratch.resolved), dirty_slot) == 0u8);
+            |test_helpers|::require_true(get_slice_u8(|resolved_table|::parameter_role_mut_slice(@mutable scratch.resolved), dirty_slot) == 0u8);
+            |test_helpers|::require_true(!get_slice_bool8(|resolved_table|::erased_field_mut_slice(@mutable scratch.resolved), dirty_slot));
+            |test_helpers|::require_true(get_slice_u32(|typed_table|::binding_domains_mut_slice(@mutable scratch.typed), dirty_slot) == 0u32);
+            |test_helpers|::require_true(get_slice_u32(|typed_table|::receiver_captures_mut_slice(@mutable scratch.typed), dirty_slot) == 0u32);
+            |test_helpers|::require_true(get_slice_u8(|typed_table|::sym_storage_usage_mut_slice(@mutable scratch.typed), dirty_slot) == 0u8);
+            |test_helpers|::require_true(get_slice_u32(|typed_table|::membership_domains_mut_slice(@mutable scratch.typed), dirty_slot) == 0u32);
+            |test_helpers|::require_true(!get_slice_callable_div(|typed_table|::callable_contracts_mut_slice(@mutable scratch.typed), dirty_slot));
+            |test_helpers|::require_true(get_slice_const_kind(|prepared_table|::sym_const_mut_slice(@mutable scratch.prepared), dirty_slot) == 0u8);
+            |test_helpers|::require_true(get_slice_u8(|prepared_table|::const_eval_state_mut_slice(@mutable scratch.prepared), dirty_slot) == 0u8);
+            |test_helpers|::require_true(get_slice_u32(|prepared_table|::forwarded_callback_mut_slice(@mutable scratch.prepared), dirty_slot) == 0u32);
+            |test_helpers|::require_true(get_slice_u32(|prepared_table|::runtime_formals_mut_slice(@mutable scratch.prepared), dirty_slot) == 0u32);
+
+            // Negative twin (preservation): header slots (`< checkpoint`) are NEVER clobbered.
+            |test_helpers|::require_true(get_slice_u32(|resolved_table|::stored_view_owner_mut_slice(@mutable scratch.resolved), base_slot) == 77u32);
+            |test_helpers|::require_true(get_slice_u8(|resolved_table|::multiplicity_mut_slice(@mutable scratch.resolved), base_slot) == 2u8);
+            |test_helpers|::require_true(get_slice_u32(|typed_table|::binding_domains_mut_slice(@mutable scratch.typed), base_slot) == 55u32);
+
+            |syntax|::parsed_text_release(move parsed);
+            |streaming|::streaming_scratch_arena_release(move scratch);
+        }
+    };
+}

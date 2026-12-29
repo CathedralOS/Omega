@@ -712,3 +712,523 @@ public machine validate_static_reach_module_into(
     };
     outcome
 }
+
+// ============================================================================
+// Call-site static reach application (`static_reach.rs::call_reach` 1:1 port)
+// ============================================================================
+
+public const CALL_REACH_NONE: u8 = 0u8;
+public const CALL_REACH_OK: u8 = 1u8;
+public const CALL_REACH_REFUSED: u8 = 2u8;
+
+public const CEILING_KIND_AUTHORED: u8 = 0u8;
+public const CEILING_KIND_INFERRED: u8 = 1u8;
+
+public data StaticReachSummaryRow [copy] {
+    machine_id: u64;
+    concrete_start: u64;
+    concrete_count: u64;
+    param_start: u64;
+    param_count: u64;
+}
+
+public data StaticReachCallAppRow [copy] {
+    caller: u64;
+    site_block: u64;
+    site_inst: u64;
+    callee: u64;
+    arg_start: u64;
+    arg_count: u64;
+}
+
+public data StaticReachCallArgRow [copy] {
+    param_index: u64;
+    concrete_start: u64;
+    concrete_count: u64;
+    forwarded_start: u64;
+    forwarded_count: u64;
+}
+
+public data RequirementReachCeilingRow [copy] {
+    requirement_id: u64;
+    ceiling_kind: u8;
+    service_start: u64;
+    service_count: u64;
+}
+
+public data CallReachOutcome [copy] {
+    status: u8;
+    service_count: u64;
+    open: bool8;
+}
+
+machine find_summary_loop(
+    summaries: @[StaticReachSummaryRow],
+    callee: u64,
+    index: u64
+) -> u64
+    requires index <= summaries.length
+    terminates by summaries.length - index
+{
+    let outcome: u64 = match index >= summaries.length {
+        true -> summaries.length,
+        false ->
+            match summaries[index].machine_id == callee {
+                true -> index,
+                false -> find_summary_loop(summaries, callee, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine find_call_app_loop(
+    applications: @[StaticReachCallAppRow],
+    caller: u64,
+    site_block: u64,
+    site_inst: u64,
+    index: u64
+) -> u64
+    requires index <= applications.length
+    terminates by applications.length - index
+{
+    let outcome: u64 = match index >= applications.length {
+        true -> applications.length,
+        false -> {
+            let row: StaticReachCallAppRow = applications[index];
+            match row.caller == caller && row.site_block == site_block && row.site_inst == site_inst {
+                true -> index,
+                false -> find_call_app_loop(applications, caller, site_block, site_inst, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine find_req_ceiling_loop(
+    ceilings: @[RequirementReachCeilingRow],
+    requirement_id: u64,
+    index: u64
+) -> u64
+    requires index <= ceilings.length
+    terminates by ceilings.length - index
+{
+    let outcome: u64 = match index >= ceilings.length {
+        true -> ceilings.length,
+        false ->
+            match ceilings[index].requirement_id == requirement_id {
+                true -> index,
+                false -> find_req_ceiling_loop(ceilings, requirement_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine find_call_arg_for_param_loop(
+    arguments: @[StaticReachCallArgRow],
+    start: u64,
+    end: u64,
+    param_index: u64
+) -> u64
+    requires start <= end && end <= arguments.length
+    terminates by end - start
+{
+    let outcome: u64 = match start >= end {
+        true -> arguments.length,
+        false ->
+            match arguments[start].param_index == param_index {
+                true -> start,
+                false -> find_call_arg_for_param_loop(arguments, start + 1u64, end, param_index)
+            }
+    };
+    outcome
+}
+
+data ServiceAppendResult [copy] {
+    ok: bool8;
+    written: u64;
+}
+
+machine append_service_span_loop(
+    pool: @[u64],
+    start: u64,
+    end: u64,
+    out_services: @mutable [u64],
+    written: u64
+) -> ServiceAppendResult
+    requires start <= end && end <= pool.length && written <= out_services.length
+    ensures result.written <= out_services.length
+    terminates by end - start
+{
+    let outcome: ServiceAppendResult = match start >= end {
+        true -> ServiceAppendResult { ok: true, written: written },
+        false ->
+            match written >= out_services.length {
+                true -> ServiceAppendResult { ok: false, written: written },
+                false -> {
+                    out_services[written] = pool[start];
+                    append_service_span_loop(pool, start + 1u64, end, out_services, written + 1u64)
+                }
+            }
+    };
+    outcome
+}
+
+data RequirementExpandResult [copy] {
+    ok: bool8;
+    written: u64;
+    open: bool8;
+}
+
+machine expand_requirement_span_loop(
+    req_pool: @[u64],
+    req_start: u64,
+    req_end: u64,
+    ceilings: @[RequirementReachCeilingRow],
+    ceiling_service_pool: @[u64],
+    out_services: @mutable [u64],
+    written: u64,
+    open_acc: bool8
+) -> RequirementExpandResult
+    requires req_start <= req_end && req_end <= req_pool.length && written <= out_services.length
+    ensures result.written <= out_services.length
+    terminates by req_end - req_start
+{
+    let outcome: RequirementExpandResult = match req_start >= req_end {
+        true -> RequirementExpandResult { ok: true, written: written, open: open_acc },
+        false -> {
+            let requirement_id: u64 = req_pool[req_start];
+            let ceiling_idx: u64 = find_req_ceiling_loop(ceilings, requirement_id, 0u64);
+            match ceiling_idx >= ceilings.length {
+                true -> RequirementExpandResult { ok: false, written: written, open: open_acc },
+                false -> {
+                    let row: RequirementReachCeilingRow = ceilings[ceiling_idx];
+                    match {
+                        row.ceiling_kind == CEILING_KIND_INFERRED ->
+                            expand_requirement_span_loop(req_pool, req_start + 1u64, req_end, ceilings, ceiling_service_pool, out_services, written, true),
+                        row.ceiling_kind == CEILING_KIND_AUTHORED ->
+                            match row.service_start > ceiling_service_pool.length || row.service_count > ceiling_service_pool.length - row.service_start {
+                                true -> RequirementExpandResult { ok: false, written: written, open: open_acc },
+                                false -> {
+                                    let appended: ServiceAppendResult = append_service_span_loop(
+                                        ceiling_service_pool,
+                                        row.service_start,
+                                        row.service_start + row.service_count,
+                                        out_services,
+                                        written
+                                    );
+                                    match !appended.ok {
+                                        true -> RequirementExpandResult { ok: false, written: appended.written, open: open_acc },
+                                        false ->
+                                            expand_requirement_span_loop(
+                                                req_pool,
+                                                req_start + 1u64,
+                                                req_end,
+                                                ceilings,
+                                                ceiling_service_pool,
+                                                out_services,
+                                                appended.written,
+                                                open_acc
+                                            )
+                                    }
+                                }
+                            },
+                        _ -> RequirementExpandResult { ok: false, written: written, open: open_acc }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine substitute_params_loop(
+    summary_param_pool: @[u64],
+    param_base: u64,
+    param_count: u64,
+    param_offset: u64,
+    has_application: bool8,
+    app_arg_start: u64,
+    app_arg_end: u64,
+    arguments: @[StaticReachCallArgRow],
+    arg_service_pool: @[u64],
+    arg_forwarded_pool: @[u64],
+    ceilings: @[RequirementReachCeilingRow],
+    ceiling_service_pool: @[u64],
+    out_services: @mutable [u64],
+    written: u64,
+    open_acc: bool8
+) -> RequirementExpandResult
+    requires param_offset <= param_count
+    requires param_base <= summary_param_pool.length && param_count <= summary_param_pool.length - param_base
+    requires app_arg_start <= app_arg_end && app_arg_end <= arguments.length
+    requires written <= out_services.length
+    ensures result.written <= out_services.length
+    terminates by param_count - param_offset
+{
+    let outcome: RequirementExpandResult = match param_offset >= param_count {
+        true -> RequirementExpandResult { ok: true, written: written, open: open_acc },
+        false -> {
+            let arg_idx: u64 = match has_application {
+                true -> find_call_arg_for_param_loop(arguments, app_arg_start, app_arg_end, param_offset),
+                false -> arguments.length
+            };
+            match arg_idx < arguments.length {
+                true -> {
+                    let arg: StaticReachCallArgRow = arguments[arg_idx];
+                    let ac_start: u64 = arg.concrete_start;
+                    let ac_count: u64 = arg.concrete_count;
+                    let af_start: u64 = arg.forwarded_start;
+                    let af_count: u64 = arg.forwarded_count;
+                    match ac_start <= arg_service_pool.length && ac_count <= arg_service_pool.length - ac_start && af_start <= arg_forwarded_pool.length
+                            && af_count <= arg_forwarded_pool.length - af_start {
+                        false -> RequirementExpandResult { ok: false, written: written, open: open_acc },
+                        true -> {
+                            let ac_end: u64 = ac_start + ac_count;
+                            let af_end: u64 = af_start + af_count;
+                            let added: ServiceAppendResult = append_service_span_loop(arg_service_pool, ac_start, ac_end, out_services, written);
+                            match !added.ok {
+                                true -> RequirementExpandResult { ok: false, written: added.written, open: open_acc },
+                                false -> {
+                                    let expanded: RequirementExpandResult = expand_requirement_span_loop(
+                                        arg_forwarded_pool,
+                                        af_start,
+                                        af_end,
+                                        ceilings,
+                                        ceiling_service_pool,
+                                        out_services,
+                                        added.written,
+                                        open_acc
+                                    );
+                                    match !expanded.ok {
+                                        true -> expanded,
+                                        false ->
+                                            substitute_params_loop(
+                                                summary_param_pool,
+                                                param_base,
+                                                param_count,
+                                                param_offset + 1u64,
+                                                has_application,
+                                                app_arg_start,
+                                                app_arg_end,
+                                                arguments,
+                                                arg_service_pool,
+                                                arg_forwarded_pool,
+                                                ceilings,
+                                                ceiling_service_pool,
+                                                out_services,
+                                                expanded.written,
+                                                expanded.open
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    // Unsubstituted callback parameter keeps its declared originating requirement bound.
+                    let req_slot: u64 = param_base + param_offset;
+                    let expanded: RequirementExpandResult = expand_requirement_span_loop(
+                        summary_param_pool,
+                        req_slot,
+                        req_slot + 1u64,
+                        ceilings,
+                        ceiling_service_pool,
+                        out_services,
+                        written,
+                        open_acc
+                    );
+                    match !expanded.ok {
+                        true -> expanded,
+                        false ->
+                            substitute_params_loop(
+                                summary_param_pool,
+                                param_base,
+                                param_count,
+                                param_offset + 1u64,
+                                has_application,
+                                app_arg_start,
+                                app_arg_end,
+                                arguments,
+                                arg_service_pool,
+                                arg_forwarded_pool,
+                                ceilings,
+                                ceiling_service_pool,
+                                out_services,
+                                expanded.written,
+                                expanded.open
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine sort_u64_insert_loop(
+    values: @mutable [u64],
+    pos: u64
+) -> u8
+    requires pos < values.length
+    terminates by pos
+{
+    let outcome: u8 = match pos == 0u64 {
+        true -> 0u8,
+        false ->
+            match values[pos - 1u64] > values[pos] {
+                false -> 0u8,
+                true -> {
+                    let temp: u64 = values[pos - 1u64];
+                    values[pos - 1u64] = values[pos];
+                    values[pos] = temp;
+                    sort_u64_insert_loop(values, pos - 1u64)
+                }
+            }
+    };
+    outcome
+}
+
+machine sort_u64_prefix_loop(
+    values: @mutable [u64],
+    index: u64,
+    count: u64
+) -> u8
+    requires index <= count && count <= values.length
+    terminates by count - index
+{
+    let outcome: u8 = match index >= count {
+        true -> 0u8,
+        false -> {
+            _ = sort_u64_insert_loop(values, index);
+            sort_u64_prefix_loop(values, index + 1u64, count)
+        }
+    };
+    outcome
+}
+
+machine dedup_sorted_u64_loop(
+    values: @mutable [u64],
+    read_idx: u64,
+    write_idx: u64,
+    count: u64
+) -> u64
+    requires read_idx <= count && write_idx <= read_idx && count <= values.length
+    ensures result <= count
+    terminates by count - read_idx
+{
+    let outcome: u64 = match read_idx >= count {
+        true -> write_idx,
+        false -> {
+            let current: u64 = values[read_idx];
+            match write_idx > 0u64 && values[write_idx - 1u64] == current {
+                true -> dedup_sorted_u64_loop(values, read_idx + 1u64, write_idx, count),
+                false -> {
+                    values[write_idx] = current;
+                    dedup_sorted_u64_loop(values, read_idx + 1u64, write_idx + 1u64, count)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 port of Rust `static_reach.rs::call_reach`:
+// Resolves the effective concrete services and open-reach flag contributed by calling
+// `callee` from `(caller, site_block, site_inst)`. Fails closed (`CALL_REACH_REFUSED`)
+// if the static application changed `callee`, references out-of-bounds spans, or loses
+// an originating requirement ceiling.
+public machine resolve_call_reach_into(
+    caller: u64,
+    site_block: u64,
+    site_inst: u64,
+    callee: u64,
+    has_required_contract: bool8,
+    summaries: @[StaticReachSummaryRow],
+    summary_concrete_pool: @[u64],
+    summary_param_pool: @[u64],
+    applications: @[StaticReachCallAppRow],
+    arguments: @[StaticReachCallArgRow],
+    arg_service_pool: @[u64],
+    arg_forwarded_pool: @[u64],
+    ceilings: @[RequirementReachCeilingRow],
+    ceiling_service_pool: @[u64],
+    out_services: @mutable [u64]
+) -> CallReachOutcome
+    ensures result.service_count <= out_services.length
+{
+    let none_out: CallReachOutcome = CallReachOutcome { status: CALL_REACH_NONE, service_count: 0u64, open: false };
+    let refused_out: CallReachOutcome = CallReachOutcome { status: CALL_REACH_REFUSED, service_count: 0u64, open: false };
+    let outcome: CallReachOutcome = match has_required_contract {
+        true -> none_out,
+        false -> {
+            let app_idx: u64 = find_call_app_loop(applications, caller, site_block, site_inst, 0u64);
+            let sum_idx: u64 = find_summary_loop(summaries, callee, 0u64);
+            match {
+                app_idx >= applications.length && sum_idx >= summaries.length -> none_out,
+                app_idx < applications.length && applications[app_idx].callee != callee -> refused_out,
+                sum_idx >= summaries.length -> refused_out,
+                _ -> {
+                    let summary: StaticReachSummaryRow = summaries[sum_idx];
+                    let has_app: bool8 = app_idx < applications.length;
+                    let arg_start: u64 = match has_app {
+                        true -> applications[app_idx].arg_start,
+                        false -> 0u64
+                    };
+                    let arg_count: u64 = match has_app {
+                        true -> applications[app_idx].arg_count,
+                        false -> 0u64
+                    };
+                    let sc_start: u64 = summary.concrete_start;
+                    let sc_count: u64 = summary.concrete_count;
+                    let sp_start: u64 = summary.param_start;
+                    let sp_count: u64 = summary.param_count;
+                    match sc_start <= summary_concrete_pool.length && sc_count <= summary_concrete_pool.length - sc_start && sp_start <= summary_param_pool.length
+                            && sp_count <= summary_param_pool.length - sp_start && arg_start <= arguments.length && arg_count <= arguments.length - arg_start {
+                        false -> refused_out,
+                        true -> {
+                            let sc_end: u64 = sc_start + sc_count;
+                            let arg_end: u64 = arg_start + arg_count;
+                            let base_added: ServiceAppendResult = append_service_span_loop(summary_concrete_pool, sc_start, sc_end, out_services, 0u64);
+                            match !base_added.ok {
+                                true -> refused_out,
+                                false -> {
+                                    let sub_res: RequirementExpandResult = substitute_params_loop(
+                                        summary_param_pool,
+                                        sp_start,
+                                        sp_count,
+                                        0u64,
+                                        has_app,
+                                        arg_start,
+                                        arg_end,
+                                        arguments,
+                                        arg_service_pool,
+                                        arg_forwarded_pool,
+                                        ceilings,
+                                        ceiling_service_pool,
+                                        out_services,
+                                        base_added.written,
+                                        false
+                                    );
+                                    match !sub_res.ok {
+                                        true -> refused_out,
+                                        false -> {
+                                            _ = sort_u64_prefix_loop(out_services, 0u64, sub_res.written);
+                                            let unique_count: u64 = dedup_sorted_u64_loop(out_services, 0u64, 0u64, sub_res.written);
+                                            CallReachOutcome {
+                                                status: CALL_REACH_OK,
+                                                service_count: unique_count,
+                                                open: sub_res.open
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
