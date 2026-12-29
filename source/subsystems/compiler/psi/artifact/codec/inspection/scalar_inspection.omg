@@ -30,7 +30,6 @@ use {psi_artifact_wire}/codecs/layout/native_record_places.omg as local_records;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
-use {psi_publication_records}/published_entry.omg as publication;
 use inspection/selected_providers.omg;
 use inspection/callable_inputs.omg as callbacks;
 use inspection/call_components.omg as components;
@@ -495,7 +494,6 @@ public data InspectionWorkspace {
     // must not inherit a previous request for more storage.
     metadata_shortage: bool8;
     graph_required: u64;
-    metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
     graph: |scope|::ScalarGraph;
     summary: ScalarProgram;
@@ -656,7 +654,6 @@ public machine inspect_program_with_tables(
         limits,
         ids,
         declaration_scratch,
-        @mutable scratch.metadata,
         @mutable scratch.tables,
         scalar_invariants,
         structural_types,
@@ -907,7 +904,6 @@ machine inspect_program_in(
         limits,
         ids,
         declaration_scratch,
-        @mutable scratch.metadata,
         @mutable scratch.tables,
         scalar_invariants,
         structural_types,
@@ -4859,18 +4855,6 @@ public machine valid_termination(
         || terminates)
 }
 
-// Check published declaration owners against the complete catalog, even
-// when the body profile cannot yet report every operation in the module.
-public machine validate_attached_publication(
-    metadata: @|publication|::PublishedEntryMetadata,
-    counts: @|catalog|::ModuleSectionCounts,
-    tables: @|catalog|::ModuleCatalogTables,
-    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
-    machines: @[|catalog|::MachineEntryRow]
-) -> bool8 {
-    |mod_insp|::validate_attached_publication(metadata, counts, tables, calling_policy_requests, machines)
-}
-
 machine linked_slices(
     changes: @mutable [|predicates|::Field],
     field_bindings: @mutable [|predicates|::Field],
@@ -6273,7 +6257,6 @@ public machine reset_inspection_workspace(
     scratch.summary.count = 0u64;
     |scalar|::reset_blocks(@mutable scratch.summary.blocks);
     reset_capacity_requests(scratch);
-    |publication|::pub_init(@mutable scratch.metadata, false);
     scratch.graph.count = 0u64;
     scratch.graph.call_count = 0u64;
     scratch.graph.boundary_call_count = 0u64;

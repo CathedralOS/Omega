@@ -56,7 +56,6 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/terms/integer_values.omg;
 use {psi_declaration_encoding}/wire.omg;
-use {psi_publication_records}/published_entry.omg as publication;
 use {source_analysis}/access/access.omg as access_rule;
 use {source_analysis}/access/induction.omg as ind_rule;
 use {source_analysis}/analysis.omg;
@@ -2128,7 +2127,6 @@ machine run_analysis_with_borrowed_views(
 }
 
 public data AnalyzeScratch {
-    metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
     path_buf: [u8; 4096];
     wire_path_buf: [u8; 4096];
@@ -6247,7 +6245,6 @@ machine inspect_and_analyze_with_buffers(
         limits,
         |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable buffers.identities),
         |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.shared_bytes),
-        @mutable scratch.metadata,
         @mutable scratch.tables,
         |dynamic_buffer|::as_mut_slice::<|structural|::StructuralRow>(@mutable catalog_buffers.structural_types),
         |dynamic_buffer|::as_mut_slice::<|acatalog|::BoundaryMachineRow>(@mutable catalog_buffers.boundary_machines),

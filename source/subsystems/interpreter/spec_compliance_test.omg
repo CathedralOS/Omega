@@ -1100,7 +1100,6 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
     terminates?
     crashes? Trap
 {
-    mutable metadata: |module_inspection|::EntryMetadataBuffer;
     mutable scratch: [u8; 16];
     let limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
 
@@ -1120,7 +1119,6 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
         100u64,
         @mutable bufs.identities[..],
         @mutable scratch[..],
-        @mutable metadata,
         @mutable bufs.tables,
         @mutable bufs.catalog_bufs,
         "",
@@ -1142,7 +1140,6 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
         0u64,
         @mutable bufs.identities[..],
         @mutable scratch[..],
-        @mutable metadata,
         @mutable bufs.tables,
         @mutable bufs.catalog_bufs,
         "",
@@ -1165,7 +1162,6 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
         100u64,
         @mutable bufs.identities[..],
         @mutable scratch[..],
-        @mutable metadata,
         @mutable bufs.tables,
         @mutable bufs.catalog_bufs,
         "",
@@ -1187,7 +1183,6 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
         100u64,
         @mutable bufs.identities[..],
         @mutable scratch[..],
-        @mutable metadata,
         @mutable bufs.tables,
         @mutable bufs.catalog_bufs,
         "",

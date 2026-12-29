@@ -23,7 +23,6 @@ use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as str
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_wire_block_wire}/block_wire.omg;
 use {psi_declaration_encoding}/tags.omg;
-use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -94,7 +93,6 @@ public data Buffers<'storage> [linear]
     artifact: [u8; 16384];
     identities: [|prefix|::IdentitySlot; 128];
     declarations: [u8; 65536];
-    metadata: |inspection|::EntryMetadataBuffer;
     tables: |catalog|::ModuleCatalogTables;
     vm: |storage|::InterpreterState;
     product_text: [u8; 32];
@@ -123,11 +121,12 @@ public machine with_buffers<const Test: TestFunction>()
                     let input: @mutable [|pub_test_storage|::TestPublishInputStorage] = |vm_pages|::as_mut_slice::<|pub_test_storage|::TestPublishInputStorage>(@mutable source_page);
                     let scratch: @mutable [|pub_test_storage|::TestPublishScratchStorage] = |vm_pages|::as_mut_slice::<|pub_test_storage|::TestPublishScratchStorage>(@mutable scratch_page);
                     check(input.length >= 1 && scratch.length >= 1);
+                    mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
                     mutable buffers: Buffers = Buffers {
                         vm: move vm,
                         session_buffers: move session_buffers,
                         input: |pub_test_storage|::bind_test_input(@mutable input[0]),
-                        scratch: |pub_test_storage|::bind_test_scratch(@mutable scratch[0]),
+                        scratch: |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable scratch[0]),
                         ..
                     };
                     Test(@mutable buffers);
@@ -140,11 +139,11 @@ public machine with_buffers<const Test: TestFunction>()
                         artifact as _,
                         identities as _,
                         declarations as _,
-                        metadata as _,
                         tables as _,
                         vm as done_vm,
                         product_text as _
                     } = move buffers;
+                    |pub_test_storage|::release_metadata(move metadata_rows);
                     |vm_pages|::release_plain::<|pub_test_storage|::TestPublishScratchStorage>(move scratch_page);
                     |vm_pages|::release_plain::<|pub_test_storage|::TestPublishInputStorage>(move source_page);
                     |installed|::release_session_buffers(move done_sb);
@@ -648,7 +647,6 @@ machine invoke(
                 10000,
                 @mutable buffers.identities[..],
                 @mutable buffers.declarations[..],
-                @mutable buffers.metadata,
                 @mutable buffers.tables,
                 @mutable buffers.vm,
                 @mutable buffers.product_text[..]

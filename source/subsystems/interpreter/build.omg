@@ -26,7 +26,7 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @memory_services[..]);
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/semantics/work" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/codec" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/codec" }), @memory_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/wire/codecs/calls/call_operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/wire/codecs/structural/field_wire" }));

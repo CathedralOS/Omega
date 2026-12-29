@@ -28,7 +28,6 @@ use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.om
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as foundation;
 use {psi_artifact_wire}/interface_summary.omg as sec6;
-use {psi_publication_records}/published_entry.omg as publication;
 use {psi_semantics_proof_bearing_scalar}/canonical_goal.omg as goal;
 use {psi_semantics_structural_projections}/primitive_place.omg as place;
 use {wire}/codec_bytes.omg as bytes;
@@ -63,26 +62,6 @@ public machine scalar_carrier_bounds(
     scalar_type: |scalar|::ScalarType
 ) -> |goal|::FixedBounds {
     |integer|::scalar_carrier_bounds(scalar_type)
-}
-
-public machine write_contract_requires_list_with_scratch(
-    output_bytes: @mutable [u8],
-    offset: u64,
-    props: @[|integer|::ScalarContractProp],
-    pool: @mutable [u8],
-    starts: @mutable [u64],
-    lens: @mutable [u64],
-    order: @mutable [u64]
-) -> |bytes|::WriteResult {
-    |integer|::write_contract_requires_list_with_scratch(output_bytes, offset, props, pool, starts, lens, order)
-}
-
-public machine write_contract_ensures_list_unbounded(
-    output_bytes: @mutable [u8],
-    offset: u64,
-    props: @[|integer|::ScalarContractProp]
-) -> |bytes|::WriteResult {
-    |integer|::write_contract_ensures_list_unbounded(output_bytes, offset, props)
 }
 
 // 3. measured_index_evidence.omg
@@ -260,28 +239,6 @@ public machine validate_declaration_references_with_scratch(
         machine_envelopes,
         machines,
         visits
-    )
-}
-
-public machine validate_attached_publication_with_scratch(
-    metadata: @|publication|::PublishedEntryMetadata,
-    counts: @|catalog|::ModuleSectionCounts,
-    tables: @|catalog|::ModuleCatalogTables,
-    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
-    machines: @[|catalog|::MachineEntryRow],
-    entry_scratch: @mutable [u32],
-    calling_scratch: @mutable [u32],
-    known_scratch: @mutable [u64]
-) -> bool8 {
-    |module_inspection|::validate_attached_publication_with_scratch(
-        metadata,
-        counts,
-        tables,
-        calling_policy_requests,
-        machines,
-        entry_scratch,
-        calling_scratch,
-        known_scratch
     )
 }
 

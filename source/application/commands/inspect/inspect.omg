@@ -47,7 +47,6 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
-use {psi_publication_records}/published_entry.omg as publication;
 use {system}/arguments/arguments.omg as argv;
 use {system}/console/console.omg;
 use {system}/filesystem/filesystem.omg;
@@ -70,7 +69,6 @@ public data ProfileRequest [copy] {
 }
 
 public data InspectScratch {
-    metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
     obs_ws: |mobs|::ObservationProfileWorkspace;
 }
@@ -597,7 +595,7 @@ machine inspect_bytes_with_catalog(
     observation_buffer: @mutable [u8],
     report_buffer: @mutable [u8]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
@@ -617,7 +615,6 @@ machine inspect_bytes_with_catalog(
             limits,
             identity_slots,
             report_buffer,
-            @mutable scratch.metadata,
             @mutable scratch.tables,
             structural_types,
             boundary_machines,

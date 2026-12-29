@@ -435,7 +435,6 @@ machine read_saved_catalog(
                 limits,
                 |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
-                @mutable scratch.runtime.metadata,
                 @mutable catalog_tables[0],
                 catalog_buffers
             )
@@ -1131,7 +1130,6 @@ machine launch_guest(
                         budget,
                         |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
                         |dynamic_buffer|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
-                        @mutable scratch.runtime.metadata,
                         @mutable catalog_tables[0],
                         catalog_buffers,
                         interpreter
@@ -1163,7 +1161,6 @@ machine launch_guest(
                         budget,
                         |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
                         |dynamic_buffer|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
-                        @mutable scratch.runtime.metadata,
                         @mutable catalog_tables[0],
                         catalog_buffers,
                         material,

@@ -3762,17 +3762,6 @@ machine primitive_catalog_parameter(
     outcome
 }
 
-public machine block_parameter(
-    locals: @mutable Locals,
-    block: u64,
-    position: u64,
-    parameter: @mutable |inputs|::Input
-) -> bool8 {
-    let empty_bytes: [u8; 0] = [];
-    let empty_records: [|catalog|::StructuralRow; 0] = [];
-    block_parameter_with_records(@empty_bytes[..], @empty_records[..], locals, block, position, parameter)
-}
-
 public machine block_parameter_with_records(
     bytes: @[u8],
     records: @[|catalog|::StructuralRow],

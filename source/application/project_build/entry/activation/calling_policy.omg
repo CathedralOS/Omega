@@ -1691,7 +1691,6 @@ public machine execute_published_policy(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |module_catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState,
@@ -1717,7 +1716,6 @@ public machine execute_published_policy(
         work_budget,
         identities,
         declaration_scratch,
-        metadata,
         tables,
         catalog_bufs,
         vm
@@ -1725,15 +1723,7 @@ public machine execute_published_policy(
     let outcome: CallingPolicyEvaluation = match event {
         |engine|::RunEvent::SynchronizationRefused -> CallingPolicyEvaluation::MissingProvider,
         |engine|::RunEvent::CompleteNonUnit ->
-            match |engine|::read_catalog_for_execution(
-                    artifact,
-                    |closed|::default_load_limits(),
-                    identities,
-                    declaration_scratch,
-                    metadata,
-                    tables,
-                    catalog_bufs
-                ) {
+            match |engine|::read_catalog_for_execution(artifact, |closed|::default_load_limits(), identities, declaration_scratch, tables, catalog_bufs) {
                 |inspection|::ModuleInspection::Module { summary } -> {
                     let names: u64 = summary.identity_count;
                     let machines: u64 = summary.counts.machine_count;

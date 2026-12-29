@@ -1,3 +1,4 @@
+use {psi_publication_records}/metadata_arena.omg;
 use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
 // Decode the independently framed records a saved-program inspector needs before
 // closing the semantic module and attaching publication declarations and seals.
@@ -72,17 +73,65 @@ machine envelope_refusal(
     InspectionRecords::InvalidEnvelope { reason: reason }
 }
 
+// Provenance is streamed by prov_replay. Each declaration row consumes
+// at least one byte, and a copied text span cannot exceed the section.
+public machine declaration_storage(
+    bytes: @[u8],
+    budget: |closed|::PsiLoadLimits,
+    scratch_bytes: u64
+) -> |metadata_arena|::Allocation {
+    let envelope: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(bytes, budget);
+    let at: |envelope|::EnvelopeSlices = envelope.slices;
+    let size: u64 = match envelope.status == |envelope|::ENV_OK && at.has_publication && at.pub_metadata_start <= bytes.length && at.pub_metadata_len <= bytes.length - at.pub_metadata_start
+            && at.pub_metadata_len <= scratch_bytes {
+        true -> at.pub_metadata_len,
+        false -> 0u64
+    };
+    let outcome: |metadata_arena|::Allocation = match |metadata_arena|::create() {
+        |metadata_arena|::Allocation::Failed -> |metadata_arena|::Allocation::Failed,
+        |metadata_arena|::Allocation::Ok { arena as created } -> {
+            mutable arena: |metadata_arena|::MetadataArena = move created;
+            match |metadata_arena|::reserve(@mutable arena, 0u64, 0u64, size, size) {
+                false -> {
+                    |metadata_arena|::release(move arena);
+                    |metadata_arena|::Allocation::Failed
+                },
+                true -> |metadata_arena|::Allocation::Ok { arena: move arena }
+            }
+        }
+    };
+    outcome
+}
+
 public machine read(
     bytes: @[u8],
     budget: |closed|::PsiLoadLimits,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8]
 ) -> InspectionRecords {
-    mutable metadata: |publication|::PublishedEntryMetadata;
-    mutable goals: [|evidence|::GoalLink; 1];
-    mutable storage: |expanded|::Storage;
-    mutable evidence_rows: [u8; 65536];
-    read_with_declarations(bytes, budget, identities, declaration_scratch, @mutable metadata, @mutable goals[..0], @mutable storage, @mutable evidence_rows[..])
+    let result: InspectionRecords = match declaration_storage(bytes, budget, declaration_scratch.length) {
+        |metadata_arena|::Allocation::Failed -> InspectionRecords::ResourceLimit,
+        |metadata_arena|::Allocation::Ok { arena as created } -> {
+            mutable arena: |metadata_arena|::MetadataArena = move created;
+            mutable metadata: |publication|::PublishedEntryMetadata = |metadata_arena|::bind(@mutable arena);
+            mutable goals: [|evidence|::GoalLink; 1];
+            mutable storage: |expanded|::Storage;
+            mutable evidence_rows: [u8; 65536];
+            let inspected: InspectionRecords = read_with_declarations(
+                bytes,
+                budget,
+                identities,
+                declaration_scratch,
+                @mutable metadata,
+                @mutable goals[..0],
+                @mutable storage,
+                @mutable evidence_rows[..]
+            );
+            |metadata_arena|::release(move arena);
+            inspected
+        }
+    };
+    result
 }
 
 // The ordered names and catalog scratch each need one row per identity.
@@ -427,7 +476,20 @@ machine read_declarations(
         false -> declaration_error(opened.code),
         true -> {
             |writer|::rw_init(@mutable wire_writer, limit);
-            let replay: |limits|::RecordStatus = |publication|::pub_replay_declarations(@mutable wire_reader, bytes, @mutable wire_writer, scratch, metadata);
+            let replay: |limits|::RecordStatus = |publication|::pub_replay_declarations_slices(
+                @mutable wire_reader,
+                bytes,
+                @mutable wire_writer,
+                scratch,
+                @mutable metadata.header,
+                @mutable metadata.entry_custody[..],
+                @mutable metadata.calling_custody[..],
+                @mutable metadata.calling_locations[..],
+                @mutable metadata.exported_data[..],
+                @mutable metadata.exported_machines[..],
+                @mutable metadata.relocs[..],
+                @mutable metadata.pool[..]
+            );
             match {
                 replay.code != |limits|::REC_OK -> declaration_error(replay.code),
                 |reader|::rr_finish(@wire_reader, bytes).code != |limits|::REC_OK -> DeclarationResult::Invalid,

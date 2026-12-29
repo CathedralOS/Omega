@@ -18,7 +18,6 @@ use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_catalog;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
-use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use arguments/build_arguments.omg;
 
 // build/evaluation/activation/preparation.rs::INVOCATION_WORK.
@@ -50,7 +49,6 @@ public data InterpreterWorkspace {
     published_entry: u64;
     published_length: u64;
     dependencies: |installed|::Session;
-    metadata: |inspection|::EntryMetadataBuffer;
     product_text: [u8; 4096];
     test_catalog: |group_catalog|::Catalog;
 }
@@ -122,7 +120,6 @@ public machine start(
                         INVOCATION_WORK,
                         |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
                         |dynamic_buffer|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
-                        @mutable workspace.metadata,
                         @mutable catalog_tables[0],
                         vm,
                         @mutable workspace.product_text[..]

@@ -154,8 +154,8 @@ machine check_candidate_tail(
         @mutable edges[..512],
         @buffers.input,
         @buffers.scratch.calls,
-        @mutable buffers.scratch.metadata[0],
-        @mutable buffers.scratch.prov_bfs[0]
+        @mutable buffers.scratch.metadata,
+        @mutable buffers.scratch.prov_bfs
     ));
 }
 

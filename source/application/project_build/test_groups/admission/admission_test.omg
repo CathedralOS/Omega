@@ -19,7 +19,6 @@ use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execut
 use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as provider_schema;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
-use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 
 use {compiler_facade}/publication/build_publication.omg as publication;
 use {build_entry}/host/bindings/installed_requests.omg as installed;
@@ -567,7 +566,6 @@ machine check_selection_with_scratch(
     crashes? Trap
 {
     mutable bytes: [u8; 32768];
-    mutable metadata: |inspection|::EntryMetadataBuffer;
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable stdout: [u8; 32];
     mutable stderr: [u8; 32];
@@ -621,7 +619,6 @@ machine check_selection_with_scratch(
                 workspace,
                 @mutable bytes[..],
                 10000,
-                @mutable metadata,
                 @mutable tables,
                 @mutable catalog_buffers,
                 @mutable stdout[..],
@@ -769,7 +766,6 @@ machine check_entries(
     check(alpha.ok && alpha.written > 0 && first != second && |fixture|::published_symbol(@$product_ws, first) == left);
     mutable identities: [|prefix|::IdentitySlot; 128];
     mutable declarations: [u8; 65536];
-    mutable metadata: |inspection|::EntryMetadataBuffer;
     mutable tables: |catalog|::ModuleCatalogTables;
     match |storage|::create_interpreter_state() {
         |storage|::CreateStateOutcome::Failed -> {
@@ -794,7 +790,6 @@ machine check_entries(
                                 @workspace,
                                 @mutable identities[..],
                                 @mutable declarations[..],
-                                @mutable metadata,
                                 @mutable tables,
                                 @mutable catalog_buffers
                             );
@@ -808,7 +803,6 @@ machine check_entries(
                                 @workspace,
                                 @mutable identities[..],
                                 @mutable declarations[..],
-                                @mutable metadata,
                                 @mutable tables,
                                 @mutable catalog_buffers
                             ) in |native_admission|::Result::Invalid);
