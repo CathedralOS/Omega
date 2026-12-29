@@ -569,179 +569,204 @@ machine translate_machines(
                 spec.id != machine_id || shape.storage != spec.result_structural_type || !bind_parameters(typed, program, workspace, arenas, spec, parameter_start, parameter_count, 0, 0) ->
                     |publisher|::CANONICAL_PUB_INVALID_OPERAND,
                 _ -> {
-                    let result_place: u64 = match shape.storage != 0 {
-                        true -> |canonical_publish|::push_result_place(@mutable workspace.input),
-                        false -> 0
-                    };
-                    let block_start: u64 = lowered_machine.block_start as u64;
-                    let block_count: u64 = lowered_machine.block_count as u64;
-                    let program_blocks: u64 = program.block_count as u64;
-                    let local_entry_block: u64 = |block_state|::resolve_machine_local_block_id(block_start, block_count, lowered_machine.entry_block);
-                    let blocks_in_range: bool8 = block_count > 0u64 && block_count <= 2147483647u64 && block_start <= program_blocks && block_count <= program_blocks - block_start
-                        && block_start <= 2147483647u64 && block_count <= 2147483647u64 - block_start && local_entry_block != 0u64;
-                    match !blocks_in_range || (shape.storage != 0 && result_place == 0) {
-                        true -> |publisher|::CANONICAL_PUB_INVALID_CFG,
-                        false -> {
-                            let first_output_block: u64 = workspace.input.blocks.count;
-                            let emitted_blocks: u64 = |boolean_edges|::plan_reachable(
-                                resolved,
-                                typed,
-                                program,
-                                block_start,
-                                block_count,
-                                local_entry_block,
-                                @mutable arenas.layout
-                            );
-                            let reachable_blocks: u64 = |boolean_edges|::reachable_count(@arenas.layout);
-                            let ownership_blocks: u64 = match emitted_blocks >= block_count {
-                                true -> emitted_blocks,
-                                false -> block_count
-                            };
-                            match emitted_blocks == 0 || reachable_blocks == 0 || first_output_block > workspace.input.blocks.rows.length || emitted_blocks > workspace.input.blocks.rows.length - first_output_block
-                                    || first_output_block > 4294967295u64 || emitted_blocks > 4294967295u64 - first_output_block || emitted_blocks < reachable_blocks
-                                    || !|cleanup|::reset(@mutable arenas.ownership, ownership_blocks, workspace.input.block_ext_count) {
+                    let place_requires: |scalar_contracts|::EmittedRawRequires = |scalar_contracts|::declare_place_requirements(
+                        program,
+                        machine_slot,
+                        parameter_start,
+                        parameter_count,
+                        arenas,
+                        spec.first_raw_require,
+                        spec.raw_require_count,
+                        @mutable workspace.input
+                    );
+                    match !place_requires.ok {
+                        true ->
+                            match workspace.input.exhausted {
                                 true -> |publisher|::CANONICAL_PUB_CAPACITY,
+                                false -> |publisher|::CANONICAL_PUB_UNSUPPORTED_OP
+                            },
+                        false -> {
+                            workspace.input.machines[destination].first_raw_require = place_requires.first_raw;
+                            workspace.input.machines[destination].raw_require_count = place_requires.raw_count;
+                            let result_place: u64 = match shape.storage != 0 {
+                                true -> |canonical_publish|::push_result_place(@mutable workspace.input),
+                                false -> 0
+                            };
+                            let block_start: u64 = lowered_machine.block_start as u64;
+                            let block_count: u64 = lowered_machine.block_count as u64;
+                            let program_blocks: u64 = program.block_count as u64;
+                            let local_entry_block: u64 = |block_state|::resolve_machine_local_block_id(block_start, block_count, lowered_machine.entry_block);
+                            let blocks_in_range: bool8 = block_count > 0u64 && block_count <= 2147483647u64 && block_start <= program_blocks && block_count <= program_blocks - block_start
+                                && block_start <= 2147483647u64 && block_count <= 2147483647u64 - block_start && local_entry_block != 0u64;
+                            match !blocks_in_range || (shape.storage != 0 && result_place == 0) {
+                                true -> |publisher|::CANONICAL_PUB_INVALID_CFG,
                                 false -> {
-                                    let initial_state: |block_state|::MachineBlockState = |block_state|::MachineBlockState {
-                                        numbering: numbering,
-                                        direct_calls: 0,
-                                        pending_views: 0,
-                                        entry_block: local_entry_block == 1,
-                                        caller_may_block: machine_may_block,
-                                        exit_boundary_id: 0u64,
-                                        exit_arg_val: 0u64,
-                                        forwarded_return: 0,
-                                        transferred_view: 0u32,
-                                        machine_id: machine_id,
-                                        next_obligation_id: |scalar_contracts|::first_body_obligation(
-                                            |lowered_ir|::guarantee_at(program, machine_slot),
-                                            |lowered_ir|::result_range_at(program, machine_slot),
-                                            return_scalar_type
-                                        ),
-                                        error_code: |publisher|::CANONICAL_PUB_OK,
-                                        next_op_id: 1u64,
-                                        first_storage: first_storage,
-                                        end_storage: first_storage +| (spec.structural_param_count as u64),
-                                        first_op: workspace.input.op_count,
-                                        first_block: first_output_block,
-                                        segment_op: 0,
-                                        segment_param: 0,
-                                        has_structural_join: false,
-                                        next_value_id: match return_is_unit {
-                                            true -> scalars +| 1,
-                                            false -> declared_result_id +| 1
-                                        },
-                                        next_edge_id: 1u64,
-                                        crash_mask: 0u8,
-                                        ..
-                                    };
-                                    let initial_boundary_count: u64 = workspace.input.boundary_machine_count;
-                                    mutable final_state: |block_state|::MachineBlockState = |blocks|::translate_machine_blocks(
+                                    let first_output_block: u64 = workspace.input.blocks.count;
+                                    let emitted_blocks: u64 = |boolean_edges|::plan_reachable(
                                         resolved,
                                         typed,
-                                        verdict,
                                         program,
                                         block_start,
-                                        0u64,
                                         block_count,
-                                        local_start,
-                                        local_count,
-                                        shape,
-                                        initial_state,
-                                        workspace,
-                                        arenas,
-                                        companion_names
+                                        local_entry_block,
+                                        @mutable arenas.layout
                                     );
-                                    match final_state.error_code == |publisher|::CANONICAL_PUB_OK {
-                                        true -> {
-                                            final_state.next_obligation_id = |index_evidence|::issue(
-                                                @mutable workspace.input,
-                                                machine_id,
-                                                final_state.next_obligation_id
+                                    let reachable_blocks: u64 = |boolean_edges|::reachable_count(@arenas.layout);
+                                    let ownership_blocks: u64 = match emitted_blocks >= block_count {
+                                        true -> emitted_blocks,
+                                        false -> block_count
+                                    };
+                                    match emitted_blocks == 0 || reachable_blocks == 0 || first_output_block > workspace.input.blocks.rows.length
+                                            || emitted_blocks > workspace.input.blocks.rows.length - first_output_block || first_output_block > 4294967295u64
+                                            || emitted_blocks > 4294967295u64 - first_output_block || emitted_blocks < reachable_blocks || !|cleanup|::reset(
+                                            @mutable arenas.ownership,
+                                            ownership_blocks,
+                                            workspace.input.block_ext_count
+                                        ) {
+                                        true -> |publisher|::CANONICAL_PUB_CAPACITY,
+                                        false -> {
+                                            let initial_state: |block_state|::MachineBlockState = |block_state|::MachineBlockState {
+                                                numbering: numbering,
+                                                direct_calls: 0,
+                                                pending_views: 0,
+                                                entry_block: local_entry_block == 1,
+                                                caller_may_block: machine_may_block,
+                                                exit_boundary_id: 0u64,
+                                                exit_arg_val: 0u64,
+                                                forwarded_return: 0,
+                                                transferred_view: 0u32,
+                                                machine_id: machine_id,
+                                                next_obligation_id: |scalar_contracts|::first_body_obligation(
+                                                    |lowered_ir|::guarantee_at(program, machine_slot),
+                                                    |lowered_ir|::result_range_at(program, machine_slot),
+                                                    return_scalar_type
+                                                ),
+                                                error_code: |publisher|::CANONICAL_PUB_OK,
+                                                next_op_id: 1u64,
+                                                first_storage: first_storage,
+                                                end_storage: first_storage +| (spec.structural_param_count as u64),
+                                                first_op: workspace.input.op_count,
+                                                first_block: first_output_block,
+                                                segment_op: 0,
+                                                segment_param: 0,
+                                                has_structural_join: false,
+                                                next_value_id: match return_is_unit {
+                                                    true -> scalars +| 1,
+                                                    false -> declared_result_id +| 1
+                                                },
+                                                next_edge_id: 1u64,
+                                                crash_mask: 0u8,
+                                                ..
+                                            };
+                                            let initial_boundary_count: u64 = workspace.input.boundary_machine_count;
+                                            mutable final_state: |block_state|::MachineBlockState = |blocks|::translate_machine_blocks(
+                                                resolved,
+                                                typed,
+                                                verdict,
+                                                program,
+                                                block_start,
+                                                0u64,
+                                                block_count,
+                                                local_start,
+                                                local_count,
+                                                shape,
+                                                initial_state,
+                                                workspace,
+                                                arenas,
+                                                companion_names
                                             );
-                                            match final_state.next_obligation_id == 0 {
+                                            match final_state.error_code == |publisher|::CANONICAL_PUB_OK {
                                                 true -> {
-                                                    final_state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
+                                                    final_state.next_obligation_id = |index_evidence|::issue(
+                                                        @mutable workspace.input,
+                                                        machine_id,
+                                                        final_state.next_obligation_id
+                                                    );
+                                                    match final_state.next_obligation_id == 0 {
+                                                        true -> {
+                                                            final_state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
+                                                        },
+                                                        false -> {}
+                                                    };
                                                 },
                                                 false -> {}
                                             };
-                                        },
-                                        false -> {}
-                                    };
-                                    let emitted_contract: |scalar_contracts|::EmittedContract = match final_state.error_code == |publisher|::CANONICAL_PUB_OK {
-                                        false -> |scalar_contracts|::EmittedContract { .. },
-                                        true ->
-                                            |scalar_contracts|::emit(
-                                                numbering,
-                                                program,
-                                                verdict,
-                                                machine_slot,
-                                                parameter_start,
-                                                parameter_count,
-                                                arenas,
-                                                declared_result_id,
-                                                return_scalar_type,
-                                                declared_mask,
-                                                spec.declared_must_crash,
-                                                first_output_block,
-                                                emitted_blocks,
-                                                workspace.input.block_ext_count -| first_extension,
-                                                @mutable workspace.input
-                                            )
-                                    };
-                                    match {
-                                        final_state.error_code != |publisher|::CANONICAL_PUB_OK -> final_state.error_code,
-                                        !emitted_contract.ok || (emitted_contract.ensure_count as u64) >= initial_state.next_obligation_id ->
-                                            |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
-                                        first_extension > workspace.input.block_exts.length || first_extension > 4294967295u64 || workspace.input.block_ext_count < first_extension || workspace.input.block_ext_count > workspace.input.block_exts.length || (workspace.input.block_ext_count -| first_extension) > 4294967295u64 ->
-                                            |publisher|::CANONICAL_PUB_CAPACITY,
-                                        first_place > 4294967295u64 || workspace.input.structural_place_count < first_place || workspace.input.structural_place_count > workspace.input.structural_places.length || (workspace.input.structural_place_count -| first_place) > 4294967295u64 ->
-                                            |publisher|::CANONICAL_PUB_CAPACITY,
-                                        (final_state.crash_mask & declared_mask) != final_state.crash_mask && !|canonical_publish|::guarded_crash_sites(@workspace.input, |scalar_body|::ScalarBodyResult { first_block: first_output_block, block_count: emitted_blocks, entry_block: |boolean_edges|::block_id(@arenas.layout, local_entry_block), crash_mask: declared_mask,.. }, emitted_blocks) ->
-                                            |publisher|::CANONICAL_PUB_INVALID_CFG,
-                                        _ -> {
-                                            let ext_count_delta: u64 = workspace.input.block_ext_count -| first_extension;
-                                            let place_count_delta: u64 = workspace.input.structural_place_count -| first_place;
-                                            match ext_count_delta <= 4294967295u64 && place_count_delta <= 4294967295u64 {
-                                                false -> |publisher|::CANONICAL_PUB_CAPACITY,
-                                                true -> {
-                                                    workspace.input.machines[destination].first_structural_place = first_place as u32;
-                                                    workspace.input.machines[destination].first_block_ext = first_extension as u32;
-                                                    workspace.input.machines[destination].block_ext_count = ext_count_delta as u32;
-                                                    workspace.input.machines[destination].result_place_id = result_place;
-                                                    workspace.input.machines[destination].structural_place_count = place_count_delta as u32;
-                                                    workspace.input.machines[destination].first_block = first_output_block;
-                                                    workspace.input.machines[destination].block_count = emitted_blocks;
-                                                    workspace.input.machines[destination].entry_block = |boolean_edges|::block_id(
-                                                        @arenas.layout,
-                                                        local_entry_block
-                                                    );
-                                                    workspace.input.machines[destination].first_contract_ensure = emitted_contract.first_ensure;
-                                                    workspace.input.machines[destination].contract_ensure_count = emitted_contract.ensure_count;
-                                                    |arenas_mod|::set_caller(
-                                                        arenas,
-                                                        ordinal,
-                                                        |call_arguments|::Caller {
-                                                            first: initial_state.first_op,
-                                                            end: workspace.input.op_count,
-                                                            first_ext: first_extension,
-                                                            end_ext: workspace.input.block_ext_count,
-                                                            next_obligation: final_state.next_obligation_id,
-                                                            has_calls: final_state.direct_calls != 0u64 || workspace.input.boundary_machine_count != initial_boundary_count
-                                                        }
-                                                    );
-                                                    translate_machines(
-                                                        resolved,
-                                                        typed,
-                                                        verdict,
-                                                        program,
+                                            let emitted_contract: |scalar_contracts|::EmittedContract = match final_state.error_code == |publisher|::CANONICAL_PUB_OK {
+                                                false -> |scalar_contracts|::EmittedContract { .. },
+                                                true ->
+                                                    |scalar_contracts|::emit(
                                                         numbering,
-                                                        ordinal + 1u64,
-                                                        limit,
-                                                        workspace,
+                                                        program,
+                                                        verdict,
+                                                        machine_slot,
+                                                        parameter_start,
+                                                        parameter_count,
                                                         arenas,
-                                                        companion_names
+                                                        declared_result_id,
+                                                        return_scalar_type,
+                                                        declared_mask,
+                                                        spec.declared_must_crash,
+                                                        first_output_block,
+                                                        emitted_blocks,
+                                                        workspace.input.block_ext_count -| first_extension,
+                                                        @mutable workspace.input
                                                     )
+                                            };
+                                            match {
+                                                final_state.error_code != |publisher|::CANONICAL_PUB_OK -> final_state.error_code,
+                                                !emitted_contract.ok || (emitted_contract.ensure_count as u64) >= initial_state.next_obligation_id ->
+                                                    |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
+                                                first_extension > workspace.input.block_exts.length || first_extension > 4294967295u64 || workspace.input.block_ext_count < first_extension || workspace.input.block_ext_count > workspace.input.block_exts.length || (workspace.input.block_ext_count -| first_extension) > 4294967295u64 ->
+                                                    |publisher|::CANONICAL_PUB_CAPACITY,
+                                                first_place > 4294967295u64 || workspace.input.structural_place_count < first_place || workspace.input.structural_place_count > workspace.input.structural_places.length || (workspace.input.structural_place_count -| first_place) > 4294967295u64 ->
+                                                    |publisher|::CANONICAL_PUB_CAPACITY,
+                                                (final_state.crash_mask & declared_mask) != final_state.crash_mask && !|canonical_publish|::guarded_crash_sites(@workspace.input, |scalar_body|::ScalarBodyResult { first_block: first_output_block, block_count: emitted_blocks, entry_block: |boolean_edges|::block_id(@arenas.layout, local_entry_block), crash_mask: declared_mask,.. }, emitted_blocks) ->
+                                                    |publisher|::CANONICAL_PUB_INVALID_CFG,
+                                                _ -> {
+                                                    let ext_count_delta: u64 = workspace.input.block_ext_count -| first_extension;
+                                                    let place_count_delta: u64 = workspace.input.structural_place_count -| first_place;
+                                                    match ext_count_delta <= 4294967295u64 && place_count_delta <= 4294967295u64 {
+                                                        false -> |publisher|::CANONICAL_PUB_CAPACITY,
+                                                        true -> {
+                                                            workspace.input.machines[destination].first_structural_place = first_place as u32;
+                                                            workspace.input.machines[destination].first_block_ext = first_extension as u32;
+                                                            workspace.input.machines[destination].block_ext_count = ext_count_delta as u32;
+                                                            workspace.input.machines[destination].result_place_id = result_place;
+                                                            workspace.input.machines[destination].structural_place_count = place_count_delta as u32;
+                                                            workspace.input.machines[destination].first_block = first_output_block;
+                                                            workspace.input.machines[destination].block_count = emitted_blocks;
+                                                            workspace.input.machines[destination].entry_block = |boolean_edges|::block_id(
+                                                                @arenas.layout,
+                                                                local_entry_block
+                                                            );
+                                                            workspace.input.machines[destination].first_contract_ensure = emitted_contract.first_ensure;
+                                                            workspace.input.machines[destination].contract_ensure_count = emitted_contract.ensure_count;
+                                                            |arenas_mod|::set_caller(
+                                                                arenas,
+                                                                ordinal,
+                                                                |call_arguments|::Caller {
+                                                                    first: initial_state.first_op,
+                                                                    end: workspace.input.op_count,
+                                                                    first_ext: first_extension,
+                                                                    end_ext: workspace.input.block_ext_count,
+                                                                    next_obligation: final_state.next_obligation_id,
+                                                                    has_calls: final_state.direct_calls != 0u64 || workspace.input.boundary_machine_count != initial_boundary_count
+                                                                }
+                                                            );
+                                                            translate_machines(
+                                                                resolved,
+                                                                typed,
+                                                                verdict,
+                                                                program,
+                                                                numbering,
+                                                                ordinal + 1u64,
+                                                                limit,
+                                                                workspace,
+                                                                arenas,
+                                                                companion_names
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }

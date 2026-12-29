@@ -3790,7 +3790,18 @@ public machine test_stage07_wave2_raw_requires_alternative_and_param_field_bound
                                 @tr,
                                 @mutable ws.input
                             );
-                            require_ok(decl.ok && decl.raw_require_count == 3u32);
+                            require_ok(decl.ok && decl.raw_require_count == 1u32);
+                            let placed: |scalar_contracts|::EmittedRawRequires = |scalar_contracts|::declare_place_requirements(
+                                @program,
+                                0u64,
+                                0u64,
+                                4u64,
+                                @tr,
+                                decl.first_raw_require,
+                                decl.raw_require_count,
+                                @mutable ws.input
+                            );
+                            require_ok(placed.ok && placed.raw_count == 3u32);
                             |arenas_mod|::release(move tr);
                         }
                     };
@@ -4886,4 +4897,287 @@ public machine test_stage07_nested_byte_slice_guarded_read_and_wave_native_borro
             |publisher|::release_arena(move arena);
         }
     };
+}
+
+public machine test_stage07_place_field_bound_rebind_and_numeric_primitive_discharge_twins()
+    satisfies Stage07Wave2Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Part A: Multi-machine Pass-1 vs Pass-2 PlaceId separation for ParameterFieldBound.
+    // Pass-1 declare_parameter_place returns structural_params index (at + 1 = 2), whereas
+    // Pass-2 bind_parameter_place allocates wave body PlaceId(4) after 3 prior places.
+    // declare_requirements must NOT emit stale PlaceId(2); declare_place_requirements must
+    // emit PlaceId(4) and preserve any prior Pass-1 raw_requires contiguously.
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created } -> {
+                    mutable program: |lowered|::LoweredProgram = move created;
+                    wave2_init_program_builtins(@mutable program);
+                    require_ok(|lowered|::append_local(@mutable program, 6u32, |facts|::TYPE_U64, true, false) == 1u32);
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 4u32,
+                            spec_id: 1u32,
+                            return_type: |facts|::TYPE_UNIT,
+                            param_start: 0u32,
+                            param_count: 1u32,
+                            local_start: 0u32,
+                            local_count: 1u32,
+                            ..
+                        }
+                    ) == 1u32);
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 5u32,
+                            spec_id: 2u32,
+                            return_type: |facts|::TYPE_UNIT,
+                            param_start: 0u32,
+                            param_count: 1u32,
+                            local_start: 0u32,
+                            local_count: 1u32,
+                            ..
+                        }
+                    ) == 2u32);
+                    mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+                    |codec|::reset_publish_input(@mutable ws.input);
+                    require_ok(ws.input.structural_fields.length >= 1u64 && ws.input.structural_types.length >= 1u64);
+                    let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+                    ws.input.structural_fields[0] = |codec|::PublishedStructuralField {
+                        id: 11u64,
+                        field_type: |sfield|::FieldType::Scalar { value: |codec|::publication_type(u64_ty) },
+                        ..
+                    };
+                    ws.input.structural_field_count = 1u64;
+                    ws.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+                        id: 1u64,
+                        shape_tag: |stype|::TAG_RECORD_PACKED,
+                        first_field: 0u64,
+                        field_count: 1u64,
+                        ..
+                    };
+                    ws.input.structural_type_count = 1u64;
+                    let rec_storage: u64 = 1u64;
+
+                    // Simulate machine 0 occupying structural_params[0] and 3 structural places (PlaceId 1..3),
+                    // then machine 1 occupying structural_params[1] (Pass-1 at+1 = 2, Pass-2 bind = PlaceId 4).
+                    let m0_param_row: u64 = |codec|::declare_parameter_place(@mutable ws.input, 0u64, rec_storage, |decl_tags|::ACCESS_MUTABLE_BORROW, true);
+                    let m1_param_row: u64 = |codec|::declare_parameter_place(@mutable ws.input, 1u64, rec_storage, |decl_tags|::ACCESS_MUTABLE_BORROW, true);
+                    require_ok(m0_param_row == 1u64 && m1_param_row == 2u64);
+                    require_ok(|codec|::bind_parameter_place(@mutable ws.input, 0u64) == 1u64);
+                    ws.input.structural_place_count = 3u64;
+                    let m1_bound_place: u64 = |codec|::bind_parameter_place(@mutable ws.input, 1u64);
+                    require_ok(m1_bound_place == 4u64);
+
+                    match |arenas_mod|::create(8u64, 8u64, 8u64, 4u64, 8u64, 8u64) {
+                        |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as created_tr } -> {
+                            mutable tr: |arenas_mod|::Stage07TranslationArenas = move created_tr;
+                            require_ok(|dynamic_buffer|::resize_zeroed_in_place::<|projection|::Place>(@mutable tr.local_places, 4u64));
+                            require_ok(|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable tr.local_val, 4u64));
+                            require_ok(|dynamic_buffer|::resize_zeroed_in_place::<u16>(@mutable tr.local_types, 4u64));
+
+                            mutable offsets: [u32; 16];
+                            offsets[0] = 0u32;
+                            require_ok(|lowered|::set_param_field_bounds_at(
+                                @mutable program,
+                                0u64,
+                                |lowered|::ParameterFieldBound {
+                                    is_length: false,
+                                    owner: 1u64,
+                                    param_local: 1u32,
+                                    offsets: offsets,
+                                    depth: 1u64,
+                                    lower: false,
+                                    upper: true,
+                                    strict: true,
+                                    endpoint: 4u64,
+                                    ..
+                                }
+                            ));
+                            program.param_field_bound_count = 1u64;
+
+                            // Pass 1: local_places holds stale m1_param_row == 2; declare_requirements must NOT emit PlaceId(2).
+                            |arenas_mod|::set_local_places(
+                                @mutable tr,
+                                0u64,
+                                |projection|::Place {
+                                    id: m1_param_row,
+                                    storage: rec_storage,
+                                    access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+                                    ..
+                                }
+                            );
+                            let pass1: |scalar_contracts|::EmittedContract = |scalar_contracts|::declare_requirements(
+                                @program,
+                                1u64,
+                                0u64,
+                                1u64,
+                                @tr,
+                                @mutable ws.input
+                            );
+                            require_ok(pass1.ok && pass1.raw_require_count == 0u32);
+
+                            // Pass 2: bind_parameters populates real wave PlaceId(4); declare_place_requirements emits PlaceId(4).
+                            |arenas_mod|::set_local_places(
+                                @mutable tr,
+                                0u64,
+                                |projection|::Place {
+                                    id: m1_bound_place,
+                                    storage: rec_storage,
+                                    access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+                                    ..
+                                }
+                            );
+                            let pass2: |scalar_contracts|::EmittedRawRequires = |scalar_contracts|::declare_place_requirements(
+                                @program,
+                                1u64,
+                                0u64,
+                                1u64,
+                                @tr,
+                                pass1.first_raw_require,
+                                pass1.raw_require_count,
+                                @mutable ws.input
+                            );
+                            require_ok(pass2.ok && pass2.raw_count == 1u32);
+                            let emitted_slot: u64 = pass2.first_raw as u64;
+                            require_ok(emitted_slot < ws.input.machine_require_span_count && emitted_slot < ws.input.machine_require_spans.length);
+                            let span_start: u64 = ws.input.machine_require_spans[emitted_slot].start;
+                            let span_len: u64 = ws.input.machine_require_spans[emitted_slot].len;
+                            require_ok(span_len > 0u64 && ws.input.machine_require_byte_count <= ws.input.machine_require_bytes.length && span_start <= ws.input.machine_require_byte_count
+                                && span_len <= ws.input.machine_require_byte_count - span_start);
+
+                            let field_ids: [u64; 1] = [11u64];
+                            mutable expected_good: [u8; 256];
+                            let enc_good: |integer_evidence|::RawEncodedProp = |integer_evidence|::encode_raw_place_field_bound(
+                                35u8,
+                                4u64,
+                                @field_ids[..],
+                                u64_ty,
+                                |integer_evidence|::SCALAR_PROP_LESS_THAN,
+                                true,
+                                4u64,
+                                @mutable expected_good[..]
+                            );
+                            mutable expected_stale: [u8; 256];
+                            let enc_stale: |integer_evidence|::RawEncodedProp = |integer_evidence|::encode_raw_place_field_bound(
+                                35u8,
+                                2u64,
+                                @field_ids[..],
+                                u64_ty,
+                                |integer_evidence|::SCALAR_PROP_LESS_THAN,
+                                true,
+                                4u64,
+                                @mutable expected_stale[..]
+                            );
+                            require_ok(enc_good.ok && enc_stale.ok && enc_good.len == span_len && enc_stale.len == span_len && enc_good.len <= expected_good.length
+                                && enc_stale.len <= expected_stale.length);
+                            let actual_bytes: @[u8] = @ws.input.machine_require_bytes[span_start..span_start + span_len];
+                            require_ok(bytes_equal(actual_bytes, @expected_good[..enc_good.len], 0u64));
+                            require_ok(!bytes_equal(actual_bytes, @expected_stale[..enc_stale.len], 0u64));
+
+                            // Negative twin: corrupt existing_first_raw / existing_raw_count fails closed.
+                            let bad_span: |scalar_contracts|::EmittedRawRequires = |scalar_contracts|::declare_place_requirements(
+                                @program,
+                                1u64,
+                                0u64,
+                                1u64,
+                                @tr,
+                                99u32,
+                                1u32,
+                                @mutable ws.input
+                            );
+                            require_ok(!bad_span.ok);
+
+                            |arenas_mod|::release(move tr);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+
+    // Part B: NUMERIC_PRIMITIVE boundary discharge positive and fail-closed negative twins.
+    let f64_div: |ni|::NumericIntrinsic = |ni|::numeric_intrinsic_float_binary(|ni|::PFLOAT_DIVIDE, |ni|::FLOAT_FORMAT_F64);
+    mutable valid_numeric: [|codec|::PublishedBoundaryMachineSpec; 1];
+    valid_numeric[0] = |codec|::PublishedBoundaryMachineSpec {
+        id: 1u64,
+        role: |calling|::BOUNDARY_ROLE_CALLABLE,
+        kind: |calling|::BOUNDARY_REQUIREMENT_MACHINE,
+        param_order_count: 2u64,
+        has_owning_service: false,
+        owning_service: 0u64,
+        source: |codec|::PublishedBoundarySource {
+            present: true,
+            toolchain: true,
+            numeric_intrinsic: |ni|::OptNumericIntrinsic { some: true, value: f64_div },
+            execution: |boundary_exec|::Execution { tag: |boundary_exec|::NUMERIC_PRIMITIVE, .. },
+            ..
+        },
+        ..
+    };
+    let no_native: [|native|::Published; 0] = [];
+    require_ok(|boundary_calls|::is_numeric_primitive(valid_numeric[0]));
+    require_ok(|publication_checks|::all_boundaries_discharged_slices(@valid_numeric[..], 1u64, 0u64, 1u64, 1u64, @no_native[..], 0u64, 0u32));
+
+    // Negative twin 1: non-toolchain numeric boundary fails closed.
+    mutable non_toolchain: [|codec|::PublishedBoundaryMachineSpec; 1] = valid_numeric;
+    non_toolchain[0].source.toolchain = false;
+    require_ok(!|boundary_calls|::is_numeric_primitive(non_toolchain[0]));
+    require_ok(!|publication_checks|::all_boundaries_discharged_slices(@non_toolchain[..], 1u64, 0u64, 1u64, 1u64, @no_native[..], 0u64, 0u32));
+
+    // Negative twin 2: service-owned numeric boundary fails closed.
+    mutable service_owned: [|codec|::PublishedBoundaryMachineSpec; 1] = valid_numeric;
+    service_owned[0].has_owning_service = true;
+    require_ok(!|boundary_calls|::is_numeric_primitive(service_owned[0]));
+    require_ok(!|publication_checks|::all_boundaries_discharged_slices(@service_owned[..], 1u64, 0u64, 1u64, 1u64, @no_native[..], 0u64, 0u32));
+
+    // Negative twin 3: arity mismatch (1 != 2 for F64::divide) fails closed.
+    mutable wrong_arity: [|codec|::PublishedBoundaryMachineSpec; 1] = valid_numeric;
+    wrong_arity[0].param_order_count = 1u64;
+    require_ok(!|boundary_calls|::is_numeric_primitive(wrong_arity[0]));
+    require_ok(!|publication_checks|::all_boundaries_discharged_slices(@wrong_arity[..], 1u64, 0u64, 1u64, 1u64, @no_native[..], 0u64, 0u32));
+
+    // Negative twin 4: non-zero execution.operation fails closed.
+    mutable bad_exec_op: [|codec|::PublishedBoundaryMachineSpec; 1] = valid_numeric;
+    bad_exec_op[0].source.execution.operation = 1u8;
+    require_ok(!|boundary_calls|::is_numeric_primitive(bad_exec_op[0]));
+    require_ok(!|publication_checks|::all_boundaries_discharged_slices(@bad_exec_op[..], 1u64, 0u64, 1u64, 1u64, @no_native[..], 0u64, 0u32));
+
+    machine bytes_equal(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index
+    {
+        let same: bool8 = match index == left.length {
+            true -> true,
+            false ->
+                match left[index] == right[index] {
+                    true -> bytes_equal(left, right, index + 1u64),
+                    false -> false
+                }
+        };
+        same
+    }
 }

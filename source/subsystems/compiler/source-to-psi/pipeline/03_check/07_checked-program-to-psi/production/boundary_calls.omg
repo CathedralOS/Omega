@@ -365,6 +365,16 @@ public machine is_core_memory_primitive(
     is_core_resident_primitive(boundary) || is_core_resident_pinned_field_mut_primitive(boundary) || is_core_each_primitive(boundary)
 }
 
+public machine is_numeric_primitive(
+    boundary: |codec|::PublishedBoundaryMachineSpec
+) -> bool8 {
+    let signature: |numerics|::NumericSignature = |numerics|::numeric_intrinsic_signature(boundary.source.numeric_intrinsic.value);
+    boundary.source.execution.tag == |execution|::NUMERIC_PRIMITIVE && boundary.source.execution.operation == 0u8 && boundary.source.execution.id == 0u64
+        && boundary.source.execution.secondary_id == 0u64 && boundary.source.numeric_intrinsic.some && boundary.source.present && boundary.source.toolchain
+        && boundary.role == |calling|::BOUNDARY_ROLE_CALLABLE && boundary.kind == |calling|::BOUNDARY_REQUIREMENT_MACHINE && !boundary.has_owning_service
+        && boundary.owning_service == 0u64 && signature.valid && signature.operand_count == boundary.param_order_count
+}
+
 machine core_memory_returns_reference(
     binding: CoreExecutionBinding
 ) -> bool8 {
