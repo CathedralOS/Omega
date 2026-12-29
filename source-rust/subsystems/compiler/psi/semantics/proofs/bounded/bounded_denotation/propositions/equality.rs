@@ -333,6 +333,14 @@ impl Denotation {
                 left: left_term,
                 right: right_term,
             }) => {
+                if left_term == right
+                    && right_term == left
+                    && let Some(order) = self.tables.integer_theory.order()
+                {
+                    return Ok(Some(
+                        self.app_const(order.int_eq_sym_to_le, &[left, right, ev]),
+                    ));
+                }
                 let Some(eq) = self.directed_equality(left_term, right_term, left, right, ev)
                 else {
                     return Ok(None);
@@ -411,6 +419,23 @@ impl Denotation {
         }) else {
             return Ok(None);
         };
+        if source_term == new
+            && target_term == old
+            && let Some(order) = self.tables.integer_theory.order()
+        {
+            let law = match (strict, left_side) {
+                (true, true) => order.int_lt_subst_left_rev,
+                (true, false) => order.int_lt_subst_right_rev,
+                (false, true) => order.int_le_subst_left_rev,
+                (false, false) => order.int_le_subst_right_rev,
+            };
+            let args = if left_side {
+                [old, new, other, eev, rev]
+            } else {
+                [other, old, new, eev, rev]
+            };
+            return Ok(Some(self.app_const(law, &args)));
+        }
         let eq = if let Some(eq) = self.directed_equality(source_term, target_term, old, new, eev) {
             eq
         } else {

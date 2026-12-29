@@ -313,9 +313,60 @@ pub(crate) fn verify_bounded_proof_evidence_with_receipt(
     Ok((denoted, receipt))
 }
 
+// The online consumer still moves an owned signature into kernel evidence.
+// Keep that interface at the pool boundary. The DAG verifier checks the
+// borrowed delta before returning the workspace and never needs this copy.
+struct PooledDenotation {
+    state: Denotation,
+    declarations: Vec<Declaration>,
+    arena: TermArena,
+}
+impl PooledDenotation {
+    fn new(state: Denotation) -> Self {
+        Self {
+            state,
+            declarations: Vec::new(),
+            arena: TermArena::new(),
+        }
+    }
+    fn online(mut state: Denotation) -> Self {
+        let declarations = std::mem::take(&mut state.declarations).into_vec();
+        let arena = std::mem::take(&mut state.arena);
+        Self {
+            state,
+            declarations,
+            arena,
+        }
+    }
+    fn restore(&mut self) {
+        if !self.arena.is_empty() {
+            self.state.arena = std::mem::take(&mut self.arena);
+            *self.state.declarations.materialize_mut() = std::mem::take(&mut self.declarations);
+        }
+    }
+    fn reset_for_checked_integer_prefix(
+        &mut self,
+        same_tier: bool,
+        prefix: &'static mathematical_kernel::arithmetic::CheckedIntegerPrefix,
+    ) {
+        self.restore();
+        self.state
+            .reset_for_checked_integer_prefix(same_tier, prefix);
+    }
+    fn reset_empty(&mut self) {
+        self.restore();
+        self.state.reset_empty();
+    }
+}
+impl From<PooledDenotation> for Denotation {
+    fn from(workspace: PooledDenotation) -> Self {
+        workspace.state
+    }
+}
+
 struct PooledBoundedVerifier {
     tier: Option<mathematical_kernel::arithmetic::IntegerTheoryTier>, // Prefix tier currently loaded in `denotation`.
-    denotation: Option<Denotation>, // Taken during elaboration and restored before drop.
+    denotation: Option<PooledDenotation>, // Taken during elaboration and restored before drop.
     scratch: elaboration::ElaborationScratch, // Reusable buffers for context bindings and memo tables.
 }
 
@@ -323,7 +374,7 @@ impl PooledBoundedVerifier {
     fn new() -> Self {
         Self {
             tier: None,
-            denotation: Some(Denotation::new()),
+            denotation: Some(PooledDenotation::new(Denotation::new())),
             scratch: elaboration::ElaborationScratch::default(),
         }
     }
@@ -441,27 +492,25 @@ pub(crate) fn verify_bounded_proof_evidence_receipt_only(
         elab.root_goal_proof_addr = 0;
         term
     })();
-    let (denotation, scratch, expected) = elab.into_reusable_parts();
-    verifier.denotation = Some(denotation);
+    let (denotation, scratch, expected) = elab.into_delta_parts();
+    verifier.denotation = Some(PooledDenotation::new(denotation));
     verifier.scratch = scratch;
     let term = elaborated?;
-    let denotation = verifier
+    let denotation = &mut verifier
         .denotation
         .as_mut()
-        .expect("pooled verifier holds a denotation");
+        .expect("pooled verifier holds a denotation")
+        .state;
 
     match prefix {
         Some(prefix) => {
             let prefix_len = prefix.signature_len();
             debug_assert!(denotation.declarations.len() >= prefix_len);
-            debug_assert_eq!(
-                &denotation.declarations[..prefix_len],
-                prefix.signature_declarations()
-            );
+
             let assumption_closure = prefix
                 .verify_delta_proof_evidence_with_assumption_count(
                     &mut denotation.arena,
-                    &denotation.declarations[prefix_len..],
+                    denotation.declarations.delta_slice(prefix_len),
                     0,
                     &verifier.scratch.context_bindings,
                     term,
@@ -478,7 +527,7 @@ pub(crate) fn verify_bounded_proof_evidence_receipt_only(
         }
         None => {
             let evidence = MathematicalProofEvidence {
-                signature: std::mem::take(&mut denotation.declarations),
+                signature: std::mem::take(denotation.declarations.materialize_mut()),
                 level_arity: 0,
                 context: std::mem::take(&mut verifier.scratch.context_bindings),
                 term,
@@ -496,7 +545,7 @@ pub(crate) fn verify_bounded_proof_evidence_receipt_only(
                     assumption_closure,
                 )
             });
-            denotation.declarations = evidence.signature;
+            *denotation.declarations.materialize_mut() = evidence.signature;
             verifier.scratch.context_bindings = evidence.context;
             receipt
         }
@@ -1143,6 +1192,7 @@ mod logical;
 mod multiple_remainder;
 #[path = "arithmetic/numerals.rs"]
 mod numerals;
+mod schema_cache;
 mod source_theories;
 mod vocabulary;
 
@@ -1623,6 +1673,13 @@ mod tier_tests {
                 .unwrap(),
                 expected_int
             );
+            {
+                let mut guard = BoundedVerifierGuard::acquire();
+                let workspace = guard.get_mut().denotation.as_mut().unwrap();
+                let table = &mut workspace.state.declarations;
+                let count = table.len();
+                assert_eq!(table.materialize_mut().len(), count);
+            }
             assert!(
                 verify_bounded_proof_evidence_receipt_only(
                     &context,

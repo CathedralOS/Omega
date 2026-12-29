@@ -1437,6 +1437,114 @@ impl Denotation {
         Ok(Some(ev))
     }
 
+    // Match only exact handles. A miss leaves the general contextual rewrite intact.
+    fn endpoint_transport(
+        &mut self,
+        source: TermHandle,
+        goal: TermHandle,
+        proof: TermHandle,
+        equations: &[Equation],
+    ) -> Option<TermHandle> {
+        let core = self.tables.integer_theory.core()?;
+        let identity = self.identity_parts(source);
+        let (carrier, left, right, new_left, new_right, strict) =
+            if let Some((carrier, left, right)) = identity {
+                let (ty, new_left, new_right) = self.identity_parts(goal)?;
+                if carrier != ty {
+                    return None;
+                }
+                (carrier, left, right, new_left, new_right, None)
+            } else {
+                let unpack = |relation| match relation {
+                    IntegerRelation::LessThan { left, right } => Some((true, left, right)),
+                    IntegerRelation::LessOrEqual { left, right } => Some((false, left, right)),
+                    IntegerRelation::Equality { .. } => None,
+                };
+                let (strict, left, right) = unpack(self.integer_relation(source)?)?;
+                let (target, new_left, new_right) = unpack(self.integer_relation(goal)?)?;
+                if strict != target {
+                    return None;
+                }
+                (
+                    self.constant(core.int),
+                    left,
+                    right,
+                    new_left,
+                    new_right,
+                    Some(strict),
+                )
+            };
+        let mut change = |from, to| {
+            let equation = equations.iter().find(|equation| {
+                equation.carrier == carrier
+                    && ((equation.from == from && equation.to == to)
+                        || (equation.from == to && equation.to == from))
+            })?;
+            Some(if equation.from == from {
+                equation.evidence
+            } else {
+                self.symmetry(carrier, to, from, equation.evidence)
+            })
+        };
+        let first = if left != new_left {
+            Some(change(left, new_left)?)
+        } else {
+            None
+        };
+        let second = if right != new_right {
+            Some(change(right, new_right)?)
+        } else {
+            None
+        };
+        if let Some(strict) = strict {
+            let order = self.tables.integer_theory.order()?;
+            return Some(match (first, second) {
+                (Some(first), Some(second)) => self.app_const(
+                    if strict {
+                        order.int_lt_subst_both
+                    } else {
+                        order.int_le_subst_both
+                    },
+                    &[left, right, new_left, new_right, first, second, proof],
+                ),
+                (Some(first), None) => self.app_const(
+                    if strict {
+                        order.int_lt_subst_left
+                    } else {
+                        order.int_le_subst_left
+                    },
+                    &[left, new_left, right, first, proof],
+                ),
+                (None, Some(second)) => self.app_const(
+                    if strict {
+                        order.int_lt_subst_right
+                    } else {
+                        order.int_le_subst_right
+                    },
+                    &[left, right, new_right, second, proof],
+                ),
+                (None, None) => proof,
+            });
+        }
+        Some(match (first, second) {
+            (Some(first), Some(second)) => self.app_const(
+                core.id_subst_both_0,
+                &[
+                    carrier, left, right, new_left, new_right, first, second, proof,
+                ],
+            ),
+            (Some(first), None) => self.app_const(
+                core.id_subst_left_0,
+                &[carrier, left, new_left, right, first, proof],
+            ),
+            (None, Some(second)) => self.app_const(
+                core.id_subst_right_0,
+                &[carrier, left, right, new_right, second, proof],
+            ),
+            (None, None) => proof,
+        })
+    }
+
     pub(in crate::bounded_denotation) fn compositional_transport(
         &mut self,
         prem: &Proposition,
@@ -1597,6 +1705,12 @@ impl Denotation {
                 self.transport_replacements.eqs = eqs;
                 return Err(error);
             }
+        }
+        if (1..=2).contains(&eqs.len())
+            && let Some(result) = self.endpoint_transport(pt, gt, ev, &eqs)
+        {
+            self.transport_replacements.eqs = eqs;
+            return Ok(Some(result));
         }
         let mut remaining = MAX_ELABORATION_NODES;
         let mut scratch_seen = std::mem::take(&mut self.transport_seen);
@@ -2228,6 +2342,12 @@ impl Denotation {
         } else {
             (from, to, eq)
         };
+        if let Some(core) = self.tables.integer_theory.core() {
+            // The contextual builder reserves an unused equality binder.
+            let body = substitute(&mut self.arena, rep.context, from);
+            let predicate = self.lam(carrier, body);
+            return self.app_const(core.id_transport_0, &[carrier, predicate, from, to, eq, ev]);
+        }
         self.id_elim(carrier, from, to, eq, ev, rep.context)
     }
 

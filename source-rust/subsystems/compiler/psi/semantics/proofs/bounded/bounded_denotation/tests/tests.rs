@@ -534,12 +534,9 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
             assume(1, eq_23.clone()),
         ),
     );
-    assert!(matches!(
-        denoted_trans.arena.get(denoted_trans.proof_evidence.term),
-        Term::IdElim { .. }
-    ));
+    assert_order_theorem_application(&denoted_trans, denoted_trans.proof_evidence.term);
 
-    // Integer math transitivity becomes IdElim.
+    // Integer math transitivity uses a checked definition.
     let (meq_12, meq_23, meq_13) = (
         math_eq(slot_math(0, u8_type), slot_math(1, u8_type)),
         math_eq(slot_math(1, u8_type), slot_math(2, u8_type)),
@@ -556,10 +553,7 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
             assume(1, meq_23.clone()),
         ),
     );
-    assert!(matches!(
-        denoted_mtrans.arena.get(denoted_mtrans.proof_evidence.term),
-        Term::IdElim { .. }
-    ));
+    assert_order_theorem_application(&denoted_mtrans, denoted_mtrans.proof_evidence.term);
 
     // Fixed <-> math equality crossing in both directions.
     for (premise, goal) in [(&eq_12, &meq_12), (&meq_12, &eq_12)] {
@@ -642,10 +636,7 @@ fn equality_composition_keeps_both_directions_free_of_rule_assumptions() {
         let goal = prop_eq(start.clone(), start.clone());
         let proof = eq_trans_proof(goal.clone(), assume(0, eq_ab), assume(1, eq_ba));
         let checked = verify_and_forge(&context, &goal, &assumptions, &[], &proof);
-        assert!(matches!(
-            checked.arena.get(checked.proof_evidence.term),
-            Term::IdElim { .. }
-        ));
+        assert_order_theorem_application(&checked, checked.proof_evidence.term);
         assert_eq!(closure_len(&checked), 2);
         let wrong = prop_eq(start.clone(), third.clone());
         expect_err(
@@ -3378,4 +3369,145 @@ fn quotient_reconstruction_depends_only_on_the_dividend() {
             }
         }
     }
+}
+
+#[test]
+fn checked_bytes_are_distinct_and_share_one_definition_per_large_literal() {
+    use mathematical_kernel::arithmetic::{CheckedIntegerPrefix, IntegerTheoryTier};
+    let prefix = CheckedIntegerPrefix::get(IntegerTheoryTier::Order);
+    let mut state = Denotation::from_checked_integer_prefix(prefix);
+    let start = state.declarations.len();
+    let chains = prefix.theory().common_numerals().unwrap();
+    for magnitude in 0..=255 {
+        assert_eq!(
+            state.binary_integer(false, magnitude).unwrap(),
+            chains.byte_start + magnitude as u32
+        );
+    }
+    for magnitude in 1..=128 {
+        assert_eq!(
+            state.binary_integer(true, magnitude).unwrap(),
+            chains.neg_byte_start + magnitude as u32 - 1
+        );
+    }
+    for magnitude in [256, 1u128 << 64, u128::from(u64::MAX)] {
+        state.binary_integer(false, magnitude).unwrap();
+    }
+    assert_eq!(state.declarations.len(), start);
+    let large = 0x1234_5678_9abc_def0;
+    for _ in 0..2 {
+        state.binary_term(false, large).unwrap();
+    }
+    assert_eq!(state.declarations.len(), start + 1);
+    let integer = state.integer_constant().unwrap();
+    for left in [255, large] {
+        let first = state.binary_term(false, left).unwrap();
+        let second = state.binary_term(false, left + 1).unwrap();
+        let proof = state.refl(integer, first);
+        let goal = state.id(integer, first, second);
+        assert!(
+            prefix
+                .verify_delta_proof_evidence_with_assumption_count(
+                    &mut state.arena,
+                    state.declarations.delta_slice(start),
+                    0,
+                    &[],
+                    proof,
+                    goal,
+                    &mut budget()
+                )
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn repeated_equality_schema_is_closed_and_rejects_body_and_argument_forgery() {
+    use mathematical_kernel::arithmetic::{CheckedIntegerPrefix, IntegerTheoryTier};
+    let carrier = unsigned_type(8);
+    let context = slot_int_context(&[0, 1, 2, 3, 4, 5], carrier);
+    let mut assumptions = Vec::new();
+    let mut children = Vec::new();
+    let mut goals = Vec::new();
+    for start in [0, 3] {
+        let left = slot_int(start, carrier);
+        let middle = slot_int(start + 1, carrier);
+        let right = slot_int(start + 2, carrier);
+        let first = prop_eq(left.clone(), middle.clone());
+        let second = prop_eq(middle, right.clone());
+        let goal = prop_eq(left, right);
+        children.push(Arc::new(eq_trans_proof(
+            goal.clone(),
+            assume(assumptions.len(), first.clone()),
+            assume(assumptions.len() + 1, second.clone()),
+        )));
+        goals.push(goal);
+        assumptions.extend([first, second]);
+    }
+    let goal = conjunction(goals);
+    let proof = proof_of(goal.clone(), ProofRule::ConjunctionIntroduction(children));
+    let (mut checked, receipt) = verify_bounded_proof_evidence_with_receipt(
+        &context,
+        &goal,
+        &assumptions,
+        &[],
+        &[],
+        &proof,
+        &mut budget(),
+        false,
+    )
+    .unwrap();
+    assert_eq!(receipt.assumption_closure, 6);
+    assert_eq!(
+        verify_bounded_proof_evidence_receipt_only(
+            &context,
+            &goal,
+            &assumptions,
+            &[],
+            &[],
+            &proof,
+            &mut budget(),
+            false
+        )
+        .unwrap(),
+        receipt
+    );
+    let prefix = CheckedIntegerPrefix::get(
+        required_integer_theory_tier(&goal, &assumptions, &[], &proof).unwrap(),
+    );
+    let evidence = &checked.proof_evidence;
+    let arena = &mut checked.arena;
+    let Term::Pair { first, second } = arena.get(evidence.term) else {
+        panic!("expected conjunction");
+    };
+    let mut head = first;
+    let mut args = Vec::new();
+    while let Term::Apply { function, argument } = arena.get(head) {
+        args.push(argument);
+        head = function;
+    }
+    args.reverse();
+    assert_eq!(args.len(), 5);
+    let Term::Constant { declaration, .. } = arena.get(head) else {
+        panic!("expected schema");
+    };
+    assert!(declaration as usize >= prefix.signature_len());
+    let mut forged = evidence.clone();
+    forged.signature[declaration as usize].body = Some(arena.insert_two_zero());
+    assert!(
+        prefix
+            .verify_proof_evidence(arena, &forged, &mut budget())
+            .is_err()
+    );
+    let mut forged = evidence.clone();
+    args.swap(0, 1);
+    let swapped = args
+        .into_iter()
+        .fold(head, |function, arg| arena.insert_apply(function, arg));
+    forged.term = arena.insert_pair(swapped, second);
+    assert!(
+        prefix
+            .verify_proof_evidence(arena, &forged, &mut budget())
+            .is_err()
+    );
 }

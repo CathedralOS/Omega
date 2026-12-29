@@ -201,6 +201,7 @@ enum Arithmetic {
 
 #[derive(Clone, Copy)]
 enum Meaning {
+    AppendByte(i128),
     Carrier,
     Less,
     LessOrEqual,
@@ -268,13 +269,29 @@ impl<'a> Model<'a> {
         for (&op, &p) in &t.integer_operations {
             give(Some(p), Meaning::Operation(op));
         }
-        for &p in t.numeral_prefixes.values() {
+        for &p in t.numeral_prefixes.values().chain(t.byte_literals.values()) {
             let body = denotation.declarations[p as usize]
                 .body
                 .expect("a numeral prefix is a definition");
             give(Some(p), Meaning::Defined(body));
         }
         if let Some(chains) = t.integer_theory.common_numerals() {
+            for byte in 0..256 {
+                give(
+                    Some(chains.byte_start + byte),
+                    Meaning::Constant(i128::from(byte)),
+                );
+                give(
+                    Some(chains.append_byte_start + byte),
+                    Meaning::AppendByte(i128::from(byte)),
+                );
+            }
+            for offset in 0..128 {
+                give(
+                    Some(chains.neg_byte_start + offset),
+                    Meaning::Constant(-1 - i128::from(offset)),
+                );
+            }
             let ranges = [
                 chains.one..=chains.one,
                 chains.pow2_start..=(chains.pow2_start + 63),
@@ -501,6 +518,7 @@ impl<'a> Model<'a> {
                     }
                     (Some(Meaning::Quot), &[l, r]) => (r != 0).then(|| l / r),
                     (Some(Meaning::Rem), &[l, r]) => (r != 0).then(|| l % r),
+                    (Some(Meaning::AppendByte(byte)), &[high]) => Some((high << 8) | byte),
                     (Some(Meaning::Numeral(NumeralCtor::Double)), &[x]) => Some(2 * x),
                     (Some(Meaning::Numeral(NumeralCtor::Odd)), &[x]) => Some(2 * x + 1),
                     (Some(Meaning::Numeral(NumeralCtor::Negate)), &[x]) => Some(-x),
