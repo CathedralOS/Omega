@@ -738,13 +738,7 @@ machine expand_expression(
                                         @tables.expressions,
                                         mem_slot as u64
                                     );
-                                    |work|::push_index_values(
-                                        @tables.type_references,
-                                        expression.domain_arguments,
-                                        expression.domain_arguments.count,
-                                        stack,
-                                        typed
-                                    );
+                                    |work|::push_index_values_in_tables(tables, expression.domain_arguments, expression.domain_arguments.count, stack, typed);
                                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.value, 0u32, 0u32, typed);
                                 },
                                 false -> {}

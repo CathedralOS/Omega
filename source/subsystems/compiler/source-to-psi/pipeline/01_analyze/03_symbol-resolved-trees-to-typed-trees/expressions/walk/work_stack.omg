@@ -534,48 +534,10 @@ machine push_patterns(
     };
 }
 
-// Visit the value expressions with the same worklist and lexical context as the subject.
-machine push_index_values(
-    page: @|types|::TypeReferenceTable,
-    arguments: |relocation|::PageHandleSpan,
-    remaining: u32,
-    stack: @mutable ExprWorkStack,
-    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
-)
-    terminates by remaining
-{
-    match remaining > 0 && |typed_syntax_side_table|::is_ok(typed) {
-        false -> {},
-        true -> {
-            let index: u64 = |type_declarations|::domain_argument(page, arguments, remaining - 1);
-            match index > 0 && index <= page.nodes.length {
-                false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-                true -> {
-                    let node: |types|::TypeReferenceNode = |types|::tref_nodes_get(page, index - 1);
-                    match node {
-                        |types|::TypeReferenceNode::ConstExpression { expression } -> push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0, 0, typed),
-                        |types|::TypeReferenceNode::Unit -> {},
-                        |types|::TypeReferenceNode::Callable -> {},
-                        |types|::TypeReferenceNode::Constrained -> {},
-                        |types|::TypeReferenceNode::Named -> {},
-                        |types|::TypeReferenceNode::StaticSelection -> {},
-                        |types|::TypeReferenceNode::ConstructorCarrier -> {},
-                        |types|::TypeReferenceNode::SomeOpening -> {},
-                        |types|::TypeReferenceNode::Generic -> {},
-                        |types|::TypeReferenceNode::Reference -> {},
-                        |types|::TypeReferenceNode::Slice -> {},
-                        |types|::TypeReferenceNode::FixedArray -> {}
-                    };
-                    push_index_values(page, arguments, remaining - 1, stack, typed)
-                }
-            }
-        }
-    };
-}
-
-// Table-aware variant of `push_index_values` that unwraps `StaticSelection` and
-// `ConstructorCarrier` nodes through `tables.expressions.static_arguments` so
-// nested `ConstExpression` domain index arguments are queued for expression typing.
+// Unwraps `ConstExpression`, `StaticSelection`, and `ConstructorCarrier` domain
+// index nodes through `tables.expressions.static_arguments` so nested
+// `ConstExpression` domain index arguments are queued for expression typing
+// with the same worklist and lexical context as the subject.
 data IndexConstUnwrap [copy] {
     case None;
     case Found(expression: |relocation|::PageHandle);
