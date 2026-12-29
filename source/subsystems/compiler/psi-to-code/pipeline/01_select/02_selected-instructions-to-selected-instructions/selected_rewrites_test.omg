@@ -46,10 +46,6 @@ use {selected_aegraph_dp_extract}/passes/bounded.omg;
 use {selected_aegraph_dp_extract}/solver/dp_solver.omg;
 use {selected_aegraph_egraph}/egraph.omg;
 use {selected_aegraph_rewrites}/capabilities.omg;
-use {selected_aegraph_trial}/model/context.omg as trial_context;
-use {selected_aegraph_trial}/model/trial_model.omg as trial;
-use {selected_aegraph_trial}/passes/chain.omg as chains;
-use {selected_aegraph_trial}/passes/screen.omg;
 use {selected_copy_and_extension_rewrites}/copied_call_operand.omg as copies;
 use {selected_literal_fold_rewrites}/rewrite/actions_and_rewrite.omg as literals;
 use {selected_pair_memory}/pair_model.omg as pairs;
@@ -267,16 +263,6 @@ machine check_arw_flags_none(
     !|capabilities|::known_flags_none().has
 }
 
-machine check_ach_chains_empty(
-) -> bool8 {
-    |chains|::empty_chains_state().count == 0u64
-}
-
-machine check_asc_screen_empty(
-) -> bool8 {
-    |screen|::empty_screen_state(false).eligible == 0u64
-}
-
 machine check_ci_empty_lookup(
 ) -> bool8 {
     let empty_next: [u64; 0] = [];
@@ -389,10 +375,6 @@ machine test_rewrite_predicates()
     require_ok(check_adp_zero_mask());
     require_ok(check_aeg_range_none());
     require_ok(check_arw_flags_none());
-    require_ok(|trial|::trial_spec_valid(0u8, 0u64));
-    require_ok(check_ach_chains_empty());
-    require_ok(check_asc_screen_empty());
-    require_ok(|trial_context|::round_up_alignment(20i64) == 32i64);
     require_ok(|blocks|::sym_unknown().kind == |blocks|::SYM_UNKNOWN);
     require_ok(check_ci_empty_lookup());
     require_ok(check_cln_empty_gpr());
@@ -417,7 +399,6 @@ machine test_rewrite_predicates()
     require_ok(!|word_folds|::empty_word_fold().matched);
     require_ok(|strength|::decompose_mul_constant(3u64, 3u8, 3u8).kind != 0u8);
     require_ok(check_sp_empty_reach());
-    require_ok(!|trial|::trial_spec_valid(2u8, 0u64));
     require_ok(!check_po_discovery(0u64));
     require_ok(|strength|::decompose_mul_constant(13u64, 3u8, 3u8).kind == 0u8);
 }

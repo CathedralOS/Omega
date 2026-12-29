@@ -2,14 +2,13 @@
 //
 // Directory map:
 // - `runtime_spill_recovery.omg`: entry facade
-// - `candidates.omg`, `frontier.omg`, `next_use.omg`, `traffic.omg`, `uses.omg`: spill recovery candidate, frontier, next-use, and traffic analysis
+// - `candidates.omg`, `frontier.omg`, `next_use.omg`, `uses.omg`: spill recovery candidate, frontier, next-use, and use analysis
 
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {wire}/codec_bytes.omg;
 use candidates.omg as cand;
 use frontier.omg;
 use next_use.omg;
-use traffic.omg;
 use uses.omg;
 
 // 1. candidates.omg
@@ -170,42 +169,6 @@ public machine spill_recovery_access_reads(
     access: u8
 ) -> bool8 {
     |next_use|::access_reads(access)
-}
-
-// 4. traffic.omg
-public machine spill_recovery_zero_traffic_totals(
-) -> |traffic|::TrafficTotals
-    reaches none
-{
-    |traffic|::zero_traffic_totals()
-}
-
-public machine spill_recovery_minimum_spill_traffic_slice(
-    requests: @[|traffic|::SpillRequest],
-    request_count: u64,
-    slots: @mutable [u32],
-    current: @mutable [|traffic|::TrafficEntry],
-    next: @mutable [|traffic|::TrafficEntry]
-) -> |traffic|::TrafficOptimumResult
-    reaches none
-{
-    |traffic|::minimum_spill_traffic_slice(requests, request_count, slots, current, next)
-}
-
-public machine spill_recovery_measure_block_traffic_slice(
-    insts: @[|traffic|::TrafficInstruction],
-    inst_count: u64,
-    speculative: bool8,
-    totals: @mutable |traffic|::TrafficTotals,
-    slots: @mutable [u32],
-    current: @mutable [|traffic|::TrafficEntry],
-    next: @mutable [|traffic|::TrafficEntry],
-    window_requests: @mutable [|traffic|::SpillRequest]
-)
-    requires inst_count <= insts.length
-    reaches none
-{
-    |traffic|::measure_block_traffic_slice(insts, inst_count, speculative, totals, slots, current, next, window_requests);
 }
 
 // 5. uses.omg

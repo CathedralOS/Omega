@@ -1,10 +1,9 @@
 // Package entry point for Stage 01 `token_input`.
-// Parser token cursor operations, numeric literal parsing, and pull-ring lookahead.
+// Parser token cursor operations and numeric literal parsing.
 //
 // Directory map:
 // - `token_input.omg`: package entry point for `ParserCursor` navigation and token queries.
 // - `literals.omg`: integer and floating-point literal parsing.
-// - `pull_cursor.omg`: bounded lookahead pull-ring buffer.
 // - `token_input_test.omg`: Psi + native verification suite.
 
 use {omega}/language/core/collections/byte_observation.omg as bytes;

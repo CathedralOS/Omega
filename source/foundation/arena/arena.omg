@@ -8,7 +8,7 @@
 // - `flat_slab.omg`    — pointer-free aligned binary slab writer and cursor
 // - `handles/`       — typed handles, handle sets, hierarchy, and dense ID tables
 // - `storage/`       — paged, retained, rooted, and slot arena storage
-// - `tables/`        — index hasher, interners, normalized sets, and ordered roots
+// - `tables/`        — index hasher and normalized sets
 
 use {wire}/wire.omg;
 use arena_slab.omg as slab;
@@ -27,9 +27,7 @@ use storage/rooted.omg;
 use storage/slot_arena.omg;
 use {wire}/hashes/fnv_table.omg as fnv;
 use tables/index_hasher.omg;
-use tables/interners.omg;
 use tables/normalized_set.omg;
-use tables/ordered_roots.omg;
 
 // 0. {wire}/wire.omg
 public machine arena_wire_accessor_kind_is_valid(
@@ -172,13 +170,6 @@ public machine arena_index_hasher_new(
     |index_hasher|::index_hasher_new()
 }
 
-// 12. tables/interners.omg
-public machine arena_text_position(
-    slot: u64
-) -> |interners|::TextPosition {
-    |interners|::text_position(slot)
-}
-
 // 13. tables/normalized_set.omg
 public machine arena_norm_set_view_init(
     items: @[u64]
@@ -208,22 +199,6 @@ public machine arena_norm_set_view_union_into(
     out_items: @mutable [u64]
 ) -> |normalized_set|::NormSetViewMergeResult {
     |normalized_set|::norm_set_view_union_into(left_view, left_items, right_view, right_items, out_items)
-}
-
-// 14. tables/ordered_roots.omg
-public machine arena_ordered_roots_view_init(
-    generations: @mutable [u32],
-    occupied: @mutable [bool8],
-    free_indices: @mutable [u32],
-    roots: @[|handles|::Handle]
-) -> |ordered_roots|::OrderedRootArenaView {
-    |ordered_roots|::ordered_roots_view_init(generations, occupied, free_indices, roots)
-}
-
-public machine arena_ordered_roots_view_len(
-    view: @|ordered_roots|::OrderedRootArenaView
-) -> u64 {
-    |ordered_roots|::ordered_roots_view_len(view)
 }
 
 // 15. {wire}/hashes/fnv_table.omg

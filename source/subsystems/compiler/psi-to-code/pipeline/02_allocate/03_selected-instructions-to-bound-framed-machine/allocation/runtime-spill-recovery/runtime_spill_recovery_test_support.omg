@@ -6,7 +6,6 @@ use candidates.omg;
 use frontier.omg;
 use next_use.omg;
 use runtime_spill_recovery.omg;
-use traffic.omg;
 use uses.omg;
 
 data FrontierSmallScratch {
@@ -45,13 +44,6 @@ data FrontierWideScratch {
     obstruction_registers: [u32; 8];
     rematerialize_registers: [u32; 8];
     simultaneous_registers: [u32; 8];
-}
-
-data TrafficDpScratch {
-    slots: [u32; 270];
-    current: [|traffic|::TrafficEntry; 541];
-    next: [|traffic|::TrafficEntry; 541];
-    window_requests: [|traffic|::SpillRequest; 260];
 }
 
 machine require_true(
@@ -319,143 +311,6 @@ machine certify_shortage_facade_wide(
         @mutable scratch.rematerialize_registers[..],
         @mutable scratch.simultaneous_registers[..]
     )
-}
-
-machine direct_spill_instruction(
-    slot: u32,
-    writes: bool8
-) -> |traffic|::TrafficInstruction {
-    |traffic|::TrafficInstruction {
-        kind: |traffic|::TRAFFIC_INST_DIRECT_FRAME,
-        slot: slot,
-        writes: writes,
-        is_spill_slot: true,
-        is_direct_i64_window: true,
-        bytes: 8u64,
-        ..
-    }
-}
-
-machine direct_frame_instruction(
-    slot: u32,
-    writes: bool8,
-    byte_count: u64
-) -> |traffic|::TrafficInstruction {
-    |traffic|::TrafficInstruction {
-        kind: |traffic|::TRAFFIC_INST_DIRECT_FRAME,
-        slot: slot,
-        writes: writes,
-        bytes: byte_count,
-        ..
-    }
-}
-
-machine traffic_call_instruction(
-) -> |traffic|::TrafficInstruction {
-    |traffic|::TrafficInstruction { kind: |traffic|::TRAFFIC_INST_CALL, .. }
-}
-
-machine spill_frame_address_instruction(
-    slot: u32,
-    defined_register: u32
-) -> |traffic|::TrafficInstruction {
-    |traffic|::TrafficInstruction {
-        kind: |traffic|::TRAFFIC_INST_SPILL_FRAME_ADDR,
-        slot: slot,
-        is_spill_slot: true,
-        has_def: true,
-        def_vreg: defined_register,
-        ..
-    }
-}
-
-machine indirect_load256_instruction(
-    used_register: u32
-) -> |traffic|::TrafficInstruction {
-    |traffic|::TrafficInstruction {
-        kind: |traffic|::TRAFFIC_INST_INDIRECT_LOAD256,
-        has_use: true,
-        use_vreg: used_register,
-        ..
-    }
-}
-
-machine minimum_spill_traffic_test(
-    requests: @[|traffic|::SpillRequest],
-    slot_limit: u64,
-    current_limit: u64,
-    next_limit: u64,
-    use_facade: bool8,
-    scratch: @mutable TrafficDpScratch
-) -> |traffic|::TrafficOptimumResult
-    requires slot_limit <= scratch.slots.length
-    requires current_limit <= scratch.current.length
-    requires next_limit <= scratch.next.length
-{
-    transition use_facade {
-        true ->
-            |runtime_spill_recovery|::spill_recovery_minimum_spill_traffic_slice(
-                requests,
-                requests.length,
-                @mutable scratch.slots[0u64..slot_limit],
-                @mutable scratch.current[0u64..current_limit],
-                @mutable scratch.next[0u64..next_limit]
-            ),
-        false ->
-            |traffic|::minimum_spill_traffic_slice(
-                requests,
-                requests.length,
-                @mutable scratch.slots[0u64..slot_limit],
-                @mutable scratch.current[0u64..current_limit],
-                @mutable scratch.next[0u64..next_limit]
-            )
-    }
-}
-
-machine measure_block_traffic_test(
-    instructions: @[|traffic|::TrafficInstruction],
-    slot_limit: u64,
-    state_limit: u64,
-    window_limit: u64,
-    use_facade: bool8,
-    scratch: @mutable TrafficDpScratch
-) -> |traffic|::TrafficTotals
-    requires slot_limit <= scratch.slots.length
-    requires state_limit <= scratch.current.length
-    requires state_limit <= scratch.next.length
-    requires window_limit <= scratch.window_requests.length
-{
-    mutable totals: |traffic|::TrafficTotals = match use_facade {
-        true -> |runtime_spill_recovery|::spill_recovery_zero_traffic_totals(),
-        false -> |traffic|::zero_traffic_totals()
-    };
-    match use_facade {
-        true -> {
-            |runtime_spill_recovery|::spill_recovery_measure_block_traffic_slice(
-                instructions,
-                instructions.length,
-                false,
-                @mutable totals,
-                @mutable scratch.slots[0u64..slot_limit],
-                @mutable scratch.current[0u64..state_limit],
-                @mutable scratch.next[0u64..state_limit],
-                @mutable scratch.window_requests[0u64..window_limit]
-            );
-        },
-        false -> {
-            |traffic|::measure_block_traffic_slice(
-                instructions,
-                instructions.length,
-                false,
-                @mutable totals,
-                @mutable scratch.slots[0u64..slot_limit],
-                @mutable scratch.current[0u64..state_limit],
-                @mutable scratch.next[0u64..state_limit],
-                @mutable scratch.window_requests[0u64..window_limit]
-            );
-        }
-    };
-    totals
 }
 
 machine next_use_distance_simple(

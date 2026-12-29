@@ -9,11 +9,9 @@ use handles/id_table.omg as idt;
 use tables/index_hasher.omg;
 use tables/normalized_set.omg;
 use handles/hierarchy.omg;
-use tables/ordered_roots.omg;
 use storage/retained.omg;
 use storage/retained_rows.omg as rrows;
 use storage/paged.omg;
-use tables/interners.omg;
 use storage/rooted.omg;
 use arena_slab.omg as slab;
 use arena.omg;
@@ -54,11 +52,6 @@ public data ArenaTestBufs {
     hier_parents_300: [u32; 300];
     hier_state_300: [u8; 300];
     hier_chain_300: [u64; 300];
-    ordered_view: |ordered_roots|::OrderedRootArenaView;
-    ordered_gens: [u32; 300];
-    ordered_occ: [bool8; 300];
-    ordered_free: [u32; 300];
-    ordered_roots: [|handles|::Handle; 300];
 }
 
 public trait ArenaTests {
@@ -1625,250 +1618,6 @@ public machine test_hierarchy_arena(
     ));
 }
 
-public machine test_ordered_root_arena(
-    bufs: @mutable ArenaTestBufs
-)
-    satisfies ArenaTests::run
-    crashes? Trap
-{
-    bufs.hset_a_view = |handle_set|::hset_view_init(@bufs.hset_a_items[..], @mutable bufs.hset_a_buckets[..]);
-    bufs.ordered_view = |ordered_roots|::ordered_roots_view_init(
-        @mutable bufs.ordered_gens[..],
-        @mutable bufs.ordered_occ[..],
-        @mutable bufs.ordered_free[..],
-        @bufs.ordered_roots[..]
-    );
-    require_true(|ordered_roots|::ordered_roots_view_is_empty(@bufs.ordered_view));
-
-    let first_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_push(
-        @mutable bufs.ordered_view,
-        @mutable bufs.ordered_gens[..],
-        @mutable bufs.ordered_occ[..],
-        @mutable bufs.ordered_roots[..]
-    );
-    let second_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_push(
-        @mutable bufs.ordered_view,
-        @mutable bufs.ordered_gens[..],
-        @mutable bufs.ordered_occ[..],
-        @mutable bufs.ordered_roots[..]
-    );
-    let third_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_push(
-        @mutable bufs.ordered_view,
-        @mutable bufs.ordered_gens[..],
-        @mutable bufs.ordered_occ[..],
-        @mutable bufs.ordered_roots[..]
-    );
-    require_true(first_root.some && second_root.some && third_root.some);
-    require_true(|ordered_roots|::ordered_roots_view_len(@bufs.ordered_view) == 3u64);
-    require_true(|ordered_roots|::ordered_roots_view_contains(@bufs.ordered_view, @bufs.ordered_roots[..], second_root.handle));
-    require_true(|ordered_roots|::ordered_roots_view_validate(
-        @bufs.ordered_view,
-        @bufs.ordered_gens[..],
-        @bufs.ordered_occ[..],
-        @bufs.ordered_roots[..],
-        @mutable bufs.hset_a_view,
-        @mutable bufs.hset_a_items[..],
-        @mutable bufs.hset_a_buckets[..]
-    ));
-
-    // Retaining all roots does not bump revision.
-    let rev_before: u64 = |ordered_roots|::ordered_roots_view_revision(@bufs.ordered_view);
-    let keep_all: [bool8; 3] = [true, true, true];
-    require_true(|ordered_roots|::ordered_roots_view_retain_flags(@mutable bufs.ordered_view, @mutable bufs.ordered_roots[..], @keep_all[..]) == 3u64);
-    require_true(|ordered_roots|::ordered_roots_view_revision(@bufs.ordered_view) == rev_before);
-
-    // Dropping r1 keeps order [r0, r2], retains backing storage (3), and bumps revision.
-    let keep_ends: [bool8; 3] = [true, false, true];
-    require_true(|ordered_roots|::ordered_roots_view_retain_flags(@mutable bufs.ordered_view, @mutable bufs.ordered_roots[..], @keep_ends[..]) == 2u64);
-    require_true(|ordered_roots|::ordered_roots_view_revision(@bufs.ordered_view) != rev_before);
-    require_true(|ordered_roots|::ordered_roots_view_retained_count(@bufs.ordered_view) == 3u64);
-    require_true(!|ordered_roots|::ordered_roots_view_contains(@bufs.ordered_view, @bufs.ordered_roots[..], second_root.handle));
-    let first_root_lookup: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_get(@bufs.ordered_view, @bufs.ordered_roots[..], 0u64);
-    let second_root_lookup: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_get(@bufs.ordered_view, @bufs.ordered_roots[..], 1u64);
-    require_true(first_root_lookup.some && |handles|::handle_eq(first_root_lookup.handle, first_root.handle));
-    require_true(second_root_lookup.some && |handles|::handle_eq(second_root_lookup.handle, third_root.handle));
-    // Strictly ascending root rosters validate without touching `seen`.
-    |handle_set|::hset_view_reset(@mutable bufs.hset_a_view, @mutable bufs.hset_a_buckets[..]);
-    let sentinel: |handle_set|::HandleInsertResult = |handle_set|::hset_view_insert(
-        @mutable bufs.hset_a_view,
-        @mutable bufs.hset_a_items[..],
-        @mutable bufs.hset_a_buckets[..],
-        |handles|::handle_from_parts(99u32, 1u32)
-    );
-    require_true(sentinel.ok && bufs.hset_a_view.len == 1u64);
-    require_true(|ordered_roots|::ordered_roots_view_validate(
-        @bufs.ordered_view,
-        @bufs.ordered_gens[..],
-        @bufs.ordered_occ[..],
-        @bufs.ordered_roots[..],
-        @mutable bufs.hset_a_view,
-        @mutable bufs.hset_a_items[..],
-        @mutable bufs.hset_a_buckets[..]
-    ));
-    require_true(bufs.hset_a_view.len == 1u64);
-
-    // Out-of-order valid roster ([r2, r0]) falls back to HandleSetView and validates cleanly.
-    bufs.ordered_roots[0] = third_root.handle;
-    bufs.ordered_roots[1] = first_root.handle;
-    require_true(|ordered_roots|::ordered_roots_view_validate(
-        @bufs.ordered_view,
-        @bufs.ordered_gens[..],
-        @bufs.ordered_occ[..],
-        @bufs.ordered_roots[..],
-        @mutable bufs.hset_a_view,
-        @mutable bufs.hset_a_items[..],
-        @mutable bufs.hset_a_buckets[..]
-    ));
-    require_true(bufs.hset_a_view.len == 2u64);
-
-    // Duplicate root and out-of-range root_len must fail validation.
-    bufs.ordered_roots[1] = third_root.handle;
-    require_true(!|ordered_roots|::ordered_roots_view_validate(
-        @bufs.ordered_view,
-        @bufs.ordered_gens[..],
-        @bufs.ordered_occ[..],
-        @bufs.ordered_roots[..],
-        @mutable bufs.hset_a_view,
-        @mutable bufs.hset_a_items[..],
-        @mutable bufs.hset_a_buckets[..]
-    ));
-    bufs.ordered_roots[1] = first_root.handle;
-    bufs.ordered_view.root_len = 301u64;
-    require_true(!|ordered_roots|::ordered_roots_view_validate(
-        @bufs.ordered_view,
-        @bufs.ordered_gens[..],
-        @bufs.ordered_occ[..],
-        @bufs.ordered_roots[..],
-        @mutable bufs.hset_a_view,
-        @mutable bufs.hset_a_items[..],
-        @mutable bufs.hset_a_buckets[..]
-    ));
-
-    // Prefix-truncation fast path (0 moved handles) and first/last endpoints.
-    bufs.ordered_view = |ordered_roots|::ordered_roots_view_init(
-        @mutable bufs.ordered_gens[..],
-        @mutable bufs.ordered_occ[..],
-        @mutable bufs.ordered_free[..],
-        @bufs.ordered_roots[..]
-    );
-    let first_replacement_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_push(
-        @mutable bufs.ordered_view,
-        @mutable bufs.ordered_gens[..],
-        @mutable bufs.ordered_occ[..],
-        @mutable bufs.ordered_roots[..]
-    );
-    let second_replacement_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_push(
-        @mutable bufs.ordered_view,
-        @mutable bufs.ordered_gens[..],
-        @mutable bufs.ordered_occ[..],
-        @mutable bufs.ordered_roots[..]
-    );
-    let third_replacement_root: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_push(
-        @mutable bufs.ordered_view,
-        @mutable bufs.ordered_gens[..],
-        @mutable bufs.ordered_occ[..],
-        @mutable bufs.ordered_roots[..]
-    );
-    require_true(first_replacement_root.some && second_replacement_root.some && third_replacement_root.some);
-    let first_handle: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_first(@bufs.ordered_view, @bufs.ordered_roots[..]);
-    let last_h: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_last(@bufs.ordered_view, @bufs.ordered_roots[..]);
-    require_true(first_handle.some && |handles|::handle_eq(first_handle.handle, first_replacement_root.handle));
-    require_true(last_h.some && |handles|::handle_eq(last_h.handle, third_replacement_root.handle));
-
-    let keep_prefix: [bool8; 3] = [true, false, false];
-    let stat_prefix: |ordered_roots|::RetainOutcome = |ordered_roots|::ordered_roots_view_retain_with_stats(
-        @mutable bufs.ordered_view,
-        @mutable bufs.ordered_roots[..],
-        @keep_prefix[..]
-    );
-    require_true(stat_prefix.kept_count == 1u64 && stat_prefix.moved_handles == 0u64 && stat_prefix.prefix_truncated);
-    let last_after: |handles|::OptHandle = |ordered_roots|::ordered_roots_view_last(@bufs.ordered_view, @bufs.ordered_roots[..]);
-    require_true(last_after.some && |handles|::handle_eq(last_after.handle, first_replacement_root.handle));
-
-    // Corrupted root_len > root_cap fails closed instead of clamping across get/contains/retain.
-    let rev_corrupt: u64 = |ordered_roots|::ordered_roots_view_revision(@bufs.ordered_view);
-    let corrupt_len: u64 = 305u64;
-    bufs.ordered_view.root_len = corrupt_len;
-    require_true(!|ordered_roots|::ordered_roots_view_get(@bufs.ordered_view, @bufs.ordered_roots[..], 0u64).some);
-    require_true(!|ordered_roots|::ordered_roots_view_contains(@bufs.ordered_view, @bufs.ordered_roots[..], first_replacement_root.handle));
-    require_true(|ordered_roots|::ordered_roots_view_retain_flags(@mutable bufs.ordered_view, @mutable bufs.ordered_roots[..], @keep_prefix[..]) == corrupt_len);
-    let failed_retention: |ordered_roots|::RetainOutcome = |ordered_roots|::ordered_roots_view_retain_with_stats(
-        @mutable bufs.ordered_view,
-        @mutable bufs.ordered_roots[..],
-        @keep_prefix[..]
-    );
-    require_true(failed_retention.kept_count == corrupt_len && failed_retention.moved_handles == 0u64 && !failed_retention.prefix_truncated);
-    require_true(bufs.ordered_view.root_len == corrupt_len && |ordered_roots|::ordered_roots_view_revision(@bufs.ordered_view) == rev_corrupt);
-
-    // Unbounded positive + negative twins: grow small 4-slot ordered root arena into 300-slot slices
-    // and push 270 roots (> legacy 256-root cap).
-    mutable small_gens: [u32; 4];
-    mutable small_occ: [bool8; 4];
-    mutable small_free: [u32; 4];
-    mutable small_roots: [|handles|::Handle; 4];
-    mutable small_ordered: |ordered_roots|::OrderedRootArenaView = |ordered_roots|::ordered_roots_view_init(
-        @mutable small_gens[..],
-        @mutable small_occ[..],
-        @mutable small_free[..],
-        @small_roots[..]
-    );
-    push_roots(@mutable small_ordered, @mutable small_gens[..], @mutable small_occ[..], @mutable small_roots[..], 4u64);
-    require_true(!|ordered_roots|::ordered_roots_view_push(@mutable small_ordered, @mutable small_gens[..], @mutable small_occ[..], @mutable small_roots[..]).some);
-    require_true(|ordered_roots|::ordered_roots_view_grow(
-        @mutable small_ordered,
-        @small_gens[..],
-        @small_occ[..],
-        @small_free[..],
-        @small_roots[..],
-        @mutable bufs.ordered_gens[..],
-        @mutable bufs.ordered_occ[..],
-        @mutable bufs.ordered_free[..],
-        @mutable bufs.ordered_roots[..]
-    ));
-    push_roots(@mutable small_ordered, @mutable bufs.ordered_gens[..], @mutable bufs.ordered_occ[..], @mutable bufs.ordered_roots[..], 266u64);
-    require_true(|ordered_roots|::ordered_roots_view_len(@small_ordered) == 270u64);
-    require_true(|ordered_roots|::ordered_roots_view_validate(
-        @small_ordered,
-        @bufs.ordered_gens[..],
-        @bufs.ordered_occ[..],
-        @bufs.ordered_roots[..],
-        @mutable bufs.hset_a_view,
-        @mutable bufs.hset_a_items[..],
-        @mutable bufs.hset_a_buckets[..]
-    ));
-
-    machine push_roots(
-        view: @mutable |ordered_roots|::OrderedRootArenaView,
-        generations: @mutable [u32],
-        occupied: @mutable [bool8],
-        roots: @mutable [|handles|::Handle],
-        remaining: u64
-    )
-        terminates by remaining
-        crashes? Trap
-    {
-        transition remaining > 0u64 {
-            true -> push_roots_advance(view, generations, occupied, roots, remaining),
-            _ -> {}
-        }
-
-        machine push_roots_advance(
-            view: @mutable |ordered_roots|::OrderedRootArenaView,
-            generations: @mutable [u32],
-            occupied: @mutable [bool8],
-            roots: @mutable [|handles|::Handle],
-            remaining: u64
-        )
-            terminates by remaining
-            crashes? Trap
-            requires remaining > 0u64
-        {
-            require_true(|ordered_roots|::ordered_roots_view_push(view, generations, occupied, roots).some);
-            push_roots(view, generations, occupied, roots, remaining - 1u64)
-        }
-    }
-}
-
 public machine test_retained_arena_and_rows(
     bufs: @mutable ArenaTestBufs
 )
@@ -2335,52 +2084,6 @@ public machine test_paged_arena_and_text_interner(
     require_true(page_count == 0u64 && position_length == 0u64 && page_base == 0u32);
     require_true(|paged|::lookup_page_position(@taken_positions[..], taken_position_length, taken_base, 10u32) == 0u64);
 
-    // Geometric text_position across page boundaries (256, 512, 1024).
-    let tp0: |interners|::TextPosition = |interners|::text_position(0u64);
-    let tp255: |interners|::TextPosition = |interners|::text_position(255u64);
-    let tp256: |interners|::TextPosition = |interners|::text_position(256u64);
-    let tp767: |interners|::TextPosition = |interners|::text_position(767u64);
-    let tp768: |interners|::TextPosition = |interners|::text_position(768u64);
-    require_true(tp0.page == 0u64 && tp0.offset == 0u64);
-    require_true(tp255.page == 0u64 && tp255.offset == 255u64);
-    require_true(tp256.page == 1u64 && tp256.offset == 0u64);
-    require_true(tp767.page == 1u64 && tp767.offset == 511u64);
-    require_true(tp768.page == 2u64 && tp768.offset == 0u64);
-    let tp_maximum: |interners|::TextPosition = |interners|::text_position(0xFFFF_FFFFu64);
-    require_true(tp_maximum.page == 24u64 && tp_maximum.offset == 255u64);
-    let tp_p23: |interners|::TextPosition = |interners|::text_position(0x7FFF_FF00u64);
-    require_true(tp_p23.page == 23u64 && tp_p23.offset == 0u64);
-
-    // O(1) sequential TextCursor transitions across geometric page boundaries.
-    let tc0: |interners|::TextCursor = |interners|::text_cursor_start();
-    let tc1: |interners|::TextCursor = |interners|::text_cursor_next(tc0);
-    require_true(tc1.page == 0u64 && tc1.offset == 1u64 && tc1.page_len == 256u64);
-    let tc_end0: |interners|::TextCursor = |interners|::TextCursor { page: 0u64, offset: 255u64, page_len: 256u64 };
-    let tc_page1: |interners|::TextCursor = |interners|::text_cursor_next(tc_end0);
-    require_true(tc_page1.page == 1u64 && tc_page1.offset == 0u64 && tc_page1.page_len == 512u64);
-
-    // Text hashing (empty, exact 8-byte, multi-word + tail), open-addressing probe/insert, fork prefix routing, and shared-prefix skip.
-    let empty_text: [u8; 0] = [];
-    let eight_bytes: [u8; 8] = "abcdefgh";
-    let long_bytes: [u8; 19] = "0123456789abcdefXYZ";
-    require_true(|interners|::text_tag(@empty_text[..]) != |interners|::text_tag(@eight_bytes[..]));
-    require_true(|interners|::text_tag(@eight_bytes[..]) != |interners|::text_tag(@long_bytes[..]));
-    let alpha_bytes: [u8; 5] = [97u8, 108u8, 112u8, 104u8, 97u8];
-    let beta_bytes: [u8; 4] = [98u8, 101u8, 116u8, 97u8];
-    let tag_a: u32 = |interners|::text_tag(@alpha_bytes[..]);
-    let tag_b: u32 = |interners|::text_tag(@beta_bytes[..]);
-    require_true(tag_a != tag_b);
-    mutable words: [u64; 16];
-    require_true(|interners|::text_index_insert(@mutable words[..], |interners|::index_word(tag_a, 0u64)));
-    require_true(|interners|::text_index_insert(@mutable words[..], |interners|::index_word(tag_b, 1u64)));
-    let first_probe: |interners|::IndexProbeResult = |interners|::text_index_probe(@words[..], tag_a, 0u64);
-    let second_probe: |interners|::IndexProbeResult = |interners|::text_index_probe(@words[..], tag_b, 1u64);
-    let missing_probe: |interners|::IndexProbeResult = |interners|::text_index_probe(@words[..], tag_a, 9u64);
-    let maximum_slot_miss: |interners|::IndexProbeResult = |interners|::text_index_probe(@words[..], tag_a, 0xFFFF_FFFFu64);
-    require_true(first_probe.found && first_probe.slot == 0u64);
-    require_true(second_probe.found && second_probe.slot == 1u64);
-    require_true(!missing_probe.found && !maximum_slot_miss.found);
-
     // IdSetSparseView binary-halving CTZ across bit 0, 31, 32, 63, 64, and 1023 boundaries.
     bufs.idset_a_view = |idt|::idset_sparse_init(@mutable bufs.idset_a_words[..], @bufs.idset_a_overflow[..]);
     let c0: |idt|::IdSetInsertResult = |idt|::idset_sparse_insert(
@@ -2432,54 +2135,6 @@ public machine test_paged_arena_and_text_interner(
         && next_id_from_32.value == 32u64);
     require_true(next_id_from_33.some && next_id_from_33.value == 63u64 && next_id_from_64.some && next_id_from_64.value == 64u64 && next_id_from_65.some
         && next_id_from_65.value == 1023u64);
-
-    let pfx_parent: [|interners|::TextPrefixMeta; 1] = [|interners|::TextPrefixMeta { start: 0u64, end: 10u64, storage_id: 1u64 }];
-    let pfx_child: [|interners|::TextPrefixMeta; 2] = [
-        |interners|::TextPrefixMeta { start: 0u64, end: 10u64, storage_id: 1u64 },
-        |interners|::TextPrefixMeta { start: 10u64, end: 15u64, storage_id: 2u64 }
-    ];
-    let routed_p: |interners|::PrefixSlotResult = |interners|::route_text_slot(@pfx_child[..], 2u64, 15u64, 3u64, 12u64);
-    let routed_l: |interners|::PrefixSlotResult = |interners|::route_text_slot(@pfx_child[..], 2u64, 15u64, 3u64, 17u64);
-    require_true(routed_p.found && routed_p.storage_id == 2u64 && routed_p.local_slot == 2u64);
-    require_true(routed_l.found && routed_l.storage_id == 3u64 && routed_l.local_slot == 2u64);
-    // Parent's local (storage_id=2) matches child's second prefix -> skip all 15 shared slots!
-    let skip: u64 = |interners|::shared_prefix_skip(@pfx_parent[..], 1u64, 10u64, 2u64, @pfx_child[..], 2u64, 15u64, 3u64, 16u64);
-    require_true(skip == 15u64);
-    // Negative twins: zero storage_id and inverted prefixes must never be treated as shared,
-    // skip is capped by total_len, and route_text_slot rejects slots outside [start, end).
-    let pfx_zero_id: [|interners|::TextPrefixMeta; 1] = [|interners|::TextPrefixMeta { start: 0u64, end: 10u64, storage_id: 0u64 }];
-    require_true(|interners|::shared_prefix_skip(@pfx_zero_id[..], 1u64, 10u64, 0u64, @pfx_zero_id[..], 1u64, 10u64, 0u64, 10u64) == 0u64);
-    let pfx_inv: [|interners|::TextPrefixMeta; 2] = [
-        |interners|::TextPrefixMeta { start: 0u64, end: 10u64, storage_id: 1u64 },
-        |interners|::TextPrefixMeta { start: 10u64, end: 5u64, storage_id: 2u64 }
-    ];
-    require_true(|interners|::shared_prefix_skip(@pfx_parent[..], 1u64, 10u64, 2u64, @pfx_inv[..], 2u64, 5u64, 3u64, 16u64) == 10u64);
-    require_true(|interners|::shared_prefix_skip(@pfx_parent[..], 1u64, 10u64, 2u64, @pfx_child[..], 2u64, 15u64, 3u64, 8u64) == 8u64);
-    require_true(!|interners|::route_text_slot(@pfx_inv[..], 2u64, 15u64, 3u64, 12u64).found);
-
-    // Renumbering bijection check: accepts permutations, rejects duplicates and out-of-range.
-    let good_perm: [u32; 3] = [2u32, 0u32, 1u32];
-    let id_perm: [u32; 3] = [0u32, 1u32, 2u32];
-    let dup_perm: [u32; 3] = [0u32, 1u32, 1u32];
-    let oob_perm: [u32; 3] = [0u32, 1u32, 4u32];
-    mutable seen: [bool8; 4];
-    require_true(|interners|::validate_renumbering(@good_perm[..], 3u64, @mutable seen[..]));
-    require_true(!|interners|::validate_renumbering(@dup_perm[..], 3u64, @mutable seen[..]));
-    require_true(!|interners|::validate_renumbering(@oob_perm[..], 3u64, @mutable seen[..]));
-    require_true(|interners|::is_identity_renumbering(@id_perm[..]));
-    require_true(!|interners|::is_identity_renumbering(@good_perm[..]));
-    // Identity renumbering validates without touching seen scratch.
-    seen[0] = true;
-    seen[1] = false;
-    require_true(|interners|::validate_renumbering_fast(@id_perm[..], 3u64, @mutable seen[..]));
-    require_true(seen[0] && !seen[1]);
-    require_true(|interners|::validate_renumbering_fast(@good_perm[..], 3u64, @mutable seen[..]));
-    require_true(!|interners|::validate_renumbering_fast(@dup_perm[..], 3u64, @mutable seen[..]));
-    require_true(|interners|::required_index_words(0u64) == 0u64);
-    require_true(|interners|::required_index_words(1u64) == 1024u64);
-    require_true(|interners|::required_index_words(512u64) == 1024u64);
-    require_true(|interners|::required_index_words(513u64) == 2048u64);
-    require_true(|interners|::required_index_words(2049u64) == 8192u64);
 }
 
 public machine test_rooted_arena_and_rows(
@@ -2651,14 +2306,6 @@ public machine test_rooted_arena_and_rows(
         @mutable comparison_count
     ));
     require_true(comparison_count == 3u64);
-
-    // Text index rejects slot >= u32::MAX, zero sentinel word, and non-power-of-two table sizes.
-    require_true(|interners|::index_word(0u32, 0xFFFF_FFFFu64) == 0u64);
-    mutable bad_pow2: [u64; 3];
-    require_true(!|interners|::text_index_insert(@mutable bad_pow2[..], |interners|::index_word(1u32, 0u64)));
-    require_true(!|interners|::text_index_probe(@bad_pow2[..], 1u32, 0u64).found);
-    mutable good_pow2: [u64; 4];
-    require_true(!|interners|::text_index_insert(@mutable good_pow2[..], 0u64));
 
     // roster_retain_excluding retires excluded entries and updates len even when removed_out is empty.
     mutable roster_entries: [|rrows|::RowEntry; 2] = [
@@ -2854,22 +2501,9 @@ public machine test_wired_all_arena_entrypoints(
     let hasher: |index_hasher|::IndexHasher = |arena|::arena_index_hasher_new();
     require_true(hasher.state == 0u64);
 
-    // 12. tables/interners.omg
-    let tpos: |interners|::TextPosition = |arena|::arena_text_position(0u64);
-    require_true(tpos.page == 0u64 && tpos.offset == 0u64);
-
     // 13. tables/normalized_set.omg
     bufs.nset_a_view = |arena|::arena_norm_set_view_init(@bufs.nset_a_items[..]);
     require_true(|arena|::arena_norm_set_view_len(@bufs.nset_a_view) == 0u64);
-
-    // 14. tables/ordered_roots.omg
-    bufs.ordered_view = |arena|::arena_ordered_roots_view_init(
-        @mutable bufs.ordered_gens[..],
-        @mutable bufs.ordered_occ[..],
-        @mutable bufs.ordered_free[..],
-        @bufs.ordered_roots[..]
-    );
-    require_true(|arena|::arena_ordered_roots_view_len(@bufs.ordered_view) == 0u64);
 }
 
 public machine test_unbounded_slice_views_and_index_hasher(
@@ -3463,14 +3097,6 @@ public machine test_arena_table_range_and_page_hardening(
     satisfies ArenaTests::run
     crashes? Trap
 {
-    // 1. `text_index_insert` rejects any word whose low 32 bits (slot + 1) are zero, even with nonzero tag.
-    mutable words: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let bad_zero_slot_word: u64 = (0x1234_5678u64 << 32u64);
-    require_true(!|interners|::text_index_insert(@mutable words[..], bad_zero_slot_word));
-    let good_word: u64 = |interners|::index_word(0x1234_5678u32, 0u64);
-    require_true(|interners|::text_index_insert(@mutable words[..], good_word));
-    require_true(|interners|::text_index_probe(@words[..], 0x1234_5678u32, 0u64).found);
-
     // 2. `RootRowsRange` rejects ranges overflowing u64::MAX so `rows_iter_nth` never wraps `rest.start_slot` to 0.
     let overflow_range: |rooted|::RootRowsRange = |rooted|::RootRowsRange { start_slot: 0xFFFF_FFFF_FFFF_FFFEu64, len: 3u64 };
     require_true(!|rooted|::rows_iter_nth(overflow_range, 1u64).some);
@@ -3557,19 +3183,6 @@ public machine test_arena_table_range_and_page_hardening(
     require_true(!|paged|::validate_decoded_pages(1u32, 2u32, 1u64, @pg_pages[..], 1u64, 6u64));
     pg_pages[0u64].storage_len = 5u64;
     require_true(|paged|::validate_decoded_pages(1u32, 2u32, 1u64, @pg_pages[..], 1u64, 6u64));
-
-    // 6. `text_cursor_next` advances from page 23 to final valid page 24, then saturates without stepping to OOB page 25.
-    let tc_p23_end: |interners|::TextCursor = |interners|::TextCursor { page: 23u64, offset: 2147483647u64, page_len: 2147483648u64 };
-    let tc_p24_start: |interners|::TextCursor = |interners|::text_cursor_next(tc_p23_end);
-    require_true(tc_p24_start.page == 24u64 && tc_p24_start.offset == 0u64 && tc_p24_start.page_len == 4294967296u64);
-    let tc_p24_end: |interners|::TextCursor = |interners|::TextCursor { page: 24u64, offset: 4294967295u64, page_len: 4294967296u64 };
-    let tc_p24_sat: |interners|::TextCursor = |interners|::text_cursor_next(tc_p24_end);
-    require_true(tc_p24_sat.page == 24u64 && tc_p24_sat.offset == 4294967295u64 && tc_p24_sat.page_len == 4294967296u64);
-
-    // 7. `required_index_words` accepts max 24-generation capacity (2^32 -> 2^33 words) and fails closed above it.
-    require_true(|interners|::required_index_words(4294967295u64) == 8589934592u64);
-    require_true(|interners|::required_index_words(4294967296u64) == 8589934592u64);
-    require_true(|interners|::required_index_words(4294967297u64) == 0u64);
 
     // 8. `insert_page_sorted` and `take_pages_from` reject corrupted existing `additional_pages[0].generation <= first_generation`.
     pg_pages[0u64] = |paged|::PageEntry { generation: 5u32, live_count: 1u64, storage_len: 1u64 };
