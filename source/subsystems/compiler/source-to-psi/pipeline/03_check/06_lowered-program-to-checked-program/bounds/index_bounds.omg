@@ -2546,7 +2546,7 @@ machine check_index_bounds(
                         verdict
                     );
                     let in_bounds: bool8 = direct_in_bounds;
-                    let field_col_guard: bool8 = !direct_in_bounds && !direct_guarded && !minuend_fit && (param_field_collection_length_guard(
+                    let field_col_guard: bool8 = !direct_in_bounds && !direct_guarded && !minuend_fit && (param_collection_length_guard(
                         program,
                         facts,
                         machine_idx,
@@ -3011,12 +3011,9 @@ machine upper_field_le_receiver_len(
     outcome
 }
 
-// Discharge `receiver[rec.field]` from `LengthBound(rec.field, receiver, strict: true)`
-// or `receiver[rec.field - k]` (`k >= 1`, exact subtraction) from `LengthBound(rec.field, receiver, strict: _)`,
-// provided `rec.field` has not been mutated since machine entry.
-// Discharge `rec.col[idx]` when an entry guard establishes `idx < rec.col.length`
-// (`ScalarGuard::LengthBound { strict: true }`) and `rec` is an immutable or shared param.
-machine param_field_collection_length_guard(
+// A strict entry guard names a collection parameter or one of its fields.
+// Keep both identities when the index passes through a checked conversion.
+machine param_collection_length_guard(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     machine_idx: u32,
@@ -3026,22 +3023,27 @@ machine param_field_collection_length_guard(
 ) -> bool8 {
     let col_id: u32 = |branch_bounds|::unique_immutable_init(program, collection_val);
     let col_slot: u64 = (col_id as u64) -| 1u64;
-    let index_local: u32 = |branch_bounds|::stable_local(program, index_val);
-    let guard_limit: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let index_local: u32 = guard_index_local(program, facts, index_val);
+    let guard_limit: u64 = program.guard_count;
     let outcome: bool8 = match width != 1u64 || machine_idx == 0u32 || index_local == 0u32 || col_id == 0u32 || col_slot >= program.insts.length
-            || guard_limit == 0u64 {
+            || guard_limit == 0u64 || guard_limit > program.guards.length {
         true -> false,
         false -> {
             let collection_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, col_slot);
-            let base_local: u32 = |branch_bounds|::stable_local(program, collection_instruction.arg_a);
+            let field: bool8 = collection_instruction.op == |lowered_program|::OP_FIELD_READ;
+            let base_local: u32 = match field {
+                true -> |branch_bounds|::stable_local(program, collection_instruction.arg_a),
+                false -> |branch_bounds|::stable_collection_local(program, facts, collection_val)
+            };
+            let field_number: u32 = match field {
+                true -> collection_instruction.arg_b +| 1u32,
+                false -> 0u32
+            };
             let base_slot: u64 = (base_local as u64) -| 1u64;
             let immutable_owner: bool8 = base_local != 0u32 && base_slot < program.locals.length && !|lowered_program|::locals_at(program, base_slot).is_mutable
                 && (|lowered_types|::type_kind(@facts.pool, |lowered_program|::locals_at(program, base_slot).type_id as u32) != |lowered_types|::TY_KIND_REFERENCE
                 || |lowered_types|::type_data_b(@facts.pool, |lowered_program|::locals_at(program, base_slot).type_id as u32) == |lowered_types|::REF_ACCESS_SHARED);
-            match collection_instruction.op != |lowered_program|::OP_FIELD_READ || collection_instruction.imm_u64 != 0u64 || !immutable_owner {
+            match !immutable_owner || (field && (collection_instruction.imm_u64 != 0u64 || collection_instruction.arg_b == 4294967295u32)) {
                 true -> false,
                 false ->
                     match |lowered_program|::guard_index_ready(program) {
@@ -3051,16 +3053,58 @@ machine param_field_collection_length_guard(
                                 machine_idx,
                                 index_local,
                                 base_local,
-                                collection_instruction.arg_b +| 1u32,
+                                field_number,
                                 |lowered_program|::first_guard_for_machine(program, machine_idx),
                                 guard_limit
                             ),
-                        false -> scan(program, machine_idx, index_local, base_local, collection_instruction.arg_b +| 1u32, 0u64, guard_limit)
+                        false -> scan(program, machine_idx, index_local, base_local, field_number, 0u64, guard_limit)
                     }
             }
         }
     };
     outcome
+
+    // A signed parameter is identical to its u64 index only when entry
+    // excludes negatives. stable_local follows immutable, same-carrier copies.
+    machine guard_index_local(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        index: u32
+    ) -> u32 {
+        let id: u64 = index as u64;
+        let outcome: u32 = match {
+            id == 0 || id > program.insts.length || id >(program.inst_count as u64) -> 0,
+            _ -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, id - 1);
+                let source: u32 = match {
+                    row.op != |lowered_program|::OP_CAST -> index,
+                    row.type_id == |lowered_types|::TYPE_U64 && row.selection == 0 && row.arg_b == 0 && row.imm_u64 == 0 && row.arg_a < index -> row.arg_a,
+                    _ -> 0
+                };
+                let local: u32 = |branch_bounds|::stable_local(program, source);
+                let slot: u64 = (local as u64) -| 1;
+                match local != 0 && slot < program.locals.length && |lowered_program|::locals_at(program, slot).is_param {
+                    false -> 0,
+                    true -> {
+                        let carrier: u32 = |lowered_program|::locals_at(program, slot).type_id;
+                        let bits: u32 = |lowered_types|::type_data_b(@facts.pool, carrier);
+                        let sign: u32 = |lowered_types|::type_data_a(@facts.pool, carrier);
+                        match {
+                            |lowered_types|::type_kind(@facts.pool, carrier) != |lowered_types|::TY_KIND_INT || bits == 0 || bits > 64 -> 0,
+                            sign == 0 -> local,
+                            sign == 1 ->
+                                match |lowered_program|::local_entry_range_at(program, slot) {
+                                    |lowered_program|::EntryRange::Bounded { minimum, maximum } if minimum >= 0 && minimum <= maximum -> local,
+                                    _ -> 0
+                                },
+                            _ -> 0
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 
     machine matches_field_length_guard(
         group: |lowered_program|::EntryGuard,
@@ -10426,6 +10470,36 @@ machine branch_peer_or_sub_below_length(
         false -> scan_branches(program, facts, workspace, machine_idx, block_local_slot, collection_val, coll_local, index_val, extent, 0u64)
     }
 
+    // A comparison can use the original unsigned parameter while indexing
+    // widens it to u64. Narrowing or a signed conversion cannot identify it.
+    machine same_unsigned_index(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        history: @|projection_bounds|::History,
+        tested: u32,
+        accessed: u32
+    ) -> bool8 {
+        let outcome: bool8 = match {
+            tested == 0 || tested > program.insts.length || accessed == 0 || accessed > program.insts.length -> false,
+            _ -> {
+                let carrier: u32 = |lowered_program|::insts_at(program, (tested - 1) as u64).type_id;
+                let width: u32 = |lowered_types|::type_data_b(@facts.pool, carrier);
+                let compared: u32 = |branch_bounds|::before_widening(program, facts, tested);
+                let source: u32 = |branch_bounds|::before_widening(program, facts, accessed);
+                let local: u32 = |branch_bounds|::stable_local(program, compared);
+                match {
+                    |lowered_types|::type_kind(@facts.pool, carrier) != |lowered_types|::TY_KIND_INT || |lowered_types|::type_data_a(@facts.pool, carrier) != 0 || width == 0 || width > 64 ->
+                        false,
+                    |lowered_program|::insts_at(program, (accessed - 1) as u64).type_id != |lowered_types|::TYPE_U64 -> false,
+                    compared != 0 && (compared == source || (local != 0 && local == |branch_bounds|::stable_local(program, source))) -> true,
+                    carrier == |lowered_types|::TYPE_U64 -> same_u64_val(program, facts, history, tested, accessed),
+                    _ -> false
+                }
+            }
+        };
+        outcome
+    }
+
     machine same_u64_val(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -10462,13 +10536,11 @@ machine branch_peer_or_sub_below_length(
                 || right_operand_id > program.insts.length {
             true -> false,
             false -> {
-                let both_u64: bool8 = |lowered_program|::insts_at(program, left_operand_id - 1u64).type_id == |lowered_types|::TYPE_U64 && |lowered_program|::insts_at(
-                    program,
-                    right_operand_id - 1u64
-                ).type_id == |lowered_types|::TYPE_U64;
-                let left_operand_less_than_right_operand: bool8 = both_u64 && ((yes && op == |lowered_program|::OP_LT) || (no && op == |lowered_program|::OP_GE));
-                let right_operand_less_than_left_operand: bool8 = both_u64 && ((yes && op == |lowered_program|::OP_GT) || (no && op == |lowered_program|::OP_LE));
-                (left_operand_less_than_right_operand && same_u64_val(program, facts, history, lhs, index_val) && |collection_bounds|::value_bounded_by_collection_length(
+                let left_operand_less_than_right_operand: bool8 = ((yes && op == |lowered_program|::OP_LT) || (no && op == |lowered_program|::OP_GE))
+                    && |lowered_program|::insts_at(program, right_operand_id - 1u64).type_id == |lowered_types|::TYPE_U64;
+                let right_operand_less_than_left_operand: bool8 = ((yes && op == |lowered_program|::OP_GT) || (no && op == |lowered_program|::OP_LE))
+                    && |lowered_program|::insts_at(program, left_operand_id - 1u64).type_id == |lowered_types|::TYPE_U64;
+                (left_operand_less_than_right_operand && same_unsigned_index(program, facts, history, lhs, index_val) && |collection_bounds|::value_bounded_by_collection_length(
                     program,
                     facts,
                     machine_idx,
@@ -10476,7 +10548,7 @@ machine branch_peer_or_sub_below_length(
                     collection_val,
                     coll_local,
                     extent
-                )) || (right_operand_less_than_left_operand && same_u64_val(program, facts, history, rhs, index_val) && |collection_bounds|::value_bounded_by_collection_length(
+                )) || (right_operand_less_than_left_operand && same_unsigned_index(program, facts, history, rhs, index_val) && |collection_bounds|::value_bounded_by_collection_length(
                     program,
                     facts,
                     machine_idx,

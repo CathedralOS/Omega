@@ -19,6 +19,7 @@ use engine/check_workspace.omg;
 use engine/layout_queries.omg;
 use bounds/index_bounds.omg;
 use bounds/field_bounds.omg;
+use bounds/domain_checks.omg;
 use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 use engine/instruction_shapes.omg;
 use invocations/call_preconditions_shared.omg as cp_shared;
@@ -686,6 +687,19 @@ machine check_preconditions(
                             false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, actual)
                         };
                     },
+                    false -> {}
+                };
+                let symbol: u32 = |lowered_program|::locals_at(program, parameter).sym_id;
+                let domain: u64 = match symbol > 0u32 {
+                    true -> |lowered_types|::binding_domain_at(facts, (symbol - 1u32) as u64) as u64,
+                    false -> 0u64
+                };
+                match domain != 0u64 && |lowered_program|::domain_test_count(program, domain) > 0u64 {
+                    true ->
+                        match |domain_checks|::value_satisfies_domain_tests(program, facts, verdict, domain, actual) {
+                            true -> |check_workspace|::record_discharged_obligation(verdict),
+                            false -> refuse(verdict, machine_idx, block_idx, inst_id, callee, actual, 0)
+                        },
                     false -> {}
                 };
                 let multiple: u64 = |lowered_program|::local_entry_multiple_at(program, parameter);

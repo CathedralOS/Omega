@@ -787,6 +787,25 @@ public machine retain_boolean(
                         applied.argument >= slot -> false,
                         summary.kind == |lowered_program|::PRED_KIND_BOOL_PARAM ->
                             retain_boolean(tables, resolved, typed, prepared, target, applied.argument, expected == summary.expected_bool, program),
+                        summary.kind == |lowered_program|::PRED_KIND_SCALAR_COMPARISON && expected ->
+                            match target {
+                                |pb_root|::Target::Record { symbol, subject } -> {
+                                    mutable bound: |lowered_program|::FieldBound = |lowered_program|::FieldBound {
+                                        owner: symbol,
+                                        lower: summary.lower,
+                                        upper: summary.upper,
+                                        strict: summary.strict,
+                                        endpoint: summary.endpoint,
+                                        endpoint_negative: summary.endpoint_negative,
+                                        ..
+                                    };
+                                    |data_bounds|::projection(tables, resolved, typed, prepared, applied.argument, subject, @mutable bound) && |lowered_program|::append_field_bound(
+                                        program,
+                                        bound
+                                    )
+                                },
+                                _ -> false
+                            },
                         summary.kind == |lowered_program|::PRED_KIND_ELEMENT_BOUNDS ->
                             expected && |ensures_and_linear|::retain_element_predicate(
                                 tables,
@@ -811,6 +830,44 @@ public machine retain_boolean(
                                 _ -> false
                             },
                         _ -> false
+                    }
+                },
+                |exprs|::ExpressionNode::Member { slot as member } if (member as u64) < tables.expressions.member_expressions.length && slot < typed.member_fields.length -> {
+                    let field: u32 = |typed_syntax_side_table|::member_fields_get(typed, slot);
+                    let receiver: |relocation|::PageHandle = |exprs|::expr_member_expressions_get(@tables.expressions, member as u64).receiver;
+                    let call_index: u64 = |exprs|::expression_slot(@tables.expressions, receiver, generation);
+                    match field > 0u32 && call_index < slot && call_index < tables.expressions.nodes.length && |exprs|::expr_nodes_get(
+                            @tables.expressions,
+                            call_index
+                        ) in |exprs|::ExpressionNode::Call {
+                        false -> retain_boolean_subject(tables, resolved, typed, prepared, target, slot, expected, program),
+                        true ->
+                            match |exprs|::expr_nodes_get(@tables.expressions, call_index) {
+                                |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
+                                    let call: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
+                                    let applied: |predicate_summaries|::Application = |predicate_summaries|::lookup(tables, prepared, call_index, call, program);
+                                    let summary: |lowered_program|::PredicateSummary = |lowered_program|::find_projected_predicate(
+                                        program,
+                                        applied.callee,
+                                        field
+                                    );
+                                    match applied.argument < call_index && summary.kind == |lowered_program|::PRED_KIND_BOOL_PARAM {
+                                        true ->
+                                            retain_boolean(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                target,
+                                                applied.argument,
+                                                expected == summary.expected_bool,
+                                                program
+                                            ),
+                                        false -> false
+                                    }
+                                },
+                                _ -> false
+                            }
                     }
                 },
                 |exprs|::ExpressionNode::Membership { slot as mem_slot } if !expected ->

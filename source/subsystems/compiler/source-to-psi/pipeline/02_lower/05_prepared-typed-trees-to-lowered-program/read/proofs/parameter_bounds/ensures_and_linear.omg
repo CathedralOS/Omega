@@ -2102,44 +2102,58 @@ public machine retain_ensures_parameters(
         }
     };
     outcome
+}
 
-    machine immutable_param(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-        target: |lowered_program|::LoweredMachine,
-        carrier: u32,
-        generation: u32,
-        handle: |relocation|::PageHandle,
-        program: @|lowered_program|::LoweredProgram
-    ) -> u32 {
-        let index: u64 = handle.arena_index as u64;
-        let outcome: u32 = match {
-            handle.generation != generation || index == 0u64 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > resolved.result_owner.length || index > typed.expr_types.length || |typed_syntax_side_table|::expr_types_get(typed, index - 1u64) != carrier || |resolved_syntax_side_table|::result_owner_get(resolved, index - 1u64) != 0u32 ->
-                |lowered_program|::LOCAL_NONE,
-            _ -> {
-                let plain: bool8 = match |exprs|::expr_nodes_get(@tables.expressions, index - 1u64) {
-                    |exprs|::ExpressionNode::Name { members, extra } -> members.count == 1u32 && |pb_bool|::plain_name_extra(@tables.expressions, extra),
-                    _ -> false
-                };
-                let local: u32 = |lowered_program|::find_local_by_sym(
-                    program,
-                    target.param_start,
-                    target.param_count,
-                    |resolved_syntax_side_table|::expr_syms_get(resolved, index - 1u64)
-                );
-                let local_id: u64 = local as u64;
-                match plain && local_id > 0u64 && local_id <= (program.local_count as u64) && local_id <= program.locals.length && |lowered_program|::locals_at(
-                        program,
-                        local_id - 1u64
-                    ).is_param && !|lowered_program|::locals_at(program, local_id - 1u64).is_mutable && |lowered_program|::locals_at(program, local_id - 1u64).type_id == carrier {
-                    true -> local,
-                    false -> |lowered_program|::LOCAL_NONE
-                }
-            }
-        };
-        outcome
+machine immutable_param(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    target: |lowered_program|::LoweredMachine,
+    carrier: u32,
+    generation: u32,
+    handle: |relocation|::PageHandle,
+    program: @|lowered_program|::LoweredProgram
+) -> u32 {
+    transition {
+        handle.generation != generation || handle.arena_index == 0u32 -> |lowered_program|::LOCAL_NONE,
+        _ -> immutable_param_at(tables, resolved, typed, target, carrier, (handle.arena_index as u64) - 1u64, program)
     }
+}
+
+machine immutable_param_at(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    target: |lowered_program|::LoweredMachine,
+    carrier: u32,
+    slot: u64,
+    program: @|lowered_program|::LoweredProgram
+) -> u32 {
+    let outcome: u32 = match {
+        slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= resolved.result_owner.length || slot >= typed.expr_types.length || |typed_syntax_side_table|::expr_types_get(typed, slot) != carrier || |resolved_syntax_side_table|::result_owner_get(resolved, slot) != 0u32 ->
+            |lowered_program|::LOCAL_NONE,
+        _ -> {
+            let plain: bool8 = match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Name { members, extra } -> members.count == 1u32 && |pb_bool|::plain_name_extra(@tables.expressions, extra),
+                _ -> false
+            };
+            let local: u32 = |lowered_program|::find_local_by_sym(
+                program,
+                target.param_start,
+                target.param_count,
+                |resolved_syntax_side_table|::expr_syms_get(resolved, slot)
+            );
+            let local_id: u64 = local as u64;
+            match plain && local_id > 0u64 && local_id <= (program.local_count as u64) && local_id <= program.locals.length && |lowered_program|::locals_at(
+                    program,
+                    local_id - 1u64
+                ).is_param && !|lowered_program|::locals_at(program, local_id - 1u64).is_mutable && |lowered_program|::locals_at(program, local_id - 1u64).type_id == carrier {
+                true -> local,
+                false -> |lowered_program|::LOCAL_NONE
+            }
+        }
+    };
+    outcome
 }
 
 // Reverse a leaf-to-root offset array of length `depth` into root-to-leaf order.
@@ -6766,337 +6780,203 @@ machine retain_policy_length_bound(
     outcome
 }
 
-// Retain a piecewise postcondition disjunction whose every arm is a conjunction
-// of 1..2 parameter-to-parameter comparisons and `result == param_k`
-// (for example `clamp_u64`: `(value < lower && result == lower) || ...`).
-// Fails closed (`false`) if any arm has an unsupported shape or overflows bounds.
+// A piecewise postcondition contributes an obligation on every return.
+// Keep the ordinary upper bounds usable only when every arm can also be
+// checked. Each arm selects one immutable parameter under scalar comparisons.
 public machine retain_result_guarded_equality_disjunction(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    target: |pb_root|::Target,
-    machine_index: u64,
-    generation: u32,
-    left_slot: u64,
-    right_slot: u64,
+    owner: u64,
+    slot: u64,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    mutable arm_slots: [u64; 4];
-    mutable work: [u64; 8];
-    work[0] = right_slot;
-    work[1] = left_slot;
-    let arm_count: u64 = flatten_or(tables, generation, @mutable work, 2u64, @mutable arm_slots, 0u64, 32u64);
-    let outcome: bool8 = match arm_count == 0u64 || arm_count > 4u64 {
-        true -> false,
-        false -> {
-            mutable row: |lowered_program|::ResultGuardedEquality = |lowered_program|::ResultGuardedEquality {
-                owner: machine_index,
-                arm_count: arm_count as u8,
-                ..
-            };
-            match parse_arms(tables, resolved, typed, prepared, target, generation, @arm_slots, 0u64, arm_count, @mutable row, program) {
-                true -> |lowered_program|::append_result_guarded_equality(program, row),
-                false -> false
-            }
-        }
-    };
-    outcome
+    transition {
+        owner >= program.machines.length || owner >= (program.machine_count as u64) -> false,
+        _ -> retain_arms(tables, resolved, typed, owner, slot, program)
+    }
 
-    machine rel_tag(
-        op: |exprs|::BinaryOperator
+    machine retain_arms(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        owner: u64,
+        slot: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        requires owner < program.machines.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let target: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
+        let carrier: u32 = target.return_type;
+        let width: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, carrier);
+        mutable row: |lowered_program|::ResultGuardedEquality = |lowered_program|::ResultGuardedEquality { owner: owner, .. };
+        let supported: bool8 = target.sym_id != 0u32 && |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_INT
+            && width > 0u32 && width <= 64u32;
+        // One leaf for each guard or selected parameter. A binary tree of
+        // these leaves needs fewer pending siblings than there are leaves.
+        let leaves: u64 = row.result_params.length + row.cmp_lhs.length;
+        let complete: bool8 = match supported {
+            false -> false,
+            true ->
+                match |dynamic_buffer|::allocate_zeroed::<u64>(leaves) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                        mutable scratch: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
+                        let work: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch);
+                        let valid: bool8 = collect_arms(tables, resolved, typed, target, slot, work, 0u64, leaves * 2u64, @mutable row, program);
+                        |dynamic_buffer|::release::<u64>(move scratch);
+                        valid
+                    }
+                }
+        };
+        complete && row.arm_count > 1u8 && |lowered_program|::append_result_guarded_equality(program, row)
+    }
+
+    machine collect_arms(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
+        slot: u64,
+        work: @mutable [u64],
+        pending: u64,
+        fuel: u64,
+        row: @mutable |lowered_program|::ResultGuardedEquality,
+        program: @|lowered_program|::LoweredProgram
+    ) -> bool8
+        requires pending <= work.length
+        terminates by fuel
+    {
+        let pair: Pair = binary_pair(tables, typed, slot);
+        let arm: u64 = row.arm_count as u64;
+        let outcome: bool8 = match {
+            fuel == 0u64 || !pair.valid || arm >= row.result_params.length -> false,
+            pair.operator in |exprs|::BinaryOperator::Or && pending < work.length -> {
+                work[pending] = pair.right;
+                collect_arms(tables, resolved, typed, target, pair.left, work, pending + 1u64, fuel - 1u64, row, program)
+            },
+            pair.operator in |exprs|::BinaryOperator::And -> {
+                let parts: @mutable [u64] = @mutable work[pending..];
+                let valid: bool8 = collect_parts(tables, resolved, typed, target, slot, arm, parts, 0u64, fuel, row, program);
+                match valid && row.result_params[arm] != 0u32 && row.cmp_counts[arm] > 0u8 {
+                    false -> false,
+                    true -> {
+                        row.arm_count = (arm + 1u64) as u8;
+                        match pending == 0u64 {
+                            true -> true,
+                            false -> {
+                                let next: u64 = work[pending - 1u64];
+                                collect_arms(tables, resolved, typed, target, next, work, pending - 1u64, fuel - 1u64, row, program)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> false
+        };
+        outcome
+    }
+
+    machine collect_parts(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
+        slot: u64,
+        arm: u64,
+        work: @mutable [u64],
+        pending: u64,
+        fuel: u64,
+        row: @mutable |lowered_program|::ResultGuardedEquality,
+        program: @|lowered_program|::LoweredProgram
+    ) -> bool8
+        requires arm < row.result_params.length && pending <= work.length
+        terminates by fuel
+    {
+        let pair: Pair = binary_pair(tables, typed, slot);
+        let outcome: bool8 = match {
+            fuel == 0u64 || !pair.valid -> false,
+            pair.operator in |exprs|::BinaryOperator::And && pending < work.length -> {
+                work[pending] = pair.right;
+                collect_parts(tables, resolved, typed, target, pair.left, arm, work, pending + 1u64, fuel - 1u64, row, program)
+            },
+            !retain_comparison(tables, resolved, typed, target, pair, arm, row, program) -> false,
+            pending == 0u64 -> true,
+            _ -> {
+                let next: u64 = work[pending - 1u64];
+                collect_parts(tables, resolved, typed, target, next, arm, work, pending - 1u64, fuel - 1u64, row, program)
+            }
+        };
+        outcome
+    }
+
+    machine is_result(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
+        slot: u64
+    ) -> bool8 {
+        slot < tables.expressions.nodes.length && slot < resolved.result_owner.length && slot < typed.expr_types.length && |resolved_syntax_side_table|::result_owner_get(
+            resolved,
+            slot
+        ) == target.sym_id && |typed_syntax_side_table|::expr_types_get(typed, slot) == target.return_type && |exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name
+    }
+
+    machine retain_comparison(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
+        pair: Pair,
+        arm: u64,
+        row: @mutable |lowered_program|::ResultGuardedEquality,
+        program: @|lowered_program|::LoweredProgram
+    ) -> bool8
+        requires arm < row.result_params.length
+    {
+        let left: u32 = immutable_param_at(tables, resolved, typed, target, target.return_type, pair.left, program);
+        let right: u32 = immutable_param_at(tables, resolved, typed, target, target.return_type, pair.right, program);
+        let tag: u8 = relation_tag(pair.operator);
+        let comparison_count: u64 = row.cmp_counts[arm] as u64;
+        let per_arm: u64 = row.cmp_lhs.length / row.result_params.length;
+        let index: u64 = arm * per_arm + comparison_count;
+        let outcome: bool8 = match {
+            tag == 255u8 -> false,
+            left != 0u32 && right != 0u32 && comparison_count < per_arm && index < row.cmp_lhs.length -> {
+                row.cmp_lhs[index] = left;
+                row.cmp_rhs[index] = right;
+                row.cmp_rel[index] = tag;
+                row.cmp_counts[arm] = (comparison_count + 1u64) as u8;
+                true
+            },
+            tag != 4u8 || row.result_params[arm] != 0u32 -> false,
+            right != 0u32 && is_result(tables, resolved, typed, target, pair.left) -> {
+                row.result_params[arm] = right;
+                true
+            },
+            left != 0u32 && is_result(tables, resolved, typed, target, pair.right) -> {
+                row.result_params[arm] = left;
+                true
+            },
+            _ -> false
+        };
+        outcome
+    }
+
+    machine relation_tag(
+        operator: |exprs|::BinaryOperator
     ) -> u8 {
-        let outcome: u8 = match op {
+        let outcome: u8 = match operator {
             |exprs|::BinaryOperator::Less -> 0u8,
             |exprs|::BinaryOperator::LessOrEqual -> 1u8,
             |exprs|::BinaryOperator::Greater -> 2u8,
             |exprs|::BinaryOperator::GreaterOrEqual -> 3u8,
             |exprs|::BinaryOperator::Equal -> 4u8,
             _ -> 255u8
-        };
-        outcome
-    }
-
-    machine flatten_or(
-        tables: @|trees|::SyntaxTreeTables,
-        generation: u32,
-        work: @mutable [u64; 8],
-        w_count: u64,
-        arms: @mutable [u64; 4],
-        a_count: u64,
-        fuel: u64
-    ) -> u64
-        requires w_count <= 8u64 && a_count <= 4u64
-        ensures result <= 4u64
-        terminates by fuel
-    {
-        let outcome: u64 = match {
-            w_count == 0u64 -> a_count,
-            fuel == 0u64 -> 0u64,
-            _ -> {
-                let top: u64 = w_count - 1u64;
-                let slot: u64 = work[top];
-                match slot >= tables.expressions.nodes.length {
-                    true -> 0u64,
-                    false ->
-                        match |exprs|::expr_nodes_get(@tables.expressions, slot) {
-                            |exprs|::ExpressionNode::Binary { expression } if expression.operator in |exprs|::BinaryOperator::Or -> {
-                                let la: u64 = expression.left.arena_index as u64;
-                                let rb: u64 = expression.right.arena_index as u64;
-                                match la > 0u64 && rb > 0u64 && expression.left.generation == generation && expression.right.generation == generation
-                                        && top + 2u64 <= 8u64 {
-                                    false -> 0u64,
-                                    true -> {
-                                        work[top] = rb - 1u64;
-                                        work[top + 1u64] = la - 1u64;
-                                        flatten_or(tables, generation, work, top + 2u64, arms, a_count, fuel - 1u64)
-                                    }
-                                }
-                            },
-                            _ ->
-                                match a_count < 4u64 {
-                                    false -> 0u64,
-                                    true -> {
-                                        arms[a_count] = slot;
-                                        flatten_or(tables, generation, work, top, arms, a_count + 1u64, fuel - 1u64)
-                                    }
-                                }
-                        }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine flatten_and(
-        tables: @|trees|::SyntaxTreeTables,
-        generation: u32,
-        work: @mutable [u64; 8],
-        w_count: u64,
-        parts: @mutable [u64; 3],
-        p_count: u64,
-        fuel: u64
-    ) -> u64
-        requires w_count <= 8u64 && p_count <= 3u64
-        ensures result <= 3u64
-        terminates by fuel
-    {
-        let outcome: u64 = match {
-            w_count == 0u64 -> p_count,
-            fuel == 0u64 -> 0u64,
-            _ -> {
-                let top: u64 = w_count - 1u64;
-                let slot: u64 = work[top];
-                match slot >= tables.expressions.nodes.length {
-                    true -> 0u64,
-                    false ->
-                        match |exprs|::expr_nodes_get(@tables.expressions, slot) {
-                            |exprs|::ExpressionNode::Binary { expression } if expression.operator in |exprs|::BinaryOperator::And -> {
-                                let la: u64 = expression.left.arena_index as u64;
-                                let rb: u64 = expression.right.arena_index as u64;
-                                match la > 0u64 && rb > 0u64 && expression.left.generation == generation && expression.right.generation == generation
-                                        && top + 2u64 <= 8u64 {
-                                    false -> 0u64,
-                                    true -> {
-                                        work[top] = rb - 1u64;
-                                        work[top + 1u64] = la - 1u64;
-                                        flatten_and(tables, generation, work, top + 2u64, parts, p_count, fuel - 1u64)
-                                    }
-                                }
-                            },
-                            _ ->
-                                match p_count < 3u64 {
-                                    false -> 0u64,
-                                    true -> {
-                                        parts[p_count] = slot;
-                                        flatten_and(tables, generation, work, top, parts, p_count + 1u64, fuel - 1u64)
-                                    }
-                                }
-                        }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine is_result_expr(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        slot: u64
-    ) -> bool8 {
-        slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name)
-            && |resolved_syntax_side_table|::expr_syms_get(resolved, slot) == |resolved_syntax_side_table|::SYMBOL_NONE
-    }
-
-    machine parse_arm_parts(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-        target: |pb_root|::Target,
-        generation: u32,
-        parts: @[u64; 3],
-        p_idx: u64,
-        p_count: u64,
-        arm_idx: u64,
-        row: @mutable |lowered_program|::ResultGuardedEquality,
-        program: @|lowered_program|::LoweredProgram
-    ) -> bool8
-        requires p_idx <= p_count && p_count <= 3u64 && arm_idx < 4u64
-        terminates by p_count - p_idx
-    {
-        let outcome: bool8 = match p_idx == p_count {
-            true -> row.result_params[arm_idx] != 0u32 && row.cmp_counts[arm_idx] > 0u8,
-            false -> {
-                let slot: u64 = parts[p_idx];
-                match slot >= tables.expressions.nodes.length {
-                    true -> false,
-                    false ->
-                        match |exprs|::expr_nodes_get(@tables.expressions, slot) {
-                            |exprs|::ExpressionNode::Binary { expression } -> {
-                                let la: u64 = expression.left.arena_index as u64;
-                                let rb: u64 = expression.right.arena_index as u64;
-                                let tag: u8 = rel_tag(expression.operator);
-                                match la == 0u64 || rb == 0u64 || expression.left.generation != generation || expression.right.generation != generation
-                                        || tag == 255u8 {
-                                    true -> false,
-                                    false -> {
-                                        let l_slot: u64 = la - 1u64;
-                                        let r_slot: u64 = rb - 1u64;
-                                        let l_is_res: bool8 = is_result_expr(tables, resolved, l_slot);
-                                        let r_is_res: bool8 = is_result_expr(tables, resolved, r_slot);
-                                        match {
-                                            tag == 4u8 && l_is_res && !r_is_res && row.result_params[arm_idx] == 0u32 -> {
-                                                let rs: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, r_slot);
-                                                match rs.local != 0u32 && rs.field == 0u32 && !rs.is_length {
-                                                    false -> false,
-                                                    true -> {
-                                                        row.result_params[arm_idx] = rs.local;
-                                                        parse_arm_parts(
-                                                            tables,
-                                                            resolved,
-                                                            typed,
-                                                            prepared,
-                                                            target,
-                                                            generation,
-                                                            parts,
-                                                            p_idx + 1u64,
-                                                            p_count,
-                                                            arm_idx,
-                                                            row,
-                                                            program
-                                                        )
-                                                    }
-                                                }
-                                            },
-                                            tag == 4u8 && r_is_res && !l_is_res && row.result_params[arm_idx] == 0u32 -> {
-                                                let ls: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, l_slot);
-                                                match ls.local != 0u32 && ls.field == 0u32 && !ls.is_length {
-                                                    false -> false,
-                                                    true -> {
-                                                        row.result_params[arm_idx] = ls.local;
-                                                        parse_arm_parts(
-                                                            tables,
-                                                            resolved,
-                                                            typed,
-                                                            prepared,
-                                                            target,
-                                                            generation,
-                                                            parts,
-                                                            p_idx + 1u64,
-                                                            p_count,
-                                                            arm_idx,
-                                                            row,
-                                                            program
-                                                        )
-                                                    }
-                                                }
-                                            },
-                                            !l_is_res && !r_is_res && row.cmp_counts[arm_idx] < 2u8 -> {
-                                                let ls: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, l_slot);
-                                                let rs: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, r_slot);
-                                                let c_idx: u64 = (arm_idx * 2u64) + (row.cmp_counts[arm_idx] as u64);
-                                                match ls.local != 0u32 && ls.field == 0u32 && !ls.is_length && rs.local != 0u32 && rs.field == 0u32
-                                                        && !rs.is_length && c_idx < 8u64 {
-                                                    false -> false,
-                                                    true -> {
-                                                        row.cmp_lhs[c_idx] = ls.local;
-                                                        row.cmp_rhs[c_idx] = rs.local;
-                                                        row.cmp_rel[c_idx] = tag;
-                                                        row.cmp_counts[arm_idx] = row.cmp_counts[arm_idx] + 1u8;
-                                                        parse_arm_parts(
-                                                            tables,
-                                                            resolved,
-                                                            typed,
-                                                            prepared,
-                                                            target,
-                                                            generation,
-                                                            parts,
-                                                            p_idx + 1u64,
-                                                            p_count,
-                                                            arm_idx,
-                                                            row,
-                                                            program
-                                                        )
-                                                    }
-                                                }
-                                            },
-                                            _ -> false
-                                        }
-                                    }
-                                }
-                            },
-                            _ -> false
-                        }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine parse_arms(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-        target: |pb_root|::Target,
-        generation: u32,
-        arms: @[u64; 4],
-        arm_idx: u64,
-        arm_count: u64,
-        row: @mutable |lowered_program|::ResultGuardedEquality,
-        program: @|lowered_program|::LoweredProgram
-    ) -> bool8
-        requires arm_idx <= arm_count && arm_count <= 4u64
-        terminates by arm_count - arm_idx
-    {
-        let outcome: bool8 = match arm_idx == arm_count {
-            true -> true,
-            false -> {
-                mutable parts: [u64; 3];
-                mutable and_work: [u64; 8];
-                and_work[0] = arms[arm_idx];
-                let p_count: u64 = flatten_and(tables, generation, @mutable and_work, 1u64, @mutable parts, 0u64, 32u64);
-                match p_count >= 2u64 && p_count <= 3u64 && parse_arm_parts(
-                        tables,
-                        resolved,
-                        typed,
-                        prepared,
-                        target,
-                        generation,
-                        @parts,
-                        0u64,
-                        p_count,
-                        arm_idx,
-                        row,
-                        program
-                    ) {
-                    false -> false,
-                    true -> parse_arms(tables, resolved, typed, prepared, target, generation, arms, arm_idx + 1u64, arm_count, row, program)
-                }
-            }
         };
         outcome
     }

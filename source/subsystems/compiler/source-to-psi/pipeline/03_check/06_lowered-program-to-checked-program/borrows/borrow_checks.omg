@@ -1,4 +1,6 @@
 use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
+use proofs/bounds/arithmetic/integer_bounds.omg;
+use bounds/scalar_facts.omg;
 use {lowered_program_names}/reference_storage.omg as value_storage;
 use {lowered_program_names}/return_facts.omg;
 use {lowered_program_names}/borrow_facts.omg;
@@ -4957,7 +4959,7 @@ machine record_projection(
             false ->
                 match is_erased_record_field(program, facts, receiver, inst) {
                     true -> 0u32,
-                    false -> |field_restoration|::opaque_owner(program, @facts.pool, receiver)
+                    false -> |field_restoration|::opaque_owner(program, @facts.pool, receiver, inst.arg_b)
                 }
         }
     );
@@ -5898,6 +5900,220 @@ machine deferred_call_arg_non_overlapping(
             };
             outcome
         }
+    }
+}
+
+// A layout-preserving recast can temporarily invalidate an indexed
+// predicate. Follow its unique binding through a write-only suffix.
+// No call, observation, successor or escaping reference is admitted.
+data ArrayView [copy] {
+    loan: UniqueLoanStore;
+    view_owner: u32;
+    original_owner: u32;
+    original_offset: u32;
+    array_type: u32;
+    end: u64;
+}
+
+machine recast_restores_indexed_owner(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    block_id: u32,
+    borrow_id: u32,
+    owner: u32
+) -> bool8 {
+    let block_slot: u64 = (block_id as u64) -| 1;
+    let first: u64 = borrow_id as u64;
+    let outcome: bool8 = match {
+        owner == 0 || block_id == 0 || block_slot >= program.blocks.length || first == 0 || first > program.insts.length -> false,
+        _ -> {
+            let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_slot);
+            let end: u64 = (block.inst_start as u64) + (block.inst_count as u64);
+            let borrow: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, first - 1);
+            match block.terminator_kind == |lowered_program|::TERM_RETURN && block.term_val_a == 0 && block.term_val_b == 0 && first >(block.inst_start as u64)
+                    && first < end && end <= program.insts.length && end < 4294967295u64 && borrow.op == |lowered_program|::OP_BORROW && borrow.arg_b == |lowered_types|::REF_ACCESS_MUTABLE
+                    && borrow.arg_a > 0 && borrow.arg_a < borrow_id {
+                false -> false,
+                true -> {
+                    let field: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (borrow.arg_a - 1) as u64);
+                    let loan: UniqueLoanStore = find_unique_loan_store(program, first, end, borrow_id, (end + 1) as u32, UniqueLoanStore { .. });
+                    match loan.ok && loan.cast_id > borrow_id && loan.cast_id < loan.store_id && (loan.store_id as u64) < end && loan.storage_id > 0
+                            && (loan.storage_id as u64) <= program.locals.length && field.op == |lowered_program|::OP_FIELD_READ && field.imm_u64 == 0
+                            && field.arg_a > 0 && field.arg_a < borrow.arg_a && mutable_referent(facts, borrow.type_id) == field.type_id && |lowered_types|::type_kind(
+                            @facts.pool,
+                            field.type_id
+                        ) == |lowered_types|::TY_KIND_ARRAY {
+                        false -> false,
+                        true -> {
+                            let root: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (field.arg_a - 1) as u64);
+                            let original: u32 = mutable_referent(facts, root.type_id);
+                            let cast: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (loan.cast_id - 1) as u64);
+                            let local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, (loan.storage_id - 1) as u64);
+                            let record: u32 = mutable_referent(facts, cast.type_id);
+                            let view_owner: u32 = |lowered_types|::type_data_a(@facts.pool, record);
+                            let view: ArrayView = ArrayView {
+                                loan: loan,
+                                view_owner: view_owner,
+                                original_owner: owner,
+                                original_offset: field.arg_b,
+                                array_type: field.type_id,
+                                end: end
+                            };
+                            (root.op == |lowered_program|::OP_LOAD_LOCAL || root.op == |lowered_program|::OP_PARAM) && root.arg_a > 0 && (root.arg_a as u64) <= program.locals.length
+                                && |lowered_program|::locals_at(program, (root.arg_a - 1) as u64).is_param && |lowered_program|::locals_at(
+                                program,
+                                (root.arg_a - 1) as u64
+                            ).type_id == root.type_id && |lowered_types|::type_kind(@facts.pool, original) == |lowered_types|::TY_KIND_DATA && |lowered_types|::type_data_a(
+                                @facts.pool,
+                                original
+                            ) == owner && cast.arg_b == 0 && cast.imm_u64 == 0 && !local.is_param && !local.is_mutable && local.type_id == cast.type_id
+                                && local.defining_store == loan.store_id && |lowered_types|::type_kind(@facts.pool, record) == |lowered_types|::TY_KIND_DATA
+                                && view_owner != 0 && same_array_storage(program, view) && restored_bounds(
+                                program,
+                                facts,
+                                view,
+                                first,
+                                program.field_bound_count,
+                                false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine mutable_referent(
+        facts: @|lowered_types|::LoweredTypes,
+        reference: u32
+    ) -> u32 {
+        let result: u32 = match |lowered_types|::type_kind(@facts.pool, reference) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(
+                @facts.pool,
+                reference
+            ) == |lowered_types|::REF_ACCESS_MUTABLE {
+            true -> |lowered_types|::type_data_a(@facts.pool, reference),
+            false -> |lowered_types|::TYPE_NONE
+        };
+        result
+    }
+
+    machine same_array_storage(
+        program: @|lowered_program|::LoweredProgram,
+        view: ArrayView
+    ) -> bool8 {
+        let outcome: bool8 = match |lowered_program|::record_for(program, view.view_owner) {
+            |lowered_program|::SourceRecord::Fields { first, count } if count == 1 && (first as u64) < program.fields.length && first < program.field_count -> {
+                let field: |lowered_program|::SourceField = |lowered_program|::fields_at(program, first as u64);
+                !field.erased && field.type_id == view.array_type
+            },
+            _ -> false
+        };
+        outcome
+    }
+
+    machine restored_bounds(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        view: ArrayView,
+        first: u64,
+        remaining: u64,
+        found: bool8
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0 -> found,
+            remaining > program.field_bounds.length -> false,
+            _ -> {
+                let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, remaining - 1);
+                match {
+                    bound.owner == view.view_owner -> false,
+                    bound.owner != view.original_owner -> restored_bounds(program, facts, view, first, remaining - 1, found),
+                    bound.depth != 0 || bound.sufficient_case != 0 || bound.array_field == 0 || bound.array_field - 1 != view.original_offset -> false,
+                    first >= view.end || !restored_by_stores(program, facts, view, bound, view.end - first, false) -> false,
+                    _ -> restored_bounds(program, facts, view, first, remaining - 1, true)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine restored_by_stores(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    view: ArrayView,
+    bound: |lowered_program|::FieldBound,
+    remaining: u64,
+    restored: bool8
+) -> bool8
+    terminates by remaining
+{
+    let slot: u64 = view.end -| remaining;
+    let outcome: bool8 = match {
+        remaining == 0 -> restored,
+        remaining > view.end || slot >= program.insts.length -> false,
+        _ -> {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+            let next: u64 = slot + 1;
+            match {
+                next == (view.loan.cast_id as u64) || next == (view.loan.store_id as u64) || row.op == |lowered_program|::OP_CONST_INT || row.op == |lowered_program|::OP_CONST_UINT ->
+                    restored_by_stores(program, facts, view, bound, remaining - 1, restored),
+                row.op == |lowered_program|::OP_LOAD_LOCAL || row.op == |lowered_program|::OP_PARAM ->
+                    match (row.arg_a == view.loan.storage_id && next >(view.loan.store_id as u64)) || (is_immutable_param_value(program, row)
+                            && |lowered_types|::type_kind(@facts.pool, row.type_id) == |lowered_types|::TY_KIND_INT) {
+                        true -> restored_by_stores(program, facts, view, bound, remaining - 1, restored),
+                        false -> false
+                    },
+                row.op == |lowered_program|::OP_FIELD_READ && row.type_id == view.array_type && row.arg_b == 0 && row.imm_u64 == 0 && row.arg_a > view.loan.store_id && (row.arg_a as u64) <= slot -> {
+                    let load: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (row.arg_a - 1) as u64);
+                    match load.op == |lowered_program|::OP_LOAD_LOCAL && load.arg_a == view.loan.storage_id {
+                        true -> restored_by_stores(program, facts, view, bound, remaining - 1, restored),
+                        false -> false
+                    }
+                },
+                row.op == |lowered_program|::OP_INDEX_WRITE && row.arg_a > view.loan.store_id && (row.arg_a as u64) <= slot && row.arg_b != 0 && (row.arg_b as u64) <= slot && row.imm_u64 > 0 && row.imm_u64 <= slot -> {
+                    let field: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (row.arg_a - 1) as u64);
+                    let index: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (row.arg_b - 1) as u64);
+                    let value: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, row.imm_u64 - 1);
+                    match field.op == |lowered_program|::OP_FIELD_READ && index.op == |lowered_program|::OP_CONST_UINT && value.type_id == |lowered_types|::type_data_a(
+                            @facts.pool,
+                            view.array_type
+                        ) {
+                        false -> false,
+                        true -> {
+                            let holds: bool8 = match index.imm_u64 == bound.element_index {
+                                true -> |field_restoration|::proves_interval(bound, replacement_range(program, facts, value)),
+                                false -> restored
+                            };
+                            restored_by_stores(program, facts, view, bound, remaining - 1, holds)
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    };
+    outcome
+
+    machine replacement_range(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        value: |lowered_program|::LoweredInst
+    ) -> |cverdict|::Interval {
+        let outcome: |cverdict|::Interval = match {
+            value.op == |lowered_program|::OP_CONST_INT && |scalar_facts|::int_type_is_signed(facts, value.type_id) ->
+                |integer_bounds|::signed_word(value.imm_u64, |scalar_facts|::int_type_bit_width(facts, value.type_id)),
+            value.op == |lowered_program|::OP_CONST_UINT -> |cverdict|::unsigned_interval(value.imm_u64, value.imm_u64),
+            is_immutable_param_value(program, value) && value.arg_a > 0 && (value.arg_a as u64) <= program.locals.length && !|lowered_program|::locals_at(program, (value.arg_a - 1) as u64).is_mutable ->
+                match |lowered_program|::local_entry_range_at(program, (value.arg_a - 1) as u64) {
+                    |lowered_program|::EntryRange::Bounded { minimum, maximum } -> |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum },
+                    |lowered_program|::EntryRange::Unrestricted -> |cverdict|::Interval { .. }
+                },
+            _ -> |cverdict|::Interval { .. }
+        };
+        outcome
     }
 }
 

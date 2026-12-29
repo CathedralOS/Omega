@@ -698,3 +698,335 @@ machine measured_case(
         program.machine_count = 4u32;
     }
 }
+
+// A bounded choice can safely select a prefix when the second argument
+// is the receiver's length. Both the choice and the length still need proof.
+public machine test_piecewise_result_window_twins()
+    satisfies WindowAndGuardedLengthTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    require_ok(choice_window(true, true) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(choice_window(false, true) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    require_ok(choice_window(true, false) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+
+    machine choice_window(
+        use_length: bool8,
+        include_tie: bool8
+    ) -> u8
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lpir|::LoweredProgram = make_program();
+        |fixture_types|::seed(@mutable program.types);
+        let bytes: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
+        let view: u32 = |fixture_types|::intern_type(
+            @mutable program.types.pool,
+            |lowered_types|::TY_KIND_REFERENCE,
+            bytes,
+            |lowered_types|::REF_ACCESS_MUTABLE,
+            0u32
+        );
+        |lpir|::init_lowered_program(@mutable program);
+        build_choice(@mutable program, include_tie);
+        build_prefix(@mutable program, view, use_length);
+        check_and_release(move program)
+    }
+
+    machine build_choice(
+        program: @mutable |lpir|::LoweredProgram,
+        include_tie: bool8
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+    {
+        let integer: u32 = |lowered_types|::TYPE_U64;
+        let left: u32 = |lpir|::append_local(program, 1u32, integer, true, false);
+        let right: u32 = |lpir|::append_local(program, 2u32, integer, true, false);
+        let entry: u32 = |lpir|::append_block(program);
+        let less: u32 = |lpir|::append_block(program);
+        let otherwise: u32 = |lpir|::append_block(program);
+        |lpir|::begin_block_insts(program, entry);
+        let first: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, integer, left, 0u32, 0u64);
+        let second: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, integer, right, 0u32, 0u64);
+        let guard: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_LT, |lowered_types|::TYPE_BOOL, first, second, 0u64);
+        |lpir|::set_block_terminator(program, entry, |lpir|::TERM_BRANCH, guard, 0u32, less, otherwise);
+        |lpir|::begin_block_insts(program, less);
+        let selected_left: u32 = |lpir|::append_inst(program, less, |lpir|::OP_LOAD_LOCAL, integer, left, 0u32, 0u64);
+        |lpir|::set_block_terminator(program, less, |lpir|::TERM_RETURN, selected_left, 0u32, 0u32, 0u32);
+        |lpir|::begin_block_insts(program, otherwise);
+        let selected_right: u32 = |lpir|::append_inst(program, otherwise, |lpir|::OP_LOAD_LOCAL, integer, right, 0u32, 0u64);
+        |lpir|::set_block_terminator(program, otherwise, |lpir|::TERM_RETURN, selected_right, 0u32, 0u32, 0u32);
+        _ = |lpir|::set_machines_at(program, 0, |fixture|::row(10u32, integer, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, entry, 3u32)));
+        program.machine_count = 1u32;
+        require_ok(|lpir|::append_result_upper_bound(program, 0u64, left, false));
+        require_ok(|lpir|::append_result_upper_bound(program, 0u64, right, false));
+        mutable choice: |lpir|::ResultGuardedEquality = |lpir|::ResultGuardedEquality { owner: 0u64, arm_count: 2u8, .. };
+        choice.result_params[0] = left;
+        choice.result_params[1] = right;
+        choice.cmp_counts[0] = 1u8;
+        choice.cmp_counts[1] = 1u8;
+        choice.cmp_lhs[0] = left;
+        choice.cmp_rhs[0] = right;
+        choice.cmp_rel[0] = 0u8;
+        choice.cmp_lhs[2] = left;
+        choice.cmp_rhs[2] = right;
+        choice.cmp_rel[2] = match include_tie {
+            true -> 3u8,
+            false -> 2u8
+        };
+        require_ok(|lpir|::append_result_guarded_equality(program, choice));
+    }
+
+    machine build_prefix(
+        program: @mutable |lpir|::LoweredProgram,
+        view: u32,
+        use_length: bool8
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+    {
+        let integer: u32 = |lowered_types|::TYPE_U64;
+        let buffer: u32 = |lpir|::append_local(program, 3u32, view, true, false);
+        let count: u32 = |lpir|::append_local(program, 4u32, integer, true, false);
+        let entry: u32 = |lpir|::append_block(program);
+        |lpir|::begin_block_insts(program, entry);
+        let receiver: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, view, buffer, 0u32, 0u64);
+        let requested: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, integer, count, 0u32, 0u64);
+        let length: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_COLLECTION_LENGTH, integer, receiver, 0u32, 0u64);
+        let limit: u32 = match use_length {
+            true -> length,
+            false -> requested
+        };
+        require_ok(|lpir|::append_arg(program, requested));
+        require_ok(|lpir|::append_arg(program, limit));
+        let capacity: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_CALL, integer, 10u32, 0u32, 2u64);
+        let start: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_CONST_UINT, integer, 0u32, 0u32, 0u64);
+        let window: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_COLLECTION_WINDOW, view, receiver, start, capacity as u64);
+        let size: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_COLLECTION_LENGTH, integer, window, 0u32, 0u64);
+        |lpir|::set_block_terminator(program, entry, |lpir|::TERM_RETURN, size, 0u32, 0u32, 0u32);
+        _ = |lpir|::set_machines_at(program, 1, |fixture|::row(11u32, integer, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(3u32, entry, 1u32)));
+        program.machine_count = 2u32;
+    }
+}
+
+public machine test_unsigned_index_matches_measured_slice_after_widening()
+    satisfies WindowAndGuardedLengthTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    require_ok(read_index(true, true) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(read_index(false, true) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    require_ok(read_index(true, false) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+    machine read_index(
+        strict: bool8,
+        same_slice: bool8
+    ) -> u8
+        crashes? Trap
+        reaches |vm|::OsPageMemory
+    {
+        mutable program: |lpir|::LoweredProgram = make_program();
+        |fixture_types|::seed(@mutable program.types);
+        let slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0, 0);
+        let view: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice);
+        let integer: u32 = |lowered_types|::TYPE_U64;
+        let narrow: u32 = |lowered_types|::TYPE_U32;
+        |lpir|::init_lowered_program(@mutable program);
+        let buffer: u32 = |lpir|::append_local(@mutable program, 1, view, true, false);
+        let body: u32 = |lpir|::append_block(@mutable program);
+        let parameter: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_PARAM, view, buffer, 0, 0);
+        let measured: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_COLLECTION_LENGTH, integer, parameter, 0, 0);
+        |lpir|::set_block_terminator(@mutable program, body, |lpir|::TERM_RETURN, measured, 0, 0, 0);
+        _ = |lpir|::append_machine(@mutable program, |fixture|::row(10, integer, |fixture|::parameters(0, 1), |fixture|::block_range(0, body, 1)));
+        require_ok(|lpir|::append_result_upper_bound_exact(@mutable program, 0, buffer, true, 0, false, true));
+
+        let values: u32 = |lpir|::append_local(@mutable program, 2, view, true, false);
+        let other: u32 = |lpir|::append_local(@mutable program, 3, view, true, false);
+        let index: u32 = |lpir|::append_local(@mutable program, 4, narrow, true, false);
+        let count: u32 = |lpir|::append_local(@mutable program, 5, integer, false, false);
+        let entry: u32 = |lpir|::append_block(@mutable program);
+        let access: u32 = |lpir|::append_block(@mutable program);
+        let skip: u32 = |lpir|::append_block(@mutable program);
+        |lpir|::begin_block_insts(@mutable program, entry);
+        let receiver: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, view, values, 0, 0);
+        require_ok(|lpir|::append_arg(@mutable program, receiver));
+        let limit: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CALL, integer, 10, 0, 1);
+        _ = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_STORE_LOCAL, integer, count, limit, 0);
+        let cursor: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, narrow, index, 0, 0);
+        let compared: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, integer, count, 0, 0);
+        let operation: u8 = match strict {
+            true -> |lpir|::OP_LT,
+            false -> |lpir|::OP_LE
+        };
+        let guard: u32 = |lpir|::append_inst(@mutable program, entry, operation, |lowered_types|::TYPE_BOOL, cursor, compared, 0);
+        |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_BRANCH, guard, 0, access, skip);
+
+        |lpir|::begin_block_insts(@mutable program, access);
+        let source: u32 = match same_slice {
+            true -> values,
+            false -> other
+        };
+        let collection: u32 = |lpir|::append_inst(@mutable program, access, |lpir|::OP_LOAD_LOCAL, view, source, 0, 0);
+        let copied: u32 = |lpir|::append_inst(@mutable program, access, |lpir|::OP_LOAD_LOCAL, narrow, index, 0, 0);
+        let widened: u32 = |lpir|::append_inst(@mutable program, access, |lpir|::OP_CAST, integer, copied, 0, 0);
+        let element: u32 = |lpir|::append_inst(@mutable program, access, |lpir|::OP_INDEX_READ, |lowered_types|::TYPE_U8, collection, widened, 0);
+        |lpir|::set_block_terminator(@mutable program, access, |lpir|::TERM_RETURN, element, 0, 0, 0);
+        |lpir|::begin_block_insts(@mutable program, skip);
+        let zero: u32 = |lpir|::append_inst(@mutable program, skip, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U8, 0, 0, 0);
+        |lpir|::set_block_terminator(@mutable program, skip, |lpir|::TERM_RETURN, zero, 0, 0, 0);
+        _ = |lpir|::append_machine(
+            @mutable program,
+            |fixture|::row(11, |lowered_types|::TYPE_U8, |fixture|::frame(1, 3, 4), |fixture|::block_range(1, entry, 3))
+        );
+        |lpir|::index_local_stores(@mutable program);
+        check_and_release(move program)
+    }
+}
+
+public machine test_signed_index_keeps_strict_length_guard_across_immutable_copy()
+    satisfies WindowAndGuardedLengthTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    require_ok(read_index(true, true, 0) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(read_index(false, true, 0) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    require_ok(read_index(true, false, 0) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    require_ok(read_index(true, true, -1) != |cverdict|::CHECK_REFUSAL_NONE);
+
+    machine read_index(
+        strict: bool8,
+        same_slice: bool8,
+        minimum: i128
+    ) -> u8
+        crashes? Trap
+        reaches |vm|::OsPageMemory
+    {
+        mutable program: |lpir|::LoweredProgram = make_program();
+        |fixture_types|::seed(@mutable program.types);
+        let slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0, 0);
+        let view: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice);
+        let signed: u32 = |lowered_types|::TYPE_I32;
+        |lpir|::init_lowered_program(@mutable program);
+        let text: u32 = |lpir|::append_local(@mutable program, 2, view, true, false);
+        let other: u32 = |lpir|::append_local(@mutable program, 3, view, true, false);
+        let position: u32 = |lpir|::append_local(@mutable program, 4, signed, true, false);
+        let index: u32 = |lpir|::append_local(@mutable program, 5, signed, false, false);
+        _ = |lpir|::set_local_entry_range(@mutable program, 2, |lpir|::EntryRange::Bounded { minimum: minimum, maximum: 2147483647 });
+        let entry: u32 = |lpir|::append_block(@mutable program);
+        let parameter: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, signed, position, 0, 0);
+        let unwrapped: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CAST, signed, parameter, 0, 0);
+        _ = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_STORE_LOCAL, signed, index, unwrapped, 0);
+        let source: u32 = match same_slice {
+            true -> text,
+            false -> other
+        };
+        let receiver: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, view, source, 0, 0);
+        let copied: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, signed, index, 0, 0);
+        let widened: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CAST, |lowered_types|::TYPE_U64, copied, 0, 0);
+        let element: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_INDEX_READ, |lowered_types|::TYPE_U8, receiver, widened, 0);
+        |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_RETURN, element, 0, 0, 0);
+        _ = |lpir|::append_machine(
+            @mutable program,
+            |fixture|::row(1, |lowered_types|::TYPE_U8, |fixture|::frame(0, 3, 4), |fixture|::block_range(0, entry, 1))
+        );
+        require_ok(|lpir|::append_guard(
+            @mutable program,
+            |lpir|::EntryGuard {
+                machine_id: 1,
+                carrier: |lowered_types|::TYPE_U64,
+                predicate: |lpir|::ScalarGuard::LengthBound {
+                    value: |lpir|::GuardSubject { local: position, .. },
+                    collection: |lpir|::GuardSubject { local: text, .. },
+                    strict: strict
+                }
+            },
+            1
+        ));
+        |lpir|::index_local_stores(@mutable program);
+        check_and_release(move program)
+    }
+}
+
+public machine test_coupled_unsigned_entry_bounds_at_construction()
+    satisfies WindowAndGuardedLengthTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    require_ok(construct(|lowered_types|::TYPE_U8, 1i128, false) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(construct(|lowered_types|::TYPE_U8, 0i128, false) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    // Wrapping admits 254 + 62 == 60, yet incrementing 254 violates the field bound.
+    require_ok(construct(|lowered_types|::TYPE_U8, 1i128, true) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    require_ok(construct(|lowered_types|::TYPE_U16, 1i128, false) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(construct(|lowered_types|::TYPE_U32, 1i128, false) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(construct(|lowered_types|::TYPE_U64, 1i128, false) == |cverdict|::CHECK_REFUSAL_NONE);
+
+    // value + remaining == 60. Only a positive remaining count makes
+    // Counter { value: value + 1 } satisfy the field upper bound.
+    machine construct(
+        carrier: u32,
+        minimum: i128,
+        wrapping: bool8
+    ) -> u8
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lpir|::LoweredProgram = make_program();
+        |fixture_types|::seed(@mutable program.types);
+        let counter: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
+        |lpir|::init_lowered_program(@mutable program);
+        |lpir|::set_record_at(@mutable program, 0, |lpir|::SourceRecord::Fields { first: 0, count: 1 });
+        _ = |lpir|::set_fields_at(@mutable program, 0, |lpir|::SourceField { symbol: 2, type_id: carrier,.. });
+        _ = |lowered_types|::set_sym_type_at(@mutable program.types, 1, carrier);
+        program.field_count = 1;
+        require_ok(|lpir|::append_field_bound(@mutable program, |lpir|::FieldBound { owner: 1, depth: 1, upper: true, endpoint: 60,.. }));
+        let value: u32 = |lpir|::append_local(@mutable program, 3u32, carrier, true, false);
+        let remaining: u32 = |lpir|::append_local(@mutable program, 4u32, carrier, true, false);
+        match wrapping {
+            true -> {
+                let locals: @mutable [|lpir|::LoweredLocal] = |lpir|::locals_mut_slice(@mutable program);
+                match locals.length >= 2u64 {
+                    true -> {
+                        locals[0].numeric_policy = 1u8;
+                        locals[1].numeric_policy = 1u8;
+                    },
+                    false -> require_ok(false)
+                };
+            },
+            false -> {}
+        };
+        _ = |lpir|::set_local_entry_range(@mutable program, 0, |lpir|::EntryRange::Bounded { minimum: 0, maximum: 254 });
+        _ = |lpir|::set_local_entry_range(@mutable program, 1, |lpir|::EntryRange::Bounded { minimum: minimum, maximum: 255 });
+        let entry: u32 = |lpir|::append_block(@mutable program);
+        |lpir|::begin_block_insts(@mutable program, entry);
+        let initial: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_PARAM, carrier, value, 0u32, 0u64);
+        _ = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_PARAM, carrier, remaining, 0u32, 0u64);
+        let one: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_UINT, carrier, 0u32, 0u32, 1u64);
+        let incremented: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_ADD, carrier, initial, one, 0u64);
+        require_ok(|lpir|::append_arg(@mutable program, incremented));
+        let constructed: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_STRUCT_INIT, counter, 0u32, 1u32, 0u64);
+        |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_RETURN, constructed, 0u32, 0u32, 0u32);
+        _ = |lpir|::set_machines_at(
+            @mutable program,
+            0,
+            |fixture|::row(5u32, counter, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, entry, 1u32))
+        );
+        program.machine_count = 1u32;
+        require_ok(|lpir|::append_guard(
+            @mutable program,
+            |lpir|::EntryGuard {
+                machine_id: 1u32,
+                carrier: carrier,
+                predicate: |lpir|::ScalarGuard::LinearRelation {
+                    left_a: |lpir|::GuardSubject { local: value, .. },
+                    left_b: |lpir|::GuardSubject { local: remaining, .. },
+                    right: |lpir|::GuardSubject { .. },
+                    right_const: 60u64,
+                    equal: true
+                }
+            },
+            5u32
+        ));
+        check_and_release(move program)
+    }
+}

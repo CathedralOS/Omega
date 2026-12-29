@@ -7082,7 +7082,7 @@ machine check_instruction(
                                         false -> {}
                                     };
                                 },
-                                instruction.imm_u64 <= 4294967295u64 && (|instruction_shapes|::literal_qualification(program, facts, verdict, instruction, inst_slot) || |instruction_shapes|::byte_field_qualification(program, facts, workspace, verdict, block_idx, block_local_slot, instruction, inst_slot)) -> {
+                                instruction.imm_u64 <= 4294967295u64 && (|domain_checks|::reference_tag(program, facts, instruction) || |instruction_shapes|::literal_qualification(program, facts, verdict, instruction, inst_slot) || |instruction_shapes|::byte_field_qualification(program, facts, workspace, verdict, block_idx, block_local_slot, instruction, inst_slot)) -> {
                                     |cverdict|::set_literal_domain(verdict, inst_slot, instruction.imm_u64 as u32);
                                     let source: u64 = instruction.arg_a as u64;
                                     match source > 0 && |check_workspace|::inst_slot_in_window(workspace, source - 1u64) {
@@ -7211,7 +7211,7 @@ machine check_instruction(
                                 instruction_id,
                                 |check_workspace|::val_origin_local_at(workspace, target -| 1u64)
                             ),
-                        |s6_loans|::access_is_exclusive(|instruction_shapes|::reference_access(instruction.arg_b)) && |check_workspace|::val_opaque_owner_at(workspace, target -| 1) != 0 && !|borrow_checks|::borrow_preserves_opaque_owner(program, facts, block_idx, instruction_id) ->
+                        |s6_loans|::access_is_exclusive(|instruction_shapes|::reference_access(instruction.arg_b)) && |check_workspace|::val_opaque_owner_at(workspace, target -| 1) != 0 && !|borrow_checks|::borrow_preserves_opaque_owner(program, facts, block_idx, instruction_id) && !|borrow_checks|::recast_restores_indexed_owner(program, facts, block_idx, instruction_id, |check_workspace|::val_opaque_owner_at(workspace, target -| 1)) ->
                             |cverdict|::record_refusal(
                                 verdict,
                                 |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
@@ -7482,12 +7482,27 @@ machine check_instruction(
                         true -> |field_bounds|::ctor_field_origin(program, block_idx, workspace, instruction.arg_a, instruction.arg_b, instruction.imm_u64),
                         false -> |lowered_program|::VALUE_NONE
                     };
-                    let constructor_value: u32 = match direct_constructor_value != |lowered_program|::VALUE_NONE || !case_proved || instruction.imm_u64 != 0u64 {
-                        true -> direct_constructor_value,
-                        false -> |field_bounds|::reaching_local_field_value(program, block_idx, instruction_id, instruction.arg_a, instruction.arg_b)
+                    let receiver_clean: bool8 = |field_restoration|::receiver_is_clean(program, @facts.pool, @workspace.pending_fields, instruction.arg_a);
+                    let integer_snapshot: bool8 = !receiver_clean && instruction.imm_u64 == 0u64 && |lowered_types|::type_kind(
+                        @facts.pool,
+                        instruction.type_id as u32
+                    ) == |lowered_types|::TY_KIND_INT;
+                    let constructor_value: u32 = match {
+                        integer_snapshot -> |field_restoration|::snapshot_source(program, @workspace.pending_fields, instruction, instruction_id),
+                        direct_constructor_value != |lowered_program|::VALUE_NONE || !case_proved || instruction.imm_u64 != 0u64 -> direct_constructor_value,
+                        _ -> |field_bounds|::reaching_local_field_value(program, block_idx, instruction_id, instruction.arg_a, instruction.arg_b)
                     };
                     |check_workspace|::set_val_ctor_origin(workspace, inst_slot, constructor_value);
-                    let receiver_clean: bool8 = |field_restoration|::receiver_is_clean(program, @facts.pool, @workspace.pending_fields, instruction.arg_a);
+                    match integer_snapshot && constructor_value != |lowered_program|::VALUE_NONE {
+                        true -> {
+                            let written: |cverdict|::Interval = |cverdict|::value_range_at(verdict, (constructor_value as u64) - 1u64);
+                            match written.known {
+                                true -> |cverdict|::set_value_range(verdict, instruction_id, written),
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                     let length: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, inst_slot);
                     match receiver_clean && instruction.imm_u64 == 0u64 && length.known {
                         true -> {
@@ -7534,6 +7549,11 @@ machine check_instruction(
                     match case_proved && receiver_clean && ((bit_width > 0u32 && bit_width <= 64u32) || |scalar_facts|::is_float_type(instruction.type_id as u32)
                             || |lowered_types|::is_boolean_type(@facts.pool, instruction.type_id as u32)) {
                         true -> {
+                            let qualification: u32 = |domain_checks|::qualified_field(program, facts, instruction);
+                            match qualification != 0u32 {
+                                true -> |cverdict|::set_literal_domain(verdict, inst_slot, qualification),
+                                false -> {}
+                            };
                             let origin: u64 = direct_constructor_value as u64;
                             match bit_width > 0 && origin > 0 && origin <= program.insts.length && origin < (instruction_id as u64) && |lowered_program|::insts_at(
                                     program,
@@ -7841,6 +7861,19 @@ machine check_instruction(
                                         verdict,
                                         element_after_parameter
                                     );
+                                    let element_after_field: |cverdict|::Interval = match |check_workspace|::val_opaque_owner_at(workspace, base - 1) != 0 {
+                                        true ->
+                                            |field_restoration|::indexed_field_range(
+                                                program,
+                                                facts,
+                                                workspace,
+                                                verdict,
+                                                instruction,
+                                                carrier,
+                                                element_after_domain
+                                            ),
+                                        false -> element_after_domain
+                                    };
                                     let element_after_call: |cverdict|::Interval = |call_guarantees|::apply_call_ensures_element_bounds(
                                         program,
                                         block_idx,
@@ -7848,7 +7881,7 @@ machine check_instruction(
                                         instruction.arg_a,
                                         instruction.arg_b,
                                         verdict,
-                                        element_after_domain
+                                        element_after_field
                                     );
                                     let element_after_ascii: |cverdict|::Interval = match element_type == |lowered_types|::TYPE_U8 && |instruction_shapes|::value_satisfies_byte_predicates(
                                             program,
@@ -8938,13 +8971,7 @@ machine check_instruction(
             // store through an immutable reference binding (`*p = v`) carries the
             // pointee type rather than the reference local's type and must stay a
             // real write in `workspace.history` so prior deref bounds invalidate.
-            let immutable_local_store: bool8 = match operation_code == |lowered_program|::OP_STORE_LOCAL && instruction.arg_a > 0u32 && (instruction.arg_a as u64) <= program.locals.length {
-                true -> {
-                    let target_local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, (instruction.arg_a as u64) - 1u64);
-                    !target_local.is_mutable && !target_local.is_param && target_local.type_id == instruction.type_id
-                },
-                false -> false
-            };
+            let immutable_local_store: bool8 = initializes_immutable_local(program, instruction);
             let shared_borrow_only: bool8 = operation_code == |lowered_program|::OP_BORROW && !|s6_loans|::access_is_exclusive(|instruction_shapes|::reference_access(instruction.arg_b));
             let pure_value_ctor: bool8 = operation_code == |lowered_program|::OP_CAST || operation_code == |lowered_program|::OP_STRUCT_INIT || operation_code == |lowered_program|::OP_CASE_INIT
                 || operation_code == |lowered_program|::OP_ARRAY_INIT || operation_code == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL;
@@ -8996,6 +9023,21 @@ machine check_instruction(
         false -> {}
     };
     completed_callee
+}
+
+machine initializes_immutable_local(
+    program: @|lowered_program|::LoweredProgram,
+    instruction: |lowered_program|::LoweredInst
+) -> bool8 {
+    let outcome: bool8 = match instruction.op == |lowered_program|::OP_STORE_LOCAL && instruction.arg_a > 0u32 && (instruction.arg_a as u64) <= program.locals.length
+            && instruction.arg_a <= program.local_count {
+        true -> {
+            let target_local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, (instruction.arg_a as u64) - 1u64);
+            !target_local.is_mutable && !target_local.is_param && target_local.type_id == instruction.type_id
+        },
+        false -> false
+    };
+    outcome
 }
 
 machine check_borrow_at(

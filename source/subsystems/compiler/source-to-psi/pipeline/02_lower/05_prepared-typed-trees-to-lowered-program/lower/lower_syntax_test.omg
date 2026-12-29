@@ -22,6 +22,8 @@ use lower/build_prelude_lower.omg as prelude_lower;
 use lower/positivity.omg;
 use read/proofs/parameter_bounds.omg;
 use read/proofs/predicate_summaries.omg;
+use read/proofs/parameter_bounds/mathematical_order.omg;
+use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
@@ -1569,10 +1571,11 @@ public machine test_wide_array_lowers_siblings_in_argument_order()
     mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
     // Expanding and finishing each element alone takes 8,192 pops.
     // The parent and return still have to drain in the same shallow stack.
-    |support|::shrink_test_buffer::<|expression_values|::ExpressionNode>(@mutable tables.expressions.nodes, 4100u64);
-    _ = |typed_syntax_side_table|::ensure_expr_len(@mutable typed, 4100u64);
-    _ = |prepared_syntax_side_table|::ensure_expr_len(@mutable prepared, 4100u64);
-    _ = |resolved_syntax_side_table|::ensure_expr_len(@mutable resolved, 4100u64);
+    |support|::require_ok(|expression_values|::ensure_expression_slot(@mutable tables.expressions, 4096u64));
+    |support|::require_ok(|typed_syntax_side_table|::ensure_expr_len(@mutable typed, 4097u64));
+    |support|::require_ok(|prepared_syntax_side_table|::ensure_expr_len(@mutable prepared, 4097u64));
+    |support|::require_ok(|resolved_syntax_side_table|::ensure_expr_len(@mutable resolved, 4097u64));
+    |support|::require_ok(|expression_values|::reserve_handles(@mutable tables.expressions, 4096u64));
     elements(@mutable tables, @mutable typed, 0);
     tables.expressions.count = 4097;
     tables.expressions.handle_count = 4096;
@@ -1839,6 +1842,88 @@ public machine test_nested_array_default_preserves_the_element_declaration()
     |support|::lower_spelled("", @mutable tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
     |support|::require_ok(!|syntax_lowerer|::is_ok(@program));
     |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
+}
+
+public machine test_integer_domain_bounds_follow_only_the_qualified_field()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    let owner: u32 = |support|::declare_data(@mutable resolved, "Cell", 0, 0, 0);
+    let neighbor: u32 = |support|::declare_field(@mutable resolved, owner, "neighbor", 0, 0, 0);
+    let value: u32 = |support|::declare_field(@mutable resolved, owner, "value", 1, 0, 0);
+    let domain: u32 = |support|::declare_domain(@mutable resolved, "Resident", 1, 0, 0);
+    |resolved_syntax_side_table|::bind_constraint(@mutable resolved, 1, 0, domain);
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    |support|::set_symbol_type(@mutable typed, neighbor, |typed_syntax_side_table|::TYPE_I32);
+    |support|::set_symbol_type(@mutable typed, value, |typed_syntax_side_table|::TYPE_I32);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 0, |typed_syntax_side_table|::TYPE_I32);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 1, |typed_syntax_side_table|::TYPE_I32);
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    |support|::require_ok(owner > 0u32 && owner <= prepared.sym_field_count.length);
+    |prepared_syntax_side_table|::sym_field_count_set(@mutable prepared, (owner - 1u32) as u64, 2);
+    |support|::set_field_offset(@mutable prepared, neighbor, 0);
+    |support|::set_field_offset(@mutable prepared, value, 1);
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    tables.data_member_count = 2;
+    |syntax_trees|::tables_data_members_set(
+        @mutable tables,
+        0,
+        |declarations|::DataMember::Field {
+            value: |declarations|::DataField { type_reference: |support|::make_handle(0), .. }
+        }
+    );
+    |syntax_trees|::tables_data_members_set(
+        @mutable tables,
+        1,
+        |declarations|::DataMember::Field {
+            value: |declarations|::DataField { type_reference: |support|::make_handle(1), .. }
+        }
+    );
+    tables.type_references.count = 2;
+    tables.type_references.constraint_count = 1;
+    |type_references|::tref_constraints_set(@mutable tables.type_references, 0, |type_references|::DomainConstraint { .. });
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        0,
+        |type_references|::TypeReferenceNode::Named { name: |type_references|::StaticName { .. } }
+    );
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        1,
+        |type_references|::TypeReferenceNode::Constrained {
+            base_type: |support|::make_handle(0),
+            constraints: |support|::make_span(0, 1)
+        }
+    );
+    let definition: |declarations|::DataDefinition = |declarations|::DataDefinition {
+        supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+        members: |support|::make_span(0, 2),
+        ..
+    };
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |syntax_lowerer|::init_lowered_program(@mutable program);
+    mutable predicate: |lowered_program|::DomainBounds = |lowered_program|::DomainBounds {
+        carrier: |typed_syntax_side_table|::TYPE_I32,
+        complete: true,
+        interval: |lowered_program|::EntryRange::Bounded { minimum: -9, maximum: 73 }
+    };
+    |lowered_program|::set_domain_bounds(@mutable program, domain, predicate);
+    |support|::require_ok(|lowered_program|::append_domain_test(@mutable program, domain, |lowered_program|::DomainTest { choice_group: 0, value: 42 }));
+    |storage|::lower(@tables, @resolved, @typed, @prepared, definition, owner, @mutable program);
+    |support|::require_ok(|syntax_lowerer|::is_ok(@program) && program.field_bound_count == 2u64);
+    let lower: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(@program, 0);
+    let upper: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(@program, 1);
+    |support|::require_ok(lower.owner == owner && lower.depth == 1 && lower.offsets[0] == 1 && lower.lower && lower.domain_symbol == domain && |lowered_program|::field_bound_endpoint_i128(lower) == -9i128);
+    |support|::require_ok(upper.owner == owner && upper.depth == 1 && upper.offsets[0] == 1 && upper.upper && upper.endpoint == 73u64);
+
+    // A different carrier cannot establish a bound on either field.
+    |syntax_lowerer|::init_lowered_program(@mutable program);
+    predicate.carrier = |typed_syntax_side_table|::TYPE_I64;
+    |lowered_program|::set_domain_bounds(@mutable program, domain, predicate);
+    |storage|::lower(@tables, @resolved, @typed, @prepared, definition, owner, @mutable program);
+    |support|::require_ok(|syntax_lowerer|::is_ok(@program) && program.field_bound_count == 0u64);
+    |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
 }
 
 public machine test_omitted_case_field_uses_its_declaring_page()
@@ -8010,6 +8095,56 @@ public machine test_builtin_atomic_ordering_and_record_pattern_marker()
     |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
 }
 
+public machine test_record_upper_bound_keeps_its_own_value_parameter()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |lowered_program|::init_lowered_program(@mutable program);
+    let owner: u32 = 14;
+    let field: u32 = 16;
+    let limit: u32 = 17;
+    resolved.symbol_count = 18;
+    |resolved_syntax_side_table|::symbol_kind_set(@mutable resolved, 15, |resolved_syntax_side_table|::KIND_FIELD);
+    |resolved_syntax_side_table|::symbol_parent_set(@mutable resolved, 15, owner);
+    |prepared_syntax_side_table|::sym_field_offset_set(@mutable prepared, 15, 0);
+    |resolved_syntax_side_table|::symbol_kind_set(@mutable resolved, 16, |resolved_syntax_side_table|::KIND_GENERIC_PARAM);
+    |resolved_syntax_side_table|::symbol_parent_set(@mutable resolved, 16, owner);
+    |resolved_syntax_side_table|::symbol_decl_index_set(@mutable resolved, 16, 0);
+    |resolved_syntax_side_table|::parameter_role_set(@mutable resolved, 16, |resolved_syntax_side_table|::PARAMETER_VALUE);
+    |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, 13, |support|::make_span(0, 1));
+    |support|::set_empty_name_node(@mutable tables.expressions, 0);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0, field);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0, |typed_syntax_side_table|::TYPE_U32);
+    |support|::set_empty_name_node(@mutable tables.expressions, 1);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 1, limit);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1, |typed_syntax_side_table|::TYPE_U32);
+    |support|::set_exact_binary_node(@mutable tables.expressions, 2, |expression_values|::BinaryOperator::Less, 0, 1);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 2, |typed_syntax_side_table|::TYPE_BOOL);
+    tables.expressions.count = 3;
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    |machine_declarations|::clause_facts_set(@mutable clauses, 0, |machine_declarations|::ProofFact::Expression { value: |support|::make_handle(2) });
+    clauses.fact_count = 1;
+    |typed_syntax_side_table|::fact_values_set(@mutable typed, 0, |support|::make_handle(2));
+    let target: |parameter_bounds|::Target = |parameter_bounds|::Target::Record { symbol: owner, subject: 15 };
+    |parameter_bounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, |support|::make_span(0, 1), target, @mutable program);
+    |support|::require_ok(program.field_bound_count == 1);
+    let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(@program, 0);
+    |support|::require_ok(bound.depth == 1 && bound.upper_value_argument == 1 && bound.strict && !bound.upper);
+
+    // The identical ordinal on a different owner remains unproved.
+    |resolved_syntax_side_table|::symbol_parent_set(@mutable resolved, 16, 18);
+    |parameter_bounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, |support|::make_span(0, 1), target, @mutable program);
+    |support|::require_ok(program.field_bound_count == 2);
+    let residual: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(@program, 1);
+    |support|::require_ok(residual.depth == 0 && residual.upper_value_argument == 0);
+    |support|::release_clause_stack(move tables, move resolved, move typed, move prepared, move clauses, move program);
+}
+
 public machine test_float_bounds_and_direct_result_param_equality_twins()
     satisfies LowerSyntaxTests::run
     crashes? Trap
@@ -11599,6 +11734,210 @@ public machine test_generic_slice_length_param_comparison_twins()
     |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 0, 2, 0u64, false, @mutable program);
     |support|::require_ok(program.comparison_count == 0u64);
     |support|::release_clause_stack(move tables, move resolved, move typed, move prepared, move clauses, move program);
+}
+
+public machine test_integer_predicate_order_tracks_its_formals()
+    satisfies ResultLowerBoundLowerTests::run
+    crashes? Trap
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |lowered_program|::init_lowered_program(@mutable program);
+    resolved.first_fixed_core = 1u32;
+    let predicate: u32 = |support|::declare_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION,
+        "within",
+        0
+    );
+    let limit: u32 = |support|::declare_parameter(@mutable resolved, predicate, "limit", 0, 0, 1);
+    let value: u32 = |support|::declare_parameter(@mutable resolved, predicate, "value", 1, 0, 1);
+    let small: u32 = |support|::declare_domain(@mutable resolved, "Small", 1, 0, 1);
+    let subject: u32 = |support|::declare_parameter(@mutable resolved, small, "self", 0, 0, 1);
+    let integer: u32 = |typed_syntax_side_table|::TYPE_U64;
+    let mathematical: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
+    let strict: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_SORT, 1u32 + (|builtin|::CORE_STRICT as u32), 0, 0);
+    |support|::set_symbol_type(@mutable typed, predicate, strict);
+    |support|::set_symbol_type(@mutable typed, value, integer);
+    |support|::set_symbol_type(@mutable typed, limit, integer);
+    tables.expressions.count = 8u64;
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 0, value, mathematical);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 1, limit, mathematical);
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        2,
+        |expression_values|::BinaryOperator::Greater,
+        |support|::make_handle(0),
+        |support|::make_handle(1),
+        strict
+    );
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        3,
+        |expression_values|::ExpressionNode::Unary {
+            expression: |expression_values|::TableUnaryExpression {
+                operator: |expression_values|::UnaryOperator::LogicalNot,
+                operand: |support|::make_handle(2),
+                ..
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 3, strict);
+    let definition: |math|::Definition = |math|::Definition {
+        parameters: |support|::make_span(0, 2),
+        body: |math|::Body::Definition { term: |support|::make_handle(3) },
+        ..
+    };
+    |mathematical_order|::record(@tables, @resolved, @typed, definition, predicate, @mutable program);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 4, predicate, strict);
+    |support|::set_integer_expression(@mutable tables, @mutable typed, @mutable prepared, 5, 5, integer);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 6, subject, integer);
+    tables.expressions.handle_count = 2u32;
+    |expression_values|::expr_expression_handles_set(@mutable tables.expressions, 0, |support|::make_handle(5));
+    |expression_values|::expr_expression_handles_set(@mutable tables.expressions, 1, |support|::make_handle(6));
+    |support|::set_call_expression(@mutable tables, @mutable typed, 7, 4, 0, 2, strict);
+    |typed_syntax_side_table|::call_targets_set(@mutable typed, 7, predicate);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 7, predicate);
+    clauses.fact_count = 1u32;
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 0, |support|::make_handle(7), small);
+    let owner: |parameter_bounds|::Target = |parameter_bounds|::Target::Domain { symbol: small, subject: subject };
+    let initial: |lowered_program|::DomainBounds = |lowered_program|::DomainBounds {
+        carrier: integer,
+        complete: true,
+        interval: |lowered_program|::EntryRange::Unrestricted
+    };
+    |lowered_program|::set_domain_bounds(@mutable program, small, initial);
+    |parameter_bounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, |support|::make_span(0, 1), owner, @mutable program);
+    let result_bounds: |lowered_program|::DomainBounds = |lowered_program|::domain_bounds(@program, small as u64);
+    let includes_limit: bool8 = match result_bounds.interval {
+        |lowered_program|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == 5i128,
+        _ -> false
+    };
+    |support|::require_ok(result_bounds.complete && includes_limit);
+
+    // A comparison of the same formal twice says nothing about the other argument.
+    program.predicate_summary_count = 0u64;
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0, limit);
+    |mathematical_order|::record(@tables, @resolved, @typed, definition, predicate, @mutable program);
+    |lowered_program|::set_domain_bounds(@mutable program, small, initial);
+    |parameter_bounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, |support|::make_span(0, 1), owner, @mutable program);
+    |support|::require_ok(!|lowered_program|::domain_bounds(@program, small as u64).complete);
+    |support|::release_clause_stack(move tables, move resolved, move typed, move prepared, move clauses, move program);
+}
+
+public machine test_piecewise_upper_bounds_require_owned_results()
+    satisfies ResultLowerBoundLowerTests::run
+    crashes? Trap
+{
+    check_minimum(true);
+    check_minimum(false);
+
+    machine check_minimum(
+        owned_result: bool8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+        mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+        mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+        mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+        mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+        mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+        |lowered_program|::init_lowered_program(@mutable program);
+        let owner: u32 = |support|::declare_machine(@mutable resolved, "minimum", 0, 0, 1);
+        let left: u32 = |support|::declare_parameter(@mutable resolved, owner, "left", 0, 0, 1);
+        let right: u32 = |support|::declare_parameter(@mutable resolved, owner, "right", 1, 0, 1);
+        let other: u32 = |support|::declare_machine(@mutable resolved, "other", 1, 0, 1);
+        let integer: u32 = |typed_syntax_side_table|::TYPE_U64;
+        let first: u32 = |lowered_program|::append_local(@mutable program, left, integer, true, false);
+        let second: u32 = |lowered_program|::append_local(@mutable program, right, integer, true, false);
+        _ = |support|::set_machine_entry(
+            @mutable program,
+            0,
+            |lowered_program|::LoweredMachine {
+                sym_id: owner,
+                spec_id: 1u32,
+                param_count: 2u32,
+                local_count: 2u32,
+                return_type: integer,
+                ..
+            }
+        );
+        program.machine_count = 1u32;
+
+        // result <= left && result <= right &&
+        // ((left < right && result == left) || (left >= right && right == result))
+        tables.expressions.count = 15u64;
+        |support|::set_result_expression(@mutable tables, @mutable resolved, @mutable typed, 0, owner, integer);
+        |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0, owner);
+        |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 1, left, integer);
+        |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 2, right, integer);
+        let final_owner: u32 = match owned_result {
+            true -> owner,
+            false -> other
+        };
+        |support|::set_result_expression(@mutable tables, @mutable resolved, @mutable typed, 3, final_owner, integer);
+        |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 3, final_owner);
+        predicate(@mutable tables, @mutable typed, 4, |expression_values|::BinaryOperator::LessOrEqual, 0, 1);
+        predicate(@mutable tables, @mutable typed, 5, |expression_values|::BinaryOperator::LessOrEqual, 0, 2);
+        predicate(@mutable tables, @mutable typed, 6, |expression_values|::BinaryOperator::And, 4, 5);
+        predicate(@mutable tables, @mutable typed, 7, |expression_values|::BinaryOperator::Less, 1, 2);
+        predicate(@mutable tables, @mutable typed, 8, |expression_values|::BinaryOperator::Equal, 0, 1);
+        predicate(@mutable tables, @mutable typed, 9, |expression_values|::BinaryOperator::And, 7, 8);
+        predicate(@mutable tables, @mutable typed, 10, |expression_values|::BinaryOperator::GreaterOrEqual, 1, 2);
+        predicate(@mutable tables, @mutable typed, 11, |expression_values|::BinaryOperator::Equal, 2, 3);
+        predicate(@mutable tables, @mutable typed, 12, |expression_values|::BinaryOperator::And, 10, 11);
+        predicate(@mutable tables, @mutable typed, 13, |expression_values|::BinaryOperator::Or, 9, 12);
+        predicate(@mutable tables, @mutable typed, 14, |expression_values|::BinaryOperator::And, 6, 13);
+        clauses.fact_count = 1u32;
+        |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 0, |support|::make_handle(14), owner);
+        |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 0, 1, 0, true, @mutable program);
+        |support|::require_ok(|syntax_lowerer|::is_ok(@program));
+        |support|::require_ok(|lowered_program|::residual_ensures_at(@program, 0) == !owned_result);
+        match owned_result {
+            true -> {
+                |support|::require_ok(program.result_upper_bound_count == 2u64 && program.result_guarded_equality_count == 1u64);
+                match program.result_guarded_equalities.length > 0u64 {
+                    true -> {
+                        let contract: |lowered_program|::ResultGuardedEquality = |lowered_program|::result_guarded_equalities_at(@program, 0);
+                        |support|::require_ok(contract.arm_count == 2u8 && contract.result_params[0] == first && contract.result_params[1] == second);
+                    },
+                    false -> |support|::require_ok(false)
+                };
+            },
+            false -> |support|::require_ok(program.result_guarded_equality_count == 0u64)
+        };
+        |support|::release_clause_stack(move tables, move resolved, move typed, move prepared, move clauses, move program);
+    }
+
+    machine predicate(
+        tables: @mutable |syntax_trees|::SyntaxTreeTables,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        slot: u64,
+        operator: |expression_values|::BinaryOperator,
+        left: u64,
+        right: u64
+    )
+        requires left < |expression_values|::EXPRESSION_CAPACITY && right < |expression_values|::EXPRESSION_CAPACITY
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |support|::set_binary_expression(
+            tables,
+            typed,
+            slot,
+            operator,
+            |support|::make_handle(left),
+            |support|::make_handle(right),
+            |typed_syntax_side_table|::TYPE_BOOL
+        );
+    }
 }
 
 public machine test_slice_length_result_upper_bound_lowering_twins()

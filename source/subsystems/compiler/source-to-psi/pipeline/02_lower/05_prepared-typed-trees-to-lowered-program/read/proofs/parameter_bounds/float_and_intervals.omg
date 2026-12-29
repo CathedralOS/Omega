@@ -602,6 +602,63 @@ machine bind_multiple(
     outcome
 }
 
+// A value binder is identified by its declaration in the record. Preserve
+// its application position instead of assigning a constant endpoint.
+public machine retain_indexed_field_limit(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target: |pb_root|::Target,
+    field: u64,
+    limit: u64,
+    strict: bool8,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8 {
+    let outcome: bool8 = match target {
+        |pb_root|::Target::Record { symbol, subject } if symbol > 0u32 && (symbol as u64) <= resolved.type_parameters.length && limit < resolved.expr_syms.length && limit < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, limit) in |exprs|::ExpressionNode::Name -> {
+            let binder: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, limit);
+            let slot: u64 = (binder as u64) -| 1u64;
+            match {
+                binder == 0u32 || binder > resolved.symbol_count || slot >= resolved.symbol_parent.length || slot >= resolved.symbol_kind.length || slot >= resolved.parameter_role.length || slot >= resolved.symbol_decl_index.length ->
+                    false,
+                |resolved_syntax_side_table|::symbol_parent_get(resolved, slot) != symbol || |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) != |resolved_syntax_side_table|::KIND_GENERIC_PARAM || |resolved_syntax_side_table|::parameter_role_get(resolved, slot) != |resolved_syntax_side_table|::PARAMETER_VALUE ->
+                    false,
+                field >= typed.expr_types.length || limit >= typed.expr_types.length || |typed_syntax_side_table|::expr_types_get(typed, field) != |typed_syntax_side_table|::expr_types_get(typed, limit) || |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, field)) != |typed_syntax_side_table|::TY_KIND_INT ->
+                    false,
+                _ -> {
+                    let parameters: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, (symbol as u64) - 1u64);
+                    let first: u32 = parameters.start.arena_index;
+                    let declaration: u32 = |resolved_syntax_side_table|::symbol_decl_index_get(resolved, slot);
+                    let offset: u32 = declaration -| (first -| 1u32);
+                    match first != 0u32 && declaration >= first - 1u32 && offset < parameters.count {
+                        false -> false,
+                        true -> {
+                            let position: u32 = |resolved_syntax_side_table|::public_parameter_count(resolved, symbol, parameters, offset + 1u32);
+                            mutable bound: |lowered_program|::FieldBound = |lowered_program|::FieldBound {
+                                owner: symbol,
+                                upper_value_argument: position,
+                                strict: strict,
+                                ..
+                            };
+                            match position != 0u32 && |data_bounds|::projection(tables, resolved, typed, prepared, field, subject, @mutable bound)
+                                    && bound.depth == 1u64 {
+                                true -> {
+                                    |data_bounds|::retain(program, bound);
+                                    true
+                                },
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> false
+    };
+    outcome
+}
+
 public machine retain_field_relation(
     ordered: bool8,
     tables: @|trees|::SyntaxTreeTables,
