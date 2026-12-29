@@ -170,27 +170,38 @@ machine build_guest_type_chain(
     };
 }
 
-machine make_projection_path_1(
+machine append_projection_path_1(
+    segment_pool: @mutable [|runtime_indexes|::PathSegment],
+    segment_start: u64,
     segment_kind: u8,
     segment_value: u64
-) -> |runtime_indexes|::ProjectionPath {
-    mutable path: |runtime_indexes|::ProjectionPath = |runtime_indexes|::empty_projection_path();
-    path.segments[0u64] = |runtime_indexes|::PathSegment { kind: segment_kind, value: segment_value };
-    path.segment_count = 1u64;
-    path
+) -> |runtime_indexes|::ProjectionPath
+    requires segment_start < segment_pool.length
+{
+    segment_pool[segment_start] = |runtime_indexes|::PathSegment { kind: segment_kind, value: segment_value };
+    |runtime_indexes|::ProjectionPath { segment_start: segment_start, segment_count: 1u64 }
 }
 
-machine make_projection_path_2(
+machine append_projection_path_2(
+    segment_pool: @mutable [|runtime_indexes|::PathSegment],
+    segment_start: u64,
     first_kind: u8,
     first_value: u64,
     second_kind: u8,
     second_value: u64
-) -> |runtime_indexes|::ProjectionPath {
-    mutable path: |runtime_indexes|::ProjectionPath = |runtime_indexes|::empty_projection_path();
-    path.segments[0u64] = |runtime_indexes|::PathSegment { kind: first_kind, value: first_value };
-    path.segments[1u64] = |runtime_indexes|::PathSegment { kind: second_kind, value: second_value };
-    path.segment_count = 2u64;
-    path
+) -> |runtime_indexes|::ProjectionPath
+    requires segment_start < segment_pool.length
+    requires 1u64 < segment_pool.length - segment_start
+{
+    let second_slot: u64 = segment_start + 1u64;
+    match second_slot < segment_pool.length {
+        false -> {},
+        true -> {
+            segment_pool[segment_start] = |runtime_indexes|::PathSegment { kind: first_kind, value: first_value };
+            segment_pool[second_slot] = |runtime_indexes|::PathSegment { kind: second_kind, value: second_value };
+        }
+    };
+    |runtime_indexes|::ProjectionPath { segment_start: segment_start, segment_count: 2u64 }
 }
 
 machine fill_overlay_positions(
@@ -519,12 +530,14 @@ machine fill_unbounded_index_tables(
     scalars: @mutable [|runtime_indexes|::RuntimeScalarBinding],
     shapes: @mutable [|runtime_indexes|::RuntimeShapeRow],
     active_cases: @mutable [|runtime_indexes|::RuntimeActiveCaseRow],
+    table_segments: @mutable [|runtime_indexes|::PathSegment],
     row_index: u64,
     total_count: u64
 )
     requires total_count <= scalars.length
     requires total_count <= shapes.length
     requires total_count <= active_cases.length
+    requires total_count <= table_segments.length
     requires row_index <= total_count
     requires total_count <= 1024u64
     terminates by total_count - row_index
@@ -547,21 +560,23 @@ machine fill_unbounded_index_tables(
             };
             active_cases[row_index] = |runtime_indexes|::RuntimeActiveCaseRow {
                 root_place: 200u64 + row_index,
-                prefix: make_projection_path_1(|runtime_indexes|::SEGMENT_FIXED_INDEX, row_index % 4u64),
+                prefix: append_projection_path_1(table_segments, row_index, |runtime_indexes|::SEGMENT_FIXED_INDEX, row_index % 4u64),
                 active_case_id: 700u64 + row_index,
                 active: true
             };
-            fill_unbounded_index_tables(scalars, shapes, active_cases, row_index + 1u64, total_count)
+            fill_unbounded_index_tables(scalars, shapes, active_cases, table_segments, row_index + 1u64, total_count)
         }
     };
 }
 
 machine fill_eight_operands(
     operands: @mutable [|runtime_indexes|::OperationOperand],
+    operand_segments: @mutable [|runtime_indexes|::PathSegment],
     operand_index: u64,
     total_count: u64
 )
     requires total_count <= operands.length
+    requires total_count + total_count <= operand_segments.length
     requires operand_index <= total_count
     requires total_count <= 1024u64
     terminates by total_count - operand_index
@@ -570,11 +585,24 @@ machine fill_eight_operands(
         true -> {},
         false -> {
             let table_row: u64 = 16u64 + operand_index;
-            operands[operand_index] = |runtime_indexes|::OperationOperand {
-                root_place: 200u64 + table_row,
-                path: make_projection_path_2(|runtime_indexes|::SEGMENT_RUNTIME_INDEX, 100u64 + table_row, |runtime_indexes|::SEGMENT_CASE, 700u64 + table_row)
+            let seg_base: u64 = operand_index + operand_index;
+            match seg_base < operand_segments.length && 1u64 < operand_segments.length - seg_base {
+                false -> {},
+                true -> {
+                    operands[operand_index] = |runtime_indexes|::OperationOperand {
+                        root_place: 200u64 + table_row,
+                        path: append_projection_path_2(
+                            operand_segments,
+                            seg_base,
+                            |runtime_indexes|::SEGMENT_RUNTIME_INDEX,
+                            100u64 + table_row,
+                            |runtime_indexes|::SEGMENT_CASE,
+                            700u64 + table_row
+                        )
+                    };
+                }
             };
-            fill_eight_operands(operands, operand_index + 1u64, total_count)
+            fill_eight_operands(operands, operand_segments, operand_index + 1u64, total_count)
         }
     };
 }
@@ -657,11 +685,13 @@ machine fill_twelve_overlay_fields(
 
 machine fill_twenty_subtree_groups(
     group_definitions: @mutable [|overlay|::OverlayGroupDefinition],
+    group_field_pool: @mutable [|overlay|::OverlayFieldDescriptor],
     cells: @mutable [|overlay|::OverlayCell],
     group_index: u64,
     total_groups: u64
 )
     requires total_groups <= group_definitions.length
+    requires total_groups + total_groups <= group_field_pool.length
     requires group_index <= total_groups
     requires total_groups <= 32u64
     terminates by total_groups - group_index
@@ -670,13 +700,21 @@ machine fill_twenty_subtree_groups(
         true -> {},
         false -> {
             let parent_id: u64 = 1000u64 + (total_groups - group_index);
-            mutable group_definition: |overlay|::OverlayGroupDefinition;
-            group_definition.parent_type_id = parent_id;
-            group_definition.first_field_id = 1u64;
-            group_definition.fields[0u64] = make_contiguous_overlay_field(1u64, |overlay|::OVERLAY_SCALAR_U8, 0u8, 4u8);
-            group_definition.fields[1u64] = make_contiguous_overlay_field(2u64, |overlay|::OVERLAY_SCALAR_U8, 4u8, 4u8);
-            group_definition.field_count = 2u64;
-            group_definitions[group_index] = group_definition;
+            let field_base: u64 = group_index + group_index;
+            let field_next: u64 = field_base + 1u64;
+            match field_base < group_field_pool.length && field_next < group_field_pool.length {
+                false -> {},
+                true -> {
+                    group_field_pool[field_base] = make_contiguous_overlay_field(1u64, |overlay|::OVERLAY_SCALAR_U8, 0u8, 4u8);
+                    group_field_pool[field_next] = make_contiguous_overlay_field(2u64, |overlay|::OVERLAY_SCALAR_U8, 4u8, 4u8);
+                    group_definitions[group_index] = |overlay|::OverlayGroupDefinition {
+                        parent_type_id: parent_id,
+                        first_field_id: 1u64,
+                        field_start: field_base,
+                        field_count: 2u64
+                    };
+                }
+            };
 
             let cell_base: u64 = group_index * 2u64;
             let cell_next: u64 = cell_base + 1u64;
@@ -705,7 +743,7 @@ machine fill_twenty_subtree_groups(
                     );
                 }
             };
-            fill_twenty_subtree_groups(group_definitions, cells, group_index + 1u64, total_groups)
+            fill_twenty_subtree_groups(group_definitions, group_field_pool, cells, group_index + 1u64, total_groups)
         }
     };
 }
