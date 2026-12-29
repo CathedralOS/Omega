@@ -19,7 +19,7 @@ use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_codec}/publication/machines/encoding/packed_and_descriptor_encoding.omg as packed_desc;
 use {psi_wire_block_wire}/block_wire.omg;
-use {psi_wire_call_operations}/call_operations.omg as call_ops;
+use {psi_artifact_codec}/publication/machines/encoding/register_access_encoding.omg as call_ops;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;

@@ -1,0 +1,60 @@
+// Portable artifact writer surface for register-access catalog tags and
+// classification used by Stage 07 checked publication. Delegates directly to
+// `psi_wire_call_operations` so checked publication depends only on the
+// portable artifact writer (`psi_artifact_codec`).
+use {psi_wire_call_operations}/call_operations.omg as call_ops;
+
+public const OP_REGISTER_ACCESS_SERVICE: u8 = |call_ops|::OP_REGISTER_ACCESS_SERVICE;
+public const OP_REGISTER_ACCESS_UNPRIVILEGED: u8 = |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED;
+
+public const SYSREG_CR4: u8 = |call_ops|::SYSREG_CR4;
+
+public const TAG_PORT_READ: u16 = |call_ops|::TAG_PORT_READ;
+public const TAG_PORT_WRITE: u16 = |call_ops|::TAG_PORT_WRITE;
+public const TAG_PORT_READ16: u16 = |call_ops|::TAG_PORT_READ16;
+public const TAG_PORT_WRITE16: u16 = |call_ops|::TAG_PORT_WRITE16;
+public const TAG_PORT_READ32: u16 = |call_ops|::TAG_PORT_READ32;
+public const TAG_PORT_WRITE32: u16 = |call_ops|::TAG_PORT_WRITE32;
+
+public const TAG_MSR_READ: u16 = |call_ops|::TAG_MSR_READ;
+public const TAG_MSR_WRITE: u16 = |call_ops|::TAG_MSR_WRITE;
+public const TAG_MSR_ENTRY_WRITE: u16 = |call_ops|::TAG_MSR_ENTRY_WRITE;
+public const TAG_RDTSC: u16 = |call_ops|::TAG_RDTSC;
+
+public const TAG_PROCESSOR_HALT: u16 = |call_ops|::TAG_PROCESSOR_HALT;
+public const TAG_FENCE_LOAD: u16 = |call_ops|::TAG_FENCE_LOAD;
+
+public const SHAPE_NONE: u8 = |call_ops|::SHAPE_NONE;
+public const SHAPE_ONE_VALUE: u8 = |call_ops|::SHAPE_ONE_VALUE;
+public const SHAPE_TWO_VALUES: u8 = |call_ops|::SHAPE_TWO_VALUES;
+public const SHAPE_PREFETCH_SOURCE: u8 = |call_ops|::SHAPE_PREFETCH_SOURCE;
+public const SHAPE_MSR_ENTRY_TARGET: u8 = |call_ops|::SHAPE_MSR_ENTRY_TARGET;
+
+public data CatalogInfo [copy] {
+    known: bool8;
+    requires_service: bool8;
+    descriptor_table: bool8;
+    operand_shape: u8;
+}
+
+public machine sysreg_is_writable(
+    system_register: u8
+) -> bool8
+    reaches none
+{
+    |call_ops|::sysreg_is_writable(system_register)
+}
+
+public machine classify_catalog_tag(
+    catalog_tag: u16
+) -> CatalogInfo
+    reaches none
+{
+    let wire_info: |call_ops|::CatalogInfo = |call_ops|::classify_catalog_tag(catalog_tag);
+    CatalogInfo {
+        known: wire_info.known,
+        requires_service: wire_info.requires_service,
+        descriptor_table: wire_info.descriptor_table,
+        operand_shape: wire_info.operand_shape
+    }
+}
