@@ -284,6 +284,7 @@ public machine test_subject_schema_fallback_and_negative_twins()
     assert_true(fallback_outcome.status == |reflection|::REFLECT_OK);
     assert_true(|reflection|::symbol_key_equal(fallback_outcome.subject_symbol, fallback_symbol));
     let empty_elems: [u32; 0] = [];
+    mutable comparison_stack: [|reflection|::ValuePair; 8];
     assert_true(|reflection|::values_equal(
         @nodes[..],
         @fields[..],
@@ -291,6 +292,7 @@ public machine test_subject_schema_fallback_and_negative_twins()
         @byte_pool[..],
         direct_outcome.schema_node_index,
         fallback_outcome.schema_node_index,
+        @mutable comparison_stack[..],
         8u64
     ));
 
@@ -1452,6 +1454,7 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
     mutable observations: [|returned_plan|::ObservationRow; 8];
     mutable reach_services: [u64; 8];
     mutable scratch_regions: [u32; 8];
+    mutable comparison_stack: [|reflection|::ValuePair; 80];
     mutable checked_routes: [|reflection|::DomainEstablishmentRoute; 8];
 
     // Positive 1: Unrestricted bypasses site inventory completely (`scan_count == 0`).
@@ -1521,6 +1524,8 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..],
+        @mutable comparison_stack[..],
+        256u64,
         @mutable checked_routes[..]
     );
     assert_true(unrestricted_eval.failure_kind == |access_plans|::FAILURE_KIND_NONE);
@@ -1594,6 +1599,8 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..],
+        @mutable comparison_stack[..],
+        256u64,
         @mutable checked_routes[..]
     );
     assert_true(deny_all_eval.failure_kind == |access_plans|::FAILURE_KIND_NONE);
@@ -1671,6 +1678,8 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..],
+        @mutable comparison_stack[..],
+        256u64,
         @mutable checked_routes[..]
     );
     assert_true(stale_eval.failure_kind == |access_plans|::FAILURE_KIND_UNJUDGED);
@@ -1714,6 +1723,8 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..],
+        @mutable comparison_stack[..],
+        256u64,
         @mutable checked_routes[..]
     );
     assert_true(stamp_eval.failure_kind == |access_plans|::FAILURE_KIND_NONE);
@@ -1781,6 +1792,8 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..],
+        @mutable comparison_stack[..],
+        256u64,
         @mutable checked_routes[..]
     );
     assert_true(bad_receiver_eval.failure_kind == |access_plans|::FAILURE_KIND_UNJUDGED);
@@ -1842,6 +1855,8 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..],
+        @mutable comparison_stack[..],
+        256u64,
         @mutable checked_routes[..]
     );
     assert_true(foreign_receipt_eval.failure_kind == |access_plans|::FAILURE_KIND_UNJUDGED);
@@ -1941,50 +1956,16 @@ public machine test_values_equal_with_scratch_above_64_elements()
     let empty_fields: [|reflection|::NamedFieldSlot; 0] = [];
     let empty_bytes: [u8; 0] = [];
 
-    // Legacy 64-entry wrapper fails closed on 80-element arrays.
-    assert_true(!|reflection|::values_equal(@nodes[..], @empty_fields[..], @elems[..], @empty_bytes[..], 0u32, 1u32, 256u64));
-
-    // Caller-supplied 80-entry stacks verify equality across all 80 elements.
-    mutable left_stack: [u32; 80];
-    mutable right_stack: [u32; 80];
-    assert_true(|reflection|::values_equal_with_scratch(
-        @nodes[..],
-        @empty_fields[..],
-        @elems[..],
-        @empty_bytes[..],
-        0u32,
-        1u32,
-        @mutable left_stack[..],
-        @mutable right_stack[..],
-        256u64
-    ));
+    mutable stack: [|reflection|::ValuePair; 80];
+    assert_true(!|reflection|::values_equal(@nodes[..], @empty_fields[..], @elems[..], @empty_bytes[..], 0u32, 1u32, @mutable stack[..79], 256u64));
+    assert_true(|reflection|::values_equal(@nodes[..], @empty_fields[..], @elems[..], @empty_bytes[..], 0u32, 1u32, @mutable stack[..], 256u64));
 
     // Empty stack fails closed.
-    assert_true(!|reflection|::values_equal_with_scratch(
-        @nodes[..],
-        @empty_fields[..],
-        @elems[..],
-        @empty_bytes[..],
-        0u32,
-        1u32,
-        @mutable left_stack[0u64..0u64],
-        @mutable right_stack[..],
-        256u64
-    ));
+    assert_true(!|reflection|::values_equal(@nodes[..], @empty_fields[..], @elems[..], @empty_bytes[..], 0u32, 1u32, @mutable stack[0u64..0u64], 256u64));
 
     // Mismatched 80th element is detected.
     elems[159u64] = 3u32;
-    assert_true(!|reflection|::values_equal_with_scratch(
-        @nodes[..],
-        @empty_fields[..],
-        @elems[..],
-        @empty_bytes[..],
-        0u32,
-        1u32,
-        @mutable left_stack[..],
-        @mutable right_stack[..],
-        256u64
-    ));
+    assert_true(!|reflection|::values_equal(@nodes[..], @empty_fields[..], @elems[..], @empty_bytes[..], 0u32, 1u32, @mutable stack[..], 256u64));
 
     // Direct byte_span_equals_slice positive, mismatch, and out-of-bounds twins through entrypoint facade.
     let tag_pool: [u8; 6] = [100u8, 111u8, 109u8, 97u8, 105u8, 110u8];

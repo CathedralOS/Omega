@@ -879,6 +879,8 @@ public machine evaluate_domain(
     observations: @mutable [|returned_plan|::ObservationRow],
     reach_services: @mutable [u64],
     scratch_regions: @mutable [u32],
+    comparison_stack: @mutable [|reflection|::ValuePair],
+    comparison_steps: u64,
     checked_routes: @mutable [|reflection|::DomainEstablishmentRoute]
 ) -> EvaluateDomainOutcome
     reaches none
@@ -928,7 +930,9 @@ public machine evaluate_domain(
                 consumers,
                 observations,
                 reach_services,
-                scratch_regions
+                scratch_regions,
+                comparison_stack,
+                comparison_steps
             );
             match {
                 normalized.status != |returned_plan|::PLAN_STATUS_OK -> unjudged_outcome(DAP_ERR_NORMALIZATION_FAILED, normalized.status, inventory),

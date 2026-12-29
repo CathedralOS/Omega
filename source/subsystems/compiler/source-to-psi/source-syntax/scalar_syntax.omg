@@ -1,6 +1,5 @@
 // Pure-scalar single-file syntax entry shared by the Alpha bootstrap path and
 // hosted `source_syntax.omg` without importing `{hardware}` or `simd_scan/`.
-use {compiler_foundation}/source-slab/source_slab.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/scalar_lexer.omg as lexer;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/slab_ingest.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;

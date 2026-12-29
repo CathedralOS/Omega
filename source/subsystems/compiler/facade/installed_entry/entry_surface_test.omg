@@ -11,6 +11,7 @@ use {build_inputs_package_selection_and_generated}/package_selection_and_contrac
 use {backend_target}/target_profile.omg as targets;
 use {psi_wire_service_schema_wire}/schema/schema_header.omg as header;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public trait EntrySurfaceTests {
@@ -91,8 +92,41 @@ machine fill_repeated_text(
     }
 }
 
+machine fill_policy_bytes(
+    target: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    prefix: @[u8],
+    chunk: @[u8],
+    repeats: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable value: |policy_text|::Text;
+    fill_repeated_text(@mutable value, prefix, chunk, repeats);
+    require_true(value.writer.ok);
+    require_true(|dynamic_buffer|::extend_bytes_in_place(target, |policy_text|::text(@value)));
+}
+
 public machine test_entry_surface_oversized_provider_pool_positive_and_negative_twins()
     satisfies EntrySurfaceTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |policy_text|::create_storage() {
+        |policy_text|::StorageOutcome::Failed -> {
+            crash Trap;
+        },
+        |policy_text|::StorageOutcome::Ready { storage as owned } -> {
+            mutable calling: |policy_text|::Receiver = move owned;
+            verify_provider_pool(@mutable calling);
+            |policy_text|::release_storage(move calling);
+        }
+    };
+}
+
+machine verify_provider_pool(
+    calling: @mutable |policy_text|::Receiver
+)
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
@@ -100,10 +134,9 @@ public machine test_entry_surface_oversized_provider_pool_positive_and_negative_
     // exceed the 2048-byte stack pool (forcing `encode_with_params_large` and
     // `required_provider_pool_bytes` including `parent()`'s `|text|::application`
     // wrapper expansion for both inherited entry traits).
-    mutable calling: |policy_text|::Receiver;
-    |policy_text|::clear(@mutable calling);
-    fill_repeated_text(@mutable calling.argument, "CallingPolicyArg_", "abcdefghij0123456789", 20u64);
-    fill_repeated_text(@mutable calling.application, "CallingPolicyApp_", "klmnopqrst0123456789", 20u64);
+    |policy_text|::clear(calling);
+    fill_policy_bytes(@mutable calling.argument, "CallingPolicyArg_", "abcdefghij0123456789", 20u64);
+    fill_policy_bytes(@mutable calling.applied, "CallingPolicyApp_", "klmnopqrst0123456789", 20u64);
 
     mutable entries: |methods|::Entries;
     entries.count = 2u64;
@@ -129,7 +162,7 @@ public machine test_entry_surface_oversized_provider_pool_positive_and_negative_
     let written: u64 = |surface_codec|::encode(
         "RootEntryTrait",
         "trait-application(declaration(nominal(toolchain-owner,path(RootEntryTrait))),arguments(),lifetimes())",
-        @calling,
+        calling,
         @entries,
         @mutable output[..]
     );
@@ -142,13 +175,36 @@ public machine test_entry_surface_oversized_provider_pool_positive_and_negative_
     let decoded: |header|::Decoded = |header|::decode_surface(@output[..safe_written], 0u64, 0u32, 0u32, @mutable spans[..]);
     require_true(decoded.code == |wire|::OK && decoded.value.receiver_count == 4u32);
 
+    // Fail-closed negative twin 1: output slice too small must return 0.
+    mutable tiny: [u8; 64];
+    let tiny_written: u64 = |surface_codec|::encode(
+        "RootEntryTrait",
+        "trait-application(declaration(nominal(toolchain-owner,path(RootEntryTrait))),arguments(),lifetimes())",
+        calling,
+        @entries,
+        @mutable tiny[..]
+    );
+    require_true(tiny_written == 0u64);
+
+    // Fail-closed negative twin 2: inverted parent order (physical owner < hosted owner) must refuse with 0.
+    mutable inverted: |methods|::Entries = entries;
+    set_text(@mutable inverted.items[0].owner, "A_Before_Hosted");
+    set_text(@mutable inverted.items[1].owner, "Z_After_Physical");
+    let inverted_written: u64 = |surface_codec|::encode(
+        "RootEntryTrait",
+        "trait-application(declaration(nominal(toolchain-owner,path(RootEntryTrait))),arguments(),lifetimes())",
+        calling,
+        @inverted,
+        @mutable output[..]
+    );
+    require_true(inverted_written == 0u64);
+
     // Tight boundary regression twin: total raw lengths without `parent()` wrapper
     // overhead stay <= 2048 bytes, while `parent()`'s rendered `|text|::application`
     // pushes the actual pool just past 2048 bytes (the exact hosted target failure shape).
-    mutable tight_calling: |policy_text|::Receiver;
-    |policy_text|::clear(@mutable tight_calling);
-    fill_repeated_text(@mutable tight_calling.argument, "CallingArg_", "0123456789", 36u64);
-    fill_repeated_text(@mutable tight_calling.application, "CallingApp_", "0123456789", 36u64);
+    |policy_text|::clear(calling);
+    fill_policy_bytes(@mutable calling.argument, "CallingArg_", "0123456789", 36u64);
+    fill_policy_bytes(@mutable calling.applied, "CallingApp_", "0123456789", 36u64);
 
     mutable tight_entries: |methods|::Entries;
     tight_entries.count = 2u64;
@@ -173,7 +229,7 @@ public machine test_entry_surface_oversized_provider_pool_positive_and_negative_
     let tight_written: u64 = |surface_codec|::encode(
         "RootEntryTrait",
         "trait-application(declaration(nominal(toolchain-owner,path(RootEntryTrait))),arguments(),lifetimes())",
-        @tight_calling,
+        calling,
         @tight_entries,
         @mutable output[..]
     );
@@ -184,30 +240,6 @@ public machine test_entry_surface_oversized_provider_pool_positive_and_negative_
     };
     let tight_decoded: |header|::Decoded = |header|::decode_surface(@output[..safe_tight], 0u64, 0u32, 0u32, @mutable spans[..]);
     require_true(tight_decoded.code == |wire|::OK && tight_decoded.value.receiver_count == 4u32);
-
-    // Fail-closed negative twin 1: output slice too small must return 0.
-    mutable tiny: [u8; 64];
-    let tiny_written: u64 = |surface_codec|::encode(
-        "RootEntryTrait",
-        "trait-application(declaration(nominal(toolchain-owner,path(RootEntryTrait))),arguments(),lifetimes())",
-        @calling,
-        @entries,
-        @mutable tiny[..]
-    );
-    require_true(tiny_written == 0u64);
-
-    // Fail-closed negative twin 2: inverted parent order (physical owner < hosted owner) must refuse with 0.
-    mutable inverted: |methods|::Entries = entries;
-    set_text(@mutable inverted.items[0].owner, "A_Before_Hosted");
-    set_text(@mutable inverted.items[1].owner, "Z_After_Physical");
-    let inverted_written: u64 = |surface_codec|::encode(
-        "RootEntryTrait",
-        "trait-application(declaration(nominal(toolchain-owner,path(RootEntryTrait))),arguments(),lifetimes())",
-        @calling,
-        @inverted,
-        @mutable output[..]
-    );
-    require_true(inverted_written == 0u64);
 }
 
 machine verify_hosted_target_surface(

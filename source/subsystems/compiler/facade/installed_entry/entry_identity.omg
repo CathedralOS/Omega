@@ -59,22 +59,30 @@ public machine names_create(
                     NamesCreateOutcome::Failed
                 },
                 |vm_pages|::ZeroedAllocation::Ready { storage as records_page } ->
-                    NamesCreateOutcome::Ok {
-                        names: Names {
-                            source_id: 0u64,
-                            generation: 0u32,
-                            exact: zero_value::<Text>(),
-                            declaration: zero_value::<Text>(),
-                            application: zero_value::<Text>(),
-                            calling: zero_value::<|policy|::Receiver>(),
-                            methods: zero_value::<|methods|::Entries>(),
-                            service: move surface,
-                            realization: zero_value::<|realized|::Realization>(),
-                            plan: zero_value::<|plans|::Plan>(),
-                            records_page: move records_page,
-                            policy_machine: zero_value::<Text>(),
-                            policy_entry: zero_value::<Text>()
-                        }
+                    match |policy|::create_storage() {
+                        |policy|::StorageOutcome::Failed -> {
+                            |vm_pages|::release_plain::<|plans|::RecordPage>(move records_page);
+                            |service|::surface_release(move surface);
+                            NamesCreateOutcome::Failed
+                        },
+                        |policy|::StorageOutcome::Ready { storage as calling } ->
+                            NamesCreateOutcome::Ok {
+                                names: Names {
+                                    source_id: 0u64,
+                                    generation: 0u32,
+                                    exact: zero_value::<Text>(),
+                                    declaration: zero_value::<Text>(),
+                                    application: zero_value::<Text>(),
+                                    calling: move calling,
+                                    methods: zero_value::<|methods|::Entries>(),
+                                    service: move surface,
+                                    realization: zero_value::<|realized|::Realization>(),
+                                    plan: zero_value::<|plans|::Plan>(),
+                                    records_page: move records_page,
+                                    policy_machine: zero_value::<Text>(),
+                                    policy_entry: zero_value::<Text>()
+                                }
+                            }
                     }
             }
         }
@@ -87,7 +95,8 @@ public machine names_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { service, records_page, .. } = move names;
+    let { calling, service, records_page, .. } = move names;
+    |policy|::release_storage(move calling);
     |vm_pages|::release_plain::<|plans|::RecordPage>(move records_page);
     |service|::surface_release(move service);
 }

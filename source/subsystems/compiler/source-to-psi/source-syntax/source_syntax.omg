@@ -1,6 +1,5 @@
 // Single-file entry corresponding to source-syntax/source_syntax.rs.
 // The caller owns the stream so parsing and source editing share its spans.
-use {compiler_foundation}/source-slab/source_slab.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/slab_ingest.omg;
 use source-syntax/scalar_syntax.omg as scalar;

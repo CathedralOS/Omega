@@ -847,7 +847,7 @@ public data Stage06Workspace [linear] {
     verdict: |cverdict|::CheckedProgramVerdict;
     product: |stage07_canonical|::OptionalPublishArena;
     absent_product: |stage07_canonical|::OptionalPublishArena;
-    analysis: |dynamic_buffer|::DynamicBuffer<|complexity|::ExtractionWorkspace>;
+    analysis: |complexity|::ExtractionWorkspace;
     product_ready: bool8;
     product_diagnostic: PublicationDiagnostic;
 }
@@ -923,8 +923,8 @@ machine finish_stage06_workspace_create(
                     Stage06WorkspaceCreateOutcome::Failed
                 },
                 |cverdict|::VerdictCreateOutcome::Ok { verdict } ->
-                    match |dynamic_buffer|::allocate_zeroed::<|complexity|::ExtractionWorkspace>(0) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                    match |complexity|::create_workspace() {
+                        |complexity|::WorkspaceOutcome::Failed -> {
                             |cverdict|::verdict_release(move verdict);
                             |lowered_program|::lowered_program_release(move lowered);
                             |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
@@ -933,7 +933,7 @@ machine finish_stage06_workspace_create(
                             |syntax|::parsed_text_release(move parsed);
                             Stage06WorkspaceCreateOutcome::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
+                        |complexity|::WorkspaceOutcome::Ready { workspace as analysis } ->
                             Stage06WorkspaceCreateOutcome::Ok {
                                 workspace: Stage06Workspace {
                                     parsed: move parsed,
@@ -944,7 +944,7 @@ machine finish_stage06_workspace_create(
                                     verdict: move verdict,
                                     product: |stage07_canonical|::OptionalPublishArena::Absent,
                                     absent_product: |stage07_canonical|::OptionalPublishArena::Absent,
-                                    analysis: move buffer,
+                                    analysis: move analysis,
                                     product_ready: false,
                                     product_diagnostic: PublicationDiagnostic { .. }
                                 }
@@ -973,7 +973,7 @@ public machine stage06_workspace_release(
         analysis,
         ..
     } = move workspace;
-    |dynamic_buffer|::release::<|complexity|::ExtractionWorkspace>(move analysis);
+    |complexity|::release_workspace(move analysis);
     |stage07_canonical|::release_optional_arena(move absent_product);
     |stage07_canonical|::release_optional_arena(move product);
     |cverdict|::verdict_release(move verdict);
@@ -1472,35 +1472,32 @@ public machine product_columns(
     }
 }
 
-// An ordinary compilation owns no graph pages. The complexity command
-// requests one path workspace before checking the selected Product.
+// Ordinary compilations keep only the empty buffer descriptors.
 public machine request_complexity(
     workspace: @mutable Stage06Workspace
-) -> bool8
-    reaches |vmem|::OsPageMemory
-{
-    |dynamic_buffer|::resize_zeroed_in_place::<|complexity|::ExtractionWorkspace>(@mutable workspace.analysis, 1)
+) {
+    workspace.analysis.requested = true;
+    workspace.analysis.state = |complexity|::Extraction::Invalid;
 }
 
-public machine complexity_paths(
+public machine complexity_result(
     workspace: @Stage06Workspace
-) -> @[|complexity|::ExtractionWorkspace] {
-    let paths: @[|complexity|::ExtractionWorkspace] = |dynamic_buffer|::as_slice::<|complexity|::ExtractionWorkspace>(@workspace.analysis);
-    let ready: bool8 = workspace.product_ready && |stage06_check|::is_admitted(@workspace.verdict);
-    let complete: bool8 = match ready && paths.length == 1 {
-        false -> false,
+) -> |complexity|::Extraction {
+    let outcome: |complexity|::Extraction = match workspace.product_ready && workspace.analysis.requested && admitted(workspace) {
+        false -> |complexity|::Extraction::Invalid,
         true ->
-            match paths[0].state {
-                |complexity|::Extraction::Ready { count } -> count == workspace.lowered.machine_count as u64,
-                |complexity|::Extraction::Invalid -> false,
-                |complexity|::Extraction::Capacity -> true,
-                |complexity|::Extraction::Names -> true
+            match workspace.analysis.state {
+                |complexity|::Extraction::Ready { count } ->
+                    match count == workspace.lowered.machine_count as u64 {
+                        true -> |complexity|::Extraction::Ready { count: count },
+                        false -> |complexity|::Extraction::Invalid
+                    },
+                |complexity|::Extraction::Invalid -> |complexity|::Extraction::Invalid,
+                |complexity|::Extraction::Capacity -> |complexity|::Extraction::Capacity,
+                |complexity|::Extraction::Names -> |complexity|::Extraction::Names
             }
     };
-    transition complete {
-        true -> paths,
-        false -> @paths[..0]
-    }
+    outcome
 }
 
 // An unbound command learns its package identity from the resolved source
@@ -1748,7 +1745,7 @@ public machine stage_product_waves(
                                                 @mutable product_arena,
                                                 @mutable names,
                                                 @mutable active,
-                                                |dynamic_buffer|::as_mut_slice::<|complexity|::ExtractionWorkspace>(@mutable workspace.analysis),
+                                                @mutable workspace.analysis,
                                                 terms,
                                                 0,
                                                 total

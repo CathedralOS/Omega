@@ -135,6 +135,14 @@ public machine test_source_bytes_cover_blocks_words_and_partial_tails()
     }
 }
 
+data SelectionScratch {
+    active: [bool8; |authored|::CATALOG_FILE_COUNT];
+    expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
+    edges: [|authored|::Occurrence; |authored|::CATALOG_IMPORT_COUNT + 4];
+    bindings: [|sources|::SourceImportBinding; |authored|::CATALOG_IMPORT_COUNT + 4];
+    fault: |local_sources|::AssemblyFault;
+}
+
 machine request(
     name: @[u8],
     source: u64,
@@ -174,16 +182,37 @@ public machine test_aliases_and_cycles_share_one_page_per_captured_path()
     files[0] = file(0, 8);
     check(|prelude|::install_product_locals(@captured[..1], @mutable files[..], 0));
     check(|prelude|::install_product_locals(@captured[..], @mutable files[..], 1));
-    mutable rows: |prelude|::PreparedSources;
-    check(|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
+    mutable rows: |prelude|::PreparedSourcesHeader;
+    mutable scratch: SelectionScratch;
+    check(|local_sources|::prepare_slices(
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        @files[..],
+        pool,
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
     check(rows.file_count == 3 && rows.byte_count == pool.length && rows.import_count == 4);
     check(rows.units.count == 0 && |sources|::shared_count(@rows.roots) == 0 && |sources|::namespace_count(@rows.roots) == 0);
-    check(|sources|::ordinal(rows.imports[0]) == 1 && |sources|::declaration(rows.imports[0]) == 1);
-    check(|sources|::ordinal(rows.imports[1]) == 3 && |sources|::declaration(rows.imports[1]) == 1);
-    check(|sources|::importer(rows.imports[2]) == 1 && |sources|::declaration(rows.imports[2]) == 2);
-    check(|sources|::importer(rows.imports[3]) == 2 && |sources|::declaration(rows.imports[3]) == 1);
+    check(|sources|::ordinal(scratch.bindings[0]) == 1 && |sources|::declaration(scratch.bindings[0]) == 1);
+    check(|sources|::ordinal(scratch.bindings[1]) == 3 && |sources|::declaration(scratch.bindings[1]) == 1);
+    check(|sources|::importer(scratch.bindings[2]) == 1 && |sources|::declaration(scratch.bindings[2]) == 2);
+    check(|sources|::importer(scratch.bindings[3]) == 2 && |sources|::declaration(scratch.bindings[3]) == 1);
     input.edges[3].target = |authored|::Target::Installed { slot: 0 };
-    check(!|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
+    check(!|local_sources|::prepare_slices(
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        @files[..],
+        pool,
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
     check(rows.file_count == 0 && rows.import_count == 0 && rows.byte_count == 0);
 }
 
@@ -204,22 +233,69 @@ public machine test_self_imports_and_back_edges_bind_the_captured_entry()
     files[0] = file(0, 8);
     let captured: [|custody|::SourceFile; 1] = [file(8, 5)];
     check(|prelude|::install_product_locals(@captured[..], @mutable files[..], 0));
-    mutable rows: |prelude|::PreparedSources;
+    mutable rows: |prelude|::PreparedSourcesHeader;
+    mutable scratch: SelectionScratch;
     mutable pool: [u8; 13];
     |source_bytes|::copy(@mutable pool[..], "main.omga.omg");
-    check(|local_sources|::assemble(@input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
+    check(|local_sources|::assemble_slices(
+        @mutable scratch.fault,
+        0,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        2,
+        @mutable pool[..],
+        13,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
     check(rows.file_count == 2 && rows.byte_count == 13 && rows.import_count == 4);
     check(|sources|::deferred(@rows.roots) in |sources|::DeferredBodies::None);
-    check(|sources|::importer(rows.imports[0]) == 0 && |sources|::ordinal(rows.imports[0]) == 1 && |sources|::declaration(rows.imports[0]) == 0);
-    check(|sources|::importer(rows.imports[1]) == 0 && |sources|::declaration(rows.imports[1]) == 1);
-    check(|sources|::importer(rows.imports[2]) == 1 && |sources|::ordinal(rows.imports[2]) == 0 && |sources|::declaration(rows.imports[2]) == 0);
-    check(|sources|::importer(rows.imports[3]) == 1 && |sources|::ordinal(rows.imports[3]) == 3 && |sources|::declaration(rows.imports[3]) == 0);
-    mutable build: |authored|::Selection;
-    check(!|authored|::select(@input, @mutable build));
-    check(!|local_sources|::prepare(@input, @files[..], "else.omga.omg", @mutable rows));
+    check(|sources|::importer(scratch.bindings[0]) == 0 && |sources|::ordinal(scratch.bindings[0]) == 1 && |sources|::declaration(scratch.bindings[0]) == 0);
+    check(|sources|::importer(scratch.bindings[1]) == 0 && |sources|::declaration(scratch.bindings[1]) == 1);
+    check(|sources|::importer(scratch.bindings[2]) == 1 && |sources|::ordinal(scratch.bindings[2]) == 0 && |sources|::declaration(scratch.bindings[2]) == 0);
+    check(|sources|::importer(scratch.bindings[3]) == 1 && |sources|::ordinal(scratch.bindings[3]) == 3 && |sources|::declaration(scratch.bindings[3]) == 0);
+    mutable build: |authored|::SelectionHeader;
+    check(!|authored|::select_slices(
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        input.packages.length,
+        @mutable build,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..]
+    ));
+    check(!|local_sources|::prepare_slices(
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        @files[..],
+        "else.omga.omg",
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
     check(rows.file_count == 0 && rows.import_count == 0 && rows.byte_count == 0);
     input.entry_length = 0;
-    check(!|local_sources|::prepare(@input, @files[..], "main.omga.omg", @mutable rows));
+    check(!|local_sources|::prepare_slices(
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        @files[..],
+        "main.omga.omg",
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
 }
 
 public machine test_only_current_product_pages_can_satisfy_an_import()
@@ -237,18 +313,79 @@ public machine test_only_current_product_pages_can_satisfy_an_import()
     check(!|prelude|::install_product_locals(@captured[..], @mutable files[..], 0));
     captured[0].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
     check(|prelude|::install_product_locals(@captured[..], @mutable files[..], 0));
-    mutable rows: |prelude|::PreparedSources;
-    check(!|local_sources|::prepare(@input, @files[..1], pool, @mutable rows));
-    check(!|local_sources|::prepare(@input, @files[..], "main.omgb.omg", @mutable rows));
+    mutable rows: |prelude|::PreparedSourcesHeader;
+    mutable scratch: SelectionScratch;
+    check(!|local_sources|::prepare_slices(
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        @files[..1],
+        pool,
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
+    check(!|local_sources|::prepare_slices(
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        @files[..],
+        "main.omgb.omg",
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
     files[1].has_package_identity = true;
-    check(!|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
+    check(!|local_sources|::prepare_slices(
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        @files[..],
+        pool,
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
     files[1].has_package_identity = false;
     files[0].path = files[1].path;
-    check(!|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
+    check(!|local_sources|::prepare_slices(
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        @files[..],
+        pool,
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
     files[0] = file(0, 8);
-    check(|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
+    check(|local_sources|::prepare_slices(
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        @files[..],
+        pool,
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
     check(request("a", 0, 1, 0, @mutable input));
-    check(!|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
+    check(!|local_sources|::prepare_slices(
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        @files[..],
+        pool,
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
     check(rows.import_count == 0 && rows.file_count == 0);
 }
 
@@ -293,7 +430,8 @@ public machine test_bound_member_selects_core_without_opening_another_local_file
     mutable input: |authored|::EntryImports;
     mutable files: [|custody|::SourceFile; 32];
     mutable bytes: [u8; 1048576];
-    mutable prepared: |prelude|::PreparedSources;
+    mutable prepared: |prelude|::PreparedSourcesHeader;
+    mutable scratch: SelectionScratch;
     entry(@mutable files[..], @mutable bytes[..]);
     check(|local_sources|::begin("main.omg", @mutable input));
     let root: |imports|::Identifier = token(5, 10);
@@ -301,22 +439,82 @@ public machine test_bound_member_selects_core_without_opening_another_local_file
     let policy: [|imports|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 33), token(34, 48)];
     check(|local_sources|::request("use {omega}/language/core/types/option.omg;", 0, 1, root, @option[..], 0, @mutable input));
     check(|local_sources|::request("use {omega}/language/core/numeric/numeric_policy.omg;", 0, 1, root, @policy[..], 2, @mutable input));
-    check(!|local_sources|::assemble_member(@input, @mutable files[..], @mutable bytes[..8], 8, @mutable prepared));
+    check(!|local_sources|::assemble_member_slices(
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        @mutable bytes[..8],
+        8,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable prepared
+    ));
     check(prepared.file_count == 0 && prepared.import_count == 0);
-    check(|local_sources|::assemble_member(@input, @mutable files[..], @mutable bytes[..], 8, @mutable prepared));
+    check(|local_sources|::assemble_member_slices(
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        @mutable bytes[..],
+        8,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable prepared
+    ));
     check(prepared.file_count >= 3 && prepared.import_count >= 2 && prepared.units.count == 0);
     check(|sources|::deferred(@prepared.roots) in |sources|::DeferredBodies::Installed);
-    check(|sources|::declaration(prepared.imports[0]) == 1 && |sources|::declaration(prepared.imports[1]) == 2);
-    check(|sources|::ordinal(prepared.imports[1]) == 2 && files[1].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN);
+    check(|sources|::declaration(scratch.bindings[0]) == 1 && |sources|::declaration(scratch.bindings[1]) == 2);
+    check(|sources|::ordinal(scratch.bindings[1]) == 2 && files[1].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN);
     check(files[2].dependency_scope == |provenance|::DEP_SCOPE_PRODUCT);
     let original: |authored|::EntryImports = input;
     check(request("main", 0, 1, 3, @mutable input));
-    check(!|local_sources|::assemble_member(@input, @mutable files[..], @mutable bytes[..], 8, @mutable prepared));
+    check(!|local_sources|::assemble_member_slices(
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        @mutable bytes[..],
+        8,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable prepared
+    ));
     check(prepared.file_count == 0 && prepared.import_count == 0);
     check(|sources|::deferred(@prepared.roots) in |sources|::DeferredBodies::None);
     input = original;
     check(request("helper", 0, 1, 3, @mutable input));
-    check(!|local_sources|::assemble_member(@input, @mutable files[..], @mutable bytes[..], 8, @mutable prepared));
+    check(!|local_sources|::assemble_member_slices(
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        @mutable bytes[..],
+        8,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable prepared
+    ));
 }
 
 public machine test_product_core_aliases_share_a_page_and_retain_nested_imports()
@@ -335,25 +533,62 @@ public machine test_product_core_aliases_share_a_page_and_retain_nested_imports(
     mutable files: [|custody|::SourceFile; 4];
     mutable bytes: [u8; 4096];
     entry(@mutable files[..], @mutable bytes[..]);
-    mutable rows: |prelude|::PreparedSources;
-    check(|local_sources|::assemble(@input, @mutable files[..], 1, @mutable bytes[..], 8, @mutable rows));
+    mutable rows: |prelude|::PreparedSourcesHeader;
+    mutable scratch: SelectionScratch;
+    check(|local_sources|::assemble_slices(
+        @mutable scratch.fault,
+        0,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        1,
+        @mutable bytes[..],
+        8,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
     check(rows.file_count == 4 && rows.import_count == 4 && rows.byte_count > 8 && rows.byte_count <= bytes.length);
     check(|sources|::deferred(@rows.roots) in |sources|::DeferredBodies::Installed);
     check(rows.units.count == 0 && |sources|::shared_count(@rows.roots) == 0 && |sources|::namespace_count(@rows.roots) == 0);
-    let first: u64 = |sources|::declaration(rows.imports[0]);
-    let io: u64 = |sources|::declaration(rows.imports[2]);
-    let authority: u64 = |sources|::declaration(rows.imports[3]);
-    check(|sources|::importer(rows.imports[0]) == 0 && |sources|::ordinal(rows.imports[0]) == 1);
-    check(|sources|::importer(rows.imports[1]) == 0 && |sources|::ordinal(rows.imports[1]) == 3 && |sources|::declaration(rows.imports[1]) == first);
-    check(|sources|::importer(rows.imports[2]) == 0 && |sources|::ordinal(rows.imports[2]) == 4);
-    check(|sources|::importer(rows.imports[3]) == io && |sources|::ordinal(rows.imports[3]) == 0);
+    let first: u64 = |sources|::declaration(scratch.bindings[0]);
+    let io: u64 = |sources|::declaration(scratch.bindings[2]);
+    let authority: u64 = |sources|::declaration(scratch.bindings[3]);
+    check(|sources|::importer(scratch.bindings[0]) == 0 && |sources|::ordinal(scratch.bindings[0]) == 1);
+    check(|sources|::importer(scratch.bindings[1]) == 0 && |sources|::ordinal(scratch.bindings[1]) == 3 && |sources|::declaration(scratch.bindings[1]) == first);
+    check(|sources|::importer(scratch.bindings[2]) == 0 && |sources|::ordinal(scratch.bindings[2]) == 4);
+    check(|sources|::importer(scratch.bindings[3]) == io && |sources|::ordinal(scratch.bindings[3]) == 0);
     check(first < files.length && io < files.length && authority < files.length);
     installed(files[first], @bytes[..rows.byte_count], first, "language/core/types/drop.omg");
     installed(files[io], @bytes[..rows.byte_count], io, "language/core/sandbox/streams.omg");
     installed(files[authority], @bytes[..rows.byte_count], authority, "language/core/authority/process_authority.omg");
 
     // The missing nested page must invalidate even the earlier alias rows.
-    check(!|local_sources|::assemble(@input, @mutable files[..3], 1, @mutable bytes[..], 8, @mutable rows));
+    check(!|local_sources|::assemble_slices(
+        @mutable scratch.fault,
+        0,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..3],
+        1,
+        @mutable bytes[..],
+        8,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
     check(rows.import_count == 0 && rows.file_count == 0 && rows.byte_count == 0);
     check(|sources|::deferred(@rows.roots) in |sources|::DeferredBodies::None);
 
@@ -390,8 +625,27 @@ public machine test_product_rejects_unavailable_and_build_only_imports()
     mutable files: [|custody|::SourceFile; 4];
     mutable bytes: [u8; 4096];
     entry(@mutable files[..], @mutable bytes[..]);
-    mutable rows: |prelude|::PreparedSources;
-    check(!|local_sources|::assemble(@input, @mutable files[..], 1, @mutable bytes[..], 8, @mutable rows));
+    mutable rows: |prelude|::PreparedSourcesHeader;
+    mutable scratch: SelectionScratch;
+    check(!|local_sources|::assemble_slices(
+        @mutable scratch.fault,
+        0,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        1,
+        @mutable bytes[..],
+        8,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
     check(rows.import_count == 0 && rows.file_count == 0 && rows.byte_count == 0);
     check(|sources|::deferred(@rows.roots) in |sources|::DeferredBodies::None);
 }
@@ -418,28 +672,132 @@ public machine test_named_product_keeps_one_owner_across_imports()
     files[0].package_identity = key;
     files[1].has_package_identity = true;
     files[1].package_identity = key;
-    mutable rows: |prelude|::PreparedSources;
-    check(|local_sources|::assemble_package(key, @input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
+    mutable rows: |prelude|::PreparedSourcesHeader;
+    mutable scratch: SelectionScratch;
+    check(|local_sources|::assemble_package_slices(
+        key,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        2,
+        @mutable pool[..],
+        13,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
     check(rows.file_count == 3 && rows.import_count == 2 && rows.byte_count > 13);
     check(|sources|::deferred(@rows.roots) in |sources|::DeferredBodies::Installed);
-    check(|sources|::declaration(rows.imports[0]) == 1 && |sources|::declaration(rows.imports[1]) == 2);
+    check(|sources|::declaration(scratch.bindings[0]) == 1 && |sources|::declaration(scratch.bindings[1]) == 2);
     check(files[0].has_package_identity && |provenance|::package_key_eq(files[0].package_identity, key));
     check(files[1].has_package_identity && |provenance|::package_key_eq(files[1].package_identity, key));
     check(files[2].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && !files[2].has_package_identity);
-    check(!|local_sources|::assemble(@input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
+    check(!|local_sources|::assemble_slices(
+        @mutable scratch.fault,
+        0,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        2,
+        @mutable pool[..],
+        13,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
     files[1].package_identity.digest[31] = 8;
-    check(!|local_sources|::assemble_package(key, @input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
+    check(!|local_sources|::assemble_package_slices(
+        key,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        2,
+        @mutable pool[..],
+        13,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
     check(rows.file_count == 0 && rows.import_count == 0 && rows.byte_count == 0);
     files[1].package_identity = key;
     files[1].has_package_identity = false;
-    check(!|local_sources|::assemble_package(key, @input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
+    check(!|local_sources|::assemble_package_slices(
+        key,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        2,
+        @mutable pool[..],
+        13,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
     files[1].has_package_identity = true;
     files[0].package_identity.digest[0] = 9;
-    check(!|local_sources|::assemble_package(key, @input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
+    check(!|local_sources|::assemble_package_slices(
+        key,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        2,
+        @mutable pool[..],
+        13,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
     key = |provenance|::package_key_zero();
     files[0].package_identity = key;
     files[1].package_identity = key;
-    check(!|local_sources|::assemble_package(key, @input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
+    check(!|local_sources|::assemble_package_slices(
+        key,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        2,
+        @mutable pool[..],
+        13,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable rows
+    ));
 }
 
 public machine test_product_paths_are_scoped_to_the_issuing_package()
@@ -515,12 +873,50 @@ public machine test_product_paths_are_scoped_to_the_issuing_package()
     files[0].package_identity = key;
     files[1].package_identity.digest = packages[1].bytes;
     files[2].package_identity.digest = packages[2].bytes;
-    mutable output: |prelude|::PreparedSources;
-    check(!|local_sources|::assemble_package(key, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
-    check(|local_sources|::assemble_product(key, @packages[..], 0, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
+    mutable output: |prelude|::PreparedSourcesHeader;
+    mutable scratch: SelectionScratch;
+    check(!|local_sources|::assemble_package_slices(
+        key,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        3,
+        @mutable pool[..],
+        24,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable output
+    ));
+    check(|local_sources|::assemble_product_slices(
+        @mutable scratch.fault,
+        key,
+        @packages[..],
+        0,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        3,
+        @mutable pool[..],
+        24,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable output
+    ));
     check(output.file_count == 3 && output.import_count == 4);
-    check(|sources|::declaration(output.imports[0]) == 1 && |sources|::declaration(output.imports[1]) == 1);
-    check(|sources|::declaration(output.imports[2]) == 2 && |sources|::declaration(output.imports[3]) == 1);
+    check(|sources|::declaration(scratch.bindings[0]) == 1 && |sources|::declaration(scratch.bindings[1]) == 1);
+    check(|sources|::declaration(scratch.bindings[2]) == 2 && |sources|::declaration(scratch.bindings[3]) == 1);
     // The first file is selected only by Build. Its own imports still
     // discover the second file. No synthesized entry import is needed.
     let first: |authored|::Occurrence = input.edges[0];
@@ -528,13 +924,113 @@ public machine test_product_paths_are_scoped_to_the_issuing_package()
     input.edges[0] = input.edges[2];
     input.edges[1] = input.edges[3];
     input.count = 2;
-    check(!|local_sources|::assemble_product(key, @packages[..], 0, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
-    check(|local_sources|::assemble_product(key, @packages[..], 1, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
-    check(|sources|::private_count(@output.roots) == 1 && output.import_count == 2 && |sources|::importer(output.imports[0]) == 1);
+    check(!|local_sources|::assemble_product_slices(
+        @mutable scratch.fault,
+        key,
+        @packages[..],
+        0,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        3,
+        @mutable pool[..],
+        24,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable output
+    ));
+    check(|local_sources|::assemble_product_slices(
+        @mutable scratch.fault,
+        key,
+        @packages[..],
+        1,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        3,
+        @mutable pool[..],
+        24,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable output
+    ));
+    check(|sources|::private_count(@output.roots) == 1 && output.import_count == 2 && |sources|::importer(scratch.bindings[0]) == 1);
     input.count = 0;
-    check(!|local_sources|::assemble_product(key, @packages[..], 1, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
-    check(!|local_sources|::assemble_product(key, @packages[..], 3, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
-    check(|local_sources|::assemble_product(key, @packages[..], 2, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
+    check(!|local_sources|::assemble_product_slices(
+        @mutable scratch.fault,
+        key,
+        @packages[..],
+        1,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        3,
+        @mutable pool[..],
+        24,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable output
+    ));
+    check(!|local_sources|::assemble_product_slices(
+        @mutable scratch.fault,
+        key,
+        @packages[..],
+        3,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        3,
+        @mutable pool[..],
+        24,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable output
+    ));
+    check(|local_sources|::assemble_product_slices(
+        @mutable scratch.fault,
+        key,
+        @packages[..],
+        2,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        3,
+        @mutable pool[..],
+        24,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable output
+    ));
     check(|sources|::private_count(@output.roots) == 2 && output.import_count == 0);
     // Slice assembly must preserve Build's private implementations even
     // when neither private page has an authored use in the entry.
@@ -561,7 +1057,7 @@ public machine test_product_paths_are_scoped_to_the_issuing_package()
         @mutable active[..],
         @mutable selected_edges[..],
         @mutable expanded[..],
-        @mutable output.imports[..],
+        @mutable scratch.bindings[..],
         @mutable selected
     ));
     check(selected.file_count == 3 && |sources|::private_count(@selected.roots) == 2);
@@ -584,7 +1080,7 @@ public machine test_product_paths_are_scoped_to_the_issuing_package()
         @mutable active[..],
         @mutable selected_edges[..],
         @mutable expanded[..],
-        @mutable output.imports[..],
+        @mutable scratch.bindings[..],
         @mutable selected
     ));
     check(fault in |local_sources|::AssemblyFault::Source && fault.index == 2 && selected.file_count == 0);
@@ -593,10 +1089,50 @@ public machine test_product_paths_are_scoped_to_the_issuing_package()
     input.edges[1] = second;
     input.count = 4;
     files[0].package_identity.digest[31] = 9;
-    check(!|local_sources|::assemble_product(files[0].package_identity, @packages[..], 0, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
+    check(!|local_sources|::assemble_product_slices(
+        @mutable scratch.fault,
+        files[0].package_identity,
+        @packages[..],
+        0,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        3,
+        @mutable pool[..],
+        24,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable output
+    ));
     files[0].package_identity = key;
     files[2].package_identity = files[1].package_identity;
-    check(!|local_sources|::assemble_product(key, @packages[..], 0, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
+    check(!|local_sources|::assemble_product_slices(
+        @mutable scratch.fault,
+        key,
+        @packages[..],
+        0,
+        |authored|::imports_to_header(@input),
+        @input.edges[..],
+        @input.local_paths[..],
+        @input.owners[..],
+        @input.paths[..],
+        input.packages.length,
+        @mutable files[..],
+        3,
+        @mutable pool[..],
+        24,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..],
+        @mutable scratch.bindings[..],
+        @mutable output
+    ));
     check(output.file_count == 0 && output.import_count == 0);
 
     machine qualified(

@@ -10,26 +10,28 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/names/identifiers.omg;
 
-// Inline compatibility storage used by the facade's zero-initialized records.
+// Scratch for the fixed vocabulary and hosted method identities.
 public data Text {
     bytes: [u8; 2048];
     writer: |encoding|::Writer;
 }
 
-public data Receiver {
-    proof_declaration: Text;
+public data Receiver [linear] {
+    proof: |dynamic_buffer|::DynamicBuffer<u8>;
     callable_length: u64;
-    argument: Text;
-    application: Text;
+    argument: |dynamic_buffer|::DynamicBuffer<u8>;
+    applied: |dynamic_buffer|::DynamicBuffer<u8>;
+    scratch: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 public machine clear(
     receiver: @mutable Receiver
 ) {
-    receiver.proof_declaration.writer = |encoding|::start();
     receiver.callable_length = 0;
-    receiver.argument.writer = |encoding|::start();
-    receiver.application.writer = |encoding|::start();
+    |dynamic_buffer|::clear::<u8>(@mutable receiver.proof);
+    |dynamic_buffer|::clear::<u8>(@mutable receiver.argument);
+    |dynamic_buffer|::clear::<u8>(@mutable receiver.applied);
+    |dynamic_buffer|::clear::<u8>(@mutable receiver.scratch);
 }
 
 public machine text(
@@ -200,16 +202,9 @@ public machine application(
     append(value, "),lifetimes())")
 }
 
-public data EncodingStorage [linear] {
-    proof: |dynamic_buffer|::DynamicBuffer<u8>;
-    argument: |dynamic_buffer|::DynamicBuffer<u8>;
-    applied: |dynamic_buffer|::DynamicBuffer<u8>;
-    scratch: |dynamic_buffer|::DynamicBuffer<u8>;
-}
-
 public data StorageOutcome {
     case Failed;
-    case Ready(storage: EncodingStorage);
+    case Ready(storage: Receiver);
 }
 
 // Each writer doubles its backing capacity on overflow and needs a nonempty first run.
@@ -244,8 +239,9 @@ public machine create_storage(
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as scratch } -> {
                                     StorageOutcome::Ready {
-                                        storage: EncodingStorage {
+                                        storage: Receiver {
                                             proof: move proof,
+                                            callable_length: 0,
                                             argument: move argument,
                                             applied: move applied,
                                             scratch: move scratch
@@ -263,58 +259,18 @@ public machine create_storage(
 }
 
 public machine release_storage(
-    storage: EncodingStorage
+    storage: Receiver
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { proof, argument, applied, scratch } = move storage;
+    let { proof, argument, applied, scratch, .. } = move storage;
     |dynamic_buffer|::release::<u8>(move scratch);
     |dynamic_buffer|::release::<u8>(move applied);
     |dynamic_buffer|::release::<u8>(move argument);
     |dynamic_buffer|::release::<u8>(move proof);
 }
 
-// Copy only complete identities into the installed facade's inline fields.
-machine encode(
-    prefix: @[u8],
-    alias: @[u8],
-    receiver: @mutable Receiver
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: bool8 = match create_storage() {
-        StorageOutcome::Failed -> false,
-        StorageOutcome::Ready { storage as owned } -> {
-            mutable storage: EncodingStorage = move owned;
-            let result: Encoded = encode_growing(prefix, alias, @mutable storage);
-            let copy_receiver_succeeded: bool8 = copy_receiver(@storage, result, receiver);
-            release_storage(move storage);
-            copy_receiver_succeeded
-        }
-    };
-    outcome
-}
-
-machine copy_receiver(
-    storage: @EncodingStorage,
-    result: Encoded,
-    receiver: @mutable Receiver
-) -> bool8 {
-    let outcome: bool8 = match result.ok && storage.
-    proof.length <= receiver.proof_declaration.bytes.length && storage.argument.length <= receiver.argument.bytes.length && storage.applied.length <= receiver.application.bytes.length {
-        false -> false, true -> {
-            start(@mutable receiver.proof_declaration, |dynamic_buffer|::as_slice::<u8>(@storage.proof));
-            start(@mutable receiver.argument, |dynamic_buffer|::as_slice::<u8>(@storage.argument));
-            start(@mutable receiver.application, |dynamic_buffer|::as_slice::<u8>(@storage.applied));
-            receiver.callable_length = result.callable_length;
-            receiver.proof_declaration.writer.ok && receiver.argument.writer.ok && receiver.application.writer.ok
-        }
-    }
-    ;
-    outcome
-}
-
-public data Encoded [copy] {
+data Encoded [copy] {
     ok: bool8;
     callable_length: u64;
 }
@@ -422,14 +378,32 @@ machine piece(
 
 // The inputs to the vocabulary encodings are fixed declarations. Every
 // source-dependent path, nested callable and escaped atom grows on demand.
-public machine encode_growing(
+public machine encode(
     prefix: @[u8],
     alias: @[u8],
-    storage: @mutable EncodingStorage
-) -> Encoded
+    receiver: @mutable Receiver
+) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    encode_parts(prefix, alias, @mutable storage.proof, @mutable storage.argument, @mutable storage.applied, @mutable storage.scratch)
+    let encoded: Encoded = encode_parts(
+        prefix,
+        alias,
+        @mutable receiver.proof,
+        @mutable receiver.argument,
+        @mutable receiver.applied,
+        @mutable receiver.scratch
+    );
+    let outcome: bool8 = match encoded.ok {
+        true -> {
+            receiver.callable_length = encoded.callable_length;
+            true
+        },
+        false -> {
+            clear(receiver);
+            false
+        }
+    };
+    outcome
 }
 
 machine encode_parts(

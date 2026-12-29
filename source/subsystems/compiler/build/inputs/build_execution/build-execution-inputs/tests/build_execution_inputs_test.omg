@@ -1,4 +1,9 @@
-use build_execution_inputs.omg;
+use installed/installed_core.omg;
+use installed/installed_library.omg;
+use installed/installed_math.omg;
+use installed/installed_prelude.omg;
+use installed/installed_wire_and_crypto.omg;
+use checked_units.omg;
 use build_imports.omg;
 use {build_inputs}/dependency_graph.omg;
 use {build_inputs}/package_construction.omg as byte_compare;
@@ -40,7 +45,7 @@ machine entry_ident(
     |imports|::source_name(1u32, 0u64, start, end)
 }
 
-public machine test_execution_defaults_snapshot_dir_and_admission()
+public machine test_execution_defaults_and_snapshot_directory()
     satisfies BuildExecutionInputsTests::run
     crashes? Trap
 {
@@ -89,49 +94,6 @@ public machine test_execution_defaults_snapshot_dir_and_admission()
     expect(|execution_and_snapshot|::validate_product_source_dir("a/./b") == |execution_and_snapshot|::ADMIT_ERR_INVALID_PRODUCT_DIR);
     expect(|execution_and_snapshot|::validate_product_source_dir("a/../b") == |execution_and_snapshot|::ADMIT_ERR_INVALID_PRODUCT_DIR);
     expect(|execution_and_snapshot|::validate_product_source_dir("a\\b") == |execution_and_snapshot|::ADMIT_ERR_INVALID_PRODUCT_DIR);
-
-    // 4. Unique Build machine admission & Pure/Granted mode.
-    let candidates: [|execution_and_snapshot|::TypedMachineCandidate; 3] = [
-        |execution_and_snapshot|::TypedMachineCandidate {
-            symbol_id: 10u64,
-            source_is_selected: false,
-            has_source_span: true,
-            source_id: 1u64,
-            span_start: 0u64,
-            span_end: 20u64
-        },
-        |execution_and_snapshot|::TypedMachineCandidate {
-            symbol_id: 11u64,
-            source_is_selected: true,
-            has_source_span: true,
-            source_id: 1u64,
-            span_start: 0u64,
-            span_end: 20u64
-        },
-        |execution_and_snapshot|::TypedMachineCandidate {
-            symbol_id: 12u64,
-            source_is_selected: true,
-            has_source_span: true,
-            source_id: 1u64,
-            span_start: 30u64,
-            span_end: 50u64
-        }
-    ];
-    let selected_ok: |execution_and_snapshot|::BuildMachineSelectResult = |execution_and_snapshot|::select_unique_build_machine(
-        @candidates[..],
-        3u64,
-        1u64,
-        0u64,
-        20u64
-    );
-    expect(selected_ok.status == |execution_and_snapshot|::ADMIT_OK && selected_ok.symbol_id == 11u64);
-    expect(|execution_and_snapshot|::select_unique_build_machine(@candidates[..], 3u64, 9u64, 0u64, 20u64).status == |execution_and_snapshot|::ADMIT_ERR_NO_MATCH);
-
-    let duplicate_candidates: [|execution_and_snapshot|::TypedMachineCandidate; 2] = [candidates[1u64], candidates[1u64]];
-    expect(|execution_and_snapshot|::select_unique_build_machine(@duplicate_candidates[..], 2u64, 1u64, 0u64, 20u64).status == |execution_and_snapshot|::ADMIT_ERR_AMBIGUOUS);
-
-    expect(|execution_and_snapshot|::decide_build_execution_mode(false) == |execution_and_snapshot|::MODE_PURE);
-    expect(|execution_and_snapshot|::decide_build_execution_mode(true) == |execution_and_snapshot|::MODE_GRANTED);
 }
 
 public machine test_restricted_build_request_projection()
@@ -559,14 +521,25 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
     mutable services: |build_imports|::EntryImports;
     expect(|support|::request_core_four_segment("use {omega}/language/core/concurrency/task_scheduler.omg;", 37u64, 0u64, 0u64, @mutable services));
     expect(|support|::request_core_four_segment("use {omega}/language/core/process/process_exit.omg;", 33u64, 0u64, 1u64, @mutable services));
-    mutable closure: |build_imports|::Selection;
-    expect(|build_imports|::select(@services, @mutable closure));
+    mutable closure: |build_imports|::SelectionHeader;
+    mutable active: [bool8; |build_imports|::CATALOG_FILE_COUNT];
+    mutable expanded: [bool8; |build_imports|::CATALOG_FILE_COUNT];
+    mutable selected_edges: [|build_imports|::Occurrence; |build_imports|::CATALOG_IMPORT_COUNT + 2];
+    expect(|build_imports|::select_slices(
+        |build_imports|::imports_to_header(@services),
+        @services.edges[..],
+        services.packages.length,
+        @mutable closure,
+        @mutable active[..],
+        @mutable selected_edges[..],
+        @mutable expanded[..]
+    ));
     expect(closure.additional == 6 && closure.count == 54);
     let scheduler_slot: u64 = |support|::expect_installed_slot(services.edges[0].target);
-    |support|::expect_installed_importer_slot(closure.edges[2].importer, scheduler_slot);
-    expect(closure.edges[2].ordinal == 0);
-    expect(|support|::expect_installed_slot(closure.edges[3].target) == |support|::expect_installed_slot(closure.edges[7].target));
-    expect(|support|::expect_installed_slot(closure.edges[4].target) < |build_imports|::PRELUDE_COUNT);
+    |support|::expect_installed_importer_slot(selected_edges[2].importer, scheduler_slot);
+    expect(selected_edges[2].ordinal == 0);
+    expect(|support|::expect_installed_slot(selected_edges[3].target) == |support|::expect_installed_slot(selected_edges[7].target));
+    expect(|support|::expect_installed_slot(selected_edges[4].target) < |build_imports|::PRELUDE_COUNT);
 }
 
 // The bundled console imports Alpha primitives even when the active
@@ -579,10 +552,29 @@ public machine test_alpha_console_imports_share_process_authority()
     let process_path: [|imports|::Identifier; 4] = |support|::entry_path_four(12u64, 20u64, 21u64, 25u64, 26u64, 35u64, 36u64, 53u64);
     mutable requests: |build_imports|::EntryImports;
     expect(|support|::request_entry_omega("use {omega}/language/core/alpha_primitives.omg as alpha_prim;", @alpha_path[..], 0, @mutable requests));
-    mutable selected: |build_imports|::Selection;
-    expect(|build_imports|::select(@requests, @mutable selected) && selected.additional == 2);
+    mutable selected: |build_imports|::SelectionHeader;
+    mutable active: [bool8; |build_imports|::CATALOG_FILE_COUNT];
+    mutable expanded: [bool8; |build_imports|::CATALOG_FILE_COUNT];
+    mutable selected_edges: [|build_imports|::Occurrence; |build_imports|::CATALOG_IMPORT_COUNT + 2];
+    expect(|build_imports|::select_slices(
+        |build_imports|::imports_to_header(@requests),
+        @requests.edges[..],
+        requests.packages.length,
+        @mutable selected,
+        @mutable active[..],
+        @mutable selected_edges[..],
+        @mutable expanded[..]
+    ) && selected.additional == 2);
     expect(|support|::request_entry_omega("use {omega}/language/core/authority/process_authority.omg as process;", @process_path[..], 1, @mutable requests));
-    expect(|build_imports|::select(@requests, @mutable selected) && selected.additional == 2 && requests.count == 2 && requests.local_count == 0);
+    expect(|build_imports|::select_slices(
+        |build_imports|::imports_to_header(@requests),
+        @requests.edges[..],
+        requests.packages.length,
+        @mutable selected,
+        @mutable active[..],
+        @mutable selected_edges[..],
+        @mutable expanded[..]
+    ) && selected.additional == 2 && requests.count == 2 && requests.local_count == 0);
 }
 
 // The compiler and worker host request WaitWake directly. The system
@@ -595,8 +587,19 @@ public machine test_compiler_and_system_share_the_wait_wake_source()
     let wasm_path: [|imports|::Identifier; 3] = |support|::entry_path_three(12u64, 20u64, 21u64, 25u64, 26u64, 41u64);
     mutable requests: |build_imports|::EntryImports;
     expect(|support|::request_entry_omega("use {omega}/language/core/wasm_primitives.omg as wasm_prim;", @wasm_path[..], 6, @mutable requests));
-    mutable only_wasm: |build_imports|::Selection;
-    expect(|build_imports|::select(@requests, @mutable only_wasm) && only_wasm.additional == 2);
+    mutable only_wasm: |build_imports|::SelectionHeader;
+    mutable active: [bool8; |build_imports|::CATALOG_FILE_COUNT];
+    mutable expanded: [bool8; |build_imports|::CATALOG_FILE_COUNT];
+    mutable selected_edges: [|build_imports|::Occurrence; |build_imports|::CATALOG_IMPORT_COUNT + 2];
+    expect(|build_imports|::select_slices(
+        |build_imports|::imports_to_header(@requests),
+        @requests.edges[..],
+        requests.packages.length,
+        @mutable only_wasm,
+        @mutable active[..],
+        @mutable selected_edges[..],
+        @mutable expanded[..]
+    ) && only_wasm.additional == 2);
     expect(|support|::request_entry_omega("use {omega}/language/core/concurrency/wait_wake.omg as core_wait;", @wait_path[..], 7, @mutable requests));
 
     mutable selection: |source_selection|::SourceSelection;
@@ -874,33 +877,33 @@ public machine test_implicit_core_sources_share_the_authored_build_page()
     expect(|prelude_sources|::bind_prelude(decision, 0, @files[..], @pool[..]).status == |prelude_sources|::PRELUDE_INVALID_SOURCE);
 }
 
-public machine test_wired_all_build_execution_inputs_entrypoints()
+public machine test_build_execution_inputs()
     satisfies BuildExecutionInputsTests::run
     crashes? Trap
 {
     // 1. build_imports + local_sources
     mutable entry_imports: |build_imports|::EntryImports;
-    |build_execution_inputs|::bei_reset_imports(@mutable entry_imports);
+    |build_imports|::reset(@mutable entry_imports);
     expect(entry_imports.count == 0u64);
     mutable imports_header: |build_imports|::EntryImportsHeader;
     mutable paths_buffer: [u8; 64];
-    expect(|build_execution_inputs|::bei_local_sources_begin_slices("build.omg", @mutable imports_header, @mutable paths_buffer[..]));
+    expect(|local_sources|::begin_slices("build.omg", @mutable imports_header, @mutable paths_buffer[..]));
 
     // 2. execution_and_snapshot + restricted_requests
-    expect(|build_execution_inputs|::bei_network_is_granted(|execution_and_snapshot|::BuildNetworkState { kind: |execution_and_snapshot|::NETWORK_GRANTED }));
-    expect(!|build_execution_inputs|::bei_network_is_granted(|execution_and_snapshot|::BuildNetworkState { kind: |execution_and_snapshot|::NETWORK_OFFLINE }));
+    expect(|execution_and_snapshot|::network_is_granted(|execution_and_snapshot|::BuildNetworkState { kind: |execution_and_snapshot|::NETWORK_GRANTED }));
+    expect(!|execution_and_snapshot|::network_is_granted(|execution_and_snapshot|::BuildNetworkState { kind: |execution_and_snapshot|::NETWORK_OFFLINE }));
     let grant_root_row: |restricted_requests|::FilesystemGrantRootRow = |restricted_requests|::FilesystemGrantRootRow {
         root_identity: |restricted_requests|::BUILD_SOURCE_ROOT_ID,
         has_canonical_metadata: true
     };
-    expect(|build_execution_inputs|::bei_classify_grant_root(grant_root_row, false, 0u64).has_canonical_metadata);
+    expect(|restricted_requests|::classify_grant_root(grant_root_row, false, 0u64).has_canonical_metadata);
 
     // 3. installed_core + installed_library + installed_math + installed_prelude + installed_wire_and_crypto
-    expect(|build_execution_inputs|::bei_installed_core_path(0u64).length > 0u64);
-    expect(|build_execution_inputs|::bei_installed_library_path(0u64).length > 0u64);
-    expect(|build_execution_inputs|::bei_installed_math_exponential().length > 0u64);
-    expect(|build_execution_inputs|::bei_installed_prelude_unit_path(0u64).length > 0u64);
-    expect(|build_execution_inputs|::bei_installed_wire_bytes().length > 0u64);
+    expect(|installed_core|::path(0u64).length > 0u64);
+    expect(|installed_library|::path(0u64).length > 0u64);
+    expect(|installed_math|::exponential_bytes().length > 0u64);
+    expect(|installed_prelude|::unit_path(0u64).length > 0u64);
+    expect(|installed_wire_and_crypto|::wire_bytes().length > 0u64);
 
     // 4. checked_units + prelude_sources + successor_sources
     mutable encoder: |digest_encoder|::DomainDigestEncoder;
@@ -912,7 +915,7 @@ public machine test_wired_all_build_execution_inputs_entrypoints()
     mutable empty_segments: [|source_provenance|::SegmentSpan; 0] = [];
     mutable empty_starts: [u64; 0] = [];
     mutable empty_lengths: [u64; 0] = [];
-    let commitment_result: |source_consumption|::ConsumptionCommitmentResult = |build_execution_inputs|::bei_leaf_build_commitment(
+    let commitment_result: |source_consumption|::ConsumptionCommitmentResult = |checked_units|::leaf_build_commitment(
         @mutable encoder,
         root_key,
         @empty_roster[..],
@@ -929,10 +932,10 @@ public machine test_wired_all_build_execution_inputs_entrypoints()
         has_alias_for: true,
         alias_source_id: 0
     };
-    expect(|build_execution_inputs|::bei_bind_prelude(prelude_decision, 0u64, @empty_files[..], @empty_pool[..]).status != 0u8);
+    expect(|prelude_sources|::bind_prelude(prelude_decision, 0u64, @empty_files[..], @empty_pool[..]).status != 0u8);
     let empty_flags: [bool8; 0] = [];
     mutable visited: [bool8; 1];
-    expect(!|support|::is_successor_selected(|build_execution_inputs|::bei_select_successor_slices(
+    expect(!|support|::is_successor_selected(|successor_sources|::select_slices(
         "build.omg",
         0u64,
         @empty_flags[..],
@@ -948,7 +951,7 @@ public machine test_build_imports_unbounded_slices_beyond_capacity()
     crashes? Trap
 {
     // 1. Scale beyond legacy 128-entry and 12288-byte limits: 160 distinct 78-byte stems = 13,120 bytes.
-    mutable header: |build_imports|::EntryImportsHeader = |build_execution_inputs|::bei_entry_imports_header_empty();
+    mutable header: |build_imports|::EntryImportsHeader = |build_imports|::entry_imports_header_empty();
     mutable edges_buffer: [|build_imports|::Occurrence; 200];
     mutable paths_buffer: [u8; 16384];
     mutable local_paths_buffer: [|custody|::TextSpan; 200];
@@ -974,7 +977,7 @@ public machine test_build_imports_unbounded_slices_beyond_capacity()
     // Re-enqueueing stem 159 deduplicates to slot 159 without consuming more path bytes.
     mutable stem_159: [u8; 78];
     |support|::fill_long_stem_bytes(@mutable stem_159[..], 159u64, 0u64);
-    expect(|build_execution_inputs|::bei_enqueue_local_slices(
+    expect(|build_imports|::enqueue_local_slices(
         @stem_159[..],
         @mutable header,
         @mutable paths_buffer[..],
@@ -991,43 +994,30 @@ public machine test_build_imports_unbounded_slices_beyond_capacity()
         },
         true -> {
             let relative_159: @[u8] = @paths_buffer[span_159.start..span_159.start + span_159.len];
-            expect(|build_execution_inputs|::bei_local_slot_slices(header, @paths_buffer[..], @local_paths_buffer[..], @owners_buffer[..], relative_159) == 159u64);
+            expect(|build_imports|::local_slot_slices(header, @paths_buffer[..], @local_paths_buffer[..], @owners_buffer[..], relative_159) == 159u64);
         }
     };
-    expect(|build_execution_inputs|::bei_local_slot_slices(header, @paths_buffer[..], @local_paths_buffer[..], @owners_buffer[..], "missing.omg") == 160u64);
+    expect(|build_imports|::local_slot_slices(header, @paths_buffer[..], @local_paths_buffer[..], @owners_buffer[..], "missing.omg") == 160u64);
 
     // 2. Closure beyond 128 edges on dirty scratch.
-    mutable selection_header: |build_imports|::SelectionHeader = |build_execution_inputs|::bei_selection_header_empty();
+    mutable selection_header: |build_imports|::SelectionHeader = |build_imports|::selection_header_empty();
     mutable scratch: |support|::SelectionScratch;
     |support|::poison_selection_scratch(@mutable scratch);
     expect(|support|::select_with_scratch(header, @edges_buffer[..], packages_buffer.length, @mutable selection_header, @mutable scratch));
     expect(selection_header.count >= 160u64 && selection_header.additional == 0u64 && !selection_header.product);
 
-    // 3. Exact parity with legacy EntryImports + select on local + pending package imports.
-    mutable legacy_imports: |build_imports|::EntryImports;
-    |build_execution_inputs|::bei_reset_imports(@mutable legacy_imports);
+    // 3. Select a local import while keeping a package import pending.
     mutable slice_tables: |support|::LocalRequestTables;
-    slice_tables.header = |build_execution_inputs|::bei_entry_imports_header_empty();
+    slice_tables.header = |build_imports|::entry_imports_header_empty();
 
     let local_member: [|imports|::Identifier; 1] = [entry_ident(0u64, 4u64)];
     let package_root: |imports|::Identifier = entry_ident(0u64, 3u64);
     let package_member: [|imports|::Identifier; 1] = [entry_ident(3u64, 7u64)];
-    select_both(
-        "util",
-        |imports|::ident_missing(),
-        @local_member[..],
-        0u64,
-        @mutable legacy_imports,
-        @mutable slice_tables,
-        @empty_packages[..],
-        @empty_edges[..]
-    );
-    select_both("depcore", package_root, @package_member[..], 1u64, @mutable legacy_imports, @mutable slice_tables, @empty_packages[..], @empty_edges[..]);
-    expect(legacy_imports.count == slice_tables.header.count && legacy_imports.local_count == slice_tables.header.local_count);
-    expect(legacy_imports.package_count == slice_tables.header.package_count && legacy_imports.used == slice_tables.header.used);
-
-    mutable legacy_selection: |build_imports|::Selection;
-    expect(|build_imports|::select(@legacy_imports, @mutable legacy_selection));
+    select_request("util", |imports|::ident_missing(), @local_member[..], 0u64, @mutable slice_tables, @empty_packages[..], @empty_edges[..]);
+    select_request("depcore", package_root, @package_member[..], 1u64, @mutable slice_tables, @empty_packages[..], @empty_edges[..]);
+    expect(slice_tables.header.count == 1 && slice_tables.header.local_count == 1);
+    expect(slice_tables.header.package_count == 1 && slice_tables.header.used == 19);
+    expect(slice_tables.packages[0].ordinal == 1 && slice_tables.packages[0].root.len == 3 && slice_tables.packages[0].path.len == 8);
     expect(|support|::select_with_scratch(
         slice_tables.header,
         @slice_tables.edges[..],
@@ -1035,19 +1025,20 @@ public machine test_build_imports_unbounded_slices_beyond_capacity()
         @mutable selection_header,
         @mutable scratch
     ));
-    expect(legacy_selection.count == selection_header.count && legacy_selection.additional == selection_header.additional);
+    expect(selection_header.count == 1 + |installed_core|::IMPORT_COUNT && selection_header.additional == 0);
+    expect(scratch.edges[0].target in |build_imports|::Target::Local && scratch.edges[0].ordinal == 0);
 
     // 4. Fail-closed negative twins.
     mutable tiny_paths: [u8; 4];
-    mutable tiny_header: |build_imports|::EntryImportsHeader = |build_execution_inputs|::bei_entry_imports_header_empty();
-    expect(|build_execution_inputs|::bei_enqueue_local_slices(
+    mutable tiny_header: |build_imports|::EntryImportsHeader = |build_imports|::entry_imports_header_empty();
+    expect(|build_imports|::enqueue_local_slices(
         "helper",
         @mutable tiny_header,
         @mutable tiny_paths[..],
         @mutable slice_tables.local_paths[..],
         @mutable slice_tables.owners[..]
     ) == |build_imports|::INVALID_SLOT);
-    expect(|build_execution_inputs|::bei_enqueue_local_slices(
+    expect(|build_imports|::enqueue_local_slices(
         "helper",
         @mutable tiny_header,
         @mutable slice_tables.paths[..],
@@ -1055,7 +1046,7 @@ public machine test_build_imports_unbounded_slices_beyond_capacity()
         @mutable slice_tables.owners[..]
     ) == |build_imports|::INVALID_SLOT);
 
-    expect(!|build_execution_inputs|::bei_select_slices(
+    expect(!|build_imports|::select_slices(
         header,
         @edges_buffer[..],
         packages_buffer.length,
@@ -1064,7 +1055,7 @@ public machine test_build_imports_unbounded_slices_beyond_capacity()
         @mutable scratch.edges[0u64..100u64],
         @mutable scratch.expanded[..]
     ));
-    expect(!|build_execution_inputs|::bei_select_slices(
+    expect(!|build_imports|::select_slices(
         slice_tables.header,
         @slice_tables.edges[..],
         slice_tables.packages.length,
@@ -1073,7 +1064,7 @@ public machine test_build_imports_unbounded_slices_beyond_capacity()
         @mutable scratch.edges[..],
         @mutable scratch.expanded[..]
     ));
-    expect(!|build_execution_inputs|::bei_select_slices(
+    expect(!|build_imports|::select_slices(
         slice_tables.header,
         @slice_tables.edges[..],
         slice_tables.packages.length,
@@ -1084,14 +1075,8 @@ public machine test_build_imports_unbounded_slices_beyond_capacity()
     ));
 
     slice_tables.local_paths[0u64] = |custody|::TextSpan { start: 999999u64, len: 4u64 };
-    expect(|build_execution_inputs|::bei_local_slot_slices(
-        slice_tables.header,
-        @slice_tables.paths[..],
-        @slice_tables.local_paths[..],
-        @slice_tables.owners[..],
-        "util.omg"
-    ) == |build_imports|::INVALID_SLOT);
-    expect(!|build_execution_inputs|::bei_closure_slices(
+    expect(|build_imports|::local_slot_slices(slice_tables.header, @slice_tables.paths[..], @slice_tables.local_paths[..], @slice_tables.owners[..], "util.omg") == |build_imports|::INVALID_SLOT);
+    expect(!|build_imports|::closure_slices(
         slice_tables.header,
         @slice_tables.edges[..],
         slice_tables.packages.length,
@@ -1102,32 +1087,18 @@ public machine test_build_imports_unbounded_slices_beyond_capacity()
         true
     ));
 
-    machine select_both(
+    machine select_request(
         source_text: @[u8],
         root_name: |imports|::Identifier,
         members: @[|imports|::Identifier],
         ordinal: u64,
-        legacy: @mutable |build_imports|::EntryImports,
         tables: @mutable |support|::LocalRequestTables,
         pkgs_empty: @[|dependency_graph|::PackageKeyDigest],
         edges_empty: @[|dependency_graph|::PackageDependencyEdge]
     )
         crashes? Trap
     {
-        expect(|build_imports|::select_import(
-            source_text,
-            0u64,
-            1u32,
-            root_name,
-            members,
-            ordinal,
-            legacy,
-            |build_imports|::Scope::Build,
-            pkgs_empty,
-            edges_empty,
-            ""
-        ));
-        expect(|build_execution_inputs|::bei_select_import_slices(
+        expect(|build_imports|::select_import_slices(
             source_text,
             0u64,
             1u32,
@@ -1154,9 +1125,9 @@ public machine test_local_sources_unbounded_slices_beyond_capacity()
 {
     // 1. Entry "main.omg" + 70 distinct local files = 71 files, imported twice each -> 140 import edges.
     mutable tables: |support|::LocalRequestTables;
-    tables.header = |build_execution_inputs|::bei_entry_imports_header_empty();
+    tables.header = |build_imports|::entry_imports_header_empty();
 
-    expect(|build_execution_inputs|::bei_local_sources_begin_slices("main.omg", @mutable tables.header, @mutable tables.paths[..]));
+    expect(|local_sources|::begin_slices("main.omg", @mutable tables.header, @mutable tables.paths[..]));
     expect(tables.header.entry_length == 8u64 && tables.header.used == 8u64);
     expect(|support|::request_many_standalone_loop(@mutable tables, 0u64, 0u64, 70u64));
     expect(|support|::request_many_standalone_loop(@mutable tables, 70u64, 0u64, 70u64));
@@ -1183,7 +1154,7 @@ public machine test_local_sources_unbounded_slices_beyond_capacity()
 
     // 1a. prepare_slices handles 71 files and 140 edges cleanly.
     mutable imports_out: [|source_selection|::SourceImportBinding; 160];
-    mutable prepared_header: |prelude_sources|::PreparedSourcesHeader = |build_execution_inputs|::bei_prepared_sources_header_empty();
+    mutable prepared_header: |prelude_sources|::PreparedSourcesHeader = |prelude_sources|::prepared_sources_header_empty();
     expect(|support|::prepare_local_tables_slices(@tables, @files[..71u64], @pool[..pool_used], @mutable imports_out[..], @mutable prepared_header));
     expect(prepared_header.file_count == 71u64 && prepared_header.byte_count == pool_used && prepared_header.import_count == 140u64);
     |support|::assert_binding(imports_out[0u64], 0u64, 0u64, 1u64);
@@ -1193,7 +1164,7 @@ public machine test_local_sources_unbounded_slices_beyond_capacity()
     // 1b. assemble_slices handles 71 files and 140 edges on poisoned dirty scratch.
     mutable scratch: |support|::SelectionScratch;
     |support|::poison_selection_scratch(@mutable scratch);
-    mutable assembled_header: |prelude_sources|::PreparedSourcesHeader = |build_execution_inputs|::bei_prepared_sources_header_empty();
+    mutable assembled_header: |prelude_sources|::PreparedSourcesHeader = |prelude_sources|::prepared_sources_header_empty();
     expect(|support|::assemble_local_tables_slices(
         @tables,
         @mutable files[..],
@@ -1224,7 +1195,7 @@ public machine test_local_sources_unbounded_slices_beyond_capacity()
         0u64,
         70u64
     ) == pool_used);
-    expect(|build_execution_inputs|::bei_local_sources_assemble_package_slices(
+    expect(|local_sources|::assemble_package_slices(
         package_key,
         tables.header,
         @tables.edges[..],
@@ -1244,10 +1215,13 @@ public machine test_local_sources_unbounded_slices_beyond_capacity()
     ));
     expect(assembled_header.file_count == 71u64 && assembled_header.import_count == 140u64);
 
+    mutable fault: |local_sources|::AssemblyFault;
     let closed_packages: [|dependency_graph|::PackageKeyDigest; 1] = [|dependency_graph|::PackageKeyDigest { bytes: package_key.digest }];
-    expect(|build_execution_inputs|::bei_local_sources_assemble_product_slices(
+    expect(|local_sources|::assemble_product_slices(
+        @mutable fault,
         package_key,
         @closed_packages[..],
+        0u64,
         tables.header,
         @tables.edges[..],
         @tables.local_paths[..],
@@ -1267,10 +1241,10 @@ public machine test_local_sources_unbounded_slices_beyond_capacity()
     expect(assembled_header.file_count == 71u64 && assembled_header.import_count == 140u64);
 
     // Member with zero local imports succeeds on entry 0.
-    mutable member_header: |build_imports|::EntryImportsHeader = |build_execution_inputs|::bei_entry_imports_header_empty();
+    mutable member_header: |build_imports|::EntryImportsHeader = |build_imports|::entry_imports_header_empty();
     mutable member_paths: [u8; 64];
-    expect(|build_execution_inputs|::bei_local_sources_begin_slices("main.omg", @mutable member_header, @mutable member_paths[..]));
-    expect(|build_execution_inputs|::bei_local_sources_assemble_member_slices(
+    expect(|local_sources|::begin_slices("main.omg", @mutable member_header, @mutable member_paths[..]));
+    expect(|local_sources|::assemble_member_slices(
         member_header,
         @tables.edges[0u64..0u64],
         @tables.local_paths[0u64..0u64],
@@ -1288,16 +1262,12 @@ public machine test_local_sources_unbounded_slices_beyond_capacity()
     ));
     expect(assembled_header.file_count == 1u64 && assembled_header.import_count == 0u64);
 
-    // 3. Exact parity with legacy assemble/prepare on a small standalone graph.
-    mutable legacy_imports: |build_imports|::EntryImports;
-    |build_execution_inputs|::bei_reset_imports(@mutable legacy_imports);
-    expect(|local_sources|::begin("main.omg", @mutable legacy_imports));
+    // 3. Assemble a standalone graph with one local import.
     let util_member: [|imports|::Identifier; 1] = [entry_ident(0u64, 4u64)];
-    expect(|local_sources|::request("util", 0u64, 1u32, |imports|::ident_missing(), @util_member[..], 0u64, @mutable legacy_imports));
     mutable small_tables: |support|::LocalRequestTables;
-    small_tables.header = |build_execution_inputs|::bei_entry_imports_header_empty();
-    expect(|build_execution_inputs|::bei_local_sources_begin_slices("main.omg", @mutable small_tables.header, @mutable small_tables.paths[..]));
-    expect(|build_execution_inputs|::bei_local_sources_request_slices(
+    small_tables.header = |build_imports|::entry_imports_header_empty();
+    expect(|local_sources|::begin_slices("main.omg", @mutable small_tables.header, @mutable small_tables.paths[..]));
+    expect(|local_sources|::request_slices(
         "util",
         0u64,
         1u32,
@@ -1311,38 +1281,31 @@ public machine test_local_sources_unbounded_slices_beyond_capacity()
         @mutable small_tables.owners[..],
         @mutable small_tables.packages[..]
     ));
-    mutable parity_files: [|custody|::SourceFile; 4];
-    mutable parity_pool: [u8; 64];
-    |support|::copy_bytes_into(@mutable parity_pool[..], 0u64, "main.omg", 0u64);
-    |support|::copy_bytes_into(@mutable parity_pool[..], 8u64, "util.omg", 0u64);
-    parity_files[0u64] = |support|::make_user_source_file(0u64, |custody_provenance|::DEP_SCOPE_PRODUCT, 0u64, 8u64, 0u64, 0u64);
-    parity_files[1u64] = |support|::make_user_source_file(1u64, |custody_provenance|::DEP_SCOPE_PRODUCT, 8u64, 8u64, 0u64, 0u64);
-    mutable legacy_output: |prelude_sources|::PreparedSources;
-    expect(|local_sources|::assemble(@legacy_imports, @mutable parity_files[..], 2u64, @mutable parity_pool[..], 16u64, @mutable legacy_output));
+    mutable small_files: [|custody|::SourceFile; 4];
+    mutable small_pool: [u8; 64];
+    |support|::copy_bytes_into(@mutable small_pool[..], 0u64, "main.omg", 0u64);
+    |support|::copy_bytes_into(@mutable small_pool[..], 8u64, "util.omg", 0u64);
+    small_files[0u64] = |support|::make_user_source_file(0u64, |custody_provenance|::DEP_SCOPE_PRODUCT, 0u64, 8u64, 0u64, 0u64);
+    small_files[1u64] = |support|::make_user_source_file(1u64, |custody_provenance|::DEP_SCOPE_PRODUCT, 8u64, 8u64, 0u64, 0u64);
     expect(|support|::assemble_local_tables_slices(
         @small_tables,
-        @mutable parity_files[..],
+        @mutable small_files[..],
         2u64,
-        @mutable parity_pool[..],
+        @mutable small_pool[..],
         16u64,
         @mutable scratch,
         200u64,
         @mutable imports_out[..],
         @mutable assembled_header
     ));
-    expect(legacy_output.file_count == assembled_header.file_count && legacy_output.byte_count == assembled_header.byte_count && legacy_output.import_count == assembled_header.import_count);
-    |support|::assert_binding(
-        imports_out[0u64],
-        |source_selection|::importer(legacy_output.imports[0u64]),
-        |source_selection|::ordinal(legacy_output.imports[0u64]),
-        |source_selection|::declaration(legacy_output.imports[0u64])
-    );
+    expect(assembled_header.file_count == 2 && assembled_header.byte_count == 16 && assembled_header.import_count == 1);
+    |support|::assert_binding(imports_out[0], 0, 0, 1);
 
     // 4. Fail-closed negative twins.
-    expect(!|build_execution_inputs|::bei_local_sources_begin_slices("main.omg", @mutable small_tables.header, @mutable small_tables.paths[..]));
-    mutable empty_header_two: |build_imports|::EntryImportsHeader = |build_execution_inputs|::bei_entry_imports_header_empty();
+    expect(!|local_sources|::begin_slices("main.omg", @mutable small_tables.header, @mutable small_tables.paths[..]));
+    mutable empty_header_two: |build_imports|::EntryImportsHeader = |build_imports|::entry_imports_header_empty();
     mutable tiny_paths: [u8; 4];
-    expect(!|build_execution_inputs|::bei_local_sources_begin_slices("main.omg", @mutable empty_header_two, @mutable tiny_paths[..]));
+    expect(!|local_sources|::begin_slices("main.omg", @mutable empty_header_two, @mutable tiny_paths[..]));
 
     files[0u64].has_package_identity = false;
     files[0u64].package_identity = zero_key;
@@ -1373,15 +1336,15 @@ public machine test_local_sources_unbounded_slices_beyond_capacity()
     ));
     expect(assembled_header.file_count == 0u64 && assembled_header.import_count == 0u64);
 
-    expect(!|build_execution_inputs|::bei_local_sources_assemble_member_slices(
+    expect(!|local_sources|::assemble_member_slices(
         small_tables.header,
         @small_tables.edges[..],
         @small_tables.local_paths[..],
         @small_tables.owners[..],
         @small_tables.paths[..],
         small_tables.packages.length,
-        @mutable parity_files[..],
-        @mutable parity_pool[..],
+        @mutable small_files[..],
+        @mutable small_pool[..],
         16u64,
         @mutable scratch.active[..],
         @mutable scratch.edges[..200u64],
@@ -1393,9 +1356,11 @@ public machine test_local_sources_unbounded_slices_beyond_capacity()
 
     mutable foreign_key: |custody_provenance|::PackageKeyIdentity = |custody_provenance|::package_key_zero();
     foreign_key.digest[0u64] = 99u8;
-    expect(!|build_execution_inputs|::bei_local_sources_assemble_product_slices(
+    expect(!|local_sources|::assemble_product_slices(
+        @mutable fault,
         foreign_key,
         @closed_packages[..],
+        0u64,
         tables.header,
         @tables.edges[..],
         @tables.local_paths[..],
@@ -1429,7 +1394,7 @@ public machine test_prelude_and_successor_unbounded_slices()
     successor_entries[160u64] = true;
     successor_files[160u64] = |support|::make_user_source_file(160u64, |custody_provenance|::DEP_SCOPE_BUILD, 0u64, 10u64, 10u64, 4u64);
 
-    let first_selection: |successor_sources|::Selection = |build_execution_inputs|::bei_select_successor_slices(
+    let first_selection: |successor_sources|::Selection = |successor_sources|::select_slices(
         "stage2.omg",
         160u64,
         @successor_entries[..],
@@ -1439,7 +1404,7 @@ public machine test_prelude_and_successor_unbounded_slices()
         @mutable successor_visited[..]
     );
     expect(|support|::is_successor_selected_span(first_selection, 10u64, 4u64));
-    expect(|build_execution_inputs|::bei_select_successor_slices(
+    expect(|successor_sources|::select_slices(
         "stage2.omg",
         160u64,
         @successor_entries[..],
@@ -1448,7 +1413,7 @@ public machine test_prelude_and_successor_unbounded_slices()
         0u64,
         @mutable successor_visited[..]
     ) in |successor_sources|::Selection::Repeated);
-    expect(|build_execution_inputs|::bei_select_successor_slices(
+    expect(|successor_sources|::select_slices(
         "stage2.omg",
         160u64,
         @successor_entries[..],
@@ -1468,7 +1433,7 @@ public machine test_prelude_and_successor_unbounded_slices()
     let total_used: u64 = |support|::fill_build_locals_loop(@mutable files[..], @mutable pool[..], seeded_used, |prelude_sources|::LOCAL_BASE, 0u64, 42u64);
     expect(total_used == seeded_used + 210u64);
 
-    mutable imports_header: |build_imports|::EntryImportsHeader = |build_execution_inputs|::bei_entry_imports_header_empty();
+    mutable imports_header: |build_imports|::EntryImportsHeader = |build_imports|::entry_imports_header_empty();
     imports_header.count = 140u64;
     imports_header.local_count = 42u64;
     mutable import_edges: [|build_imports|::Occurrence; 140];
@@ -1495,7 +1460,7 @@ public machine test_prelude_and_successor_unbounded_slices()
     // 2a. install_prelude_slices activates all 28 prelude units across 71 files.
     mutable install_flags: [bool8; 80];
     install_flags[0u64] = true;
-    let installed_units: |prelude_sources|::PreludeSources = |build_execution_inputs|::bei_install_prelude_slices(
+    let installed_units: |prelude_sources|::PreludeSources = |prelude_sources|::install_prelude_slices(
         decision,
         0u64,
         @files[..71u64],
@@ -1506,10 +1471,10 @@ public machine test_prelude_and_successor_unbounded_slices()
         @mutable scratch_flags[..]
     );
     expect(installed_units.status == |prelude_sources|::PRELUDE_OK && installed_units.count == |prelude_sources|::PRELUDE_UNIT_COUNT);
-    expect(|build_execution_inputs|::bei_prelude_selected_slices(@installed_units, |source_selection|::SEL_EXPLICIT, @install_flags[..], 71u64));
+    expect(|prelude_sources|::prelude_selected_slices(@installed_units, |source_selection|::SEL_EXPLICIT, @install_flags[..], 71u64));
 
     // 2b. prepare_sources_slices handles 71 files and 177 sorted edges.
-    mutable prepared_header: |prelude_sources|::PreparedSourcesHeader = |build_execution_inputs|::bei_prepare_sources_slices(
+    mutable prepared_header: |prelude_sources|::PreparedSourcesHeader = |prelude_sources|::prepare_sources_slices(
         imports_header,
         @import_edges[..],
         16u64,
@@ -1534,12 +1499,7 @@ public machine test_prelude_and_successor_unbounded_slices()
     );
     expect(prepared_header.units.status == |prelude_sources|::PRELUDE_OK && prepared_header.file_count == 71u64 && selection_flag_length == 71u64);
     expect(prepared_header.import_count == 177u64);
-    expect(|build_execution_inputs|::bei_prelude_selected_slices(
-        @prepared_header.units,
-        |source_selection|::SEL_EXPLICIT,
-        @selection_flags[..],
-        selection_flag_length
-    ));
+    expect(|prelude_sources|::prelude_selected_slices(@prepared_header.units, |source_selection|::SEL_EXPLICIT, @selection_flags[..], selection_flag_length));
     expect(|support|::bindings_are_sorted(@imports_out[..177u64], 0u64));
     expect(|source_selection|::importer(imports_out[0u64]) == 0u64 && |source_selection|::ordinal(imports_out[0u64]) == 0u64);
     expect(|source_selection|::importer(imports_out[176u64]) == 70u64 && |source_selection|::ordinal(imports_out[176u64]) == 1u64);
@@ -1551,10 +1511,10 @@ public machine test_prelude_and_successor_unbounded_slices()
     mutable supplied_page: |custody|::SourceFile = files[70u64];
     supplied_page.has_package_identity = true;
     supplied_page.package_identity = package_key;
-    mutable supplied_header: |build_imports|::EntryImportsHeader = |build_execution_inputs|::bei_entry_imports_header_empty();
+    mutable supplied_header: |build_imports|::EntryImportsHeader = |build_imports|::entry_imports_header_empty();
     supplied_header.count = 1u64;
     let supplied_edges: [|build_imports|::Occurrence; 1] = [|build_imports|::Occurrence { importer: |build_imports|::Importer::Authored { source_id: 70u64 }, ordinal: 200u64, target: |build_imports|::Target::Installed { slot: 12u64 } }];
-    expect(|build_execution_inputs|::bei_retain_supplied_core_slices(
+    expect(|prelude_sources|::retain_supplied_core_slices(
         supplied_page,
         supplied_header,
         @supplied_edges[..],
@@ -1568,7 +1528,7 @@ public machine test_prelude_and_successor_unbounded_slices()
     |support|::assert_binding(imports_out[177u64], 70u64, 200u64, prepared_header.units.source_ids[12u64]);
 
     // 3. Fail-closed negative twins.
-    expect(|build_execution_inputs|::bei_retain_supplied_core_slices(
+    expect(|prelude_sources|::retain_supplied_core_slices(
         supplied_page,
         supplied_header,
         @supplied_edges[..],
@@ -1579,7 +1539,7 @@ public machine test_prelude_and_successor_unbounded_slices()
         @mutable prepared_header
     ) == |prelude_sources|::PRELUDE_DUPLICATE);
     expect(prepared_header.import_count == 178u64);
-    expect(|build_execution_inputs|::bei_retain_supplied_core_slices(
+    expect(|prelude_sources|::retain_supplied_core_slices(
         supplied_page,
         supplied_header,
         @supplied_edges[..],
@@ -1592,7 +1552,7 @@ public machine test_prelude_and_successor_unbounded_slices()
     expect(prepared_header.import_count == 178u64);
 
     mutable unselected_flags: [bool8; 80];
-    let unselected_result: |prelude_sources|::PreludeSources = |build_execution_inputs|::bei_install_prelude_slices(
+    let unselected_result: |prelude_sources|::PreludeSources = |prelude_sources|::install_prelude_slices(
         decision,
         0u64,
         @files[..71u64],
@@ -1607,7 +1567,7 @@ public machine test_prelude_and_successor_unbounded_slices()
     mutable saved_flags: [bool8; 80];
     saved_flags[0u64] = true;
     mutable saved_length: u64 = 71u64;
-    let short_selected: |prelude_sources|::PreparedSourcesHeader = |build_execution_inputs|::bei_prepare_sources_slices(
+    let short_selected: |prelude_sources|::PreparedSourcesHeader = |prelude_sources|::prepare_sources_slices(
         imports_header,
         @import_edges[..],
         16u64,

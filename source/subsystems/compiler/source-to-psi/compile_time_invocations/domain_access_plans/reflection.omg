@@ -626,6 +626,11 @@ public machine dependency_scope_compatible(
     domain_scope == DEPENDENCY_SCOPE_NONE || description_scope == DEPENDENCY_SCOPE_NONE || description_scope == domain_scope
 }
 
+public data ValuePair [copy] {
+    left: u32;
+    right: u32;
+}
+
 data PushPairsOutcome [copy] {
     ok: bool8;
     next_stack_length: u64;
@@ -638,16 +643,15 @@ machine push_field_pairs_loop(
     right_start: u64,
     field_count: u64,
     field_index: u64,
-    left_stack: @mutable [u32],
-    right_stack: @mutable [u32],
+    stack: @mutable [ValuePair],
     stack_length: u64
 ) -> PushPairsOutcome
     reaches none
     requires left_start <= fields.length && field_count <= fields.length - left_start
     requires right_start <= fields.length && field_count <= fields.length - right_start
     requires field_index <= field_count
-    requires stack_length <= left_stack.length && stack_length <= right_stack.length
-    ensures result.next_stack_length <= left_stack.length && result.next_stack_length <= right_stack.length
+    requires stack_length <= stack.length
+    ensures result.next_stack_length <= stack.length
     terminates by field_count - field_index
 {
     let outcome: PushPairsOutcome = match field_index < field_count {
@@ -655,22 +659,11 @@ machine push_field_pairs_loop(
         true -> {
             let left_slot: NamedFieldSlot = fields[left_start + field_index];
             let right_slot: NamedFieldSlot = fields[right_start + field_index];
-            match byte_spans_equal(byte_pool, left_slot.field_name, byte_pool, right_slot.field_name) && stack_length < left_stack.length && stack_length < right_stack.length {
+            match byte_spans_equal(byte_pool, left_slot.field_name, byte_pool, right_slot.field_name) && stack_length < stack.length {
                 false -> PushPairsOutcome { ok: false, next_stack_length: stack_length },
                 true -> {
-                    left_stack[stack_length] = left_slot.value_node;
-                    right_stack[stack_length] = right_slot.value_node;
-                    push_field_pairs_loop(
-                        fields,
-                        byte_pool,
-                        left_start,
-                        right_start,
-                        field_count,
-                        field_index + 1u64,
-                        left_stack,
-                        right_stack,
-                        stack_length + 1u64
-                    )
+                    stack[stack_length] = ValuePair { left: left_slot.value_node, right: right_slot.value_node };
+                    push_field_pairs_loop(fields, byte_pool, left_start, right_start, field_count, field_index + 1u64, stack, stack_length + 1u64)
                 }
             }
         }
@@ -684,36 +677,28 @@ machine push_array_pairs_loop(
     right_start: u64,
     element_count: u64,
     element_index: u64,
-    left_stack: @mutable [u32],
-    right_stack: @mutable [u32],
+    stack: @mutable [ValuePair],
     stack_length: u64
 ) -> PushPairsOutcome
     reaches none
     requires left_start <= array_elements.length && element_count <= array_elements.length - left_start
     requires right_start <= array_elements.length && element_count <= array_elements.length - right_start
     requires element_index <= element_count
-    requires stack_length <= left_stack.length && stack_length <= right_stack.length
-    ensures result.next_stack_length <= left_stack.length && result.next_stack_length <= right_stack.length
+    requires stack_length <= stack.length
+    ensures result.next_stack_length <= stack.length
     terminates by element_count - element_index
 {
     let outcome: PushPairsOutcome = match element_index < element_count {
         false -> PushPairsOutcome { ok: true, next_stack_length: stack_length },
         true ->
-            match stack_length < left_stack.length && stack_length < right_stack.length {
+            match stack_length < stack.length {
                 false -> PushPairsOutcome { ok: false, next_stack_length: stack_length },
                 true -> {
-                    left_stack[stack_length] = array_elements[left_start + element_index];
-                    right_stack[stack_length] = array_elements[right_start + element_index];
-                    push_array_pairs_loop(
-                        array_elements,
-                        left_start,
-                        right_start,
-                        element_count,
-                        element_index + 1u64,
-                        left_stack,
-                        right_stack,
-                        stack_length + 1u64
-                    )
+                    stack[stack_length] = ValuePair {
+                        left: array_elements[left_start + element_index],
+                        right: array_elements[right_start + element_index]
+                    };
+                    push_array_pairs_loop(array_elements, left_start, right_start, element_count, element_index + 1u64, stack, stack_length + 1u64)
                 }
             }
     };
@@ -725,13 +710,12 @@ machine values_equal_worklist_loop(
     fields: @[NamedFieldSlot],
     array_elements: @[u32],
     byte_pool: @[u8],
-    left_stack: @mutable [u32],
-    right_stack: @mutable [u32],
+    stack: @mutable [ValuePair],
     stack_length: u64,
     remaining_steps: u64
 ) -> bool8
     reaches none
-    requires stack_length <= left_stack.length && stack_length <= right_stack.length
+    requires stack_length <= stack.length
     terminates by remaining_steps
 {
     let outcome: bool8 = match stack_length > 0u64 {
@@ -741,8 +725,8 @@ machine values_equal_worklist_loop(
                 false -> false,
                 true -> {
                     let popped_length: u64 = stack_length - 1u64;
-                    let left_position: u64 = left_stack[popped_length] as u64;
-                    let right_position: u64 = right_stack[popped_length] as u64;
+                    let left_position: u64 = stack[popped_length].left as u64;
+                    let right_position: u64 = stack[popped_length].right as u64;
                     match left_position < nodes.length && right_position < nodes.length {
                         false -> false,
                         true -> {
@@ -765,8 +749,7 @@ machine values_equal_worklist_loop(
                                                         right_node.payload_start,
                                                         left_node.payload_length,
                                                         0u64,
-                                                        left_stack,
-                                                        right_stack,
+                                                        stack,
                                                         popped_length
                                                     );
                                                     match pushed.ok {
@@ -777,8 +760,7 @@ machine values_equal_worklist_loop(
                                                                 fields,
                                                                 array_elements,
                                                                 byte_pool,
-                                                                left_stack,
-                                                                right_stack,
+                                                                stack,
                                                                 pushed.next_stack_length,
                                                                 remaining_steps - 1u64
                                                             )
@@ -799,8 +781,7 @@ machine values_equal_worklist_loop(
                                                                 right_node.payload_start,
                                                                 left_node.payload_length,
                                                                 0u64,
-                                                                left_stack,
-                                                                right_stack,
+                                                                stack,
                                                                 popped_length
                                                             );
                                                             match pushed.ok {
@@ -811,8 +792,7 @@ machine values_equal_worklist_loop(
                                                                         fields,
                                                                         array_elements,
                                                                         byte_pool,
-                                                                        left_stack,
-                                                                        right_stack,
+                                                                        stack,
                                                                         pushed.next_stack_length,
                                                                         remaining_steps - 1u64
                                                                     )
@@ -830,8 +810,7 @@ machine values_equal_worklist_loop(
                                                                         fields,
                                                                         array_elements,
                                                                         byte_pool,
-                                                                        left_stack,
-                                                                        right_stack,
+                                                                        stack,
                                                                         popped_length,
                                                                         remaining_steps - 1u64
                                                                     )
@@ -847,8 +826,7 @@ machine values_equal_worklist_loop(
                                                                                 fields,
                                                                                 array_elements,
                                                                                 byte_pool,
-                                                                                left_stack,
-                                                                                right_stack,
+                                                                                stack,
                                                                                 popped_length,
                                                                                 remaining_steps - 1u64
                                                                             )
@@ -864,8 +842,7 @@ machine values_equal_worklist_loop(
                                                                                         fields,
                                                                                         array_elements,
                                                                                         byte_pool,
-                                                                                        left_stack,
-                                                                                        right_stack,
+                                                                                        stack,
                                                                                         popped_length,
                                                                                         remaining_steps - 1u64
                                                                                     )
@@ -892,44 +869,16 @@ public machine values_equal(
     byte_pool: @[u8],
     left_node_index: u32,
     right_node_index: u32,
+    stack: @mutable [ValuePair],
     remaining_steps: u64
 ) -> bool8
     reaches none
 {
-    mutable left_stack: [u32; 64];
-    mutable right_stack: [u32; 64];
-    values_equal_with_scratch(
-        nodes,
-        fields,
-        array_elements,
-        byte_pool,
-        left_node_index,
-        right_node_index,
-        @mutable left_stack[..],
-        @mutable right_stack[..],
-        remaining_steps
-    )
-}
-
-public machine values_equal_with_scratch(
-    nodes: @[ValueNode],
-    fields: @[NamedFieldSlot],
-    array_elements: @[u32],
-    byte_pool: @[u8],
-    left_node_index: u32,
-    right_node_index: u32,
-    left_stack: @mutable [u32],
-    right_stack: @mutable [u32],
-    remaining_steps: u64
-) -> bool8
-    reaches none
-{
-    let outcome: bool8 = match left_stack.length == 0u64 || right_stack.length == 0u64 {
+    let outcome: bool8 = match stack.length == 0u64 {
         true -> false,
         false -> {
-            left_stack[0u64] = left_node_index;
-            right_stack[0u64] = right_node_index;
-            values_equal_worklist_loop(nodes, fields, array_elements, byte_pool, left_stack, right_stack, 1u64, remaining_steps)
+            stack[0u64] = ValuePair { left: left_node_index, right: right_node_index };
+            values_equal_worklist_loop(nodes, fields, array_elements, byte_pool, stack, 1u64, remaining_steps)
         }
     };
     outcome

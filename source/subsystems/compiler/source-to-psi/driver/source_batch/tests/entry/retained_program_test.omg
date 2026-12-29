@@ -1,5 +1,6 @@
 use driver/source_batch/tests/envelope_test_helpers.omg;
 use driver/source_batch/tests/test_helpers.omg;
+use driver/source_batch/complexity.omg;
 use driver/source_batch/inspection.omg;
 use source_to_psi_envelope.omg as frontend;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage;
@@ -300,6 +301,43 @@ machine release_storage(
 ) {
     let { application, .. } = move storage;
     |frontend|::application_publication_workspace_release(move application);
+}
+
+public machine test_complexity_extraction_reuses_only_the_current_program(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    |frontend|::request_complexity(work);
+    inspect("machine step() {} machine main() { step(); }", work);
+    let previous: u64 = work.analysis.graph.machines.length;
+    |test_helpers|::require_true(|frontend|::parse_through_check_text("machine", work) in |frontend|::ParseThroughCheckResult::ParseFailed);
+    |test_helpers|::require_true(|frontend|::complexity_result(work) in |complexity|::Extraction::Invalid);
+    inspect("machine main() {}", work);
+    |test_helpers|::require_true(work.analysis.graph.machines.length < previous);
+
+    machine inspect(
+        source: @[u8],
+        work: @mutable |frontend|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        |test_helpers|::require_true(|frontend|::parse_through_check_text(source, work) in |frontend|::ParseThroughCheckResult::Complete);
+        |test_helpers|::require_true(|complexity|::collect_wave(@work.lowered, @work.resolved, @mutable work.analysis));
+        match work.analysis.state {
+            |complexity|::Extraction::Ready { count } -> {
+                |test_helpers|::require_true(count > 0 && count == work.lowered.machine_count as u64);
+                |test_helpers|::require_true(work.analysis.graph.machines.length == count && work.analysis.names.machine_ids.length == count);
+                |test_helpers|::require_true(work.analysis.names.name_starts.length == count && work.analysis.names.name_lengths.length == count);
+                |test_helpers|::require_true(work.analysis.graph.blocks.length == work.lowered.block_count as u64);
+                |test_helpers|::require_true(work.analysis.graph.operations.length == work.lowered.inst_count as u64);
+            },
+            _ -> {
+                crash Trap;
+            }
+        };
+    }
 }
 
 public machine test_application_publication_uses_the_selected_package(

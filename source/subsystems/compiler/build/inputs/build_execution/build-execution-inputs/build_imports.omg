@@ -309,23 +309,6 @@ public machine release_dynamic_entry_imports(
     |dynamic_buffer|::release::<PendingPackage>(move packages);
 }
 
-public data DynamicSelectionBuffers [linear] {
-    active: |dynamic_buffer|::DynamicBuffer<bool8>;
-    edges: |dynamic_buffer|::DynamicBuffer<Occurrence>;
-    expanded: |dynamic_buffer|::DynamicBuffer<bool8>;
-}
-
-public machine release_dynamic_selection_buffers(
-    buffers: DynamicSelectionBuffers
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    let { active, edges, expanded } = move buffers;
-    |dynamic_buffer|::release::<bool8>(move active);
-    |dynamic_buffer|::release::<Occurrence>(move edges);
-    |dynamic_buffer|::release::<bool8>(move expanded);
-}
-
 public machine imports_to_header(
     imports: @EntryImports
 ) -> EntryImportsHeader {
@@ -676,14 +659,7 @@ public machine select_import(
     edges: @[|graph|::PackageDependencyEdge],
     aliases: @[u8]
 ) -> bool8 {
-    mutable header: EntryImportsHeader = EntryImportsHeader {
-        capture_only: imports.capture_only,
-        count: imports.count,
-        used: imports.used,
-        entry_length: imports.entry_length,
-        local_count: imports.local_count,
-        package_count: imports.package_count
-    };
+    mutable header: EntryImportsHeader = imports_to_header(imports);
     let ok: bool8 = select_import_slices(
         source,
         source_id,
@@ -875,37 +851,12 @@ public machine enqueue_local(
     name: @[u8],
     imports: @mutable EntryImports
 ) -> u64 {
-    enqueue_member(name, 0, imports)
-}
-
-// A Build can select a declaration without a Product use occurrence.
-// Owner zero denotes the Product entry package, the others are the
-// one-based keys in the same closed graph used by ordinary imports.
-public machine enqueue_member(
-    name: @[u8],
-    owner: u64,
-    imports: @mutable EntryImports
-) -> u64 {
-    mutable header: EntryImportsHeader = EntryImportsHeader {
-        capture_only: imports.capture_only,
-        count: imports.count,
-        used: imports.used,
-        entry_length: imports.entry_length,
-        local_count: imports.local_count,
-        package_count: imports.package_count
-    };
-    let result: Reservation = reserve_slices(
-        name,
-        owner,
-        @mutable header,
-        @mutable imports.paths[..],
-        @mutable imports.local_paths[..],
-        @mutable imports.owners[..]
-    );
+    mutable header: EntryImportsHeader = imports_to_header(imports);
+    let result: u64 = enqueue_local_slices(name, @mutable header, @mutable imports.paths[..], @mutable imports.local_paths[..], @mutable imports.owners[..]);
     write_header_to_imports(imports, header);
-    transition result {
-        Reservation::Local { slot } -> slot,
-        _ -> IMPORT_CAPACITY
+    transition result == INVALID_SLOT {
+        true -> IMPORT_CAPACITY,
+        false -> result
     }
 }
 
@@ -1062,16 +1013,6 @@ public machine unit_source(
     }
 }
 
-// Every occurrence retains the import ordinal even when several aliases
-// select the same page.
-public data Selection {
-    product: bool8;
-    active: [bool8; CATALOG_FILE_COUNT];
-    additional: u64;
-    edges: [Occurrence; IMPORT_CAPACITY];
-    count: u64;
-}
-
 machine clear_bool_slice(
     destination: @mutable [bool8],
     index: u64,
@@ -1101,9 +1042,8 @@ public machine select_slices(
     closure_slices(entry_header, entry_edges, entry_package_capacity, selection_header, selection_active, selection_edges, expanded, false)
 }
 
-// Unbounded slice variant of `closure`. Lifts `IMPORT_CAPACITY` on `selection_edges`,
-// clears dirty `selection_active` and `expanded` scratch on entry, and verifies
-// caller scratch capacities (`>= CATALOG_FILE_COUNT`).
+// Retain each import ordinal, including aliases of the same page. Clear both
+// catalog scratch slices before expanding the current set of imports.
 public machine closure_slices(
     entry_header: EntryImportsHeader,
     entry_edges: @[Occurrence],
@@ -1315,38 +1255,6 @@ public machine closure_slices(
         };
         outcome
     }
-}
-
-public machine select(
-    entry: @EntryImports,
-    selection: @mutable Selection
-) -> bool8 {
-    closure(entry, selection, false)
-}
-
-// Product imports start from the used aliases only. In particular there is
-// no edge from a virtual Build namespace to an installed declaration.
-machine closure(
-    entry: @EntryImports,
-    selection: @mutable Selection,
-    product: bool8
-) -> bool8 {
-    mutable header: SelectionHeader = selection_header_empty();
-    mutable expanded: [bool8; CATALOG_FILE_COUNT];
-    let ok: bool8 = closure_slices(
-        imports_to_header(entry),
-        @entry.edges[..],
-        entry.packages.length,
-        @mutable header,
-        @mutable selection.active[..],
-        @mutable selection.edges[..],
-        @mutable expanded[..],
-        product
-    );
-    selection.product = header.product;
-    selection.additional = header.additional;
-    selection.count = header.count;
-    ok
 }
 
 // Recheck every catalog edge, including transitive edges and callers

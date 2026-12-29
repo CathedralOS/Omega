@@ -137,24 +137,7 @@ public machine test_packed_names_never_turn_a_longer_name_into_its_prefix(
     updated_row_112.sym_id = 4;
     expect(|lowered|::set_machines_at(@mutable workspace.program, 1, updated_row_112));
 
-    mutable bytes: [u8; 21];
-    mutable starts: [u64; 2];
-    mutable lengths: [u64; 2];
-    expect(|selection|::pack_display_names(@workspace.resolved, @workspace.program, @mutable bytes[..], @mutable starts[..], @mutable lengths[..]));
-    expect(starts[0] == 0 && lengths[0] == 10 && starts[1] == 10 && lengths[1] == 11);
-    expect(|symbols|::name_equals(@workspace.resolved.names, module, @bytes[..4]) == true);
-    expect(bytes[4] == 58 && bytes[5] == 58 && bytes[14] == 58 && bytes[15] == 58);
-    expect(|symbols|::name_equals(@workspace.resolved.names, short, @bytes[6..10]) == true);
-    expect(|symbols|::name_equals(@workspace.resolved.names, long, @bytes[16..]) == true);
-
-    compare_growing(workspace, @bytes[..]);
-
-    // A single missing byte used to produce a second "math::step".
-    expect(!|selection|::pack_display_names(@workspace.resolved, @workspace.program, @mutable bytes[..20], @mutable starts[..], @mutable lengths[..]));
-    expect(lengths[0] == 10 && lengths[1] == 0);
-    expect(!|selection|::pack_display_names(@workspace.resolved, @workspace.program, @mutable bytes[..], @mutable starts[..1], @mutable lengths[..]));
-    workspace.resolved.names.byte_len = 0;
-    expect(!|selection|::pack_display_names(@workspace.resolved, @workspace.program, @mutable bytes[..], @mutable starts[..], @mutable lengths[..]));
+    verify_display_names(workspace);
 }
 
 machine write_parent_chain(
@@ -204,9 +187,8 @@ public machine test_deep_path_requires_a_complete_parent_chain(
     expect(|selection|::first_product_machine(@workspace.resolved, @workspace.program) in |selection|::Selection::NotFound);
 }
 
-machine compare_growing(
-    workspace: @Workspace,
-    expected: @[u8]
+machine verify_display_names(
+    workspace: @mutable Workspace
 )
     crashes? Trap
 {
@@ -231,11 +213,16 @@ machine compare_growing(
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_lengths } -> {
                             mutable lengths: |dynamic_buffer|::DynamicBuffer<u64> = move raw_lengths;
-                            expect(|selection|::pack_growing(@workspace.resolved, @workspace.program, @mutable bytes, @mutable starts, @mutable lengths));
+                            expect(|selection|::pack_display_names(@workspace.resolved, @workspace.program, @mutable bytes, @mutable starts, @mutable lengths));
                             let offsets: @[u64] = |dynamic_buffer|::as_slice::<u64>(@starts);
                             let sizes: @[u64] = |dynamic_buffer|::as_slice::<u64>(@lengths);
                             expect(offsets.length == 2 && sizes.length == 2 && offsets[0] == 0 && offsets[1] == 10 && sizes[0] == 10 && sizes[1] == 11);
-                            expect(|slice|::bytes_equal(|dynamic_buffer|::as_slice::<u8>(@bytes), expected));
+                            expect(|slice|::bytes_equal(|dynamic_buffer|::as_slice::<u8>(@bytes), "math::stepmath::steps"));
+                            workspace.program.machine_count = 1;
+                            expect(|selection|::pack_display_names(@workspace.resolved, @workspace.program, @mutable bytes, @mutable starts, @mutable lengths));
+                            expect(starts.length == 1 && lengths.length == 1 && |slice|::bytes_equal(|dynamic_buffer|::as_slice::<u8>(@bytes), "math::step"));
+                            workspace.resolved.names.byte_len = 0;
+                            expect(!|selection|::pack_display_names(@workspace.resolved, @workspace.program, @mutable bytes, @mutable starts, @mutable lengths));
                             |dynamic_buffer|::release::<u64>(move lengths);
                         }
                     };

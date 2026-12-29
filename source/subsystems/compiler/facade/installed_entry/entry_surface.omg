@@ -285,8 +285,8 @@ machine encode_with_scratch(
     let root: |receiver|::Receiver = register(id_starts, id_lens, id_pool, @mutable cursors, application, path);
     let first: |receiver|::Receiver = parent(id_starts, id_lens, id_pool, @mutable cursors, |text|::text(@entries.items[1].owner));
     let second: |receiver|::Receiver = parent(id_starts, id_lens, id_pool, @mutable cursors, |text|::text(@entries.items[0].owner));
-    let argument: u32 = intern(id_starts, id_lens, id_pool, @mutable cursors, |text|::text(@calling.argument));
-    let policy: |receiver|::Receiver = register(id_starts, id_lens, id_pool, @mutable cursors, |text|::text(@calling.application), "Calling");
+    let argument: u32 = intern(id_starts, id_lens, id_pool, @mutable cursors, |dynamic_buffer|::as_slice::<u8>(@calling.argument));
+    let policy: |receiver|::Receiver = register(id_starts, id_lens, id_pool, @mutable cursors, |dynamic_buffer|::as_slice::<u8>(@calling.applied), "Calling");
     let outcome: u64 = match {
         !physical.ok || !semantic.ok || argument == 0 || root.trait_name == 0 -> 0,
         root.application == 0 || policy.application == 0 || first.application == 0 || second.application == 0 -> 0,
@@ -397,7 +397,7 @@ machine required_provider_pool_bytes(
     let owner_one: @[u8] = |text|::text(@entries.items[1].owner);
     let owner_zero_bytes: u64 = owner_zero.length +| parent_application_bytes(owner_zero);
     let owner_one_bytes: u64 = owner_one.length +| parent_application_bytes(owner_one);
-    let receiver_bytes: u64 = path.length +| application.length +| |text|::text(@calling.argument).length +| |text|::text(@calling.application).length +| 7u64 +| owner_zero_bytes +| owner_one_bytes;
+    let receiver_bytes: u64 = path.length +| application.length +| calling.argument.length +| calling.applied.length +| 7u64 +| owner_zero_bytes +| owner_one_bytes;
     let total: u64 = method_zero +| method_one +| receiver_bytes;
     let outcome: u64 = match total > SURFACE_POOL_SMALL {
         true -> total,

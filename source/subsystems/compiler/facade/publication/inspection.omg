@@ -94,32 +94,6 @@ public machine first_product_machine(
     selected(|driver|::first_product_machine(checked))
 }
 
-public machine pack_display_names(
-    checked: @|driver|::CheckedSource,
-    bytes: @mutable [u8],
-    starts: @mutable [u64],
-    lengths: @mutable [u64]
-) -> bool8 {
-    |driver|::pack_display_names(checked, bytes, starts, lengths)
-}
-
 public data ExtractionWorkspace = |complexity|::ExtractionWorkspace;
 
-public data Extraction [copy] {
-    case Invalid;
-    case Capacity;
-    case Names;
-    case Ready(count: u64);
-}
-
-public machine extract_complexity(
-    output: @ExtractionWorkspace
-) -> Extraction {
-    let outcome: Extraction = match output.state {
-        |complexity|::Extraction::Invalid -> Extraction::Invalid,
-        |complexity|::Extraction::Capacity -> Extraction::Capacity,
-        |complexity|::Extraction::Names -> Extraction::Names,
-        |complexity|::Extraction::Ready { count } -> Extraction::Ready { count: count }
-    };
-    outcome
-}
+public data Extraction = |complexity|::Extraction;
