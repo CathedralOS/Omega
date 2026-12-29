@@ -2,24 +2,82 @@
 
 use super::*;
 
-// Ground reduction can unfold a constructor dispatch whether its selected
-// value exits directly or is bound to an immutable local and returned intact.
-// Keep the two statement shapes exact so we never skip intervening work.
-struct ConstructorSelection {
-    subject: ExpressionHandle,
-    arms: Vec<(MatchPattern, ExpressionHandle)>,
+// Ground reduction, carrier functions, and proof scripts accept constructor
+// dispatches whether they exit directly via `transition` or bind an immutable
+// local `match` expression and return it intact. Keep the shapes exact so
+// intervening work is never skipped.
+pub(super) struct DispatchArm {
+    pub pattern: MatchPattern,
+    pub value: Option<ExpressionHandle>,
+    pub source_span: source_text::SourceSpan,
 }
 
-fn constructor_selection(
+pub(super) struct DispatchSelection {
+    pub leading_count: usize,
+    pub subject: Option<ExpressionHandle>,
+    pub arms: Box<[DispatchArm]>,
+}
+
+pub(super) fn match_expression_selection(
     syntax: &syntax_trees::SyntaxTrees,
-    state: &State,
-) -> Option<ConstructorSelection> {
-    let statements = syntax.items.statements(state.statements);
+    dispatch: syntax_trees::expression::TableMatchExpression,
+) -> Option<DispatchSelection> {
+    let values = &syntax.expressions;
+    let [capture] = values.match_captures(dispatch) else {
+        return None;
+    };
+    let rows = values.match_arms(dispatch.arms);
+    let mut arms = Vec::with_capacity(rows.len());
+    for arm in rows {
+        let [pattern] = values.match_patterns(arm.patterns) else {
+            return None;
+        };
+        if arm.guard.is_valid() {
+            return None;
+        }
+        arms.push(DispatchArm {
+            pattern: *pattern,
+            value: Some(arm.value),
+            source_span: arm.source_span,
+        });
+    }
+    Some(DispatchSelection {
+        leading_count: 0,
+        subject: Some(values.match_subject(*capture).subject),
+        arms: arms.into_boxed_slice(),
+    })
+}
+
+pub(super) fn terminal_dispatch_selection(
+    syntax: &syntax_trees::SyntaxTrees,
+    statements: &[syntax_trees::statement::StatementHandle],
+) -> Option<DispatchSelection> {
     let table = &syntax.statements;
-    if let [statement] = statements
-        && let StatementNode::Dispatch(handle) = table.statement(*statement)
+    if let Some((last, leading)) = statements.split_last()
+        && let StatementNode::Dispatch(handle) = table.statement(*last)
     {
         let dispatch = table.dispatch(*handle);
+        if dispatch.subjects.is_empty() {
+            let [arm] = dispatch.arms.as_ref() else {
+                return None;
+            };
+            if !matches!(arm.guard, TransitionGuardNode::Always) {
+                return None;
+            }
+            let pattern = arm
+                .patterns
+                .first()
+                .map_or(MatchPattern::Wildcard, |entry| entry.pattern);
+            return Some(DispatchSelection {
+                leading_count: leading.len(),
+                subject: None,
+                arms: Box::from([DispatchArm {
+                    pattern,
+                    value: table.transition_target(arm.target).expression(),
+                    source_span: arm.source_span,
+                }]),
+            });
+        }
         let [subject] = table.expression_handles(dispatch.subjects) else {
             return None;
         };
@@ -31,20 +89,25 @@ fn constructor_selection(
             if !matches!(arm.guard, TransitionGuardNode::Always) {
                 return None;
             }
-            arms.push((
-                pattern.pattern,
-                table.transition_target(arm.target).expression()?,
-            ));
+            arms.push(DispatchArm {
+                pattern: pattern.pattern,
+                value: table.transition_target(arm.target).expression(),
+                source_span: arm.source_span,
+            });
         }
-        return Some(ConstructorSelection {
-            subject: *subject,
-            arms,
+        return Some(DispatchSelection {
+            leading_count: leading.len(),
+            subject: Some(*subject),
+            arms: arms.into_boxed_slice(),
         });
     }
-    let [binding, completion] = statements else {
+    if statements.len() < 2 {
         return None;
-    };
-    let StatementNode::LocalData(handle) = table.statement(*binding) else {
+    }
+    let leading_count = statements.len() - 2;
+    let binding = statements[leading_count];
+    let completion = statements[leading_count + 1];
+    let StatementNode::LocalData(handle) = table.statement(binding) else {
         return None;
     };
     let local = table.local_data(*handle);
@@ -54,14 +117,19 @@ fn constructor_selection(
     {
         return None;
     }
-    let StatementNode::Transition(handle) = table.statement(*completion) else {
-        return None;
+    let returned = match table.statement(completion) {
+        StatementNode::Transition(handle) => {
+            let transfer = table.transition(*handle);
+            if !matches!(transfer.guard, TransitionGuardNode::Always)
+                || !transfer.patterns.is_empty()
+            {
+                return None;
+            }
+            table.transition_target(transfer.target).expression()?
+        }
+        StatementNode::Expression(expression) => *expression,
+        _ => return None,
     };
-    let transfer = table.transition(*handle);
-    if !matches!(transfer.guard, TransitionGuardNode::Always) || !transfer.patterns.is_empty() {
-        return None;
-    }
-    let returned = table.transition_target(transfer.target).expression()?;
     let values = &syntax.expressions;
     let ExpressionNode::Name {
         members,
@@ -79,24 +147,39 @@ fn constructor_selection(
     let ExpressionNode::Match(dispatch) = values.expression(local.initial_value) else {
         return None;
     };
-    let [capture] = values.match_captures(*dispatch) else {
-        return None;
-    };
-    let rows = values.match_arms(dispatch.arms);
-    let mut arms = Vec::with_capacity(rows.len());
-    for arm in rows {
-        let [pattern] = values.match_patterns(arm.patterns) else {
-            return None;
+    let mut selection = match_expression_selection(syntax, *dispatch)?;
+    selection.leading_count = leading_count;
+    Some(selection)
+}
+
+pub(super) fn find_variant_arm<'arms>(
+    context: &SideTableContext<'_>,
+    arms: &'arms [DispatchArm],
+    expected_variant: (u32, u32),
+) -> Option<&'arms DispatchArm> {
+    arms.iter().find(|arm| {
+        let head = match &arm.pattern {
+            MatchPattern::Value(head) => *head,
+            MatchPattern::Destructure(destructure) => destructure.head,
+            _ => return false,
         };
-        if arm.guard.is_valid() {
-            return None;
-        }
-        arms.push((*pattern, arm.value));
-    }
-    Some(ConstructorSelection {
-        subject: values.match_subject(*capture).subject,
-        arms,
+        context
+            .resolved
+            .expression_symbol(context.dense_index, head)
+            .and_then(|sym| context.resolved.variant_owner(sym))
+            .is_some_and(|(owner, ordinal)| (owner.raw(), ordinal) == expected_variant)
     })
+}
+
+fn constructor_selection(
+    syntax: &syntax_trees::SyntaxTrees,
+    state: &State,
+) -> Option<(ExpressionHandle, Box<[DispatchArm]>)> {
+    let selection = terminal_dispatch_selection(syntax, syntax.items.statements(state.statements))?;
+    if selection.leading_count != 0 {
+        return None;
+    }
+    Some((selection.subject?, selection.arms))
 }
 
 pub(super) fn entry<'a>(
@@ -577,8 +660,9 @@ impl Reader<'_, '_, '_> {
                 }
                 if self.inline_reduce
                     && !function.boundary
-                    && let Some(dispatch) = constructor_selection(syntax, state)
-                    && let Some(subject) = self.proof_value(dispatch.subject, &locals, depth + 1)
+                    && let Some((dispatch_subject, dispatch_arms)) =
+                        constructor_selection(syntax, state)
+                    && let Some(subject) = self.proof_value(dispatch_subject, &locals, depth + 1)
                 {
                     let selection = match &subject {
                         Value::Case { owner, ordinal } => Some(((*owner, *ordinal), &[][..])),
@@ -589,8 +673,8 @@ impl Reader<'_, '_, '_> {
                         _ => None,
                     };
                     if let Some((selected, fields)) = selection {
-                        for (pattern, body) in dispatch.arms {
-                            match &pattern {
+                        for arm in dispatch_arms.iter() {
+                            match &arm.pattern {
                                 MatchPattern::Value(head)
                                     if self.variant(*head)? == selected && fields.is_empty() => {}
                                 MatchPattern::Destructure(pattern)
@@ -612,7 +696,7 @@ impl Reader<'_, '_, '_> {
                                 }
                                 _ => continue,
                             }
-                            return self.proof_value(body, &locals, depth + 1);
+                            return self.proof_value(arm.value?, &locals, depth + 1);
                         }
                         return None;
                     }

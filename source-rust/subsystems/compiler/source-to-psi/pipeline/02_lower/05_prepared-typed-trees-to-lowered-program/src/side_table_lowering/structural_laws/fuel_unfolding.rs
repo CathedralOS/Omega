@@ -122,17 +122,15 @@ pub(super) fn is_dispatch_on_formal(
     state: &State,
     parameters: &[&syntax_trees::item::StateParameterNode],
 ) -> bool {
-    let Some(last) = syntax.items.statements(state.statements).last() else {
+    let Some(selection) =
+        terminal_dispatch_selection(syntax, syntax.items.statements(state.statements))
+    else {
         return false;
     };
-    let StatementNode::Dispatch(dispatch_h) = syntax.statements.statement(*last) else {
+    let Some(subject_expr) = selection.subject else {
         return false;
     };
-    let dispatch = syntax.statements.dispatch(*dispatch_h);
-    let [subject_expr] = syntax.statements.expression_handles(dispatch.subjects) else {
-        return false;
-    };
-    let ExpressionNode::Name { members, .. } = syntax.expressions.expression(*subject_expr) else {
+    let ExpressionNode::Name { members, .. } = syntax.expressions.expression(subject_expr) else {
         return false;
     };
     let [ident] = syntax.expressions.identifier_path_members(*members) else {
@@ -180,6 +178,25 @@ pub(super) fn expr_calls_machine(
             .struct_fields(syntax.expressions.struct_literal(*lit_handle).fields)
             .iter()
             .any(|field| expr_calls_machine(context, machine, machine_symbol, field.value)),
+        ExpressionNode::Match(dispatch) => {
+            syntax
+                .expressions
+                .match_captures(*dispatch)
+                .iter()
+                .any(|&capture| {
+                    expr_calls_machine(
+                        context,
+                        machine,
+                        machine_symbol,
+                        syntax.expressions.match_subject(capture).subject,
+                    )
+                })
+                || syntax
+                    .expressions
+                    .match_arms(dispatch.arms)
+                    .iter()
+                    .any(|arm| expr_calls_machine(context, machine, machine_symbol, arm.value))
+        }
         _ => false,
     }
 }
@@ -916,7 +933,14 @@ pub(super) fn lower_fuel_state_body<'syntax>(
     } = env;
     let syntax = context.syntax;
     let statements = syntax.items.statements(state.statements);
-    let (tail_statement, leading) = statements.split_last()?;
+    let terminal_dispatch = terminal_dispatch_selection(syntax, statements);
+    let (tail_statement, leading) = match &terminal_dispatch {
+        Some(selection) => (None, &statements[..selection.leading_count]),
+        None => {
+            let (tail, leading) = statements.split_last()?;
+            (Some(*tail), leading)
+        }
+    };
     let mut local_bindings = bindings.to_vec();
     let mut local_values = value_bindings.to_vec();
     let mut saved_citations = None;
@@ -993,50 +1017,276 @@ pub(super) fn lower_fuel_state_body<'syntax>(
             _ => return None,
         }
     }
-    let result = match syntax.statements.statement(*tail_statement) {
-        StatementNode::Transition(transfer_handle)
-            if {
-                let transfer = syntax.statements.transition(*transfer_handle);
-                matches!(transfer.guard, TransitionGuardNode::Always)
-                    && transfer.patterns.is_empty()
-            } =>
-        {
-            let transfer = syntax.statements.transition(*transfer_handle);
-            let expression = syntax
-                .statements
-                .transition_target(transfer.target)
-                .expression()?;
+    let result = if let Some(selection) = terminal_dispatch {
+        if let Some(subject_expr) = selection.subject {
+            let subject_term = lower_fuel_expr(
+                env.deeper(),
+                signature,
+                subject_expr,
+                &local_bindings,
+                &local_values,
+                mode,
+                in_progress,
+            )?;
+            let subject_operand = {
+                let mut reader = Reader {
+                    context,
+                    carrier,
+                    signature,
+                    binders: Vec::new(),
+                    applications: Vec::new(),
+                    declared_functions: Vec::new(),
+                    inline_reduce: true,
+                };
+                match reader.proof_value(subject_expr, &local_values, 0) {
+                    Some(Value::Term(operand)) => Some(operand),
+                    _ => None,
+                }
+            };
+            let carrier_type = signature.arena.insert(Term::Constant {
+                declaration: carrier.data,
+                levels: Vec::new(),
+            });
+            let outer = scope_types.len() as u32;
+            let mut landing = ret_ty;
+            for &ty in scope_types.iter().rev() {
+                landing = signature.arena.insert(Term::Pi {
+                    domain: ty,
+                    codomain: landing,
+                });
+            }
+            let inner_motive = signature.arena.insert(Term::Lambda {
+                domain: carrier_type,
+                body: landing,
+            });
+            let mut inner_branches = Vec::with_capacity(carrier.shape.cases());
+            for case_index in 0..carrier.shape.cases() {
+                let expected_variant = (carrier.symbol, u32::try_from(case_index).ok()?);
+                let arm = find_variant_arm(context, &selection.arms, expected_variant)?;
+                let target_expression = arm.value?;
+                let arity = carrier.shape.arity(case_index);
+                // Re-binding `scope_types` inside each branch keeps every outer variable
+                // at its exact index, matching `FunctionCases` reduction in Stage 06.
+                let mut arm_bindings = local_bindings.clone();
+                let mut arm_values = local_values.clone();
+                let prev_extra = match mode {
+                    FuelCallMode::Zero { extra_binders, .. } => *extra_binders,
+                    _ => 0,
+                };
+                if let MatchPattern::Destructure(destructure) = &arm.pattern {
+                    let case_field_names = carrier.case_fields(case_index);
+                    for (position, field_pattern) in syntax
+                        .expressions
+                        .match_fields(destructure.fields)
+                        .iter()
+                        .enumerate()
+                    {
+                        let field_name = field_pattern.member.as_str(syntax);
+                        let field_index = if field_name.is_empty() {
+                            (position < case_field_names.len()).then_some(position)?
+                        } else {
+                            case_field_names
+                                .iter()
+                                .position(|&expected| expected == field_name)?
+                        };
+                        let MatchFieldAction::Bind(ident) = &field_pattern.action else {
+                            continue;
+                        };
+                        let field_term = carrier.shape.field(
+                            &mut signature.arena,
+                            case_index,
+                            field_index as u32,
+                            outer,
+                        );
+                        arm_bindings.push((
+                            saved_subject_field_key(case_field_names[field_index]),
+                            field_term,
+                        ));
+                        arm_bindings.push((ident.as_str(syntax).to_owned(), field_term));
+                        arm_values.push((
+                            saved_subject_field_key(case_field_names[field_index]),
+                            Value::Term(Operand::CaseField(prev_extra + field_index)),
+                        ));
+                        arm_values.push((
+                            ident.as_str(syntax).to_owned(),
+                            Value::Term(Operand::CaseField(prev_extra + field_index)),
+                        ));
+                    }
+                }
+                let mut branch_scope_types =
+                    carrier
+                        .shape
+                        .field_types(&mut signature.arena, carrier.data, case_index);
+                branch_scope_types
+                    .extend(vec![landing; carrier.shape.hypotheses(case_index) as usize]);
+                branch_scope_types.extend(scope_types.iter().copied());
+                let mut saved_fact_shift = None;
+                if let FuelCallMode::Zero {
+                    formals_count,
+                    branch_facts,
+                    branch_citations,
+                    extra_binders,
+                    ..
+                } = mode
+                {
+                    let arity_u = arity as usize;
+                    saved_fact_shift = Some((
+                        *extra_binders,
+                        branch_facts.clone(),
+                        branch_citations.clone(),
+                    ));
+                    *extra_binders += arity_u;
+                    for fact in branch_facts.iter_mut() {
+                        *fact = shift(&mut signature.arena, *fact, 0, arity);
+                    }
+                    for citation in branch_citations.iter_mut() {
+                        for arg in &mut citation.arguments {
+                            *arg = shift(&mut signature.arena, *arg, 0, arity);
+                        }
+                    }
+                    if let Some(ref subj_op) = subject_operand {
+                        let subj_t = carrier.term_with_extra(
+                            signature,
+                            subj_op,
+                            *formals_count,
+                            *extra_binders,
+                        );
+                        let fields_op: Vec<Operand> = (0..arity_u)
+                            .map(|fi| Operand::CaseField(prev_extra + fi))
+                            .collect();
+                        let ctor_t = carrier.term_with_extra(
+                            signature,
+                            &Operand::Constructor(case_index, fields_op),
+                            *formals_count,
+                            *extra_binders,
+                        );
+                        let eq = signature.arena.insert(Term::Id {
+                            ty: carrier_type,
+                            left: subj_t,
+                            right: ctor_t,
+                        });
+                        branch_facts.push(eq);
+                    }
+                }
+                let branch_body = lower_fuel_expr(
+                    env.in_scope(&branch_scope_types),
+                    signature,
+                    target_expression,
+                    &arm_bindings,
+                    &arm_values,
+                    mode,
+                    in_progress,
+                );
+                if let Some((old_extra, old_facts, old_cites)) = saved_fact_shift
+                    && let FuelCallMode::Zero {
+                        extra_binders,
+                        branch_facts,
+                        branch_citations,
+                        ..
+                    } = mode
+                {
+                    *extra_binders = old_extra;
+                    *branch_facts = old_facts;
+                    *branch_citations = old_cites;
+                }
+                let mut branch_body = branch_body?;
+                for &ty in scope_types.iter().rev() {
+                    branch_body = signature.arena.insert(Term::Lambda {
+                        domain: ty,
+                        body: branch_body,
+                    });
+                }
+                inner_branches.push(carrier.shape.branch(
+                    &mut signature.arena,
+                    carrier.data,
+                    inner_motive,
+                    case_index,
+                    branch_body,
+                ));
+            }
+            let tree = signature.arena.insert(Term::Variable(outer));
+            let induction = carrier.shape.induct(
+                &mut signature.arena,
+                carrier.data,
+                inner_motive,
+                &inner_branches,
+                tree,
+            );
+            let variables: Vec<TermHandle> = (0..outer)
+                .map(|at| signature.arena.insert(Term::Variable(outer - 1 - at)))
+                .collect();
+            let mut term = signature.arena.apply_arguments(induction, &variables);
+            let mut function_type = ret_ty;
+            for &ty in scope_types.iter().rev() {
+                term = signature.arena.insert(Term::Lambda {
+                    domain: ty,
+                    body: term,
+                });
+                function_type = signature.arena.insert(Term::Pi {
+                    domain: ty,
+                    codomain: function_type,
+                });
+            }
+            term = signature.arena.insert(Term::Lambda {
+                domain: carrier_type,
+                body: term,
+            });
+            function_type = signature.arena.insert(Term::Pi {
+                domain: carrier_type,
+                codomain: function_type,
+            });
+            let entry = u32::try_from(signature.declarations.len()).ok()?;
+            signature.entries.push(SignatureEntry {
+                kind: SignatureEntryKind::Function {
+                    machine: SymbolHandle::from_parts(0, 0),
+                    cases: Some(FunctionCases {
+                        data: carrier.data,
+                        subject: 0,
+                        arity: outer + 1,
+                        motive: inner_motive,
+                        branches: inner_branches,
+                    }),
+                },
+                name: format!("{} by cases", enclosing_machine.name.as_str(syntax))
+                    .into_boxed_str(),
+            });
+            signature
+                .declarations
+                .push(Declaration::definition(0, function_type, term));
+            let head = signature.arena.insert(Term::Constant {
+                declaration: entry,
+                levels: Vec::new(),
+            });
+            let mut operands = vec![subject_term];
+            operands.extend(variables);
+            Some(signature.arena.apply_arguments(head, &operands))
+        } else {
+            let [arm] = selection.arms.as_ref() else {
+                return None;
+            };
             lower_fuel_expr(
                 env.deeper(),
                 signature,
-                expression,
+                arm.value?,
                 &local_bindings,
                 &local_values,
                 mode,
                 in_progress,
             )
         }
-        StatementNode::Expression(expression) => lower_fuel_expr(
-            env.deeper(),
-            signature,
-            *expression,
-            &local_bindings,
-            &local_values,
-            mode,
-            in_progress,
-        ),
-        StatementNode::Dispatch(dispatch_h) => {
-            let dispatch = syntax.statements.dispatch(*dispatch_h);
-            if dispatch.subjects.is_empty() {
-                let [arm] = dispatch.arms.as_ref() else {
-                    return None;
-                };
-                if !matches!(arm.guard, TransitionGuardNode::Always) {
-                    return None;
-                }
+    } else {
+        match syntax.statements.statement(tail_statement?) {
+            StatementNode::Transition(transfer_handle)
+                if {
+                    let transfer = syntax.statements.transition(*transfer_handle);
+                    matches!(transfer.guard, TransitionGuardNode::Always)
+                        && transfer.patterns.is_empty()
+                } =>
+            {
+                let transfer = syntax.statements.transition(*transfer_handle);
                 let expression = syntax
                     .statements
-                    .transition_target(arm.target)
+                    .transition_target(transfer.target)
                     .expression()?;
                 lower_fuel_expr(
                     env.deeper(),
@@ -1047,275 +1297,18 @@ pub(super) fn lower_fuel_state_body<'syntax>(
                     mode,
                     in_progress,
                 )
-            } else {
-                let [subject_expr] = syntax.statements.expression_handles(dispatch.subjects) else {
-                    return None;
-                };
-                let subject_term = lower_fuel_expr(
-                    env.deeper(),
-                    signature,
-                    *subject_expr,
-                    &local_bindings,
-                    &local_values,
-                    mode,
-                    in_progress,
-                )?;
-                let subject_operand = {
-                    let mut reader = Reader {
-                        context,
-                        carrier,
-                        signature,
-                        binders: Vec::new(),
-                        applications: Vec::new(),
-                        declared_functions: Vec::new(),
-                        inline_reduce: true,
-                    };
-                    match reader.proof_value(*subject_expr, &local_values, 0) {
-                        Some(Value::Term(operand)) => Some(operand),
-                        _ => None,
-                    }
-                };
-                let carrier_type = signature.arena.insert(Term::Constant {
-                    declaration: carrier.data,
-                    levels: Vec::new(),
-                });
-                let outer = scope_types.len() as u32;
-                let mut landing = ret_ty;
-                for &ty in scope_types.iter().rev() {
-                    landing = signature.arena.insert(Term::Pi {
-                        domain: ty,
-                        codomain: landing,
-                    });
-                }
-                let inner_motive = signature.arena.insert(Term::Lambda {
-                    domain: carrier_type,
-                    body: landing,
-                });
-                let mut inner_branches = Vec::with_capacity(carrier.shape.cases());
-                for case_index in 0..carrier.shape.cases() {
-                    let expected_variant = (carrier.symbol, u32::try_from(case_index).ok()?);
-                    let arm = dispatch.arms.iter().find(|arm| {
-                        let [pattern] = arm.patterns.as_ref() else {
-                            return false;
-                        };
-                        let head = match &pattern.pattern {
-                            MatchPattern::Value(head) => *head,
-                            MatchPattern::Destructure(destructure) => destructure.head,
-                            _ => return false,
-                        };
-                        context
-                            .resolved
-                            .expression_symbol(context.dense_index, head)
-                            .and_then(|sym| context.resolved.variant_owner(sym))
-                            .is_some_and(|(owner, ordinal)| {
-                                (owner.raw(), ordinal) == expected_variant
-                            })
-                    })?;
-                    let target_expression = syntax
-                        .statements
-                        .transition_target(arm.target)
-                        .expression()?;
-                    let arity = carrier.shape.arity(case_index);
-                    // Re-binding `scope_types` inside each branch keeps every outer variable
-                    // at its exact index, matching `FunctionCases` reduction in Stage 06.
-                    let mut arm_bindings = local_bindings.clone();
-                    let mut arm_values = local_values.clone();
-                    let prev_extra = match mode {
-                        FuelCallMode::Zero { extra_binders, .. } => *extra_binders,
-                        _ => 0,
-                    };
-                    if let [pattern] = arm.patterns.as_ref()
-                        && let MatchPattern::Destructure(destructure) = &pattern.pattern
-                    {
-                        let case_field_names = carrier.case_fields(case_index);
-                        for (position, field_pattern) in syntax
-                            .expressions
-                            .match_fields(destructure.fields)
-                            .iter()
-                            .enumerate()
-                        {
-                            let field_name = field_pattern.member.as_str(syntax);
-                            let field_index = if field_name.is_empty() {
-                                (position < case_field_names.len()).then_some(position)?
-                            } else {
-                                case_field_names
-                                    .iter()
-                                    .position(|&expected| expected == field_name)?
-                            };
-                            let MatchFieldAction::Bind(ident) = &field_pattern.action else {
-                                continue;
-                            };
-                            let field_term = carrier.shape.field(
-                                &mut signature.arena,
-                                case_index,
-                                field_index as u32,
-                                outer,
-                            );
-                            arm_bindings.push((
-                                saved_subject_field_key(case_field_names[field_index]),
-                                field_term,
-                            ));
-                            arm_bindings.push((ident.as_str(syntax).to_owned(), field_term));
-                            arm_values.push((
-                                saved_subject_field_key(case_field_names[field_index]),
-                                Value::Term(Operand::CaseField(prev_extra + field_index)),
-                            ));
-                            arm_values.push((
-                                ident.as_str(syntax).to_owned(),
-                                Value::Term(Operand::CaseField(prev_extra + field_index)),
-                            ));
-                        }
-                    }
-                    let mut branch_scope_types =
-                        carrier
-                            .shape
-                            .field_types(&mut signature.arena, carrier.data, case_index);
-                    branch_scope_types
-                        .extend(vec![landing; carrier.shape.hypotheses(case_index) as usize]);
-                    branch_scope_types.extend(scope_types.iter().copied());
-                    let mut saved_fact_shift = None;
-                    if let FuelCallMode::Zero {
-                        formals_count,
-                        branch_facts,
-                        branch_citations,
-                        extra_binders,
-                        ..
-                    } = mode
-                    {
-                        let arity_u = arity as usize;
-                        saved_fact_shift = Some((
-                            *extra_binders,
-                            branch_facts.clone(),
-                            branch_citations.clone(),
-                        ));
-                        *extra_binders += arity_u;
-                        for fact in branch_facts.iter_mut() {
-                            *fact = shift(&mut signature.arena, *fact, 0, arity);
-                        }
-                        for citation in branch_citations.iter_mut() {
-                            for arg in &mut citation.arguments {
-                                *arg = shift(&mut signature.arena, *arg, 0, arity);
-                            }
-                        }
-                        if let Some(ref subj_op) = subject_operand {
-                            let subj_t = carrier.term_with_extra(
-                                signature,
-                                subj_op,
-                                *formals_count,
-                                *extra_binders,
-                            );
-                            let fields_op: Vec<Operand> = (0..arity_u)
-                                .map(|fi| Operand::CaseField(prev_extra + fi))
-                                .collect();
-                            let ctor_t = carrier.term_with_extra(
-                                signature,
-                                &Operand::Constructor(case_index, fields_op),
-                                *formals_count,
-                                *extra_binders,
-                            );
-                            let eq = signature.arena.insert(Term::Id {
-                                ty: carrier_type,
-                                left: subj_t,
-                                right: ctor_t,
-                            });
-                            branch_facts.push(eq);
-                        }
-                    }
-                    let branch_body = lower_fuel_expr(
-                        env.in_scope(&branch_scope_types),
-                        signature,
-                        target_expression,
-                        &arm_bindings,
-                        &arm_values,
-                        mode,
-                        in_progress,
-                    );
-                    if let Some((old_extra, old_facts, old_cites)) = saved_fact_shift
-                        && let FuelCallMode::Zero {
-                            extra_binders,
-                            branch_facts,
-                            branch_citations,
-                            ..
-                        } = mode
-                    {
-                        *extra_binders = old_extra;
-                        *branch_facts = old_facts;
-                        *branch_citations = old_cites;
-                    }
-                    let mut branch_body = branch_body?;
-                    for &ty in scope_types.iter().rev() {
-                        branch_body = signature.arena.insert(Term::Lambda {
-                            domain: ty,
-                            body: branch_body,
-                        });
-                    }
-                    inner_branches.push(carrier.shape.branch(
-                        &mut signature.arena,
-                        carrier.data,
-                        inner_motive,
-                        case_index,
-                        branch_body,
-                    ));
-                }
-                let tree = signature.arena.insert(Term::Variable(outer));
-                let induction = carrier.shape.induct(
-                    &mut signature.arena,
-                    carrier.data,
-                    inner_motive,
-                    &inner_branches,
-                    tree,
-                );
-                let variables: Vec<TermHandle> = (0..outer)
-                    .map(|at| signature.arena.insert(Term::Variable(outer - 1 - at)))
-                    .collect();
-                let mut term = signature.arena.apply_arguments(induction, &variables);
-                let mut function_type = ret_ty;
-                for &ty in scope_types.iter().rev() {
-                    term = signature.arena.insert(Term::Lambda {
-                        domain: ty,
-                        body: term,
-                    });
-                    function_type = signature.arena.insert(Term::Pi {
-                        domain: ty,
-                        codomain: function_type,
-                    });
-                }
-                term = signature.arena.insert(Term::Lambda {
-                    domain: carrier_type,
-                    body: term,
-                });
-                function_type = signature.arena.insert(Term::Pi {
-                    domain: carrier_type,
-                    codomain: function_type,
-                });
-                let entry = u32::try_from(signature.declarations.len()).ok()?;
-                signature.entries.push(SignatureEntry {
-                    kind: SignatureEntryKind::Function {
-                        machine: SymbolHandle::from_parts(0, 0),
-                        cases: Some(FunctionCases {
-                            data: carrier.data,
-                            subject: 0,
-                            arity: outer + 1,
-                            motive: inner_motive,
-                            branches: inner_branches,
-                        }),
-                    },
-                    name: format!("{} by cases", enclosing_machine.name.as_str(syntax))
-                        .into_boxed_str(),
-                });
-                signature
-                    .declarations
-                    .push(Declaration::definition(0, function_type, term));
-                let head = signature.arena.insert(Term::Constant {
-                    declaration: entry,
-                    levels: Vec::new(),
-                });
-                let mut operands = vec![subject_term];
-                operands.extend(variables);
-                Some(signature.arena.apply_arguments(head, &operands))
             }
+            StatementNode::Expression(expression) => lower_fuel_expr(
+                env.deeper(),
+                signature,
+                *expression,
+                &local_bindings,
+                &local_values,
+                mode,
+                in_progress,
+            ),
+            _ => None,
         }
-        _ => None,
     };
     if let (
         Some(prev_len),
@@ -1859,44 +1852,24 @@ pub(super) fn collect_body_script<'syntax>(
         .collect();
     let mut citations = Vec::new();
     let mut split = None;
-    for &stmt_h in syntax.items.statements(state.statements) {
-        if let StatementNode::LocalData(local_handle) = syntax.statements.statement(stmt_h)
-            && let local = syntax.statements.local_data(*local_handle)
-            && local.initial_value.is_valid()
-        {
-            let mut reader = Reader {
-                context,
-                carrier,
-                signature,
-                binders: Vec::new(),
-                applications: Vec::new(),
-                declared_functions: Vec::new(),
-                inline_reduce: true,
-            };
-            if let Some(initial_value) = reader.proof_value(local.initial_value, &bindings, 0) {
-                bindings.push((local.name.as_str(syntax).to_owned(), initial_value));
-            }
-            continue;
-        }
-        if !collect_case_body_from_statement(
-            context,
-            carrier,
-            signature,
-            law_symbol,
-            machine,
-            stmt_h,
-            &bindings,
-            formals_count,
-            extra_fields,
-            None,
-            function_conformance_keys,
-            in_progress,
-            &mut citations,
-            &mut split,
-            fuel_ctx,
-        ) {
-            return None;
-        }
+    if !collect_case_body_from_statements(
+        context,
+        carrier,
+        signature,
+        law_symbol,
+        machine,
+        syntax.items.statements(state.statements),
+        &mut bindings,
+        formals_count,
+        extra_fields,
+        None,
+        function_conformance_keys,
+        in_progress,
+        &mut citations,
+        &mut split,
+        fuel_ctx,
+    ) {
+        return None;
     }
     Some(LawCase {
         citations,
@@ -1926,30 +1899,14 @@ fn collect_equation_case_script<'syntax>(
     let syntax = context.syntax;
     let count = parameters.len();
     let statements = syntax.items.statements(state.statements);
-    if let Some(last) = statements.last()
-        && let StatementNode::Dispatch(dispatch_h) = syntax.statements.statement(*last)
-        && let dispatch = syntax.statements.dispatch(*dispatch_h)
-        && let [subj_expr] = syntax.statements.expression_handles(dispatch.subjects)
-        && let ExpressionNode::Name { members, .. } = syntax.expressions.expression(*subj_expr)
+    if let Some(selection) = terminal_dispatch_selection(syntax, statements)
+        && let Some(subj_expr) = selection.subject
+        && let ExpressionNode::Name { members, .. } = syntax.expressions.expression(subj_expr)
         && let [ident] = syntax.expressions.identifier_path_members(*members)
         && ident.as_str(syntax) == parameters[measure].name.as_str(syntax)
     {
         let expected_variant = (carrier.symbol, u32::try_from(ranked_case).ok()?);
-        let arm = dispatch.arms.iter().find(|arm| {
-            let [pattern] = arm.patterns.as_ref() else {
-                return false;
-            };
-            let head = match &pattern.pattern {
-                MatchPattern::Value(head) => *head,
-                MatchPattern::Destructure(destructure) => destructure.head,
-                _ => return false,
-            };
-            context
-                .resolved
-                .expression_symbol(context.dense_index, head)
-                .and_then(|sym| context.resolved.variant_owner(sym))
-                .is_some_and(|(owner, ordinal)| (owner.raw(), ordinal) == expected_variant)
-        })?;
+        let arm = find_variant_arm(context, &selection.arms, expected_variant)?;
         let mut bindings: Vec<(String, Value)> = parameters
             .iter()
             .enumerate()
@@ -1960,9 +1917,7 @@ fn collect_equation_case_script<'syntax>(
                 )
             })
             .collect();
-        if let [pattern] = arm.patterns.as_ref()
-            && let MatchPattern::Destructure(destructure) = &pattern.pattern
-        {
+        if let MatchPattern::Destructure(destructure) = &arm.pattern {
             let case_field_names = carrier.case_fields(ranked_case);
             for (position, field_pattern) in syntax
                 .expressions
@@ -1994,7 +1949,7 @@ fn collect_equation_case_script<'syntax>(
         let mut citations = Vec::new();
         let mut split = None;
         let mut in_progress = vec![law_symbol];
-        if let Some(target_expr) = syntax.statements.transition_target(arm.target).expression()
+        if let Some(target_expr) = arm.value
             && !collect_case_body_from_expr(
                 context,
                 carrier,

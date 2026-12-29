@@ -331,9 +331,40 @@ pub fn publish_product_source(
     publish_source(source, None, advisories, declaration_usage, timings)
 }
 
+pub(crate) fn publish_product_source_with_origins(
+    source: StageSource<'_>,
+    advisories: Option<&mut Vec<Diagnostic>>,
+    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
+    timings: &mut CompileTimings,
+) -> Result<PublishedProductSource, Vec<Diagnostic>> {
+    publish_source_with_entry(
+        source,
+        ProductEntry::BuildBindingsWithOrigins,
+        advisories,
+        declaration_usage,
+        timings,
+    )
+}
+
 fn publish_source(
     source: StageSource<'_>,
     session: Option<&ProofSession>,
+    advisories: Option<&mut Vec<Diagnostic>>,
+    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
+    timings: &mut CompileTimings,
+) -> Result<PublishedProductSource, Vec<Diagnostic>> {
+    publish_source_with_entry(
+        source,
+        session.map_or(ProductEntry::BuildBindings, ProductEntry::EmitPsi),
+        advisories,
+        declaration_usage,
+        timings,
+    )
+}
+
+fn publish_source_with_entry(
+    source: StageSource<'_>,
+    entry: ProductEntry<'_>,
     advisories: Option<&mut Vec<Diagnostic>>,
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
@@ -349,7 +380,7 @@ fn publish_source(
                 ..source.product
             },
         },
-        session.map_or(ProductEntry::BuildBindings, ProductEntry::EmitPsi),
+        entry,
         advisories,
         declaration_usage,
         timings,

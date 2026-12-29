@@ -829,13 +829,17 @@ fn predicated_data_domain(context: &SideTableContext<'_>, definition: &DomainDef
         && !definition.facts.is_empty()
         && context
             .type_reference_type(definition.target_type)
-            .and_then(|ty| context.typed.type_pool.kind(ty))
-            .is_some_and(|kind| {
-                matches!(
-                    kind,
-                    typed_trees::side_table::TypeKind::Data
-                        | typed_trees::side_table::TypeKind::GenericInstance
-                )
+            .and_then(|ty| context.typed.type_pool.row(ty))
+            .is_some_and(|row| match row.kind {
+                typed_trees::side_table::TypeKind::Data => true,
+                typed_trees::side_table::TypeKind::GenericInstance => {
+                    context.integer_family_sign(row.data_first).is_none()
+                        && context.resolved.intrinsic(row.data_first)
+                            != Some(
+                                symbol_resolved_trees::side_table::IntrinsicDeclaration::Boolean,
+                            )
+                }
+                _ => false,
             })
 }
 

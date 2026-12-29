@@ -390,137 +390,112 @@ pub(super) fn lower_law_proof<'syntax>(
         })
         .collect();
 
-    if let Some(last_statement) = statements.last()
-        && let StatementNode::Dispatch(dispatch_handle) =
-            syntax.statements.statement(*last_statement)
+    if let Some(selection) = terminal_dispatch_selection(syntax, statements)
+        && let Some(subject_expr) = selection.subject
+        && let ExpressionNode::Name { members, .. } = syntax.expressions.expression(subject_expr)
+        && let [subject_ident] = syntax.expressions.identifier_path_members(*members)
+        && let Some(subject_index) = parameters
+            .iter()
+            .position(|parameter| parameter.name.as_str(syntax) == subject_ident.as_str(syntax))
     {
-        let dispatch = syntax.statements.dispatch(*dispatch_handle);
-        if let [subject_expr] = syntax.statements.expression_handles(dispatch.subjects)
-            && let ExpressionNode::Name { members, .. } =
-                syntax.expressions.expression(*subject_expr)
-            && let [subject_ident] = syntax.expressions.identifier_path_members(*members)
-            && let Some(subject_index) = parameters
-                .iter()
-                .position(|parameter| parameter.name.as_str(syntax) == subject_ident.as_str(syntax))
-        {
-            let mut cases = Vec::with_capacity(carrier.shape.cases());
-            for case_index in 0..carrier.shape.cases() {
-                let expected_variant = (carrier.symbol, u32::try_from(case_index).ok()?);
-                let arm = dispatch.arms.iter().find(|arm| {
-                    let [pattern] = arm.patterns.as_ref() else {
-                        return false;
-                    };
-                    let head = match &pattern.pattern {
-                        MatchPattern::Value(head) => *head,
-                        MatchPattern::Destructure(destructure) => destructure.head,
-                        _ => return false,
-                    };
-                    context
-                        .resolved
-                        .expression_symbol(context.dense_index, head)
-                        .and_then(|sym| context.resolved.variant_owner(sym))
-                        .is_some_and(|(owner, ordinal)| (owner.raw(), ordinal) == expected_variant)
-                })?;
-                let arity = carrier.shape.arity(case_index) as usize;
-                let mut arm_bindings = base_bindings.clone();
-                let mut field_names = vec![String::new(); arity];
-                if let [pattern] = arm.patterns.as_ref()
-                    && let MatchPattern::Destructure(destructure) = &pattern.pattern
+        let mut cases = Vec::with_capacity(carrier.shape.cases());
+        for case_index in 0..carrier.shape.cases() {
+            let expected_variant = (carrier.symbol, u32::try_from(case_index).ok()?);
+            let arm = find_variant_arm(context, &selection.arms, expected_variant)?;
+            let arity = carrier.shape.arity(case_index) as usize;
+            let mut arm_bindings = base_bindings.clone();
+            let mut field_names = vec![String::new(); arity];
+            if let MatchPattern::Destructure(destructure) = &arm.pattern {
+                let case_field_names = carrier.case_fields(case_index);
+                for (position, field_pattern) in syntax
+                    .expressions
+                    .match_fields(destructure.fields)
+                    .iter()
+                    .enumerate()
                 {
-                    let case_field_names = carrier.case_fields(case_index);
-                    for (position, field_pattern) in syntax
-                        .expressions
-                        .match_fields(destructure.fields)
-                        .iter()
-                        .enumerate()
-                    {
-                        let field_name = field_pattern.member.as_str(syntax);
-                        let field_index = if field_name.is_empty() {
-                            (position < case_field_names.len()).then_some(position)?
-                        } else {
-                            case_field_names
-                                .iter()
-                                .position(|&expected| expected == field_name)?
-                        };
-                        let MatchFieldAction::Bind(ident) = &field_pattern.action else {
-                            continue;
-                        };
-                        let bound_name = ident.as_str(syntax).to_owned();
-                        field_names[field_index] = bound_name.clone();
-                        arm_bindings.push((
-                            saved_subject_field_key(case_field_names[field_index]),
-                            Value::Term(Operand::CaseField(field_index)),
-                        ));
-                        arm_bindings
-                            .push((bound_name, Value::Term(Operand::CaseField(field_index))));
-                    }
+                    let field_name = field_pattern.member.as_str(syntax);
+                    let field_index = if field_name.is_empty() {
+                        (position < case_field_names.len()).then_some(position)?
+                    } else {
+                        case_field_names
+                            .iter()
+                            .position(|&expected| expected == field_name)?
+                    };
+                    let MatchFieldAction::Bind(ident) = &field_pattern.action else {
+                        continue;
+                    };
+                    let bound_name = ident.as_str(syntax).to_owned();
+                    field_names[field_index] = bound_name.clone();
+                    arm_bindings.push((
+                        saved_subject_field_key(case_field_names[field_index]),
+                        Value::Term(Operand::CaseField(field_index)),
+                    ));
+                    arm_bindings.push((bound_name, Value::Term(Operand::CaseField(field_index))));
                 }
-                let mut citations = Vec::new();
-                let mut split = None;
-                let case_source = Some(arm.source_span);
-                if let Some(target_expr) =
-                    syntax.statements.transition_target(arm.target).expression()
-                    && !collect_case_body_from_expr(
-                        context,
-                        carrier,
-                        signature,
-                        law_symbol,
-                        machine,
-                        target_expr,
-                        &arm_bindings,
-                        formals_count,
-                        arity,
-                        Some((subject_index, arity)),
-                        function_conformance_keys,
-                        in_progress,
-                        &mut citations,
-                        &mut split,
-                        fuel_ctx,
-                    )
-                {
-                    return None;
-                }
-                cases.push(LawCase {
-                    citations,
-                    field_names: field_names
-                        .into_iter()
-                        .map(String::into_boxed_str)
-                        .collect(),
-                    source: case_source,
-                    split,
-                });
             }
-            return Some(LawProof::Cases {
-                formal: subject_index as u32,
-                data: carrier.data,
-                cases,
-                mutual: Vec::new(),
+            let mut citations = Vec::new();
+            let mut split = None;
+            let case_source = Some(arm.source_span);
+            if let Some(target_expr) = arm.value
+                && !collect_case_body_from_expr(
+                    context,
+                    carrier,
+                    signature,
+                    law_symbol,
+                    machine,
+                    target_expr,
+                    &arm_bindings,
+                    formals_count,
+                    arity,
+                    Some((subject_index, arity)),
+                    function_conformance_keys,
+                    in_progress,
+                    &mut citations,
+                    &mut split,
+                    fuel_ctx,
+                )
+            {
+                return None;
+            }
+            cases.push(LawCase {
+                citations,
+                field_names: field_names
+                    .into_iter()
+                    .map(String::into_boxed_str)
+                    .collect(),
+                source: case_source,
+                split,
             });
         }
+        return Some(LawProof::Cases {
+            formal: subject_index as u32,
+            data: carrier.data,
+            cases,
+            mutual: Vec::new(),
+        });
     }
 
+    let mut local_bindings = base_bindings;
     let mut citations = Vec::new();
     let mut split = None;
-    for &stmt_handle in statements {
-        if !collect_case_body_from_statement(
-            context,
-            carrier,
-            signature,
-            law_symbol,
-            machine,
-            stmt_handle,
-            &base_bindings,
-            formals_count,
-            0,
-            None,
-            function_conformance_keys,
-            in_progress,
-            &mut citations,
-            &mut split,
-            fuel_ctx,
-        ) {
-            return None;
-        }
+    if !collect_case_body_from_statements(
+        context,
+        carrier,
+        signature,
+        law_symbol,
+        machine,
+        statements,
+        &mut local_bindings,
+        formals_count,
+        0,
+        None,
+        function_conformance_keys,
+        in_progress,
+        &mut citations,
+        &mut split,
+        fuel_ctx,
+    ) {
+        return None;
     }
     Some(LawProof::Direct(LawCase {
         citations,
@@ -528,6 +503,256 @@ pub(super) fn lower_law_proof<'syntax>(
         source: Some(machine.name.source_span()),
         split,
     }))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn collect_case_body_from_statements<'syntax>(
+    context: &SideTableContext<'syntax>,
+    carrier: &Inductive<'syntax>,
+    signature: &mut MathematicalSignature,
+    law_symbol: u32,
+    enclosing_machine: &'syntax Machine,
+    statements: &[syntax_trees::statement::StatementHandle],
+    bindings: &mut Vec<(String, Value)>,
+    formals_count: usize,
+    extra_fields: usize,
+    induction_subject: Option<(usize, usize)>,
+    function_conformance_keys: &[(u32, ConformanceKey)],
+    in_progress: &mut Vec<u32>,
+    citations: &mut Vec<Citation>,
+    split_out: &mut Option<LawSplit>,
+    fuel_ctx: &mut FuelContext,
+) -> bool {
+    let syntax = context.syntax;
+    let terminal_dispatch = terminal_dispatch_selection(syntax, statements);
+    let prefix = match &terminal_dispatch {
+        Some(selection) => &statements[..selection.leading_count],
+        None => statements,
+    };
+    for &stmt_handle in prefix {
+        if let StatementNode::LocalData(local_handle) = syntax.statements.statement(stmt_handle)
+            && let local = syntax.statements.local_data(*local_handle)
+            && local.initial_value.is_valid()
+        {
+            let mut reader = Reader {
+                context,
+                carrier,
+                signature,
+                binders: Vec::new(),
+                applications: Vec::new(),
+                declared_functions: Vec::new(),
+                inline_reduce: true,
+            };
+            if let Some(initial_value) = reader.proof_value(local.initial_value, bindings, 0) {
+                bindings.push((local.name.as_str(syntax).to_owned(), initial_value));
+            }
+            continue;
+        }
+        if !collect_case_body_from_statement(
+            context,
+            carrier,
+            signature,
+            law_symbol,
+            enclosing_machine,
+            stmt_handle,
+            bindings,
+            formals_count,
+            extra_fields,
+            induction_subject,
+            function_conformance_keys,
+            in_progress,
+            citations,
+            split_out,
+            fuel_ctx,
+        ) {
+            return false;
+        }
+    }
+    if let Some(selection) = terminal_dispatch {
+        return collect_dispatch_selection_body(
+            context,
+            carrier,
+            signature,
+            law_symbol,
+            enclosing_machine,
+            &selection,
+            bindings,
+            formals_count,
+            extra_fields,
+            induction_subject,
+            function_conformance_keys,
+            in_progress,
+            citations,
+            split_out,
+            fuel_ctx,
+        );
+    }
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_dispatch_selection_body<'syntax>(
+    context: &SideTableContext<'syntax>,
+    carrier: &Inductive<'syntax>,
+    signature: &mut MathematicalSignature,
+    law_symbol: u32,
+    enclosing_machine: &'syntax Machine,
+    selection: &DispatchSelection,
+    bindings: &[(String, Value)],
+    formals_count: usize,
+    extra_fields: usize,
+    induction_subject: Option<(usize, usize)>,
+    function_conformance_keys: &[(u32, ConformanceKey)],
+    in_progress: &mut Vec<u32>,
+    citations: &mut Vec<Citation>,
+    split_out: &mut Option<LawSplit>,
+    fuel_ctx: &mut FuelContext,
+) -> bool {
+    let syntax = context.syntax;
+    let Some(subject_expr) = selection.subject else {
+        if let [arm] = selection.arms.as_ref()
+            && let Some(expr) = arm.value
+        {
+            return collect_case_body_from_expr(
+                context,
+                carrier,
+                signature,
+                law_symbol,
+                enclosing_machine,
+                expr,
+                bindings,
+                formals_count,
+                extra_fields,
+                induction_subject,
+                function_conformance_keys,
+                in_progress,
+                citations,
+                split_out,
+                fuel_ctx,
+            );
+        }
+        return true;
+    };
+    let mut reader = Reader {
+        context,
+        carrier,
+        signature,
+        binders: Vec::new(),
+        applications: Vec::new(),
+        declared_functions: Vec::new(),
+        inline_reduce: true,
+    };
+    let subject_val = reader.proof_value(subject_expr, bindings, 0);
+    drop(reader);
+    let subject = match subject_val {
+        Some(Value::Term(Operand::Formal(slot))) => Some(SplitSubject::Name(slot as u32)),
+        Some(Value::Term(Operand::CaseField(field_index))) => {
+            Some(SplitSubject::Name((formals_count + field_index) as u32))
+        }
+        Some(Value::Term(operand)) => Some(SplitSubject::Value(carrier.term_with_extra(
+            signature,
+            &operand,
+            formals_count,
+            extra_fields,
+        ))),
+        _ => None,
+    };
+    if let Some(subject) = subject {
+        let mut nested_cases = Vec::with_capacity(carrier.shape.cases());
+        let mut all_arms_ok = true;
+        for case_index in 0..carrier.shape.cases() {
+            let Some(expected_ordinal) = u32::try_from(case_index).ok() else {
+                all_arms_ok = false;
+                break;
+            };
+            let expected_variant = (carrier.symbol, expected_ordinal);
+            let Some(arm) = find_variant_arm(context, &selection.arms, expected_variant) else {
+                all_arms_ok = false;
+                break;
+            };
+            let arity = carrier.shape.arity(case_index) as usize;
+            let mut arm_bindings = bindings.to_vec();
+            let mut field_names = vec![String::new(); arity];
+            if let MatchPattern::Destructure(destructure) = &arm.pattern {
+                let case_field_names = carrier.case_fields(case_index);
+                for (position, field_pattern) in syntax
+                    .expressions
+                    .match_fields(destructure.fields)
+                    .iter()
+                    .enumerate()
+                {
+                    let field_name = field_pattern.member.as_str(syntax);
+                    let Some(field_idx) = (if field_name.is_empty() {
+                        (position < case_field_names.len()).then_some(position)
+                    } else {
+                        case_field_names
+                            .iter()
+                            .position(|&expected| expected == field_name)
+                    }) else {
+                        all_arms_ok = false;
+                        break;
+                    };
+                    let MatchFieldAction::Bind(ident) = &field_pattern.action else {
+                        continue;
+                    };
+                    let bound_name = ident.as_str(syntax).to_owned();
+                    field_names[field_idx] = bound_name.clone();
+                    arm_bindings.push((
+                        saved_subject_field_key(case_field_names[field_idx]),
+                        Value::Term(Operand::CaseField(extra_fields + field_idx)),
+                    ));
+                    arm_bindings.push((
+                        bound_name,
+                        Value::Term(Operand::CaseField(extra_fields + field_idx)),
+                    ));
+                }
+            }
+            if !all_arms_ok {
+                break;
+            }
+            let mut arm_citations = Vec::new();
+            let mut arm_split = None;
+            let arm_source = Some(arm.source_span);
+            if let Some(target_expr) = arm.value
+                && !collect_case_body_from_expr(
+                    context,
+                    carrier,
+                    signature,
+                    law_symbol,
+                    enclosing_machine,
+                    target_expr,
+                    &arm_bindings,
+                    formals_count,
+                    extra_fields + arity,
+                    induction_subject,
+                    function_conformance_keys,
+                    in_progress,
+                    &mut arm_citations,
+                    &mut arm_split,
+                    fuel_ctx,
+                )
+            {
+                return false;
+            }
+            nested_cases.push(LawCase {
+                citations: arm_citations,
+                field_names: field_names
+                    .into_iter()
+                    .map(String::into_boxed_str)
+                    .collect(),
+                source: arm_source,
+                split: arm_split,
+            });
+        }
+        if all_arms_ok {
+            *split_out = Some(LawSplit {
+                subject,
+                data: carrier.data,
+                cases: nested_cases,
+            });
+        }
+    }
+    true
 }
 
 pub(super) fn collect_case_body_from_statement<'syntax>(
@@ -644,19 +869,15 @@ pub(super) fn collect_case_body_from_statement<'syntax>(
             }
             true
         }
-        StatementNode::Dispatch(dispatch_handle) => {
-            let dispatch = syntax.statements.dispatch(*dispatch_handle);
-            if dispatch.subjects.is_empty()
-                && let [arm] = dispatch.arms.as_ref()
-                && let Some(expr) = syntax.statements.transition_target(arm.target).expression()
-            {
-                return collect_case_body_from_expr(
+        StatementNode::Dispatch(_) => {
+            if let Some(selection) = terminal_dispatch_selection(syntax, &[statement_handle]) {
+                return collect_dispatch_selection_body(
                     context,
                     carrier,
                     signature,
                     law_symbol,
                     enclosing_machine,
-                    expr,
+                    &selection,
                     bindings,
                     formals_count,
                     extra_fields,
@@ -667,144 +888,6 @@ pub(super) fn collect_case_body_from_statement<'syntax>(
                     split_out,
                     fuel_ctx,
                 );
-            } else if let [subject_expr] = syntax.statements.expression_handles(dispatch.subjects) {
-                let mut reader = Reader {
-                    context,
-                    carrier,
-                    signature,
-                    binders: Vec::new(),
-                    applications: Vec::new(),
-                    declared_functions: Vec::new(),
-                    inline_reduce: true,
-                };
-                let subject_val = reader.proof_value(*subject_expr, bindings, 0);
-                drop(reader);
-                let subject = match subject_val {
-                    Some(Value::Term(Operand::Formal(slot))) => {
-                        Some(SplitSubject::Name(slot as u32))
-                    }
-                    Some(Value::Term(Operand::CaseField(field_index))) => {
-                        Some(SplitSubject::Name((formals_count + field_index) as u32))
-                    }
-                    Some(Value::Term(operand)) => Some(SplitSubject::Value(
-                        carrier.term_with_extra(signature, &operand, formals_count, extra_fields),
-                    )),
-                    _ => None,
-                };
-                if let Some(subject) = subject {
-                    let mut nested_cases = Vec::with_capacity(carrier.shape.cases());
-                    let mut all_arms_ok = true;
-                    for case_index in 0..carrier.shape.cases() {
-                        let Some(expected_ordinal) = u32::try_from(case_index).ok() else {
-                            all_arms_ok = false;
-                            break;
-                        };
-                        let expected_variant = (carrier.symbol, expected_ordinal);
-                        let Some(arm) = dispatch.arms.iter().find(|arm| {
-                            let [pattern] = arm.patterns.as_ref() else {
-                                return false;
-                            };
-                            let head = match &pattern.pattern {
-                                MatchPattern::Value(head) => *head,
-                                MatchPattern::Destructure(destructure) => destructure.head,
-                                _ => return false,
-                            };
-                            context
-                                .resolved
-                                .expression_symbol(context.dense_index, head)
-                                .and_then(|sym| context.resolved.variant_owner(sym))
-                                .is_some_and(|(owner, ordinal)| {
-                                    (owner.raw(), ordinal) == expected_variant
-                                })
-                        }) else {
-                            all_arms_ok = false;
-                            break;
-                        };
-                        let arity = carrier.shape.arity(case_index) as usize;
-                        let mut arm_bindings = bindings.to_vec();
-                        let mut field_names = vec![String::new(); arity];
-                        if let [pattern] = arm.patterns.as_ref()
-                            && let MatchPattern::Destructure(destructure) = &pattern.pattern
-                        {
-                            let case_field_names = carrier.case_fields(case_index);
-                            for (position, field_pattern) in syntax
-                                .expressions
-                                .match_fields(destructure.fields)
-                                .iter()
-                                .enumerate()
-                            {
-                                let field_name = field_pattern.member.as_str(syntax);
-                                let Some(field_idx) = (if field_name.is_empty() {
-                                    (position < case_field_names.len()).then_some(position)
-                                } else {
-                                    case_field_names
-                                        .iter()
-                                        .position(|&expected| expected == field_name)
-                                }) else {
-                                    all_arms_ok = false;
-                                    break;
-                                };
-                                let MatchFieldAction::Bind(ident) = &field_pattern.action else {
-                                    continue;
-                                };
-                                let bound_name = ident.as_str(syntax).to_owned();
-                                field_names[field_idx] = bound_name.clone();
-                                arm_bindings.push((
-                                    saved_subject_field_key(case_field_names[field_idx]),
-                                    Value::Term(Operand::CaseField(extra_fields + field_idx)),
-                                ));
-                                arm_bindings.push((
-                                    bound_name,
-                                    Value::Term(Operand::CaseField(extra_fields + field_idx)),
-                                ));
-                            }
-                        }
-                        if !all_arms_ok {
-                            break;
-                        }
-                        let mut arm_citations = Vec::new();
-                        let mut arm_split = None;
-                        let arm_source = Some(arm.source_span);
-                        if let Some(target_expr) =
-                            syntax.statements.transition_target(arm.target).expression()
-                            && !collect_case_body_from_expr(
-                                context,
-                                carrier,
-                                signature,
-                                law_symbol,
-                                enclosing_machine,
-                                target_expr,
-                                &arm_bindings,
-                                formals_count,
-                                extra_fields + arity,
-                                induction_subject,
-                                function_conformance_keys,
-                                in_progress,
-                                &mut arm_citations,
-                                &mut arm_split,
-                                fuel_ctx,
-                            )
-                        {
-                            return false;
-                        }
-                        nested_cases.push(LawCase {
-                            citations: arm_citations,
-                            field_names: field_names
-                                .into_iter()
-                                .map(String::into_boxed_str)
-                                .collect(),
-                            source: arm_source,
-                            split: arm_split,
-                        });
-                    }
-                    if all_arms_ok {
-                        *split_out = Some(LawSplit {
-                            subject,
-                            data: carrier.data,
-                            cases: nested_cases,
-                        });
-                    }
-                }
             }
             true
         }
@@ -915,52 +998,23 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                     }
                     drop(reader);
                     if all_ok {
-                        for &stmt_handle in syntax.items.statements(nested_state.statements) {
-                            if let StatementNode::LocalData(local_handle) =
-                                syntax.statements.statement(stmt_handle)
-                                && let local = syntax.statements.local_data(*local_handle)
-                                && local.initial_value.is_valid()
-                            {
-                                let mut reader = Reader {
-                                    context,
-                                    carrier,
-                                    signature,
-                                    binders: Vec::new(),
-                                    applications: Vec::new(),
-                                    declared_functions: Vec::new(),
-                                    inline_reduce: true,
-                                };
-                                if let Some(initial_value) =
-                                    reader.proof_value(local.initial_value, &nested_bindings, 0)
-                                {
-                                    nested_bindings.push((
-                                        local.name.as_str(syntax).to_owned(),
-                                        initial_value,
-                                    ));
-                                }
-                                continue;
-                            }
-                            if !collect_case_body_from_statement(
-                                context,
-                                carrier,
-                                signature,
-                                law_symbol,
-                                enclosing_machine,
-                                stmt_handle,
-                                &nested_bindings,
-                                formals_count,
-                                extra_fields,
-                                induction_subject,
-                                function_conformance_keys,
-                                in_progress,
-                                citations,
-                                split_out,
-                                fuel_ctx,
-                            ) {
-                                return false;
-                            }
-                        }
-                        return true;
+                        return collect_case_body_from_statements(
+                            context,
+                            carrier,
+                            signature,
+                            law_symbol,
+                            enclosing_machine,
+                            syntax.items.statements(nested_state.statements),
+                            &mut nested_bindings,
+                            formals_count,
+                            extra_fields,
+                            induction_subject,
+                            function_conformance_keys,
+                            in_progress,
+                            citations,
+                            split_out,
+                            fuel_ctx,
+                        );
                     }
                 }
             }
@@ -1167,8 +1221,29 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
             }
             true
         }
-        ExpressionNode::Match(_)
-        | ExpressionNode::Block(_)
+        ExpressionNode::Match(dispatch) => {
+            if let Some(selection) = match_expression_selection(syntax, *dispatch) {
+                return collect_dispatch_selection_body(
+                    context,
+                    carrier,
+                    signature,
+                    law_symbol,
+                    enclosing_machine,
+                    &selection,
+                    bindings,
+                    formals_count,
+                    extra_fields,
+                    induction_subject,
+                    function_conformance_keys,
+                    in_progress,
+                    citations,
+                    split_out,
+                    fuel_ctx,
+                );
+            }
+            true
+        }
+        ExpressionNode::Block(_)
         | ExpressionNode::SavedSubject(_)
         | ExpressionNode::ArrayLiteral(_)
         | ExpressionNode::Atomic(_)
@@ -1284,6 +1359,18 @@ pub(super) fn collect_premise_calls(
             let literal = syntax.expressions.struct_literal(*lit_handle);
             for field in syntax.expressions.struct_fields(literal.fields) {
                 collect_premise_calls(context, field.value, out);
+            }
+        }
+        ExpressionNode::Match(dispatch) => {
+            for &capture in syntax.expressions.match_captures(*dispatch) {
+                collect_premise_calls(
+                    context,
+                    syntax.expressions.match_subject(capture).subject,
+                    out,
+                );
+            }
+            for arm in syntax.expressions.match_arms(dispatch.arms) {
+                collect_premise_calls(context, arm.value, out);
             }
         }
         _ => {}

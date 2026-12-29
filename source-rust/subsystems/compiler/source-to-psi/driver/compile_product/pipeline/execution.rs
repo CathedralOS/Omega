@@ -91,7 +91,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     use super::super::ProductEntry;
     let (explicit_entry_machine, proof_session) = match entry {
         ProductEntry::Inspection(machine) => (Some(machine), None),
-        ProductEntry::BuildBindings => (None, None),
+        ProductEntry::BuildBindings | ProductEntry::BuildBindingsWithOrigins => (None, None),
         ProductEntry::EmitPsi(session) => (None, Some(session)),
         ProductEntry::Deployment(session) => (None, session),
     };
@@ -2668,7 +2668,10 @@ pub(in super::super) fn compile_product_for_extent_target(
                         compact_remainder,
                         match entry {
                             ProductEntry::Deployment(_) => terminal_codec::PublicationUse::Deployment,
-                            ProductEntry::BuildBindings | ProductEntry::EmitPsi(_) | ProductEntry::Inspection(_) => terminal_codec::PublicationUse::Export,
+                            ProductEntry::BuildBindings
+                            | ProductEntry::BuildBindingsWithOrigins
+                            | ProductEntry::EmitPsi(_)
+                            | ProductEntry::Inspection(_) => terminal_codec::PublicationUse::Export,
                         },
                     )?;
                 let psi = finish_publish(prepared_pub, timings)?;

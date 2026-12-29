@@ -512,7 +512,10 @@ pub(crate) fn compile_product_via_side_tables_with_entry_mut(
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     let mut syntax =
         Arc::get_mut(&mut source.parsed).map(|parsed| std::mem::take(&mut parsed.syntax));
-    let compact_remainder = !matches!(entry, ProductEntry::Inspection(_));
+    let compact_remainder = !matches!(
+        entry,
+        ProductEntry::Inspection(_) | ProductEntry::BuildBindingsWithOrigins
+    );
     let result = compile_product_for_extent_target(
         source,
         syntax.as_mut(),
@@ -623,7 +626,10 @@ fn compile_product(
     test_bindings: &[crate::registered_tests::TestBinding],
     admission: DependencyAdmission,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
-    let compact_remainder = !matches!(entry, ProductEntry::Inspection(_));
+    let compact_remainder = !matches!(
+        entry,
+        ProductEntry::Inspection(_) | ProductEntry::BuildBindingsWithOrigins
+    );
     compile_product_for_extent_target(
         source,
         None,
@@ -667,6 +673,7 @@ pub(crate) enum ProductEntry<'a> {
     EmitPsi(&'a crate::ProofSession),
     Deployment(Option<&'a crate::ProofSession>),
     BuildBindings,
+    BuildBindingsWithOrigins,
     Inspection(&'a str),
 }
 

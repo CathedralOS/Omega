@@ -1,7 +1,7 @@
 // Read-only display queries over a source-produced Psi module, applying the same
 // publication and dependency checks as a normal compile.
 
-use crate::{PublishedPsi, StageSource, publish_product_source};
+use crate::{PublishedPsi, StageSource, publish_product_source_with_origins};
 use diagnostics::Diagnostic;
 use semantic_vocabulary::{BlockId, MachineId, OperationId, StructuralTypeId};
 use source_text::{SourcePosition, SourceSpan};
@@ -22,7 +22,7 @@ pub fn inspect_with_origins(
     source: StageSource<'_>,
     timings: &mut crate::CompileTimings,
 ) -> Result<SourceInspection, Vec<Diagnostic>> {
-    let product = publish_product_source(source, None, None, timings)?;
+    let product = publish_product_source_with_origins(source, None, None, timings)?;
     crate::admit_portable(&product.checked, product.unavailable)?;
     Ok(SourceInspection {
         artifact: product.artifact,
