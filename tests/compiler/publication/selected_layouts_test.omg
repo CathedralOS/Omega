@@ -1,3 +1,4 @@
+use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
 use prepare.omg as handoff;
 use publication_helpers.omg as helpers;
 // Exercise the storage declaration entry point after validation has
@@ -159,7 +160,9 @@ machine declaration(
 {
     mutable fixture: |handoff|::PublicationFixture = |handoff|::open_empty_fixture();
     mutable map: |storage|::TypeMap = |handoff|::make_type_map(64u64);
-    mutable input: |canon|::CanonicalPublishInput;
+    mutable input_arena: |publisher|::CanonicalPublishArena = |helpers|::make_publish_arena();
+    mutable input: |canon|::CanonicalPublishInput = |publisher|::bind_input(@mutable input_arena);
+    |publisher|::require_test_input(@input);
     |symbols|::init_side_table(@mutable fixture.resolved);
     |canon|::reset_publish_input(@mutable input);
     let schema_record: |helpers|::DeclaredRecord = |helpers|::declare_record_type(@mutable fixture, "Schema", |semantics|::MULTIPLICITY_UNRESTRICTED);
@@ -208,6 +211,8 @@ machine declaration(
     fixture.program.record_plans = valid_record_plans;
     |helpers|::require_ok(declare_frozen(@fixture, record, false, @mutable map, @mutable input) in |storage|::Declaration::Ready);
     |helpers|::require_all_3(input.structural_type_count == 2, input.structural_field_count == 4, input.layouts.count == 1);
+    |helpers|::require_ok(input.layouts.records.length >= 1 && input.layouts.targets.length >= 2 && input.layouts.retired.length >= 2 && input.layouts.schema_fields.length >= 1
+        && input.layouts.storage.length >= 4 && input.layouts.fragments.length >= 2);
     |helpers|::require_ok(input.structural_types[0].shape_tag == |type_wire|::TAG_RECORD_PACKED);
     |helpers|::require_all_2(input.structural_types[1].shape_tag == |type_wire|::TAG_RECORD_TARGET_LAYOUT, input.layouts.records[0].schema_slot == 0);
     |helpers|::require_all_2(input.layouts.records[0].record_slot == 1, input.layouts.records[0].target_count == 2);
@@ -242,6 +247,7 @@ machine declaration(
     |helpers|::require_all_2(input.structural_types[2].field_count == 0, input.structural_types[2].case_count == 0);
     round_trip(@mutable input, packed);
     |helpers|::require_ok(declare_frozen(@fixture, boolean, true, @mutable map, @mutable input) in |storage|::Declaration::Ready);
+    |publisher|::release_arena(move input_arena);
     |handoff|::release_type_map(move map);
     |handoff|::release_publication_fixture(move fixture);
 }
@@ -252,6 +258,7 @@ machine round_trip(
 )
     crashes? Trap
 {
+    |helpers|::require_ok(input.blocks.rows.length >= 1 && input.machines.length >= 1 && input.layouts.storage.length >= 4 && input.layouts.fragments.length >= 2);
     // A minimal unit entry makes the declared types publishable without
     // building unrelated source machines or replacing the layout tables.
     input.entry = |prefix|::CallableEntry::Machine { id: 1 };
@@ -313,9 +320,11 @@ machine decode(
 )
     crashes? Trap
 {
-    mutable scratch: |canon|::CanonicalPublishScratch;
+    mutable scratch_arena: |publisher|::CanonicalPublishArena = |helpers|::make_publish_arena();
+    mutable view: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable scratch_arena);
     mutable bytes: [u8; 16384];
-    let result: |canon|::CanonicalPublishResult = |canon|::publish_source_psiart_v4(input, @mutable scratch, @mutable bytes[..]);
+    let result: |canon|::CanonicalPublishResult = |canon|::publish_source_psiart_v4(input, @mutable view.scratch, @mutable bytes[..]);
+    |publisher|::release_arena(move scratch_arena);
     |helpers|::require_all_3(result.ok, result.written > 0, result.written <= bytes.length);
     let envelope: |artifact_envelope|::EnvelopeDecodeResult = |artifact_envelope|::envelope_decode_within(
         @bytes[..result.written],

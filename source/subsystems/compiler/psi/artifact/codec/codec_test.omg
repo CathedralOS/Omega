@@ -4,7 +4,6 @@ use {system}/virtual_memory/virtual_memory.omg;
 use compact_module_test.omg as compact;
 use {psi_packed_tables}/packed.omg as packed_table;
 use {psi_packed_tables}/columns.omg;
-use {psi_artifact_wire}/verification/proof_system.omg;
 use {compiler_foundation}/semantic-records/source/identity.omg as abi_identity;
 use integer_evidence.omg as evidence;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg;
@@ -3000,47 +2999,28 @@ machine check_independent_bodies(
 // refused for a missing obligation even when its machine is declared.
 machine check_unowned_seal(
     buffers: @mutable PublishTestBufs,
-    size: u64,
     owner: u64
 )
-    requires size >= 48 && size <= 8110
     crashes? Trap
 {
-    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@buffers.artifact[..size], |closed_module|::default_load_limits());
-    let publication: u64 = decoded.slices.publication_len;
-    require_ok(decoded.status == |env|::ENV_OK && decoded.slices.pub_evidence_len == 49 && !decoded.slices.has_debug);
-    match publication <= size {
-        true -> {
-            require_ok(|bytes|::write_u64(@mutable buffers.artifact[..], 27, publication + 82).ok);
-            require_ok(|bytes|::write_u32(@mutable buffers.artifact[..], size - 4, 1).ok);
-            require_ok(|bytes|::write_u64(@mutable buffers.artifact[..], size, owner).ok);
-            require_ok(|bytes|::write_u64(@mutable buffers.artifact[..], size + 8, 1).ok);
-            // Truth goal, empty hypotheses and axioms, Primitive(Truth).
-            require_ok(|bytes|::write_bytes(@mutable buffers.artifact[..], size + 16, "\x01\0\0\0\x01\0\0\0\0\0\0\0\0").ok);
-            require_ok(|bytes|::write_u64(@mutable buffers.artifact[..], size + 29, 3).ok);
-            require_ok(|bytes|::write_u16(@mutable buffers.artifact[..], size + 37, |proof_system|::CURRENT).ok);
-            require_ok(|bytes|::write_bytes(@mutable buffers.artifact[..], size + 39, "\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
-            mutable enc: |digest_encoder|::DomainDigestEncoder;
-            |digest_encoder|::dde_init(@mutable enc, "psi-obligation-evidence-fingerprint\0");
-            |digest_encoder|::dde_bytes(@mutable enc, @buffers.artifact[size..size + 50]);
-            let digest: [u8; 32] = |digest_encoder|::dde_finish(@enc);
-            require_ok(|bytes|::write_bytes(@mutable buffers.artifact[..], size + 50, @digest[..]).ok);
-            let result: |scalar_inspection|::Inspection = read_scalar_published(buffers, size + 82);
-            require_ok(
-                match result {
-                    |scalar_inspection|::Inspection::RecordRefusal { reason } ->
-                        match reason {
-                            |records|::InspectionRecords::InvalidEvidence -> true,
-                            _ -> false
-                        },
+    // Publish a valid packed seal against a body with no matching obligation.
+    require_ok(buffers.input.evidence_seal_count == 0 && buffers.input.evidence_payload_len == 0);
+    require_ok(|canon|::canonical_push_runtime_index_seal(@mutable buffers.input, owner, 1, 1, |scalar|::unsigned_type(8), 256));
+    let sealed: |canon|::CanonicalPublishResult = publish_canonical(buffers);
+    require_ok(sealed.ok && sealed.written <= buffers.artifact.length);
+    let result: |scalar_inspection|::Inspection = read_scalar_published(buffers, sealed.written);
+    require_ok(
+        match result {
+            |scalar_inspection|::Inspection::RecordRefusal { reason } ->
+                match reason {
+                    |records|::InspectionRecords::InvalidEvidence -> true,
                     _ -> false
-                }
-            );
-            require_ok(|bytes|::write_u64(@mutable buffers.artifact[..], 27, publication).ok);
-            require_ok(|bytes|::write_u32(@mutable buffers.artifact[..], size - 4, 0).ok);
-        },
-        _ -> require_ok(false)
-    };
+                },
+            _ -> false
+        }
+    );
+    buffers.input.evidence_seal_count = 0;
+    buffers.input.evidence_payload_len = 0;
 }
 
 public machine test_publication_schema_owners(
@@ -4688,14 +4668,11 @@ public machine test_canonical_publish_roundtrip(
         }
     );
 
-    match artifact_byte_length >= 48 && artifact_byte_length <= 8110 {
-        true -> {
-            check_unowned_seal(buffers, artifact_byte_length, 1);
-            check_unowned_seal(buffers, artifact_byte_length, 2);
-            check_unowned_seal(buffers, artifact_byte_length, 3);
-        },
-        false -> require_ok(false)
-    };
+    check_unowned_seal(buffers, 1);
+    check_unowned_seal(buffers, 2);
+    check_unowned_seal(buffers, 3);
+    let restored: |canon|::CanonicalPublishResult = publish_canonical(buffers);
+    require_ok(restored.ok && restored.written == artifact_byte_length);
 
     // Negative: tampered byte inside the published semantic section must be refused by inspection.
     buffers.artifact[40u64] = buffers.artifact[40u64] ^ 1u8;

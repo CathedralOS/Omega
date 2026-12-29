@@ -1,3 +1,4 @@
+use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
 use prepare.omg as handoff;
 use publication_helpers.omg as helpers;
 use {checked_program_to_psi}/cleanup.omg;
@@ -37,7 +38,9 @@ machine flow_entry_at(
 machine register_affine_structural_type(
     input: @mutable |codec|::CanonicalPublishInput,
     shape_tag: u8
-) {
+)
+    requires input.structural_types.length > 0
+{
     input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
         id: 1,
         multiplicity: |declaration_tags|::MULTIPLICITY_AFFINE,
@@ -60,9 +63,11 @@ public machine test_only_consuming_arguments_change_the_parameter_set_at_a_join(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers;
+    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     mutable ownership: |cleanup|::ParameterFlow = |handoff|::make_parameter_flow(8u64);
-    let input: @mutable |codec|::CanonicalPublishInput = @mutable buffers.workspace.input;
+    mutable published_view: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable buffers.arena);
+    let input: @mutable |codec|::CanonicalPublishInput = @mutable published_view.input;
+    |publisher|::require_test_input(input);
     input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
         id: 1,
         multiplicity: |declaration_tags|::MULTIPLICITY_UNRESTRICTED,
@@ -94,6 +99,7 @@ public machine test_only_consuming_arguments_change_the_parameter_set_at_a_join(
     input.struct_arg_count = 2;
     |helpers|::require_ok(!|cleanup|::carry(input, @moved, @mutable ownership, 2, 4));
     |handoff|::release_parameter_flow(move ownership);
+    |helpers|::release_buffers(move buffers);
 }
 
 public machine test_return_transfers_one_root_and_settles_remaining_call_results()
@@ -101,9 +107,11 @@ public machine test_return_transfers_one_root_and_settles_remaining_call_results
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers;
+    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     mutable flow: |cleanup|::ParameterFlow = |handoff|::make_parameter_flow(8u64);
-    let input: @mutable |codec|::CanonicalPublishInput = @mutable buffers.workspace.input;
+    mutable published_view: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable buffers.arena);
+    let input: @mutable |codec|::CanonicalPublishInput = @mutable published_view.input;
+    |publisher|::require_test_input(input);
     register_affine_structural_type(input, |type_wire|::TAG_RECORD_PACKED);
     |helpers|::require_ok(|codec|::push_parameter_place(input, 0, 1, |declaration_tags|::ACCESS_OWNED, false) == 1);
     |helpers|::require_ok(|codec|::push_structural_call(input, 1, 1, 2, 0, 0, false) == 2);
@@ -124,6 +132,7 @@ public machine test_return_transfers_one_root_and_settles_remaining_call_results
     |helpers|::require_ok(|cleanup|::return_discards(input, @roots, @mutable flow, 0, 0, 0, true));
     |helpers|::require_all_3(input.cleanup_action_count == 2, input.cleanup_actions[0].place_id == 4, input.cleanup_actions[1].place_id == 3);
     |handoff|::release_parameter_flow(move flow);
+    |helpers|::release_buffers(move buffers);
 }
 
 public machine test_short_circuit_carries_roots_only_along_continuing_edges()
@@ -131,7 +140,7 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers;
+    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     // The right-hand tests are allocated in reverse order. Both early
     // exits can be reached again after evaluating the last condition.
     mutable program: |lowered_ir|::LoweredProgram = |handoff|::make_program();
@@ -150,7 +159,9 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges()
     |helpers|::require_ok(|edges|::plan(@program, 0, 5, @mutable layout) == 5);
     |helpers|::require_all_2(|edges|::order_at(@layout, 0, 99) == 0, |edges|::order_at(@layout, 1, 99) == 4);
     |helpers|::require_all_3(|edges|::order_at(@layout, 2, 99) == 3, |edges|::block_id(@layout, 2) == 4, |edges|::block_id(@layout, 3) == 5);
-    let input: @mutable |codec|::CanonicalPublishInput = @mutable buffers.workspace.input;
+    mutable published_view: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable buffers.arena);
+    let input: @mutable |codec|::CanonicalPublishInput = @mutable published_view.input;
+    |publisher|::require_test_input(input);
     register_affine_structural_type(input, |type_wire|::TAG_RECORD_PACKED);
     mutable flow: |cleanup|::ParameterFlow = |handoff|::make_parameter_flow(8u64);
     let entry: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable flow, 0, 0, input.structural_param_count, 0);
@@ -216,6 +227,7 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges()
     |handoff|::release_parameter_flow(move flow);
     |handoff|::release_layout(move layout);
     |handoff|::release_program(move program);
+    |helpers|::release_buffers(move buffers);
 }
 
 public machine test_retained_sum_parameters_discard_only_live_owned_roots()
@@ -223,9 +235,11 @@ public machine test_retained_sum_parameters_discard_only_live_owned_roots()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers;
+    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     mutable flow: |cleanup|::ParameterFlow = |handoff|::make_parameter_flow(8u64);
-    let input: @mutable |codec|::CanonicalPublishInput = @mutable buffers.workspace.input;
+    mutable published_view: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable buffers.arena);
+    let input: @mutable |codec|::CanonicalPublishInput = @mutable published_view.input;
+    |publisher|::require_test_input(input);
     register_affine_structural_type(input, |type_wire|::TAG_SUM);
     |helpers|::require_ok(|codec|::push_parameter_place(input, 0, 1, |declaration_tags|::ACCESS_OWNED, false) == 1);
     |helpers|::require_ok(|codec|::push_parameter_place(input, 0, 1, |declaration_tags|::ACCESS_SHARED_BORROW, false) == 2);
@@ -242,4 +256,5 @@ public machine test_retained_sum_parameters_discard_only_live_owned_roots()
     input.structural_types[0].no_code_affine_cleanup = false;
     |helpers|::require_ok(!|cleanup|::return_discards(input, @roots, @mutable flow, 0, 0, 2, false));
     |handoff|::release_parameter_flow(move flow);
+    |helpers|::release_buffers(move buffers);
 }

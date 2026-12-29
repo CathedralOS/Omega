@@ -1,3 +1,4 @@
+use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
 use prepare.omg as handoff;
 use publication_helpers.omg as helpers;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
@@ -98,17 +99,18 @@ machine declare_case_payload(
 }
 
 machine require_structural_name(
-    buffers: @|helpers|::PublicationBuffers,
+    buffers: @mutable |helpers|::PublicationBuffers,
     slot: u64,
     expected: @[u8]
 )
-    requires slot < buffers.workspace.input.structural_types.length
     crashes? Trap
 {
-    let row: |publish|::PublishedStructuralTypeSpec = buffers.workspace.input.structural_types[slot];
-    |helpers|::require_ok(row.name_start <= buffers.workspace.input.name_pool.length);
-    |helpers|::require_ok(row.name_len <= buffers.workspace.input.name_pool.length - row.name_start);
-    |helpers|::require_ok(|helpers|::slices_equal(@buffers.workspace.input.name_pool[row.name_start..row.name_start + row.name_len], expected));
+    mutable published_view: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_ok(slot < published_view.input.structural_types.length);
+    let row: |publish|::PublishedStructuralTypeSpec = published_view.input.structural_types[slot];
+    |helpers|::require_ok(row.name_start <= published_view.input.name_pool.length);
+    |helpers|::require_ok(row.name_len <= published_view.input.name_pool.length - row.name_start);
+    |helpers|::require_ok(|helpers|::slices_equal(@published_view.input.name_pool[row.name_start..row.name_start + row.name_len], expected));
 }
 
 public machine test_zero_requires_the_exact_constant_application()
@@ -116,7 +118,7 @@ public machine test_zero_requires_the_exact_constant_application()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers;
+    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     mutable fixture: |handoff|::PublicationFixture = |helpers|::open_constant_add_fixture();
     let owner: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Gate");
     let slot: u64 = (owner as u64) -| 1;
@@ -142,6 +144,7 @@ public machine test_zero_requires_the_exact_constant_application()
     |lowered_ir|::set_zeroable_application(@mutable fixture.program, slot, 0);
     |lowered_ir|::set_zeroable_record(@mutable fixture.program, slot, true);
     |helpers|::reject_and_release(move fixture, @mutable buffers);
+    |helpers|::release_buffers(move buffers);
 }
 
 public machine test_locator_widths_authenticate_nested_application_and_array()
@@ -149,7 +152,7 @@ public machine test_locator_widths_authenticate_nested_application_and_array()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers;
+    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     mutable fixture: |handoff|::PublicationFixture = |helpers|::open_constant_add_fixture();
     let outer: u32 = declare_locator_record(@mutable fixture, "ForeignBinding", 0, 4);
     let object_length_parameter: u32 = declare_width_parameter(@mutable fixture, outer, "ObjectLength", 3);
@@ -181,8 +184,9 @@ public machine test_locator_widths_authenticate_nested_application_and_array()
     let expected_coordinate: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(9),integer(8),integer(0))";
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
     |helpers|::require_ok(|helpers|::publish_fixture(@fixture, @mutable buffers).ok);
-    |helpers|::require_ok(buffers.workspace.input.structural_type_count == 4);
-    require_structural_name(@buffers, 3, expected_coordinate);
+    mutable published_view: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_ok(published_view.input.structural_type_count == 4);
+    require_structural_name(@mutable buffers, 3, expected_coordinate);
 
     // An import is indexed in a file scope, outside the Build prelude.
     // The names alone confer no installed identity. Even a valid binding
@@ -204,7 +208,7 @@ public machine test_locator_widths_authenticate_nested_application_and_array()
     |helpers|::set_core_vocabulary(@mutable fixture.resolved, inner, |vocabulary|::CV_EXTERNAL_BINDING, |vocabulary|::EXT_BIND_DLL_IMPORT);
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
     |helpers|::require_ok(|helpers|::publish_fixture(@fixture, @mutable buffers).ok);
-    require_structural_name(@buffers, 3, expected_coordinate);
+    require_structural_name(@mutable buffers, 3, expected_coordinate);
 
     // Construct the nested value, beyond declaring its parameter storage.
     // The binding supplies the width for the array in its DllImport case.
@@ -218,7 +222,8 @@ public machine test_locator_widths_authenticate_nested_application_and_array()
     let binding_case: u64 = |lowered_ir|::cases_at(@fixture.program, 0).symbol as u64;
     _ = |lowered_ir|::append_inst(@mutable fixture.program, 1, |lowered_ir|::OP_CASE_INIT, binding, 1, 1, binding_case);
     |helpers|::require_ok(|helpers|::publish_fixture(@fixture, @mutable buffers).ok);
-    |helpers|::require_all_2(buffers.workspace.input.record_field_init_count == 2, buffers.workspace.input.struct_arg_count == 2);
+    mutable published_view_2: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_all_2(published_view_2.input.record_field_init_count == 2, published_view_2.input.struct_arg_count == 2);
     let short_bytes: u32 = |helpers|::fixed_array_type(@mutable fixture.typed, |types|::TYPE_U8, 8);
     |helpers|::set_instruction_type(@mutable fixture.program, 3, short_bytes);
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
@@ -246,4 +251,5 @@ public machine test_locator_widths_authenticate_nested_application_and_array()
     |helpers|::require_all_2(width > 0, (width as u64) <= fixture.resolved.symbol_parent.length);
     |symbols|::set_symbol_parent(@mutable fixture.resolved, width, outer);
     |helpers|::reject_and_release(move fixture, @mutable buffers);
+    |helpers|::release_buffers(move buffers);
 }

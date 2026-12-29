@@ -52,7 +52,9 @@ machine test_local_bindings_belong_to_the_current_machine()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable publish_arena: |publisher|::CanonicalPublishArena = |helpers|::make_publish_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable publish_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = |handoff|::make_arenas(8u64, 4u64, 8u64, 2u64, 2u64);
     mutable program: |lowered|::LoweredProgram = |handoff|::make_program();
     |lowered|::init_lowered_program(@mutable program);
@@ -82,6 +84,7 @@ machine test_local_bindings_belong_to_the_current_machine()
     |helpers|::require_ok(|arenas_mod|::local_types_at(@arenas, 0) == 0u16);
     |handoff|::release_program(move program);
     |handoff|::release_arenas(move arenas);
+    |publisher|::release_arena(move publish_arena);
 }
 
 machine test_each_boundary_requires_its_own_supplier()
@@ -89,7 +92,10 @@ machine test_each_boundary_requires_its_own_supplier()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable publish_arena: |publisher|::CanonicalPublishArena = |helpers|::make_publish_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable publish_arena);
+    |helpers|::require_ok(workspace.input.boundary_machines.length >= 1u64 && workspace.published_native_bindings.length >= 1u64);
+    |publisher|::require_test_input(@workspace.input);
     workspace.input.machine_count = 1;
     workspace.input.boundary_machine_count = 2;
     workspace.input.candidate_count = 1;
@@ -97,9 +103,15 @@ machine test_each_boundary_requires_its_own_supplier()
     workspace.input.boundary_machines[0].selected_provider.candidate = 1;
     workspace.published_native_binding_count = 1;
     workspace.published_native_bindings[0].boundary_id = 2;
-    |helpers|::require_ok(|publisher|::all_boundaries_discharged(@workspace));
-    workspace.published_native_bindings[0].boundary_id = 1;
-    |helpers|::require_ok(!|publisher|::all_boundaries_discharged(@workspace))
+    let snapshot: |publisher|::WorkspaceScalarSnapshot = |publisher|::snapshot_workspace(@workspace);
+    |publisher|::apply_workspace_snapshot(@mutable publish_arena, @snapshot);
+    |helpers|::require_ok(|publisher|::all_boundaries_discharged(@publish_arena));
+    mutable duplicate: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable publish_arena);
+    |helpers|::require_ok(duplicate.published_native_bindings.length >= 1u64);
+    |helpers|::require_ok(duplicate.published_native_bindings.length > 0);
+    duplicate.published_native_bindings[0].boundary_id = 1;
+    |helpers|::require_ok(!|publisher|::all_boundaries_discharged(@publish_arena));
+    |publisher|::release_arena(move publish_arena);
 }
 
 machine test_join_tracks_the_last_owned_place()
@@ -107,11 +119,16 @@ machine test_join_tracks_the_last_owned_place()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable publish_arena: |publisher|::CanonicalPublishArena = |helpers|::make_publish_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable publish_arena);
+    |helpers|::require_ok(workspace.input.structural_types.length >= 1u64 && workspace.input.blocks.rows.length >= 1u64 && workspace.input.block_exts.length >= 1u64
+        && workspace.input.struct_args.length >= 1u64);
+    |publisher|::require_test_input(@workspace.input);
     mutable flow: |cleanup|::ParameterFlow = |handoff|::make_parameter_flow(4u64);
     mutable roots: |cleanup|::BlockRoots;
     let place: |projection|::Place = |projection|::Place { id: 1, storage: 1, .. };
-    let limit: u64 = |codec|::CANONICAL_MAX_STRUCTURAL_PLACES;
+    let limit: u64 = workspace.input.structural_places.length;
+    |helpers|::require_ok(limit > 0u64 && limit < 18446744073709551615u64);
     workspace.input.structural_type_count = 1;
     workspace.input.structural_types[0].multiplicity = |declaration_tags|::MULTIPLICITY_AFFINE;
     workspace.input.structural_place_count = limit;
@@ -131,6 +148,7 @@ machine test_join_tracks_the_last_owned_place()
     |helpers|::require_ok(|joins|::receive(@mutable workspace.input, 0, 1, place, @mutable roots, @mutable flow));
     |helpers|::require_all_2(roots.inherited.count == 1, join_mark_at(@flow, limit - 1) == 1u64);
     |handoff|::release_parameter_flow(move flow);
+    |publisher|::release_arena(move publish_arena);
 }
 
 machine test_policy_integer_storage_and_cast()

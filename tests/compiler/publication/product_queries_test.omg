@@ -198,9 +198,11 @@ machine publish_query(
         buffers,
         companion_names
     );
+    mutable published_view: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_ok(published_view.boundaries.requests.length >= 1u64);
     publication.result.ok && publication.result.written > 0 && |closed|::digest32_eq(
         @publication.fingerprint,
-        @buffers.workspace.boundaries.requests.fingerprint
+        @published_view.boundaries.requests[0].fingerprint
     )
 }
 
@@ -209,21 +211,23 @@ public machine test_nullary_calls_retain_independent_product_origins()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers;
+    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     mutable fixture: |handoff|::PublicationFixture = open_query_fixture();
     mutable companion_names: |requests|::CompanionNamePools = |handoff|::make_companion_names();
     |helpers|::require_ok(publish_query(@fixture, @mutable buffers, @mutable companion_names));
     |symbols|::name_pool_clear(@mutable fixture.typed.selection_names);
-    |helpers|::require_all_2(buffers.workspace.boundaries.requests.entry_id == 1, buffers.workspace.boundaries.requests.count == 2);
-    |helpers|::require_all_2(buffers.workspace.input.boundary_machine_count == 1, buffers.workspace.input.struct_op_result_count == 2);
-    |helpers|::require_all_2(buffers.workspace.input.boundary_machines[0].param_order_count == 0, buffers.workspace.input.arg_count == 0);
-    |helpers|::require_ok(buffers.workspace.input.struct_arg_count == 0);
-    let first: |requests|::Call = buffers.workspace.boundaries.requests.calls[0];
-    let next: |requests|::Call = buffers.workspace.boundaries.requests.calls[1];
+    mutable published_view: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_ok(published_view.boundaries.requests.length >= 1u64 && published_view.input.boundary_machines.length >= 1u64);
+    |helpers|::require_all_2(published_view.boundaries.requests[0].entry_id == 1, published_view.boundaries.requests[0].count == 2);
+    |helpers|::require_all_2(published_view.input.boundary_machine_count == 1, published_view.input.struct_op_result_count == 2);
+    |helpers|::require_all_2(published_view.input.boundary_machines[0].param_order_count == 0, published_view.input.arg_count == 0);
+    |helpers|::require_ok(published_view.input.struct_arg_count == 0);
+    let first: |requests|::Call = published_view.boundaries.requests[0].calls[0];
+    let next: |requests|::Call = published_view.boundaries.requests[0].calls[1];
     |helpers|::require_all_4(first.machine_id == 1, next.machine_id == 1, first.boundary_id == 1, next.boundary_id == 1);
     |helpers|::require_ok(first.operation_id < next.operation_id);
-    let answer: u64 = buffers.workspace.input.boundary_machines[0].result.structural_type;
-    |helpers|::require_all_2(answer != 0, buffers.workspace.input.boundary_machines[0].result.tag == |declaration_tags|::CALL_RESULT_STRUCTURAL);
+    let answer: u64 = published_view.input.boundary_machines[0].result.structural_type;
+    |helpers|::require_all_2(answer != 0, published_view.input.boundary_machines[0].result.tag == |declaration_tags|::CALL_RESULT_STRUCTURAL);
     match first.request {
         |requests|::Request::ProductQuery { query } -> {
             |helpers|::require_all_2(query.occurrence == 1, query.operation == |build_ops|::BUILD_OP_PARAMETER_DESCRIPTION);
@@ -251,6 +255,7 @@ public machine test_nullary_calls_retain_independent_product_origins()
     };
     |handoff|::release_companion_names(move companion_names);
     |handoff|::release_publication_fixture(move fixture);
+    |helpers|::release_buffers(move buffers);
 }
 
 public machine test_wrong_author_or_core_role_cannot_publish_a_query()
@@ -258,7 +263,7 @@ public machine test_wrong_author_or_core_role_cannot_publish_a_query()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers;
+    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     mutable fixture: |handoff|::PublicationFixture = open_query_fixture();
     mutable companion_names: |requests|::CompanionNamePools = |handoff|::make_companion_names();
     let caller: u32 = |lowered_ir|::machines_at(@fixture.program, 0).sym_id;
@@ -266,7 +271,9 @@ public machine test_wrong_author_or_core_role_cannot_publish_a_query()
     |helpers|::set_machine_name_span(@mutable fixture.resolved, caller, 31, 8, 13);
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
     |helpers|::require_ok(!publish_query(@fixture, @mutable buffers, @mutable companion_names));
-    |helpers|::require_ok(buffers.workspace.boundaries.requests.entry_id == 0);
+    mutable published_view: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_ok(published_view.boundaries.requests.length >= 1u64);
+    |helpers|::require_ok(published_view.boundaries.requests[0].entry_id == 0);
     |helpers|::set_machine_name_span(@mutable fixture.resolved, caller, 32, 8, 13);
     |helpers|::set_core_vocabulary(@mutable fixture.resolved, info, |vocabulary|::CV_REFLECTION, |vocabulary|::REFL_FIELD_INFO);
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
@@ -284,6 +291,7 @@ public machine test_wrong_author_or_core_role_cannot_publish_a_query()
     |helpers|::require_ok(!publish_query(@fixture, @mutable buffers, @mutable companion_names));
     |handoff|::release_companion_names(move companion_names);
     |handoff|::release_publication_fixture(move fixture);
+    |helpers|::release_buffers(move buffers);
 }
 
 public machine test_imported_description_keeps_the_installed_result_owner()
@@ -291,7 +299,7 @@ public machine test_imported_description_keeps_the_installed_result_owner()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers;
+    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     mutable fixture: |handoff|::PublicationFixture = open_query_fixture();
     mutable companion_names: |requests|::CompanionNamePools = |handoff|::make_companion_names();
     let owner: u32 = |types|::type_data_a(@fixture.typed.pool, |lowered_ir|::insts_at(@fixture.program, 1).type_id);
@@ -308,16 +316,19 @@ public machine test_imported_description_keeps_the_installed_result_owner()
     |symbols|::core_vocabulary_set(@mutable fixture.resolved, index, reflection_vocabulary(|vocabulary|::REFL_PARAMETER_INFO));
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
     |helpers|::require_ok(publish_query(@fixture, @mutable buffers, @mutable companion_names));
-    let answer: u64 = buffers.workspace.input.boundary_machines[0].result.structural_type;
-    |helpers|::require_all_2(answer != 0, answer <= buffers.workspace.input.structural_types.length);
-    let start: u64 = buffers.workspace.input.structural_types[answer - 1].name_start;
-    let size: u64 = buffers.workspace.input.structural_types[answer - 1].name_len;
-    |helpers|::require_ok(start <= buffers.workspace.input.name_pool.length);
-    |helpers|::require_ok(size <= buffers.workspace.input.name_pool.length - start);
+    mutable published_view: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_ok(published_view.input.boundary_machines.length >= 1u64);
+    let answer: u64 = published_view.input.boundary_machines[0].result.structural_type;
+    |helpers|::require_all_2(answer != 0, answer <= published_view.input.structural_types.length);
+    let start: u64 = published_view.input.structural_types[answer - 1].name_start;
+    let size: u64 = published_view.input.structural_types[answer - 1].name_len;
+    |helpers|::require_ok(start <= published_view.input.name_pool.length);
+    |helpers|::require_ok(size <= published_view.input.name_pool.length - start);
     |helpers|::require_ok(|helpers|::slices_equal(
-        @buffers.workspace.input.name_pool[start..start + size],
+        @published_view.input.name_pool[start..start + size],
         "named(name(nominal\\(toolchain-owner\\,path\\(ParameterInfo\\)\\)))"
     ));
     |handoff|::release_companion_names(move companion_names);
     |handoff|::release_publication_fixture(move fixture);
+    |helpers|::release_buffers(move buffers);
 }

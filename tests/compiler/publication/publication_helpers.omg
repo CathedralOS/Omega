@@ -25,9 +25,9 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-public data PublicationBuffers {
-    materialized: [|canonical_stage07|::CanonicalPsiPublishWorkspace; 0];
-    workspace: |canonical_stage07|::CanonicalPsiPublishWorkspace;
+public data PublicationBuffers [linear] {
+    materialized: |canonical_stage07|::OptionalPublishArena;
+    arena: |canonical_stage07|::CanonicalPublishArena;
     semantic_decode: |handoff|::SemanticDecodeScratch;
     out_bytes: [u8; 16384];
     second_bytes: [u8; 16384];
@@ -36,6 +36,54 @@ public data PublicationBuffers {
     decoded_ops: [|scalar_body|::ScalarOperation; 64];
     // Each decoded argument consumes at least one byte in out_bytes.
     decoded_arguments: [u64; 16384];
+}
+
+public machine make_publish_arena(
+) -> |canonical_stage07|::CanonicalPublishArena
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable arena: |canonical_stage07|::CanonicalPublishArena = match |canonical_stage07|::create_arena() {
+        |canonical_stage07|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |canonical_stage07|::CreateArenaOutcome::Ok { arena as created } -> move created
+    };
+    require_ok(|canonical_stage07|::ensure_test_arena_capacity(@mutable arena));
+    move arena
+}
+
+public machine make_buffers(
+) -> PublicationBuffers
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable arena: |canonical_stage07|::CanonicalPublishArena = make_publish_arena();
+    PublicationBuffers {
+        materialized: |canonical_stage07|::OptionalPublishArena::Absent,
+        arena: move arena,
+        ..
+    }
+}
+
+public machine release_buffers(
+    buffers: PublicationBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        materialized,
+        arena,
+        semantic_decode as _,
+        out_bytes as _,
+        second_bytes as _,
+        decoded_machines as _,
+        decoded_params as _,
+        decoded_ops as _,
+        decoded_arguments as _
+    } = move buffers;
+    |canonical_stage07|::release_optional_arena(move materialized);
+    |canonical_stage07|::release_arena(move arena);
 }
 
 public data DeclaredRecord [copy] {
@@ -235,6 +283,7 @@ public machine open_constant_add_fixture(
 {
     mutable fixture: |handoff|::PublicationFixture = |handoff|::open_empty_fixture();
     build_constant_add_program(@mutable fixture.resolved, @mutable fixture.typed, @mutable fixture.program);
+    fixture.verdict.checked_machine_count = fixture.program.machine_count;
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
     move fixture
 }
@@ -246,7 +295,7 @@ public machine publish_fixture(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |canonical_stage07|::publish_canonical_psiart(@fixture.program, @fixture.verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..])
+    |canonical_stage07|::publish_canonical_psiart(@fixture.program, @fixture.verdict, @mutable buffers.arena, @mutable buffers.out_bytes[..])
 }
 
 public machine require_publish_ok(
@@ -333,7 +382,7 @@ public machine publish_custody(
         @fixture.program,
         @fixture.verdict,
         custody,
-        @mutable buffers.workspace,
+        @mutable buffers.arena,
         @mutable buffers.out_bytes[..]
     )
 }
@@ -387,7 +436,7 @@ public machine publish_build_entry_frozen(
         entry_id,
         entry_symbol,
         plan_symbol,
-        @mutable buffers.workspace,
+        @mutable buffers.arena,
         companion_names,
         @mutable buffers.out_bytes[..]
     )
@@ -411,8 +460,8 @@ public machine publish_callable(
         purpose,
         entry_id,
         entry_symbol,
-        @buffers.materialized[..],
-        @mutable buffers.workspace,
+        @buffers.materialized,
+        @mutable buffers.arena,
         @mutable buffers.out_bytes[..]
     )
 }
@@ -431,8 +480,8 @@ public machine publish_for_entry_frozen(
         @fixture.verdict,
         custody,
         entry_name,
-        @buffers.materialized[..],
-        @mutable buffers.workspace,
+        @buffers.materialized,
+        @mutable buffers.arena,
         @mutable buffers.out_bytes[..]
     )
 }
@@ -454,10 +503,12 @@ public machine require_semantic_round_trip(
     require_ok(decoded.status == |artifact_envelope|::ENV_OK);
     require_ok(start <= bytes.length);
     require_ok(size <= bytes.length - start);
+    mutable published_view: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
+    require_ok(published_view.reopen.length >= 1u64);
     let module: |module_catalog|::SemanticModuleResult = |handoff|::decode_semantic_module_simple(
         @bytes[start..start + size],
-        @mutable buffers.workspace.scratch.identity_slots[..],
-        @mutable buffers.workspace.reopen.tables,
+        @mutable published_view.scratch.identity_slots[..],
+        @mutable published_view.reopen[0].tables,
         @mutable buffers.semantic_decode
     );
     require_ok(module.status == 0);
@@ -562,7 +613,8 @@ machine emit_boundary_call(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |boundary_calls|::emit(
+    mutable published_view: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
+    let emitted: |call_arguments|::Emitted = |boundary_calls|::emit(
         @fixture.program.types.publication,
         @fixture.program.types,
         @fixture.program,
@@ -577,11 +629,14 @@ machine emit_boundary_call(
         |dynamic_buffer|::as_slice::<|field_projection|::Place>(@arenas.value_places),
         @arenas.storage_types,
         @fixture.verdict.moved_into_argument,
-        @mutable buffers.workspace.boundaries,
+        @mutable published_view.boundaries,
         @mutable arenas.pending,
         companion_names,
-        @mutable buffers.workspace.input
-    )
+        @mutable published_view.input
+    );
+    let updated: |canonical_stage07|::WorkspaceScalarSnapshot = |canonical_stage07|::snapshot_workspace(@published_view);
+    |canonical_stage07|::apply_workspace_snapshot(@mutable buffers.arena, @updated);
+    emitted
 }
 
 public machine emit_boundary_u64(
@@ -1615,13 +1670,15 @@ public machine set_machine_blocks(
 public machine publish_v4(
     buffers: @mutable PublicationBuffers
 ) -> |canonical_publish|::CanonicalPublishResult {
-    |canonical_publish|::publish_canonical_psiart_v4(@buffers.workspace.input, @mutable buffers.workspace.scratch, @mutable buffers.out_bytes[..])
+    mutable published_view: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
+    |canonical_publish|::publish_canonical_psiart_v4(@published_view.input, @mutable published_view.scratch, @mutable buffers.out_bytes[..])
 }
 
 public machine publish_v4_second(
     buffers: @mutable PublicationBuffers
 ) -> |canonical_publish|::CanonicalPublishResult {
-    |canonical_publish|::publish_canonical_psiart_v4(@buffers.workspace.input, @mutable buffers.workspace.scratch, @mutable buffers.second_bytes[..])
+    mutable published_view: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
+    |canonical_publish|::publish_canonical_psiart_v4(@published_view.input, @mutable published_view.scratch, @mutable buffers.second_bytes[..])
 }
 
 public machine publish_callable_0(
@@ -1655,8 +1712,8 @@ public machine publish_checked_test_entry(
         entry_id,
         entry_symbol,
         member_symbol,
-        @buffers.materialized[..],
-        @mutable buffers.workspace,
+        @buffers.materialized,
+        @mutable buffers.arena,
         @mutable buffers.out_bytes[..]
     )
 }
@@ -1668,7 +1725,7 @@ public machine publish_direct_second(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |canonical_stage07|::publish_canonical_psiart(@fixture.program, @fixture.verdict, @mutable buffers.workspace, @mutable buffers.second_bytes[..])
+    |canonical_stage07|::publish_canonical_psiart(@fixture.program, @fixture.verdict, @mutable buffers.arena, @mutable buffers.second_bytes[..])
 }
 
 public machine append_param(
@@ -1989,5 +2046,5 @@ public machine publish_into(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |canonical_stage07|::publish_canonical_psiart(@fixture.program, @fixture.verdict, @mutable buffers.workspace, output_bytes)
+    |canonical_stage07|::publish_canonical_psiart(@fixture.program, @fixture.verdict, @mutable buffers.arena, output_bytes)
 }

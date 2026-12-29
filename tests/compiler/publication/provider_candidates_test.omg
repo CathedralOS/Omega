@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use prepare.omg as handoff;
 use publication_helpers.omg as helpers;
 use {checked_program_to_psi}/production/publication/values/native_bindings.omg as native_imports;
@@ -70,8 +71,9 @@ public machine test_publish_only_the_selected_provider_for_a_repeated_boundary()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers;
+    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     check_selection(@mutable buffers, Location::Root);
+    |helpers|::release_buffers(move buffers);
 }
 
 public machine test_publish_provider_from_an_imported_product_file()
@@ -79,8 +81,9 @@ public machine test_publish_provider_from_an_imported_product_file()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers;
+    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     check_selection(@mutable buffers, Location::Local);
+    |helpers|::release_buffers(move buffers);
 }
 
 public machine test_dependency_provider_preserves_the_declaring_package()
@@ -88,8 +91,9 @@ public machine test_dependency_provider_preserves_the_declaring_package()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers;
+    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     check_selection(@mutable buffers, Location::Dependency);
+    |helpers|::release_buffers(move buffers);
 }
 
 data Location [copy] {
@@ -221,16 +225,18 @@ machine check_selected_publication(
     crashes? Trap
 {
     |helpers|::require_semantic_round_trip(buffers, published.result);
-    |helpers|::require_all_2(buffers.workspace.input.candidate_count == 1, buffers.workspace.input.boundary_machine_count == 1);
-    |helpers|::require_ok(buffers.workspace.reopen.tables.provider_candidates[0].boundary == 1);
-    |helpers|::require_ok(buffers.workspace.reopen.tables.provider_candidates[0].candidate == 3);
+    mutable published_view: |stage|::CanonicalPsiPublishWorkspace = |stage|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_ok(published_view.reopen.length >= 1u64 && published_view.input.boundary_machines.length >= 1u64);
+    |helpers|::require_all_2(published_view.input.candidate_count == 1, published_view.input.boundary_machine_count == 1);
+    |helpers|::require_ok(published_view.reopen[0].tables.provider_candidates[0].boundary == 1);
+    |helpers|::require_ok(published_view.reopen[0].tables.provider_candidates[0].candidate == 3);
     |helpers|::require_all_2(|closed|::closed_requires_host_trust(@published.closed_module), !published.closed_module.prep_ok);
     // Both calls share a single checked requirement. The provider body
     // remains a distinct machine with its own proof declaration.
-    |helpers|::require_all_2(buffers.workspace.scratch.checked_boundary_count == 1, buffers.semantic_decode.boundary_machines[0].has_declaration);
+    |helpers|::require_all_2(published_view.scratch.checked_boundary_count == 1, buffers.semantic_decode.boundary_machines[0].has_declaration);
     |helpers|::require_ok(buffers.semantic_decode.boundary_machines[0].has_owning_service);
     |helpers|::require_ok(buffers.semantic_decode.boundary_machines[0].owning_service == 1);
-    |helpers|::require_ok(buffers.workspace.reopen.tables.services[0].identity == buffers.workspace.reopen.tables.provider_candidates[0].receiving_application);
+    |helpers|::require_ok(published_view.reopen[0].tables.services[0].identity == published_view.reopen[0].tables.provider_candidates[0].receiving_application);
     |helpers|::require_all_2(buffers.semantic_decode.boundary_envelopes[0].present, buffers.semantic_decode.boundary_envelopes[0].owner_id == 1);
     let written: u64 = published.result.written;
     |helpers|::require_all_2(written > 0, written <= buffers.out_bytes.length);
@@ -238,39 +244,73 @@ machine check_selected_publication(
     let envelope: |artifact|::EnvelopeDecodeResult = |artifact|::envelope_decode_within(bytes, |closed|::default_load_limits());
     |helpers|::require_all_2(envelope.status == |artifact|::ENV_OK, envelope.slices.semantic_start <= bytes.length);
     |helpers|::require_ok(envelope.slices.semantic_len <= bytes.length - envelope.slices.semantic_start);
-    let expanded_length: u64 = buffers.workspace.reopen.tables.expanded.layout.length;
-    |helpers|::require_ok(expanded_length <= buffers.workspace.reopen.tables.expanded.bytes.length);
-    let semantic: @[u8] = @buffers.workspace.reopen.tables.expanded.bytes[..expanded_length];
-    let names: @[|prefix|::IdentitySlot] = @buffers.workspace.scratch.identity_slots[..];
-    |helpers|::require_ok(identity_matches(semantic, names, buffers.workspace.reopen.tables.provider_candidates[0].source_requirement_identity, "Console::read"));
-    |helpers|::require_ok(identity_matches(semantic, names, buffers.workspace.reopen.tables.provider_candidates[0].source_candidate_identity, "Actual::read"));
-    let provider_declaration: u32 = buffers.workspace.reopen.tables.provider_candidates[0].provider_declaration;
+    inspect_selected_rows(@published_view, location);
+    let identity: @|closed|::TerminalPsiIdentity = @published.closed_module.identity;
+    let entry_id: u64 = published.result.entry_machine_id;
+    |helpers|::require_ok(!|helpers|::local_admission(bytes, identity, entry_id, 3));
+    |helpers|::require_ok(|report|::reopen_publication_in(bytes, identity, entry_id, 3, 1, 1, 0, 1, @mutable published_view.reopen[0]) in |report|::ReopenedPublication::Refused);
+    |helpers|::require_ok(|report|::reopen_publication_in(bytes, identity, entry_id, 3, 1, 1, 1, 0, @mutable published_view.reopen[0]) in |report|::ReopenedPublication::Refused);
+    |helpers|::require_ok(|stage|::all_boundaries_discharged(@buffers.arena));
+    mutable published_view_2: |stage|::CanonicalPsiPublishWorkspace = |stage|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_ok(published_view_2.input.boundary_machines.length >= 1u64);
+    published_view_2.input.boundary_machines[0].selected_provider.boundary = 2;
+    |helpers|::require_ok(!|stage|::all_boundaries_discharged(@buffers.arena));
+    mutable published_view_3: |stage|::CanonicalPsiPublishWorkspace = |stage|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_ok(published_view_3.input.boundary_machines.length >= 1u64);
+    published_view_3.input.boundary_machines[0].selected_provider.boundary = 1;
+}
+
+machine inspect_selected_rows(
+    workspace: @|stage|::CanonicalPsiPublishWorkspace,
+    location: Location
+)
+    crashes? Trap
+{
+    |helpers|::require_ok(workspace.reopen.length > 0);
+    check_provider_rows(@workspace.reopen[0].tables, @workspace.scratch.identity_slots[..], @workspace.input, location);
+}
+
+machine check_provider_rows(
+    tables: @|catalog|::ModuleCatalogTables,
+    names: @[|prefix|::IdentitySlot],
+    input: @|codec|::CanonicalPublishInput,
+    location: Location
+)
+    crashes? Trap
+{
+    |helpers|::require_ok(input.boundary_machines.length > 0);
+    let expanded_length: u64 = tables.expanded.layout.length;
+    |helpers|::require_ok(expanded_length <= tables.expanded.bytes.length);
+    let semantic: @[u8] = @tables.expanded.bytes[..expanded_length];
+    |helpers|::require_ok(identity_matches(semantic, names, tables.provider_candidates[0].source_requirement_identity, "Console::read"));
+    |helpers|::require_ok(identity_matches(semantic, names, tables.provider_candidates[0].source_candidate_identity, "Actual::read"));
+    let provider_declaration: u32 = tables.provider_candidates[0].provider_declaration;
     |helpers|::require_ok(identity_matches(semantic, names, provider_declaration, "side_table::provider::Actual"));
-    |helpers|::require_ok(identity_matches(semantic, names, buffers.workspace.reopen.tables.provider_candidates[0].provider_identity, "Actual"));
-    |helpers|::require_ok(buffers.workspace.reopen.tables.provider_selections[0].provider_identity == buffers.workspace.reopen.tables.provider_candidates[0].provider_identity);
-    |helpers|::require_ok(buffers.workspace.reopen.tables.provider_selections[0].provider_declaration == provider_declaration);
-    |helpers|::require_ok(identity_matches(semantic, names, buffers.workspace.reopen.tables.provider_selections[0].schema_declaration, "Console"));
-    |helpers|::require_ok(buffers.workspace.reopen.tables.provider_selections[0].schema_application == buffers.workspace.reopen.tables.provider_selections[0].schema_declaration);
-    |helpers|::require_ok(buffers.workspace.reopen.tables.provider_selections[0].has_provider_package);
-    let position: u64 = buffers.workspace.reopen.tables.provider_selections[0].target_start;
-    let size: u64 = buffers.workspace.reopen.tables.provider_selections[0].target_length;
+    |helpers|::require_ok(identity_matches(semantic, names, tables.provider_candidates[0].provider_identity, "Actual"));
+    |helpers|::require_ok(tables.provider_selections[0].provider_identity == tables.provider_candidates[0].provider_identity);
+    |helpers|::require_ok(tables.provider_selections[0].provider_declaration == provider_declaration);
+    |helpers|::require_ok(identity_matches(semantic, names, tables.provider_selections[0].schema_declaration, "Console"));
+    |helpers|::require_ok(tables.provider_selections[0].schema_application == tables.provider_selections[0].schema_declaration);
+    |helpers|::require_ok(tables.provider_selections[0].has_provider_package);
+    let position: u64 = tables.provider_selections[0].target_start;
+    let size: u64 = tables.provider_selections[0].target_length;
     let end: u64 = position +| size;
     |helpers|::require_all_2(position < end, end <= semantic.length);
     |helpers|::require_ok(|helpers|::slices_equal(@semantic[position..end], "linux_x86_64"));
     match !(location in Location::Root) {
         true -> {
-            let boundary: |codec|::PublishedBoundaryMachineSpec = buffers.workspace.input.boundary_machines[0];
+            let boundary: |codec|::PublishedBoundaryMachineSpec = input.boundary_machines[0];
             let owner_end: u64 = boundary.owner_start +| boundary.owner_len;
-            |helpers|::require_all_2(boundary.owner_start < owner_end, owner_end <= buffers.workspace.input.name_pool.length);
+            |helpers|::require_all_2(boundary.owner_start < owner_end, owner_end <= input.name_pool.length);
             match location in Location::Dependency {
                 true -> {
-                    let offset: u64 = buffers.workspace.reopen.tables.provider_selections[0].provider_package_offset;
+                    let offset: u64 = tables.provider_selections[0].provider_package_offset;
                     |helpers|::require_ok(offset < semantic.length);
                     |helpers|::require_all_2(semantic[offset] == 2, boundary.source.package_key[0] == 2);
                 },
                 false -> {
                     |helpers|::require_ok(|helpers|::slices_equal(
-                        @buffers.workspace.input.name_pool[boundary.owner_start..owner_end],
+                        @input.name_pool[boundary.owner_start..owner_end],
                         "nominal(package-owner(32:0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b),path(backends/choices.omg::Console))"
                     ));
                 }
@@ -278,15 +318,6 @@ machine check_selected_publication(
         },
         false -> {}
     };
-    let identity: @|closed|::TerminalPsiIdentity = @published.closed_module.identity;
-    let entry_id: u64 = published.result.entry_machine_id;
-    |helpers|::require_ok(!|helpers|::local_admission(bytes, identity, entry_id, 3));
-    |helpers|::require_ok(|report|::reopen_publication_in(bytes, identity, entry_id, 3, 1, 1, 0, 1, @mutable buffers.workspace.reopen) in |report|::ReopenedPublication::Refused);
-    |helpers|::require_ok(|report|::reopen_publication_in(bytes, identity, entry_id, 3, 1, 1, 1, 0, @mutable buffers.workspace.reopen) in |report|::ReopenedPublication::Refused);
-    |helpers|::require_ok(|stage|::all_boundaries_discharged(@buffers.workspace));
-    buffers.workspace.input.boundary_machines[0].selected_provider.boundary = 2;
-    |helpers|::require_ok(!|stage|::all_boundaries_discharged(@buffers.workspace));
-    buffers.workspace.input.boundary_machines[0].selected_provider.boundary = 1;
 }
 
 machine record_write_file_binding(
@@ -304,7 +335,7 @@ public machine test_application_publication_discharges_provider_and_native_bindi
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers;
+    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     mutable fixture: |handoff|::PublicationFixture = |helpers|::open_constant_add_fixture();
     // Entry machine must return unit with zero parameters for publish_for_entry("main").
     let entry_symbol: u32 = |lowered_ir|::machines_at(@fixture.program, 0).sym_id;
@@ -356,21 +387,28 @@ public machine test_application_publication_discharges_provider_and_native_bindi
         }
     ));
     let published: |stage|::CanonicalPsiCustodyPublishResult = |helpers|::publish_for_entry_frozen(@fixture, @custody, "main", @mutable buffers);
-    |helpers|::require_all_2(published.result.ok, buffers.workspace.published_native_binding_count == 1u64);
+    mutable published_view: |stage|::CanonicalPsiPublishWorkspace = |stage|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_ok(published_view.published_native_bytes.length >= 13u64 && published_view.published_native_bindings.length >= 1u64);
+    |helpers|::require_all_2(published.result.ok, published_view.published_native_binding_count == 1u64);
     |helpers|::require_ok(|lowered_ir|::set_native_binding_bytes_at(@mutable fixture.program, 0, 0));
     |helpers|::require_ok(|lowered_ir|::set_native_binding_bytes_at(@mutable fixture.program, 12, 0));
-    |helpers|::require_all_2(buffers.workspace.published_native_bytes_used == 21, buffers.workspace.published_native_bytes[0] == 107);
-    |helpers|::require_all_2(buffers.workspace.published_native_bytes[12] == 87, buffers.workspace.published_native_bindings[0].parameter_count == 0);
-    |helpers|::require_ok(|stage|::all_boundaries_discharged(@buffers.workspace));
-    buffers.workspace.published_native_bindings[0].boundary_id = 2;
-    |helpers|::require_ok(!|stage|::all_boundaries_discharged(@buffers.workspace));
-    buffers.workspace.published_native_bindings[0].boundary_id = 1;
-    |helpers|::require_ok(buffers.workspace.published_native_bindings[0].boundary_id == 1u64);
-    match buffers.workspace.published_native_bindings[0].provider {
+    |helpers|::require_all_2(published_view.published_native_bytes_used == 21, published_view.published_native_bytes[0] == 107);
+    |helpers|::require_all_2(published_view.published_native_bytes[12] == 87, published_view.published_native_bindings[0].parameter_count == 0);
+    |helpers|::require_ok(|stage|::all_boundaries_discharged(@buffers.arena));
+    mutable published_view_2: |stage|::CanonicalPsiPublishWorkspace = |stage|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_ok(published_view_2.published_native_bindings.length >= 1u64);
+    published_view_2.published_native_bindings[0].boundary_id = 2;
+    |helpers|::require_ok(!|stage|::all_boundaries_discharged(@buffers.arena));
+    mutable published_view_3: |stage|::CanonicalPsiPublishWorkspace = |stage|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_ok(published_view_3.published_native_bindings.length >= 1u64);
+    published_view_3.published_native_bindings[0].boundary_id = 1;
+    |helpers|::require_ok(published_view_3.published_native_bindings[0].boundary_id == 1u64);
+    match published_view_3.published_native_bindings[0].provider {
         |build_bindings|::Provider::Native { locator } -> |helpers|::require_ok(locator in |build_bindings|::Locator::PeByOrdinal),
         _ -> |helpers|::require_ok(false)
     };
     |handoff|::release_publication_fixture(move fixture);
+    |helpers|::release_buffers(move buffers);
 }
 
 public trait NativeBindingTests {
@@ -405,19 +443,21 @@ public machine test_native_names_and_instantiated_parameter_carriers()
     let application: u32 = |types|::retain_boundary_application(@mutable typed, 1, 0, 0, signature, 0, 0);
     |helpers|::require_ok(application == 1);
     let applications: [u32; 1] = [application];
-    mutable buffers: |helpers|::PublicationBuffers;
+    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     let service_name: @[u8] = "HostIo";
     let requirement: @[u8] = "HostIo::WriteFile";
-    let service_start: u64 = |codec|::push_name_bytes(@mutable buffers.workspace.input, service_name);
-    let requirement_start: u64 = |codec|::push_name_bytes(@mutable buffers.workspace.input, requirement);
-    buffers.workspace.input.services[0] = |codec|::PublishedServiceSpec {
+    mutable published_view: |stage|::CanonicalPsiPublishWorkspace = |stage|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_ok(published_view.input.services.length >= 1u64 && published_view.input.boundary_machines.length >= 1u64);
+    let service_start: u64 = |codec|::push_name_bytes(@mutable published_view.input, service_name);
+    let requirement_start: u64 = |codec|::push_name_bytes(@mutable published_view.input, requirement);
+    published_view.input.services[0] = |codec|::PublishedServiceSpec {
         id: 1,
         name_start: service_start,
         name_len: service_name.length,
         ..
     };
-    buffers.workspace.input.service_count = 1;
-    buffers.workspace.input.boundary_machines[0] = |codec|::PublishedBoundaryMachineSpec {
+    published_view.input.service_count = 1;
+    published_view.input.boundary_machines[0] = |codec|::PublishedBoundaryMachineSpec {
         id: 1,
         name_start: requirement_start,
         name_len: requirement.length,
@@ -427,9 +467,9 @@ public machine test_native_names_and_instantiated_parameter_carriers()
         owning_service: 1,
         ..
     };
-    buffers.workspace.input.boundary_machines[0].source.service = |codec|::ServiceDeclaration::Native { .. };
-    buffers.workspace.input.boundary_machine_count = 1;
-    |helpers|::require_ok(|codec|::retain_direct_boundary_sources(@mutable buffers.workspace.input));
+    published_view.input.boundary_machines[0].source.service = |codec|::ServiceDeclaration::Native { .. };
+    published_view.input.boundary_machine_count = 1;
+    |helpers|::require_ok(|codec|::retain_direct_boundary_sources(@mutable published_view.input));
     mutable imports: [|build_bindings|::Published; 1];
     mutable bytes: [u8; 21];
     mutable count: u64 = 1;
@@ -444,8 +484,9 @@ public machine test_native_names_and_instantiated_parameter_carriers()
         @program,
         @program.types,
         @program.types.publication,
-        @mutable buffers.workspace.input,
-        @mutable buffers.workspace.providers.encoded[..],
+        @mutable published_view.input,
+        @mutable published_view.providers.encoded[..],
+        @mutable published_view.providers.surface_scratch,
         @applications[..],
         @mutable imports[..],
         @mutable count,
@@ -453,15 +494,16 @@ public machine test_native_names_and_instantiated_parameter_carriers()
         @mutable used
     ));
     |helpers|::require_all_2(count == 0, used == 0);
-    |helpers|::require_ok(buffers.workspace.input.interfaces.calling.binding_count == 0);
+    |helpers|::require_ok(published_view.input.interfaces.calling.binding_count == 0);
 
     program.native_binding_bytes_used = full_length;
     |helpers|::require_ok(|native_imports|::collect_published_native_bindings(
         @program,
         @program.types,
         @program.types.publication,
-        @mutable buffers.workspace.input,
-        @mutable buffers.workspace.providers.encoded[..],
+        @mutable published_view.input,
+        @mutable published_view.providers.encoded[..],
+        @mutable published_view.providers.surface_scratch,
         @applications[..],
         @mutable imports[..],
         @mutable count,
@@ -470,8 +512,11 @@ public machine test_native_names_and_instantiated_parameter_carriers()
     ));
     |helpers|::require_all_4(count == 1, used == 21, imports[0].parameter_count == 4, imports[0].parameter_kinds[0] == 1);
     |helpers|::require_all_3(imports[0].parameter_kinds[1] == 2, imports[0].parameter_kinds[2] == 3, imports[0].parameter_kinds[3] == 3);
-    |helpers|::require_ok(buffers.workspace.input.interfaces.calling.binding_count == 1);
+    |helpers|::require_ok(published_view.input.interfaces.calling.binding_count == 1);
     |helpers|::require_ok(|helpers|::slices_equal(@bytes[..], "kernel32.dllWriteFile"));
     |handoff|::release_program(move program);
     |handoff|::release_typed(move typed);
+    let saved_published_view: |stage|::WorkspaceScalarSnapshot = |stage|::snapshot_workspace(@published_view);
+    |stage|::apply_workspace_snapshot(@mutable buffers.arena, @saved_published_view);
+    |helpers|::release_buffers(move buffers);
 }

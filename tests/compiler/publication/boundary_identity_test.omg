@@ -1,3 +1,4 @@
+use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
 use prepare.omg as handoff;
 use publication_helpers.omg as helpers;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -27,7 +28,7 @@ machine locator(
     id: u64
 ) -> u64 {
     let first: u64 = |codec|::push_name_bytes(input, coordinate);
-    let outcome: u64 = match id > 0 && id <= input.structural_types.length {
+    let outcome: u64 = match id > 0 && id <= input.structural_types.length && input.boundary_struct_params.length > 0 {
         false -> |codec|::CANONICAL_MAX_NAMES,
         true -> {
             input.structural_types[id - 1] = |codec|::PublishedStructuralTypeSpec {
@@ -61,28 +62,32 @@ public machine test_distinguish_same_member_with_different_locator_applications(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers;
+    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     let get: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(24),integer(14),integer(0))";
     let register: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(24),integer(17),integer(0))";
-    |codec|::reset_publish_input(@mutable buffers.workspace.input);
-    let first_get_start: u64 = locator(@mutable buffers.workspace.input, get, 1);
-    let first_get_end: u64 = buffers.workspace.input.name_len;
-    let register_start: u64 = locator(@mutable buffers.workspace.input, register, 2);
-    let register_end: u64 = buffers.workspace.input.name_len;
-    let second_get_start: u64 = locator(@mutable buffers.workspace.input, get, 3);
-    let second_get_end: u64 = buffers.workspace.input.name_len;
-    |helpers|::require_all_2(first_get_start < first_get_end, first_get_end <= buffers.workspace.input.name_pool.length);
-    |helpers|::require_all_2(register_start < register_end, register_end <= buffers.workspace.input.name_pool.length);
-    |helpers|::require_all_2(second_get_start < second_get_end, second_get_end <= buffers.workspace.input.name_pool.length);
+    mutable published_view: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable buffers.arena);
+    |codec|::reset_publish_input(@mutable published_view.input);
+    let first_get_start: u64 = locator(@mutable published_view.input, get, 1);
+    let first_get_end: u64 = published_view.input.name_len;
+    let register_start: u64 = locator(@mutable published_view.input, register, 2);
+    let register_end: u64 = published_view.input.name_len;
+    let second_get_start: u64 = locator(@mutable published_view.input, get, 3);
+    let second_get_end: u64 = published_view.input.name_len;
+    |helpers|::require_all_2(first_get_start < first_get_end, first_get_end <= published_view.input.name_pool.length);
+    |helpers|::require_all_2(register_start < register_end, register_end <= published_view.input.name_pool.length);
+    |helpers|::require_all_2(second_get_start < second_get_end, second_get_end <= published_view.input.name_pool.length);
     |helpers|::require_ok(|helpers|::slices_equal(
-        @buffers.workspace.input.name_pool[first_get_start..first_get_end],
-        @buffers.workspace.input.name_pool[second_get_start..second_get_end]
+        @published_view.input.name_pool[first_get_start..first_get_end],
+        @published_view.input.name_pool[second_get_start..second_get_end]
     ));
     |helpers|::require_ok(!|helpers|::slices_equal(
-        @buffers.workspace.input.name_pool[first_get_start..first_get_end],
-        @buffers.workspace.input.name_pool[register_start..register_end]
+        @published_view.input.name_pool[first_get_start..first_get_end],
+        @published_view.input.name_pool[register_start..register_end]
     ));
-    verify_identity(@buffers.workspace.input.name_pool[first_get_start..first_get_end])
+    verify_identity(@published_view.input.name_pool[first_get_start..first_get_end]);
+    let saved_published_view: |publisher|::WorkspaceScalarSnapshot = |publisher|::snapshot_workspace(@published_view);
+    |publisher|::apply_workspace_snapshot(@mutable buffers.arena, @saved_published_view);
+    |helpers|::release_buffers(move buffers);
 
     machine verify_identity(
         value: @[u8]
@@ -115,26 +120,31 @@ public machine test_reject_missing_or_borrowed_argument_identity()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers;
-    |codec|::reset_publish_input(@mutable buffers.workspace.input);
+    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
+    mutable published_view: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_ok(published_view.input.structural_types.length >= 1u64 && published_view.input.boundary_struct_params.length >= 1u64);
+    |codec|::reset_publish_input(@mutable published_view.input);
     let coordinate: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(24),integer(14),integer(0))";
-    let end: u64 = locator(@mutable buffers.workspace.input, coordinate, 1);
-    |helpers|::require_ok(end < buffers.workspace.input.name_len);
-    let owner: u64 = |codec|::push_name_bytes(@mutable buffers.workspace.input, "BuildBindingOperations");
-    let member: u64 = |codec|::push_name_bytes(@mutable buffers.workspace.input, "::bind_native");
-    let before: u64 = buffers.workspace.input.name_len;
+    let end: u64 = locator(@mutable published_view.input, coordinate, 1);
+    |helpers|::require_ok(end < published_view.input.name_len);
+    let owner: u64 = |codec|::push_name_bytes(@mutable published_view.input, "BuildBindingOperations");
+    let member: u64 = |codec|::push_name_bytes(@mutable published_view.input, "::bind_native");
+    let before: u64 = published_view.input.name_len;
     let invalid: u64 = |codec|::CANONICAL_MAX_NAMES;
-    buffers.workspace.input.structural_types[0].has_type_coordinate = false;
-    |helpers|::require_ok(|identities|::append_application(@mutable buffers.workspace.input, owner, member, 0, 0) == invalid);
-    buffers.workspace.input.structural_types[0].has_type_coordinate = true;
-    buffers.workspace.input.boundary_struct_params[0].access = |declaration_tags|::ACCESS_SHARED_BORROW;
-    |helpers|::require_ok(|identities|::append_application(@mutable buffers.workspace.input, owner, member, 0, 0) == invalid);
-    buffers.workspace.input.boundary_struct_params[0].access = |declaration_tags|::ACCESS_MUTABLE_BORROW;
-    |helpers|::require_ok(|identities|::append_application(@mutable buffers.workspace.input, owner, member, 1, 0) == invalid);
-    buffers.workspace.input.boundary_struct_params[0].access = |declaration_tags|::ACCESS_OWNED;
-    buffers.workspace.input.structural_types[0].id = 2;
-    |helpers|::require_ok(|identities|::append_application(@mutable buffers.workspace.input, owner, member, 0, 0) == invalid);
-    |helpers|::require_ok(buffers.workspace.input.name_len == before)
+    published_view.input.structural_types[0].has_type_coordinate = false;
+    |helpers|::require_ok(|identities|::append_application(@mutable published_view.input, owner, member, 0, 0) == invalid);
+    published_view.input.structural_types[0].has_type_coordinate = true;
+    published_view.input.boundary_struct_params[0].access = |declaration_tags|::ACCESS_SHARED_BORROW;
+    |helpers|::require_ok(|identities|::append_application(@mutable published_view.input, owner, member, 0, 0) == invalid);
+    published_view.input.boundary_struct_params[0].access = |declaration_tags|::ACCESS_MUTABLE_BORROW;
+    |helpers|::require_ok(|identities|::append_application(@mutable published_view.input, owner, member, 1, 0) == invalid);
+    published_view.input.boundary_struct_params[0].access = |declaration_tags|::ACCESS_OWNED;
+    published_view.input.structural_types[0].id = 2;
+    |helpers|::require_ok(|identities|::append_application(@mutable published_view.input, owner, member, 0, 0) == invalid);
+    |helpers|::require_ok(published_view.input.name_len == before);
+    let saved_published_view: |publisher|::WorkspaceScalarSnapshot = |publisher|::snapshot_workspace(@published_view);
+    |publisher|::apply_workspace_snapshot(@mutable buffers.arena, @saved_published_view);
+    |helpers|::release_buffers(move buffers);
 }
 
 public machine test_shared_literal_requires_a_resolved_byte_domain_owner()
@@ -143,7 +153,7 @@ public machine test_shared_literal_requires_a_resolved_byte_domain_owner()
     crashes? Trap
 {
     mutable fixture: |handoff|::PublicationFixture = |helpers|::open_constant_add_fixture();
-    mutable buffers: |helpers|::PublicationBuffers;
+    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     let scope: u32 = |symbols|::insert_symbol_raw(@mutable fixture.resolved, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
     let slice: u32 = |helpers|::slice_type(@mutable fixture.typed, |types|::TYPE_U8);
     let bytes: u32 = |helpers|::shared_ref(@mutable fixture.typed, slice);
@@ -183,6 +193,7 @@ public machine test_shared_literal_requires_a_resolved_byte_domain_owner()
     |helpers|::require_ok(!|stored_views|::qualified_literal(@fixture.program.types.publication, @fixture.program.types, @fixture.program, 4));
     |checked|::set_literal_domain(@mutable fixture.verdict, 4, 0u32);
     |helpers|::reject_and_release(move fixture, @mutable buffers);
+    |helpers|::release_buffers(move buffers);
 }
 
 // The one locator parameter contains a wide record sharing a deep array.
@@ -192,7 +203,9 @@ public machine test_native_commit_admits_only_host_readable_children()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable input: |codec|::CanonicalPublishInput;
+    mutable input_arena: |publisher|::CanonicalPublishArena = |helpers|::make_publish_arena();
+    mutable input: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable input_arena);
+    |publisher|::require_test_input(@input);
     mutable map: |storage|::TypeMap = |handoff|::make_type_map(16u64);
     |codec|::reset_publish_input(@mutable input);
     |storage|::set_id(@mutable map, 0, 69);
@@ -245,6 +258,7 @@ public machine test_native_commit_admits_only_host_readable_children()
     input.structural_fields[65].relevance = |field_wire|::TAG_RELEVANCE_RELEVANT;
     input.structural_field_count = 66;
     |helpers|::require_ok(commit(@input, @map) == 0);
+    |publisher|::release_arena(move input_arena);
     |handoff|::release_type_map(move map);
 
     machine commit(
@@ -258,7 +272,7 @@ public machine test_native_commit_admits_only_host_readable_children()
         input: @mutable |codec|::CanonicalPublishInput,
         count: u64
     )
-        requires count <= 66
+        requires count <= 66 && input.structural_types.length >= 67 && input.structural_fields.length >= 66
         terminates by count
     {
         transition {
@@ -270,7 +284,7 @@ public machine test_native_commit_admits_only_host_readable_children()
             input: @mutable |codec|::CanonicalPublishInput,
             count: u64
         )
-            requires count <= 66
+            requires count <= 66 && input.structural_types.length >= 67 && input.structural_fields.length >= 66
             terminates by count
             requires count != 0
         {
