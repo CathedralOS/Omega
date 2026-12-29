@@ -995,8 +995,9 @@ public machine index_mathematical_definition(
                 decl_index,
                 resolved
             );
+            let dependent_arrow: bool8 = definition.body in |math|::Body::DependentArrow;
             match owner != |primitives|::SYMBOL_NONE {
-                true -> parameters(source, tables, owner, params, resolved, 0),
+                true -> parameters(source, tables, owner, params, dependent_arrow, resolved, 0),
                 false -> {}
             };
             owner
@@ -1009,6 +1010,7 @@ public machine index_mathematical_definition(
         tables: @|trees|::SyntaxTreeTables,
         owner: u32,
         span: |relocation|::PageHandleSpan,
+        dependent_arrow: bool8,
         resolved: @mutable |primitives|::ResolvedSyntaxSideTable,
         entry_index: u32
     )
@@ -1027,22 +1029,30 @@ public machine index_mathematical_definition(
                 let identifier: |identifiers|::Identifier = |math|::math_parameters_get(@tables.mathematics, slot).name;
                 let name: u32 = |primitives|::intern_identifier(source, @tables.type_references.generated_names, identifier, resolved);
                 let syntax_span: |relocation|::SyntaxSpan = identifier.source_span.span;
+                let param_kind: u8 = match dependent_arrow {
+                    true -> |primitives|::KIND_GENERIC_PARAM,
+                    false -> |primitives|::KIND_PARAMETER
+                };
+                let decl_slot: u32 = match dependent_arrow {
+                    true -> |resolved_syntax_side_table|::NO_ROOT_DECLARATION,
+                    false -> entry_index
+                };
                 match name != 0 && |primitives|::is_ok(resolved) {
                     true -> {
                         _ = |primitives|::insert_symbol_raw(
                             resolved,
-                            |primitives|::KIND_PARAMETER,
+                            param_kind,
                             owner,
                             name,
                             false,
-                            entry_index,
+                            decl_slot,
                             syntax_span.start as u64,
                             syntax_span.end as u64
                         );
                     },
                     false -> {}
                 };
-                parameters(source, tables, owner, span, resolved, entry_index + 1)
+                parameters(source, tables, owner, span, dependent_arrow, resolved, entry_index + 1)
             }
         };
     }

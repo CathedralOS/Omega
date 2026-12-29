@@ -889,7 +889,7 @@ machine finish_expression_type(
                                     |typed_syntax_side_table|::TYPE_NONE
                                 },
                                 call_symbol_kind == |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION ->
-                                    |members|::builtin_function_call_return_type(resolved, tables, value, call_symbol, typed),
+                                    |members|::builtin_function_call_return_type_expected(resolved, tables, value, call_symbol, expected_type, typed),
                                 atomic_return != |typed_syntax_side_table|::TYPE_NONE -> atomic_return,
                                 _ -> {
                                     let raw_group: u32 = call_symbol;

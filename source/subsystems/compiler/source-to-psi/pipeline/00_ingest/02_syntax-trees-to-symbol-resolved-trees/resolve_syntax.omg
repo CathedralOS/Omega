@@ -465,6 +465,211 @@ public machine resolve_mathematical_definition(
     };
     annotations(source, tables, signatures, params, definition, owner, resolved, 0);
 
+    machine resolve_math_app_args(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        signatures: @|machines|::MachinePage,
+        params: @|machines|::ParameterPage,
+        arguments: |relocation|::PageHandleSpan,
+        scope: u32,
+        span: |relocation|::SyntaxSpan,
+        resolved: @mutable ResolvedSyntaxSideTable,
+        entry_index: u32
+    )
+        requires entry_index <= arguments.count
+        terminates by arguments.count - entry_index
+    {
+        let raw_index: u64 = (arguments.start.arena_index as u64) + (entry_index as u64);
+        let slot: u64 = match raw_index == 0 {
+            true -> tables.expressions.expression_handles.length,
+            false -> raw_index - 1
+        };
+        match {
+            entry_index == arguments.count || !|primitives|::is_ok(resolved) -> {},
+            arguments.start.arena_index == 0 || slot >= tables.expressions.expression_handles.length || slot >= (tables.expressions.handle_count as u64) ->
+                |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, scope, 0),
+            _ -> {
+                let expr_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, slot);
+                _ = resolve_expression(source, tables, signatures, params, expr_handle, scope, resolved);
+                resolve_math_app_args(source, tables, signatures, params, arguments, scope, span, resolved, entry_index + 1)
+            }
+        };
+    }
+
+    machine resolve_math_type(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        signatures: @|machines|::MachinePage,
+        params: @|machines|::ParameterPage,
+        handle: |relocation|::PageHandle,
+        scope: u32,
+        span: |relocation|::SyntaxSpan,
+        resolved: @mutable ResolvedSyntaxSideTable,
+        depth: u32
+    ) {
+        match work_stack_create() {
+            WorkStackCreateOutcome::Failed { table, requested } ->
+                |resolved_syntax_side_table|::record_capacity(resolved, table, 0, requested, span.start as u64, span.end as u64, scope, 0u32),
+            WorkStackCreateOutcome::Ok { stack as created_stack } -> {
+                mutable stack: WorkStack = move created_stack;
+                |primitives|::push_work(@mutable stack, |primitives|::WORK_TYPE, handle, scope, resolved);
+                drain_math_types(source, tables, signatures, params, span, @mutable stack, resolved, (depth as u64) +| (tables.mathematics.used.types as u64));
+                work_stack_release(move stack);
+            }
+        };
+
+        machine drain_math_types(
+            source: @[u8],
+            tables: @|trees|::SyntaxTreeTables,
+            signatures: @|machines|::MachinePage,
+            params: @|machines|::ParameterPage,
+            span: |relocation|::SyntaxSpan,
+            stack: @mutable WorkStack,
+            resolved: @mutable ResolvedSyntaxSideTable,
+            fuel: u64
+        )
+            terminates by fuel
+        {
+            match {
+                !|primitives|::is_ok(resolved) || stack.len == 0u64 -> {},
+                fuel == 0u64 -> |primitives|::record_refusal(resolved, REFUSAL_DEPTH_LIMIT, span.start as u64, span.end as u64, 0u32, 0u32),
+                _ -> {
+                    let top_index: u64 = stack.len - 1u64;
+                    stack.len = top_index;
+                    let popped: WorkItem = read_work_item(@($stack), top_index);
+                    match popped.kind == 0u8 {
+                        true -> |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0u32, 0u32),
+                        false -> {
+                            let item: WorkItem = popped;
+                            let handle_index: u64 = item.handle.arena_index as u64;
+                            match handle_index == 0 || handle_index > tables.mathematics.types.length || item.handle.arena_index > tables.mathematics.used.types {
+                                true ->
+                                    |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, item.scope_symbol, 0u32),
+                                false -> {
+                                    let node: |math|::TypeNode = |math|::math_types_get(@tables.mathematics, handle_index - 1);
+                                    match node {
+                                        |math|::TypeNode::Ordinary { reference } -> {
+                                            _ = resolve_type_reference(source, tables, signatures, params, reference, item.scope_symbol, resolved);
+                                        },
+                                        |math|::TypeNode::Arrow { binder, domain, codomain } -> {
+                                            let next_scope: u32 = match binder.kind != |identifiers|::IDENT_KIND_MISSING {
+                                                false -> item.scope_symbol,
+                                                true -> {
+                                                    let arrow_scope: u32 = |primitives|::insert_symbol_raw(
+                                                        resolved,
+                                                        KIND_BLOCK_SCOPE,
+                                                        item.scope_symbol,
+                                                        0u32,
+                                                        false,
+                                                        |resolved_syntax_side_table|::NO_ROOT_DECLARATION,
+                                                        binder.source_span.span.start as u64,
+                                                        binder.source_span.span.end as u64
+                                                    );
+                                                    let name_id: u32 = |primitives|::intern_identifier(
+                                                        source,
+                                                        @tables.type_references.generated_names,
+                                                        binder,
+                                                        resolved
+                                                    );
+                                                    match arrow_scope != SYMBOL_NONE && name_id != 0u32 && |primitives|::is_ok(resolved) {
+                                                        true -> {
+                                                            _ = |primitives|::insert_symbol_raw(
+                                                                resolved,
+                                                                |primitives|::KIND_PARAMETER,
+                                                                arrow_scope,
+                                                                name_id,
+                                                                false,
+                                                                |resolved_syntax_side_table|::NO_ROOT_DECLARATION,
+                                                                binder.source_span.span.start as u64,
+                                                                binder.source_span.span.end as u64
+                                                            );
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    arrow_scope
+                                                }
+                                            };
+                                            |primitives|::push_work(stack, |primitives|::WORK_TYPE, codomain, next_scope, resolved);
+                                            |primitives|::push_work(stack, |primitives|::WORK_TYPE, domain, item.scope_symbol, resolved);
+                                        },
+                                        |math|::TypeNode::Application { callee, arguments } -> {
+                                            resolve_math_app_args(source, tables, signatures, params, arguments, item.scope_symbol, span, resolved, 0);
+                                            |primitives|::push_work(stack, |primitives|::WORK_TYPE, callee, item.scope_symbol, resolved);
+                                        }
+                                    };
+                                }
+                            };
+                            drain_math_types(source, tables, signatures, params, span, stack, resolved, fuel - 1u64)
+                        }
+                    }
+                }
+            };
+        }
+
+        machine read_work_item(
+            stack_ref: @WorkStack,
+            index: u64
+        ) -> WorkItem {
+            let items_view: @[WorkItem] = |primitives|::work_stack_items_slice(stack_ref);
+            transition index < items_view.length {
+                true -> items_view[index],
+                false -> WorkItem { .. }
+            }
+        }
+    }
+
+    machine resolve_arrow_binders(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        signatures: @|machines|::MachinePage,
+        params: @|machines|::ParameterPage,
+        arrow_binders: |relocation|::PageHandleSpan,
+        arrow_scope: u32,
+        span: |relocation|::SyntaxSpan,
+        resolved: @mutable ResolvedSyntaxSideTable,
+        entry_index: u32
+    )
+        requires entry_index <= arrow_binders.count
+        terminates by arrow_binders.count - entry_index
+    {
+        let raw_index: u64 = (arrow_binders.start.arena_index as u64) + (entry_index as u64);
+        let slot: u64 = match raw_index == 0 {
+            true -> tables.mathematics.parameters.length,
+            false -> raw_index - 1
+        };
+        match {
+            entry_index == arrow_binders.count || !|primitives|::is_ok(resolved) -> {},
+            arrow_binders.start.arena_index == 0 || slot >= tables.mathematics.parameters.length || slot >= (tables.mathematics.used.parameters as u64) ->
+                |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, arrow_scope, 0),
+            _ -> {
+                let binder_param: |math|::Parameter = |math|::math_parameters_get(@tables.mathematics, slot);
+                resolve_math_type(source, tables, signatures, params, binder_param.annotation, arrow_scope, span, resolved, 128u32);
+                match |primitives|::is_ok(resolved) {
+                    false -> {},
+                    true -> {
+                        let name_id: u32 = |primitives|::intern_identifier(source, @tables.type_references.generated_names, binder_param.name, resolved);
+                        match name_id != 0u32 && |primitives|::is_ok(resolved) {
+                            true -> {
+                                _ = |primitives|::insert_symbol_raw(
+                                    resolved,
+                                    |primitives|::KIND_PARAMETER,
+                                    arrow_scope,
+                                    name_id,
+                                    false,
+                                    entry_index,
+                                    binder_param.name.source_span.span.start as u64,
+                                    binder_param.name.source_span.span.end as u64
+                                );
+                            },
+                            false -> {}
+                        };
+                        resolve_arrow_binders(source, tables, signatures, params, arrow_binders, arrow_scope, span, resolved, entry_index + 1)
+                    }
+                }
+            }
+        };
+    }
+
     machine annotations(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
@@ -493,48 +698,41 @@ public machine resolve_mathematical_definition(
                     true -> |math|::math_parameters_get(@tables.mathematics, slot).annotation,
                     false -> definition.result
                 };
-                let handle_index: u64 = handle.arena_index as u64;
+                resolve_math_type(source, tables, signatures, params, handle, owner, span, resolved, 128u32);
                 match {
-                    handle_index == 0 || handle_index > tables.mathematics.types.length || handle.arena_index > tables.mathematics.used.types ->
-                        |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
+                    !|primitives|::is_ok(resolved) -> {},
+                    entry_index < definition.parameters.count -> annotations(source, tables, signatures, params, definition, owner, resolved, entry_index + 1),
                     _ -> {
-                        let node: |math|::TypeNode = |math|::math_types_get(@tables.mathematics, handle_index - 1);
-                        match node {
-                            |math|::TypeNode::Ordinary { reference } -> {
-                                _ = resolve_type_reference(source, tables, signatures, params, reference, owner, resolved);
+                        match definition.body {
+                            |math|::Body::Assumption -> {},
+                            |math|::Body::Definition { term } -> {
+                                _ = resolve_expression(source, tables, signatures, params, term, owner, resolved);
                             },
-                            _ ->
-                                |primitives|::record_refusal(
+                            |math|::Body::DependentArrow { binders as arrow_binders, term } -> {
+                                let arrow_scope: u32 = |primitives|::insert_symbol_raw(
                                     resolved,
-                                    |resolved_syntax_side_table|::REFUSAL_UNSUPPORTED_MATHEMATICS,
-                                    span.start as u64,
-                                    span.end as u64,
+                                    KIND_BLOCK_SCOPE,
                                     owner,
-                                    0
-                                )
-                        };
-                        match {
-                            !|primitives|::is_ok(resolved) -> {},
-                            entry_index < definition.parameters.count ->
-                                annotations(source, tables, signatures, params, definition, owner, resolved, entry_index + 1),
-                            _ -> {
-                                match definition.body {
-                                    |math|::Body::Assumption -> {},
-                                    |math|::Body::Definition { term } -> {
-                                        _ = resolve_expression(source, tables, signatures, params, term, owner, resolved);
+                                    0u32,
+                                    false,
+                                    |resolved_syntax_side_table|::NO_ROOT_DECLARATION,
+                                    span.start as u64,
+                                    span.end as u64
+                                );
+                                match arrow_scope != SYMBOL_NONE && |primitives|::is_ok(resolved) {
+                                    true -> {
+                                        resolve_arrow_binders(source, tables, signatures, params, arrow_binders, arrow_scope, span, resolved, 0);
+                                        match |primitives|::is_ok(resolved) {
+                                            true -> {
+                                                _ = resolve_expression(source, tables, signatures, params, term, arrow_scope, resolved);
+                                            },
+                                            false -> {}
+                                        };
                                     },
-                                    _ ->
-                                        |primitives|::record_refusal(
-                                            resolved,
-                                            |resolved_syntax_side_table|::REFUSAL_UNSUPPORTED_MATHEMATICS,
-                                            span.start as u64,
-                                            span.end as u64,
-                                            owner,
-                                            0
-                                        )
+                                    false -> {}
                                 };
                             }
-                        }
+                        };
                     }
                 }
             }

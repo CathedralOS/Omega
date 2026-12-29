@@ -2062,8 +2062,10 @@ machine imported_type(
                 true -> {
                     let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, (scope - 1) as u64);
                     let fixed: u32 = foundation_member(source, leaf, resolved);
-                    match kind == |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION || (kind == |resolved_syntax_side_table|::KIND_DATA
-                            && is_universe(resolved, fixed)) {
+                    match in_mathematical_definition_scope(resolved, scope, 64u32) || (kind == |resolved_syntax_side_table|::KIND_DATA && is_universe(
+                            resolved,
+                            fixed
+                        )) {
                         true -> fixed,
                         false -> 0
                     }
@@ -2814,4 +2816,27 @@ public machine resolve_named_path(
         };
         outcome
     }
+}
+
+machine in_mathematical_definition_scope(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    scope: u32,
+    remaining: u32
+) -> bool8
+    terminates by remaining
+{
+    let scope_id: u64 = scope as u64;
+    let outcome: bool8 = match {
+        remaining == 0u32 || scope_id == 0u64 || scope_id > |resolved_syntax_side_table|::MAX_SYMBOLS || scope > resolved.symbol_count -> false,
+        _ -> {
+            let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, scope_id - 1u64);
+            match {
+                kind == |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION -> true,
+                kind == |resolved_syntax_side_table|::KIND_BLOCK_SCOPE ->
+                    in_mathematical_definition_scope(resolved, |resolved_syntax_side_table|::symbol_parent_get(resolved, scope_id - 1u64), remaining - 1u32),
+                _ -> false
+            }
+        }
+    };
+    outcome
 }

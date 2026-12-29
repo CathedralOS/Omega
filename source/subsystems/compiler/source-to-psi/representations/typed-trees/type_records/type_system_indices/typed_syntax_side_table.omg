@@ -45,6 +45,7 @@ public const COLD_DOMAIN_PREDICATES: u32 = 1u32 << 19u32;
 public const COLD_ACCESS_POLICIES: u32 = 1u32 << 20u32;
 public const COLD_RANKING_EXPRESSION_CUSTODY: u32 = 1u32 << 21u32;
 public const COLD_SYM_STORAGE_USAGE: u32 = 1u32 << 22u32;
+public const COLD_QUOTIENT_CARRIERS: u32 = 1u32 << 23u32;
 
 public const TYPED_SYMBOL_HANDLE_LIMIT: u64 = |symbols|::MAX_SYMBOLS;
 // Typed columns can grow to the one-based page handle limit.
@@ -1546,6 +1547,7 @@ public data TypedSyntaxSideTable [linear] {
     local_positions: |dynamic_buffer|::DynamicBuffer<u32>;
     local_bindings: |dynamic_buffer|::DynamicBuffer<LocalBinding>;
     local_carried_entries: |dynamic_buffer|::DynamicBuffer<LocalCarriedLifetimeEntry>;
+    quotient_carriers: |dynamic_buffer|::DynamicBuffer<u32>;
 }
 
 // --- DynamicBuffer lifecycle & accessors ---
@@ -2511,7 +2513,7 @@ machine release_typed_quad_group_2(
 data TypedTailGroup [linear] {
     quad12: BufferQuad<FieldApplication, BoundaryApplication, ExprWorkItem, MachineBodyItem>;
     pair13: BufferPair<u32, LocalBinding>;
-    local_carried_entries: |dynamic_buffer|::DynamicBuffer<LocalCarriedLifetimeEntry>;
+    pair14: BufferPair<LocalCarriedLifetimeEntry, u32>;
 }
 
 data TypedTailGroupOutcome {
@@ -2532,18 +2534,18 @@ machine allocate_typed_tail_group(
                 release_buffer_quad::<FieldApplication, BoundaryApplication, ExprWorkItem, MachineBodyItem>(move quad12);
                 TypedTailGroupOutcome::Failed
             },
-            BufferPairOutcome::Ok { pair as pair13 } -> match |dynamic_buffer|::allocate::<LocalCarriedLifetimeEntry>(0u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
+            BufferPairOutcome::Ok { pair as pair13 } -> match allocate_buffer_pair::<LocalCarriedLifetimeEntry, u32>() {
+                BufferPairOutcome::Failed -> {
                     release_buffer_pair::<u32, LocalBinding>(move pair13);
                     release_buffer_quad::<FieldApplication, BoundaryApplication, ExprWorkItem, MachineBodyItem>(move quad12);
                     TypedTailGroupOutcome::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as local_carried_entries } ->
+                BufferPairOutcome::Ok { pair as pair14 } ->
                     TypedTailGroupOutcome::Ok {
                         group: TypedTailGroup {
                             quad12: move quad12,
                             pair13: move pair13,
-                            local_carried_entries: move local_carried_entries
+                            pair14: move pair14
                         }
                     }
             }
@@ -2675,7 +2677,7 @@ machine assemble_typed_side_table(
     let { quad0, quad1, quad2, quad3 } = move group0;
     let { quad4, quad5, quad6, quad7 } = move group1;
     let { quad8, quad9, quad10, quad11 } = move group2;
-    let { quad12, pair13, local_carried_entries } = move tail_group;
+    let { quad12, pair13, pair14 } = move tail_group;
     let {
         first as empty_data,
         second as erased_data,
@@ -2755,6 +2757,7 @@ machine assemble_typed_side_table(
         fourth as machine_work
     } = move quad12;
     let { first as local_positions, second as local_bindings } = move pair13;
+    let { first as local_carried_entries, second as quotient_carriers } = move pair14;
     TypedSyntaxSideTable {
         pool: move pool,
         selected_fields: move selected_fields,
@@ -2815,6 +2818,7 @@ machine assemble_typed_side_table(
         local_positions: move local_positions,
         local_bindings: move local_bindings,
         local_carried_entries: move local_carried_entries,
+        quotient_carriers: move quotient_carriers,
         ..
     }
 }
@@ -2884,8 +2888,10 @@ public machine typed_syntax_side_table_release(
         local_positions,
         local_bindings,
         local_carried_entries,
+        quotient_carriers,
         ..
     } = move typed;
+    |dynamic_buffer|::release::<u32>(move quotient_carriers);
     |dynamic_buffer|::release::<LocalCarriedLifetimeEntry>(move local_carried_entries);
     |dynamic_buffer|::release::<LocalBinding>(move local_bindings);
     |dynamic_buffer|::release::<u32>(move local_positions);
@@ -6244,6 +6250,42 @@ public machine is_erased_data_type(
     outcome
 }
 
+public machine record_quotient_carrier(
+    typed: @mutable TypedSyntaxSideTable,
+    data_symbol: u32,
+    carrier_type: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let symbol_id: u64 = data_symbol as u64;
+    let outcome: bool8 = match data_symbol == 0u32 || carrier_type == TYPE_NONE || symbol_id > TYPED_SYMBOL_HANDLE_LIMIT {
+        true -> false,
+        false -> {
+            let slot: u64 = symbol_id - 1u64;
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable typed.quotient_carriers, symbol_id) {
+                false -> false,
+                true -> {
+                    column_set::<u32>(@mutable typed.quotient_carriers, slot, carrier_type);
+                    mark_symbol_dirty(typed, COLD_QUOTIENT_CARRIERS, slot);
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine quotient_carrier_type(
+    typed: @TypedSyntaxSideTable,
+    data_symbol: u32
+) -> u32 {
+    let symbol_id: u64 = data_symbol as u64;
+    transition data_symbol != 0u32 && symbol_id <= typed.quotient_carriers.length {
+        true -> column_get::<u32>(@typed.quotient_carriers, symbol_id - 1u64),
+        false -> TYPE_NONE
+    }
+}
+
 public machine reset_domain_index_param_symbols(
     typed: @mutable TypedSyntaxSideTable
 ) {
@@ -8082,6 +8124,7 @@ machine clear_dirty_symbol_columns(
     clear_dirty_buffer_prefix::<DomainPredicate>(@mutable typed.domain_predicates, mask, COLD_DOMAIN_PREDICATES, limit);
     clear_dirty_buffer_prefix::<AccessPolicySelection>(@mutable typed.access_policies, mask, COLD_ACCESS_POLICIES, limit);
     clear_dirty_buffer_prefix::<RankingExpressionCustody>(@mutable typed.ranking_expression_custody, mask, COLD_RANKING_EXPRESSION_CUSTODY, limit);
+    clear_dirty_buffer_prefix::<u32>(@mutable typed.quotient_carriers, mask, COLD_QUOTIENT_CARRIERS, limit);
     clear_dirty_buffer_prefix::<u8>(@mutable typed.sym_storage_usage, mask, COLD_SYM_STORAGE_USAGE, limit);
 }
 

@@ -321,6 +321,7 @@ machine build(
     _ = builder.tests.group::<|stream_source_batch_test|::StreamSourceBatchTests::run>();
     _ = builder.tests.group::<|wave_publication_test|::WavePublicationTests::run, |direct_call_overloads_test|::with_publication>();
     _ = builder.tests.group::<|foundation_import_test|::FoundationImportTests::run>();
+    _ = builder.tests.group::<|foundation_import_test|::DependentArrowMathTests::run>();
     _ = builder.tests.group::<|foundation_import_test|::IdentitySignatureTests::run>();
     _ = builder.tests.group::<|imported_types_test|::ImportedTypesTests::run>();
     _ = builder.tests.group::<|imported_types_test|::InstalledIdentityTests::run>();
@@ -338,6 +339,7 @@ machine build(
     _ = builder.tests.group::<|resolve_pipeline_test|::CallContractTests::run>();
     _ = builder.tests.group::<|resolve_pipeline_test|::ProjectedArrayTests::run>();
     _ = builder.tests.group::<|symbol_resolution_pipeline_test|::SymbolResolutionTests::run>();
+    _ = builder.tests.group::<|symbol_resolution_pipeline_test|::ConstBoundaryTraitCallTests::run>();
     _ = builder.tests.group::<|simd_lexer_test|::SimdLexerTests::run, |simd_lexer_test|::with_simd_lexer_fixture>();
     _ = builder.tests.group::<|resolve_pipeline_test|::InheritedTraitResolutionTests::run>();
     _ = builder.tests.group::<|prepare_source_batch_test|::GenericConformancePrepareTests::run>();

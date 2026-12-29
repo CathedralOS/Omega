@@ -2047,7 +2047,7 @@ machine type_bodies(
                 |parser|::Root::Trait { declaration } -> {
                     let owner: u32 = root_symbol(roots, resolved, root_syms, root_index, |resolved_syntax_side_table|::KIND_TRAIT, typed);
                     match !headers_only && owner != |resolved_syntax_side_table|::SYMBOL_NONE && |typed_syntax_side_table|::is_ok(typed) {
-                        true -> type_requirement_bodies(source, roots, resolved, declaration.machines, owner, 0u32, scratch, typed),
+                        true -> type_requirement_bodies(source, roots, resolved, declaration.machines, owner, declaration.is_boundary, 0u32, scratch, typed),
                         false -> {}
                     };
                 },
@@ -2095,6 +2095,7 @@ machine type_bodies(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         signatures: |relocation|::PageHandleSpan,
         owner: u32,
+        is_boundary: bool8,
         offset: u32,
         scratch: @mutable |stage03_type|::TypeScratch,
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
@@ -2118,11 +2119,12 @@ machine type_bodies(
                 let symbol_id: u64 = symbol as u64;
                 let member: |machine_decl|::Machine = |machine_decl|::mach_items_get(@roots.signatures, slot);
                 // A default is a machine body in the trait's own scope.
-                // Bodyless requirements still own their contract expressions.
+                // Bodyless boundary requirements own their contract expressions
+                // (mirroring Rust `expressions/bodies.rs:395`).
                 match (symbol_id == 0 || symbol_id > typed.boundary_owner.length) {
                     true -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, symbol),
                     false ->
-                        match (!member.bodyless || member.clauses.count > 0u32) {
+                        match (!member.bodyless || (is_boundary && member.clauses.count > 0u32)) {
                             true ->
                                 |stage03_type|::type_machine_body_reusing(
                                     @roots.tables,
@@ -2137,7 +2139,7 @@ machine type_bodies(
                             false -> {}
                         }
                 };
-                type_requirement_bodies(source, roots, resolved, signatures, owner, offset + 1u32, scratch, typed)
+                type_requirement_bodies(source, roots, resolved, signatures, owner, is_boundary, offset + 1u32, scratch, typed)
             }
         };
     }

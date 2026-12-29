@@ -1197,3 +1197,195 @@ public machine test_negated_identity_prepares_only_its_subjects()
         true
     );
 }
+
+public trait DependentArrowMathTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_dependent_arrow_mathematics_and_quotient_resolution_twins()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    let entry_ok: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; public trait Reflexive<C, R: C -> C -> |proof|::Type> { machine reflexive(value: C) ensures R(value, value); } public trait Symmetric<C, R: C -> C -> |proof|::Type> { machine symmetric(left: C, right: C) requires R(left, right) ensures R(right, left); } public trait Transitive<C, R: C -> C -> |proof|::Type> { machine transitive(left: C, middle: C, right: C) requires R(left, middle), R(middle, right) ensures R(left, right); } public let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q); public trait MereRelation<C, R: C -> C -> |proof|::Type> { machine proofs_agree(a: C, b: C) ensures IsMere(R(a, b)); } public trait Equivalence<C, R: C -> C -> |proof|::Type>: Reflexive<C, R> + Symmetric<C, R> + Transitive<C, R> {} public trait MereEquivalence<C, R: C -> C -> |proof|::Type>: Equivalence<C, R> + MereRelation<C, R> {} data Rep [copy] { value: i32; } let eq(a: Rep, b: Rep): |proof|::Type<0> = |proof|::Identity::<Rep>(a, b); RepEq satisfies MereEquivalence<Rep, eq> { machine reflexive(value: Rep) ensures eq(value, value) {} machine symmetric(left: Rep, right: Rep) requires eq(left, right) ensures eq(right, left) {} machine transitive(left: Rep, middle: Rep, right: Rep) requires eq(left, middle), eq(middle, right) ensures eq(left, right) {} machine proofs_agree(left: Rep, right: Rep) ensures IsMere(eq(left, right)) {} } data EqClass [copy] = Rep % eq requires eq satisfies MereEquivalence<Rep, eq> as RepEq; machine rep(value: Rep, amount: i32) -> i32 requires amount == 3i32 { amount } machine rep_ok(left: Rep, right: Rep, amount: i32) requires eq(left, right), amount == 3i32 ensures rep(left, amount) == rep(right, amount) {} machine keep(value: Rep) -> Rep { value } machine lifted(value: EqClass) -> i32 { Quotient::lift::<rep, rep_ok>(value, 3i32) } machine preserved(value: EqClass) -> EqClass { Quotient::lift::<keep, rep_ok>(value) }";
+    let foundation_path: @[u8] = "language/core/proof/foundation.omg";
+    let foundation_body: @[u8] = "// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
+    verify_positive(entry_ok, foundation_path, foundation_body);
+    // Negative twin 1: undeclared identifier inside a DependentArrow body fails closed in Stage 02.
+    verify_refused_with_foundation(
+        "use {omega}/language/core/proof/foundation.omg as proof; public let BadMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, missing_var);",
+        foundation_path,
+        foundation_body,
+        |resolved_table|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+    // Negative twin 2: unknown `Quotient::unknown` builtin member fails closed in Stage 02.
+    verify_refused_single(
+        "machine rep(x: i32) -> i32 { x } machine call_bad(x: i32) -> i32 { Quotient::unknown::<rep>(x) }",
+        |resolved_table|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+
+    machine verify_positive(
+        entry_source: @[u8],
+        foundation_path: @[u8],
+        foundation_body: @[u8]
+    )
+        crashes? Trap
+    {
+        mutable pool: [u8; 4096];
+        let entry_end: u64 = |source_text|::append_bytes(@mutable pool[..], 0, entry_source);
+        let path_end: u64 = |source_text|::append_bytes(@mutable pool[..], entry_end, foundation_path);
+        let body_end: u64 = |source_text|::append_bytes(@mutable pool[..], path_end, foundation_body);
+        |test_helpers|::require_true(entry_end == entry_source.length && path_end > entry_end && body_end > path_end && body_end <= pool.length);
+
+        mutable files: [|custody|::SourceFile; 2] = [
+            |test_helpers|::source_file_span(0, 0, entry_end),
+            |test_helpers|::source_file_span(1, path_end, body_end - path_end)
+        ];
+        files[1].path = |custody|::TextSpan { start: entry_end, len: path_end - entry_end };
+        files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+
+        mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+        mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+        mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+        mutable first: |resolve_batch|::ResolvedPage;
+        mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+        mutable typed: |typed_side|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+        mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+        let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+        |test_helpers|::parse_selected_entry(@files[..], @pool[..body_end], 1, @mutable pages, @mutable pages_entry);
+        |test_helpers|::expect_resolve_imported_entry(
+            entry_source,
+            files[0],
+            @pages_entry.roots,
+            @pool[..body_end],
+            @pages,
+            @imports[..],
+            @mutable first,
+            @mutable bindings[..],
+            @mutable symbols
+        );
+        |test_helpers|::expect_type_with_entry(
+            entry_source,
+            @pages_entry.roots,
+            @first,
+            @pool[..body_end],
+            @pages,
+            @bindings[..],
+            @mutable symbols,
+            @mutable typed,
+            @mutable output
+        );
+        |type_batch|::release_batch(move output);
+        |typed_side|::typed_syntax_side_table_release(move typed);
+        |resolved_table|::resolved_syntax_side_table_release(move symbols);
+        |syntax|::parsed_text_release(move pages_entry);
+        |packed|::block_release(move pages);
+    }
+
+    machine verify_refused_with_foundation(
+        entry_source: @[u8],
+        foundation_path: @[u8],
+        foundation_body: @[u8],
+        expected_refusal: u8
+    )
+        crashes? Trap
+    {
+        mutable pool: [u8; 2048];
+        let entry_end: u64 = |source_text|::append_bytes(@mutable pool[..], 0, entry_source);
+        let path_end: u64 = |source_text|::append_bytes(@mutable pool[..], entry_end, foundation_path);
+        let body_end: u64 = |source_text|::append_bytes(@mutable pool[..], path_end, foundation_body);
+        |test_helpers|::require_true(entry_end == entry_source.length && path_end > entry_end && body_end > path_end && body_end <= pool.length);
+
+        mutable files: [|custody|::SourceFile; 2] = [
+            |test_helpers|::source_file_span(0, 0, entry_end),
+            |test_helpers|::source_file_span(1, path_end, body_end - path_end)
+        ];
+        files[1].path = |custody|::TextSpan { start: entry_end, len: path_end - entry_end };
+        files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+
+        mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+        mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+        mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+        mutable first: |resolve_batch|::ResolvedPage;
+        mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+        let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+        |test_helpers|::parse_selected_entry(@files[..], @pool[..body_end], 1, @mutable pages, @mutable pages_entry);
+        let outcome: |resolve_batch|::ModuleResult = resolve_entry_with_pages(
+            entry_source,
+            files[0],
+            @pages_entry,
+            @pool[..body_end],
+            @pages,
+            @imports[..],
+            @mutable first,
+            @mutable bindings[..],
+            @mutable symbols
+        );
+        match outcome {
+            |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> |test_helpers|::require_true(source_id == 0 && refusal.kind == expected_refusal),
+            _ -> |test_helpers|::require_true(false)
+        };
+        |resolved_table|::resolved_syntax_side_table_release(move symbols);
+        |syntax|::parsed_text_release(move pages_entry);
+        |packed|::block_release(move pages);
+    }
+
+    machine verify_refused_single(
+        entry_source: @[u8],
+        expected_refusal: u8
+    )
+        crashes? Trap
+    {
+        mutable files: [|custody|::SourceFile; 1] = [|test_helpers|::source_file_span(0, 0, entry_source.length)];
+        mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+        mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+        mutable first: |resolve_batch|::ResolvedPage;
+        mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+        let no_imports: [|sources|::SourceImportBinding; 0] = [];
+        mutable no_bindings: [|resolve_batch|::ResolvedPage; 0] = [];
+        |test_helpers|::parse_selected_entry(@files[..], entry_source, 1, @mutable pages, @mutable pages_entry);
+        let outcome: |resolve_batch|::ModuleResult = resolve_entry_with_pages(
+            entry_source,
+            files[0],
+            @pages_entry,
+            entry_source,
+            @pages,
+            @no_imports[..],
+            @mutable first,
+            @mutable no_bindings[..],
+            @mutable symbols
+        );
+        match outcome {
+            |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> |test_helpers|::require_true(source_id == 0 && refusal.kind == expected_refusal),
+            _ -> |test_helpers|::require_true(false)
+        };
+        |resolved_table|::resolved_syntax_side_table_release(move symbols);
+        |syntax|::parsed_text_release(move pages_entry);
+        |packed|::block_release(move pages);
+    }
+
+    machine resolve_entry_with_pages(
+        entry_source: @[u8],
+        entry_file: |custody|::SourceFile,
+        pages_entry: @|syntax|::ParsedText,
+        all_bytes: @[u8],
+        pages: @|packed|::Block,
+        imports: @[|sources|::SourceImportBinding],
+        first_page: @mutable |resolve_batch|::ResolvedPage,
+        dependency_pages: @mutable [|resolve_batch|::ResolvedPage],
+        resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable
+    ) -> |resolve_batch|::ModuleResult {
+        |resolve_batch|::resolve_imported_with_entry(
+            entry_source,
+            entry_file,
+            @pages_entry.roots,
+            all_bytes,
+            |packed|::tail(|packed|::view(pages)),
+            |sources|::SourceRoots { shared_count: 0, .. },
+            imports,
+            first_page,
+            dependency_pages,
+            resolved
+        )
+    }
+}

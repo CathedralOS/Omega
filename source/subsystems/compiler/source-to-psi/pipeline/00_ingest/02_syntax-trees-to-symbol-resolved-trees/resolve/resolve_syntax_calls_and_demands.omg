@@ -815,14 +815,27 @@ public machine resolve_requirement_call(
                         true -> generic_const_trait_owner(source, tables, resolved, scope, owner - 1),
                         false -> |primitives|::SYMBOL_NONE
                     };
+                    let is_quotient_builtin_owner: bool8 = owner_kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE && owner > 0 && owner <= |resolved_syntax_side_table|::MAX_SYMBOLS
+                        && owner <= (resolved.symbol_count as u64) && |resolved_syntax_side_table|::name_equals(
+                        @resolved.names,
+                        |resolved_syntax_side_table|::symbol_name_get(resolved, owner - 1),
+                        "Quotient"
+                    );
                     match {
                         members.count != 1 || |exprs|::has_application(application) || owner == 0 || owner > |resolved_syntax_side_table|::MAX_SYMBOLS || owner >(resolved.symbol_count as u64) ->
                             false,
-                        owner_kind != |resolved_syntax_side_table|::KIND_TRAIT && owner_kind != |resolved_syntax_side_table|::KIND_CONFORMANCE && parameter_trait == |primitives|::SYMBOL_NONE ->
+                        owner_kind != |resolved_syntax_side_table|::KIND_TRAIT && owner_kind != |resolved_syntax_side_table|::KIND_CONFORMANCE && parameter_trait == |primitives|::SYMBOL_NONE && !is_quotient_builtin_owner ->
                             false,
                         _ -> {
                             let leaf: u32 = |primitives|::intern_identifier(source, @tables.expressions.path_text, call.target, resolved);
                             let member: u32 = match {
+                                is_quotient_builtin_owner ->
+                                    |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                        resolved,
+                                        selected.symbol,
+                                        leaf,
+                                        |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION
+                                    ),
                                 owner_kind == |resolved_syntax_side_table|::KIND_TRAIT ->
                                     |resolved_syntax_side_table|::find_trait_member_by_name_and_kind(
                                         resolved,
@@ -988,7 +1001,7 @@ machine resolve_applied_requirement(
                             |primitives|::record_refusal(resolved, |primitives|::REFUSAL_UNDECLARED_IDENTIFIER, span.start as u64, span.end as u64, owner, 0),
                         start == 0 || arguments.start.generation != reference.generation || used > tables.type_references.arguments.length || base > used || count > used - base ->
                             |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
-                        base_name.path.count != 1 || lifetime_arguments.count != 0 || |resolved_syntax_side_table|::generic_binders_get(resolved, owner_id - 1).lifetimes != 0 || (|resolved_syntax_side_table|::symbol_kind_get(resolved, owner_id - 1) == |resolved_syntax_side_table|::KIND_TRAIT && !|resolved_syntax_side_table|::generic_binders_get(resolved, owner_id - 1).plain_types) || count == 0 || |resolved_syntax_side_table|::type_parameters_get(resolved, owner_id - 1).count != arguments.count ->
+                        base_name.path.count != 1 || lifetime_arguments.count != 0 || |resolved_syntax_side_table|::generic_binders_get(resolved, owner_id - 1).lifetimes != 0 || count == 0 || |resolved_syntax_side_table|::type_parameters_get(resolved, owner_id - 1).count != arguments.count ->
                             |primitives|::record_refusal(
                                 resolved,
                                 |resolved_syntax_side_table|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION,
@@ -1228,11 +1241,11 @@ public machine resolve_call_types(
     let callee: u64 = call.callee.arena_index as u64;
     let plain_types: bool8 = has_plain_call_types(resolved, symbol) || |resolved_syntax_side_table|::layout_builtin(resolved, symbol);
     let explicit_trait_receiver: bool8 = is_trait_receiver_call(resolved, symbol, call.machine_arguments.count);
-    let non_plain_arguments: bool8 = !plain_types && (has_non_plain_call_args(resolved, symbol) || explicit_trait_receiver || |resolved_syntax_side_table|::root_builtin_named(
-        resolved,
-        symbol,
-        "code_layout"
-    ));
+    let is_quotient_builtin_fn: bool8 = symbol > 0 && (symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && (symbol as u64) <= (resolved.symbol_count as u64)
+        && |resolved_syntax_side_table|::symbol_kind_get(resolved, (symbol - 1) as u64) == |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION
+        && |resolved_syntax_side_table|::symbol_parent_get(resolved, (symbol - 1) as u64) != |primitives|::SYMBOL_NONE;
+    let non_plain_arguments: bool8 = !plain_types && (has_non_plain_call_args(resolved, symbol) || explicit_trait_receiver || is_quotient_builtin_fn
+        || |resolved_syntax_side_table|::root_builtin_named(resolved, symbol, "code_layout"));
     match {
         call.machine_arguments.count == 0 -> {},
         callee == 0 || callee > |resolved_syntax_side_table|::EXPRESSION_SLOT_LIMIT || call.callee.generation != generation || call.machine_arguments.start.generation != generation ->
