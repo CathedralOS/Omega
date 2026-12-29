@@ -1,0 +1,158 @@
+use jump_contraction.omg;
+use passes/boolean_branch_fusion.omg;
+use passes/forward_fixed_views.omg;
+
+data FallthroughOrderScratch4 [copy] {
+    fallthrough_next: [u32; 4];
+    fallthrough_previous: [u32; 4];
+    visited: [bool8; 4];
+    chain_tail: [u32; 4];
+    jump_next_root: [u32; 4];
+    remaining_predecessors: [u32; 4];
+    root_placed: [bool8; 4];
+    order_output: [u32; 4];
+}
+
+data ForwardViewScratch [copy] {
+    fixed_sources: [|forward_fixed_views|::FixedSourceEntry; 40];
+    aliases: [|forward_fixed_views|::FixedAliasEntry; 40];
+    rewrites: [|forward_fixed_views|::ForwardRewrite; 4];
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fallthrough_summary(
+    has_conditional_fallthrough: bool8,
+    conditional_fallthrough_target: u32,
+    has_unconditional_jump: bool8,
+    unconditional_jump_target: u32
+) -> |jump_contraction|::FallthroughBlockSummary {
+    |jump_contraction|::FallthroughBlockSummary {
+        has_conditional_fallthrough: has_conditional_fallthrough,
+        conditional_fallthrough_target: conditional_fallthrough_target,
+        has_unconditional_jump: has_unconditional_jump,
+        unconditional_jump_target: unconditional_jump_target
+    }
+}
+
+machine run_fallthrough_order_4(
+    summaries: @[|jump_contraction|::FallthroughBlockSummary],
+    entry_block_index: u32,
+    scratch: @mutable FallthroughOrderScratch4
+) -> |jump_contraction|::FallthroughOrderResult
+    requires summaries.length == 4u64
+{
+    |jump_contraction|::order_blocks_for_fallthrough(
+        summaries,
+        entry_block_index,
+        @mutable scratch.fallthrough_next[..],
+        @mutable scratch.fallthrough_previous[..],
+        @mutable scratch.visited[..],
+        @mutable scratch.chain_tail[..],
+        @mutable scratch.jump_next_root[..],
+        @mutable scratch.remaining_predecessors[..],
+        @mutable scratch.root_placed[..],
+        @mutable scratch.order_output[..]
+    )
+}
+
+machine peephole_instruction(
+    kind: |jump_contraction|::PeepholeInstKind,
+    use_register_a: u32,
+    use_register_b: u32,
+    defined_register: u32,
+    shift_amount: u8
+) -> |jump_contraction|::PeepholeInst {
+    |jump_contraction|::PeepholeInst {
+        kind: kind,
+        use_reg_a: use_register_a,
+        use_reg_b: use_register_b,
+        def_reg: defined_register,
+        has_def: true,
+        shift_amount: shift_amount,
+        has_work_or_obligation: false,
+        reads_flags: false,
+        clobbers_flags: false
+    }
+}
+
+machine boolean_chain_instruction(
+    instruction_id: u32,
+    kind: u8,
+    source_register: u32,
+    dest_register: u32,
+    immediate_u64: u64
+) -> |boolean_branch_fusion|::BooleanChainInst {
+    |boolean_branch_fusion|::BooleanChainInst {
+        instruction_id: instruction_id,
+        kind: kind,
+        source_register: source_register,
+        dest_register: dest_register,
+        immediate_u64: immediate_u64,
+        is_nonzero_immediate: immediate_u64 != 0u64,
+        plain_operands: true,
+        has_obligations: false,
+        has_memory_access: false
+    }
+}
+
+machine run_forward_fixed_views(
+    is_entry_block: bool8,
+    is_single_block: bool8,
+    instructions: @[|forward_fixed_views|::ForwardInstRow],
+    virtual_registers: @mutable [|forward_fixed_views|::ForwardVregInfo],
+    scratch_capacity: u64,
+    scratch: @mutable ForwardViewScratch
+) -> u64
+    requires instructions.length <= 4294967295u64 && virtual_registers.length <= 4294967295u64 && scratch_capacity <= 40u64
+{
+    |forward_fixed_views|::forward_fixed_views_in_block_with_scratch(
+        0u32,
+        is_entry_block,
+        is_single_block,
+        instructions,
+        virtual_registers,
+        @mutable scratch.fixed_sources[0u64..scratch_capacity],
+        @mutable scratch.aliases[0u64..scratch_capacity],
+        @mutable scratch.rewrites[..]
+    )
+}
+
+machine fill_36_entry_fixed_sources(
+    virtual_registers: @mutable [|forward_fixed_views|::ForwardVregInfo],
+    register_index: u64
+)
+    requires virtual_registers.length == 38u64 && register_index <= 36u64
+    terminates by 36u64 - register_index
+{
+    match register_index == 36u64 {
+        true -> {},
+        false -> {
+            let mask: u64 = 1u64 << (register_index as u8);
+            virtual_registers[register_index] = |forward_fixed_views|::ForwardVregInfo {
+                is_entry_defined: true,
+                has_entry_fixed_view: true,
+                entry_fixed_view: (register_index + 1u64) as u32,
+                entry_fixed_mask: mask,
+                class_and_type_tag: 1u32,
+                total_uses: 1u32,
+                has_use_block: true,
+                has_max_non_term_use: true,
+                all_fixed_views_mask: mask,
+                ..
+            };
+            fill_36_entry_fixed_sources(virtual_registers, register_index + 1u64)
+        }
+    };
+}

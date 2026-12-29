@@ -1,0 +1,217 @@
+use arithmetic_policies_and_shifts.omg as policies;
+use conversion_alias_plan.omg as alias_plan;
+use immediate_folding.omg as folding;
+use integer_arithmetic_lowering.omg as integer_lowering;
+
+data IntegerEmitContext [copy] {
+    state: |integer_lowering|::IntBuilderState;
+    instructions: [|integer_lowering|::IntInst; 48];
+    virtual_registers: [|integer_lowering|::IntVreg; 64];
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine scalar_integer(
+    signed: bool8,
+    bits: u64
+) -> |policies|::ScalarTypeDesc {
+    |policies|::ScalarTypeDesc { tag: |policies|::SCALAR_INT, signed: signed, bits: bits }
+}
+
+machine scalar_type(
+    tag: u64,
+    bits: u64
+) -> |policies|::ScalarTypeDesc {
+    |policies|::ScalarTypeDesc { tag: tag, signed: false, bits: bits }
+}
+
+machine constant_integer(
+    is_negative: bool8,
+    magnitude: u64
+) -> |folding|::ConstantInteger {
+    |folding|::ConstantInteger { is_negative: is_negative, magnitude: magnitude }
+}
+
+machine immediate_operand(
+    value_id: u64,
+    scalar_type: |policies|::ScalarTypeDesc,
+    has_matching_constant: bool8,
+    is_negative: bool8,
+    magnitude: u64
+) -> |folding|::ImmediateOperand {
+    |folding|::ImmediateOperand {
+        value_id: value_id,
+        scalar_type: scalar_type,
+        has_matching_constant: has_matching_constant,
+        constant: constant_integer(is_negative, magnitude)
+    }
+}
+
+machine alias_definition(
+    value_id: u64,
+    kind: u8,
+    source_type: |policies|::ScalarTypeDesc,
+    result_type: |policies|::ScalarTypeDesc
+) -> |alias_plan|::AliasDefinitionRow {
+    |alias_plan|::AliasDefinitionRow {
+        is_dead_elidable_scalar: false,
+        has_ownership_events: false,
+        result_value_id: value_id,
+        definition_kind: kind,
+        has_empty_path_or_indices: true,
+        has_case_filter: false,
+        source_type: source_type,
+        result_type: result_type
+    }
+}
+
+machine alias_consumer(
+    is_dead_elidable_scalar: bool8,
+    consumer_policy: u8,
+    operand_start: u64,
+    operand_count: u64
+) -> |alias_plan|::AliasConsumerRow {
+    |alias_plan|::AliasConsumerRow {
+        is_dead_elidable_scalar: is_dead_elidable_scalar,
+        consumer_policy: consumer_policy,
+        stored_value_id: 0u64,
+        operand_start: operand_start,
+        operand_count: operand_count
+    }
+}
+
+machine default_integer_keys(
+) -> |integer_lowering|::IntKeys {
+    |integer_lowering|::IntKeys {
+        materialize_i64: 1u32,
+        copy_i64: 2u32,
+        extend_integer_word: 3u32,
+        add_i64: 4u32,
+        subtract_i64: 5u32,
+        multiply_i64: 6u32,
+        divide_i64: 7u32,
+        divide_u64: 8u32,
+        remainder_i64: 9u32,
+        remainder_u64: 10u32,
+        shift_i64: 11u32,
+        add_i64_immediate: 12u32,
+        subtract_i64_immediate: 13u32,
+        compare_i64: 14u32,
+        sat_add_u64: 15u32,
+        sat_add_clamped: 16u32,
+        sat_sub_clamped: 17u32,
+        sat_sub_unsigned: 18u32,
+        sat_mul_u64: 19u32,
+        sat_mul_clamped: 20u32,
+        sat_div_signed: 21u32,
+        trapping_key: 22u32,
+        has_trapping_key: true
+    }
+}
+
+machine make_integer_context(
+    architecture: u8
+) -> IntegerEmitContext {
+    mutable context: IntegerEmitContext;
+    context.state = |integer_lowering|::IntBuilderState {
+        arch: architecture,
+        keys: default_integer_keys(),
+        inst_len: 0u64,
+        vreg_len: 2u64
+    };
+    context
+}
+
+machine default_integer_request(
+    operation: |integer_lowering|::IntOpKind,
+    scalar_type: |policies|::ScalarTypeDesc
+) -> |integer_lowering|::IntArithRequest {
+    |integer_lowering|::IntArithRequest {
+        op: operation,
+        result_value_id: 100u64,
+        result_type: scalar_type,
+        left_vreg: 0u64,
+        left_type: scalar_type,
+        right_vreg: 1u64,
+        right_type: scalar_type,
+        const_val: constant_integer(false, 0u64),
+        has_right_const: false,
+        right_const: constant_integer(false, 0u64),
+        has_bitwise_source: false,
+        bitwise_source_vreg: 0u64,
+        has_bitwise_imm_mask: false,
+        bitwise_imm_mask: 0u64,
+        bit_op: |integer_lowering|::BitOpKind::TrailingZeros,
+        sat_op: |integer_lowering|::SatOpKind::Add,
+        trap_op: |integer_lowering|::TrapOpKind::Add,
+        trap_carrier: |integer_lowering|::SatCarrier::U64,
+        trap_source_carrier: |integer_lowering|::SatCarrier::U64,
+        exact_op: |integer_lowering|::ExactBinOp::Add,
+        obligation_id: 7u64,
+        nonnegative_dividend: false,
+        has_remainder_mask: false,
+        remainder_mask: 0u64,
+        caps: |folding|::ImmediateCapabilities {
+            architecture: |folding|::ARCH_X86_64,
+            add_i64_immediate: true,
+            subtract_i64_immediate: true,
+            compare_i64_immediate: true
+        }
+    }
+}
+
+machine run_integer_arithmetic(
+    request: |integer_lowering|::IntArithRequest,
+    context: @mutable IntegerEmitContext
+) -> |integer_lowering|::IntVregRes {
+    |integer_lowering|::emit_integer_arithmetic(request, @mutable context.state, @mutable context.instructions[..], @mutable context.virtual_registers[..])
+}
+
+machine run_clamp_saturating_word(
+    signed: bool8,
+    bits: u64,
+    value_id: u64,
+    context: @mutable IntegerEmitContext
+) -> |integer_lowering|::IntVregRes
+    requires bits >= 1u64 && bits <= 63u64
+{
+    |integer_lowering|::emit_clamp_saturating_word(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.virtual_registers[..],
+        0u64,
+        signed,
+        bits,
+        value_id
+    )
+}
+
+machine run_wrapping_shift_count(
+    count_signed: bool8,
+    value_bits: u64,
+    value_id: u64,
+    context: @mutable IntegerEmitContext
+) -> |integer_lowering|::IntVregRes
+    requires value_bits >= 1u64 && value_bits <= 63u64
+{
+    |integer_lowering|::emit_wrapping_shift_count(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.virtual_registers[..],
+        1u64,
+        count_signed,
+        value_bits,
+        value_id
+    )
+}

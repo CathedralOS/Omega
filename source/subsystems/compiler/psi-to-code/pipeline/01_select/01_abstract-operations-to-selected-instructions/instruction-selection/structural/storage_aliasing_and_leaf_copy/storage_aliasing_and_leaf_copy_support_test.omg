@@ -1,0 +1,410 @@
+use leaf_copy_lowering.omg;
+use storage_aliasing_and_leaf_copy.omg as aliasing;
+
+data SmallLeafCopyContext [copy] {
+    state: |leaf_copy_lowering|::LcBuilderState;
+    instructions: [|leaf_copy_lowering|::LcEmittedInst; 6];
+    local_slots: [|leaf_copy_lowering|::LcLocalSlot; 1];
+    pointers: [|aliasing|::PointerBinding; 4];
+    fragments: [|aliasing|::TransportFragmentEntry; 4];
+    owned_copies: [|leaf_copy_lowering|::LcOwnedCopy; 1];
+    packed_vectors: [|leaf_copy_lowering|::LcPackedVectorBinding; 2];
+    pending_operations: [|leaf_copy_lowering|::LcPendingOperation; 3];
+    scratch: [|aliasing|::TransportFragmentEntry; 4];
+}
+
+data LargeLeafCopyContext [copy] {
+    state: |leaf_copy_lowering|::LcBuilderState;
+    instructions: [|leaf_copy_lowering|::LcEmittedInst; 128];
+    local_slots: [|leaf_copy_lowering|::LcLocalSlot; 32];
+    pointers: [|aliasing|::PointerBinding; 64];
+    fragments: [|aliasing|::TransportFragmentEntry; 128];
+    owned_copies: [|leaf_copy_lowering|::LcOwnedCopy; 32];
+    packed_vectors: [|leaf_copy_lowering|::LcPackedVectorBinding; 32];
+    pending_operations: [|leaf_copy_lowering|::LcPendingOperation; 64];
+    scratch: [|aliasing|::TransportFragmentEntry; 64];
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine reset_small_context(
+    context: @mutable SmallLeafCopyContext,
+    has_streaming_copy_key: bool8
+) {
+    context.state = |leaf_copy_lowering|::LcBuilderState {
+        has_streaming_copy_key: has_streaming_copy_key,
+        next_reg: 200u32,
+        next_slot: 1u32,
+        ..
+    };
+}
+
+machine reset_large_context(
+    context: @mutable LargeLeafCopyContext
+) {
+    context.state = |leaf_copy_lowering|::LcBuilderState { next_reg: 200u32, next_slot: 1u32, .. };
+}
+
+machine deferred_local(
+    dest_id: u64,
+    establish_op: u64,
+    store_op: u64,
+    source_id: u64
+) -> |aliasing|::DeferredLocalEntry {
+    |aliasing|::DeferredLocalEntry {
+        dest_id: dest_id,
+        establish_op: establish_op,
+        store_op: store_op,
+        source_id: source_id
+    }
+}
+
+machine fragment_location(
+    value_byte_offset: u64,
+    byte_size: u64
+) -> |aliasing|::FragmentLocation {
+    |aliasing|::FragmentLocation {
+        is_register_or_stack: true,
+        is_gpr: true,
+        value_byte_offset: value_byte_offset,
+        byte_size: byte_size
+    }
+}
+
+machine pointer_binding(
+    slot_id: u64,
+    register_id: u64
+) -> |aliasing|::PointerBinding {
+    |aliasing|::PointerBinding { slot_id: slot_id, register_id: register_id }
+}
+
+machine transport_fragment(
+    slot_id: u64,
+    byte_offset: u64,
+    byte_size: u64,
+    register_id: u64
+) -> |aliasing|::TransportFragmentEntry {
+    |aliasing|::TransportFragmentEntry {
+        slot_id: slot_id,
+        byte_offset: byte_offset,
+        byte_size: byte_size,
+        register_id: register_id,
+        class_matches: true
+    }
+}
+
+machine matches_runtime_index_instruction(
+    kind: |leaf_copy_lowering|::LcEmittedKind,
+    expect_cross_reference: bool8,
+    expected_value_id: u32,
+    expected_obligation_id: u32,
+    expected_stride: u32
+) -> bool8 {
+    transition kind {
+        |leaf_copy_lowering|::LcEmittedKind::CrossReference { index } ->
+            expect_cross_reference && index.value_id == expected_value_id && index.obligation_id == expected_obligation_id && index.stride == expected_stride,
+        |leaf_copy_lowering|::LcEmittedKind::ScaleIndex { index } ->
+            !expect_cross_reference && index.value_id == expected_value_id && index.obligation_id == expected_obligation_id && index.stride == expected_stride,
+        |leaf_copy_lowering|::LcEmittedKind::BackingAddress -> false,
+        |leaf_copy_lowering|::LcEmittedKind::FrameAddress -> false,
+        |leaf_copy_lowering|::LcEmittedKind::ProjectionOrigin -> false,
+        |leaf_copy_lowering|::LcEmittedKind::StoredAddress -> false,
+        |leaf_copy_lowering|::LcEmittedKind::CopyBytes -> false,
+        |leaf_copy_lowering|::LcEmittedKind::StreamingBulkCopy -> false,
+        |leaf_copy_lowering|::LcEmittedKind::MemoryPointer -> false,
+        |leaf_copy_lowering|::LcEmittedKind::WriteFootprint -> false,
+        |leaf_copy_lowering|::LcEmittedKind::AggregateStore -> false
+    }
+}
+
+machine base_leaf_copy_input(
+) -> |leaf_copy_lowering|::LcLeafCopyInput {
+    |leaf_copy_lowering|::LcLeafCopyInput {
+        operation_id: 100u64,
+        work_count: 1u32,
+        result_place_id: 20u64,
+        result_type_id: 5u32,
+        result_multiplicity: |aliasing|::StorageMultiplicityKind::Unrestricted,
+        result_has_claims: false,
+        result_has_qual_establishments: false,
+        result_is_view_descriptor: false,
+        source_place_id: 10u64,
+        source_type_id: 5u32,
+        source_has_root_type: true,
+        source_is_view_descriptor: false,
+        source_byte_size: 16u32,
+        source_alignment: 8u16,
+        source_is_arrival_param: false,
+        source_param_access: |aliasing|::StorageAccessKind::Owned,
+        source_param_type_id: 5u32,
+        has_descriptor_value_access: false,
+        descriptor_value_access: |aliasing|::StorageAccessKind::Owned,
+        has_structural: true,
+        path_kind: |leaf_copy_lowering|::LcPathKind::OrdinaryEmpty,
+        byte_offset: 0u32,
+        shape_byte_size: 16u32,
+        shape_alignment: 8u16,
+        is_immutable_result: false,
+        is_immutable_source: false,
+        is_fragment_eligible: false,
+        is_same_block_unmutated: false,
+        has_geometry: false,
+        geometry_readable: true,
+        geometry_byte_offset: 0u32,
+        geometry_pointer_slot_count: 0u32,
+        geometry_has_scalar_descriptor_slot: false,
+        geometry_has_elements: false,
+        runtime_indices_match_geometry: true,
+        backing_kind: |aliasing|::RegionBackingKind::OrdinaryRegion,
+        backing_element_alignment: 8u64,
+        backing_region_alignment: 8u64,
+        projection_origin_has_pointer: false,
+        projection_origin_reg: 0u32,
+        projection_origin_emits: false,
+        cross_ref_consumed_indices: 0u64
+    }
+}
+
+machine base_reseat_input(
+) -> |leaf_copy_lowering|::LcReseatInput {
+    |leaf_copy_lowering|::LcReseatInput {
+        operation_id: 200u64,
+        work_count: 2u32,
+        row_has_result: false,
+        streaming: false,
+        dest_root_kind: |leaf_copy_lowering|::LcWindowRootKind::OwnedResult,
+        dest_place_id: 30u64,
+        dest_param_access: |aliasing|::StorageAccessKind::MutableBorrow,
+        dest_param_declared: true,
+        dest_block_home_matches: true,
+        value_place_id: 10u64,
+        byte_offset: 0u32,
+        shape_byte_size: 16u32,
+        is_deferred_store: false,
+        has_structural: true,
+        projection_valid: true,
+        geometry_valid: true,
+        geometry_byte_offset: 0u32,
+        runtime_indices_match_geometry: true,
+        stored_address_reg: 88u32,
+        stored_address_emits: false,
+        stored_address_leaf_index: 0u64
+    }
+}
+
+machine base_operand_input(
+    operation_id: u64,
+    shape_byte_size: u32,
+    cross_ref_consumed_indices: u64
+) -> |leaf_copy_lowering|::LcOperandInput {
+    |leaf_copy_lowering|::LcOperandInput {
+        operation_id: operation_id,
+        work_count: 1u32,
+        argument_place_id: 12u64,
+        argument_access: |aliasing|::StorageAccessKind::Owned,
+        argument_path_empty: true,
+        shape_byte_size: shape_byte_size,
+        has_structural: true,
+        root_type_found: true,
+        formation_geometry_found: true,
+        geometry_readable: true,
+        geometry_byte_offset: 0u32,
+        geometry_pointer_slot_count: 0u32,
+        runtime_indices_match_geometry: true,
+        projection_origin_has_pointer: false,
+        projection_origin_reg: 0u32,
+        projection_origin_emits: false,
+        cross_ref_consumed_indices: cross_ref_consumed_indices
+    }
+}
+
+machine run_small_leaf_copy(
+    input: |leaf_copy_lowering|::LcLeafCopyInput,
+    indices: @[|leaf_copy_lowering|::LcRuntimeIndex],
+    context: @mutable SmallLeafCopyContext
+) -> |leaf_copy_lowering|::LcStatus {
+    |leaf_copy_lowering|::emit_leaf_copy(
+        input,
+        indices,
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.local_slots[..],
+        @mutable context.pointers[..],
+        @mutable context.fragments[..],
+        @mutable context.owned_copies[..],
+        @mutable context.pending_operations[..],
+        @mutable context.scratch[..]
+    )
+}
+
+machine run_small_reseat(
+    input: |leaf_copy_lowering|::LcReseatInput,
+    context: @mutable SmallLeafCopyContext
+) -> |leaf_copy_lowering|::LcStatus {
+    let empty_indices: [|leaf_copy_lowering|::LcRuntimeIndex; 0] = [];
+    |leaf_copy_lowering|::emit_reseat(
+        input,
+        @empty_indices[..],
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.pointers[..],
+        @mutable context.fragments[..],
+        @mutable context.packed_vectors[..],
+        @mutable context.pending_operations[..],
+        @mutable context.scratch[..]
+    )
+}
+
+machine run_small_copy_operand(
+    input: |leaf_copy_lowering|::LcOperandInput,
+    destination_end: |leaf_copy_lowering|::LcCopyEnd,
+    context: @mutable SmallLeafCopyContext
+) -> |leaf_copy_lowering|::LcStatus {
+    let empty_indices: [|leaf_copy_lowering|::LcRuntimeIndex; 0] = [];
+    |leaf_copy_lowering|::emit_copy_operand(
+        input,
+        @empty_indices[..],
+        destination_end,
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @context.pointers[..],
+        @context.fragments[..],
+        @mutable context.pending_operations[..],
+        @mutable context.scratch[..]
+    )
+}
+
+machine run_large_leaf_copy(
+    input: |leaf_copy_lowering|::LcLeafCopyInput,
+    scratch_limit: u64,
+    context: @mutable LargeLeafCopyContext
+) -> |leaf_copy_lowering|::LcStatus
+    requires scratch_limit <= 64u64
+{
+    let empty_indices: [|leaf_copy_lowering|::LcRuntimeIndex; 0] = [];
+    |leaf_copy_lowering|::emit_leaf_copy(
+        input,
+        @empty_indices[..],
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.local_slots[..],
+        @mutable context.pointers[..],
+        @mutable context.fragments[..],
+        @mutable context.owned_copies[..],
+        @mutable context.pending_operations[..],
+        @mutable context.scratch[..scratch_limit]
+    )
+}
+
+machine run_large_reseat(
+    input: |leaf_copy_lowering|::LcReseatInput,
+    context: @mutable LargeLeafCopyContext
+) -> |leaf_copy_lowering|::LcStatus {
+    let empty_indices: [|leaf_copy_lowering|::LcRuntimeIndex; 0] = [];
+    |leaf_copy_lowering|::emit_reseat(
+        input,
+        @empty_indices[..],
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.pointers[..],
+        @mutable context.fragments[..],
+        @mutable context.packed_vectors[..],
+        @mutable context.pending_operations[..],
+        @mutable context.scratch[..]
+    )
+}
+
+machine fill_reverse_fragments_40(
+    fragments: @mutable [|aliasing|::TransportFragmentEntry],
+    place_id: u64,
+    index: u64
+)
+    requires fragments.length >= 40u64 && index <= 40u64
+    terminates by 40u64 - index
+{
+    match index < 40u64 {
+        false -> {},
+        true -> {
+            // Insert in reverse byte_offset order (39*8 down to 0) to stress heapsort + 40-fragment contiguous coverage (> former 32 cap).
+            let reverse_index: u64 = 39u64 - index;
+            fragments[index] = transport_fragment(place_id, reverse_index * 8u64, 8u64, 500u64 + reverse_index);
+            fill_reverse_fragments_40(fragments, place_id, index + 1u64)
+        }
+    };
+}
+
+machine fill_runtime_indices_40(
+    indices: @mutable [|leaf_copy_lowering|::LcRuntimeIndex],
+    index: u64
+)
+    requires indices.length == 40u64 && index <= 40u64
+    terminates by 40u64 - index
+{
+    match index < 40u64 {
+        false -> {},
+        true -> {
+            indices[index] = |leaf_copy_lowering|::LcRuntimeIndex {
+                value_id: 100u32 + (index as u32),
+                obligation_id: 200u32 + (index as u32),
+                stride: 8u32
+            };
+            fill_runtime_indices_40(indices, index + 1u64)
+        }
+    };
+}
+
+machine emit_local_slot_copies_20(
+    base_input: |leaf_copy_lowering|::LcLeafCopyInput,
+    context: @mutable LargeLeafCopyContext,
+    index: u64
+) -> bool8
+    requires index <= 20u64
+    terminates by 20u64 - index
+{
+    let outcome: bool8 = match index < 20u64 {
+        false -> true,
+        true -> {
+            mutable row_input: |leaf_copy_lowering|::LcLeafCopyInput = base_input;
+            row_input.operation_id = 7000u64 + index;
+            row_input.result_place_id = 8000u64 + index;
+            row_input.is_immutable_result = false;
+            row_input.is_immutable_source = false;
+            row_input.is_fragment_eligible = false;
+            row_input.is_same_block_unmutated = false;
+            row_input.source_is_arrival_param = true;
+            row_input.source_param_access = |aliasing|::StorageAccessKind::Owned;
+            row_input.source_param_type_id = row_input.result_type_id;
+            let status: |leaf_copy_lowering|::LcStatus = run_large_leaf_copy(row_input, 64u64, context);
+            match status in |leaf_copy_lowering|::LcStatus::Ok {
+                false -> false,
+                true -> emit_local_slot_copies_20(base_input, context, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine expect_core_resident_aliasing(
+    aliasing_tag: u8,
+    expected_valid: bool8,
+    expected_mutates_result: bool8,
+    expected_mutates_source: bool8,
+    expected_mutates_memory: bool8
+)
+    crashes? Trap
+{
+    let effect: |aliasing|::CoreResidentAliasingEffect = |aliasing|::classify_core_resident_aliasing(aliasing_tag);
+    assert_true(effect.valid == expected_valid && effect.mutates_result_place == expected_mutates_result && effect.mutates_source_place == expected_mutates_source
+        && effect.mutates_memory == expected_mutates_memory);
+}
