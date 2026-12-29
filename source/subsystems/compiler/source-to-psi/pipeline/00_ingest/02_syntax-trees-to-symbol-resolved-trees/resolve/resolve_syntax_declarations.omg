@@ -19,6 +19,11 @@ use {symbol_table}/resolved_syntax_side_table.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 
+// Distinct parameter roles for callable machine generic binders (`TypeParameterKind::Machine`
+// and `TypeParameterKind::InferredMachine`), extending `PARAMETER_TYPE..PARAMETER_PROPOSITION`.
+public const PARAMETER_MACHINE: u8 = 4u8;
+public const PARAMETER_INFERRED_MACHINE: u8 = 5u8;
+
 public machine index_generic_parameters(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -175,11 +180,13 @@ machine walk_type_params(
                                 resolved,
                                 (binder - 1) as u64,
                                 match parameter.kind {
+                                    |decl|::TypeParameterKind::Type -> |resolved_syntax_side_table|::PARAMETER_TYPE,
                                     |decl|::TypeParameterKind::SomeType -> |resolved_syntax_side_table|::PARAMETER_WITNESS,
                                     |decl|::TypeParameterKind::Const { .. } -> |resolved_syntax_side_table|::PARAMETER_VALUE,
                                     |decl|::TypeParameterKind::Value { .. } -> |resolved_syntax_side_table|::PARAMETER_VALUE,
                                     |decl|::TypeParameterKind::Proposition { .. } -> |resolved_syntax_side_table|::PARAMETER_PROPOSITION,
-                                    _ -> |resolved_syntax_side_table|::PARAMETER_TYPE
+                                    |decl|::TypeParameterKind::Machine -> PARAMETER_MACHINE,
+                                    |decl|::TypeParameterKind::InferredMachine -> PARAMETER_INFERRED_MACHINE
                                 }
                             );
                             match (parameter.kind in |decl|::TypeParameterKind::Value) && owner_symbol > 0 && (owner_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
