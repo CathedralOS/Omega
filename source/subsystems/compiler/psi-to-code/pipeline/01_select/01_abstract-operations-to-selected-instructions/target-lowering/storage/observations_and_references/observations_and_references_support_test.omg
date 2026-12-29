@@ -1,0 +1,425 @@
+use model/observations_model.omg as obs_model;
+use lowering/reference_establishment_and_transfers.omg as ref_transfers;
+use lowering/stored_calls.omg;
+
+machine opaque_type(
+    type_id: u64,
+    is_package_witness: bool8
+) -> |obs_model|::TypeDescriptor {
+    |obs_model|::TypeDescriptor {
+        type_id: type_id,
+        shape_kind: |obs_model|::SHAPE_OPAQUE,
+        access: |obs_model|::ACCESS_OWNED,
+        referent: 0u64,
+        is_package_witness: is_package_witness,
+        capacity: 0u64,
+        byte_size: 0u32
+    }
+}
+
+machine reference_type(
+    type_id: u64,
+    referent: u64
+) -> |obs_model|::TypeDescriptor {
+    |obs_model|::TypeDescriptor {
+        type_id: type_id,
+        shape_kind: |obs_model|::SHAPE_REFERENCE,
+        access: |obs_model|::ACCESS_SHARED_BORROW,
+        referent: referent,
+        is_package_witness: false,
+        capacity: 0u64,
+        byte_size: 8u32
+    }
+}
+
+machine fill_sequential_access_inputs(
+    parameters: @mutable [u64],
+    inputs: @mutable [|obs_model|::AccessViewInputRow],
+    index: u64
+)
+    requires parameters.length == 18u64 && inputs.length == 18u64 && index <= 18u64
+    terminates by 18u64 - index
+{
+    match index < 18u64 {
+        false -> {},
+        true -> {
+            parameters[index] = index + 1u64;
+            inputs[index] = |obs_model|::AccessViewInputRow { machine: 7u64, runtime_position: index, demand_matches: true };
+            fill_sequential_access_inputs(parameters, inputs, index + 1u64)
+        }
+    };
+}
+
+machine insert_scalar(
+    state: @mutable |obs_model|::ScalarValuesState,
+    overflow: @mutable [|obs_model|::ScalarEntry],
+    live: @[|obs_model|::ScalarEntry],
+    value_id: u64,
+    kind: u8,
+    payload: u64
+) -> bool8
+    requires state.overflow_count <= overflow.length
+    ensures state.overflow_count <= overflow.length
+{
+    |obs_model|::scalar_values_insert_into(state, overflow, live, |obs_model|::ScalarEntry { value_id: value_id, kind: kind, payload: payload })
+}
+
+machine default_shared_owner_view_spec(
+) -> |obs_model|::SharedOwnerViewSpec {
+    |obs_model|::SharedOwnerViewSpec {
+        bounded_capacity: 32u64,
+        source_byte_offset: 8u32,
+        root_byte_size: 48u32,
+        argument_access: |obs_model|::ACCESS_SHARED_BORROW,
+        declaration_access: |obs_model|::ACCESS_SHARED_BORROW,
+        declaration_multiplicity: |obs_model|::MULTIPLICITY_UNRESTRICTED,
+        source_access: |obs_model|::ACCESS_OWNED,
+        source_multiplicity: |obs_model|::MULTIPLICITY_UNRESTRICTED,
+        declaration_is_readable_byte_view: true,
+        declaration_has_projected_quals: false,
+        has_source_origin: true,
+        source_has_projected_quals: false,
+        home_has_claims_or_quals: false,
+        pointer_slots_empty: true,
+        selected_is_bounded_owned: true,
+        destination_is_borrowed_16_8: true
+    }
+}
+
+machine provider_origin_request(
+    invocation_count: u64,
+    projection_indirect: bool8
+) -> |stored_calls|::ProviderOriginRequest {
+    |stored_calls|::ProviderOriginRequest {
+        has_stored_output: true,
+        output_declared_in_catalog: true,
+        invocation_count: invocation_count,
+        projection_exact: true,
+        projection_indirect: projection_indirect,
+        ..
+    }
+}
+
+machine stored_origin_request(
+    origin_kind: u8,
+    projection_exact: bool8,
+    projection_path_empty: bool8,
+    source_access: u8,
+    destination_reference_access: u8,
+    parameter_available: bool8,
+    destination_carrier_is_reference: bool8
+) -> |stored_calls|::StoredOriginEffectRequest {
+    |stored_calls|::StoredOriginEffectRequest {
+        origin_kind: origin_kind,
+        projection_exact: projection_exact,
+        projection_path_empty: projection_path_empty,
+        source_access: source_access,
+        destination_reference_access: destination_reference_access,
+        parameter_available: parameter_available,
+        destination_carrier_is_reference: destination_carrier_is_reference,
+        ..
+    }
+}
+
+machine staged_write_request(
+    destination_overlaps_previous: bool8,
+    destination_count: u64,
+    candidate_count: u64,
+    has_previous_reference: bool8
+) -> |stored_calls|::StagedWriteValidationRequest {
+    |stored_calls|::StagedWriteValidationRequest {
+        destination_overlaps_previous: destination_overlaps_previous,
+        destination_is_reference: true,
+        source_referent_matches: true,
+        source_access: |obs_model|::ACCESS_MUTABLE_BORROW,
+        requested_access: |obs_model|::ACCESS_SHARED_BORROW,
+        destination_count: destination_count,
+        candidate_count: candidate_count,
+        has_previous_reference: has_previous_reference,
+        previous_carrier_matches: has_previous_reference,
+        previous_referent_matches: has_previous_reference
+    }
+}
+
+machine call_origin_input(
+    kind: u8,
+    machine_or_source_id: u64,
+    place_id: u64,
+    projection_exact: bool8,
+    projection_indirect: bool8
+) -> |stored_calls|::DescriptorCallOriginInput {
+    |stored_calls|::DescriptorCallOriginInput {
+        kind: kind,
+        machine_or_source_id: machine_or_source_id,
+        place_id: place_id,
+        projection_exact: projection_exact,
+        projection_indirect: projection_indirect
+    }
+}
+
+machine ref_segment(
+    kind: u8,
+    id: u64
+) -> |ref_transfers|::RefPathSeg {
+    |ref_transfers|::RefPathSeg { kind: kind, id: id }
+}
+
+machine trusted_slice_spec(
+    op_id: u64,
+    result_place: u64,
+    result_type: u64
+) -> |ref_transfers|::EstablishTrustedSpec {
+    |ref_transfers|::EstablishTrustedSpec {
+        kind: |ref_transfers|::TRUSTED_BORROW_AT_SLICE,
+        op_id: op_id,
+        result_place: result_place,
+        result_type: result_type,
+        result_multiplicity: |obs_model|::MULTIPLICITY_AFFINE,
+        result_claims_empty: true,
+        result_qual_estabs_empty: true,
+        result_home_ok: true,
+        has_native_slice_access: true,
+        ..
+    }
+}
+
+machine fill_chain_edges(
+    buffer: @mutable [|obs_model|::TypeChildEdge],
+    index: u64
+)
+    requires index <= buffer.length && buffer.length == 19u64
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
+        false -> {},
+        true -> {
+            buffer[index] = |obs_model|::TypeChildEdge { parent_slot: (index + 1u64) as u32, child_slot: index as u32 };
+            fill_chain_edges(buffer, index + 1u64)
+        }
+    };
+}
+
+machine init_live_scalars(
+    entries: @mutable [|obs_model|::ScalarEntry],
+    index: u64
+)
+    requires entries.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index
+{
+    match index < 24u64 {
+        true -> {
+            entries[index] = |obs_model|::ScalarEntry {
+                value_id: 1000u64 + index,
+                kind: |obs_model|::SCALAR_BOOL_RUNTIME,
+                payload: index
+            };
+            init_live_scalars(entries, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine insert_reverse_scalars(
+    state: @mutable |obs_model|::ScalarValuesState,
+    overflow: @mutable [|obs_model|::ScalarEntry],
+    live: @[|obs_model|::ScalarEntry],
+    step: u64
+) -> bool8
+    requires state.overflow_count <= overflow.length && step <= 25u64
+    ensures state.overflow_count <= overflow.length
+    terminates by 25u64 - step
+{
+    let outcome: bool8 = match step < 25u64 {
+        false -> true,
+        true -> {
+            let offset: u64 = 24u64 - step;
+            let inserted: bool8 = insert_scalar(state, overflow, live, 2000u64 + offset, |obs_model|::SCALAR_INT_RUNTIME, 500u64 + offset);
+            match inserted {
+                true -> insert_reverse_scalars(state, overflow, live, step + 1u64),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine init_deep_ref_paths(
+    prefix: @mutable [|ref_transfers|::RefPathSeg],
+    stored: @mutable [|ref_transfers|::RefPathSeg],
+    is_element_view: @mutable [bool8],
+    index: u64
+)
+    requires prefix.length == 12u64 && stored.length == 14u64 && is_element_view.length == 12u64 && index <= 12u64
+    terminates by 12u64 - index
+{
+    match index < 12u64 {
+        false -> {},
+        true -> {
+            let segment: |ref_transfers|::RefPathSeg = ref_segment(|ref_transfers|::RSEG_FIELD, index);
+            prefix[index] = segment;
+            stored[index] = segment;
+            is_element_view[index] = false;
+            init_deep_ref_paths(prefix, stored, is_element_view, index + 1u64)
+        }
+    };
+}
+
+machine init_local_origins(
+    origins: @mutable [|ref_transfers|::OriginStepSpec],
+    index: u64
+)
+    requires origins.length == 12u64 && index <= 12u64
+    terminates by 12u64 - index
+{
+    match index < 12u64 {
+        false -> {},
+        true -> {
+            origins[index] = |ref_transfers|::OriginStepSpec { base_kind: |ref_transfers|::ORIG_BASE_LOCAL, cursor_ok: true };
+            init_local_origins(origins, index + 1u64)
+        }
+    };
+}
+
+machine establish_twenty_trusted_slices(
+    counts: @mutable |ref_transfers|::RefTransferCounts,
+    homes: @mutable [|ref_transfers|::LiveHomeSlot],
+    views: @mutable [|ref_transfers|::LiveViewSlot],
+    references: @mutable [|ref_transfers|::LiveRefSlot],
+    index: u64
+) -> bool8
+    requires index <= 20u64
+    terminates by 20u64 - index
+{
+    let outcome: bool8 = match index < 20u64 {
+        false -> true,
+        true -> {
+            let spec: |ref_transfers|::EstablishTrustedSpec = trusted_slice_spec(100u64 + index, index, 50u64);
+            let output: |ref_transfers|::RefLoweringOut = |ref_transfers|::lower_establish_trusted(counts, homes, views, references, @spec);
+            match output.err == |ref_transfers|::RET_OK && output.inserted_view && output.inserted_home {
+                false -> false,
+                true -> establish_twenty_trusted_slices(counts, homes, views, references, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine retain_twenty_deep_refs(
+    counts: @mutable |ref_transfers|::RefTransferCounts,
+    references: @mutable [|ref_transfers|::LiveRefSlot],
+    segments: @mutable [|ref_transfers|::RefPathSeg],
+    path: @[|ref_transfers|::RefPathSeg],
+    index: u64
+) -> bool8
+    requires index <= 20u64
+    terminates by 20u64 - index
+{
+    let outcome: bool8 = match index < 20u64 {
+        false -> true,
+        true -> {
+            let status: u8 = |ref_transfers|::retain_access_result(counts, references, segments, 1000u64 + index, path, 60u64, 61u64, true, true);
+            match status == |ref_transfers|::RET_OK {
+                false -> false,
+                true -> retain_twenty_deep_refs(counts, references, segments, path, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine init_block_scalar_params(
+    params: @mutable [|ref_transfers|::BlockScalarParamSpec],
+    index: u64
+)
+    requires params.length == 20u64 && index <= 20u64
+    terminates by 20u64 - index
+{
+    match index < 20u64 {
+        false -> {},
+        true -> {
+            params[index] = |ref_transfers|::BlockScalarParamSpec {
+                is_entry_block: false,
+                value_id: 300u64 + index,
+                shape_valid: true
+            };
+            init_block_scalar_params(params, index + 1u64)
+        }
+    };
+}
+
+machine init_rehome_bindings(
+    bindings: @mutable [|ref_transfers|::RehomeBindingSpec],
+    param_base: u64,
+    arg_base: u64,
+    path_len: u64,
+    unrestricted: bool8,
+    index: u64
+)
+    requires bindings.length == 20u64 && param_base <= 1000000u64 && arg_base <= 1000000u64 && index <= 20u64
+    terminates by 20u64 - index
+{
+    match index < 20u64 {
+        false -> {},
+        true -> {
+            let multiplicity: u8 = match unrestricted {
+                true -> |obs_model|::MULTIPLICITY_UNRESTRICTED,
+                false -> |obs_model|::MULTIPLICITY_AFFINE
+            };
+            bindings[index] = |ref_transfers|::RehomeBindingSpec {
+                binding_param: param_base + index,
+                param_place: param_base + index,
+                arg_place: arg_base + index,
+                arg_path_offset: 0u64,
+                arg_path_len: path_len,
+                new_carrier_type: 70u64,
+                param_access: |obs_model|::ACCESS_OWNED,
+                param_multiplicity: multiplicity,
+                arg_access: |obs_model|::ACCESS_OWNED,
+                value_input_unrestricted: unrestricted,
+                leaf_referent_matches: true
+            };
+            init_rehome_bindings(bindings, param_base, arg_base, path_len, unrestricted, index + 1u64)
+        }
+    };
+}
+
+machine init_edge_bindings(
+    structural_bindings: @mutable [|ref_transfers|::StructuralEdgeBindingSpec],
+    scalar_bindings: @mutable [|ref_transfers|::ScalarEdgeBindingSpec],
+    index: u64
+)
+    requires structural_bindings.length == 20u64 && scalar_bindings.length == 20u64 && index <= 20u64
+    terminates by 20u64 - index
+{
+    match index < 20u64 {
+        false -> {},
+        true -> {
+            structural_bindings[index] = |ref_transfers|::StructuralEdgeBindingSpec {
+                binding_param: 4000u64 + index,
+                param_place: 4000u64 + index,
+                param_type: 80u64,
+                arg_place: 6000u64 + index,
+                arg_path_len: 12u64,
+                argument_type: 80u64,
+                kind: |ref_transfers|::BIND_KIND_ORDINARY,
+                param_access: |obs_model|::ACCESS_OWNED,
+                param_multiplicity: |obs_model|::MULTIPLICITY_AFFINE,
+                arg_access: |obs_model|::ACCESS_OWNED,
+                value_input_multiplicity: |obs_model|::MULTIPLICITY_AFFINE,
+                value_input_ok: true,
+                argument_type_found: true,
+                is_static_projection: true,
+                ..
+            };
+            scalar_bindings[index] = |ref_transfers|::ScalarEdgeBindingSpec {
+                binding_param: 500u64 + index,
+                param_value: 500u64 + index,
+                binding_scalar_type: 1u8,
+                param_scalar_type: 1u8,
+                resolved_scalar_found: true,
+                resolved_scalar_type: 1u8
+            };
+            init_edge_bindings(structural_bindings, scalar_bindings, index + 1u64)
+        }
+    };
+}
