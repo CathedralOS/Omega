@@ -1,0 +1,883 @@
+// Package-local test support helpers for build-execution-inputs tests.
+
+use build_execution_inputs.omg;
+use build_imports.omg;
+use {build_inputs}/dependency_graph.omg;
+use {build_inputs_declarations_and_library}/build_library.omg as build_vocabulary;
+use {compiler_facade_build_inputs}/imports.omg;
+use {compiler_facade_build_inputs}/selection.omg as source_selection;
+use {compiler_foundation}/source-provenance/source_provenance.omg;
+use prelude_sources.omg;
+use restricted_requests.omg;
+use {source_admission}/custody.omg;
+use successor_sources.omg;
+
+data RestrictedRequestCase [copy] {
+    execution_mode: u8;
+    is_private_snapshot: bool8;
+    filesystem_access_kind: u8;
+    has_filesystem_sponsor: bool8;
+    has_eval_sponsor: bool8;
+    artifact_only: bool8;
+    profile_id: u16;
+    has_scope_captured: bool8;
+    scope_captured_id: u64;
+    captured_source_inventory_id: u64;
+}
+
+data RestrictedGrantHarness {
+    read_roots: [|restricted_requests|::FilesystemGrantRootRow; 2];
+    write_roots: [|restricted_requests|::FilesystemGrantRootRow; 1];
+    out_reads: [|restricted_requests|::RestrictedGrantRow; 4];
+    out_writes: [|restricted_requests|::RestrictedGrantRow; 4];
+}
+
+data SelectionScratch {
+    active: [bool8; |build_imports|::CATALOG_FILE_COUNT];
+    expanded: [bool8; |build_imports|::CATALOG_FILE_COUNT];
+    edges: [|build_imports|::Occurrence; 512];
+}
+
+data LocalRequestTables {
+    header: |build_imports|::EntryImportsHeader;
+    edges: [|build_imports|::Occurrence; 160];
+    paths: [u8; 2048];
+    local_paths: [|custody|::TextSpan; 80];
+    owners: [u64; 80];
+    packages: [|build_imports|::PendingPackage; 4];
+}
+
+machine expect(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine copy_bytes_into(
+    destination: @mutable [u8],
+    destination_offset: u64,
+    source: @[u8],
+    byte_index: u64
+)
+    requires byte_index <= source.length && destination_offset <= destination.length && source.length <= destination.length - destination_offset
+    terminates by source.length - byte_index
+{
+    match byte_index < source.length {
+        true -> {
+            destination[destination_offset + byte_index] = source[byte_index];
+            copy_bytes_into(destination, destination_offset, source, byte_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine fill_bool_slice(
+    destination: @mutable [bool8],
+    fill_value: bool8,
+    element_index: u64
+)
+    requires element_index <= destination.length
+    terminates by destination.length - element_index
+{
+    match element_index < destination.length {
+        true -> {
+            destination[element_index] = fill_value;
+            fill_bool_slice(destination, fill_value, element_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine poison_selection_scratch(
+    scratch: @mutable SelectionScratch
+) {
+    fill_bool_slice(@mutable scratch.active[..], true, 0u64);
+    fill_bool_slice(@mutable scratch.expanded[..], true, 0u64);
+}
+
+machine make_user_source_file(
+    source_index: u64,
+    dependency_scope: u8,
+    path_start: u64,
+    path_len: u64,
+    source_start: u64,
+    source_len: u64
+) -> |custody|::SourceFile {
+    mutable row: |custody|::SourceFile;
+    row.source_id.index = source_index;
+    row.origin = |custody|::SOURCE_ORIGIN_USER;
+    row.dependency_scope = dependency_scope;
+    row.resolution_stratum = |custody|::STRATUM_BASE;
+    row.path = |custody|::TextSpan { start: path_start, len: path_len };
+    row.source = |custody|::TextSpan { start: source_start, len: source_len };
+    row
+}
+
+machine entry_path_two(
+    first_start: u64,
+    first_end: u64,
+    second_start: u64,
+    second_end: u64
+) -> [|imports|::Identifier; 2] {
+    [
+        |imports|::source_name(1u32, 0u64, first_start, first_end),
+        |imports|::source_name(1u32, 0u64, second_start, second_end)
+    ]
+}
+
+machine entry_path_three(
+    first_start: u64,
+    first_end: u64,
+    second_start: u64,
+    second_end: u64,
+    third_start: u64,
+    third_end: u64
+) -> [|imports|::Identifier; 3] {
+    [
+        |imports|::source_name(1u32, 0u64, first_start, first_end),
+        |imports|::source_name(1u32, 0u64, second_start, second_end),
+        |imports|::source_name(1u32, 0u64, third_start, third_end)
+    ]
+}
+
+machine entry_path_four(
+    first_start: u64,
+    first_end: u64,
+    second_start: u64,
+    second_end: u64,
+    third_start: u64,
+    third_end: u64,
+    fourth_start: u64,
+    fourth_end: u64
+) -> [|imports|::Identifier; 4] {
+    [
+        |imports|::source_name(1u32, 0u64, first_start, first_end),
+        |imports|::source_name(1u32, 0u64, second_start, second_end),
+        |imports|::source_name(1u32, 0u64, third_start, third_end),
+        |imports|::source_name(1u32, 0u64, fourth_start, fourth_end)
+    ]
+}
+
+machine source_path_two(
+    generation: u32,
+    source_id: u64,
+    first_start: u64,
+    first_end: u64,
+    second_start: u64,
+    second_end: u64
+) -> [|imports|::Identifier; 2] {
+    [
+        |imports|::source_name(generation, source_id, first_start, first_end),
+        |imports|::source_name(generation, source_id, second_start, second_end)
+    ]
+}
+
+machine source_path_four(
+    generation: u32,
+    source_id: u64,
+    first_start: u64,
+    first_end: u64,
+    second_start: u64,
+    second_end: u64,
+    third_start: u64,
+    third_end: u64,
+    fourth_start: u64,
+    fourth_end: u64
+) -> [|imports|::Identifier; 4] {
+    [
+        |imports|::source_name(generation, source_id, first_start, first_end),
+        |imports|::source_name(generation, source_id, second_start, second_end),
+        |imports|::source_name(generation, source_id, third_start, third_end),
+        |imports|::source_name(generation, source_id, fourth_start, fourth_end)
+    ]
+}
+
+machine request_entry_omega(
+    source_text: @[u8],
+    segments: @[|imports|::Identifier],
+    ordinal: u64,
+    requests: @mutable |build_imports|::EntryImports
+) -> bool8 {
+    |build_imports|::request(source_text, 0u64, 1u32, |imports|::source_name(1u32, 0u64, 5u64, 10u64), segments, ordinal, requests)
+}
+
+machine request_core_four_segment(
+    source_text: @[u8],
+    directory_end: u64,
+    source_id: u64,
+    ordinal: u64,
+    requests: @mutable |build_imports|::EntryImports
+) -> bool8
+    requires source_id < |source_selection|::SRC_MAX_FILES
+{
+    let generation: u32 = (source_id + 1u64) as u32;
+    let segments: [|imports|::Identifier; 4] = source_path_four(
+        generation,
+        source_id,
+        12u64,
+        20u64,
+        21u64,
+        25u64,
+        26u64,
+        directory_end,
+        directory_end +| 1u64,
+        source_text.length -| 5u64
+    );
+    |build_imports|::request(source_text, source_id, generation, |imports|::source_name(generation, source_id, 5u64, 10u64), @segments[..], ordinal, requests)
+}
+
+machine init_user_build_entry(
+    files: @mutable [|custody|::SourceFile],
+    selection: @mutable |source_selection|::SourceSelection
+)
+    requires files.length >= 1u64
+{
+    files[0u64].origin = |custody|::SOURCE_ORIGIN_USER;
+    files[0u64].dependency_scope = |source_provenance|::DEP_SCOPE_BUILD;
+    |source_selection|::explicit(selection, 1u64);
+    |source_selection|::set(selection, 0u64, true);
+}
+
+machine init_user_build_entry_with_text(
+    files: @mutable [|custody|::SourceFile],
+    pool: @mutable [u8],
+    selection: @mutable |source_selection|::SourceSelection
+) -> u64
+    requires files.length >= 1u64 && pool.length >= 27u64
+    ensures result == 27u64
+{
+    copy_bytes_into(pool, 0u64, "build.omgmachine build() {}", 0u64);
+    files[0u64] = make_user_source_file(0u64, |source_provenance|::DEP_SCOPE_BUILD, 0u64, 9u64, 9u64, 18u64);
+    |source_selection|::explicit(selection, 1u64);
+    |source_selection|::set(selection, 0u64, true);
+    27u64
+}
+
+machine assert_binding(
+    binding: |source_selection|::SourceImportBinding,
+    expected_importer: u64,
+    expected_ordinal: u64,
+    expected_declaration: u64
+)
+    crashes? Trap
+{
+    expect(|source_selection|::importer(binding) == expected_importer && |source_selection|::ordinal(binding) == expected_ordinal && |source_selection|::declaration(binding) == expected_declaration);
+}
+
+machine verify_toolchain_page(
+    page: @|custody|::SourceFile,
+    bytes: @[u8],
+    expected_path: @[u8],
+    expected_id: u64
+)
+    crashes? Trap
+{
+    expect(page.source_id.index == expected_id && page.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN);
+    expect(page.dependency_scope == |source_provenance|::DEP_SCOPE_BUILD && page.source.len > 0u64);
+    expect(|custody|::text_span_eq(page.path, bytes, |custody|::TextSpan { start: 0u64, len: expected_path.length }, expected_path) == true);
+}
+
+machine find_import_declaration(
+    prepared: @|prelude_sources|::PreparedSources,
+    importer_id: u64,
+    ordinal: u64,
+    import_index: u64
+) -> u64
+    requires import_index <= prepared.imports.length
+    terminates by prepared.imports.length - import_index
+{
+    let outcome: u64 = match import_index == prepared.imports.length || import_index >= prepared.import_count {
+        true -> 0u64,
+        false ->
+            match |source_selection|::importer(prepared.imports[import_index]) == importer_id && |source_selection|::ordinal(prepared.imports[import_index]) == ordinal {
+                true -> |source_selection|::declaration(prepared.imports[import_index]),
+                false -> find_import_declaration(prepared, importer_id, ordinal, import_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine verify_toolchain_import_edge(
+    prepared: @|prelude_sources|::PreparedSources,
+    pages: @[|custody|::SourceFile],
+    bytes: @[u8],
+    importer_id: u64,
+    ordinal: u64,
+    expected_path: @[u8]
+) -> u64
+    crashes? Trap
+{
+    let target_id: u64 = find_import_declaration(prepared, importer_id, ordinal, 0u64);
+    let outcome: u64 = match target_id > 0u64 && target_id < pages.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            verify_toolchain_page(@pages[target_id], bytes, expected_path, target_id);
+            target_id
+        }
+    };
+    outcome
+}
+
+machine install_prelude_for_test(
+    decision: |build_vocabulary|::BuildPreludeDecision,
+    entry_source_id: u64,
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    selection: @mutable |source_selection|::SourceSelection
+) -> |prelude_sources|::PreludeSources {
+    mutable scratch: [bool8; |source_selection|::SRC_MAX_FILES];
+    let selection_kind: u8 = |source_selection|::kind(selection);
+    let selection_length: u64 = |source_selection|::length(selection);
+    |prelude_sources|::install_prelude_slices(
+        decision,
+        entry_source_id,
+        files,
+        bytes,
+        selection_kind,
+        |source_selection|::flags_mut(selection),
+        selection_length,
+        @mutable scratch[..]
+    )
+}
+
+machine expect_installed_slot(
+    target: |build_imports|::Target
+) -> u64
+    crashes? Trap
+{
+    transition target {
+        |build_imports|::Target::Installed { slot } -> slot,
+        |build_imports|::Target::Local { .. } -> {
+            crash Trap;
+        },
+        |build_imports|::Target::Entry -> {
+            crash Trap;
+        }
+    }
+}
+
+machine expect_installed_importer_slot(
+    importer: |build_imports|::Importer,
+    expected_slot: u64
+)
+    crashes? Trap
+{
+    match importer {
+        |build_imports|::Importer::Installed { slot } -> expect(slot == expected_slot),
+        |build_imports|::Importer::Authored { .. } -> {
+            crash Trap;
+        }
+    };
+}
+
+machine is_local_slot(
+    target: |build_imports|::Target,
+    expected_slot: u64
+) -> bool8 {
+    let matched: bool8 = match target {
+        |build_imports|::Target::Local { slot } -> slot == expected_slot,
+        |build_imports|::Target::Installed { .. } -> false,
+        |build_imports|::Target::Entry -> false
+    };
+    matched
+}
+
+machine is_successor_selected(
+    selection: |successor_sources|::Selection
+) -> bool8 {
+    let matched: bool8 = match selection {
+        |successor_sources|::Selection::Selected { .. } -> true,
+        |successor_sources|::Selection::Missing -> false,
+        |successor_sources|::Selection::InvalidCapture -> false,
+        |successor_sources|::Selection::NeedsJoin -> false,
+        |successor_sources|::Selection::Repeated -> false
+    };
+    matched
+}
+
+machine is_successor_selected_span(
+    selection: |successor_sources|::Selection,
+    expected_start: u64,
+    expected_len: u64
+) -> bool8 {
+    let matched: bool8 = match selection {
+        |successor_sources|::Selection::Selected { source } -> source.start == expected_start && source.len == expected_len,
+        |successor_sources|::Selection::Missing -> false,
+        |successor_sources|::Selection::InvalidCapture -> false,
+        |successor_sources|::Selection::NeedsJoin -> false,
+        |successor_sources|::Selection::Repeated -> false
+    };
+    matched
+}
+
+machine project_restricted_case(
+    request_case: RestrictedRequestCase,
+    harness: @mutable RestrictedGrantHarness
+) -> |restricted_requests|::RestrictedRequestOutcome {
+    |restricted_requests|::project_restricted_build_request(
+        request_case.execution_mode,
+        request_case.is_private_snapshot,
+        request_case.filesystem_access_kind,
+        request_case.has_filesystem_sponsor,
+        request_case.has_eval_sponsor,
+        request_case.artifact_only,
+        request_case.profile_id,
+        request_case.has_scope_captured,
+        request_case.scope_captured_id,
+        request_case.captured_source_inventory_id,
+        @harness.read_roots[..],
+        harness.read_roots.length,
+        @harness.write_roots[..],
+        harness.write_roots.length,
+        @mutable harness.out_reads[..],
+        @mutable harness.out_writes[..]
+    )
+}
+
+machine select_with_scratch(
+    header: |build_imports|::EntryImportsHeader,
+    edges_buffer: @[|build_imports|::Occurrence],
+    package_capacity: u64,
+    selection_header: @mutable |build_imports|::SelectionHeader,
+    scratch: @mutable SelectionScratch
+) -> bool8 {
+    |build_execution_inputs|::bei_select_slices(
+        header,
+        edges_buffer,
+        package_capacity,
+        selection_header,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.expanded[..]
+    )
+}
+
+machine prepare_local_tables_slices(
+    tables: @LocalRequestTables,
+    files: @[|custody|::SourceFile],
+    pool: @[u8],
+    imports_out: @mutable [|source_selection|::SourceImportBinding],
+    prepared_header: @mutable |prelude_sources|::PreparedSourcesHeader
+) -> bool8 {
+    |build_execution_inputs|::bei_local_sources_prepare_slices(
+        tables.header,
+        @tables.edges[..],
+        @tables.local_paths[..],
+        @tables.owners[..],
+        @tables.paths[..],
+        files,
+        pool,
+        imports_out,
+        prepared_header
+    )
+}
+
+machine assemble_local_tables_slices(
+    tables: @LocalRequestTables,
+    files: @mutable [|custody|::SourceFile],
+    file_count: u64,
+    pool: @mutable [u8],
+    pool_used: u64,
+    scratch: @mutable SelectionScratch,
+    edge_limit: u64,
+    imports_out: @mutable [|source_selection|::SourceImportBinding],
+    assembled_header: @mutable |prelude_sources|::PreparedSourcesHeader
+) -> bool8
+    requires edge_limit <= 512u64
+{
+    |build_execution_inputs|::bei_local_sources_assemble_slices(
+        tables.header,
+        @tables.edges[..],
+        @tables.local_paths[..],
+        @tables.owners[..],
+        @tables.paths[..],
+        tables.packages.length,
+        files,
+        file_count,
+        pool,
+        pool_used,
+        @mutable scratch.active[..],
+        @mutable scratch.edges[0u64..edge_limit],
+        @mutable scratch.expanded[..],
+        imports_out,
+        assembled_header
+    )
+}
+
+// Fill the path pool through ordinary reservations without exhausting
+// the local slots. Each path has a different prefix. The first path
+// is shortened to leave exactly enough space for the final product.omg.
+machine fill_path_pool(
+    imports: @mutable |build_imports|::EntryImports
+) -> u64
+    ensures result == 64u64
+    crashes? Trap
+{
+    let chunks: u64 = 64u64;
+    let chunk_bytes: u64 = imports.paths.length / chunks;
+    expect(chunk_bytes >= 128u64 && chunk_bytes * chunks == imports.paths.length);
+    mutable stem: [u8; 8188];
+    initialize_stem(@mutable stem[..], 0u64);
+    fill_chunks(imports, @mutable stem[..], chunk_bytes, chunks, 0u64);
+    expect(imports.used +| 11u64 == imports.paths.length);
+    expect(|build_imports|::enqueue_local("product", imports) == chunks);
+    expect(imports.used == imports.paths.length && imports.local_count == chunks + 1u64);
+    chunks
+
+    machine initialize_stem(
+        text: @mutable [u8],
+        byte_index: u64
+    )
+        requires byte_index <= text.length
+        terminates by text.length - byte_index
+    {
+        match byte_index < text.length {
+            false -> {},
+            true -> {
+                text[byte_index] = 97u8;
+                initialize_stem(text, byte_index + 1u64)
+            }
+        };
+    }
+
+    machine fill_chunks(
+        input: @mutable |build_imports|::EntryImports,
+        path: @mutable [u8],
+        chunk_bytes: u64,
+        chunks: u64,
+        chunk_index: u64
+    )
+        requires chunk_index <= chunks && chunks <= path.length
+        terminates by chunks - chunk_index
+        crashes? Trap
+    {
+        match chunk_index < chunks {
+            false -> {},
+            true -> {
+                path[chunk_index] = 98u8;
+                let length: u64 = match chunk_index == 0u64 {
+                    true -> (chunk_bytes -| 15u64) -| input.used,
+                    false -> chunk_bytes -| 4u64
+                };
+                match length > 0u64 && length <= path.length {
+                    false -> {
+                        crash Trap;
+                    },
+                    true -> {
+                        expect(|build_imports|::enqueue_local(@path[..length], input) == chunk_index);
+                        fill_chunks(input, path, chunk_bytes, chunks, chunk_index + 1u64)
+                    }
+                }
+            }
+        };
+    }
+}
+
+machine fill_long_stem_bytes(
+    buffer: @mutable [u8],
+    stem_index: u64,
+    byte_position: u64
+)
+    requires buffer.length == 78u64 && stem_index < 200u64 && byte_position <= 74u64
+    terminates by 74u64 - byte_position
+{
+    match byte_position < 74u64 {
+        true -> {
+            buffer[byte_position] = 97u8;
+            fill_long_stem_bytes(buffer, stem_index, byte_position + 1u64)
+        },
+        false -> {
+            buffer[74u64] = 95u8;
+            buffer[75u64] = ((stem_index / 100u64) as u8) + 48u8;
+            buffer[76u64] = (((stem_index / 10u64) % 10u64) as u8) + 48u8;
+            buffer[77u64] = ((stem_index % 10u64) as u8) + 48u8;
+        }
+    };
+}
+
+machine select_many_local_imports_loop(
+    header: @mutable |build_imports|::EntryImportsHeader,
+    edges_buffer: @mutable [|build_imports|::Occurrence],
+    paths: @mutable [u8],
+    local_paths: @mutable [|custody|::TextSpan],
+    owners: @mutable [u64],
+    packages_buffer: @mutable [|build_imports|::PendingPackage],
+    empty_packages: @[|dependency_graph|::PackageKeyDigest],
+    empty_edges: @[|dependency_graph|::PackageDependencyEdge],
+    entry_index: u64,
+    count: u64
+) -> bool8
+    requires count <= 200u64 && entry_index <= count
+    terminates by count - entry_index
+{
+    let outcome: bool8 = match entry_index == count {
+        true -> true,
+        false -> {
+            mutable stem: [u8; 78];
+            fill_long_stem_bytes(@mutable stem[..], entry_index, 0u64);
+            let members: [|imports|::Identifier; 1] = [|imports|::source_name(1u32, 0u64, 0u64, 78u64)];
+            let selected: bool8 = |build_execution_inputs|::bei_select_import_slices(
+                @stem[..],
+                0u64,
+                1u32,
+                |imports|::ident_missing(),
+                @members[..],
+                entry_index,
+                header,
+                edges_buffer,
+                paths,
+                local_paths,
+                owners,
+                packages_buffer,
+                |build_imports|::Scope::Build,
+                empty_packages,
+                empty_edges,
+                ""
+            );
+            match selected {
+                false -> false,
+                true ->
+                    select_many_local_imports_loop(
+                        header,
+                        edges_buffer,
+                        paths,
+                        local_paths,
+                        owners,
+                        packages_buffer,
+                        empty_packages,
+                        empty_edges,
+                        entry_index + 1u64,
+                        count
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine fill_short_stem_five(
+    buffer: @mutable [u8],
+    stem_index: u64
+)
+    requires buffer.length >= 5u64 && stem_index < 1000u64
+{
+    buffer[0u64] = 102u8;
+    buffer[1u64] = 95u8;
+    buffer[2u64] = ((stem_index / 100u64) as u8) + 48u8;
+    buffer[3u64] = (((stem_index / 10u64) % 10u64) as u8) + 48u8;
+    buffer[4u64] = ((stem_index % 10u64) as u8) + 48u8;
+}
+
+machine request_many_standalone_loop(
+    tables: @mutable LocalRequestTables,
+    ordinal_base: u64,
+    entry_index: u64,
+    count: u64
+) -> bool8
+    requires count <= 100u64 && entry_index <= count
+    terminates by count - entry_index
+{
+    let outcome: bool8 = match entry_index == count {
+        true -> true,
+        false -> {
+            mutable stem: [u8; 5];
+            fill_short_stem_five(@mutable stem[..], entry_index);
+            let members: [|imports|::Identifier; 1] = [|imports|::source_name(1u32, 0u64, 0u64, 5u64)];
+            let requested: bool8 = |build_execution_inputs|::bei_local_sources_request_slices(
+                @stem[..],
+                0u64,
+                1u32,
+                |imports|::ident_missing(),
+                @members[..],
+                ordinal_base +| entry_index,
+                @mutable tables.header,
+                @mutable tables.edges[..],
+                @mutable tables.paths[..],
+                @mutable tables.local_paths[..],
+                @mutable tables.owners[..],
+                @mutable tables.packages[..]
+            );
+            match requested {
+                false -> false,
+                true -> request_many_standalone_loop(tables, ordinal_base, entry_index + 1u64, count)
+            }
+        }
+    };
+    outcome
+}
+
+machine populate_local_files_loop(
+    files: @mutable [|custody|::SourceFile],
+    pool: @mutable [u8],
+    used: u64,
+    local_paths: @[|custody|::TextSpan],
+    request_paths: @[u8],
+    has_package: bool8,
+    package_key: |source_provenance|::PackageKeyIdentity,
+    entry_index: u64,
+    local_count: u64
+) -> u64
+    requires used <= pool.length
+        && entry_index <= local_count
+        && local_count <= local_paths.length
+        && files.length >= 1u64
+        && local_count <= files.length - 1u64
+    ensures result <= pool.length
+    terminates by local_count - entry_index
+{
+    let outcome: u64 = match entry_index == local_count {
+        true -> used,
+        false -> {
+            let text_span: |custody|::TextSpan = local_paths[entry_index];
+            match text_span.start <= request_paths.length && text_span.len <= request_paths.length - text_span.start && used <= pool.length && text_span.len <= pool.length - used {
+                false -> 0u64,
+                true -> {
+                    copy_bytes_into(pool, used, @request_paths[text_span.start..text_span.start + text_span.len], 0u64);
+                    mutable row: |custody|::SourceFile = make_user_source_file(
+                        entry_index + 1u64,
+                        |source_provenance|::DEP_SCOPE_PRODUCT,
+                        used,
+                        text_span.len,
+                        used,
+                        0u64
+                    );
+                    row.has_package_identity = has_package == true;
+                    row.package_identity = package_key;
+                    files[entry_index + 1u64] = row;
+                    populate_local_files_loop(
+                        files,
+                        pool,
+                        used + text_span.len,
+                        local_paths,
+                        request_paths,
+                        has_package,
+                        package_key,
+                        entry_index + 1u64,
+                        local_count
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine fill_build_locals_loop(
+    files: @mutable [|custody|::SourceFile],
+    pool: @mutable [u8],
+    used: u64,
+    base_index: u64,
+    entry_index: u64,
+    count: u64
+) -> u64
+    requires used <= pool.length && entry_index <= count && count <= 1000u64 && base_index <= files.length && count <= files.length - base_index
+    ensures result <= pool.length
+    terminates by count - entry_index
+{
+    let outcome: u64 = match entry_index == count {
+        true -> used,
+        false ->
+            match used <= pool.length && 5u64 <= pool.length - used {
+                false -> 0u64,
+                true -> {
+                    mutable stem: [u8; 5];
+                    fill_short_stem_five(@mutable stem[..], entry_index);
+                    copy_bytes_into(pool, used, @stem[..], 0u64);
+                    files[base_index + entry_index] = make_user_source_file(
+                        base_index + entry_index,
+                        |source_provenance|::DEP_SCOPE_BUILD,
+                        used,
+                        5u64,
+                        used,
+                        0u64
+                    );
+                    fill_build_locals_loop(files, pool, used + 5u64, base_index, entry_index + 1u64, count)
+                }
+            }
+    };
+    outcome
+}
+
+machine fill_reverse_build_edges_loop(
+    edges: @mutable [|build_imports|::Occurrence],
+    edge_index: u64
+)
+    requires edge_index <= 140u64 && edges.length >= 140u64
+    terminates by 140u64 - edge_index
+{
+    match edge_index == 140u64 {
+        true -> {},
+        false -> {
+            match edge_index < 42u64 {
+                true -> {
+                    edges[edge_index] = |build_imports|::Occurrence {
+                        importer: |build_imports|::Importer::Authored {
+                            source_id: |prelude_sources|::LOCAL_BASE + (41u64 - edge_index)
+                        },
+                        ordinal: 0u64,
+                        target: |build_imports|::Target::Local { slot: edge_index }
+                    };
+                },
+                false ->
+                    match edge_index < 84u64 {
+                        true -> {
+                            let local_key: u64 = edge_index - 42u64;
+                            edges[edge_index] = |build_imports|::Occurrence {
+                                importer: |build_imports|::Importer::Authored {
+                                    source_id: |prelude_sources|::LOCAL_BASE + (41u64 - local_key)
+                                },
+                                ordinal: 1u64,
+                                target: |build_imports|::Target::Local { slot: local_key }
+                            };
+                        },
+                        false -> {
+                            let entry_ordinal: u64 = edge_index - 84u64;
+                            edges[edge_index] = |build_imports|::Occurrence {
+                                importer: |build_imports|::Importer::Authored { source_id: 0u64 },
+                                ordinal: entry_ordinal,
+                                target: |build_imports|::Target::Local { slot: entry_ordinal % 42u64 }
+                            };
+                        }
+                    }
+            };
+            fill_reverse_build_edges_loop(edges, edge_index + 1u64)
+        }
+    };
+}
+
+machine bindings_are_sorted(
+    rows: @[|source_selection|::SourceImportBinding],
+    row_index: u64
+) -> bool8
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
+{
+    let outcome: bool8 = match row_index == rows.length {
+        true -> true,
+        false ->
+            match row_index == 0u64 {
+                true -> bindings_are_sorted(rows, 1u64),
+                false -> {
+                    let previous_binding: |source_selection|::SourceImportBinding = rows[row_index - 1u64];
+                    let current_binding: |source_selection|::SourceImportBinding = rows[row_index];
+                    let ordered: bool8 = |source_selection|::importer(previous_binding) < |source_selection|::importer(current_binding) || (|source_selection|::importer(previous_binding) == |source_selection|::importer(current_binding)
+                        && |source_selection|::ordinal(previous_binding) < |source_selection|::ordinal(current_binding));
+                    match ordered {
+                        false -> false,
+                        true -> bindings_are_sorted(rows, row_index + 1u64)
+                    }
+                }
+            }
+    };
+    outcome
+}
