@@ -1,5 +1,5 @@
 format 1
-packed 2968532 2e6727a825a3d3bd3dab4184bc206ec2955ab5e771361391d23433fe6486a322
+packed 3012085 f526fd294797b8cc019108bdfa219c3088b282b414d95694e48307b5afd6b122
 member 64956 representations.epsilon
 member 41336 request/request_and_utf8.epsilon
 member 1308 source-to-tokens/byte_classes.epsilon
@@ -8,11 +8,11 @@ member 34931 parser/unit_set.epsilon
 member 737049 parser/parser.epsilon
 member 39706 parser/ast_helpers.epsilon
 member 36302 alpha/tape.epsilon
-member 28045 scalar_compilation.epsilon
+member 28283 scalar_compilation.epsilon
 member 44513 checking/arithmetic/scalar_types.epsilon
 member 115545 checking/expressions/check_value.epsilon
 member 38535 alpha/values/emit_value.epsilon
-member 111623 compilation/compile_units.epsilon
+member 111860 compilation/compile_units.epsilon
 member 68751 checking/layouts/types_and_arrays.epsilon
 member 45933 checking/layouts/records_and_sums.epsilon
 member 87367 checking/storage/places_and_indexes.epsilon
@@ -58,7 +58,7 @@ member 18791 parser/type_operands.epsilon
 member 11563 packages/build/link_syntax.epsilon
 member 4506 checking/patterns/record_patterns.epsilon
 member 15517 resolution/services/abstract_requirements.epsilon
-member 14242 checking/calls/statement_calls.epsilon
+member 14515 checking/calls/statement_calls.epsilon
 member 1472 alpha/control/statement_calls.epsilon
 member 9460 alpha/control/conditions.epsilon
 member 43849 checking/storage/constant_arrays.epsilon
@@ -66,7 +66,7 @@ member 2456 alpha/values/constant_image.epsilon
 member 8651 parser/integer_literals.epsilon
 member 971 packages/reachability/dependency_reach.epsilon
 member 16811 packages/reachability/demand.epsilon
-member 57660 packages/reachability/declaration_demand.epsilon
+member 57813 packages/reachability/declaration_demand.epsilon
 member 11604 packages/build/optimizations.epsilon
 member 39798 checking/contracts/ordinary_traits.epsilon
 member 27251 checking/contracts/fixture_signatures.epsilon
@@ -76,5 +76,6 @@ member 5054 resolution/services/alpha_streams.epsilon
 member 3315 resolution/services/sealed_providers.epsilon
 member 5099 checking/contracts/copy_parameters.epsilon
 member 2225 checking/calls/copy_arguments.epsilon
-member 82636 checking/generics/monomorphize.epsilon
-member 27460 alpha/values/virtual_memory.epsilon
+member 82703 checking/generics/monomorphize.epsilon
+member 41074 alpha/values/virtual_memory.epsilon
+member 28971 alpha/values/blake3_alpha.epsilon

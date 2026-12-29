@@ -1,0 +1,617 @@
+// Sealed Alpha lowering for `cryptography/blake3.omg` SIMD compression and
+// batch/group entry points. Uses Alpha's reserved static scratch window
+// [0x10_0000_0100 .. 0x10_0000_0380) (immediately below the 4 KiB-aligned VM
+// bump allocations starting at 0x10_0000_1000) and r0..r15 only, leaving the
+// const-pool (r16..r195, r226..r254) and frame registers (r198..r199) intact.
+//
+// Scratch map (all high=16):
+//   256..383 : V[0..16] (16 x 8-byte words)
+//   384..511 : M[0..16] (16 x 8-byte words)
+//   512..639 : P[0..16] (16 x 8-byte words, message permutation buffer)
+//   640      : arg cv_ptr
+//   648      : arg block_ptr
+//   656      : arg counter
+//   664      : arg block_len
+//   672      : arg flags
+//   680      : round counter
+//   688      : push_one_block saved hasher_ptr
+//   696      : push_one_block saved position
+//   704..767 : hash_batch saved pool_ptr, pool_len, starts_ptr, lengths_ptr,
+//              digests_ptr, count, index, scratch
+
+machine OmegaScalarCompiler::resolve_unit_machine_by_name(
+    @mutable self, source: @[u8], unit: i32, name: @[u8]
+) -> i32 {
+    transition (unit >= 0) && (unit < self.parser.sources.unit_count) {
+        true -> scan(self.construction.units[unit].machine_count, self.construction.units[unit + 1].machine_count)
+        _ -> -1
+    }
+    machine scan(index: i32, limit: i32) {
+        transition index < limit {
+            true -> check(index, limit, self.declaration_name(OmegaDeclarationKind::Machine, index))
+            _ -> -1
+        }
+    }
+    machine check(index: i32, limit: i32, span: OmegaRelativeSpan) {
+        transition self.span_equals(source, span.start, span.end, name) {
+            1 -> index
+            _ -> scan(index + 1, limit)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::demand_vm_companions(@mutable self, source: @[u8], index: i32) {
+    let kind: OmegaVmCallKind = self.classify_vm_machine(source, index);
+    let unit: i32 = self.declaration_unit(OmegaDeclarationKind::Machine, index);
+    transition kind {
+        OmegaVmCallKind::Blake3UpdateNonfinalGroup -> enqueue_name(unit, "update_slice")
+        OmegaVmCallKind::Blake3HashBatch -> enqueue_name(unit, "hash_slice")
+        _ -> {}
+    }
+    machine enqueue_name(unit: i32, target_name: @[u8]) {
+        let target: i32 = self.resolve_unit_machine_by_name(source, unit, target_name);
+        transition target >= 0 {
+            true -> self.demand_machine(target)
+            _ -> {}
+        }
+    }
+}
+
+machine OmegaScalarCompiler::emit_blake3_call_compress(@mutable self) -> i32 {
+    transition self.blake3_compress_label < 0 {
+        true -> alloc_label()
+        _ -> invoke()
+    }
+    machine alloc_label() {
+        self.emission_resource = 14;
+        self.blake3_compress_label = self.tape.new_label();
+        transition self.blake3_compress_label >= 0 { true -> invoke() _ -> 0 }
+    }
+    machine invoke() {
+        self.emission_resource = 12;
+        return self.tape.emit_jump_label(19, self.blake3_compress_label);
+    }
+}
+
+machine OmegaScalarCompiler::emit_blake3_call_g_sub(@mutable self) -> i32 {
+    transition self.blake3_g_label < 0 {
+        true -> alloc_label()
+        _ -> invoke()
+    }
+    machine alloc_label() {
+        self.emission_resource = 14;
+        self.blake3_g_label = self.tape.new_label();
+        transition self.blake3_g_label >= 0 { true -> invoke() _ -> 0 }
+    }
+    machine invoke() {
+        self.emission_resource = 12;
+        return self.tape.emit_jump_label(19, self.blake3_g_label);
+    }
+}
+
+machine OmegaScalarCompiler::emit_blake3_scratch_store(@mutable self, low: i32, reg: i32) -> i32 {
+    return (self.tape.emit_imm(1, low, 16) == 1) && (self.tape.emit_rr(11, 1, reg) == 1);
+}
+
+machine OmegaScalarCompiler::emit_blake3_scratch_load(@mutable self, reg: i32, low: i32) -> i32 {
+    return (self.tape.emit_imm(1, low, 16) == 1) && (self.tape.emit_rr(10, reg, 1) == 1);
+}
+
+// Emit `compress_slice_in_place(cv, block, counter, block_len, flags)` call
+// (usable in both statement and unit-expression positions).
+machine OmegaScalarCompiler::emit_blake3_compress_args(@mutable self, first: i32) -> i32 {
+    return (self.emit_value(self.parser.call_arguments[first]) == 1) &&
+        (self.emit_blake3_scratch_store(640, 0) == 1) &&
+        (self.emit_value(self.parser.call_arguments[first + 1]) == 1) &&
+        (self.tape.emit_rr(10, 0, 0) == 1) &&
+        (self.emit_blake3_scratch_store(648, 0) == 1) &&
+        (self.emit_value(self.parser.call_arguments[first + 2]) == 1) &&
+        (self.emit_blake3_scratch_store(656, 0) == 1) &&
+        (self.emit_value(self.parser.call_arguments[first + 3]) == 1) &&
+        (self.emit_blake3_scratch_store(664, 0) == 1) &&
+        (self.emit_value(self.parser.call_arguments[first + 4]) == 1) &&
+        (self.emit_blake3_scratch_store(672, 0) == 1) &&
+        (self.emit_blake3_call_compress() == 1) &&
+        (self.tape.emit_imm(0, 0, 0) == 1);
+}
+
+// Emit `push_groups` / `push_four_groups` / `push_short_group`:
+// Compress block 0 of the chunk (64 bytes at data.ptr + position, CHUNK_START=1),
+// set hasher.blocks_compressed = 1, and return position + 64 so `update_span`'s
+// scalar loop consumes blocks 1..15 and merges the Merkle tree identically.
+// Hasher layout: +0 cv([u32;8]=64B), +64 block([u8;64]=64B), +128 block_len,
+// +136 blocks_compressed, +144 chunk_counter.
+machine OmegaScalarCompiler::emit_blake3_push_one_block(@mutable self, call: OmegaCallExpressionSyntax) -> i32 {
+    let first: i32 = call.first_argument;
+    transition (self.emit_value(self.parser.call_arguments[first]) == 1) &&
+        (self.emit_blake3_scratch_store(688, 0) == 1) &&
+        (self.emit_blake3_scratch_store(640, 0) == 1) &&
+        (self.emit_value(self.parser.call_arguments[first + 1]) == 1) &&
+        (self.tape.emit_rr(10, 0, 0) == 1) &&
+        (self.emit_blake3_scratch_store(648, 0) == 1) &&
+        (self.emit_value(self.parser.call_arguments[first + 2]) == 1) &&
+        (self.emit_blake3_scratch_store(696, 0) == 1) &&
+        (self.emit_blake3_scratch_load(2, 648) == 1) &&
+        (self.tape.emit_rr(3, 2, 0) == 1) &&
+        (self.emit_blake3_scratch_store(648, 2) == 1) &&
+        (self.emit_value(self.parser.call_arguments[first + 3]) == 1) {
+        true -> step_compress()
+        _ -> 0
+    }
+    machine step_compress() {
+        transition (self.emit_blake3_scratch_load(2, 688) == 1) &&
+            (self.tape.emit_imm(3, 144, 0) == 1) &&
+            (self.tape.emit_rr(3, 2, 3) == 1) &&
+            (self.tape.emit_rr(10, 2, 2) == 1) &&
+            (self.emit_blake3_scratch_store(656, 2) == 1) &&
+            (self.tape.emit_imm(2, 64, 0) == 1) &&
+            (self.emit_blake3_scratch_store(664, 2) == 1) &&
+            (self.tape.emit_imm(2, 1, 0) == 1) &&
+            (self.emit_blake3_scratch_store(672, 2) == 1) &&
+            (self.emit_blake3_call_compress() == 1) {
+            true -> step_finish()
+            _ -> 0
+        }
+    }
+    machine step_finish() {
+        return (self.emit_blake3_scratch_load(2, 688) == 1) &&
+            (self.tape.emit_imm(3, 136, 0) == 1) &&
+            (self.tape.emit_rr(3, 2, 3) == 1) &&
+            (self.tape.emit_imm(3, 1, 0) == 1) &&
+            (self.tape.emit_rr(11, 2, 3) == 1) &&
+            (self.emit_blake3_scratch_load(0, 696) == 1) &&
+            (self.tape.emit_imm(3, 64, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 3) == 1);
+    }
+}
+
+// Emit `hash_batch(pool, starts, lengths, digests) -> bool8`.
+// Validates lengths and bounds, then invokes `blake3::hash_slice` on each span
+// and copies each 32-byte digest into `digests[i]`.
+machine OmegaScalarCompiler::emit_blake3_hash_batch(
+    @mutable self, call: OmegaCallExpressionSyntax, hash_slice_state: i32, owner: i32
+) -> i32 {
+    let first: i32 = call.first_argument;
+    let fail_lbl: i32 = self.tape.new_label();
+    let check_loop: i32 = self.tape.new_label();
+    let run_start: i32 = self.tape.new_label();
+    let run_loop: i32 = self.tape.new_label();
+    let ok_lbl: i32 = self.tape.new_label();
+    let end_lbl: i32 = self.tape.new_label();
+    let hs_param: i32 = self.state_first_parameter(hash_slice_state);
+    let hs_label: i32 = self.state_labels[hash_slice_state];
+    transition (fail_lbl >= 0) && (check_loop >= 0) && (run_start >= 0) &&
+        (run_loop >= 0) && (ok_lbl >= 0) && (end_lbl >= 0) && (hs_label >= 0) &&
+        (self.emit_value(self.parser.call_arguments[first]) == 1) &&
+        (self.tape.emit_rr(10, 2, 0) == 1) &&
+        (self.emit_blake3_scratch_store(704, 2) == 1) &&
+        (self.tape.emit_imm(3, 8, 0) == 1) &&
+        (self.tape.emit_rr(3, 0, 3) == 1) &&
+        (self.tape.emit_rr(10, 2, 0) == 1) &&
+        (self.emit_blake3_scratch_store(712, 2) == 1) {
+        true -> load_starts(fail_lbl, check_loop, run_start, run_loop, ok_lbl, end_lbl, hs_param, hs_label)
+        _ -> 0
+    }
+    machine load_starts(fail_lbl: i32, check_loop: i32, run_start: i32, run_loop: i32, ok_lbl: i32, end_lbl: i32, hs_param: i32, hs_label: i32) {
+        transition (self.emit_value(self.parser.call_arguments[call.first_argument + 1]) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.emit_blake3_scratch_store(720, 2) == 1) &&
+            (self.tape.emit_imm(3, 8, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 3) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.emit_blake3_scratch_store(744, 2) == 1) &&
+            (self.emit_value(self.parser.call_arguments[call.first_argument + 2]) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.emit_blake3_scratch_store(728, 2) == 1) &&
+            (self.tape.emit_imm(3, 8, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 3) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.emit_blake3_scratch_load(4, 744) == 1) &&
+            (self.tape.emit_rr(4, 2, 4) == 1) &&
+            (self.tape.emit_rx_label(14, 2, fail_lbl) == 1) {
+            true -> load_digests(fail_lbl, check_loop, run_start, run_loop, ok_lbl, end_lbl, hs_param, hs_label)
+            _ -> 0
+        }
+    }
+    machine load_digests(fail_lbl: i32, check_loop: i32, run_start: i32, run_loop: i32, ok_lbl: i32, end_lbl: i32, hs_param: i32, hs_label: i32) {
+        transition (self.emit_value(self.parser.call_arguments[call.first_argument + 3]) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.emit_blake3_scratch_store(736, 2) == 1) &&
+            (self.tape.emit_imm(3, 8, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 3) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.emit_blake3_scratch_load(4, 744) == 1) &&
+            (self.tape.emit_rr(4, 2, 4) == 1) &&
+            (self.tape.emit_rx_label(14, 2, fail_lbl) == 1) &&
+            (self.tape.emit_imm(5, 0, 0) == 1) &&
+            (self.tape.define_label(check_loop) == 1) &&
+            (self.emit_blake3_scratch_load(4, 744) == 1) &&
+            (self.tape.emit_rrx_label(16, 5, 4, run_start) == 1) {
+            true -> bounds_body(fail_lbl, check_loop, run_start, run_loop, ok_lbl, end_lbl, hs_param, hs_label)
+            _ -> 0
+        }
+    }
+    machine bounds_body(fail_lbl: i32, check_loop: i32, run_start: i32, run_loop: i32, ok_lbl: i32, end_lbl: i32, hs_param: i32, hs_label: i32) {
+        transition (self.tape.emit_imm(6, 8, 0) == 1) &&
+            (self.tape.emit_rr(2, 7, 5) == 1) &&
+            (self.tape.emit_rr(5, 7, 6) == 1) &&
+            (self.emit_blake3_scratch_load(8, 720) == 1) &&
+            (self.tape.emit_rr(3, 8, 7) == 1) &&
+            (self.tape.emit_rr(10, 8, 8) == 1) &&
+            (self.emit_blake3_scratch_load(9, 728) == 1) &&
+            (self.tape.emit_rr(3, 9, 7) == 1) &&
+            (self.tape.emit_rr(10, 9, 9) == 1) &&
+            (self.emit_blake3_scratch_load(10, 712) == 1) &&
+            (self.tape.emit_rrx_label(15, 10, 8, fail_lbl) == 1) &&
+            (self.tape.emit_rr(4, 10, 8) == 1) &&
+            (self.tape.emit_rrx_label(15, 10, 9, fail_lbl) == 1) &&
+            (self.tape.emit_imm(6, 1, 0) == 1) &&
+            (self.tape.emit_rr(3, 5, 6) == 1) &&
+            (self.tape.emit_jump_label(12, check_loop) == 1) {
+            true -> loop_head(fail_lbl, run_start, run_loop, ok_lbl, end_lbl, hs_param, hs_label)
+            _ -> 0
+        }
+    }
+    machine loop_head(fail_lbl: i32, run_start: i32, run_loop: i32, ok_lbl: i32, end_lbl: i32, hs_param: i32, hs_label: i32) {
+        transition (self.tape.define_label(run_start) == 1) &&
+            (self.tape.emit_imm(5, 0, 0) == 1) &&
+            (self.emit_blake3_scratch_store(752, 5) == 1) &&
+            (self.tape.define_label(run_loop) == 1) &&
+            (self.emit_blake3_scratch_load(5, 752) == 1) &&
+            (self.emit_blake3_scratch_load(4, 744) == 1) &&
+            (self.tape.emit_rrx_label(16, 5, 4, ok_lbl) == 1) &&
+            (self.tape.emit_imm(6, 8, 0) == 1) &&
+            (self.tape.emit_rr(2, 7, 5) == 1) &&
+            (self.tape.emit_rr(5, 7, 6) == 1) &&
+            (self.emit_blake3_scratch_load(8, 720) == 1) &&
+            (self.tape.emit_rr(3, 8, 7) == 1) &&
+            (self.tape.emit_rr(10, 8, 8) == 1) &&
+            (self.emit_blake3_scratch_load(10, 704) == 1) &&
+            (self.tape.emit_rr(3, 8, 10) == 1) &&
+            (self.emit_blake3_scratch_load(9, 728) == 1) &&
+            (self.tape.emit_rr(3, 9, 7) == 1) &&
+            (self.tape.emit_rr(10, 9, 9) == 1) {
+            true -> call_hash_slice(fail_lbl, run_loop, ok_lbl, end_lbl, hs_param, hs_label)
+            _ -> 0
+        }
+    }
+    machine call_hash_slice(fail_lbl: i32, run_loop: i32, ok_lbl: i32, end_lbl: i32, hs_param: i32, hs_label: i32) {
+        transition self.dynamic_frames {
+            1 -> call_dynamic(fail_lbl, run_loop, ok_lbl, end_lbl, hs_param, hs_label)
+            _ -> call_static(fail_lbl, run_loop, ok_lbl, end_lbl, hs_param, hs_label)
+        }
+    }
+    machine call_dynamic(fail_lbl: i32, run_loop: i32, ok_lbl: i32, end_lbl: i32, hs_param: i32, hs_label: i32) {
+        let frame_step: i32 = self.frame_sizes[owner];
+        let param_off: i32 = self.cell_offsets[hs_param];
+        transition (self.tape.emit_imm(1, frame_step, 0) == 1) &&
+            (self.tape.emit_rr(3, 199, 1) == 1) &&
+            (self.emit_frame_address(2, param_off, 199) == 1) &&
+            (self.tape.emit_rr(11, 2, 8) == 1) &&
+            (self.tape.emit_imm(3, 8, 0) == 1) &&
+            (self.tape.emit_rr(3, 2, 3) == 1) &&
+            (self.tape.emit_rr(11, 2, 9) == 1) &&
+            (self.tape.emit_jump_label(19, hs_label) == 1) &&
+            (self.tape.emit_imm(1, frame_step, 0) == 1) &&
+            (self.tape.emit_rr(4, 199, 1) == 1) {
+            true -> copy_digest(fail_lbl, run_loop, ok_lbl, end_lbl)
+            _ -> 0
+        }
+    }
+    machine call_static(fail_lbl: i32, run_loop: i32, ok_lbl: i32, end_lbl: i32, hs_param: i32, hs_label: i32) {
+        let addr: i32 = self.cell_address(hs_param);
+        transition (self.emit_cell_address(2, addr) == 1) &&
+            (self.tape.emit_rr(11, 2, 8) == 1) &&
+            (self.emit_cell_address(2, addr + 8) == 1) &&
+            (self.tape.emit_rr(11, 2, 9) == 1) &&
+            (self.tape.emit_jump_label(19, hs_label) == 1) {
+            true -> copy_digest(fail_lbl, run_loop, ok_lbl, end_lbl)
+            _ -> 0
+        }
+    }
+    machine copy_digest(fail_lbl: i32, run_loop: i32, ok_lbl: i32, end_lbl: i32) {
+        transition (self.emit_blake3_scratch_load(5, 752) == 1) &&
+            (self.tape.emit_imm(6, 32, 0) == 1) &&
+            (self.tape.emit_rr(2, 7, 5) == 1) &&
+            (self.tape.emit_rr(5, 7, 6) == 1) &&
+            (self.emit_blake3_scratch_load(1, 736) == 1) &&
+            (self.tape.emit_rr(3, 1, 7) == 1) &&
+            (self.tape.emit_imm(6, 8, 0) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.tape.emit_rr(3, 0, 6) == 1) && (self.tape.emit_rr(3, 1, 6) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) {
+            true -> finish_batch(fail_lbl, run_loop, ok_lbl, end_lbl)
+            _ -> 0
+        }
+    }
+    machine finish_batch(fail_lbl: i32, run_loop: i32, ok_lbl: i32, end_lbl: i32) {
+        return (self.tape.emit_rr(3, 0, 6) == 1) && (self.tape.emit_rr(3, 1, 6) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.tape.emit_rr(3, 0, 6) == 1) && (self.tape.emit_rr(3, 1, 6) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.tape.emit_imm(6, 1, 0) == 1) &&
+            (self.tape.emit_rr(3, 5, 6) == 1) &&
+            (self.emit_blake3_scratch_store(752, 5) == 1) &&
+            (self.tape.emit_jump_label(12, run_loop) == 1) &&
+            (self.tape.define_label(ok_lbl) == 1) &&
+            (self.tape.emit_imm(0, 1, 0) == 1) &&
+            (self.tape.emit_jump_label(12, end_lbl) == 1) &&
+            (self.tape.define_label(fail_lbl) == 1) &&
+            (self.tape.emit_imm(0, 0, 0) == 1) &&
+            (self.tape.define_label(end_lbl) == 1);
+    }
+}
+
+// Emit lazy BLAKE3 Alpha subroutines at end of tape (called from emit_vm_helpers).
+machine OmegaScalarCompiler::emit_blake3_helpers(@mutable self) -> i32 {
+    transition self.blake3_compress_label >= 0 {
+        true -> emit_compress()
+        _ -> check_g()
+    }
+    machine emit_compress() {
+        transition self.emit_rt_blake3_compress(self.blake3_compress_label) {
+            1 -> check_g()
+            _ -> 0
+        }
+    }
+    machine check_g() {
+        transition self.blake3_g_label >= 0 {
+            true -> self.emit_rt_blake3_g(self.blake3_g_label)
+            _ -> 1
+        }
+    }
+}
+
+// Emit `rotr32(r0, k)` into `dst` using div/mod/mul (r0 < 2^32).
+machine OmegaScalarCompiler::emit_blake3_rotr32(
+    @mutable self, dst: i32, div_pow: i32, mul_pow: i32
+) -> i32 {
+    return (self.tape.emit_imm(7, div_pow, 0) == 1) &&
+        (self.tape.emit_imm(8, mul_pow, 0) == 1) &&
+        (self.tape.emit_rr(2, dst, 0) == 1) &&
+        (self.tape.emit_rr(6, dst, 7) == 1) &&
+        (self.tape.emit_rr(7, 0, 7) == 1) &&
+        (self.tape.emit_rr(5, 0, 8) == 1) &&
+        (self.tape.emit_rr(3, dst, 0) == 1);
+}
+
+// BLAKE3 quarter-round G(r10=va, r11=vb, r12=vc, r13=vd, r14=mx, r15=my).
+machine OmegaScalarCompiler::emit_rt_blake3_g(@mutable self, entry: i32) -> i32 {
+    transition (self.tape.define_label(entry) == 1) &&
+        (self.tape.emit_imm(6, 0, 1) == 1) &&
+        (self.tape.emit_rr(3, 10, 11) == 1) &&
+        (self.tape.emit_rr(3, 10, 14) == 1) &&
+        (self.tape.emit_rr(7, 10, 6) == 1) &&
+        (self.tape.emit_rr(2, 0, 13) == 1) &&
+        (self.tape.emit_rr(2, 2, 10) == 1) &&
+        (self.emit_word_helper_slot(4) == 1) &&
+        (self.emit_blake3_rotr32(13, 65536, 65536) == 1) {
+        true -> step2()
+        _ -> 0
+    }
+    machine step2() {
+        transition (self.tape.emit_rr(3, 12, 13) == 1) &&
+            (self.tape.emit_rr(7, 12, 6) == 1) &&
+            (self.tape.emit_rr(2, 0, 11) == 1) &&
+            (self.tape.emit_rr(2, 2, 12) == 1) &&
+            (self.emit_word_helper_slot(4) == 1) &&
+            (self.emit_blake3_rotr32(11, 4096, 1048576) == 1) &&
+            (self.tape.emit_rr(3, 10, 11) == 1) &&
+            (self.tape.emit_rr(3, 10, 15) == 1) &&
+            (self.tape.emit_rr(7, 10, 6) == 1) {
+            true -> step3()
+            _ -> 0
+        }
+    }
+    machine step3() {
+        return (self.tape.emit_rr(2, 0, 13) == 1) &&
+            (self.tape.emit_rr(2, 2, 10) == 1) &&
+            (self.emit_word_helper_slot(4) == 1) &&
+            (self.emit_blake3_rotr32(13, 256, 16777216) == 1) &&
+            (self.tape.emit_rr(3, 12, 13) == 1) &&
+            (self.tape.emit_rr(7, 12, 6) == 1) &&
+            (self.tape.emit_rr(2, 0, 11) == 1) &&
+            (self.tape.emit_rr(2, 2, 12) == 1) &&
+            (self.emit_word_helper_slot(4) == 1) &&
+            (self.emit_blake3_rotr32(11, 128, 33554432) == 1) &&
+            (self.tape.emit_ret() == 1);
+    }
+}
+
+machine OmegaScalarCompiler::emit_blake3_g_step(
+    @mutable self, a_idx: i32, b_idx: i32, c_idx: i32, d_idx: i32, mx_idx: i32, my_idx: i32
+) -> i32 {
+    return (self.emit_blake3_scratch_load(10, 256 + a_idx * 8) == 1) &&
+        (self.emit_blake3_scratch_load(11, 256 + b_idx * 8) == 1) &&
+        (self.emit_blake3_scratch_load(12, 256 + c_idx * 8) == 1) &&
+        (self.emit_blake3_scratch_load(13, 256 + d_idx * 8) == 1) &&
+        (self.emit_blake3_scratch_load(14, 384 + mx_idx * 8) == 1) &&
+        (self.emit_blake3_scratch_load(15, 384 + my_idx * 8) == 1) &&
+        (self.emit_blake3_call_g_sub() == 1) &&
+        (self.emit_blake3_scratch_store(256 + a_idx * 8, 10) == 1) &&
+        (self.emit_blake3_scratch_store(256 + b_idx * 8, 11) == 1) &&
+        (self.emit_blake3_scratch_store(256 + c_idx * 8, 12) == 1) &&
+        (self.emit_blake3_scratch_store(256 + d_idx * 8, 13) == 1);
+}
+
+machine omega_blake3_perm_source(index: i32) -> i32 {
+    transition index {
+        0 -> 2
+        1 -> 6
+        2 -> 3
+        3 -> 10
+        4 -> 7
+        5 -> 0
+        6 -> 4
+        7 -> 13
+        8 -> 1
+        9 -> 11
+        10 -> 12
+        11 -> 5
+        12 -> 9
+        13 -> 14
+        14 -> 15
+        _ -> 8
+    }
+}
+
+machine OmegaScalarCompiler::emit_blake3_permute_m(@mutable self) -> i32 {
+    transition true { true -> to_p(0) }
+    machine to_p(index: i32) {
+        transition index < 16 {
+            true -> copy_to_p(index, omega_blake3_perm_source(index))
+            _ -> from_p(0)
+        }
+    }
+    machine copy_to_p(index: i32, src: i32) {
+        transition (self.emit_blake3_scratch_load(2, 384 + src * 8) == 1) &&
+            (self.emit_blake3_scratch_store(512 + index * 8, 2) == 1) {
+            true -> to_p(index + 1)
+            _ -> 0
+        }
+    }
+    machine from_p(index: i32) {
+        transition index < 16 {
+            true -> copy_from_p(index)
+            _ -> 1
+        }
+    }
+    machine copy_from_p(index: i32) {
+        transition (self.emit_blake3_scratch_load(2, 512 + index * 8) == 1) &&
+            (self.emit_blake3_scratch_store(384 + index * 8, 2) == 1) {
+            true -> from_p(index + 1)
+            _ -> 0
+        }
+    }
+}
+
+// 7-round BLAKE3 compression subroutine reading args from scratch [640..672]
+// and updating `cv[0..8]` (stride 8 bytes per u32) in place.
+machine OmegaScalarCompiler::emit_rt_blake3_compress(@mutable self, entry: i32) -> i32 {
+    let cv_loop: i32 = self.tape.new_label();
+    let msg_loop: i32 = self.tape.new_label();
+    let round_loop: i32 = self.tape.new_label();
+    let out_loop: i32 = self.tape.new_label();
+    transition (cv_loop >= 0) && (msg_loop >= 0) && (round_loop >= 0) && (out_loop >= 0) &&
+        (self.tape.define_label(entry) == 1) &&
+        (self.emit_blake3_scratch_load(3, 640) == 1) &&
+        (self.tape.emit_imm(4, 256, 16) == 1) &&
+        (self.tape.emit_imm(5, 8, 0) == 1) &&
+        (self.tape.emit_imm(6, 0, 1) == 1) &&
+        (self.tape.emit_imm(7, 8, 0) == 1) &&
+        (self.tape.emit_imm(8, 1, 0) == 1) &&
+        (self.tape.define_label(cv_loop) == 1) &&
+        (self.tape.emit_rr(10, 2, 3) == 1) &&
+        (self.tape.emit_rr(7, 2, 6) == 1) &&
+        (self.tape.emit_rr(11, 4, 2) == 1) &&
+        (self.tape.emit_rr(3, 3, 7) == 1) &&
+        (self.tape.emit_rr(3, 4, 7) == 1) &&
+        (self.tape.emit_rr(4, 5, 8) == 1) &&
+        (self.tape.emit_rx_label(14, 5, cv_loop) == 1) {
+        true -> init_iv(msg_loop, round_loop, out_loop)
+        _ -> 0
+    }
+    machine init_iv(msg_loop: i32, round_loop: i32, out_loop: i32) {
+        transition (self.tape.emit_imm(2, omega_blake3_iv(0), 0) == 1) &&
+            (self.emit_blake3_scratch_store(320, 2) == 1) &&
+            (self.tape.emit_imm(2, omega_blake3_iv(1), 0) == 1) &&
+            (self.emit_blake3_scratch_store(328, 2) == 1) &&
+            (self.tape.emit_imm(2, omega_blake3_iv(2), 0) == 1) &&
+            (self.emit_blake3_scratch_store(336, 2) == 1) &&
+            (self.tape.emit_imm(2, omega_blake3_iv(3), 0) == 1) &&
+            (self.emit_blake3_scratch_store(344, 2) == 1) &&
+            (self.emit_blake3_scratch_load(2, 656) == 1) &&
+            (self.tape.emit_imm(6, 0, 1) == 1) &&
+            (self.tape.emit_rr(2, 3, 2) == 1) &&
+            (self.tape.emit_rr(7, 3, 6) == 1) &&
+            (self.emit_blake3_scratch_store(352, 3) == 1) &&
+            (self.tape.emit_rr(6, 2, 6) == 1) &&
+            (self.tape.emit_rr(7, 2, 6) == 1) &&
+            (self.emit_blake3_scratch_store(360, 2) == 1) {
+            true -> init_meta(msg_loop, round_loop, out_loop)
+            _ -> 0
+        }
+    }
+    machine init_meta(msg_loop: i32, round_loop: i32, out_loop: i32) {
+        transition (self.emit_blake3_scratch_load(2, 664) == 1) &&
+            (self.tape.emit_rr(7, 2, 6) == 1) &&
+            (self.emit_blake3_scratch_store(368, 2) == 1) &&
+            (self.emit_blake3_scratch_load(2, 672) == 1) &&
+            (self.tape.emit_rr(7, 2, 6) == 1) &&
+            (self.emit_blake3_scratch_store(376, 2) == 1) &&
+            (self.emit_blake3_scratch_load(3, 648) == 1) &&
+            (self.tape.emit_imm(4, 384, 16) == 1) &&
+            (self.tape.emit_imm(5, 16, 0) == 1) &&
+            (self.tape.emit_imm(7, 1, 0) == 1) &&
+            (self.tape.emit_imm(8, 8, 0) == 1) &&
+            (self.tape.define_label(msg_loop) == 1) {
+            true -> load_msg_body(msg_loop, round_loop, out_loop)
+            _ -> 0
+        }
+    }
+    machine load_msg_body(msg_loop: i32, round_loop: i32, out_loop: i32) {
+        transition (self.tape.emit_rr(8, 2, 3) == 1) && (self.tape.emit_rr(3, 3, 7) == 1) &&
+            (self.tape.emit_rr(8, 9, 3) == 1) && (self.tape.emit_rr(3, 3, 7) == 1) &&
+            (self.tape.emit_imm(10, 256, 0) == 1) && (self.tape.emit_rr(5, 9, 10) == 1) &&
+            (self.tape.emit_rr(3, 2, 9) == 1) &&
+            (self.tape.emit_rr(8, 9, 3) == 1) && (self.tape.emit_rr(3, 3, 7) == 1) &&
+            (self.tape.emit_imm(10, 65536, 0) == 1) && (self.tape.emit_rr(5, 9, 10) == 1) &&
+            (self.tape.emit_rr(3, 2, 9) == 1) {
+            true -> load_msg_tail(msg_loop, round_loop, out_loop)
+            _ -> 0
+        }
+    }
+    machine load_msg_tail(msg_loop: i32, round_loop: i32, out_loop: i32) {
+        transition (self.tape.emit_rr(8, 9, 3) == 1) && (self.tape.emit_rr(3, 3, 7) == 1) &&
+            (self.tape.emit_imm(10, 16777216, 0) == 1) && (self.tape.emit_rr(5, 9, 10) == 1) &&
+            (self.tape.emit_rr(3, 2, 9) == 1) &&
+            (self.tape.emit_rr(11, 4, 2) == 1) &&
+            (self.tape.emit_rr(3, 4, 8) == 1) &&
+            (self.tape.emit_rr(4, 5, 7) == 1) &&
+            (self.tape.emit_rx_label(14, 5, msg_loop) == 1) &&
+            (self.tape.emit_imm(2, 7, 0) == 1) &&
+            (self.emit_blake3_scratch_store(680, 2) == 1) &&
+            (self.tape.define_label(round_loop) == 1) {
+            true -> rounds_body(round_loop, out_loop)
+            _ -> 0
+        }
+    }
+    machine rounds_body(round_loop: i32, out_loop: i32) {
+        transition (self.emit_blake3_g_step(0, 4, 8, 12, 0, 1) == 1) &&
+            (self.emit_blake3_g_step(1, 5, 9, 13, 2, 3) == 1) &&
+            (self.emit_blake3_g_step(2, 6, 10, 14, 4, 5) == 1) &&
+            (self.emit_blake3_g_step(3, 7, 11, 15, 6, 7) == 1) &&
+            (self.emit_blake3_g_step(0, 5, 10, 15, 8, 9) == 1) &&
+            (self.emit_blake3_g_step(1, 6, 11, 12, 10, 11) == 1) &&
+            (self.emit_blake3_g_step(2, 7, 8, 13, 12, 13) == 1) &&
+            (self.emit_blake3_g_step(3, 4, 9, 14, 14, 15) == 1) &&
+            (self.emit_blake3_permute_m() == 1) &&
+            (self.emit_blake3_scratch_load(5, 680) == 1) &&
+            (self.tape.emit_imm(7, 1, 0) == 1) &&
+            (self.tape.emit_rr(4, 5, 7) == 1) &&
+            (self.emit_blake3_scratch_store(680, 5) == 1) &&
+            (self.tape.emit_rx_label(14, 5, round_loop) == 1) {
+            true -> output_head(out_loop)
+            _ -> 0
+        }
+    }
+    machine output_head(out_loop: i32) {
+        return (self.emit_blake3_scratch_load(3, 640) == 1) &&
+            (self.tape.emit_imm(4, 256, 16) == 1) &&
+            (self.tape.emit_imm(5, 320, 16) == 1) &&
+            (self.tape.emit_imm(6, 8, 0) == 1) &&
+            (self.tape.emit_imm(7, 8, 0) == 1) &&
+            (self.tape.emit_imm(8, 1, 0) == 1) &&
+            (self.tape.define_label(out_loop) == 1) &&
+            (self.tape.emit_rr(10, 0, 4) == 1) &&
+            (self.tape.emit_rr(10, 2, 5) == 1) &&
+            (self.emit_word_helper_slot(4) == 1) &&
+            (self.tape.emit_rr(11, 3, 0) == 1) &&
+            (self.tape.emit_rr(3, 3, 7) == 1) &&
+            (self.tape.emit_rr(3, 4, 7) == 1) &&
+            (self.tape.emit_rr(3, 5, 7) == 1) &&
+            (self.tape.emit_rr(4, 6, 8) == 1) &&
+            (self.tape.emit_rx_label(14, 6, out_loop) == 1) &&
+            (self.tape.emit_ret() == 1);
+    }
+}

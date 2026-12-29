@@ -951,6 +951,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine supplied_body(index: i32, item: OmegaMachineSyntax) {
+        transition self.is_vm_machine(source, index) {
+            1 -> executable_header(index, item)
+            _ -> supplied_byte_obs(index, item)
+        }
+    }
+    machine supplied_byte_obs(index: i32, item: OmegaMachineSyntax) {
         self.byte_observations[index] = self.byte_observation(source, item);
         transition self.byte_observations[index] {
             OmegaByteObservation::Absent -> absent_supply(item)
@@ -2364,7 +2370,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine finalize() {
-        transition (self.emit_word_helpers() == 1) && (self.emit_vm_helpers() == 1) && (self.tape.finalize() == 1) {
+        transition (self.emit_vm_helpers() == 1) && (self.emit_word_helpers() == 1) && (self.tape.finalize() == 1) {
             1 -> complete()
             _ -> emission_failure()
         }

@@ -278,6 +278,12 @@ data OmegaVmCallKind {
     case DynamicBufferZeroSubrange;
     case VmTryAllocate;
     case VmDeallocate;
+    case CpuSupportsFalse;
+    case UnreachableTrap;
+    case Blake3CompressSliceInPlace;
+    case Blake3PushOneBlock;
+    case Blake3UpdateNonfinalGroup;
+    case Blake3HashBatch;
 }
 
 data OmegaVmCallPlan {
@@ -582,6 +588,8 @@ data OmegaScalarCompiler {
     // Sealed Alpha linear-memory virtual-memory provider state.
     vm_alloc_label: i32;
     vm_zero_label: i32;
+    blake3_compress_label: i32;
+    blake3_g_label: i32;
     vm_expr_plans: [OmegaVmCallPlan; 65536];
     vm_stmt_plans: [OmegaVmCallPlan; 16384];
 }
