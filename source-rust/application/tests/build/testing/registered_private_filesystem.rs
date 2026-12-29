@@ -222,6 +222,7 @@ mod windows_tests {
         let system_directory = project::library_root_directory().join("system");
         for relative_path in [
             "calling/calling.omg",
+            "calling/platforms/shared_c_abi.omg",
             "calling/platforms/windows/x86_64/calling.omg",
             "filesystem/platforms/windows/x86_64/filesystem_calling_plan.omg",
             "filesystem/platforms/windows/x86_64/filesystem_calling.omg",
@@ -342,7 +343,7 @@ machine build(builder: @mutable BuildPlan) {{
             statements
         };
         let win_main = format!(
-            r#"use calling.omg as abi;
+            r#"use calling/calling.omg as abi;
 use filesystem/platforms/windows/x86_64/filesystem_calling.omg as transfer_abi;
 use {{omega}}/language/core/authority/filesystem_authority.omg as authority;
 
