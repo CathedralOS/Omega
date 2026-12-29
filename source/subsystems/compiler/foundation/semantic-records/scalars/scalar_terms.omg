@@ -120,7 +120,7 @@ public const SCALAR_ERR_INVALID_KIND: u8 = 18u8;
 public const SCALAR_ERR_CAPACITY: u8 = 19u8;
 public const SCALAR_ERR_NON_INTEGER_EMBED: u8 = 20u8;
 
-public const MAX_INLINE_PATH_SEGMENTS: u64 = 8u64;
+public const INLINE_PATH_SEGMENT_SLOTS: u64 = 8u64;
 
 public data OptScalarTypeDesc [copy] {
     some: bool8;
@@ -496,7 +496,7 @@ public machine ieee_float_structural_field_new(
                 field_path: empty_path
             },
         false ->
-            match segments.length > MAX_INLINE_PATH_SEGMENTS {
+            match segments.length > INLINE_PATH_SEGMENT_SLOTS {
                 true -> OptStructuralPath {
                         some: false,
                         status: SCALAR_ERR_CAPACITY,
@@ -512,7 +512,7 @@ public machine ieee_float_structural_field_new(
         source: @[CanonicalPathSegment],
         segment_index: u64
     ) -> OptStructuralPath
-        requires segment_index <= source.length && source.length <= MAX_INLINE_PATH_SEGMENTS
+        requires segment_index <= source.length && source.length <= INLINE_PATH_SEGMENT_SLOTS
         terminates by source.length - segment_index
     {
         let outcome: OptStructuralPath = match segment_index < source.length {
@@ -557,7 +557,7 @@ public machine structural_path_rebase(
             empty_seg
         ]
     };
-    transition original.segment_count > MAX_INLINE_PATH_SEGMENTS || prefix.length > MAX_INLINE_PATH_SEGMENTS || prefix.length > MAX_INLINE_PATH_SEGMENTS - original.segment_count {
+    transition original.segment_count > INLINE_PATH_SEGMENT_SLOTS || prefix.length > INLINE_PATH_SEGMENT_SLOTS || prefix.length > INLINE_PATH_SEGMENT_SLOTS - original.segment_count {
         true -> OptStructuralPath {
                 some: false,
                 status: SCALAR_ERR_CAPACITY,
@@ -573,9 +573,9 @@ public machine structural_path_rebase(
         prefix_index: u64
     ) -> OptStructuralPath
         requires prefix_index <= prefix.length
-            && prefix.length <= MAX_INLINE_PATH_SEGMENTS
-            && original.segment_count <= MAX_INLINE_PATH_SEGMENTS
-            && prefix.length <= MAX_INLINE_PATH_SEGMENTS - original.segment_count
+            && prefix.length <= INLINE_PATH_SEGMENT_SLOTS
+            && original.segment_count <= INLINE_PATH_SEGMENT_SLOTS
+            && prefix.length <= INLINE_PATH_SEGMENT_SLOTS - original.segment_count
         terminates by prefix.length - prefix_index
     {
         let outcome: OptStructuralPath = match prefix_index < prefix.length {
@@ -596,9 +596,9 @@ public machine structural_path_rebase(
         tail_index: u64
     ) -> OptStructuralPath
         requires tail_index <= original.segment_count
-            && original.segment_count <= MAX_INLINE_PATH_SEGMENTS
-            && offset <= MAX_INLINE_PATH_SEGMENTS
-            && offset <= MAX_INLINE_PATH_SEGMENTS - original.segment_count
+            && original.segment_count <= INLINE_PATH_SEGMENT_SLOTS
+            && offset <= INLINE_PATH_SEGMENT_SLOTS
+            && offset <= INLINE_PATH_SEGMENT_SLOTS - original.segment_count
         terminates by original.segment_count - tail_index
     {
         let outcome: OptStructuralPath = match tail_index < original.segment_count {

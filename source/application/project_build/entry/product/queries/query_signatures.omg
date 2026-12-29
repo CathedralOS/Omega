@@ -44,8 +44,8 @@ machine encode(
     reaches |virtual_memory|::OsPageMemory
 {
     mutable path: [u8; 4096];
-    mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
-    mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
+    mutable starts: [u64; |custody|::LOGICAL_PATH_SEGMENT_SCRATCH];
+    mutable lengths: [u64; |custody|::LOGICAL_PATH_SEGMENT_SCRATCH];
     let filename: |custody|::LogicalFilenameResult = |custody|::logical_filename($file, pool, @mutable path[..], @mutable starts[..], @mutable lengths[..]);
     mutable local: |encoding|::Writer = |encoding|::Writer {
         ok: filename.status == |custody|::CUSTODY_OK && filename.written != 0,

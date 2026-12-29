@@ -142,8 +142,8 @@ machine append(
                         |views|::FieldSpan { offset: 0, length: path.length },
                         @mutable names[base..]
                     );
-                    mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
-                    mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
+                    mutable starts: [u64; |custody|::LOGICAL_PATH_SEGMENT_SCRATCH];
+                    mutable lengths: [u64; |custody|::LOGICAL_PATH_SEGMENT_SCRATCH];
                     let parts: |custody|::ComponentListResult = |custody|::canonical_path_components(
                         @path[skip..],
                         skip,

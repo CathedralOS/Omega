@@ -110,7 +110,7 @@ public machine write(
             false -> {
                 let name: |prefix|::IdentitySlot = names[index];
                 match {
-                    name.start >= name.end || name.end > pool.length || name.end - name.start > |records|::MAX_CONTENT_IDENTITY_BYTES ->
+                    name.start >= name.end || name.end > pool.length || name.end - name.start > |records|::CONTENT_IDENTITY_BYTE_LIMIT ->
                         |codec_bytes|::WriteResult { ok: false, next_pos: previous.next_pos },
                     _ -> {
                         let byte_length: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, previous.next_pos, (name.end - name.start) as u32);

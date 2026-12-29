@@ -10,7 +10,6 @@ public const ERR_RESOURCE_LIMIT: u32 = 2u32;
 public const ERR_UNADMITTED_INVALID: u32 = 3u32;
 public const ERR_UNADMITTED_SCOPE: u32 = 4u32;
 
-public const MAX_DEPTH: u64 = 128u64;
 public const EDIT_DELETE: u32 = 0u32;
 public const EDIT_NAMED: u32 = 1u32;
 public const EDIT_TOOLCHAIN: u32 = 2u32;
@@ -51,7 +50,7 @@ public data EditRec [copy] {
     kind: u32;
 }
 
-data Frame [copy] {
+public data Frame [copy] {
     kind: u32;
     start: u64;
     flag_a: bool8;
@@ -641,7 +640,6 @@ machine step_type_form(
     projection: @mutable Projection
 ) -> ParserStep
     requires cursor_position <= text.length
-    requires frames.length == MAX_DEPTH
     requires sp <= frames.length
     ensures result.pos <= text.length
     ensures result.next_sp <= frames.length
@@ -653,7 +651,7 @@ machine step_type_form(
         true -> parser_step_done(ERR_RESOURCE_LIMIT, cursor_position),
         false -> {
             // Record the depth of the first type beneath the constrained prefix.
-            match purpose == CAPTURE_CARRIER && projection.carrier_depth == MAX_DEPTH && !is_constrained {
+            match purpose == CAPTURE_CARRIER && projection.carrier_depth == frames.length && !is_constrained {
                 true -> {
                     projection.carrier_start = type_start;
                     projection.carrier_depth = sp;
@@ -767,7 +765,6 @@ machine step_constraint_form(
     sp: u64
 ) -> ParserStep
     requires position <= text.length
-    requires frames.length == MAX_DEPTH
     requires sp <= frames.length
     ensures result.pos <= text.length
     ensures result.next_sp <= frames.length
@@ -853,7 +850,6 @@ machine step_unwind_generic_tail(
     projection: @mutable Projection
 ) -> ParserStep
     requires cursor_position < text.length
-    requires frames.length == MAX_DEPTH
     requires sp > 0u64 && sp <= frames.length
     ensures result.pos <= text.length
     ensures result.next_sp <= frames.length
@@ -923,12 +919,11 @@ machine step_unwind_frame(
     projection: @mutable Projection
 ) -> ParserStep
     requires cursor_position <= text.length
-    requires frames.length == MAX_DEPTH
     requires sp <= frames.length
     ensures result.pos <= text.length
     ensures result.next_sp <= frames.length
 {
-    match projection.carrier_depth < MAX_DEPTH && sp == projection.carrier_depth && projection.carrier_end == 0u64 {
+    match projection.carrier_depth < frames.length && sp == projection.carrier_depth && projection.carrier_end == 0u64 {
         true -> {
             projection.carrier_end = cursor_position;
         },
@@ -1024,13 +1019,24 @@ machine run_type_parser(
     edits: @mutable [EditRec],
     projection: @mutable Projection
 ) -> ParseResult {
+    mutable frames: [Frame; 128];
+    run_type_parser_with_frames(text, purpose, @mutable frames[..], regions, edits, projection)
+}
+
+machine run_type_parser_with_frames(
+    text: @[u8],
+    purpose: u8,
+    frames: @mutable [Frame],
+    regions: @mutable [RegionRec],
+    edits: @mutable [EditRec],
+    projection: @mutable Projection
+) -> ParseResult {
     projection.regions = 0u64;
     projection.edits = 0u64;
-    projection.carrier_depth = MAX_DEPTH;
+    projection.carrier_depth = frames.length;
     projection.carrier_start = 0u64;
     projection.carrier_end = 0u64;
-    mutable frames: [Frame; 128];
-    step_loop(text, 0u64, 0u32, purpose, @mutable frames[..], 0u64, regions, edits, projection)
+    step_loop(text, 0u64, 0u32, purpose, frames, 0u64, regions, edits, projection)
 
     machine step_loop(
         text: @[u8],
@@ -1044,7 +1050,6 @@ machine run_type_parser(
         projection: @mutable Projection
     ) -> ParseResult
         requires cursor_position <= text.length
-        requires frames.length == MAX_DEPTH
         requires sp <= frames.length
         terminates by (text.length - cursor_position, sp)
     {
@@ -1387,6 +1392,16 @@ machine matches_with_edits(
     }
 }
 
+public machine validate_source_type_description_with_frames(
+    description: @[u8],
+    frames: @mutable [Frame]
+) -> ParseResult {
+    mutable projection: Projection;
+    mutable regions: [RegionRec; 0] = [];
+    mutable edits: [EditRec; 0] = [];
+    run_type_parser_with_frames(description, VALIDATE, frames, @mutable regions[..], @mutable edits[..], @mutable projection)
+}
+
 public machine validate_source_type_description(
     description: @[u8]
 ) -> ParseResult {
@@ -1394,6 +1409,24 @@ public machine validate_source_type_description(
     mutable regions: [RegionRec; 0] = [];
     mutable edits: [EditRec; 0] = [];
     run_type_parser(description, VALIDATE, @mutable regions[..], @mutable edits[..], @mutable projection)
+}
+
+public machine source_type_carrier_with_frames(
+    description: @[u8],
+    frames: @mutable [Frame]
+) -> SpanResult {
+    mutable projection: Projection;
+    mutable regions: [RegionRec; 0] = [];
+    mutable edits: [EditRec; 0] = [];
+    let parsed: ParseResult = run_type_parser_with_frames(description, CAPTURE_CARRIER, frames, @mutable regions[..], @mutable edits[..], @mutable projection);
+    transition parsed.status == ERR_OK {
+        true -> SpanResult {
+                status: ERR_OK,
+                start: projection.carrier_start,
+                end: projection.carrier_end
+            },
+        false -> SpanResult { status: parsed.status, start: 0u64, end: 0u64 }
+    }
 }
 
 public machine source_type_carrier(

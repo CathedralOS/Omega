@@ -92,7 +92,7 @@ public machine encode_header(
 ) -> |wire|::WireCursor {
     let outcome: |wire|::WireCursor = match {
         !valid_completion(row.completion) -> |wire|::WireCursor { code: |wire|::ERR_INVALID_TAG, offset: offset },
-        name.length > |wire|::MAX_SERVICE_IDENTITY_BYTES || owner.length > |wire|::MAX_SERVICE_IDENTITY_BYTES ->
+        name.length > |wire|::SERVICE_IDENTITY_BYTE_LIMIT || owner.length > |wire|::SERVICE_IDENTITY_BYTE_LIMIT ->
             |wire|::WireCursor { code: |wire|::ERR_STRING_TOO_LONG, offset: offset },
         !|observation|::valid_utf8(name) || !|observation|::valid_utf8(owner) -> |wire|::WireCursor { code: |wire|::ERR_INVALID_UTF8, offset: offset },
         row.has_owner_package && !|wire|::package_has_identity(@row.owner_package) -> |wire|::WireCursor { code: |wire|::ERR_ZERO_IDENTITY, offset: offset },

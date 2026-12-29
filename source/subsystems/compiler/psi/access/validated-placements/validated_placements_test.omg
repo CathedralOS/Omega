@@ -152,7 +152,7 @@ public machine test_bit_positions_and_region_projection_edge()
     satisfies PsiValidatedPlacementsTests::run
     crashes? Trap
 {
-    let last_byte: u64 = |access_fields|::MAX_LAYOUT_BYTE_FOR_BITS;
+    let last_byte: u64 = |access_fields|::LAYOUT_BYTE_BIT_LIMIT;
 
     // 1-bit fragment at (last_byte, lsb=7) lands exactly on bit u64::MAX.
     require_true(!|access_fields|::logical_field_fragment_from_layout_placement(0u64, 0u64, 0u64, 0u64).valid);

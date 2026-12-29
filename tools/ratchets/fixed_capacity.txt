@@ -1,7 +1,7 @@
 # MAX_*, CANONICAL_MAX_* and TIER_* declarations in source/**/*.omg, keyed by file and symbol.
 # Counts may only fall. Use DynamicBuffer for variable-size storage (AGENTS.md).
 # Written by `./target/release/xtask check-rules --update-fixed-capacity`.
-# Total declarations: 167
+# Total declarations: 140
 1 source/application/arguments/options/compile.omg::MAX_INSTALLATION_ASSUMPTION_BYTES
 1 source/application/commands/packages/packages.omg::MAX_GIT_REVISION_BYTES
 1 source/application/commands/packages/packages.omg::MAX_TREE_DEPTH
@@ -10,9 +10,6 @@
 1 source/application/inspection/metrics/measurements.omg::MAX_METADATA_BYTES
 1 source/application/project_build/source_to_native/application_image.omg::MAX_ARTIFACT_BYTES
 1 source/subsystems/compiler/build/inputs/build_execution/build-value/cpu_features.omg::MAX_CPU_FEATURE_OVERRIDES
-1 source/subsystems/compiler/foundation/semantic-records/scalars/scalar_terms.omg::MAX_INLINE_PATH_SEGMENTS
-1 source/subsystems/compiler/foundation/semantic-records/scalars/value_operations.omg::MAX_COMM_STEP_BUDGET
-1 source/subsystems/compiler/foundation/semantic-records/storage/authored_storage.omg::MAX_SCRATCH_VALIDATED_FRAGMENTS
 1 source/subsystems/compiler/psi-to-code/representations/abstract-operations/abstract_operation_program.omg::MAX_ABSTRACT_VREGS
 1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_BOUND_BLOCKS
 1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_BOUND_FUNCTIONS
@@ -27,8 +24,6 @@
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/selected_instruction_program.omg::MAX_SELECTED_INSTRUCTIONS
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/selected_instruction_program.omg::MAX_SELECTED_TRAPPING
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/selected_instruction_program.omg::MAX_SELECTED_VREGS
-1 source/subsystems/compiler/psi/access/validated-placements/access/access_fields.omg::MAX_LAYOUT_BYTE_FOR_BITS
-1 source/subsystems/compiler/psi/artifact/codec/integer_evidence.omg::MAX_MACHINE_CONTRACT_PROPS
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_ARTIFACT_BYTES
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_BOUNDARY_MACHINES
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_DECL_MIXED_PARAMS
@@ -43,26 +38,19 @@
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_STRUCTURAL_PLACES
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_STRUCTURAL_TYPES
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_STRUCT_OPS
-1 source/subsystems/compiler/psi/artifact/declaration-encoding/wire.omg::MAX_CONTENT_IDENTITY_BYTES
-1 source/subsystems/compiler/psi/artifact/wire/codecs/layout/record_inputs.omg::MAX_INPUTS
 1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_BLOCKS
 1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_BLOCK_PARAMS
 1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_BYTE_LITERAL_POOL
 1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_COLD_PROOFS
 1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_COLD_RECORD_RESULTS
 1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_COLD_RUNTIME_INDICES
-1 source/subsystems/compiler/psi/artifact/wire/codecs/providers/service_schema_wire/service_schema_wire.omg::MAX_SERVICE_IDENTITY_BYTES
 1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/module_catalog.omg::MAX_CALLING_POLICY_REQUESTS
 1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/module_catalog.omg::MAX_MACHINES
 1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/module_catalog.omg::MAX_OPERATIONS
 1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/module_catalog.omg::MAX_STRUCTURAL_TYPES
 1 source/subsystems/compiler/psi/artifact/wire/codecs/values/semantic_prefix.omg::MAX_DECODE_IDENTITIES
-1 source/subsystems/compiler/psi/identities/applications/type_identity_grammar/type_identity_grammar.omg::MAX_DEPTH
 1 source/subsystems/compiler/psi/interfaces/service-surface/identities.omg::MAX_PROVIDER_IDENTITIES
 1 source/subsystems/compiler/psi/interfaces/service-surface/identities.omg::MAX_PROVIDER_POOL_BYTES
-1 source/subsystems/compiler/psi/machines/effect-contracts/write_frames.omg::MAX_PATH_FIELDS
-1 source/subsystems/compiler/psi/semantics/default-integer-layouts/default_integer_layouts.omg::MAX_INTEGER_BITS
-1 source/subsystems/compiler/psi/semantics/invocations/calls/callable-reachable/callable_reachable.omg::MAX_MASK_MACHINES
 1 source/subsystems/compiler/source-to-psi/compile_time_invocations/orchestration/fixed_layouts.omg::MAX_REFLECTION_DEPTH_CAP
 1 source/subsystems/compiler/source-to-psi/representations/checked-program/checked_program_verdict.omg::MAX_CHECKED_VALUES
 1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_BOUNDARY_RESULT_RANGES
@@ -102,7 +90,6 @@
 1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_types.omg::MAX_SYMBOLS
 1 source/subsystems/compiler/source-to-psi/representations/prepared-source/prepared_syntax_side_table.omg::MAX_SPECS
 1 source/subsystems/compiler/source-to-psi/representations/prepared-source/prepared_syntax_side_table.omg::MAX_SPEC_ARGS
-1 source/subsystems/compiler/source-to-psi/representations/source-files/custody/custody.omg::MAX_LOGICAL_PATH_SEGMENTS
 1 source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/resolved_syntax_side_table.omg::MAX_SYMBOLS
 1 source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices/typed_syntax_side_table.omg::MAX_TYPED_SYMBOLS
 1 source/subsystems/interpreter/engine/indexing.omg::MAX_ZERO_VISITS

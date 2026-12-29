@@ -56,7 +56,7 @@ public const CUSTODY_ERR_NO_TOOLCHAIN_NAMESPACE: u8 = 10u8;
 public const CUSTODY_ERR_NOT_TOOLCHAIN: u8 = 11u8;
 public const CUSTODY_ERR_ENCODE: u8 = 12u8;
 
-public const MAX_LOGICAL_PATH_SEGMENTS: u64 = 128u64;
+public const LOGICAL_PATH_SEGMENT_SCRATCH: u64 = 128u64;
 
 // --- Records ----------------------------------------------------------------
 

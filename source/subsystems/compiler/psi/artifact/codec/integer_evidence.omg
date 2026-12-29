@@ -2589,7 +2589,6 @@ public const SCALAR_PROP_EQUAL: u8 = 4u8;
 public const SCALAR_PROP_LESS_THAN: u8 = 5u8;
 public const SCALAR_PROP_LESS_OR_EQUAL: u8 = 6u8;
 public const SCALAR_PROP_MATH_LESS_OR_EQUAL: u8 = 16u8;
-public const MAX_MACHINE_CONTRACT_PROPS: u64 = 32u64;
 
 public data ScalarContractProp [copy] {
     relation_tag: u8;
@@ -3112,7 +3111,7 @@ public machine write_contract_requires_list(
 ) -> |bytes|::WriteResult {
     let outcome: |bytes|::WriteResult = match {
         props.length == 0u64 -> |bytes|::write_u32(output_writer, offset, 0u32),
-        props.length > MAX_MACHINE_CONTRACT_PROPS -> |bytes|::WriteResult { ok: false, next_pos: offset },
+        props.length > 32u64 -> |bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             mutable pool: [u8; 2048];
             mutable starts: [u64; 32];
@@ -3198,8 +3197,5 @@ public machine write_contract_ensures_list(
     offset: u64,
     props: @[ScalarContractProp]
 ) -> |bytes|::WriteResult {
-    transition {
-        props.length > MAX_MACHINE_CONTRACT_PROPS -> |bytes|::WriteResult { ok: false, next_pos: offset },
-        _ -> write_contract_ensures_list_unbounded(output_writer, offset, props)
-    }
+    write_contract_ensures_list_unbounded(output_writer, offset, props)
 }

@@ -134,8 +134,6 @@ public data Formals [copy] {
     end: u64;
 }
 
-public const MAX_INPUTS: u64 = 1024;
-
 public data Table [copy] {
     count: u64;
 }

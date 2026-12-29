@@ -191,7 +191,7 @@ machine response_bytes(
     member: @|custody|::SourceFile,
     rows: @[|answers|::Declaration; 3]
 ) -> u64 {
-    let revision: u64 = 128u64 +| member.path.len +| (8u64 *| |custody|::MAX_LOGICAL_PATH_SEGMENTS);
+    let revision: u64 = 128u64 +| member.path.len +| (8u64 *| |custody|::LOGICAL_PATH_SEGMENT_SCRATCH);
     revision +| member.source.len +| declaration_bytes(rows[0]) +| declaration_bytes(rows[1]) +| declaration_bytes(rows[2])
 }
 

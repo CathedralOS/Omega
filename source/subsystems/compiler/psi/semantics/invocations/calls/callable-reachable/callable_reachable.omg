@@ -4,7 +4,7 @@
 // - Deduplicated incoming-edge tracking (`selected_machines` bitmask, no separate edge set)
 // - Bottom-promotion pass for cyclic formal-parameter chains and final unresolved ceilings
 
-public const MAX_MASK_MACHINES: u64 = 64u64;
+public const BITMASK_MACHINE_WIDTH: u64 = 64u64;
 public const CALLABLE_SITE_U64_BOUND: u64 = 0x00FF_FFFF_FFFF_FFFFu64;
 
 public const TARGET_DIRECT: u32 = 0u32;
@@ -92,7 +92,7 @@ public machine solve_reachable_callables_into(
         roots_mask: 0u64,
         formal_ceiling_mask: 0u64
     };
-    let outcome: ReachSolveResult = match num_machines > MAX_MASK_MACHINES || sites.length > CALLABLE_SITE_U64_BOUND || out_selected.length < sites.length
+    let outcome: ReachSolveResult = match num_machines > BITMASK_MACHINE_WIDTH || sites.length > CALLABLE_SITE_U64_BOUND || out_selected.length < sites.length
             || out_unresolved.length < sites.length || formal_desc.length < num_machines || formal_inputs.length < num_machines || formal_active.length < num_machines
             || formal_ceiling.length < num_machines {
         true -> ReachSolveResult { ok: false, summary: empty_summary },
@@ -181,7 +181,7 @@ public machine solve_reachable_callables_into(
     machine machine_mask_limit(
         num_machines: u64
     ) -> u64
-        requires num_machines <= MAX_MASK_MACHINES
+        requires num_machines <= BITMASK_MACHINE_WIDTH
     {
         transition num_machines == 64u64 {
             true -> 18446744073709551615u64,
@@ -202,7 +202,7 @@ public machine solve_reachable_callables_into(
         next_roots: u64,
         changed: bool8
     ) -> ReachSummary
-        requires num_machines <= MAX_MASK_MACHINES
+        requires num_machines <= BITMASK_MACHINE_WIDTH
             && sites.length <= out_selected.length
             && num_machines <= formal_desc.length
             && num_machines <= formal_active.length
@@ -294,7 +294,7 @@ public machine solve_reachable_callables_into(
         site_idx: u64,
         changed: bool8
     ) -> bool8
-        requires num_machines <= MAX_MASK_MACHINES
+        requires num_machines <= BITMASK_MACHINE_WIDTH
             && callee < num_machines
             && sites.length <= out_selected.length
             && num_machines <= formal_desc.length
@@ -385,7 +385,7 @@ public machine solve_reachable_callables_into(
         callee: u64,
         changed: bool8
     ) -> bool8
-        requires num_machines <= MAX_MASK_MACHINES
+        requires num_machines <= BITMASK_MACHINE_WIDTH
             && sites.length <= out_selected.length
             && num_machines <= formal_desc.length
             && num_machines <= formal_inputs.length
@@ -462,7 +462,7 @@ public machine solve_reachable_callables_into(
         index: u64,
         promoted: bool8
     ) -> bool8
-        requires num_machines <= MAX_MASK_MACHINES
+        requires num_machines <= BITMASK_MACHINE_WIDTH
             && num_machines <= formal_desc.length
             && num_machines <= formal_inputs.length
             && num_machines <= formal_active.length
@@ -490,7 +490,7 @@ public machine solve_reachable_callables_into(
         index: u64,
         accumulator: u64
     ) -> u64
-        requires num_machines <= MAX_MASK_MACHINES && num_machines <= formal_ceiling.length && index <= num_machines
+        requires num_machines <= BITMASK_MACHINE_WIDTH && num_machines <= formal_ceiling.length && index <= num_machines
         terminates by num_machines - index
     {
         let outcome: u64 = match index < num_machines {
@@ -512,7 +512,7 @@ public machine solve_reachable_callables_into(
         index: u64,
         accumulator: u64
     ) -> u64
-        requires num_machines <= MAX_MASK_MACHINES && num_machines <= formal_active.length && index <= num_machines && accumulator <= index
+        requires num_machines <= BITMASK_MACHINE_WIDTH && num_machines <= formal_active.length && index <= num_machines && accumulator <= index
         terminates by num_machines - index
     {
         let outcome: u64 = match index < num_machines {
@@ -537,7 +537,7 @@ public machine solve_reachable_callables_into(
         index: u64,
         accumulator: u64
     ) -> u64
-        requires num_machines <= MAX_MASK_MACHINES
+        requires num_machines <= BITMASK_MACHINE_WIDTH
             && num_machines <= formal_desc.length
             && num_machines <= formal_inputs.length
             && num_machines <= formal_active.length
@@ -609,7 +609,7 @@ public machine solve_reachable_callables_into(
         formal_ceiling: @[bool8],
         out_selected: @[u64]
     ) -> u64
-        requires num_machines <= MAX_MASK_MACHINES
+        requires num_machines <= BITMASK_MACHINE_WIDTH
             && num_sites <= CALLABLE_SITE_U64_BOUND
             && max_rank == 128u64 + num_machines * 130u64 + num_sites * 64u64
             && num_sites <= out_selected.length
@@ -643,7 +643,7 @@ public machine solve_reachable_callables_into(
         out_selected: @mutable [u64],
         rem_rank: u64
     ) -> ReachSummary
-        requires num_machines <= MAX_MASK_MACHINES
+        requires num_machines <= BITMASK_MACHINE_WIDTH
             && sites.length <= CALLABLE_SITE_U64_BOUND
             && max_rank == 128u64 + num_machines * 130u64 + sites.length * 64u64
             && sites.length <= out_selected.length
@@ -783,7 +783,7 @@ public machine solve_reachable_callables_into(
         out_unresolved: @mutable [bool8],
         index: u64
     )
-        requires num_machines <= MAX_MASK_MACHINES
+        requires num_machines <= BITMASK_MACHINE_WIDTH
             && sites.length <= out_unresolved.length
             && num_machines <= formal_desc.length
             && num_machines <= formal_inputs.length

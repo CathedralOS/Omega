@@ -80,13 +80,13 @@ public machine cmp_structural_path_slice(
     let outcome: u8 = match root_comparison != |expression_ops|::EXPR_CMP_EQ {
         true -> root_comparison,
         false -> {
-            let left_len: u64 = match left_path.segment_count <= |scalar_terms|::MAX_INLINE_PATH_SEGMENTS {
+            let left_len: u64 = match left_path.segment_count <= |scalar_terms|::INLINE_PATH_SEGMENT_SLOTS {
                 true -> left_path.segment_count,
-                false -> |scalar_terms|::MAX_INLINE_PATH_SEGMENTS
+                false -> |scalar_terms|::INLINE_PATH_SEGMENT_SLOTS
             };
-            let right_len: u64 = match right_path.segment_count <= |scalar_terms|::MAX_INLINE_PATH_SEGMENTS {
+            let right_len: u64 = match right_path.segment_count <= |scalar_terms|::INLINE_PATH_SEGMENT_SLOTS {
                 true -> right_path.segment_count,
-                false -> |scalar_terms|::MAX_INLINE_PATH_SEGMENTS
+                false -> |scalar_terms|::INLINE_PATH_SEGMENT_SLOTS
             };
             let shared: u64 = match left_len <= right_len {
                 true -> left_len,
@@ -105,7 +105,7 @@ public machine cmp_structural_path_slice(
         left_len: u64,
         right_len: u64
     ) -> u8
-        requires index <= shared && shared <= |scalar_terms|::MAX_INLINE_PATH_SEGMENTS
+        requires index <= shared && shared <= |scalar_terms|::INLINE_PATH_SEGMENT_SLOTS
         terminates by shared - index
     {
         let outcome: u8 = match index < shared {
@@ -126,9 +126,9 @@ public machine hash_structural_path_slice(
     seed: u64,
     field_path: @|scalar_terms|::StructuralPathSlice
 ) -> u64 {
-    let count: u64 = match field_path.segment_count <= |scalar_terms|::MAX_INLINE_PATH_SEGMENTS {
+    let count: u64 = match field_path.segment_count <= |scalar_terms|::INLINE_PATH_SEGMENT_SLOTS {
         true -> field_path.segment_count,
-        false -> |scalar_terms|::MAX_INLINE_PATH_SEGMENTS
+        false -> |scalar_terms|::INLINE_PATH_SEGMENT_SLOTS
     };
     let header: u64 = |expression_ops|::hash_mix_u64(|expression_ops|::hash_mix_u64(seed, field_path.root_place), count);
     scan(header, field_path, 0u64, count)
@@ -139,7 +139,7 @@ public machine hash_structural_path_slice(
         index: u64,
         count: u64
     ) -> u64
-        requires index <= count && count <= |scalar_terms|::MAX_INLINE_PATH_SEGMENTS
+        requires index <= count && count <= |scalar_terms|::INLINE_PATH_SEGMENT_SLOTS
         terminates by count - index
     {
         let outcome: u64 = match index < count {
@@ -2803,7 +2803,7 @@ public machine full_prop_validate_slice(
 
 const COMM_PHASE_FORWARD: u8 = 0u8;
 const COMM_PHASE_REVERSE: u8 = 1u8;
-const MAX_COMM_STEP_BUDGET: u64 = 4000000000000000000u64;
+const COMM_STEP_BUDGET_U64_LIMIT: u64 = 4000000000000000000u64;
 
 public machine full_prop_same_commutative_into(
     prop_nodes: @[|value_ids|::FullPropNode],
@@ -2822,7 +2822,7 @@ public machine full_prop_same_commutative_into(
     math_steps: @mutable [|expression_ops|::ExprPairStep],
     scalar_steps: @mutable [|expression_ops|::ExprPairStep]
 ) -> bool8 {
-    let clamped_budget: u64 = clamp_u64(step_budget, MAX_COMM_STEP_BUDGET);
+    let clamped_budget: u64 = clamp_u64(step_budget, COMM_STEP_BUDGET_U64_LIMIT);
     enter_pair(
         prop_nodes,
         prop_children,
@@ -2862,7 +2862,7 @@ public machine full_prop_same_commutative_into(
         frame_len: u64,
         remaining_steps: u64
     ) -> bool8
-        requires frame_len <= comm_frames.length && remaining_steps <= MAX_COMM_STEP_BUDGET
+        requires frame_len <= comm_frames.length && remaining_steps <= COMM_STEP_BUDGET_U64_LIMIT
         terminates by remaining_steps * 4u64 + 3u64
     {
         let outcome: bool8 = match remaining_steps == 0u64 {
@@ -2963,7 +2963,7 @@ public machine full_prop_same_commutative_into(
             && right_idx <= 65535u64
             && frame_len <= comm_frames.length
             && remaining_steps >= 1u64
-            && remaining_steps <= MAX_COMM_STEP_BUDGET
+            && remaining_steps <= COMM_STEP_BUDGET_U64_LIMIT
         terminates by remaining_steps * 4u64 + 2u64
     {
         let left_kind: u8 = prop_nodes[left_idx].kind;
@@ -3184,7 +3184,7 @@ public machine full_prop_same_commutative_into(
             && right_idx <= 65535u64
             && frame_len <= comm_frames.length
             && remaining_steps >= 1u64
-            && remaining_steps <= MAX_COMM_STEP_BUDGET
+            && remaining_steps <= COMM_STEP_BUDGET_U64_LIMIT
         terminates by remaining_steps * 4u64 + 1u64
     {
         let left_start: u64 = prop_nodes[left_idx].child_start as u64;
@@ -3338,7 +3338,7 @@ public machine full_prop_same_commutative_into(
         frame_len: u64,
         remaining_steps: u64
     ) -> bool8
-        requires frame_len <= comm_frames.length && remaining_steps <= MAX_COMM_STEP_BUDGET
+        requires frame_len <= comm_frames.length && remaining_steps <= COMM_STEP_BUDGET_U64_LIMIT
         terminates by remaining_steps * 4u64 + 3u64
     {
         let outcome: bool8 = match frame_len == 0u64 {
@@ -3419,7 +3419,7 @@ public machine full_prop_same_commutative_into(
         frame_len: u64,
         remaining_steps: u64
     ) -> bool8
-        requires top < frame_len && frame_len <= comm_frames.length && remaining_steps >= 1u64 && remaining_steps <= MAX_COMM_STEP_BUDGET
+        requires top < frame_len && frame_len <= comm_frames.length && remaining_steps >= 1u64 && remaining_steps <= COMM_STEP_BUDGET_U64_LIMIT
         terminates by remaining_steps * 4u64 + 2u64
     {
         let right_start: u64 = frame.right_start as u64;
@@ -3591,7 +3591,7 @@ public machine full_prop_same_commutative_into(
         frame_len: u64,
         remaining_steps: u64
     ) -> bool8
-        requires top < frame_len && frame_len <= comm_frames.length && remaining_steps >= 1u64 && remaining_steps <= MAX_COMM_STEP_BUDGET
+        requires top < frame_len && frame_len <= comm_frames.length && remaining_steps >= 1u64 && remaining_steps <= COMM_STEP_BUDGET_U64_LIMIT
         terminates by remaining_steps * 4u64 + 2u64
     {
         let right_start: u64 = frame.right_start as u64;
@@ -3703,7 +3703,7 @@ public machine full_prop_same_commutative_into(
             && left_start <= 65535u64
             && right_end <= 65535u64
             && remaining_steps >= 1u64
-            && remaining_steps <= MAX_COMM_STEP_BUDGET
+            && remaining_steps <= COMM_STEP_BUDGET_U64_LIMIT
         terminates by remaining_steps * 4u64 + 1u64
     {
         let next_unmatched: u64 = match candidate_right <= right_end {

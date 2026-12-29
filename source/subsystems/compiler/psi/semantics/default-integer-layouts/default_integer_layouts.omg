@@ -1,7 +1,7 @@
 // Default integer storage geometry for reflection and native calls.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/default-integer-layouts/default_integer_layouts.rs` 1:1.
 
-public const MAX_INTEGER_BITS: u16 = 4096u16;
+public const INTEGER_WIDTH_BITS_LIMIT: u16 = 4096u16;
 
 public data StorageGeometry [copy] {
     byte_size: u64;
@@ -17,7 +17,7 @@ machine integer_geometry(
     bits: u16,
     alignment_cap: u64
 ) -> OptionalGeometry {
-    let outcome: OptionalGeometry = match bits == 0u16 || bits > MAX_INTEGER_BITS {
+    let outcome: OptionalGeometry = match bits == 0u16 || bits > INTEGER_WIDTH_BITS_LIMIT {
         true -> OptionalGeometry {
                 present: false,
                 geometry: StorageGeometry { byte_size: 0u64, byte_alignment: 0u64 }

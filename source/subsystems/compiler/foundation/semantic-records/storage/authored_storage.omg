@@ -36,8 +36,6 @@ public data AuthoredRecordStorage [copy] {
     byte_alignment: u64;
 }
 
-public const MAX_SCRATCH_VALIDATED_FRAGMENTS: u64 = 1073741824u64;
-
 machine empty_interval(
 ) -> BitInterval {
     BitInterval { start: 0u64, end: 0u64 }
@@ -376,7 +374,7 @@ public machine fragments_byte_envelope(
 // Validates that every fragment fits in `record_size` and its container, and that all
 // fragment source ranges tile `[0, source_width)` without gaps or overlaps, using
 // caller-supplied `starts` and `ends` scratch slices of length at least `fragments.length`.
-// Fails closed when `fragments` is empty, exceeds `MAX_SCRATCH_VALIDATED_FRAGMENTS`,
+// Fails closed when `fragments` is empty, overflows the `u64` sort bound,
 // or when either scratch slice is shorter than `fragments.length`.
 public machine validate_authored_bit_fragments_with_scratch(
     fragments: @[AuthoredBitFragment],
@@ -385,7 +383,7 @@ public machine validate_authored_bit_fragments_with_scratch(
     starts: @mutable [u64],
     ends: @mutable [u64]
 ) -> bool8 {
-    transition fragments.length == 0u64 || fragments.length > MAX_SCRATCH_VALIDATED_FRAGMENTS || fragments.length > starts.length || fragments.length > ends.length {
+    transition fragments.length == 0u64 || fragments.length > 9223372036854775807u64 || fragments.length > starts.length || fragments.length > ends.length {
         true -> false,
         false -> check_and_tile(fragments, source_width, record_size, starts, ends)
     }

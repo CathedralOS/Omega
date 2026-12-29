@@ -100,7 +100,7 @@ machine check_identities(
             let start: u64 = identities[index].start;
             let size: u64 = identities[index].len;
             match {
-                size > |wire|::MAX_SERVICE_IDENTITY_BYTES -> |wire|::ERR_STRING_TOO_LONG,
+                size > |wire|::SERVICE_IDENTITY_BYTE_LIMIT -> |wire|::ERR_STRING_TOO_LONG,
                 start > text.length || size > text.length - start || start > 18446744073709551615u64 - size -> |wire|::ERR_UNEXPECTED_END,
                 !|observation|::valid_utf8(@text[start..start + size]) -> |wire|::ERR_INVALID_UTF8,
                 |wire|::span_seen_before_loop(text, identities, index, start, size, 0) -> |wire|::ERR_REPEATED_SERVICE_IDENTITY,

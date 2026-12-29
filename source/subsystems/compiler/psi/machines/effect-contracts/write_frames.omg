@@ -2,7 +2,7 @@
 // target composition, dependency evaluation, and published validation.
 // 1:1 port of `source-rust/subsystems/compiler/psi/machines/effect-contracts/write_frames.rs`.
 
-public const MAX_PATH_FIELDS: u8 = 4u8;
+public const INLINE_WRITE_PATH_FIELDS: u8 = 4u8;
 
 public const WF_EXACT: u8 = 1u8;
 public const WF_WHOLE: u8 = 2u8;
@@ -385,7 +385,7 @@ public machine extend_path(
 ) -> ExtendPathResult {
     let total: u64 = (prefix.depth as u64) + (suffix.depth as u64);
     let capacity: u64 = max_depth as u64;
-    let hard_cap: u64 = MAX_PATH_FIELDS as u64;
+    let hard_cap: u64 = INLINE_WRITE_PATH_FIELDS as u64;
     let outcome: ExtendPathResult = match total > capacity || total > hard_cap {
         true -> ExtendPathResult { ok: false, path: empty_path(formal) },
         false ->
@@ -454,7 +454,7 @@ machine record_evaluated_write(
     ensures result.count <= output.length
 {
     let outcome: EvaluationPass = match {
-        candidate.depth > MAX_PATH_FIELDS -> EvaluationPass { is_opaque: true, .. },
+        candidate.depth > INLINE_WRITE_PATH_FIELDS -> EvaluationPass { is_opaque: true, .. },
         pass > 0u8 && candidate.depth != pass - 1u8 -> EvaluationPass { count: count, .. },
         pass > 0u8 && covered_in_row(@output[..count], candidate, false, 0u64, count) -> EvaluationPass { count: count, .. },
         count >= output.length -> EvaluationPass { overflow: true, .. },
@@ -517,7 +517,7 @@ machine apply_callee_paths_loop(
         target.kind == WF_WHOLE -> record_evaluated_write(output, count, target.path, pass),
         target.kind != WF_EXACT -> EvaluationPass { is_opaque: true, .. },
         _ -> {
-            let extended: ExtendPathResult = extend_path(target.path.formal, target.path, paths[position], MAX_PATH_FIELDS);
+            let extended: ExtendPathResult = extend_path(target.path.formal, target.path, paths[position], INLINE_WRITE_PATH_FIELDS);
             match extended.ok {
                 false -> EvaluationPass { is_opaque: true, .. },
                 true -> {
@@ -602,8 +602,8 @@ machine evaluate_pass(
     pass: u8
 ) -> EvalWriteFrameResult
     requires count <= output.length
-    requires pass <= MAX_PATH_FIELDS + 1u8
-    terminates by MAX_PATH_FIELDS + 1u8 - pass
+    requires pass <= INLINE_WRITE_PATH_FIELDS + 1u8
+    terminates by INLINE_WRITE_PATH_FIELDS + 1u8 - pass
 {
     let initial: EvaluationPass = record_concrete_writes(concrete, 0u64, output, count, pass);
     let result: EvaluationPass = match initial.is_opaque || initial.overflow {
@@ -618,7 +618,8 @@ machine evaluate_pass(
                 out_count: normalize_write_frame_paths(output, result.count),
                 ..
             },
-        pass <= MAX_PATH_FIELDS -> evaluate_pass(concrete, mappings, binder_is_opaque, binder_start, binder_end, callee_paths, output, result.count, pass + 1u8),
+        pass <= INLINE_WRITE_PATH_FIELDS ->
+            evaluate_pass(concrete, mappings, binder_is_opaque, binder_start, binder_end, callee_paths, output, result.count, pass + 1u8),
         _ -> EvalWriteFrameResult { out_count: result.count, .. }
     };
     outcome

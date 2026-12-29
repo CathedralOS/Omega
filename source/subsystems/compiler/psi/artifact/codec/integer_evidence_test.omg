@@ -272,9 +272,10 @@ public machine test_contract_prop_lists_unbounded_heapsort()
     let ensures_write_result: |bytes|::WriteResult = |codec|::write_contract_ensures_list_unbounded(@mutable out_asc[..], 0u64, @asc_props[..]);
     require_ok(ensures_write_result.ok && ensures_write_result.next_pos > 2048u64 && out_asc[0u64] == 48u8);
 
-    // 4. Legacy fixed-32 wrappers still refuse 48 props.
+    // 4. Pure stack requires wrapper refuses > 32 inline props while ensures wrapper is unbounded.
     require_ok(!|evidence|::write_contract_requires_list(@mutable out_asc[..], 0u64, @asc_props[..]).ok);
-    require_ok(!|evidence|::write_contract_ensures_list(@mutable out_asc[..], 0u64, @asc_props[..]).ok);
+    let ensures_direct: |bytes|::WriteResult = |evidence|::write_contract_ensures_list(@mutable out_asc[..], 0u64, @asc_props[..]);
+    require_ok(ensures_direct.ok && ensures_direct.next_pos == ensures_write_result.next_pos);
 
     // 5. Negative twin 1: non-adjacent duplicate past index 32 (heapsort path) fails closed.
     rev_props[44u64] = rev_props[5u64];

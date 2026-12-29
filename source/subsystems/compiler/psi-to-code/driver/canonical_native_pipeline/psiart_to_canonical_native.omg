@@ -489,7 +489,7 @@ machine alloc_saved_block_bufs(
         u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>(
             |scalar_body|::MAX_BLOCK_PARAMS,
             |scalar_body|::MAX_BYTE_LITERAL_POOL,
-            |inputs|::MAX_INPUTS,
+            1024u64,
             |scalar_body|::MAX_COLD_PROOFS,
             |scalar_body|::MAX_COLD_RUNTIME_INDICES,
             |scalar_body|::MAX_COLD_RECORD_RESULTS,

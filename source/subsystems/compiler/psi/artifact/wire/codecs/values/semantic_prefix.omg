@@ -318,7 +318,7 @@ machine read_identities(
             let byte_length: |records|::ReadU32Result = |records|::read_u32(@mutable peek, encoded);
             match {
                 byte_length.status != |err|::CODEC_OK -> PrefixResult::Truncated,
-                (byte_length.value as u64) > |records|::MAX_CONTENT_IDENTITY_BYTES || (identity_index == 0) != (byte_length.value == 0) ->
+                (byte_length.value as u64) > |records|::CONTENT_IDENTITY_BYTE_LIMIT || (identity_index == 0) != (byte_length.value == 0) ->
                     PrefixResult::InvalidIdentities,
                 (byte_length.value as u64) > |records|::reader_remaining(@peek, encoded) -> PrefixResult::Truncated,
                 !charge(work, byte_length.value as u64) -> PrefixResult::ResourceLimit,
