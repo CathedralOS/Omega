@@ -1,0 +1,10 @@
+// Retain the root Build's literal arguments independently of the sorted
+// capture request. The interpreter allows 256 byte fields and 512 KiB.
+use {cli_options}/build_section.omg as section;
+use {wire}/record_views.omg as views;
+
+public data BuildArguments {
+    cursor: |section|::Cursor;
+    spans: [|views|::FieldSpan; 256];
+    bytes: [u8; 524288];
+}

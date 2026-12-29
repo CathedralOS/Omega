@@ -1,0 +1,92 @@
+// Hosted filesystem request handling for Build interpreter activations.
+// Kept separate from `activation.omg` so standalone Alpha builds do not
+// transitively import hosted `DirectoryHost` adapters under `commands/run/`.
+use commands/run/directories.omg as mapped;
+use commands/run/files.omg as file_requests;
+use commands/run/open_files.omg as handles;
+use project_build/planning/activation.omg;
+use {build_entry}/activation/decode_storage.omg as decode;
+use {build_entry}/activation/receiver_inputs.omg as receiver;
+use {build_entry}/host/bindings/installed_requests.omg as installed;
+use {compiler_facade}/publication/build_publication.omg;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// The same host table survives a declaration query. Filesystem replies
+// resume the bound record, with its checked sites and original receiver.
+public machine answer_files(
+    result: |receiver|::Invocation,
+    roots: @|mapped|::Installation,
+    handles: @mutable |handles|::Table,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    decoded: @|decode|::Storage,
+    buffers: @mutable |installed|::SessionBuffers,
+    vm: @mutable |storage|::InterpreterState
+) -> |receiver|::Invocation
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+{
+    let length: u64 = execution.published_length;
+    let tables: @[|catalog|::ModuleCatalogTables] = |decode|::tables_slice(decoded);
+    let answer: |receiver|::Invocation = match {
+        !(result in |receiver|::Invocation::Filesystem) -> result,
+        length == 0 || length > artifact.length || tables.length == 0 -> |receiver|::Invocation::InvalidReceiver,
+        _ ->
+            blocks? advance(
+                roots,
+                handles,
+                @artifact[..length],
+                |build_publication|::sites(publication),
+                execution,
+                |decode|::identities(decoded),
+                @tables[0],
+                buffers,
+                vm
+            )
+    };
+    answer
+
+    machine advance(
+        roots: @|mapped|::Installation,
+        handles: @mutable |handles|::Table,
+        artifact: @[u8],
+        sites: @|build_publication|::Sites,
+        execution: @mutable |activation|::InterpreterWorkspace,
+        identities: @[|prefix|::IdentitySlot],
+        tables: @|catalog|::ModuleCatalogTables,
+        buffers: @mutable |installed|::SessionBuffers,
+        vm: @mutable |storage|::InterpreterState
+    ) -> |receiver|::Invocation
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        blocks?
+        terminates?
+    {
+        let outcome: |receiver|::Invocation = match {
+            !blocks? |file_requests|::answer(roots, handles, |catalog|::semantic(tables), vm) -> |receiver|::Invocation::InvalidReceiver,
+            _ -> {
+                let next: |receiver|::Invocation = |receiver|::after_file(
+                    artifact,
+                    sites,
+                    @mutable execution.dependencies,
+                    buffers,
+                    identities,
+                    tables,
+                    vm,
+                    @mutable execution.product_text[..]
+                );
+                match next in |receiver|::Invocation::Filesystem {
+                    true -> blocks? advance(roots, handles, artifact, sites, execution, identities, tables, buffers, vm),
+                    false -> next
+                }
+            }
+        };
+        outcome
+    }
+}

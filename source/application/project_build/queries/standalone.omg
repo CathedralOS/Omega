@@ -30,7 +30,7 @@ use {build_entry}/host/dependencies/staged_children.omg as children;
 use {build_entry}/product/local_product.omg as product;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use arguments/build_inputs.omg as capture;
+use arguments/build_arguments.omg;
 use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use project_build/queries/standalone_query.omg as queries;
@@ -733,7 +733,7 @@ machine evaluate_with_artifact_pages(
     crashes? Abort
     terminates?
 {
-    let arguments: |capture|::BuildArguments = |capture|::BuildArguments { .. };
+    let arguments: |build_arguments|::BuildArguments = |build_arguments|::BuildArguments { .. };
     |packages|::reset(@mutable pages.packages, @mutable buffers.pages_packages);
     let outcome: Result = match |children|::workspace_create() {
         |children|::WorkspaceOutcome::Failed -> Result::Incomplete,
@@ -750,54 +750,66 @@ machine evaluate_with_artifact_pages(
                             |children|::workspace_release(move owned_candidates);
                             Result::Incomplete
                         },
-                        |child_selections|::RetainedOutcome::Ok { retained as owned_selections } -> {
-                            mutable candidates: |children|::Workspace = move owned_candidates;
-                            mutable returns: |staged|::Returns = move owned_returns;
-                            mutable selections: |child_selections|::Retained = move owned_selections;
-                            let selected: Selection = owners(
-                                bytes,
-                                subject,
-                                sources,
-                                order,
-                                @mutable returns,
-                                pages,
-                                @mutable selections,
-                                @mutable candidates,
-                                0,
-                                @arguments,
-                                inputs,
-                                additional,
-                                additional_bindings,
-                                typed_pages,
-                                prepared_pages,
-                                scratch,
-                                product_pool,
-                                successor_pool,
-                                original_pool,
-                                bound_pool,
-                                dec_scratch,
-                                checked,
-                                publication,
-                                artifact,
-                                execution,
-                                application,
-                                buffers,
-                                bound_checked
-                            );
-                            |child_selections|::retained_release(move selections);
-                            |staged|::release_returns(move returns);
-                            |children|::workspace_release(move candidates);
-                            finish_selected(
-                                selected,
-                                @pages.packages,
-                                @buffers.pages_packages,
-                                application,
-                                @bound_pool[..],
-                                bound_checked,
-                                publication,
-                                output
-                            )
-                        }
+                        |child_selections|::RetainedOutcome::Ok { retained as owned_selections } ->
+                            match |storage|::create_interpreter_state() {
+                                |storage|::CreateStateOutcome::Failed -> {
+                                    |child_selections|::retained_release(move owned_selections);
+                                    |staged|::release_returns(move owned_returns);
+                                    |children|::workspace_release(move owned_candidates);
+                                    Result::Incomplete
+                                },
+                                |storage|::CreateStateOutcome::Ok { vm as owned_vm } -> {
+                                    mutable candidates: |children|::Workspace = move owned_candidates;
+                                    mutable returns: |staged|::Returns = move owned_returns;
+                                    mutable selections: |child_selections|::Retained = move owned_selections;
+                                    mutable owner_vm: |storage|::InterpreterState = move owned_vm;
+                                    let selected: Selection = owners(
+                                        bytes,
+                                        subject,
+                                        sources,
+                                        order,
+                                        @mutable returns,
+                                        pages,
+                                        @mutable selections,
+                                        @mutable candidates,
+                                        0,
+                                        @arguments,
+                                        inputs,
+                                        additional,
+                                        additional_bindings,
+                                        typed_pages,
+                                        prepared_pages,
+                                        scratch,
+                                        product_pool,
+                                        successor_pool,
+                                        original_pool,
+                                        bound_pool,
+                                        dec_scratch,
+                                        checked,
+                                        publication,
+                                        artifact,
+                                        execution,
+                                        @mutable owner_vm,
+                                        application,
+                                        buffers,
+                                        bound_checked
+                                    );
+                                    |storage|::release_interpreter_state(move owner_vm);
+                                    |child_selections|::retained_release(move selections);
+                                    |staged|::release_returns(move returns);
+                                    |children|::workspace_release(move candidates);
+                                    finish_selected(
+                                        selected,
+                                        @pages.packages,
+                                        @buffers.pages_packages,
+                                        application,
+                                        @bound_pool[..],
+                                        bound_checked,
+                                        publication,
+                                        output
+                                    )
+                                }
+                            }
                     }
             }
     };
@@ -957,7 +969,7 @@ machine evaluate_and_resume_owner(
     range: |request|::BuildRange,
     returns: @mutable |staged|::Returns,
     candidates: @mutable |children|::Workspace,
-    arguments: @|capture|::BuildArguments,
+    arguments: @|build_arguments|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
     additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
@@ -972,6 +984,7 @@ machine evaluate_and_resume_owner(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
+    owner_vm: @mutable |storage|::InterpreterState,
     application: @mutable |bound|::Workspace,
     buffers: @mutable StandaloneBuffers
 ) -> |receiver|::Invocation
@@ -985,60 +998,53 @@ machine evaluate_and_resume_owner(
     let outcome: |receiver|::Invocation = match subject.member_count > members.length {
         true -> |receiver|::Invocation::InvalidReceiver,
         false -> {
-            match |storage|::create_interpreter_state() {
-                |storage|::CreateStateOutcome::Failed -> |receiver|::Invocation::Capacity,
-                |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
-                    mutable owner_vm: |storage|::InterpreterState = move live_vm;
-                    let result: |project|::BuildInputResult = evaluate_owner(
-                        bytes,
-                        sources,
-                        owner,
-                        range,
-                        @members[range.first..range.end],
-                        @members[..subject.member_count],
-                        returns,
-                        candidates,
-                        arguments,
-                        inputs,
-                        additional,
-                        additional_bindings,
-                        typed_pages,
-                        prepared_pages,
-                        scratch,
-                        product_pool,
-                        successor_pool,
-                        original_pool,
-                        dec_scratch,
-                        checked,
-                        publication,
-                        artifact,
-                        execution,
-                        @mutable owner_vm,
-                        @mutable application.planning,
-                        buffers
-                    );
-                    let invocation: |receiver|::Invocation = finish_owner_invocation(
-                        result,
-                        bytes,
-                        subject,
-                        sources,
-                        range,
-                        inputs,
-                        additional,
-                        @$typed_pages,
-                        @product_pool[..],
-                        checked,
-                        publication,
-                        artifact,
-                        @$dec_scratch,
-                        execution,
-                        @mutable owner_vm,
-                        @mutable buffers.session
-                    );
-                    |storage|::release_interpreter_state(move owner_vm);
-                    invocation
-                }
-            }
+            |storage|::reset_interpreter_state(owner_vm);
+            let result: |project|::BuildInputResult = evaluate_owner(
+                bytes,
+                sources,
+                owner,
+                range,
+                @members[range.first..range.end],
+                @members[..subject.member_count],
+                returns,
+                candidates,
+                arguments,
+                inputs,
+                additional,
+                additional_bindings,
+                typed_pages,
+                prepared_pages,
+                scratch,
+                product_pool,
+                successor_pool,
+                original_pool,
+                dec_scratch,
+                checked,
+                publication,
+                artifact,
+                execution,
+                owner_vm,
+                @mutable application.planning,
+                buffers
+            );
+            finish_owner_invocation(
+                result,
+                bytes,
+                subject,
+                sources,
+                range,
+                inputs,
+                additional,
+                @$typed_pages,
+                @product_pool[..],
+                checked,
+                publication,
+                artifact,
+                @$dec_scratch,
+                execution,
+                owner_vm,
+                @mutable buffers.session
+            )
         }
     };
     outcome
@@ -1114,7 +1120,7 @@ machine owners(
     selections: @mutable |child_selections|::Retained,
     candidates: @mutable |children|::Workspace,
     index: u64,
-    arguments: @|capture|::BuildArguments,
+    arguments: @|build_arguments|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
     additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
@@ -1130,6 +1136,7 @@ machine owners(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
+    owner_vm: @mutable |storage|::InterpreterState,
     application: @mutable |bound|::Workspace,
     buffers: @mutable StandaloneBuffers,
     bound_checked: @mutable |frontend|::Stage06Workspace
@@ -1173,6 +1180,7 @@ machine owners(
                         publication,
                         artifact,
                         execution,
+                        owner_vm,
                         application,
                         buffers
                     );
@@ -1229,6 +1237,7 @@ machine owners(
                                 publication,
                                 artifact,
                                 execution,
+                                owner_vm,
                                 application,
                                 buffers,
                                 bound_checked
@@ -1269,7 +1278,7 @@ machine evaluate_owner(
     inventory: @[|member|::Entry],
     returns: @|staged|::Returns,
     candidates: @mutable |children|::Workspace,
-    arguments: @|capture|::BuildArguments,
+    arguments: @|build_arguments|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
     additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
@@ -1804,6 +1813,8 @@ machine plan(
                             bound_checked
                         ) {
                         |bound|::Member::Captured -> {
+                            // Propagate enabled unsafe atoms after `capture_snapshot` (which calls `bound::begin`).
+                            application.enabled_unsafe_atoms = execution.dependencies.host.roots.enabled_unsafe_atoms.bits & 15u8;
                             match |packed|::block_create() {
                                 |packed|::BlockCreateOutcome::Failed -> Selection::Incomplete,
                                 |packed|::BlockCreateOutcome::Ok { block as owned_prod_add } -> {
