@@ -352,8 +352,11 @@ machine append_place_struct_arg(
     let outcome: bool8 = match place.id == 0u64 || !access_ok || arg_slot >= input.struct_args.length {
         true -> false,
         false -> {
-            let path_start: u64 = |index_evidence|::operand(input, place.first_seg, place.seg_count);
-            match path_start >= input.path_segs.length || path_start > 4294967295u64 {
+            let path_start: u64 = match place.seg_count == 0u32 {
+                true -> 0u64,
+                false -> |index_evidence|::operand(input, place.first_seg, place.seg_count)
+            };
+            match place.seg_count != 0u32 && (path_start >= input.path_segs.length || path_start > 4294967295u64) {
                 true -> false,
                 false -> {
                     input.struct_args[arg_slot] = |canonical_publish|::PublishedStructArg {
@@ -627,6 +630,142 @@ public machine emit_descriptor_op(
             }
         },
         _ -> invalid
+    };
+    outcome
+}
+
+// Appends one structural argument as a shared borrow of `place` for a packed
+// SIMD operation (accepting Owned, SharedBorrow, or MutableBorrow sources).
+machine append_packed_shared_arg(
+    place: |projection|::Place,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> bool8 {
+    let readable: bool8 = place.access == |declaration|::ACCESS_SHARED_BORROW || place.access == |declaration|::ACCESS_MUTABLE_BORROW || place.access == |declaration|::ACCESS_OWNED;
+    let arg_slot: u64 = input.struct_arg_count;
+    let outcome: bool8 = match place.id == 0u64 || !readable || arg_slot >= input.struct_args.length {
+        true -> false,
+        false -> {
+            let path_start: u64 = |index_evidence|::operand(input, place.first_seg, place.seg_count);
+            match path_start >= input.path_segs.length || path_start > 4294967295u64 {
+                true -> false,
+                false -> {
+                    input.struct_args[arg_slot] = |canonical_publish|::PublishedStructArg {
+                        place_id: place.id,
+                        access: |declaration|::ACCESS_SHARED_BORROW,
+                        first_seg: path_start as u32,
+                        seg_count: place.seg_count
+                    };
+                    input.struct_arg_count = arg_slot + 1u64;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Emits `OP_PACKED_OPERATION` (67) as Psi wire tags 142 (`PackedIntegerBinary`),
+// 143 (`PackedIntegerUnary`), 148 (`PackedFloatBinary`), 149 (`PackedFloatTernary`),
+// 153 (`PackedFloatUnary`), or 156 (`PackedIntegerTernary`), producing a fresh
+// owned structural place for the result fixed array `[T; N]`.
+public machine emit_packed_operation(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst,
+    inst_slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let wire_tag: u8 = |lowered_ir|::packed_op_wire_tag(instruction.arg_a);
+    let selector: u8 = |lowered_ir|::packed_op_selector(instruction.arg_a);
+    let arg_count: u64 = |lowered_ir|::packed_op_arg_count(instruction.arg_a);
+    let expected_args: u64 = |packed_desc|::packed_operation_expected_args(wire_tag);
+    let result_type_id: u32 = instruction.type_id as u32;
+    let outcome: |block_state|::MachineBlockState = match instruction.selection != 0u32 || expected_args == 0u64 || arg_count != expected_args
+            || !|packed_desc|::packed_operation_valid(wire_tag, selector, instruction.imm_u64) || |typed_table|::type_kind(@typed.pool, result_type_id) != |typed_table|::TY_KIND_ARRAY {
+        true -> invalid,
+        false ->
+            match |storage|::declare(resolved, typed, program, result_type_id, false, @mutable arenas.storage_types, @mutable workspace.input) {
+                |storage|::Declaration::Unsupported -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
+                |storage|::Declaration::Full -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                |storage|::Declaration::Ready { id as result_storage } -> {
+                    let ssa0: u32 = read_arg_ssa_id(program, instruction.arg_b, 0u64, inst_slot);
+                    let ssa1: u32 = match arg_count >= 2u64 {
+                        true -> read_arg_ssa_id(program, instruction.arg_b, 1u64, inst_slot),
+                        false -> 0u32
+                    };
+                    let ssa2: u32 = match arg_count >= 3u64 {
+                        true -> read_arg_ssa_id(program, instruction.arg_b, 2u64, inst_slot),
+                        false -> 0u32
+                    };
+                    let arg_start_u64: u64 = workspace.input.struct_arg_count;
+                    let saved_seg_count: u64 = workspace.input.path_seg_count;
+                    match {
+                        ssa0 == 0u32 || (arg_count >= 2u64 && ssa1 == 0u32) || (arg_count >= 3u64 && ssa2 == 0u32) || arg_count > 3u64 -> invalid,
+                        arg_start_u64 > 4294967295u64 || arg_start_u64 +| arg_count > workspace.input.struct_args.length ->
+                            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                        _ -> {
+                            let ok0: bool8 = append_packed_shared_arg(|arenas_mod|::value_places_at(arenas, (ssa0 - 1u32) as u64), @mutable workspace.input);
+                            let ok1: bool8 = match ok0 && arg_count >= 2u64 && ssa1 > 0u32 {
+                                true -> append_packed_shared_arg(|arenas_mod|::value_places_at(arenas, (ssa1 - 1u32) as u64), @mutable workspace.input),
+                                false -> ok0
+                            };
+                            let ok2: bool8 = match ok1 && arg_count >= 3u64 && ssa2 > 0u32 {
+                                true -> append_packed_shared_arg(|arenas_mod|::value_places_at(arenas, (ssa2 - 1u32) as u64), @mutable workspace.input),
+                                false -> ok1
+                            };
+                            match !ok2 {
+                                true -> {
+                                    workspace.input.struct_arg_count = arg_start_u64;
+                                    workspace.input.path_seg_count = saved_seg_count;
+                                    invalid
+                                },
+                                false -> {
+                                    let producer_id: u64 = state.next_op_id;
+                                    let new_place_id: u64 = |canonical_publish|::push_packed_operation(
+                                        @mutable workspace.input,
+                                        producer_id,
+                                        result_storage,
+                                        wire_tag,
+                                        selector,
+                                        instruction.imm_u64,
+                                        arg_start_u64 as u32,
+                                        arg_count as u32
+                                    );
+                                    match new_place_id == 0u64 {
+                                        true -> {
+                                            workspace.input.struct_arg_count = arg_start_u64;
+                                            workspace.input.path_seg_count = saved_seg_count;
+                                            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY)
+                                        },
+                                        false -> {
+                                            |arenas_mod|::set_value_places(
+                                                arenas,
+                                                inst_slot,
+                                                |projection|::Place {
+                                                    id: new_place_id,
+                                                    storage: result_storage,
+                                                    access: |declaration|::ACCESS_OWNED,
+                                                    ..
+                                                }
+                                            );
+                                            workspace.value_places_dirty = true;
+                                            |block_state|::block_state_with_op_and_value(
+                                                state,
+                                                |block_state|::increment_u64_clamped(producer_id),
+                                                state.next_value_id
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
     };
     outcome
 }

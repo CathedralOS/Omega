@@ -96,10 +96,12 @@ machine operand_effect(
 ) -> |ir|::FieldEffect {
     let operation: u8 = row.op;
     let effect: |ir|::FieldEffect = match {
-        operation == |ir|::OP_NONE || operation > |ir|::OP_DECOMPOSE -> |ir|::FieldEffect::Invalid,
+        operation == |ir|::OP_NONE || operation > |ir|::OP_PACKED_OPERATION -> |ir|::FieldEffect::Invalid,
+        operation == |ir|::OP_PACKED_OPERATION -> |ir|::FieldEffect::None,
         operation == |ir|::OP_CALL && row.imm_u64 <= 4294967295u64 -> |ir|::FieldEffect::Signature { spec: row.arg_a, arity: row.imm_u64 as u32 },
         operation == |ir|::OP_BOUNDARY_CALL || operation == |ir|::OP_INDIRECT_CALL -> |ir|::FieldEffect::Direct { root: 0, field: 0 },
-        operation == |ir|::OP_STRUCT_INIT || operation == |ir|::OP_ARRAY_INIT || operation == |ir|::OP_CASE_INIT -> |ir|::FieldEffect::None,
+        operation == |ir|::OP_STRUCT_INIT || operation == |ir|::OP_ARRAY_INIT || operation == |ir|::OP_CASE_INIT || operation == |ir|::OP_REGISTER_ACCESS || operation == |ir|::OP_DESCRIPTOR_OP ->
+            |ir|::FieldEffect::None,
         operation == |ir|::OP_FIELD_WRITE -> header(program, owner, row.arg_a, row.imm_u64 +| 1, source(program, owner, row.arg_b, 4), 4),
         operation == |ir|::OP_ATOMIC_OP -> {
             let receiver: u64 = |value_sources|::atomic_receiver(program, row) as u64;

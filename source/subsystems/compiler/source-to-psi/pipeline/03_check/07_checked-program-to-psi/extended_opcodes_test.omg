@@ -10543,3 +10543,374 @@ public machine test_stage07_plain_storage_view_recast_twins()
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
 }
+
+public trait PackedOperationTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine test_stage07_packed_operation_emit_positive_twins()
+    satisfies PackedOperationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
+    reset_workspace(@mutable workspace);
+
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U32, |typed_table|::TY_KIND_INT, 0u32, 32u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U64, |typed_table|::TY_KIND_INT, 0u32, 64u32);
+    types.pool.length_count = 1u32;
+    _ = |typed_table|::set_pool_length_at(@mutable types.pool, 0u64, |typed_table|::FixedArrayLength::Literal { value: 4u64 });
+    seed_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_ARRAY, |typed_table|::TYPE_U32, 1u32);
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable arenas.storage_types.ids, 32u64));
+    let arr_storage_id: u64 = match |storage|::declare(@resolved, @types, @program, 20u32, false, @mutable arenas.storage_types, @mutable workspace.input) {
+        |storage|::Declaration::Ready { id } -> id,
+        _ -> 0u64
+    };
+    check(arr_storage_id != 0u64);
+    workspace.input.structural_place_count = 8u64;
+    workspace.input.path_segs[0] = |codec|::PublishedPathSeg {
+        tag: |decl_tags|::SEG_FIELD,
+        field_index: 0u32,
+        u64_a: 1u64,
+        ..
+    };
+    workspace.input.path_seg_count = 1u64;
+
+    let blk: u32 = |lowered_program|::append_block(@mutable program);
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_PARAM, 20u32, 0u32, 0u32, 0u64);
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_PARAM, 20u32, 0u32, 0u32, 0u64);
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_PARAM, 20u32, 0u32, 0u32, 0u64);
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_FIELD_READ, 20u32, 1u32, 0u32, 0u64);
+
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        0u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: arr_storage_id,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(@mutable arenas, 1u64, |projection|::Place { id: 2u64, storage: arr_storage_id, access: |decl_tags|::ACCESS_OWNED,.. });
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        2u64,
+        |projection|::Place {
+            id: 3u64,
+            storage: arr_storage_id,
+            access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        3u64,
+        |projection|::Place {
+            id: 4u64,
+            storage: arr_storage_id,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            first_seg: 0u32,
+            seg_count: 1u32,
+            ..
+        }
+    );
+
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 4u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+    _ = |lowered_program|::append_arg(@mutable program, 3u32);
+
+    mutable st: |block_state|::MachineBlockState = fresh_state();
+
+    // 1. Unary+imm (vpshufd: tag 143, sel 31, imm 0x4e, 1 arg).
+    let shuf_inst: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_PACKED_OPERATION,
+        type_id: 20u32,
+        arg_a: |lowered_program|::pack_packed_op_meta(143u8, 31u8, 1u8),
+        arg_b: 0u32,
+        imm_u64: 0x4eu64,
+        ..
+    };
+    st = |hardware_ops|::emit_packed_operation(@resolved, @types, @program, shuf_inst, 4u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && workspace.input.struct_op_count == 1u64);
+    check(workspace.input.struct_ops[0].op_tag == 143u8 && workspace.input.struct_ops[0].sub_tag == 31u8 && workspace.input.struct_ops[0].id_a == 0x4eu64);
+    check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[0]));
+    let produced: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 4u64);
+    check(produced.id != 0u64 && produced.storage == arr_storage_id && produced.access == |decl_tags|::ACCESS_OWNED);
+
+    // 2. Binary with projected shared source (`seg_count == 1`) + owned source.
+    let bin_inst: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_PACKED_OPERATION,
+        type_id: 20u32,
+        arg_a: |lowered_program|::pack_packed_op_meta(142u8, 3u8, 2u8),
+        arg_b: 1u32,
+        imm_u64: 0u64,
+        ..
+    };
+    st = |hardware_ops|::emit_packed_operation(@resolved, @types, @program, bin_inst, 5u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && workspace.input.struct_op_count == 2u64 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[1]));
+    let arg0_idx: u64 = workspace.input.struct_ops[1].first_a as u64;
+    check(arg0_idx < workspace.input.struct_args.length && workspace.input.struct_args[arg0_idx].seg_count == 1u32);
+
+    // 3. Interleaved shuffle (tag 142, sel 2, 8-lane imm).
+    let interleave_inst: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_PACKED_OPERATION,
+        type_id: 20u32,
+        arg_a: |lowered_program|::pack_packed_op_meta(142u8, 2u8, 2u8),
+        arg_b: 1u32,
+        imm_u64: 0x0b030a0209010800u64,
+        ..
+    };
+    st = |hardware_ops|::emit_packed_operation(@resolved, @types, @program, interleave_inst, 6u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && workspace.input.struct_op_count == 3u64 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[2]));
+
+    // 4. Ternary op (tag 156, sel 4, 3 args).
+    let tern_inst: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_PACKED_OPERATION,
+        type_id: 20u32,
+        arg_a: |lowered_program|::pack_packed_op_meta(156u8, 4u8, 3u8),
+        arg_b: 3u32,
+        imm_u64: 0u64,
+        ..
+    };
+    st = |hardware_ops|::emit_packed_operation(@resolved, @types, @program, tern_inst, 7u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && workspace.input.struct_op_count == 4u64 && workspace.input.struct_ops[3].count_a == 3u32);
+    check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[3]));
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+public machine test_stage07_packed_write_referent_store_twins()
+    satisfies PackedOperationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
+    reset_workspace(@mutable workspace);
+
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U32, |typed_table|::TY_KIND_INT, 0u32, 32u32);
+    types.pool.length_count = 1u32;
+    _ = |typed_table|::set_pool_length_at(@mutable types.pool, 0u64, |typed_table|::FixedArrayLength::Literal { value: 4u64 });
+    seed_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_ARRAY, |typed_table|::TYPE_U32, 1u32);
+    seed_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_REFERENCE, 20u32, |typed_table|::REF_ACCESS_WRITE_ONLY);
+    seed_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_REFERENCE, 20u32, |typed_table|::REF_ACCESS_SHARED);
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable arenas.storage_types.ids, 32u64));
+    let arr_storage_id: u64 = match |storage|::declare(@resolved, @types, @program, 20u32, false, @mutable arenas.storage_types, @mutable workspace.input) {
+        |storage|::Declaration::Ready { id } -> id,
+        _ -> 0u64
+    };
+    check(arr_storage_id != 0u64);
+    workspace.input.structural_place_count = 4u64;
+
+    let blk: u32 = |lowered_program|::append_block(@mutable program);
+    let out_local: u32 = |lowered_program|::append_local(@mutable program, 1u32, 21u32, true, false);
+    let ro_local: u32 = |lowered_program|::append_local(@mutable program, 2u32, 22u32, true, false);
+    check(out_local == 1u32 && ro_local == 2u32);
+
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_PARAM, 22u32, 2u32, 0u32, 0u64);
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    let shuf_inst: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_PACKED_OPERATION,
+        type_id: 20u32,
+        arg_a: |lowered_program|::pack_packed_op_meta(143u8, 31u8, 1u8),
+        arg_b: 0u32,
+        imm_u64: 0x4eu64,
+        ..
+    };
+    _ = |lowered_program|::append_inst(@mutable program, blk, shuf_inst.op, shuf_inst.type_id, shuf_inst.arg_a, shuf_inst.arg_b, shuf_inst.imm_u64);
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_STORE_LOCAL, 20u32, 1u32, 2u32, 0u64);
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_STORE_LOCAL, 20u32, 2u32, 2u32, 0u64);
+
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        0u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: arr_storage_id,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
+    |machines|::begin_local_bindings(@mutable workspace, @mutable arenas, 0u64, 2u64);
+    check(!workspace.input.exhausted);
+    |arenas_mod|::set_local_places(
+        @mutable arenas,
+        0u64,
+        |projection|::Place {
+            id: 2u64,
+            storage: arr_storage_id,
+            access: |decl_tags|::ACCESS_WRITE_ONLY_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_local_places(
+        @mutable arenas,
+        1u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: arr_storage_id,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
+
+    mutable st: |block_state|::MachineBlockState = fresh_state();
+    st = |hardware_ops|::emit_packed_operation(@resolved, @types, @program, shuf_inst, 1u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && workspace.input.struct_op_count == 1u64);
+
+    // Positive: OP_STORE_LOCAL through @write [u32; 4] param publishes OP_STORE_STRUCTURAL_FIELD_REPLACE cleanly.
+    st = |places|::emit_place(@resolved, @types, @verdict, @program, 2u64, 0u64, 0u64, 2u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && workspace.input.struct_op_count == 2u64);
+
+    // Negative: OP_STORE_LOCAL into shared `@[u32; 4]` param fails closed.
+    check(|places|::emit_place(@resolved, @types, @verdict, @program, 3u64, 0u64, 0u64, 2u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(workspace.input.struct_op_count == 2u64);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+public machine test_stage07_packed_operation_negative_twins()
+    satisfies PackedOperationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
+    reset_workspace(@mutable workspace);
+
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U32, |typed_table|::TY_KIND_INT, 0u32, 32u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U64, |typed_table|::TY_KIND_INT, 0u32, 64u32);
+    types.pool.length_count = 1u32;
+    _ = |typed_table|::set_pool_length_at(@mutable types.pool, 0u64, |typed_table|::FixedArrayLength::Literal { value: 4u64 });
+    seed_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_ARRAY, |typed_table|::TYPE_U32, 1u32);
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable arenas.storage_types.ids, 32u64));
+    let arr_storage_id: u64 = match |storage|::declare(@resolved, @types, @program, 20u32, false, @mutable arenas.storage_types, @mutable workspace.input) {
+        |storage|::Declaration::Ready { id } -> id,
+        _ -> 0u64
+    };
+    check(arr_storage_id != 0u64);
+    workspace.input.structural_place_count = 4u64;
+
+    let blk: u32 = |lowered_program|::append_block(@mutable program);
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_PARAM, 20u32, 0u32, 0u32, 0u64);
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_PARAM, 20u32, 0u32, 0u32, 0u64);
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        0u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: arr_storage_id,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        1u64,
+        |projection|::Place {
+            id: 2u64,
+            storage: arr_storage_id,
+            access: |decl_tags|::ACCESS_WRITE_ONLY_BORROW,
+            ..
+        }
+    );
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+
+    let st: |block_state|::MachineBlockState = fresh_state();
+
+    // 1. Unknown wire tag 200 fails closed.
+    let bad_tag: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_PACKED_OPERATION,
+        type_id: 20u32,
+        arg_a: |lowered_program|::pack_packed_op_meta(200u8, 0u8, 1u8),
+        arg_b: 0u32,
+        ..
+    };
+    check(|hardware_ops|::emit_packed_operation(@resolved, @types, @program, bad_tag, 3u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // 2. Out-of-range immediate 256 on vpshufd fails closed.
+    let bad_imm: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_PACKED_OPERATION,
+        type_id: 20u32,
+        arg_a: |lowered_program|::pack_packed_op_meta(143u8, 31u8, 1u8),
+        arg_b: 0u32,
+        imm_u64: 256u64,
+        ..
+    };
+    check(|hardware_ops|::emit_packed_operation(@resolved, @types, @program, bad_imm, 3u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // 3. Write-only input place fails closed and rolls back struct_arg_count.
+    let bad_wo_arg: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_PACKED_OPERATION,
+        type_id: 20u32,
+        arg_a: |lowered_program|::pack_packed_op_meta(143u8, 31u8, 1u8),
+        arg_b: 1u32,
+        imm_u64: 0x4eu64,
+        ..
+    };
+    check(|hardware_ops|::emit_packed_operation(@resolved, @types, @program, bad_wo_arg, 3u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(workspace.input.struct_arg_count == 0u64);
+
+    // 4. Non-zero selection fails closed.
+    let bad_sel: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_PACKED_OPERATION,
+        type_id: 20u32,
+        arg_a: |lowered_program|::pack_packed_op_meta(143u8, 31u8, 1u8),
+        arg_b: 0u32,
+        imm_u64: 0x4eu64,
+        selection: 2u32,
+        ..
+    };
+    check(|hardware_ops|::emit_packed_operation(@resolved, @types, @program, bad_sel, 3u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // 5. Non-array result type fails closed.
+    let bad_ty: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_PACKED_OPERATION,
+        type_id: |typed_table|::TYPE_U64,
+        arg_a: |lowered_program|::pack_packed_op_meta(143u8, 31u8, 1u8),
+        arg_b: 0u32,
+        imm_u64: 0x4eu64,
+        ..
+    };
+    check(|hardware_ops|::emit_packed_operation(@resolved, @types, @program, bad_ty, 3u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(workspace.input.struct_op_count == 0u64 && workspace.input.struct_arg_count == 0u64);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}

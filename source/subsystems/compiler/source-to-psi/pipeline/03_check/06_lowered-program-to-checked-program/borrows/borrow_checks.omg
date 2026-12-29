@@ -730,6 +730,7 @@ data SsaUseShape [copy] {
     case ArgAOrB;
     case ArgAOrBOrImm;
     case CallArgsBImm;
+    case PackedOpArgs;
     case IndirectCall;
     case AggregateInitAB;
     case Unknown;
@@ -798,6 +799,7 @@ machine classify_ssa_use_shape(
         |lowered_program|::OP_BOUNDARY_CALL -> SsaUseShape::CallArgsBImm,
         |lowered_program|::OP_REGISTER_ACCESS -> SsaUseShape::CallArgsBImm,
         |lowered_program|::OP_DESCRIPTOR_OP -> SsaUseShape::CallArgsBImm,
+        |lowered_program|::OP_PACKED_OPERATION -> SsaUseShape::PackedOpArgs,
         |lowered_program|::OP_ATOMIC_OP -> SsaUseShape::CallArgsBImm,
         |lowered_program|::OP_FLOAT_OPERATION -> SsaUseShape::CallArgsBImm,
         |lowered_program|::OP_INDIRECT_CALL -> SsaUseShape::IndirectCall,
@@ -823,6 +825,7 @@ machine inst_uses_ssa_target(
                 SsaUseShape::ArgAOrB -> inst.arg_a == target || inst.arg_b == target,
                 SsaUseShape::ArgAOrBOrImm -> inst.arg_a == target || inst.arg_b == target || inst.imm_u64 == (target as u64),
                 SsaUseShape::CallArgsBImm -> args_contain_ssa(program, inst.arg_b as u64, 0u64, inst.imm_u64, target),
+                SsaUseShape::PackedOpArgs -> args_contain_ssa(program, inst.arg_b as u64, 0u64, |lowered_program|::packed_op_arg_count(inst.arg_a), target),
                 SsaUseShape::IndirectCall -> inst.arg_a == target || args_contain_ssa(program, inst.arg_b as u64, 0u64, inst.imm_u64, target),
                 SsaUseShape::AggregateInitAB -> args_contain_ssa(program, inst.arg_a as u64, 0u64, inst.arg_b as u64, target),
                 SsaUseShape::Unknown -> true
@@ -6529,6 +6532,8 @@ machine deferred_call_arg_non_overlapping(
                     target_id,
                     0u64
                 ) > 0u64,
+            operation_code == |lowered_program|::OP_PACKED_OPERATION ->
+                count_in_args(program, row.arg_b as u64, 0u64, |lowered_program|::packed_op_arg_count(row.arg_a), target_id, 0u64) > 0u64,
             operation_code == |lowered_program|::OP_COLLECTION_WINDOW -> row.arg_a == target_id || row.arg_b == target_id || row.imm_u64 == (target_id as u64),
             operation_code == |lowered_program|::OP_INDEX_WRITE || operation_code == |lowered_program|::OP_BYTE_WORD_WRITE ->
                 row.arg_a == target_id || row.arg_b == target_id || row.imm_u64 == (target_id as u64),

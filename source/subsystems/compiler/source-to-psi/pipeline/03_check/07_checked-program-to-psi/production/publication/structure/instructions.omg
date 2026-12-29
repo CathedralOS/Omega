@@ -763,6 +763,20 @@ machine emit_one_inst(
             );
             apply_next_state(state, next);
         },
+        |lowered_ir|::OP_PACKED_OPERATION -> {
+            let current: |block_state|::MachineBlockState = $state;
+            let next: |block_state|::MachineBlockState = |hardware_ops|::emit_packed_operation(
+                resolved,
+                typed,
+                program,
+                original,
+                instruction_slot,
+                current,
+                workspace,
+                arenas
+            );
+            apply_next_state(state, next);
+        },
         _ -> emit_other_op(resolved, typed, verdict, program, original, instruction_slot, inst_base, local_start, local_count, state, workspace, arenas)
     };
 }

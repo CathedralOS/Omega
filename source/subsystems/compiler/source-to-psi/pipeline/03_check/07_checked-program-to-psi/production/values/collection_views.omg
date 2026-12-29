@@ -731,6 +731,19 @@ machine inst_uses_target(
                         target_origin,
                         target_place
                     ),
+                |lowered_program|::OP_PACKED_OPERATION ->
+                    args_match_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.arg_b as u64,
+                        |lowered_program|::packed_op_arg_count(row.arg_a),
+                        target_origin,
+                        target_place
+                    ),
                 |lowered_program|::OP_ATOMIC_OP ->
                     value_matches_target(program, places, local_places, local_base, inst_base, current_slot, row.arg_a, target_origin, target_place, 16u64)
                         || value_matches_target(
