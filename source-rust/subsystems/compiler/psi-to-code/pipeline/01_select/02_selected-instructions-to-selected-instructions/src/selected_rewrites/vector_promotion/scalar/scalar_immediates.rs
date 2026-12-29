@@ -2,7 +2,7 @@
 // zero-extension/mask elision, and `ByteViewAddress` reassociation for
 // `vector_promotion`.
 
-use super::cleanup::{collect_used_vregs, is_pure_scalar_provenance, merge_provenance_into};
+use super::cleanup::{is_pure_scalar_provenance, merge_provenance_into};
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};
 
@@ -145,41 +145,7 @@ impl FirstFoldMap {
     }
 }
 
-/// Reusable per-block `(lhs, rhs) -> dst` table for `ByteViewAddress` reassociation.
-struct BvaTable {
-    entries: Vec<((VirtualRegisterId, VirtualRegisterId), VirtualRegisterId)>,
-}
-
-impl BvaTable {
-    fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-        }
-    }
-
-    #[inline]
-    fn clear(&mut self) {
-        self.entries.clear();
-    }
-
-    #[inline]
-    fn get(&self, key: &(VirtualRegisterId, VirtualRegisterId)) -> Option<&VirtualRegisterId> {
-        self.entries
-            .iter()
-            .find_map(|(entry_key, entry_value)| (entry_key == key).then_some(entry_value))
-    }
-
-    #[inline]
-    fn insert_first(
-        &mut self,
-        key: (VirtualRegisterId, VirtualRegisterId),
-        destination: VirtualRegisterId,
-    ) {
-        if !self.entries.iter().any(|(entry_key, _)| *entry_key == key) {
-            self.entries.push((key, destination));
-        }
-    }
-}
+use crate::aegraph::numbering::{Entry, Key, Numbers};
 
 /// Commute a conditional branch terminator after swapping `CompareI64(const_lhs, rhs)`
 /// into `CompareI64Zero(rhs)` / `CompareI64Immediate(rhs, const_lhs)`.
@@ -342,6 +308,9 @@ fn commute_branch_for_swapped_compare(
 /// Grow-only per-worker scratch recycled across every `fold_scalar_immediates` call.
 pub(crate) struct ScalarImmScratch {
     order: walk::Order,
+    use_count: StampMap<usize>,
+    external_uses: StampSet,
+    slot_values: FlatMap<FrameStorageSlotId, (u32, VirtualRegisterId)>,
     mem_access_insts: StampSet,
     global_consts: VregStampMap<u64>,
     global_masked_mod64: VregStampMap<VirtualRegisterId>,
@@ -353,13 +322,17 @@ pub(crate) struct ScalarImmScratch {
     clean_bits: VregStampMap<u8>,
     masked_mod64: VregStampMap<VirtualRegisterId>,
     linear_offset: VregStampMap<(VirtualRegisterId, u64)>,
-    indexed_bva: BvaTable,
+    numbers: ScratchArena<Entry>,
+    epoch: u32,
 }
 
 impl Default for ScalarImmScratch {
     fn default() -> Self {
         Self {
             order: walk::Order::default(),
+            use_count: StampMap::new(),
+            external_uses: StampSet::new(),
+            slot_values: FlatMap::new(),
             mem_access_insts: StampSet::new(),
             global_consts: VregStampMap::new(),
             global_masked_mod64: VregStampMap::new(),
@@ -371,7 +344,8 @@ impl Default for ScalarImmScratch {
             clean_bits: VregStampMap::new(),
             masked_mod64: VregStampMap::new(),
             linear_offset: VregStampMap::new(),
-            indexed_bva: BvaTable::new(),
+            numbers: ScratchArena::default(),
+            epoch: 0,
         }
     }
 }

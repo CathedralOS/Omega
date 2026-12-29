@@ -1240,30 +1240,98 @@ fn dce_and_copy_prop_preserves_edge_transfer_structural_observation_load64() {
         role: SelectedMemoryAccessRole::ReadPlace,
     });
 
-    super::cleanup::dce_and_copy_prop(
-        &mut function,
-        &super::SlotMap::new(),
-        &super::FlatSet::new(),
-        &super::FlatMap::new(),
-        |_| false,
-        |_| false,
-    );
+    // Exercise both paths. Without FrameAddress the pointer table, rather
+    // than the frame-slot table, sees both loads under the same key.
+    let mut pointer = function.clone();
+    pointer.blocks[0].instructions.remove(0);
+    pointer.virtual_registers[0] = entry_param_vreg(0, gpr_class, 0);
+    for mut function in [function, pointer] {
+        let mut slab = selected_instructions::SelSlab::from_selected_function(&function);
+        let mut scratch = crate::OptScratch::new(&env, &function.contracts, function.entry_block);
+        crate::promote_selected_slab(&mut slab, &mut scratch);
+        assert_eq!(slab.materialize_selected_function(), function);
+        super::cleanup::dce_and_copy_prop(
+            &mut function,
+            &super::SlotMap::new(),
+            &super::FlatSet::new(),
+            &super::FlatMap::new(),
+            |_| false,
+            |_| false,
+        );
 
-    assert!(
-        function.blocks[0]
+        assert!(
+            function.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| inst.id == SelectedInstructionId(2)),
+            "dce_and_copy_prop must preserve EdgeTransfer StructuralObservation Load64"
+        );
+        let copy_inst = function.blocks[0]
             .instructions
             .iter()
-            .any(|inst| inst.id == SelectedInstructionId(2)),
-        "dce_and_copy_prop must preserve EdgeTransfer StructuralObservation Load64"
-    );
-    let copy_inst = function.blocks[0]
-        .instructions
-        .iter()
-        .find(|inst| inst.id == SelectedInstructionId(3))
-        .expect("consumer of StructuralObservation must survive");
-    assert_eq!(
-        copy_inst.operands[0].virtual_register,
-        VirtualRegisterId(2),
-        "consumer must continue reading the StructuralObservation register"
-    );
+            .find(|inst| inst.id == SelectedInstructionId(3))
+            .expect("consumer of StructuralObservation must survive");
+        assert_eq!(
+            copy_inst.operands[0].virtual_register,
+            VirtualRegisterId(2),
+            "consumer must continue reading the StructuralObservation register"
+        );
+    }
+}
+
+#[test]
+fn scalar_walk_forwards_only_the_matching_frame_word() {
+    let fixture = SelectedIrFixture::for_target(NativeTarget::linux_x64());
+    let slot = structural_slot(1, 1);
+    for offset in [0, 8] {
+        let mut function = base_function(
+            vec![local_storage_slot(slot, 16, 8)],
+            vec![
+                result_vreg(0, fixture.gpr_class, SelectedInstructionId(0)),
+                result_vreg(1, fixture.gpr_class, SelectedInstructionId(2)),
+                result_vreg(2, fixture.gpr_class, SelectedInstructionId(3)),
+            ],
+            vec![
+                fixture.materialize_u64(0, 41, 0),
+                fixture.store64_local(1, slot, 0, 0, 3),
+                fixture.load64_local(2, slot, offset, 1),
+                fixture.instruction(
+                    3,
+                    SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
+                    fixture.keys.add_i64_immediate,
+                    &[1, 2],
+                ),
+            ],
+            SelectedInstructionId(4),
+            fixture.keys.return_unit,
+        );
+        let mut slab = selected_instructions::SelSlab::from_selected_function(&function);
+        let mut scratch = crate::OptScratch::new(
+            &fixture.environment,
+            &function.contracts,
+            function.entry_block,
+        );
+        crate::promote_selected_slab(&mut slab, &mut scratch);
+        super::scalar_immediates::fold_scalar_immediates(
+            &mut function,
+            &fixture.environment,
+            &fixture.keys,
+            |_| false,
+        );
+        assert_eq!(slab.materialize_selected_function(), function);
+        let result = function.blocks[0].instructions[3].kind;
+        if offset == 0 {
+            assert_eq!(
+                result,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(42)
+                }
+            );
+        } else {
+            assert_eq!(
+                result,
+                SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 }
+            );
+        }
+    }
 }

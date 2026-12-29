@@ -113,7 +113,8 @@ impl Rows<'_> {
     pub(super) fn visit(
         &mut self,
         index: usize,
-        mut apply: impl FnMut(usize, &mut SelectedInstruction, &mut bool),
+        use_count: &mut StampMap<usize>,
+        mut apply: impl FnMut(usize, &mut SelectedInstruction, &mut bool, &SelectedFunctionContracts),
     ) -> bool {
         let mut changed = false;
         match self {
@@ -121,16 +122,24 @@ impl Rows<'_> {
                 for (position, instruction) in
                     function.blocks[index].instructions.iter_mut().enumerate()
                 {
-                    apply(position, instruction, &mut changed);
+                    apply(position, instruction, &mut changed, &function.contracts);
+                    for operand in &instruction.operands {
+                        if matches!(
+                            operand.access,
+                            RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                        ) {
+                            *use_count.get_or_insert_with(operand.virtual_register.0, || 0) += 1;
+                        }
+                    }
                 }
             }
-            Self::Slab(slab, ..) => {
+            Self::Slab(slab, contracts, _) => {
                 let block = slab.blocks[index];
                 for position in 0..block.inst_len as usize {
                     let slot = block.inst_start as usize + position;
                     let mut instruction = slab.instruction(&slab.instructions[slot]);
                     let mut rewritten = false;
-                    apply(position, &mut instruction, &mut rewritten);
+                    apply(position, &mut instruction, &mut rewritten, contracts);
                     if rewritten {
                         // Append only the replacement's side columns. Keep the
                         // row at its existing offset and reuse its provenance.

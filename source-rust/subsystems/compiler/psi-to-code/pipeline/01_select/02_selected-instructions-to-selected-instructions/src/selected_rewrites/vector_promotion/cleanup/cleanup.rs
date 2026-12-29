@@ -291,14 +291,15 @@ fn collect_foreign_transport_into(
     ids.dedup();
 }
 
-pub(super) fn collect_used_vregs_into(function: &SelectedFunction, used: &mut StampSet) {
+#[cfg(test)]
+fn collect_used_vregs_into(function: &SelectedFunction, used: &mut StampSet) {
     collect_storage_uses(function, used);
     for block in &function.blocks {
         collect_block_uses(block, used);
     }
 }
 
-fn collect_storage_uses(function: &SelectedFunction, used: &mut StampSet) {
+pub(super) fn collect_storage_uses(function: &SelectedFunction, used: &mut StampSet) {
     used.clear();
     used.prepare_len(function.virtual_registers.len());
     for reg in &function.virtual_registers {
@@ -318,6 +319,7 @@ fn collect_storage_uses(function: &SelectedFunction, used: &mut StampSet) {
     }
 }
 
+#[cfg(test)]
 fn collect_block_uses(block: &selected_instructions::SelectedBlock, used: &mut StampSet) {
     for inst in &block.instructions {
         for operand in &inst.operands {
@@ -329,6 +331,10 @@ fn collect_block_uses(block: &selected_instructions::SelectedBlock, used: &mut S
             }
         }
     }
+    collect_terminator_uses(block, used);
+}
+
+pub(super) fn collect_terminator_uses(block: &SelectedBlock, used: &mut StampSet) {
     let term = terminator_instruction(&block.terminator);
     for operand in &term.operands {
         used.insert(operand.virtual_register.0);
@@ -342,6 +348,7 @@ fn collect_block_uses(block: &selected_instructions::SelectedBlock, used: &mut S
     }
 }
 
+#[cfg(test)]
 pub(super) fn collect_used_vregs(function: &SelectedFunction) -> StampSet {
     let mut used = StampSet::new();
     collect_used_vregs_into(function, &mut used);

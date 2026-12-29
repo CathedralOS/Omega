@@ -50,19 +50,33 @@ pub(crate) fn summarize_vzeroupper_function(
         .and_then(|row| row.operands.first())
         .map(|operand| operand.class);
 
-    let directly_dirty = function
+    // AVX byte loops can be introduced after ISel without a vector register.
+    // Fold those into the mandatory call-graph visit even on a narrow body.
+    let wide = function
+        .opt_flags()
+        .contains(selected_instructions::FunctionOptFlags::HAS_X86_WIDE);
+    let mut directly_dirty = function
         .virtual_registers
         .iter()
-        .any(|register| register.class == vec256_class)
-        || function
-            .instructions()
-            .any(|instruction| wide_vector_operation(instruction.kind));
+        .any(|register| register.class == vec256_class);
     let mut direct_callees = Vec::new();
     let mut tail_callees = Vec::new();
     let mut has_indirect_call = false;
     let mut has_vzeroupper_barrier_inst = false;
     for block in &function.blocks {
         for inst in &block.instructions {
+            if !directly_dirty {
+                directly_dirty = if wide {
+                    wide_vector_operation(inst.kind)
+                } else {
+                    matches!(
+                        inst.kind,
+                        SelectedInstructionKind::VectorZeroBytes
+                            | SelectedInstructionKind::VectorCopyBytes
+                            | SelectedInstructionKind::StreamingCopy
+                    )
+                };
+            }
             if needs_vzeroupper_before_inst(&inst.kind) {
                 has_vzeroupper_barrier_inst = true;
             }

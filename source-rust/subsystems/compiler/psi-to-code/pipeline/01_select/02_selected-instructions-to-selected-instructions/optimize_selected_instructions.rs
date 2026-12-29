@@ -27,6 +27,7 @@
 
 #[macro_use]
 extern crate selected_instruction_analyses;
+pub use selected_rewrites::vector_promotion::{OptScratch, promote_selected_slab};
 
 #[path = "src/aegraph/mod.rs"]
 pub(crate) mod aegraph;
@@ -1855,5 +1856,3 @@ mod tests {
         }
     }
 }
-
-pub use selected_rewrites::vector_promotion::{OptScratch, promote_selected_slab};

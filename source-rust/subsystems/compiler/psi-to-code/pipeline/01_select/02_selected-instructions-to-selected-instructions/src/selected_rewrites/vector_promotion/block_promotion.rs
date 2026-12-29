@@ -701,11 +701,7 @@ fn observe_operation(mut mask: u32, inst_idx: usize, inst: &SelectedInstruction)
             | SelectedInstructionKind::PackedStore64 { .. }
             | SelectedInstructionKind::PackedStore128 { .. }
             | SelectedInstructionKind::PackedStore128Frame { .. }
-    ) {
-        mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE | OP_SPLIT_STORE;
-    } else if matches!(
-        inst.kind,
-        SelectedInstructionKind::Store { byte_size: 4, .. }
+            | SelectedInstructionKind::Store { byte_size: 4, .. }
     ) {
         mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE | OP_SPLIT_STORE;
     } else if matches!(
@@ -1057,18 +1053,33 @@ pub(super) fn promote_function(
         scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
     };
     folded_ext_load_ids.clear();
-    let pre_dce = dce_scratch.run_detailed(
-        function,
-        cleanup::DceInputs {
-            slot_sizes,
-            non_escaping_slots: &pre_slot_analysis.non_escaping_slots,
-            structural_edge_read_slots: &pre_slot_analysis.structural_edge_read_slots,
-            allow_store_forwarding: true,
-            run_dse: true,
-        },
-        &multi_def_vregs.membership(),
-        &folded_ext_load_ids.membership(),
-    );
+    // Straight-line scalar bodies have no loop, edge or slot consumers
+    // requiring early deletion. Keep producer IDs stable until extraction.
+    let defer_cleanup = !multi_block
+        && !possible_loop
+        && !has_packed_op
+        && !pre_ror
+        && function.local_storage_slots.is_empty()
+        && function.memory_accesses.is_empty()
+        && function.calls.is_empty()
+        && function.boundary_settlements.is_empty()
+        && (op_mask & OP_ADDR_OR_MEM) == 0;
+    let pre_dce = if defer_cleanup {
+        Default::default()
+    } else {
+        dce_scratch.run_detailed(
+            function,
+            cleanup::DceInputs {
+                slot_sizes,
+                non_escaping_slots: &pre_slot_analysis.non_escaping_slots,
+                structural_edge_read_slots: &pre_slot_analysis.structural_edge_read_slots,
+                allow_store_forwarding: true,
+                run_dse: true,
+            },
+            &multi_def_vregs.membership(),
+            &folded_ext_load_ids.membership(),
+        )
+    };
     let pre_dce_changed = pre_dce.changed;
     mutated |= pre_dce_changed;
 
@@ -1819,7 +1830,6 @@ pub(super) fn promote_function(
             reconcile_scratch,
         );
         compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
-        op_mask = scan_function_op_mask(function);
     } else if flag_or_ccmp_folded {
         mutated = true;
         multi_def_fresh = false;
@@ -1847,16 +1857,11 @@ pub(super) fn promote_function(
             );
         }
         compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
-        op_mask = scan_function_op_mask(function);
     }
 
     if !cfg_is_acyclic {
         if !multi_def_fresh {
-            slot_analysis::collect_multi_def_vregs_into(
-                function,
-                multi_def_scratch,
-                multi_def_vregs,
-            );
+            op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
             multi_def_fresh = true;
         }
         if initial_has_probe {
@@ -1916,7 +1921,6 @@ pub(super) fn promote_function(
                 reconcile_scratch,
             );
             compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
-            op_mask = scan_function_op_mask(function);
         }
     }
 
@@ -1926,7 +1930,7 @@ pub(super) fn promote_function(
     // x86-64 Load64/Load8 into memory-operand compare/add forms, then DCE the
     // dead address producers.
     if !multi_def_fresh {
-        slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
+        op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
     }
     let folded_address = (op_mask & OP_ADDR_OR_MEM) != 0
         && (address_fold_scratch.fold_load_store_addressing_modes(
@@ -1988,36 +1992,16 @@ pub(super) fn promote_function(
             ) || function.virtual_registers.is_empty()
             {
                 (false, false)
-            } else if !(mutated || folded_address || folded_mem_alu || dirty_for_machine) {
-                let has_pure = (op_mask & OP_AEGRAPH_PURE) != 0;
-                (
-                    has_pure || (is_x86_64 && (op_mask & OP_AEGRAPH_BITWISE_ROOT) != 0),
-                    has_pure,
-                )
             } else {
-                let mut found_pure = false;
-                let mut found_bitwise = false;
-                'scan: for block in &function.blocks {
-                    for (idx, inst) in block.instructions.iter().enumerate() {
-                        if crate::aegraph::admission::might_be_pure_aegraph_kind(inst.kind) {
-                            found_pure = true;
-                            break 'scan;
-                        }
-                        if is_x86_64
-                            && idx > 0
-                            && crate::aegraph::dp_extract::bitwise::might_be_eligible_root(
-                                inst.kind,
-                            )
-                        {
-                            found_bitwise = true;
-                        }
-                    }
-                }
-                if found_pure {
-                    (true, true)
-                } else {
-                    (found_bitwise, false)
-                }
+                // A changed instruction stream can introduce candidates. Let
+                // aegraph check those against the actual per-block features
+                // once, instead of duplicating its admission scan here.
+                let pure = (op_mask & OP_AEGRAPH_PURE) != 0;
+                let changed = mutated || folded_address || folded_mem_alu || dirty_for_machine;
+                (
+                    changed || pure || (is_x86_64 && (op_mask & OP_AEGRAPH_BITWISE_ROOT) != 0),
+                    pure && !changed,
+                )
             }
         }
         #[cfg(feature = "dag-bytes")]
@@ -2147,8 +2131,7 @@ pub(super) fn promote_function(
     };
     let _ = multi_def_post_cse;
     post_fold |= elided_ext_post;
-    if post_fold {
-        mutated = true;
+    if post_fold || defer_cleanup {
         if elided_ext_post {
             slot_analysis::collect_multi_def_vregs_into(
                 function,
@@ -2158,7 +2141,7 @@ pub(super) fn promote_function(
         }
         let empty_non_escaping = FlatSet::new();
         let empty_edge_reads = FlatMap::new();
-        dce_scratch.run(
+        let deleted = dce_scratch.run(
             function,
             cleanup::DceInputs {
                 slot_sizes,
@@ -2170,6 +2153,14 @@ pub(super) fn promote_function(
             &multi_def_vregs.membership(),
             &folded_ext_load_ids.membership(),
         );
+        if !post_fold && !deleted {
+            return Ok((mutated, cfg_is_acyclic));
+        }
+        mutated = true;
+        if defer_cleanup {
+            compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
+            return Ok((mutated, cfg_is_acyclic));
+        }
         cleanup::reconcile_memory_accesses_with_scratch(
             function,
             |id| post_addr_mem_remap.get(&id),
