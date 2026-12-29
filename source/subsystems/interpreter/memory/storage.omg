@@ -16,6 +16,7 @@ use {interpreter_byte_sequences}/access/write.omg as byte_sequence_write;
 use {interpreter_numeric_imports}/numeric_imports.omg;
 use {interpreter_memory_extents}/loans_and_claims.omg;
 use {interpreter_storage_access}/storage_access.omg;
+use {storage_allocation}/allocation_ledger.omg as alloc_ledger;
 use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg;
@@ -985,6 +986,21 @@ public data MergeClaimResult [copy] {
     capacity: u64;
 }
 
+public data VmBackingSpan [copy] {
+    byte_offset: u64;
+    page_aligned: bool8;
+}
+
+public data GuestArgSpan [copy] {
+    offset: u64;
+    length: u64;
+}
+
+public data LinuxCmdlineFd [copy] {
+    is_open: bool8;
+    cursor: u64;
+}
+
 public data InterpreterState [linear] {
     entry_result: EntryResult;
     prepared_record: PreparedRecord;
@@ -1161,6 +1177,24 @@ public data InterpreterState [linear] {
     // Reusable queue for pop_frame backing-root discovery.
     backing_roots: OptionalBuffer<u64>;
 
+    // Dynamic virtual-memory (`OsPageMemory`), emulated `Allocation`, and
+    // `ProcessArguments` boundary state (all page-backed `OptionalBuffer`s).
+    vm_ledger: |alloc_ledger|::LedgerState;
+    vm_allocations: OptionalBuffer<|alloc_ledger|::AllocationEntry>;
+    vm_backing_spans: OptionalBuffer<VmBackingSpan>;
+    vm_backing_bytes: OptionalBuffer<u8>;
+    vm_backing_used: u64;
+    vm_host_addresses: OptionalBuffer<u64>;
+    vm_memory_budget_bounded: bool8;
+    vm_memory_budget_bytes: u64;
+    vm_live_allocated_bytes: u64;
+    guest_arg_bytes: OptionalBuffer<u8>;
+    guest_arg_byte_count: u64;
+    guest_arg_spans: OptionalBuffer<GuestArgSpan>;
+    guest_arg_count: u64;
+    linux_cmdline_fds: OptionalBuffer<LinuxCmdlineFd>;
+    linux_cmdline_fd_count: u64;
+
     work: |meter|::WorkMeter;
     next_root_id: u64;
 }
@@ -1244,6 +1278,14 @@ public machine create_interpreter_state(
                             activation_claim_frames: opt_empty::<ActivationFrameRange>(),
                             activation_grants: opt_empty::<ActivationGrant>(),
                             activation_descriptors: opt_empty::<ActivationDescriptor>(),
+                            vm_ledger: |alloc_ledger|::ledger_new(),
+                            vm_allocations: opt_empty::<|alloc_ledger|::AllocationEntry>(),
+                            vm_backing_spans: opt_empty::<VmBackingSpan>(),
+                            vm_backing_bytes: opt_empty::<u8>(),
+                            vm_host_addresses: opt_empty::<u64>(),
+                            guest_arg_bytes: opt_empty::<u8>(),
+                            guest_arg_spans: opt_empty::<GuestArgSpan>(),
+                            linux_cmdline_fds: opt_empty::<LinuxCmdlineFd>(),
                             ..
                         }
                     }
@@ -1308,8 +1350,22 @@ public machine release_interpreter_state(
         activation_claim_frames,
         activation_grants,
         activation_descriptors,
+        vm_allocations,
+        vm_backing_spans,
+        vm_backing_bytes,
+        vm_host_addresses,
+        guest_arg_bytes,
+        guest_arg_spans,
+        linux_cmdline_fds,
         ..
     } = move vm;
+    opt_release::<LinuxCmdlineFd>(move linux_cmdline_fds);
+    opt_release::<GuestArgSpan>(move guest_arg_spans);
+    opt_release::<u8>(move guest_arg_bytes);
+    opt_release::<u64>(move vm_host_addresses);
+    opt_release::<u8>(move vm_backing_bytes);
+    opt_release::<VmBackingSpan>(move vm_backing_spans);
+    opt_release::<|alloc_ledger|::AllocationEntry>(move vm_allocations);
     opt_release::<ActivationDescriptor>(move activation_descriptors);
     opt_release::<ActivationGrant>(move activation_grants);
     opt_release::<ActivationFrameRange>(move activation_claim_frames);
@@ -1620,6 +1676,12 @@ public machine reset_interpreter_state(
     opt_clear::<HostAdapterSlot>(@mutable vm.host_adapters);
     opt_clear::<ScalarAppEntry>(@mutable vm.scalar_apps);
     opt_clear::<u8>(@mutable vm.stdin_buf);
+    vm.vm_memory_budget_bounded = false;
+    vm.vm_memory_budget_bytes = 0u64;
+    opt_clear::<u8>(@mutable vm.guest_arg_bytes);
+    vm.guest_arg_byte_count = 0u64;
+    opt_clear::<GuestArgSpan>(@mutable vm.guest_arg_spans);
+    vm.guest_arg_count = 0u64;
     reset_run_buffers(vm);
 }
 
@@ -1710,6 +1772,15 @@ public machine reset_run_buffers(
     vm.activation_grant_count = 0u64;
     opt_clear::<ActivationDescriptor>(@mutable vm.activation_descriptors);
     vm.activation_descriptor_count = 0u64;
+    vm.vm_ledger = |alloc_ledger|::ledger_new();
+    opt_clear::<|alloc_ledger|::AllocationEntry>(@mutable vm.vm_allocations);
+    opt_clear::<VmBackingSpan>(@mutable vm.vm_backing_spans);
+    opt_clear::<u8>(@mutable vm.vm_backing_bytes);
+    vm.vm_backing_used = 0u64;
+    opt_clear::<u64>(@mutable vm.vm_host_addresses);
+    vm.vm_live_allocated_bytes = 0u64;
+    opt_clear::<LinuxCmdlineFd>(@mutable vm.linux_cmdline_fds);
+    vm.linux_cmdline_fd_count = 0u64;
 }
 
 machine choose_u64(
@@ -9644,6 +9715,103 @@ public machine clear_owned_provider_candidates(
 {
     vm.owned_provider_candidate_count = 0u64;
     opt_clear::<OwnedProviderCandidate>(@mutable vm.owned_provider_candidates);
+}
+
+public machine clear_guest_arguments(
+    vm: @mutable InterpreterState
+)
+    reaches none
+{
+    opt_clear::<u8>(@mutable vm.guest_arg_bytes);
+    vm.guest_arg_byte_count = 0u64;
+    opt_clear::<GuestArgSpan>(@mutable vm.guest_arg_spans);
+    vm.guest_arg_count = 0u64;
+}
+
+machine append_guest_arg_bytes_loop(
+    vm: @mutable InterpreterState,
+    source: @[u8],
+    base_offset: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= source.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by source.length - cursor
+{
+    let outcome: bool8 = match cursor == source.length {
+        true -> true,
+        false ->
+            match opt_set_at::<u8>(@mutable vm.guest_arg_bytes, base_offset +| cursor, source[cursor]) {
+                false -> false,
+                true -> append_guest_arg_bytes_loop(vm, source, base_offset, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine append_guest_argument(
+    vm: @mutable InterpreterState,
+    argument: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start_offset: u64 = vm.guest_arg_byte_count;
+    let argument_index: u64 = vm.guest_arg_count;
+    let outcome: bool8 = match argument.length > MAX_U64 - start_offset || argument_index == MAX_U64 {
+        true -> false,
+        false -> {
+            let needed_bytes: u64 = start_offset + argument.length;
+            match opt_ensure_len_zeroed_in_place::<u8>(@mutable vm.guest_arg_bytes, needed_bytes) && append_guest_arg_bytes_loop(
+                    vm,
+                    argument,
+                    start_offset,
+                    0u64
+                ) && opt_append_at::<GuestArgSpan>(@mutable vm.guest_arg_spans, argument_index, GuestArgSpan { offset: start_offset, length: argument.length }) {
+                false -> false,
+                true -> {
+                    vm.guest_arg_byte_count = needed_bytes;
+                    vm.guest_arg_count = argument_index + 1u64;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine clear_vm_memory_budget(
+    vm: @mutable InterpreterState
+)
+    reaches none
+{
+    vm.vm_memory_budget_bounded = false;
+    vm.vm_memory_budget_bytes = 0u64;
+}
+
+public machine set_vm_memory_budget(
+    vm: @mutable InterpreterState,
+    max_bytes: u64
+)
+    reaches none
+{
+    vm.vm_memory_budget_bounded = true;
+    vm.vm_memory_budget_bytes = max_bytes;
+}
+
+public machine vm_live_bytes(
+    vm: @InterpreterState
+) -> u64
+    reaches none
+{
+    vm.vm_live_allocated_bytes
+}
+
+public machine vm_allocation_count(
+    vm: @InterpreterState
+) -> u64
+    reaches none
+{
+    vm.vm_ledger.alloc_count
 }
 
 public machine install_owned_provider_candidate(

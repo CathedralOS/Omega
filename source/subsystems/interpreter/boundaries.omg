@@ -62,6 +62,27 @@ public const HOST_BOUNDARY_POSIX_READ_FD: u8 = 37u8;
 public const HOST_BOUNDARY_TIMER_WAIT: u8 = 38u8;
 public const HOST_BOUNDARY_FS_ERRNO: u8 = 39u8;
 public const HOST_BOUNDARY_CLOCK_READ: u8 = 40u8;
+public const HOST_BOUNDARY_VM_LINUX_MMAP: u8 = 41u8;
+public const HOST_BOUNDARY_VM_LINUX_MUNMAP: u8 = 42u8;
+public const HOST_BOUNDARY_VM_LINUX_MADVISE: u8 = 43u8;
+public const HOST_BOUNDARY_VM_DARWIN_MMAP: u8 = 44u8;
+public const HOST_BOUNDARY_VM_DARWIN_MUNMAP: u8 = 45u8;
+public const HOST_BOUNDARY_VM_WINDOWS_VIRTUAL_ALLOC: u8 = 46u8;
+public const HOST_BOUNDARY_VM_WINDOWS_VIRTUAL_FREE: u8 = 47u8;
+public const HOST_BOUNDARY_VM_READ_BYTES: u8 = 48u8;
+public const HOST_BOUNDARY_VM_WRITE_BYTES: u8 = 49u8;
+public const HOST_BOUNDARY_ALLOC_CALLOC: u8 = 50u8;
+public const HOST_BOUNDARY_ALLOC_FREE: u8 = 51u8;
+public const HOST_BOUNDARY_ALLOC_MEMSET: u8 = 52u8;
+public const HOST_BOUNDARY_ARGS_LINUX_OPENAT: u8 = 53u8;
+public const HOST_BOUNDARY_ARGS_LINUX_READ: u8 = 54u8;
+public const HOST_BOUNDARY_ARGS_LINUX_CLOSE: u8 = 55u8;
+public const HOST_BOUNDARY_ARGS_MACOS_GETPID: u8 = 56u8;
+public const HOST_BOUNDARY_ARGS_MACOS_SYSCTL: u8 = 57u8;
+public const HOST_BOUNDARY_ARGS_WIN_GET_A: u8 = 58u8;
+public const HOST_BOUNDARY_ARGS_WIN_GET_W: u8 = 59u8;
+public const HOST_BOUNDARY_ARGS_WIN_COPY_A: u8 = 60u8;
+public const HOST_BOUNDARY_ARGS_WIN_COPY_W: u8 = 61u8;
 
 public machine is_filesystem_host_kind(
     host_kind: u8
@@ -69,6 +90,22 @@ public machine is_filesystem_host_kind(
     reaches none
 {
     host_kind >= HOST_BOUNDARY_FS_OPENAT && host_kind <= HOST_BOUNDARY_FS_REALPATH
+}
+
+public machine is_virtual_memory_host_kind(
+    host_kind: u8
+) -> bool8
+    reaches none
+{
+    host_kind >= HOST_BOUNDARY_VM_LINUX_MMAP && host_kind <= HOST_BOUNDARY_ALLOC_MEMSET
+}
+
+public machine is_process_arguments_host_kind(
+    host_kind: u8
+) -> bool8
+    reaches none
+{
+    host_kind >= HOST_BOUNDARY_ARGS_LINUX_OPENAT && host_kind <= HOST_BOUNDARY_ARGS_WIN_COPY_W
 }
 
 public const HOST_C_NUMERIC_NONE: u8 = 0u8;

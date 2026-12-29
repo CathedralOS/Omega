@@ -1,0 +1,1783 @@
+// Live host boundary handlers for `OsPageMemory` / `VirtualMemory`, emulated
+// `Allocation` (`calloc`/`free`/`memset`), and `ProcessArguments` (Linux,
+// macOS, and Windows) in the Terminal Psi interpreter.
+//
+// Reuses `{storage_allocation}/allocation_ledger.omg` and
+// `{storage_allocation}/borrowed_storage_and_vm.omg` directly so address
+// alignment, overlap refusal, non-recycling retirement, and OS ABI contracts
+// stay 1:1 with `source-rust/subsystems/interpreter/host/src/execution/host_imports/`.
+
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {storage_allocation}/allocation_ledger.omg as alloc_ledger;
+use {storage_allocation}/borrowed_storage_and_vm.omg as vm_policy;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use boundaries.omg as bounds;
+use engine.omg;
+use engine/filesystem_io.omg as file;
+use instructions/values.omg as scalar_values;
+use memory/storage.omg;
+
+const PAGE_ALIGN_BYTES: u64 = 4096u64;
+const PAGE_ALIGN_MASK: u64 = 4095u64;
+const PAGE_ALIGN_ROUND_MASK: u64 = 18446744073709547520u64;
+const SIGNED_I64_MAX_U64: u64 = 9223372036854775807u64;
+const FIRST_LINUX_CMDLINE_FD: i64 = 1000i64;
+const MODELED_MACOS_PID: i32 = 1000i32;
+const WIN_CMDLINE_BASE_NARROW: u64 = 1u64;
+const WIN_CMDLINE_BASE_WIDE: u64 = 4294967296u64;
+
+data EmulatedAllocOutcome [copy] {
+    status: u8;
+    address: u64;
+}
+
+const EMULATED_ALLOC_OK: u8 = 0u8;
+const EMULATED_ALLOC_OOM: u8 = 1u8;
+const EMULATED_ALLOC_REFUSED: u8 = 2u8;
+
+machine scalar_at(
+    interpreter: @|storage|::InterpreterState,
+    index: u64
+) -> |scalar_values|::ScalarVal
+    reaches none
+{
+    let items: @[|scalar_values|::ScalarVal] = |storage|::opt_as_slice::<|scalar_values|::ScalarVal>(@interpreter.tmp_scalars);
+    transition index < items.length {
+        true -> items[index],
+        false -> |scalar_values|::zero_val()
+    }
+}
+
+machine is_u64_arg(
+    value: |scalar_values|::ScalarVal
+) -> bool8
+    reaches none
+{
+    value.tag == |scalar_values|::VAL_INT && value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64u16 && value.hi == 0u64
+}
+
+machine is_u32_arg(
+    value: |scalar_values|::ScalarVal
+) -> bool8
+    reaches none
+{
+    value.tag == |scalar_values|::VAL_INT && value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == 32u16 && value.hi == 0u64
+}
+
+machine is_i64_arg(
+    value: |scalar_values|::ScalarVal
+) -> bool8
+    reaches none
+{
+    value.tag == |scalar_values|::VAL_INT && value.sign == |places|::INT_WIRE_SIGNED && value.width_bits == 64u16
+}
+
+machine is_i32_arg(
+    value: |scalar_values|::ScalarVal
+) -> bool8
+    reaches none
+{
+    value.tag == |scalar_values|::VAL_INT && value.sign == |places|::INT_WIRE_SIGNED && value.width_bits == 32u16
+}
+
+machine is_address_or_u64_arg(
+    value: |scalar_values|::ScalarVal
+) -> bool8
+    reaches none
+{
+    value.tag == |scalar_values|::VAL_INT && value.hi == 0u64 && ((value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64u16) || value.sign == |places|::INT_WIRE_ADDRESS)
+}
+
+machine store_u64_or_address_result(
+    interpreter: @mutable |storage|::InterpreterState,
+    has_scalar_result: bool8,
+    scalar_result_id: u64,
+    scalar_result_type: |places|::ScalarTypeWire,
+    value: u64
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |engine|::OpOutcome = match !has_scalar_result {
+        true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 }),
+        false -> {
+            let valid_type: bool8 = scalar_result_type.tag == |places|::SCALAR_INTEGER && ((scalar_result_type.sub_tag == |places|::INT_WIRE_UNSIGNED
+                && scalar_result_type.width_bits == 64u16) || scalar_result_type.sub_tag == |places|::INT_WIRE_ADDRESS);
+            match !valid_type {
+                true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 }),
+                false -> {
+                    let encoded: |scalar_values|::ScalarVal = match scalar_result_type.sub_tag == |places|::INT_WIRE_ADDRESS {
+                        true ->
+                            |scalar_values|::ScalarVal {
+                                tag: |scalar_values|::VAL_INT,
+                                sign: |places|::INT_WIRE_ADDRESS,
+                                width_bits: |scalar_values|::effective_width(|places|::INT_WIRE_ADDRESS, scalar_result_type.width_bits),
+                                lo: value,
+                                hi: 0u64,
+                                qualifications: 0u64
+                            },
+                        false -> |scalar_values|::u64_val(value)
+                    };
+                    match |storage|::frame_set_scalar(interpreter, scalar_result_id, encoded) {
+                        true -> |engine|::cont_op(),
+                        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 })
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine store_signed_result(
+    interpreter: @mutable |storage|::InterpreterState,
+    has_scalar_result: bool8,
+    scalar_result_id: u64,
+    scalar_result_type: |places|::ScalarTypeWire,
+    expected_bits: u16,
+    value: i64
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |engine|::OpOutcome = match !has_scalar_result || scalar_result_type.tag != |places|::SCALAR_INTEGER || scalar_result_type.sub_tag != |places|::INT_WIRE_SIGNED
+            || scalar_result_type.width_bits != expected_bits {
+        true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 }),
+        false -> |file|::store_fs_result(interpreter, true, scalar_result_id, scalar_result_type, value)
+    };
+    outcome
+}
+
+machine shift_backing_spans_right_loop(
+    spans: @mutable [|storage|::VmBackingSpan],
+    position: u64,
+    cursor: u64
+)
+    requires position <= cursor && cursor < spans.length
+    reaches none
+    terminates by cursor - position
+{
+    match cursor == position {
+        true -> {},
+        false -> {
+            spans[cursor] = spans[cursor - 1u64];
+            shift_backing_spans_right_loop(spans, position, cursor - 1u64)
+        }
+    };
+}
+
+machine find_allocation_position_loop(
+    allocs: @[|alloc_ledger|::AllocationEntry],
+    count: u64,
+    address: u64,
+    cursor: u64
+) -> u64
+    requires cursor <= count && count <= allocs.length
+    reaches none
+    terminates by count - cursor
+{
+    transition {
+        cursor == count -> count,
+        allocs[cursor].address == address -> cursor,
+        _ -> find_allocation_position_loop(allocs, count, address, cursor + 1u64)
+    }
+}
+
+machine commit_emulated_allocation(
+    interpreter: @mutable |storage|::InterpreterState,
+    count: u64,
+    width: u64,
+    issuer: u64,
+    page_aligned: bool8
+) -> EmulatedAllocOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let refused: EmulatedAllocOutcome = EmulatedAllocOutcome { status: EMULATED_ALLOC_REFUSED, address: 0u64 };
+    let out_of_memory: EmulatedAllocOutcome = EmulatedAllocOutcome { status: EMULATED_ALLOC_OOM, address: 0u64 };
+    let outcome: EmulatedAllocOutcome = match count > 1073741824u64 || width > 1073741824u64 {
+        true -> refused,
+        false -> {
+            let length: u64 = count * width;
+            let budget_exceeded: bool8 = interpreter.vm_memory_budget_bounded && (interpreter.vm_live_allocated_bytes > interpreter.vm_memory_budget_bytes
+                || length > interpreter.vm_memory_budget_bytes - interpreter.vm_live_allocated_bytes);
+            let old_count: u64 = interpreter.vm_ledger.alloc_count;
+            let backing_offset: u64 = interpreter.vm_backing_used;
+            match {
+                budget_exceeded -> out_of_memory,
+                old_count == |storage|::MAX_U64 || length > |storage|::MAX_U64 - backing_offset -> out_of_memory,
+                !|storage|::opt_ensure_len_zeroed_in_place::<|alloc_ledger|::AllocationEntry>(@mutable interpreter.vm_allocations, old_count + 1u64) || !|storage|::opt_ensure_len_zeroed_in_place::<|storage|::VmBackingSpan>(@mutable interpreter.vm_backing_spans, old_count + 1u64) || !|storage|::opt_ensure_len_zeroed_in_place::<u8>(@mutable interpreter.vm_backing_bytes, backing_offset + length) ->
+                    out_of_memory,
+                _ -> {
+                    mutable base_state: |alloc_ledger|::LedgerState = interpreter.vm_ledger;
+                    let align_ok: bool8 = match page_aligned {
+                        false -> true,
+                        true -> {
+                            let raw_next: u64 = match base_state.next_address < PAGE_ALIGN_BYTES {
+                                true -> PAGE_ALIGN_BYTES,
+                                false -> base_state.next_address
+                            };
+                            match raw_next > |storage|::MAX_U64 - PAGE_ALIGN_MASK {
+                                true -> false,
+                                false -> {
+                                    base_state.next_address = (raw_next + PAGE_ALIGN_MASK) & PAGE_ALIGN_ROUND_MASK;
+                                    true
+                                }
+                            }
+                        }
+                    };
+                    match !align_ok {
+                        true -> refused,
+                        false ->
+                            commit_emulated_allocation_body_helper(
+                                interpreter,
+                                base_state,
+                                count,
+                                width,
+                                length,
+                                issuer,
+                                old_count,
+                                backing_offset,
+                                page_aligned
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data ReleaseOutcome [copy] {
+    ledger_err: u8;
+    released_length: u64;
+}
+
+machine opt_allocate_ledger(
+    base_state: |alloc_ledger|::LedgerState,
+    allocations: @mutable |storage|::OptionalBuffer<|alloc_ledger|::AllocationEntry>,
+    host_addresses: @|storage|::OptionalBuffer<u64>,
+    count: u64,
+    width: u64,
+    issuer: u64
+) -> |alloc_ledger|::AllocateResult
+    reaches none
+{
+    let outcome: |alloc_ledger|::AllocateResult = match @mutable allocations.inner {
+        |storage|::OptionalBufferInner::Empty -> |alloc_ledger|::AllocateResult {
+                err: |alloc_ledger|::LEDGER_ERR_CAPACITY,
+                address: 0u64,
+                state: base_state
+            },
+        |storage|::OptionalBufferInner::Live { buffer } -> {
+            let allocs_mut: @mutable [|alloc_ledger|::AllocationEntry] = |dynamic_buffer|::as_mut_slice::<|alloc_ledger|::AllocationEntry>(@mutable buffer);
+            match @host_addresses.inner {
+                |storage|::OptionalBufferInner::Empty -> |alloc_ledger|::allocate(base_state, allocs_mut, @host_addresses.empty[..], count, width, issuer),
+                |storage|::OptionalBufferInner::Live { buffer as host_buffer } ->
+                    |alloc_ledger|::allocate(base_state, allocs_mut, |dynamic_buffer|::as_slice::<u64>(host_buffer), count, width, issuer)
+            }
+        }
+    };
+    outcome
+}
+
+machine find_allocated_position(
+    allocations: @|storage|::OptionalBuffer<|alloc_ledger|::AllocationEntry>,
+    alloc_count: u64,
+    address: u64
+) -> u64
+    reaches none
+{
+    let allocs_ro: @[|alloc_ledger|::AllocationEntry] = |storage|::opt_as_slice::<|alloc_ledger|::AllocationEntry>(allocations);
+    let outcome: u64 = match alloc_count <= allocs_ro.length {
+        true -> find_allocation_position_loop(allocs_ro, alloc_count, address, 0u64),
+        false -> alloc_count
+    };
+    outcome
+}
+
+machine opt_insert_backing_span(
+    backing_spans: @mutable |storage|::OptionalBuffer<|storage|::VmBackingSpan>,
+    inserted_pos: u64,
+    old_count: u64,
+    backing_offset: u64,
+    page_aligned: bool8
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match @mutable backing_spans.inner {
+        |storage|::OptionalBufferInner::Empty -> false,
+        |storage|::OptionalBufferInner::Live { buffer } -> {
+            let spans_mut: @mutable [|storage|::VmBackingSpan] = |dynamic_buffer|::as_mut_slice::<|storage|::VmBackingSpan>(@mutable buffer);
+            match inserted_pos <= old_count && old_count < spans_mut.length {
+                false -> false,
+                true -> {
+                    shift_backing_spans_right_loop(spans_mut, inserted_pos, old_count);
+                    spans_mut[inserted_pos] = |storage|::VmBackingSpan { byte_offset: backing_offset, page_aligned: page_aligned };
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine opt_release_ledger_entry(
+    allocations: @mutable |storage|::OptionalBuffer<|alloc_ledger|::AllocationEntry>,
+    backing_spans: @|storage|::OptionalBuffer<|storage|::VmBackingSpan>,
+    count: u64,
+    address: u64,
+    check_extent: bool8,
+    expected_length: u64,
+    require_page_aligned: bool8
+) -> ReleaseOutcome
+    reaches none
+{
+    let spans_ro: @[|storage|::VmBackingSpan] = |storage|::opt_as_slice::<|storage|::VmBackingSpan>(backing_spans);
+    let outcome: ReleaseOutcome = match @mutable allocations.inner {
+        |storage|::OptionalBufferInner::Empty -> ReleaseOutcome {
+                ledger_err: |alloc_ledger|::LEDGER_ERR_UNKNOWN_FREE,
+                released_length: 0u64
+            },
+        |storage|::OptionalBufferInner::Live { buffer } -> {
+            let allocs_mut: @mutable [|alloc_ledger|::AllocationEntry] = |dynamic_buffer|::as_mut_slice::<|alloc_ledger|::AllocationEntry>(@mutable buffer);
+            match count > allocs_mut.length || count > spans_ro.length {
+                true -> ReleaseOutcome {
+                        ledger_err: |alloc_ledger|::LEDGER_ERR_UNKNOWN_FREE,
+                        released_length: 0u64
+                    },
+                false -> {
+                    let entry_pos: u64 = find_allocation_position_loop(@allocs_mut[..], count, address, 0u64);
+                    match entry_pos >= count {
+                        true -> ReleaseOutcome {
+                                ledger_err: |alloc_ledger|::LEDGER_ERR_UNKNOWN_FREE,
+                                released_length: 0u64
+                            },
+                        false -> {
+                            let saved_length: u64 = allocs_mut[entry_pos].length;
+                            let aligned_ok: bool8 = !require_page_aligned || spans_ro[entry_pos].page_aligned;
+                            match !aligned_ok {
+                                true -> ReleaseOutcome {
+                                        ledger_err: |alloc_ledger|::LEDGER_ERR_UNKNOWN_FREE,
+                                        released_length: 0u64
+                                    },
+                                false -> {
+                                    let err: u8 = match check_extent {
+                                        true -> |alloc_ledger|::release_mapping(allocs_mut, count, address, expected_length),
+                                        false -> |alloc_ledger|::release(allocs_mut, count, address)
+                                    };
+                                    match err == |alloc_ledger|::LEDGER_OK {
+                                        true -> ReleaseOutcome {
+                                                ledger_err: |alloc_ledger|::LEDGER_OK,
+                                                released_length: saved_length
+                                            },
+                                        false -> ReleaseOutcome { ledger_err: err, released_length: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine commit_emulated_allocation_body_helper(
+    interpreter: @mutable |storage|::InterpreterState,
+    base_state: |alloc_ledger|::LedgerState,
+    count: u64,
+    width: u64,
+    length: u64,
+    issuer: u64,
+    old_count: u64,
+    backing_offset: u64,
+    page_aligned: bool8
+) -> EmulatedAllocOutcome
+    requires length <= |storage|::MAX_U64 - backing_offset
+    reaches none
+{
+    let out_of_memory: EmulatedAllocOutcome = EmulatedAllocOutcome { status: EMULATED_ALLOC_OOM, address: 0u64 };
+    let refused: EmulatedAllocOutcome = EmulatedAllocOutcome { status: EMULATED_ALLOC_REFUSED, address: 0u64 };
+    let allocated: |alloc_ledger|::AllocateResult = opt_allocate_ledger(
+        base_state,
+        @mutable interpreter.vm_allocations,
+        @interpreter.vm_host_addresses,
+        count,
+        width,
+        issuer
+    );
+    let outcome: EmulatedAllocOutcome = match allocated.err != |alloc_ledger|::LEDGER_OK {
+        true ->
+            match allocated.err == |alloc_ledger|::LEDGER_ERR_CAPACITY {
+                true -> out_of_memory,
+                false -> refused
+            },
+        false -> {
+            let inserted_pos: u64 = find_allocated_position(@interpreter.vm_allocations, allocated.state.alloc_count, allocated.address);
+            let span_written: bool8 = opt_insert_backing_span(@mutable interpreter.vm_backing_spans, inserted_pos, old_count, backing_offset, page_aligned);
+            match !span_written {
+                true -> refused,
+                false -> {
+                    interpreter.vm_ledger = allocated.state;
+                    interpreter.vm_backing_used = backing_offset + length;
+                    interpreter.vm_live_allocated_bytes = interpreter.vm_live_allocated_bytes +| length;
+                    EmulatedAllocOutcome { status: EMULATED_ALLOC_OK, address: allocated.address }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine release_emulated_allocation(
+    interpreter: @mutable |storage|::InterpreterState,
+    address: u64,
+    check_extent: bool8,
+    expected_length: u64,
+    require_page_aligned: bool8
+) -> ReleaseOutcome
+    reaches none
+{
+    let outcome: ReleaseOutcome = match require_page_aligned && ((address & PAGE_ALIGN_MASK) != 0u64) {
+        true -> ReleaseOutcome {
+                ledger_err: |alloc_ledger|::LEDGER_ERR_UNKNOWN_FREE,
+                released_length: 0u64
+            },
+        false ->
+            match !check_extent && address == 0u64 {
+                true -> ReleaseOutcome { ledger_err: |alloc_ledger|::LEDGER_OK, released_length: 0u64 },
+                false -> {
+                    let count: u64 = interpreter.vm_ledger.alloc_count;
+                    let released: ReleaseOutcome = opt_release_ledger_entry(
+                        @mutable interpreter.vm_allocations,
+                        @interpreter.vm_backing_spans,
+                        count,
+                        address,
+                        check_extent,
+                        expected_length,
+                        require_page_aligned
+                    );
+                    match released.ledger_err == |alloc_ledger|::LEDGER_OK {
+                        true -> {
+                            interpreter.vm_live_allocated_bytes = interpreter.vm_live_allocated_bytes -| released.released_length;
+                            released
+                        },
+                        false -> released
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+data BackingSliceLookup [copy] {
+    found: bool8;
+    backing_offset: u64;
+}
+
+machine resolve_live_backing_offset(
+    interpreter: @|storage|::InterpreterState,
+    address: u64,
+    length: u64
+) -> BackingSliceLookup
+    reaches none
+{
+    let miss: BackingSliceLookup = BackingSliceLookup { found: false, backing_offset: 0u64 };
+    let count: u64 = interpreter.vm_ledger.alloc_count;
+    let allocs: @[|alloc_ledger|::AllocationEntry] = |storage|::opt_as_slice::<|alloc_ledger|::AllocationEntry>(@interpreter.vm_allocations);
+    let spans: @[|storage|::VmBackingSpan] = |storage|::opt_as_slice::<|storage|::VmBackingSpan>(@interpreter.vm_backing_spans);
+    let bytes: @[u8] = |storage|::opt_as_slice::<u8>(@interpreter.vm_backing_bytes);
+    let outcome: BackingSliceLookup = match count > allocs.length || count > spans.length {
+        true -> miss,
+        false -> {
+            let found: |alloc_ledger|::RangeLookupResult = |alloc_ledger|::backing_for_range(allocs, count, address, length);
+            match !found.found || found.index >= count {
+                true -> miss,
+                false -> {
+                    let entry: |alloc_ledger|::AllocationEntry = allocs[found.index];
+                    let span: |storage|::VmBackingSpan = spans[found.index];
+                    match entry.retired || address < entry.address {
+                        true -> miss,
+                        false -> {
+                            let relative: u64 = address - entry.address;
+                            match relative > |storage|::MAX_U64 - span.byte_offset {
+                                true -> miss,
+                                false -> {
+                                    let absolute_offset: u64 = span.byte_offset + relative;
+                                    match absolute_offset > bytes.length || length > bytes.length - absolute_offset {
+                                        true -> miss,
+                                        false -> BackingSliceLookup { found: true, backing_offset: absolute_offset }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine fill_backing_bytes_loop(
+    backing: @mutable [u8],
+    offset: u64,
+    length: u64,
+    fill_byte: u8,
+    cursor: u64
+)
+    requires offset <= backing.length && length <= backing.length - offset && cursor <= length
+    reaches none
+    terminates by length - cursor
+{
+    match cursor == length {
+        true -> {},
+        false -> {
+            backing[offset + cursor] = fill_byte;
+            fill_backing_bytes_loop(backing, offset, length, fill_byte, cursor + 1u64)
+        }
+    };
+}
+
+machine copy_backing_to_place_step(
+    interpreter: @mutable |storage|::InterpreterState,
+    destination: |storage|::PlaceBinding,
+    backing_offset: u64,
+    cursor: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let bytes: @[u8] = |storage|::opt_as_slice::<u8>(@interpreter.vm_backing_bytes);
+    let outcome: bool8 = match backing_offset > bytes.length || cursor >= bytes.length - backing_offset {
+        true -> false,
+        false -> {
+            let byte_value: u8 = bytes[backing_offset + cursor];
+            |storage|::write_place_byte_at(interpreter, destination, cursor, byte_value)
+        }
+    };
+    outcome
+}
+
+machine copy_backing_to_place_loop(
+    interpreter: @mutable |storage|::InterpreterState,
+    destination: |storage|::PlaceBinding,
+    backing_offset: u64,
+    length: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by length - cursor
+{
+    let outcome: bool8 = match cursor == length {
+        true -> true,
+        false ->
+            match copy_backing_to_place_step(interpreter, destination, backing_offset, cursor) {
+                false -> false,
+                true -> copy_backing_to_place_loop(interpreter, destination, backing_offset, length, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine copy_place_to_backing_step(
+    semantic: @[u8],
+    interpreter: @mutable |storage|::InterpreterState,
+    source: |storage|::PlaceBinding,
+    backing_offset: u64,
+    cursor: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let read_byte: |storage|::ScalarLookupResult = |storage|::read_place_byte_at(semantic, interpreter, source, cursor);
+    let outcome: bool8 = match !read_byte.found || read_byte.val.lo > 255u64 {
+        true -> false,
+        false -> |storage|::opt_set_at::<u8>(@mutable interpreter.vm_backing_bytes, backing_offset +| cursor, read_byte.val.lo as u8)
+    };
+    outcome
+}
+
+machine copy_place_to_backing_loop(
+    semantic: @[u8],
+    interpreter: @mutable |storage|::InterpreterState,
+    source: |storage|::PlaceBinding,
+    backing_offset: u64,
+    length: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by length - cursor
+{
+    let outcome: bool8 = match cursor == length {
+        true -> true,
+        false ->
+            match copy_place_to_backing_step(semantic, interpreter, source, backing_offset, cursor) {
+                false -> false,
+                true -> copy_place_to_backing_loop(semantic, interpreter, source, backing_offset, length, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine place_byte_length(
+    interpreter: @|storage|::InterpreterState,
+    place: |storage|::PlaceBinding
+) -> u64
+    reaches none
+{
+    transition place.kind == |storage|::PLACE_HOME && place.len == 0u64 {
+        true -> |storage|::lookup_array_extent(interpreter, place.type_id),
+        false -> place.len
+    }
+}
+
+machine resolved_byte_place(
+    interpreter: @|storage|::InterpreterState,
+    index: u64
+) -> |storage|::PlaceBinding
+    reaches none
+{
+    mutable place: |storage|::PlaceBinding = |file|::place_at(interpreter, index);
+    place.len = place_byte_length(interpreter, place);
+    place
+}
+
+machine exec_virtual_memory_or_alloc(
+    semantic: @[u8],
+    interpreter: @mutable |storage|::InterpreterState,
+    boundary_id: u64,
+    host_kind: u8,
+    scalar_count: u64,
+    structural_count: u64,
+    has_scalar_result: bool8,
+    scalar_result_id: u64,
+    scalar_result_type: |places|::ScalarTypeWire,
+    has_place_result: bool8
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let malformed: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 });
+    let refused: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::SynchronizationRefused);
+    let outcome: |engine|::OpOutcome = match has_place_result {
+        true -> malformed,
+        false ->
+            match host_kind {
+                |bounds|::HOST_BOUNDARY_VM_LINUX_MMAP -> {
+                    let arg0: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    let arg1: |scalar_values|::ScalarVal = scalar_at(interpreter, 1u64);
+                    let arg2: |scalar_values|::ScalarVal = scalar_at(interpreter, 2u64);
+                    let arg3: |scalar_values|::ScalarVal = scalar_at(interpreter, 3u64);
+                    let arg4: |scalar_values|::ScalarVal = scalar_at(interpreter, 4u64);
+                    let arg5: |scalar_values|::ScalarVal = scalar_at(interpreter, 5u64);
+                    match scalar_count != 6u64 || structural_count != 0u64 || !is_u64_arg(arg0) || !is_u64_arg(arg1) || !is_u64_arg(arg2) || !is_u64_arg(arg3)
+                            || !is_i64_arg(arg4) || !is_u64_arg(arg5) {
+                        true -> malformed,
+                        false -> {
+                            let decision: |vm_policy|::VirtualMemoryDecision = |vm_policy|::evaluate_virtual_memory_request(
+                                |vm_policy|::VM_OP_LINUX_MMAP,
+                                arg0.lo,
+                                arg1.lo,
+                                |file|::scalar_i64(interpreter, 2u64),
+                                |file|::scalar_i64(interpreter, 3u64),
+                                |file|::scalar_i64(interpreter, 4u64),
+                                |file|::scalar_i64(interpreter, 5u64)
+                            );
+                            match decision.decision_kind != |vm_policy|::VM_DECISION_ALLOCATE {
+                                true ->
+                                    store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 64u16, decision.fallback_status),
+                                false -> {
+                                    let allocated: EmulatedAllocOutcome = commit_emulated_allocation(interpreter, arg1.lo, 1u64, boundary_id, true);
+                                    match {
+                                        allocated.status == EMULATED_ALLOC_OOM ->
+                                            store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 64u16, -12i64),
+                                        allocated.status == EMULATED_ALLOC_OK ->
+                                            match allocated.address > SIGNED_I64_MAX_U64 {
+                                                true -> refused,
+                                                false ->
+                                                    store_signed_result(
+                                                        interpreter,
+                                                        has_scalar_result,
+                                                        scalar_result_id,
+                                                        scalar_result_type,
+                                                        64u16,
+                                                        allocated.address as i64
+                                                    )
+                                            },
+                                        _ -> refused
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                |bounds|::HOST_BOUNDARY_VM_LINUX_MUNMAP -> {
+                    let arg0: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    let arg1: |scalar_values|::ScalarVal = scalar_at(interpreter, 1u64);
+                    match scalar_count != 2u64 || structural_count != 0u64 || !is_u64_arg(arg0) || !is_u64_arg(arg1) {
+                        true -> malformed,
+                        false ->
+                            match arg0.lo == 0u64 || arg1.lo == 0u64 {
+                                true -> store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 64u16, -22i64),
+                                false -> {
+                                    let released: ReleaseOutcome = release_emulated_allocation(interpreter, arg0.lo, true, arg1.lo, true);
+                                    match released.ledger_err == |alloc_ledger|::LEDGER_OK {
+                                        true -> store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 64u16, 0i64),
+                                        false -> refused
+                                    }
+                                }
+                            }
+                    }
+                },
+                |bounds|::HOST_BOUNDARY_VM_LINUX_MADVISE -> {
+                    let arg0: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    let arg1: |scalar_values|::ScalarVal = scalar_at(interpreter, 1u64);
+                    let arg2: |scalar_values|::ScalarVal = scalar_at(interpreter, 2u64);
+                    match scalar_count != 3u64 || structural_count != 0u64 || !is_u64_arg(arg0) || !is_u64_arg(arg1) || !is_i32_arg(arg2) {
+                        true -> malformed,
+                        false -> store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 64u16, -38i64)
+                    }
+                },
+                |bounds|::HOST_BOUNDARY_VM_DARWIN_MMAP -> {
+                    let arg0: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    let arg1: |scalar_values|::ScalarVal = scalar_at(interpreter, 1u64);
+                    let arg2: |scalar_values|::ScalarVal = scalar_at(interpreter, 2u64);
+                    let arg3: |scalar_values|::ScalarVal = scalar_at(interpreter, 3u64);
+                    let arg4: |scalar_values|::ScalarVal = scalar_at(interpreter, 4u64);
+                    let arg5: |scalar_values|::ScalarVal = scalar_at(interpreter, 5u64);
+                    match scalar_count != 6u64 || structural_count != 0u64 || !is_u64_arg(arg0) || !is_u64_arg(arg1) || !is_i32_arg(arg2) || !is_i32_arg(arg3)
+                            || !is_i32_arg(arg4) || !is_i64_arg(arg5) {
+                        true -> malformed,
+                        false -> {
+                            let decision: |vm_policy|::VirtualMemoryDecision = |vm_policy|::evaluate_virtual_memory_request(
+                                |vm_policy|::VM_OP_DARWIN_MMAP,
+                                arg0.lo,
+                                arg1.lo,
+                                |file|::scalar_i32(interpreter, 2u64) as i64,
+                                |file|::scalar_i32(interpreter, 3u64) as i64,
+                                |file|::scalar_i32(interpreter, 4u64) as i64,
+                                |file|::scalar_i64(interpreter, 5u64)
+                            );
+                            match decision.decision_kind != |vm_policy|::VM_DECISION_ALLOCATE {
+                                true -> store_u64_or_address_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, |storage|::MAX_U64),
+                                false -> {
+                                    let allocated: EmulatedAllocOutcome = commit_emulated_allocation(interpreter, arg1.lo, 1u64, boundary_id, true);
+                                    match {
+                                        allocated.status == EMULATED_ALLOC_OOM ->
+                                            store_u64_or_address_result(
+                                                interpreter,
+                                                has_scalar_result,
+                                                scalar_result_id,
+                                                scalar_result_type,
+                                                |storage|::MAX_U64
+                                            ),
+                                        allocated.status == EMULATED_ALLOC_OK ->
+                                            store_u64_or_address_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, allocated.address),
+                                        _ -> refused
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                |bounds|::HOST_BOUNDARY_VM_DARWIN_MUNMAP -> {
+                    let arg0: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    let arg1: |scalar_values|::ScalarVal = scalar_at(interpreter, 1u64);
+                    match scalar_count != 2u64 || structural_count != 0u64 || !is_u64_arg(arg0) || !is_u64_arg(arg1) {
+                        true -> malformed,
+                        false ->
+                            match arg0.lo == 0u64 || arg1.lo == 0u64 {
+                                true -> store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 32u16, -1i64),
+                                false -> {
+                                    let released: ReleaseOutcome = release_emulated_allocation(interpreter, arg0.lo, true, arg1.lo, true);
+                                    match released.ledger_err == |alloc_ledger|::LEDGER_OK {
+                                        true -> store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 32u16, 0i64),
+                                        false -> refused
+                                    }
+                                }
+                            }
+                    }
+                },
+                |bounds|::HOST_BOUNDARY_VM_WINDOWS_VIRTUAL_ALLOC -> {
+                    let arg0: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    let arg1: |scalar_values|::ScalarVal = scalar_at(interpreter, 1u64);
+                    let arg2: |scalar_values|::ScalarVal = scalar_at(interpreter, 2u64);
+                    let arg3: |scalar_values|::ScalarVal = scalar_at(interpreter, 3u64);
+                    match scalar_count != 4u64 || structural_count != 0u64 || !is_u64_arg(arg0) || !is_u64_arg(arg1) || !is_u32_arg(arg2) || !is_u32_arg(arg3) {
+                        true -> malformed,
+                        false -> {
+                            let decision: |vm_policy|::VirtualMemoryDecision = |vm_policy|::evaluate_virtual_memory_request(
+                                |vm_policy|::VM_OP_WINDOWS_VIRTUAL_ALLOC,
+                                arg0.lo,
+                                arg1.lo,
+                                (arg2.lo & 4294967295u64) as i64,
+                                (arg3.lo & 4294967295u64) as i64,
+                                0i64,
+                                0i64
+                            );
+                            match decision.decision_kind != |vm_policy|::VM_DECISION_ALLOCATE {
+                                true -> store_u64_or_address_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 0u64),
+                                false -> {
+                                    let allocated: EmulatedAllocOutcome = commit_emulated_allocation(interpreter, arg1.lo, 1u64, boundary_id, true);
+                                    match {
+                                        allocated.status == EMULATED_ALLOC_OOM ->
+                                            store_u64_or_address_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 0u64),
+                                        allocated.status == EMULATED_ALLOC_OK ->
+                                            store_u64_or_address_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, allocated.address),
+                                        _ -> refused
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                |bounds|::HOST_BOUNDARY_VM_WINDOWS_VIRTUAL_FREE -> {
+                    let arg0: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    let arg1: |scalar_values|::ScalarVal = scalar_at(interpreter, 1u64);
+                    let arg2: |scalar_values|::ScalarVal = scalar_at(interpreter, 2u64);
+                    match scalar_count != 3u64 || structural_count != 0u64 || !is_u64_arg(arg0) || !is_u64_arg(arg1) || !is_u32_arg(arg2) {
+                        true -> malformed,
+                        false ->
+                            match arg0.lo == 0u64 || arg1.lo != 0u64 || (arg2.lo & 4294967295u64) != 32768u64 {
+                                true -> store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 32u16, 0i64),
+                                false -> {
+                                    let released: ReleaseOutcome = release_emulated_allocation(interpreter, arg0.lo, false, 0u64, true);
+                                    match released.ledger_err == |alloc_ledger|::LEDGER_OK {
+                                        true -> store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 32u16, 1i64),
+                                        false -> refused
+                                    }
+                                }
+                            }
+                    }
+                },
+                |bounds|::HOST_BOUNDARY_VM_READ_BYTES -> {
+                    let address_arg: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    let destination: |storage|::PlaceBinding = resolved_byte_place(interpreter, 0u64);
+                    let writable: bool8 = destination.access != |tags|::ACCESS_SHARED_BORROW && destination.kind != |storage|::PLACE_BYTES_SEMANTIC;
+                    match scalar_count != 1u64 || structural_count != 1u64 || !is_address_or_u64_arg(address_arg) || !writable {
+                        true -> malformed,
+                        false -> {
+                            let lookup: BackingSliceLookup = resolve_live_backing_offset(interpreter, address_arg.lo, destination.len);
+                            match !lookup.found {
+                                true -> refused,
+                                false ->
+                                    match !copy_backing_to_place_loop(interpreter, destination, lookup.backing_offset, destination.len, 0u64) {
+                                        true -> malformed,
+                                        false ->
+                                            match has_scalar_result {
+                                                true -> store_u64_or_address_result(interpreter, true, scalar_result_id, scalar_result_type, destination.len),
+                                                false -> |engine|::cont_op()
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                },
+                |bounds|::HOST_BOUNDARY_VM_WRITE_BYTES -> {
+                    let address_arg: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    let source: |storage|::PlaceBinding = resolved_byte_place(interpreter, 0u64);
+                    match scalar_count != 1u64 || structural_count != 1u64 || !is_address_or_u64_arg(address_arg) || source.kind == |storage|::PLACE_EMPTY {
+                        true -> malformed,
+                        false -> {
+                            let lookup: BackingSliceLookup = resolve_live_backing_offset(interpreter, address_arg.lo, source.len);
+                            match !lookup.found {
+                                true -> refused,
+                                false ->
+                                    match !copy_place_to_backing_loop(semantic, interpreter, source, lookup.backing_offset, source.len, 0u64) {
+                                        true -> malformed,
+                                        false ->
+                                            match has_scalar_result {
+                                                true -> store_u64_or_address_result(interpreter, true, scalar_result_id, scalar_result_type, source.len),
+                                                false -> |engine|::cont_op()
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                },
+                |bounds|::HOST_BOUNDARY_ALLOC_CALLOC -> {
+                    let count_arg: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    let width_arg: |scalar_values|::ScalarVal = scalar_at(interpreter, 1u64);
+                    match scalar_count != 2u64 || structural_count != 0u64 || !is_u64_arg(count_arg) || !is_u64_arg(width_arg) {
+                        true -> malformed,
+                        false -> {
+                            let allocated: EmulatedAllocOutcome = commit_emulated_allocation(interpreter, count_arg.lo, width_arg.lo, boundary_id, false);
+                            match {
+                                allocated.status == EMULATED_ALLOC_OOM ->
+                                    store_u64_or_address_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 0u64),
+                                allocated.status == EMULATED_ALLOC_OK ->
+                                    store_u64_or_address_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, allocated.address),
+                                _ -> refused
+                            }
+                        }
+                    }
+                },
+                |bounds|::HOST_BOUNDARY_ALLOC_FREE -> {
+                    let address_arg: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    match scalar_count != 1u64 || structural_count != 0u64 || has_scalar_result || !is_address_or_u64_arg(address_arg) {
+                        true -> malformed,
+                        false -> {
+                            let released: ReleaseOutcome = release_emulated_allocation(interpreter, address_arg.lo, false, 0u64, false);
+                            match released.ledger_err == |alloc_ledger|::LEDGER_OK {
+                                true -> |engine|::cont_op(),
+                                false -> refused
+                            }
+                        }
+                    }
+                },
+                |bounds|::HOST_BOUNDARY_ALLOC_MEMSET -> {
+                    let address_arg: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    let fill_arg: |scalar_values|::ScalarVal = scalar_at(interpreter, 1u64);
+                    let length_arg: |scalar_values|::ScalarVal = scalar_at(interpreter, 2u64);
+                    match scalar_count != 3u64 || structural_count != 0u64 || !is_address_or_u64_arg(address_arg) || !is_i32_arg(fill_arg) || !is_u64_arg(length_arg) {
+                        true -> malformed,
+                        false -> {
+                            let lookup: BackingSliceLookup = resolve_live_backing_offset(interpreter, address_arg.lo, length_arg.lo);
+                            match !lookup.found {
+                                true -> refused,
+                                false -> {
+                                    let fill_byte: u8 = (fill_arg.lo & 255u64) as u8;
+                                    let written: bool8 = match @mutable interpreter.vm_backing_bytes.inner {
+                                        |storage|::OptionalBufferInner::Empty -> length_arg.lo == 0u64,
+                                        |storage|::OptionalBufferInner::Live { buffer } -> {
+                                            let slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffer);
+                                            match lookup.backing_offset <= slice.length && length_arg.lo <= slice.length - lookup.backing_offset {
+                                                false -> false,
+                                                true -> {
+                                                    fill_backing_bytes_loop(slice, lookup.backing_offset, length_arg.lo, fill_byte, 0u64);
+                                                    true
+                                                }
+                                            }
+                                        }
+                                    };
+                                    match !written {
+                                        true -> refused,
+                                        false ->
+                                            match has_scalar_result {
+                                                true -> store_u64_or_address_result(interpreter, true, scalar_result_id, scalar_result_type, address_arg.lo),
+                                                false -> |engine|::cont_op()
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> |engine|::yield_op(|engine|::RunEvent::Unavailable)
+            }
+    };
+    outcome
+}
+
+// ============================================================================
+// ProcessArguments boundary handlers (Linux / macOS / Windows)
+// ============================================================================
+
+machine path_byte_matches_at(
+    semantic: @[u8],
+    interpreter: @|storage|::InterpreterState,
+    place: |storage|::PlaceBinding,
+    cursor: u64,
+    expected_byte: u8
+) -> bool8
+    reaches none
+{
+    let actual: |storage|::ScalarLookupResult = |storage|::read_place_byte_at(semantic, interpreter, place, cursor);
+    actual.found && actual.val.lo == (expected_byte as u64)
+}
+
+machine path_ends_at(
+    semantic: @[u8],
+    interpreter: @|storage|::InterpreterState,
+    place: |storage|::PlaceBinding,
+    cursor: u64
+) -> bool8
+    reaches none
+{
+    let terminator: |storage|::ScalarLookupResult = |storage|::read_place_byte_at(semantic, interpreter, place, cursor);
+    !terminator.found || terminator.val.lo == 0u64
+}
+
+machine path_matches_proc_cmdline_loop(
+    semantic: @[u8],
+    interpreter: @|storage|::InterpreterState,
+    place: |storage|::PlaceBinding,
+    expected: @[u8],
+    cursor: u64
+) -> bool8
+    requires cursor <= expected.length
+    reaches none
+    terminates by expected.length - cursor
+{
+    let outcome: bool8 = match cursor == expected.length {
+        true -> path_ends_at(semantic, interpreter, place, cursor),
+        false ->
+            match path_byte_matches_at(semantic, interpreter, place, cursor, expected[cursor]) {
+                false -> false,
+                true -> path_matches_proc_cmdline_loop(semantic, interpreter, place, expected, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine out_buf_append_byte(
+    interpreter: @mutable |storage|::InterpreterState,
+    byte_value: u8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let position: u64 = interpreter.out_len;
+    let outcome: bool8 = match position < |storage|::MAX_U64 && |storage|::opt_ensure_len_zeroed_in_place::<u8>(@mutable interpreter.out_buf, position + 1u64)
+            && |storage|::opt_set_at::<u8>(@mutable interpreter.out_buf, position, byte_value) {
+        false -> false,
+        true -> {
+            interpreter.out_len = position + 1u64;
+            true
+        }
+    };
+    outcome
+}
+
+machine out_buf_append_slice_loop(
+    interpreter: @mutable |storage|::InterpreterState,
+    source: @[u8],
+    cursor: u64
+) -> bool8
+    requires cursor <= source.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by source.length - cursor
+{
+    let outcome: bool8 = match cursor == source.length {
+        true -> true,
+        false ->
+            match out_buf_append_byte(interpreter, source[cursor]) {
+                false -> false,
+                true -> out_buf_append_slice_loop(interpreter, source, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine out_buf_append_guest_arg_byte_step(
+    interpreter: @mutable |storage|::InterpreterState,
+    start_offset: u64,
+    cursor: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let arg_bytes: @[u8] = |storage|::opt_as_slice::<u8>(@interpreter.guest_arg_bytes);
+    let outcome: bool8 = match start_offset > arg_bytes.length || cursor >= arg_bytes.length - start_offset {
+        true -> false,
+        false -> {
+            let byte_value: u8 = arg_bytes[start_offset + cursor];
+            out_buf_append_byte(interpreter, byte_value)
+        }
+    };
+    outcome
+}
+
+machine out_buf_append_guest_arg_bytes_loop(
+    interpreter: @mutable |storage|::InterpreterState,
+    start_offset: u64,
+    length: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by length - cursor
+{
+    let outcome: bool8 = match cursor == length {
+        true -> true,
+        false ->
+            match out_buf_append_guest_arg_byte_step(interpreter, start_offset, cursor) {
+                false -> false,
+                true -> out_buf_append_guest_arg_bytes_loop(interpreter, start_offset, length, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine out_buf_append_nul_arg_step(
+    interpreter: @mutable |storage|::InterpreterState,
+    arg_index: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let spans: @[|storage|::GuestArgSpan] = |storage|::opt_as_slice::<|storage|::GuestArgSpan>(@interpreter.guest_arg_spans);
+    let outcome: bool8 = match arg_index >= spans.length {
+        true -> false,
+        false -> {
+            let span: |storage|::GuestArgSpan = spans[arg_index];
+            out_buf_append_guest_arg_bytes_loop(interpreter, span.offset, span.length, 0u64) && out_buf_append_byte(interpreter, 0u8)
+        }
+    };
+    outcome
+}
+
+machine out_buf_append_nul_args_loop(
+    interpreter: @mutable |storage|::InterpreterState,
+    arg_index: u64,
+    arg_count: u64
+) -> bool8
+    requires arg_index <= arg_count
+    reaches |virtual_memory|::OsPageMemory
+    terminates by arg_count - arg_index
+{
+    let outcome: bool8 = match arg_index == arg_count {
+        true -> true,
+        false ->
+            match out_buf_append_nul_arg_step(interpreter, arg_index) {
+                false -> false,
+                true -> out_buf_append_nul_args_loop(interpreter, arg_index + 1u64, arg_count)
+            }
+    };
+    outcome
+}
+
+machine stage_linux_proc_cmdline(
+    interpreter: @mutable |storage|::InterpreterState
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    interpreter.out_len = 0u64;
+    out_buf_append_slice_loop(interpreter, "omega-program", 0u64) && out_buf_append_byte(interpreter, 0u8) && out_buf_append_nul_args_loop(
+        interpreter,
+        0u64,
+        interpreter.guest_arg_count
+    )
+}
+
+machine stage_macos_procargs2(
+    interpreter: @mutable |storage|::InterpreterState
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    interpreter.out_len = 0u64;
+    let total_argc: u32 = match interpreter.guest_arg_count >= 4294967294u64 {
+        true -> 4294967295u32,
+        false -> (interpreter.guest_arg_count + 1u64) as u32
+    };
+    out_buf_append_byte(interpreter, (total_argc & 255u32) as u8) && out_buf_append_byte(interpreter, ((total_argc >> 8u32) & 255u32) as u8) && out_buf_append_byte(
+        interpreter,
+        ((total_argc >> 16u32) & 255u32) as u8
+    ) && out_buf_append_byte(interpreter, ((total_argc >> 24u32) & 255u32) as u8) && out_buf_append_slice_loop(interpreter, "omega-program", 0u64)
+        && out_buf_append_byte(interpreter, 0u8) && out_buf_append_slice_loop(interpreter, "omega-program", 0u64) && out_buf_append_byte(interpreter, 0u8)
+        && out_buf_append_nul_args_loop(interpreter, 0u64, interpreter.guest_arg_count)
+}
+
+machine arg_needs_windows_quotes_loop(
+    arg_bytes: @[u8],
+    start_offset: u64,
+    length: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= length
+    reaches none
+    terminates by length - cursor
+{
+    transition {
+        cursor == length -> false,
+        start_offset > arg_bytes.length || cursor >= arg_bytes.length - start_offset -> false,
+        arg_bytes[start_offset + cursor] == 32u8 || arg_bytes[start_offset + cursor] == 9u8 -> true,
+        _ -> arg_needs_windows_quotes_loop(arg_bytes, start_offset, length, cursor + 1u64)
+    }
+}
+
+machine out_buf_append_win_arg_step(
+    interpreter: @mutable |storage|::InterpreterState,
+    arg_index: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let spans: @[|storage|::GuestArgSpan] = |storage|::opt_as_slice::<|storage|::GuestArgSpan>(@interpreter.guest_arg_spans);
+    let outcome: bool8 = match arg_index >= spans.length {
+        true -> false,
+        false -> {
+            let span: |storage|::GuestArgSpan = spans[arg_index];
+            let needs_quotes: bool8 = span.length == 0u64 || arg_needs_windows_quotes_loop(
+                |storage|::opt_as_slice::<u8>(@interpreter.guest_arg_bytes),
+                span.offset,
+                span.length,
+                0u64
+            );
+            match needs_quotes {
+                true ->
+                    out_buf_append_byte(interpreter, 32u8) && out_buf_append_byte(interpreter, 34u8) && out_buf_append_guest_arg_bytes_loop(
+                        interpreter,
+                        span.offset,
+                        span.length,
+                        0u64
+                    ) && out_buf_append_byte(interpreter, 34u8),
+                false -> out_buf_append_byte(interpreter, 32u8) && out_buf_append_guest_arg_bytes_loop(interpreter, span.offset, span.length, 0u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine out_buf_append_win_args_loop(
+    interpreter: @mutable |storage|::InterpreterState,
+    arg_index: u64,
+    arg_count: u64
+) -> bool8
+    requires arg_index <= arg_count
+    reaches |virtual_memory|::OsPageMemory
+    terminates by arg_count - arg_index
+{
+    let outcome: bool8 = match arg_index == arg_count {
+        true -> true,
+        false ->
+            match out_buf_append_win_arg_step(interpreter, arg_index) {
+                false -> false,
+                true -> out_buf_append_win_args_loop(interpreter, arg_index + 1u64, arg_count)
+            }
+    };
+    outcome
+}
+
+machine stage_windows_cmdline_narrow(
+    interpreter: @mutable |storage|::InterpreterState
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    interpreter.out_len = 0u64;
+    out_buf_append_slice_loop(interpreter, "omega-program", 0u64) && out_buf_append_win_args_loop(interpreter, 0u64, interpreter.guest_arg_count)
+        && out_buf_append_byte(interpreter, 0u8)
+}
+
+machine copy_out_slice_to_place_step(
+    interpreter: @mutable |storage|::InterpreterState,
+    destination: |storage|::PlaceBinding,
+    source_offset: u64,
+    cursor: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let staged: @[u8] = |storage|::opt_as_slice::<u8>(@interpreter.out_buf);
+    let outcome: bool8 = match source_offset > staged.length || cursor >= staged.length - source_offset {
+        true -> false,
+        false -> {
+            let byte_value: u8 = staged[source_offset + cursor];
+            |storage|::write_place_byte_at(interpreter, destination, cursor, byte_value)
+        }
+    };
+    outcome
+}
+
+machine copy_out_slice_to_place_loop(
+    interpreter: @mutable |storage|::InterpreterState,
+    destination: |storage|::PlaceBinding,
+    source_offset: u64,
+    count: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= count
+    reaches |virtual_memory|::OsPageMemory
+    terminates by count - cursor
+{
+    let outcome: bool8 = match cursor == count {
+        true -> true,
+        false ->
+            match copy_out_slice_to_place_step(interpreter, destination, source_offset, cursor) {
+                false -> false,
+                true -> copy_out_slice_to_place_loop(interpreter, destination, source_offset, count, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine copy_out_utf16_to_place_step(
+    interpreter: @mutable |storage|::InterpreterState,
+    destination: |storage|::PlaceBinding,
+    source_unit_offset: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= 2147483647u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let staged: @[u8] = |storage|::opt_as_slice::<u8>(@interpreter.out_buf);
+    let outcome: bool8 = match source_unit_offset > staged.length || cursor >= staged.length - source_unit_offset {
+        true -> false,
+        false -> {
+            let ascii_byte: u8 = staged[source_unit_offset + cursor];
+            let dst_byte_offset: u64 = cursor * 2u64;
+            |storage|::write_place_byte_at(interpreter, destination, dst_byte_offset, ascii_byte) && |storage|::write_place_byte_at(
+                interpreter,
+                destination,
+                dst_byte_offset + 1u64,
+                0u8
+            )
+        }
+    };
+    outcome
+}
+
+machine copy_out_utf16_to_place_loop(
+    interpreter: @mutable |storage|::InterpreterState,
+    destination: |storage|::PlaceBinding,
+    source_unit_offset: u64,
+    unit_count: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= unit_count && unit_count <= 2147483647u64
+    reaches |virtual_memory|::OsPageMemory
+    terminates by unit_count - cursor
+{
+    let outcome: bool8 = match cursor == unit_count {
+        true -> true,
+        false ->
+            match copy_out_utf16_to_place_step(interpreter, destination, source_unit_offset, cursor) {
+                false -> false,
+                true -> copy_out_utf16_to_place_loop(interpreter, destination, source_unit_offset, unit_count, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine find_closed_linux_fd_loop(
+    slots: @[|storage|::LinuxCmdlineFd],
+    count: u64,
+    cursor: u64
+) -> u64
+    requires cursor <= count && count <= slots.length
+    reaches none
+    terminates by count - cursor
+{
+    transition {
+        cursor == count -> count,
+        !slots[cursor].is_open -> cursor,
+        _ -> find_closed_linux_fd_loop(slots, count, cursor + 1u64)
+    }
+}
+
+machine read_le_u32_from_place(
+    semantic: @[u8],
+    interpreter: @|storage|::InterpreterState,
+    place: |storage|::PlaceBinding,
+    byte_offset: u64
+) -> |storage|::ScalarLookupResult
+    requires byte_offset <= 18446744073709551612u64
+    reaches none
+{
+    let b0: |storage|::ScalarLookupResult = |storage|::read_place_byte_at(semantic, interpreter, place, byte_offset);
+    let b1: |storage|::ScalarLookupResult = |storage|::read_place_byte_at(semantic, interpreter, place, byte_offset + 1u64);
+    let b2: |storage|::ScalarLookupResult = |storage|::read_place_byte_at(semantic, interpreter, place, byte_offset + 2u64);
+    let b3: |storage|::ScalarLookupResult = |storage|::read_place_byte_at(semantic, interpreter, place, byte_offset + 3u64);
+    let outcome: |storage|::ScalarLookupResult = match b0.found && b1.found && b2.found && b3.found {
+        false -> |storage|::ScalarLookupResult { found: false, val: |scalar_values|::zero_val() },
+        true -> {
+            let combined: u64 = (b0.val.lo & 255u64) | ((b1.val.lo & 255u64) << 8u64) | ((b2.val.lo & 255u64) << 16u64) | ((b3.val.lo & 255u64) << 24u64);
+            |storage|::ScalarLookupResult { found: true, val: |scalar_values|::u64_val(combined) }
+        }
+    };
+    outcome
+}
+
+machine read_le_u64_from_place(
+    semantic: @[u8],
+    interpreter: @|storage|::InterpreterState,
+    place: |storage|::PlaceBinding
+) -> |storage|::ScalarLookupResult
+    reaches none
+{
+    let lo_res: |storage|::ScalarLookupResult = read_le_u32_from_place(semantic, interpreter, place, 0u64);
+    let hi_res: |storage|::ScalarLookupResult = read_le_u32_from_place(semantic, interpreter, place, 4u64);
+    let outcome: |storage|::ScalarLookupResult = match lo_res.found && hi_res.found {
+        false -> |storage|::ScalarLookupResult { found: false, val: |scalar_values|::zero_val() },
+        true -> |storage|::ScalarLookupResult {
+                found: true,
+                val: |scalar_values|::u64_val(lo_res.val.lo | ((hi_res.val.lo & 4294967295u64) << 32u64))
+            }
+    };
+    outcome
+}
+
+machine write_le_u64_to_place(
+    interpreter: @mutable |storage|::InterpreterState,
+    place: |storage|::PlaceBinding,
+    value: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |storage|::write_place_byte_at(interpreter, place, 0u64, (value & 255u64) as u8) && |storage|::write_place_byte_at(
+        interpreter,
+        place,
+        1u64,
+        ((value >> 8u64) & 255u64) as u8
+    ) && |storage|::write_place_byte_at(interpreter, place, 2u64, ((value >> 16u64) & 255u64) as u8) && |storage|::write_place_byte_at(
+        interpreter,
+        place,
+        3u64,
+        ((value >> 24u64) & 255u64) as u8
+    ) && |storage|::write_place_byte_at(interpreter, place, 4u64, ((value >> 32u64) & 255u64) as u8) && |storage|::write_place_byte_at(
+        interpreter,
+        place,
+        5u64,
+        ((value >> 40u64) & 255u64) as u8
+    ) && |storage|::write_place_byte_at(interpreter, place, 6u64, ((value >> 48u64) & 255u64) as u8) && |storage|::write_place_byte_at(
+        interpreter,
+        place,
+        7u64,
+        ((value >> 56u64) & 255u64) as u8
+    )
+}
+
+machine exec_process_arguments(
+    semantic: @[u8],
+    interpreter: @mutable |storage|::InterpreterState,
+    host_kind: u8,
+    scalar_count: u64,
+    structural_count: u64,
+    has_scalar_result: bool8,
+    scalar_result_id: u64,
+    scalar_result_type: |places|::ScalarTypeWire,
+    has_place_result: bool8
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let malformed: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 112u8 });
+    let refused: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::SynchronizationRefused);
+    let outcome: |engine|::OpOutcome = match has_place_result {
+        true -> malformed,
+        false ->
+            match host_kind {
+                |bounds|::HOST_BOUNDARY_ARGS_LINUX_OPENAT -> {
+                    let arg0: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    let arg1: |scalar_values|::ScalarVal = scalar_at(interpreter, 1u64);
+                    let arg2: |scalar_values|::ScalarVal = scalar_at(interpreter, 2u64);
+                    let path_place: |storage|::PlaceBinding = resolved_byte_place(interpreter, 0u64);
+                    match scalar_count != 3u64 || structural_count != 1u64 || !is_i32_arg(arg0) || !is_i32_arg(arg1) || !is_i32_arg(arg2) || path_place.kind == |storage|::PLACE_EMPTY {
+                        true -> malformed,
+                        false -> {
+                            let dirfd: i32 = |file|::scalar_i32(interpreter, 0u64);
+                            let flags: i32 = |file|::scalar_i32(interpreter, 1u64);
+                            let mode: i32 = |file|::scalar_i32(interpreter, 2u64);
+                            match dirfd != -100i32 || flags != 0i32 || mode != 0i32 {
+                                true -> refused,
+                                false ->
+                                    match !path_matches_proc_cmdline_loop(semantic, interpreter, path_place, "/proc/self/cmdline", 0u64) {
+                                        true -> store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 32u16, -2i64),
+                                        false -> {
+                                            let current_count: u64 = interpreter.linux_cmdline_fd_count;
+                                            let slots_ro: @[|storage|::LinuxCmdlineFd] = |storage|::opt_as_slice::<|storage|::LinuxCmdlineFd>(@interpreter.linux_cmdline_fds);
+                                            let reuse_pos: u64 = match current_count <= slots_ro.length {
+                                                true -> find_closed_linux_fd_loop(slots_ro, current_count, 0u64),
+                                                false -> current_count
+                                            };
+                                            let target_count: u64 = match reuse_pos < current_count {
+                                                true -> current_count,
+                                                false -> current_count +| 1u64
+                                            };
+                                            match target_count > 2147482647u64 || reuse_pos > 2147482646u64 || !|storage|::opt_ensure_len_zeroed_in_place::<|storage|::LinuxCmdlineFd>(
+                                                    @mutable interpreter.linux_cmdline_fds,
+                                                    target_count
+                                                ) || !|storage|::opt_set_at::<|storage|::LinuxCmdlineFd>(
+                                                    @mutable interpreter.linux_cmdline_fds,
+                                                    reuse_pos,
+                                                    |storage|::LinuxCmdlineFd { is_open: true, cursor: 0u64 }
+                                                ) {
+                                                true -> store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 32u16, -24i64),
+                                                false -> {
+                                                    interpreter.linux_cmdline_fd_count = target_count;
+                                                    let fd_val: i64 = FIRST_LINUX_CMDLINE_FD + (reuse_pos as i64);
+                                                    store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 32u16, fd_val)
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                },
+                |bounds|::HOST_BOUNDARY_ARGS_LINUX_READ -> {
+                    let fd_arg: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    let destination: |storage|::PlaceBinding = resolved_byte_place(interpreter, 0u64);
+                    let writable: bool8 = destination.access != |tags|::ACCESS_SHARED_BORROW && destination.kind != |storage|::PLACE_BYTES_SEMANTIC;
+                    match scalar_count != 1u64 || structural_count != 1u64 || !is_i32_arg(fd_arg) || !writable {
+                        true -> malformed,
+                        false -> {
+                            let fd_val: i64 = |file|::scalar_i32(interpreter, 0u64) as i64;
+                            let count: u64 = interpreter.linux_cmdline_fd_count;
+                            let slots: @[|storage|::LinuxCmdlineFd] = |storage|::opt_as_slice::<|storage|::LinuxCmdlineFd>(@interpreter.linux_cmdline_fds);
+                            let slot_valid: bool8 = fd_val >= FIRST_LINUX_CMDLINE_FD && ((fd_val - FIRST_LINUX_CMDLINE_FD) as u64) < count && ((fd_val - FIRST_LINUX_CMDLINE_FD) as u64) < slots.length;
+                            match !slot_valid {
+                                true -> store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 64u16, -9i64),
+                                false -> {
+                                    let slot_index: u64 = (fd_val - FIRST_LINUX_CMDLINE_FD) as u64;
+                                    let slot: |storage|::LinuxCmdlineFd = slots[slot_index];
+                                    match !slot.is_open {
+                                        true -> store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 64u16, -9i64),
+                                        false ->
+                                            match !stage_linux_proc_cmdline(interpreter) {
+                                                true -> malformed,
+                                                false -> {
+                                                    let total_len: u64 = interpreter.out_len;
+                                                    let remaining: u64 = match slot.cursor >= total_len {
+                                                        true -> 0u64,
+                                                        false -> total_len - slot.cursor
+                                                    };
+                                                    let copy_len: u64 = match remaining <= destination.len {
+                                                        true -> remaining,
+                                                        false -> destination.len
+                                                    };
+                                                    match copy_len > SIGNED_I64_MAX_U64 || !copy_out_slice_to_place_loop(
+                                                            interpreter,
+                                                            destination,
+                                                            slot.cursor,
+                                                            copy_len,
+                                                            0u64
+                                                        ) || !|storage|::opt_set_at::<|storage|::LinuxCmdlineFd>(
+                                                            @mutable interpreter.linux_cmdline_fds,
+                                                            slot_index,
+                                                            |storage|::LinuxCmdlineFd { is_open: true, cursor: slot.cursor + copy_len }
+                                                        ) {
+                                                        true -> malformed,
+                                                        false ->
+                                                            store_signed_result(
+                                                                interpreter,
+                                                                has_scalar_result,
+                                                                scalar_result_id,
+                                                                scalar_result_type,
+                                                                64u16,
+                                                                copy_len as i64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                |bounds|::HOST_BOUNDARY_ARGS_LINUX_CLOSE -> {
+                    let fd_arg: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    match scalar_count != 1u64 || structural_count != 0u64 || !is_i32_arg(fd_arg) {
+                        true -> malformed,
+                        false -> {
+                            let fd_val: i64 = |file|::scalar_i32(interpreter, 0u64) as i64;
+                            let count: u64 = interpreter.linux_cmdline_fd_count;
+                            let slots: @[|storage|::LinuxCmdlineFd] = |storage|::opt_as_slice::<|storage|::LinuxCmdlineFd>(@interpreter.linux_cmdline_fds);
+                            let slot_valid: bool8 = fd_val >= FIRST_LINUX_CMDLINE_FD && ((fd_val - FIRST_LINUX_CMDLINE_FD) as u64) < count && ((fd_val - FIRST_LINUX_CMDLINE_FD) as u64) < slots.length;
+                            match !slot_valid {
+                                true -> store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 32u16, -9i64),
+                                false -> {
+                                    let slot_index: u64 = (fd_val - FIRST_LINUX_CMDLINE_FD) as u64;
+                                    match !slots[slot_index].is_open {
+                                        true -> store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 32u16, -9i64),
+                                        false ->
+                                            match !|storage|::opt_set_at::<|storage|::LinuxCmdlineFd>(
+                                                    @mutable interpreter.linux_cmdline_fds,
+                                                    slot_index,
+                                                    |storage|::LinuxCmdlineFd { is_open: false, cursor: 0u64 }
+                                                ) {
+                                                true -> malformed,
+                                                false -> store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 32u16, 0i64)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                |bounds|::HOST_BOUNDARY_ARGS_MACOS_GETPID ->
+                    match scalar_count != 0u64 || structural_count != 0u64 {
+                        true -> malformed,
+                        false -> store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 32u16, MODELED_MACOS_PID as i64)
+                    },
+                |bounds|::HOST_BOUNDARY_ARGS_MACOS_SYSCTL -> {
+                    let namelen_arg: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    let newp_arg: |scalar_values|::ScalarVal = scalar_at(interpreter, 1u64);
+                    let newlen_arg: |scalar_values|::ScalarVal = scalar_at(interpreter, 2u64);
+                    let mib_place: |storage|::PlaceBinding = resolved_byte_place(interpreter, 0u64);
+                    let oldp_place: |storage|::PlaceBinding = resolved_byte_place(interpreter, 1u64);
+                    let oldlenp_place: |storage|::PlaceBinding = resolved_byte_place(interpreter, 2u64);
+                    let writable_outputs: bool8 = oldp_place.access != |tags|::ACCESS_SHARED_BORROW && oldp_place.kind != |storage|::PLACE_BYTES_SEMANTIC
+                        && oldlenp_place.access != |tags|::ACCESS_SHARED_BORROW && oldlenp_place.kind != |storage|::PLACE_BYTES_SEMANTIC;
+                    match scalar_count != 3u64 || structural_count != 3u64 || !is_u32_arg(namelen_arg) || !is_u64_arg(newp_arg) || !is_u64_arg(newlen_arg)
+                            || mib_place.kind == |storage|::PLACE_EMPTY || !writable_outputs || mib_place.len < 12u64 || oldlenp_place.len < 8u64 {
+                        true -> malformed,
+                        false -> {
+                            let mib0: |storage|::ScalarLookupResult = read_le_u32_from_place(semantic, interpreter, mib_place, 0u64);
+                            let mib1: |storage|::ScalarLookupResult = read_le_u32_from_place(semantic, interpreter, mib_place, 4u64);
+                            let mib2: |storage|::ScalarLookupResult = read_le_u32_from_place(semantic, interpreter, mib_place, 8u64);
+                            let req_cap: |storage|::ScalarLookupResult = read_le_u64_from_place(semantic, interpreter, oldlenp_place);
+                            let valid_query: bool8 = namelen_arg.lo == 3u64 && newp_arg.lo == 0u64 && newlen_arg.lo == 0u64 && mib0.found && mib1.found
+                                && mib2.found && req_cap.found && mib0.val.lo == 1u64 && mib1.val.lo == 49u64 && mib2.val.lo == (MODELED_MACOS_PID as u64);
+                            match !valid_query {
+                                true -> store_signed_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 32u16, -1i64),
+                                false ->
+                                    match !stage_macos_procargs2(interpreter) {
+                                        true -> malformed,
+                                        false -> {
+                                            let payload_len: u64 = interpreter.out_len;
+                                            let clamped_cap: u64 = match req_cap.val.lo <= oldp_place.len {
+                                                true -> req_cap.val.lo,
+                                                false -> oldp_place.len
+                                            };
+                                            match payload_len > clamped_cap {
+                                                true ->
+                                                    match !write_le_u64_to_place(interpreter, oldlenp_place, payload_len) {
+                                                        true -> malformed,
+                                                        false ->
+                                                            store_signed_result(
+                                                                interpreter,
+                                                                has_scalar_result,
+                                                                scalar_result_id,
+                                                                scalar_result_type,
+                                                                32u16,
+                                                                -1i64
+                                                            )
+                                                    },
+                                                false ->
+                                                    match !copy_out_slice_to_place_loop(interpreter, oldp_place, 0u64, payload_len, 0u64) || !write_le_u64_to_place(
+                                                            interpreter,
+                                                            oldlenp_place,
+                                                            payload_len
+                                                        ) {
+                                                        true -> malformed,
+                                                        false ->
+                                                            store_signed_result(
+                                                                interpreter,
+                                                                has_scalar_result,
+                                                                scalar_result_id,
+                                                                scalar_result_type,
+                                                                32u16,
+                                                                0i64
+                                                            )
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                },
+                |bounds|::HOST_BOUNDARY_ARGS_WIN_GET_A ->
+                    match scalar_count != 0u64 || structural_count != 0u64 {
+                        true -> malformed,
+                        false -> store_u64_or_address_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, WIN_CMDLINE_BASE_NARROW)
+                    },
+                |bounds|::HOST_BOUNDARY_ARGS_WIN_GET_W ->
+                    match scalar_count != 0u64 || structural_count != 0u64 {
+                        true -> malformed,
+                        false -> store_u64_or_address_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, WIN_CMDLINE_BASE_WIDE)
+                    },
+                |bounds|::HOST_BOUNDARY_ARGS_WIN_COPY_A -> {
+                    let source_arg: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    let max_len_arg: |scalar_values|::ScalarVal = scalar_at(interpreter, 1u64);
+                    let destination: |storage|::PlaceBinding = resolved_byte_place(interpreter, 0u64);
+                    let writable: bool8 = destination.access != |tags|::ACCESS_SHARED_BORROW && destination.kind != |storage|::PLACE_BYTES_SEMANTIC;
+                    let max_len_i32: i32 = |file|::scalar_i32(interpreter, 1u64);
+                    match scalar_count != 2u64 || structural_count != 1u64 || !is_u64_arg(source_arg) || !is_i32_arg(max_len_arg) || !writable
+                            || max_len_i32 <= 0i32 {
+                        true -> malformed,
+                        false ->
+                            match !stage_windows_cmdline_narrow(interpreter) {
+                                true -> malformed,
+                                false -> {
+                                    let payload_len: u64 = interpreter.out_len;
+                                    match source_arg.lo < WIN_CMDLINE_BASE_NARROW {
+                                        true -> store_u64_or_address_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 0u64),
+                                        false -> {
+                                            let byte_offset: u64 = source_arg.lo - WIN_CMDLINE_BASE_NARROW;
+                                            match byte_offset >= payload_len {
+                                                true -> store_u64_or_address_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 0u64),
+                                                false -> {
+                                                    let tail_without_nul: u64 = (payload_len - 1u64) -| byte_offset;
+                                                    let max_chars: u64 = (max_len_i32 as u64) - 1u64;
+                                                    let copy_len: u64 = match tail_without_nul <= max_chars {
+                                                        true -> tail_without_nul,
+                                                        false -> max_chars
+                                                    };
+                                                    let write_len: u64 = copy_len + 1u64;
+                                                    match write_len > destination.len || !copy_out_slice_to_place_loop(
+                                                            interpreter,
+                                                            destination,
+                                                            byte_offset,
+                                                            copy_len,
+                                                            0u64
+                                                        ) || !|storage|::write_place_byte_at(interpreter, destination, copy_len, 0u8) {
+                                                        true -> malformed,
+                                                        false ->
+                                                            store_u64_or_address_result(
+                                                                interpreter,
+                                                                has_scalar_result,
+                                                                scalar_result_id,
+                                                                scalar_result_type,
+                                                                source_arg.lo
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                },
+                |bounds|::HOST_BOUNDARY_ARGS_WIN_COPY_W -> {
+                    let source_arg: |scalar_values|::ScalarVal = scalar_at(interpreter, 0u64);
+                    let max_len_arg: |scalar_values|::ScalarVal = scalar_at(interpreter, 1u64);
+                    let destination: |storage|::PlaceBinding = resolved_byte_place(interpreter, 0u64);
+                    let writable: bool8 = destination.access != |tags|::ACCESS_SHARED_BORROW && destination.kind != |storage|::PLACE_BYTES_SEMANTIC;
+                    let max_len_i32: i32 = |file|::scalar_i32(interpreter, 1u64);
+                    match scalar_count != 2u64 || structural_count != 1u64 || !is_u64_arg(source_arg) || !is_i32_arg(max_len_arg) || !writable
+                            || max_len_i32 <= 0i32 {
+                        true -> malformed,
+                        false ->
+                            match !stage_windows_cmdline_narrow(interpreter) {
+                                true -> malformed,
+                                false -> {
+                                    let payload_units: u64 = interpreter.out_len;
+                                    match source_arg.lo < WIN_CMDLINE_BASE_WIDE || (((source_arg.lo - WIN_CMDLINE_BASE_WIDE) & 1u64) != 0u64) {
+                                        true -> store_u64_or_address_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 0u64),
+                                        false -> {
+                                            let unit_offset: u64 = (source_arg.lo - WIN_CMDLINE_BASE_WIDE) / 2u64;
+                                            match unit_offset >= payload_units {
+                                                true -> store_u64_or_address_result(interpreter, has_scalar_result, scalar_result_id, scalar_result_type, 0u64),
+                                                false -> {
+                                                    let tail_units_without_nul: u64 = (payload_units - 1u64) -| unit_offset;
+                                                    let max_units: u64 = (max_len_i32 as u64) - 1u64;
+                                                    let copy_units: u64 = match tail_units_without_nul <= max_units {
+                                                        true -> tail_units_without_nul,
+                                                        false -> max_units
+                                                    };
+                                                    match copy_units > 2147483647u64 {
+                                                        true -> malformed,
+                                                        false -> {
+                                                            let write_bytes: u64 = (copy_units + 1u64) * 2u64;
+                                                            match write_bytes > destination.len || !copy_out_utf16_to_place_loop(
+                                                                    interpreter,
+                                                                    destination,
+                                                                    unit_offset,
+                                                                    copy_units,
+                                                                    0u64
+                                                                ) || !|storage|::write_place_byte_at(interpreter, destination, copy_units * 2u64, 0u8)
+                                                                    || !|storage|::write_place_byte_at(interpreter, destination, copy_units * 2u64 + 1u64, 0u8) {
+                                                                true -> malformed,
+                                                                false ->
+                                                                    store_u64_or_address_result(
+                                                                        interpreter,
+                                                                        has_scalar_result,
+                                                                        scalar_result_id,
+                                                                        scalar_result_type,
+                                                                        source_arg.lo
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                },
+                _ -> |engine|::yield_op(|engine|::RunEvent::Unavailable)
+            }
+    };
+    outcome
+}

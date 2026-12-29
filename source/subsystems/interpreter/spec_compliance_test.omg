@@ -1873,3 +1873,944 @@ public machine test_reference_field_store_and_write_only_loan_traversal(
         1u8
     ) in |engine|::RunEvent::Malformed);
 }
+
+// ============================================================================
+// 9. WC-I1: Active wire op 158 (`BorrowAt` bounded slice) strict validation
+// ============================================================================
+
+machine i64_type(
+) -> |places|::ScalarTypeWire {
+    |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_SIGNED,
+        width_bits: 64u16,
+        contract_id: 0u64
+    }
+}
+
+machine address_type(
+) -> |places|::ScalarTypeWire {
+    |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_ADDRESS,
+        width_bits: 64u16,
+        contract_id: 0u64
+    }
+}
+
+machine write_element_view_type(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    row_index: u64,
+    type_id: u64,
+    element_type: u64,
+    target_access: u8
+)
+    requires row_index < 16u64
+    crashes? Trap
+{
+    let type_rows_id: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_id[row_index].header.type_id = type_id;
+    let type_rows_shape: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_shape[row_index].header.shape.shape_tag = |structural_type_wire|::TAG_ELEMENT_VIEW;
+    let type_rows_target: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_target[row_index].target_type = element_type;
+    let type_rows_access: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    type_rows_access[row_index].target_access = target_access;
+}
+
+machine write_return_scalar(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    edge_id: u64,
+    value_id: u64
+) {
+    _ = |wire|::write_u8(writer, buffer, 2u8);
+    _ = |wire|::write_id(writer, buffer, edge_id);
+    _ = |wire|::write_id(writer, buffer, value_id);
+    _ = |wire|::write_u32(writer, buffer, 0u32);
+    _ = |wire|::write_bool(writer, buffer, false);
+}
+
+machine write_boundary_call_op(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    boundary_id: u64,
+    scalar_ids: @[u64],
+    place_ids: @[u64],
+    place_accesses: @[u8]
+)
+    requires scalar_ids.length <= 4294967295u64 && place_ids.length <= 4294967295u64
+{
+    _ = |wire|::write_u8(writer, buffer, 35u8);
+    _ = |wire|::write_id(writer, buffer, boundary_id);
+    _ = |wire|::write_u32(writer, buffer, scalar_ids.length as u32);
+    write_id_list_loop(writer, buffer, scalar_ids, 0u64);
+    _ = |wire|::write_u32(writer, buffer, place_ids.length as u32);
+    write_place_arg_list_loop(writer, buffer, place_ids, place_accesses, 0u64);
+    _ = |wire|::write_u32(writer, buffer, 0u32);
+    _ = |wire|::write_u32(writer, buffer, 0u32);
+    write_trailer(writer, buffer);
+
+    machine write_id_list_loop(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        ids: @[u64],
+        cursor: u64
+    )
+        requires cursor <= ids.length
+        terminates by ids.length - cursor
+    {
+        match cursor == ids.length {
+            true -> {},
+            false -> {
+                _ = |wire|::write_id(writer, buffer, ids[cursor]);
+                write_id_list_loop(writer, buffer, ids, cursor + 1u64)
+            }
+        };
+    }
+
+    machine write_place_arg_list_loop(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        place_ids: @[u64],
+        place_accesses: @[u8],
+        cursor: u64
+    )
+        requires cursor <= place_ids.length
+        terminates by place_ids.length - cursor
+    {
+        match cursor == place_ids.length {
+            true -> {},
+            false -> {
+                let access: u8 = match cursor < place_accesses.length {
+                    true -> place_accesses[cursor],
+                    false -> |tags|::ACCESS_SHARED_BORROW
+                };
+                write_whole_arg(writer, buffer, place_ids[cursor], access);
+                write_place_arg_list_loop(writer, buffer, place_ids, place_accesses, cursor + 1u64)
+            }
+        };
+    }
+}
+
+machine run_borrow_at_bounded_slice_case(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    result_type_id: u64,
+    multiplicity: u8,
+    base_type: |places|::ScalarTypeWire,
+    count_type: |places|::ScalarTypeWire,
+    payload_mode: u8
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    // Register types:
+    //  10: ElementView(SharedBorrow)
+    //  11: ElementView(MutableBorrow)
+    //  12: ByteSequence(BorrowedView, SharedBorrow)
+    //  13: ByteSequence(BorrowedView, MutableBorrow)
+    //  14: Reference(SharedBorrow)  [invalid for op 158]
+    //  15: ElementView(Owned)       [invalid for op 158]
+    //  16: ElementView(WriteOnly)   [invalid for op 158]
+    //  17: ByteSequence(BoundedOwned) [invalid for op 158]
+    write_element_view_type(buffers, 0u64, 10u64, 1u64, |tags|::ACCESS_SHARED_BORROW);
+    write_element_view_type(buffers, 1u64, 11u64, 1u64, |tags|::ACCESS_MUTABLE_BORROW);
+    write_borrowed_bytes_type(@mutable writer, buffers, 2u64, 12u64, |sfield|::TAG_ACCESS_SHARED_BORROW);
+    write_borrowed_bytes_type(@mutable writer, buffers, 3u64, 13u64, |sfield|::TAG_ACCESS_MUTABLE_BORROW);
+    write_ref_type(buffers, 4u64, 14u64, 1u64, |tags|::ACCESS_SHARED_BORROW);
+    write_element_view_type(buffers, 5u64, 15u64, 1u64, |tags|::ACCESS_OWNED);
+    write_element_view_type(buffers, 6u64, 16u64, 1u64, |tags|::ACCESS_WRITE_ONLY_BORROW);
+    write_bounded_bytes_type(@mutable writer, buffers, 7u64, 17u64, 16u64);
+
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 3u32);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 101u64, 1u64, base_type, 0u64, 4096u64, 0u64);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 102u64, 2u64, count_type, 0u64, 16u64, 0u64);
+    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 103u64, 1u64, result_type_id, multiplicity);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 158u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+    match payload_mode {
+        // 0 = valid (base_address + element_count), 1 = truncated (missing element_count), 2 = trailing extra byte
+        0u8 -> {
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        },
+        1u8 -> {
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        },
+        _ -> {
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 99u8);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        }
+    };
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 990u64);
+    register_machine_row(buffers, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    |storage|::clear_host_boundary_slots(@mutable buffers.vm);
+    run_program(buffers, writer.offset, 1u64, 0u64, 8u64)
+}
+
+public machine test_op_158_borrow_at_bounded_slice_validation(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies SpecComplianceTests::run
+    terminates?
+    crashes? Trap
+{
+    // Positive twins: valid op 158 bounded-slice shapes return Unavailable (matching op 145 & Rust UnsupportedCapability).
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 0u8) in |engine|::RunEvent::Unavailable);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 11u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 0u8) in |engine|::RunEvent::Unavailable);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 12u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 0u8) in |engine|::RunEvent::Unavailable);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 13u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 0u8) in |engine|::RunEvent::Unavailable);
+
+    // Negative twins: malformed shapes, multiplicity, operand types, truncation, or trailing bytes fail closed as Malformed(158).
+    let bad_ref: |engine|::RunEvent = run_borrow_at_bounded_slice_case(bufs, 14u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 0u8);
+    expect_true(
+        match bad_ref {
+            |engine|::RunEvent::Malformed { code } -> code == 158u8,
+            _ -> false
+        }
+    );
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 15u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 0u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 16u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 0u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 17u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 0u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_UNRESTRICTED, u64_type(), u64_type(), 0u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_AFFINE, address_type(), u64_type(), 0u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), i64_type(), 0u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 1u8) in |engine|::RunEvent::Malformed);
+    expect_true(run_borrow_at_bounded_slice_case(bufs, 10u64, |tags|::MULTIPLICITY_AFFINE, u64_type(), u64_type(), 2u8) in |engine|::RunEvent::Malformed);
+}
+
+// ============================================================================
+// 10. WC-I2a: Live OsPageMemory / VirtualMemory & Allocation boundaries
+// ============================================================================
+
+machine register_boundary_row(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    slot_index: u64,
+    boundary_id: u64
+)
+    requires slot_index < 16u64
+    crashes? Trap
+{
+    let rows_id: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable buffers.catalog_bufs);
+    rows_id[slot_index].boundary_id = boundary_id;
+    let rows_ident: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable buffers.catalog_bufs);
+    rows_ident[slot_index].identity = 0u32;
+    let rows_crash: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable buffers.catalog_bufs);
+    rows_crash[slot_index].has_crash_routes = false;
+    let rows_crash_start: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable buffers.catalog_bufs);
+    rows_crash_start[slot_index].crash_routes_start = 0u64;
+}
+
+machine seed_arena_place(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    place_id: u64,
+    type_id: u64,
+    length: u64,
+    initial_bytes: @[u8]
+) -> u64
+    crashes? Trap
+{
+    let alloc: |storage|::ArenaAllocResult = |storage|::arena_alloc(@mutable buffers.vm, length);
+    expect_true(alloc.ok);
+    seed_loop(@mutable buffers.vm, alloc.offset, initial_bytes, 0u64);
+    let place: |storage|::PlaceBinding = |storage|::PlaceBinding {
+        owned_multiplicity: 0u8,
+        access: |tags|::ACCESS_OWNED,
+        kind: |storage|::PLACE_BYTES_ARENA,
+        layout: |storage|::plain_layout(),
+        root_id: |storage|::fresh_root_id(@mutable buffers.vm),
+        type_id: type_id,
+        offset: alloc.offset,
+        len: length,
+        cap: length,
+        path: |storage|::empty_path()
+    };
+    expect_true(|storage|::frame_set_place(@mutable buffers.vm, place_id, place));
+    alloc.offset
+
+    machine seed_one_byte(
+        vm: @mutable |storage|::InterpreterState,
+        base_offset: u64,
+        byte_val: u8,
+        cursor: u64
+    )
+        crashes? Trap
+    {
+        let arena: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable vm.byte_arena);
+        match base_offset <= arena.length && cursor < arena.length - base_offset {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                arena[base_offset + cursor] = byte_val;
+            }
+        };
+    }
+
+    machine seed_loop(
+        vm: @mutable |storage|::InterpreterState,
+        base_offset: u64,
+        bytes: @[u8],
+        cursor: u64
+    )
+        requires cursor <= bytes.length
+        terminates by bytes.length - cursor
+        crashes? Trap
+    {
+        match cursor == bytes.length {
+            true -> {},
+            false -> {
+                seed_one_byte(vm, base_offset, bytes[cursor], cursor);
+                seed_loop(vm, base_offset, bytes, cursor + 1u64)
+            }
+        };
+    }
+}
+
+machine init_semantic_checked(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    len: u64,
+    summary: @|module_inspection|::ModuleSummary
+)
+    crashes? Trap
+{
+    match len <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true ->
+            expect_true(|engine|::init(@bufs.semantic[0u64..len], summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |engine|::INIT_OK)
+    };
+}
+
+machine step_semantic_checked(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    len: u64,
+    summary: @|module_inspection|::ModuleSummary
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    let outcome: |engine|::RunEvent = match len <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> step_loop(@bufs.semantic[0u64..len], summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
+    };
+    outcome
+}
+
+machine expect_vm_byte_at(
+    vm: @|storage|::InterpreterState,
+    base_offset: u64,
+    delta: u64,
+    expected: u8
+)
+    crashes? Trap
+{
+    expect_true(|fixtures|::vm_byte(vm, base_offset +| delta) == expected);
+}
+
+public machine test_virtual_memory_and_allocation_boundaries(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies SpecComplianceTests::run
+    terminates?
+    crashes? Trap
+{
+    // Positive 1: Linux OsPageMemory lifecycle (mmap -> write -> read -> madvise(-38) -> munmap(0)).
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_bounded_bytes_type(@mutable writer, bufs, 0u64, 22u64, 8u64);
+    register_boundary_row(bufs, 0u64, 800u64);
+    register_boundary_row(bufs, 1u64, 801u64);
+    register_boundary_row(bufs, 2u64, 802u64);
+    register_boundary_row(bufs, 3u64, 803u64);
+    register_boundary_row(bufs, 4u64, 804u64);
+
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 13u32);
+    // Constants: 1=0u64, 2=4096u64, 3=3u64(PROT_RW), 4=34u64(MAP_PRIVATE|ANON), 5=-1i64(fd), 6=0i32(advice)
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 101u64, 1u64, u64_type(), 0u64, 0u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 102u64, 2u64, u64_type(), 0u64, 4096u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 103u64, 3u64, u64_type(), 0u64, 3u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 104u64, 4u64, u64_type(), 0u64, 34u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 105u64, 5u64, i64_type(), 0u64, 18446744073709551615u64, 18446744073709551615u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 106u64, 6u64, i32_type(), 0u64, 4u64, 0u64);
+    // 7 = LinuxMmap(0, 4096, 3, 34, -1, 0) -> i64
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 107u64, 7u64, i64_type(), 0u64);
+    let mmap_args: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 5u64, 1u64];
+    let no_places: [u64; 0] = [];
+    let no_access: [u8; 0] = [];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 800u64, @mmap_args[..], @no_places[..], @no_access[..]);
+    // 8 = ConvertIntegerExact(7: i64 -> u64)
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 108u64, 8u64, u64_type(), 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 20u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 7u64);
+    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    // 9 = VM_WRITE_BYTES(base=8, src=place 1) -> u64
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 109u64, 9u64, u64_type(), 0u64);
+    let rw_scalars: [u64; 1] = [8u64];
+    let write_places: [u64; 1] = [1u64];
+    let shared_access: [u8; 1] = [|tags|::ACCESS_SHARED_BORROW];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 801u64, @rw_scalars[..], @write_places[..], @shared_access[..]);
+    // 10 = VM_READ_BYTES(base=8, dst=place 2) -> u64
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 110u64, 10u64, u64_type(), 0u64);
+    let read_places: [u64; 1] = [2u64];
+    let mut_access: [u8; 1] = [|tags|::ACCESS_MUTABLE_BORROW];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 802u64, @rw_scalars[..], @read_places[..], @mut_access[..]);
+    // 11 = LinuxMadvise(base=8, 4096, 4) -> i64 (-38)
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 111u64, 11u64, i64_type(), 0u64);
+    let madv_args: [u64; 3] = [8u64, 2u64, 6u64];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 803u64, @madv_args[..], @no_places[..], @no_access[..]);
+    // 12 = LinuxMunmap(base=8, 4096) -> i64 (0)
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 112u64, 12u64, i64_type(), 0u64);
+    let munmap_args: [u64; 2] = [8u64, 2u64];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 804u64, @munmap_args[..], @no_places[..], @no_access[..]);
+    // 13 = (base & 4095) + (madvise + 38) + munmap -> returns 0 on exact success
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 113u64, 13u64, i64_type(), 0u64, 38u64, 0u64);
+    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 991u64, 11u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    |storage|::clear_vm_memory_budget(@mutable bufs.vm);
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 800u64, |bounds|::HOST_BOUNDARY_VM_LINUX_MMAP, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 801u64, |bounds|::HOST_BOUNDARY_VM_WRITE_BYTES, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 802u64, |bounds|::HOST_BOUNDARY_VM_READ_BYTES, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 803u64, |bounds|::HOST_BOUNDARY_VM_LINUX_MADVISE, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 804u64, |bounds|::HOST_BOUNDARY_VM_LINUX_MUNMAP, true));
+    let summary_vm: |module_inspection|::ModuleSummary = make_summary(1u64, 5u64, 1u64);
+    let len_vm: u64 = writer.offset;
+    init_semantic_checked(bufs, len_vm, @summary_vm);
+    let src_bytes: [u8; 8] = "OMEGA_VM";
+    let empty8: [u8; 0] = [];
+    _ = seed_arena_place(bufs, 1u64, 22u64, 8u64, @src_bytes[..]);
+    let dst_off: u64 = seed_arena_place(bufs, 2u64, 22u64, 8u64, @empty8[..]);
+    expect_true(step_semantic_checked(bufs, len_vm, @summary_vm) in |engine|::RunEvent::CompleteNonUnit);
+    // Returned madvise value is -38i64 (`0xffffffffffffffda`), all 8 bytes round-tripped, live bytes returned to 0!
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.lo == 18446744073709551578u64 && value.hi == 18446744073709551615u64,
+            _ -> false
+        }
+    );
+    expect_vm_byte_at(@bufs.vm, dst_off, 0u64, 79u8);
+    expect_vm_byte_at(@bufs.vm, dst_off, 7u64, 77u8);
+    expect_true(|storage|::vm_live_bytes(@bufs.vm) == 0u64 && |storage|::vm_allocation_count(@bufs.vm) == 1u64);
+
+    // Negative 1 (Ungranted): calling mmap without installed slot yields Unavailable.
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 801u64, |bounds|::HOST_BOUNDARY_VM_WRITE_BYTES, true));
+    init_semantic_checked(bufs, len_vm, @summary_vm);
+    _ = seed_arena_place(bufs, 1u64, 22u64, 8u64, @src_bytes[..]);
+    _ = seed_arena_place(bufs, 2u64, 22u64, 8u64, @empty8[..]);
+    expect_true(step_semantic_checked(bufs, len_vm, @summary_vm) in |engine|::RunEvent::Unavailable);
+
+    // Negative 2 (Contained refusal): contained=true with contained_ok=false refuses with SynchronizationRefused.
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 800u64, |bounds|::HOST_BOUNDARY_VM_LINUX_MMAP, false));
+    bufs.vm.contained = true;
+    init_semantic_checked(bufs, len_vm, @summary_vm);
+    _ = seed_arena_place(bufs, 1u64, 22u64, 8u64, @src_bytes[..]);
+    _ = seed_arena_place(bufs, 2u64, 22u64, 8u64, @empty8[..]);
+    expect_true(step_semantic_checked(bufs, len_vm, @summary_vm) in |engine|::RunEvent::SynchronizationRefused);
+    bufs.vm.contained = false;
+
+    // Positive 2 & Negative 3-8: Windows VirtualAlloc/Free + Allocation calloc/memset/free + fail-closed twins.
+    // Case A: calloc(8, 4) -> memset(ptr, 0x5A, 16) -> VM_READ_BYTES(ptr, dst[32]) -> free(ptr) -> free(0).
+    writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_off_a: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_bounded_bytes_type(@mutable writer, bufs, 0u64, 22u64, 32u64);
+    register_boundary_row(bufs, 0u64, 810u64);
+    register_boundary_row(bufs, 1u64, 811u64);
+    register_boundary_row(bufs, 2u64, 812u64);
+    register_boundary_row(bufs, 3u64, 813u64);
+    let blocks_off_a: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 11u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 201u64, 1u64, u64_type(), 0u64, 8u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 202u64, 2u64, u64_type(), 0u64, 4u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 203u64, 3u64, i32_type(), 0u64, 90u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 204u64, 4u64, u64_type(), 0u64, 16u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 205u64, 5u64, address_type(), 0u64, 0u64, 0u64);
+    // 6 = calloc(8, 4) -> Address
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 206u64, 6u64, address_type(), 0u64);
+    let calloc_args: [u64; 2] = [1u64, 2u64];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 810u64, @calloc_args[..], @no_places[..], @no_access[..]);
+    // 7 = memset(ptr=6, 0x5A, 16) -> Address
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 207u64, 7u64, address_type(), 0u64);
+    let memset_args: [u64; 3] = [6u64, 3u64, 4u64];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 811u64, @memset_args[..], @no_places[..], @no_access[..]);
+    // 8 = VM_READ_BYTES(ptr=6, dst=place 1[32]) -> u64
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 208u64, 8u64, u64_type(), 0u64);
+    let read_alloc_args: [u64; 1] = [6u64];
+    let alloc_dst_places: [u64; 1] = [1u64];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 812u64, @read_alloc_args[..], @alloc_dst_places[..], @mut_access[..]);
+    // free(ptr=6)
+    write_op_unit(@mutable writer, @mutable bufs.semantic[..], 209u64);
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 813u64, @read_alloc_args[..], @no_places[..], @no_access[..]);
+    // free(0) -> ok
+    write_op_unit(@mutable writer, @mutable bufs.semantic[..], 210u64);
+    let free_null_args: [u64; 1] = [5u64];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 813u64, @free_null_args[..], @no_places[..], @no_access[..]);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 211u64, 9u64, u64_type(), 0u64, 1u64, 0u64);
+    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 992u64, 8u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off_a, 0u64, empty_off_a, 0u64, blocks_off_a, writer.offset);
+
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    |storage|::clear_vm_memory_budget(@mutable bufs.vm);
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 810u64, |bounds|::HOST_BOUNDARY_ALLOC_CALLOC, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 811u64, |bounds|::HOST_BOUNDARY_ALLOC_MEMSET, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 812u64, |bounds|::HOST_BOUNDARY_VM_READ_BYTES, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 813u64, |bounds|::HOST_BOUNDARY_ALLOC_FREE, true));
+    let summary_a: |module_inspection|::ModuleSummary = make_summary(1u64, 4u64, 1u64);
+    let len_a: u64 = writer.offset;
+    init_semantic_checked(bufs, len_a, @summary_a);
+    let alloc_dst_off: u64 = seed_arena_place(bufs, 1u64, 22u64, 32u64, @empty8[..]);
+    expect_true(step_semantic_checked(bufs, len_a, @summary_a) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.lo == 32u64,
+            _ -> false
+        }
+    );
+    expect_vm_byte_at(@bufs.vm, alloc_dst_off, 0u64, 90u8);
+    expect_vm_byte_at(@bufs.vm, alloc_dst_off, 15u64, 90u8);
+    expect_vm_byte_at(@bufs.vm, alloc_dst_off, 16u64, 0u8);
+    expect_vm_byte_at(@bufs.vm, alloc_dst_off, 31u64, 0u8);
+    expect_true(|storage|::vm_live_bytes(@bufs.vm) == 0u64);
+
+    // Negative 3 (Budget exhaustion on calloc -> returns 0u64, then memset(0, ..) fails closed SynchronizationRefused).
+    |storage|::set_vm_memory_budget(@mutable bufs.vm, 16u64);
+    init_semantic_checked(bufs, len_a, @summary_a);
+    _ = seed_arena_place(bufs, 1u64, 22u64, 32u64, @empty8[..]);
+    expect_true(step_semantic_checked(bufs, len_a, @summary_a) in |engine|::RunEvent::SynchronizationRefused);
+    |storage|::clear_vm_memory_budget(@mutable bufs.vm);
+
+    // Positive 3 (Windows VirtualAlloc + VirtualFree) & Negative 4-8 (double-free / use-after-release / unaligned / OOB / partial extent).
+    expect_true(run_vm_safety_case(bufs, 0u8) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.lo == 1u64,
+            _ -> false
+        }
+    );
+    expect_true(run_vm_safety_case(bufs, 1u8) in |engine|::RunEvent::SynchronizationRefused);
+    expect_true(run_vm_safety_case(bufs, 2u8) in |engine|::RunEvent::SynchronizationRefused);
+    expect_true(run_vm_safety_case(bufs, 3u8) in |engine|::RunEvent::SynchronizationRefused);
+    expect_true(run_vm_safety_case(bufs, 4u8) in |engine|::RunEvent::SynchronizationRefused);
+    expect_true(run_vm_safety_case(bufs, 5u8) in |engine|::RunEvent::SynchronizationRefused);
+
+    // Positive 4 (Darwin mmap + munmap) & Negative 9 (Darwin mmap bad flags -> MAP_FAILED = MAX_U64, zero allocation).
+    expect_true(run_vm_safety_case(bufs, 6u8) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.lo == 0u64,
+            _ -> false
+        }
+    );
+    expect_true(run_vm_safety_case(bufs, 7u8) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.lo == |storage|::MAX_U64,
+            _ -> false
+        }
+    );
+    expect_true(|storage|::vm_allocation_count(@bufs.vm) == 0u64);
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+}
+
+machine run_vm_safety_case(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    case_mode: u8
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_off: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    register_boundary_row(bufs, 0u64, 820u64);
+    register_boundary_row(bufs, 1u64, 821u64);
+    register_boundary_row(bufs, 2u64, 822u64);
+    register_boundary_row(bufs, 3u64, 823u64);
+    register_boundary_row(bufs, 4u64, 824u64);
+    register_boundary_row(bufs, 5u64, 825u64);
+    let no_places: [u64; 0] = [];
+    let no_access: [u8; 0] = [];
+
+    let blocks_off: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    match {
+        case_mode == 6u8 || case_mode == 7u8 -> {
+            let op_count: u32 = match case_mode == 6u8 {
+                true -> 8u32,
+                false -> 7u32
+            };
+            write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, op_count);
+            write_int_const(@mutable writer, @mutable bufs.semantic[..], 301u64, 1u64, u64_type(), 0u64, 0u64, 0u64);
+            write_int_const(@mutable writer, @mutable bufs.semantic[..], 302u64, 2u64, u64_type(), 0u64, 4096u64, 0u64);
+            write_int_const(@mutable writer, @mutable bufs.semantic[..], 303u64, 3u64, i32_type(), 0u64, 3u64, 0u64);
+            let flags_val: u64 = match case_mode == 6u8 {
+                true -> 4098u64,
+                false -> 1u64
+            };
+            write_int_const(@mutable writer, @mutable bufs.semantic[..], 304u64, 4u64, i32_type(), 0u64, flags_val, 0u64);
+            write_int_const(@mutable writer, @mutable bufs.semantic[..], 305u64, 5u64, i32_type(), 0u64, 18446744073709551615u64, 18446744073709551615u64);
+            write_int_const(@mutable writer, @mutable bufs.semantic[..], 306u64, 6u64, i64_type(), 0u64, 0u64, 0u64);
+            write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 307u64, 7u64, u64_type(), 0u64);
+            let dmmap_args: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64];
+            write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 824u64, @dmmap_args[..], @no_places[..], @no_access[..]);
+            match case_mode == 6u8 {
+                true -> {
+                    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 308u64, 8u64, i32_type(), 0u64);
+                    let dmunmap_args: [u64; 2] = [7u64, 2u64];
+                    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 825u64, @dmunmap_args[..], @no_places[..], @no_access[..]);
+                    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 993u64, 8u64);
+                },
+                false -> write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 993u64, 7u64)
+            };
+        },
+        _ -> {
+            let op_count: u32 = match case_mode == 0u8 {
+                true -> 7u32,
+                false -> 9u32
+            };
+            write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, op_count);
+            write_int_const(@mutable writer, @mutable bufs.semantic[..], 301u64, 1u64, u64_type(), 0u64, 0u64, 0u64);
+            write_int_const(@mutable writer, @mutable bufs.semantic[..], 302u64, 2u64, u64_type(), 0u64, 4096u64, 0u64);
+            write_int_const(@mutable writer, @mutable bufs.semantic[..], 303u64, 3u64, u32_type(), 0u64, 12288u64, 0u64);
+            write_int_const(@mutable writer, @mutable bufs.semantic[..], 304u64, 4u64, u32_type(), 0u64, 4u64, 0u64);
+            write_int_const(@mutable writer, @mutable bufs.semantic[..], 305u64, 5u64, u32_type(), 0u64, 32768u64, 0u64);
+            // 6 = VirtualAlloc(0, 4096, 0x3000, 0x04) -> u64 (4096-aligned)
+            write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 306u64, 6u64, u64_type(), 0u64);
+            let va_args: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+            write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 820u64, @va_args[..], @no_places[..], @no_access[..]);
+            match case_mode {
+                0u8 -> {
+                    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 307u64, 7u64, i32_type(), 0u64);
+                    let vf_args: [u64; 3] = [6u64, 1u64, 5u64];
+                    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 821u64, @vf_args[..], @no_places[..], @no_access[..]);
+                    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 993u64, 7u64);
+                },
+                1u8 -> {
+                    // Double-free
+                    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 307u64, 7u64, i32_type(), 0u64);
+                    let vf_args: [u64; 3] = [6u64, 1u64, 5u64];
+                    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 821u64, @vf_args[..], @no_places[..], @no_access[..]);
+                    write_int_const(@mutable writer, @mutable bufs.semantic[..], 308u64, 8u64, u64_type(), 0u64, 0u64, 0u64);
+                    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 309u64, 9u64, i32_type(), 0u64);
+                    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 821u64, @vf_args[..], @no_places[..], @no_access[..]);
+                    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 993u64, 9u64);
+                },
+                2u8 -> {
+                    // Use-after-release memset
+                    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 307u64, 7u64, i32_type(), 0u64);
+                    let vf_args: [u64; 3] = [6u64, 1u64, 5u64];
+                    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 821u64, @vf_args[..], @no_places[..], @no_access[..]);
+                    write_int_const(@mutable writer, @mutable bufs.semantic[..], 308u64, 8u64, i32_type(), 0u64, 7u64, 0u64);
+                    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 309u64, 9u64, u64_type(), 0u64);
+                    let ms_args: [u64; 3] = [6u64, 8u64, 2u64];
+                    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 822u64, @ms_args[..], @no_places[..], @no_access[..]);
+                    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 993u64, 9u64);
+                },
+                3u8 -> {
+                    // Unaligned VirtualFree(base + 1, 0, 0x8000)
+                    write_int_const(@mutable writer, @mutable bufs.semantic[..], 307u64, 7u64, u64_type(), 0u64, 1u64, 0u64);
+                    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 308u64, 8u64, u64_type(), 0u64);
+                    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 3u8);
+                    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 6u64);
+                    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 7u64);
+                    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+                    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 309u64, 9u64, i32_type(), 0u64);
+                    let bad_vf_args: [u64; 3] = [8u64, 1u64, 5u64];
+                    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 821u64, @bad_vf_args[..], @no_places[..], @no_access[..]);
+                    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 993u64, 9u64);
+                },
+                4u8 -> {
+                    // Out-of-bounds memset(base, 7, 4097)
+                    write_int_const(@mutable writer, @mutable bufs.semantic[..], 307u64, 7u64, i32_type(), 0u64, 7u64, 0u64);
+                    write_int_const(@mutable writer, @mutable bufs.semantic[..], 308u64, 8u64, u64_type(), 0u64, 4097u64, 0u64);
+                    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 309u64, 9u64, u64_type(), 0u64);
+                    let oob_args: [u64; 3] = [6u64, 7u64, 8u64];
+                    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 822u64, @oob_args[..], @no_places[..], @no_access[..]);
+                    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 993u64, 9u64);
+                },
+                _ -> {
+                    // Partial munmap extent mismatch (2048 on 4096)
+                    write_int_const(@mutable writer, @mutable bufs.semantic[..], 307u64, 7u64, u64_type(), 0u64, 2048u64, 0u64);
+                    write_int_const(@mutable writer, @mutable bufs.semantic[..], 308u64, 8u64, u64_type(), 0u64, 0u64, 0u64);
+                    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 309u64, 9u64, i64_type(), 0u64);
+                    let bad_munmap_args: [u64; 2] = [6u64, 7u64];
+                    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 823u64, @bad_munmap_args[..], @no_places[..], @no_access[..]);
+                    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 993u64, 9u64);
+                }
+            };
+        }
+    };
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off, 0u64, empty_off, 0u64, blocks_off, writer.offset);
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    |storage|::clear_vm_memory_budget(@mutable bufs.vm);
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 820u64, |bounds|::HOST_BOUNDARY_VM_WINDOWS_VIRTUAL_ALLOC, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 821u64, |bounds|::HOST_BOUNDARY_VM_WINDOWS_VIRTUAL_FREE, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 822u64, |bounds|::HOST_BOUNDARY_ALLOC_MEMSET, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 823u64, |bounds|::HOST_BOUNDARY_VM_LINUX_MUNMAP, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 824u64, |bounds|::HOST_BOUNDARY_VM_DARWIN_MMAP, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 825u64, |bounds|::HOST_BOUNDARY_VM_DARWIN_MUNMAP, true));
+    run_program(bufs, writer.offset, 1u64, 6u64, 0u64)
+}
+
+// ============================================================================
+// 11. WC-I2b: Live ProcessArguments boundaries (Linux / macOS / Windows)
+// ============================================================================
+
+public machine test_process_arguments_boundaries(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies SpecComplianceTests::run
+    terminates?
+    crashes? Trap
+{
+    |storage|::clear_guest_arguments(@mutable bufs.vm);
+    let arg_mode: [u8; 6] = "--mode";
+    let arg_fast: [u8; 4] = "fast";
+    expect_true(|storage|::append_guest_argument(@mutable bufs.vm, @arg_mode[..]));
+    expect_true(|storage|::append_guest_argument(@mutable bufs.vm, @arg_fast[..]));
+    let empty_bytes: [u8; 0] = [];
+    let no_places: [u64; 0] = [];
+    let no_access: [u8; 0] = [];
+    let shared_one: [u8; 1] = [|tags|::ACCESS_SHARED_BORROW];
+    let mut_one: [u8; 1] = [|tags|::ACCESS_MUTABLE_BORROW];
+
+    // Positive 1 (Linux /proc/self/cmdline): openat -> read -> eof read -> close -> post-close read (-9).
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_off: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_bounded_bytes_type(@mutable writer, bufs, 0u64, 22u64, 32u64);
+    register_boundary_row(bufs, 0u64, 830u64);
+    register_boundary_row(bufs, 1u64, 831u64);
+    register_boundary_row(bufs, 2u64, 832u64);
+    let blocks_off: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 7u32);
+    // 1 = -100i32 (AT_FDCWD), 2 = 0i32
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 401u64, 1u64, i32_type(), 0u64, 18446744073709551516u64, 18446744073709551615u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 402u64, 2u64, i32_type(), 0u64, 0u64, 0u64);
+    // 3 = openat(-100, place 1, 0, 0) -> i32 (1000)
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 403u64, 3u64, i32_type(), 0u64);
+    let open_scalars: [u64; 3] = [1u64, 2u64, 2u64];
+    let path_places: [u64; 1] = [1u64];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 830u64, @open_scalars[..], @path_places[..], @shared_one[..]);
+    // 4 = read(fd=3, place 2[32]) -> i64 (26)
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 404u64, 4u64, i64_type(), 0u64);
+    let fd_scalars: [u64; 1] = [3u64];
+    let read_places: [u64; 1] = [2u64];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 831u64, @fd_scalars[..], @read_places[..], @mut_one[..]);
+    // 5 = read(fd=3, place 2[32]) -> i64 (0 EOF)
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 405u64, 5u64, i64_type(), 0u64);
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 831u64, @fd_scalars[..], @read_places[..], @mut_one[..]);
+    // 6 = close(fd=3) -> i32 (0)
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 406u64, 6u64, i32_type(), 0u64);
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 832u64, @fd_scalars[..], @no_places[..], @no_access[..]);
+    // 7 = read(fd=3, place 2[32]) after close -> i64 (-9 -EBADF)
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 407u64, 7u64, i64_type(), 0u64);
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 831u64, @fd_scalars[..], @read_places[..], @mut_one[..]);
+    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 994u64, 4u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off, 0u64, empty_off, 0u64, blocks_off, writer.offset);
+
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 830u64, |bounds|::HOST_BOUNDARY_ARGS_LINUX_OPENAT, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 831u64, |bounds|::HOST_BOUNDARY_ARGS_LINUX_READ, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 832u64, |bounds|::HOST_BOUNDARY_ARGS_LINUX_CLOSE, true));
+    let summary_l: |module_inspection|::ModuleSummary = make_summary(1u64, 3u64, 1u64);
+    let len_l: u64 = writer.offset;
+    init_semantic_checked(bufs, len_l, @summary_l);
+    let cmdline_path: [u8; 19] = "/proc/self/cmdline\0";
+    _ = seed_arena_place(bufs, 1u64, 22u64, 19u64, @cmdline_path[..]);
+    let linux_out_off: u64 = seed_arena_place(bufs, 2u64, 22u64, 32u64, @empty_bytes[..]);
+    expect_true(step_semantic_checked(bufs, len_l, @summary_l) in |engine|::RunEvent::CompleteNonUnit);
+    // "omega-program\0--mode\0fast\0" = 14 + 7 + 5 = 26 bytes
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.lo == 26u64,
+            _ -> false
+        }
+    );
+    expect_vm_byte_at(@bufs.vm, linux_out_off, 0u64, 111u8);
+    expect_vm_byte_at(@bufs.vm, linux_out_off, 13u64, 0u8);
+    expect_vm_byte_at(@bufs.vm, linux_out_off, 14u64, 45u8);
+    expect_vm_byte_at(@bufs.vm, linux_out_off, 21u64, 102u8);
+
+    // Negative 1 (Linux openat wrong path "/etc/passwd\0" -> returns -2i32, so subsequent read(-2) returns -9i64).
+    init_semantic_checked(bufs, len_l, @summary_l);
+    let bad_path: [u8; 12] = "/etc/passwd\0";
+    _ = seed_arena_place(bufs, 1u64, 22u64, 12u64, @bad_path[..]);
+    _ = seed_arena_place(bufs, 2u64, 22u64, 32u64, @empty_bytes[..]);
+    expect_true(step_semantic_checked(bufs, len_l, @summary_l) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.lo == 18446744073709551607u64 && value.hi == 18446744073709551615u64,
+            _ -> false
+        }
+    );
+
+    // Negative 2 (Ungranted ProcessArguments boundary -> Unavailable when another slot is installed).
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 899u64, |bounds|::HOST_BOUNDARY_STDOUT_WRITE, true));
+    init_semantic_checked(bufs, len_l, @summary_l);
+    _ = seed_arena_place(bufs, 1u64, 22u64, 19u64, @cmdline_path[..]);
+    _ = seed_arena_place(bufs, 2u64, 22u64, 32u64, @empty_bytes[..]);
+    expect_true(step_semantic_checked(bufs, len_l, @summary_l) in |engine|::RunEvent::Unavailable);
+
+    // Positive 2 (macOS getpid + sysctl KERN_PROCARGS2) & Negative 3 (wrong MIB -> -1i32).
+    writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_off_m: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_bounded_bytes_type(@mutable writer, bufs, 0u64, 22u64, 64u64);
+    register_boundary_row(bufs, 0u64, 833u64);
+    register_boundary_row(bufs, 1u64, 834u64);
+    let blocks_off_m: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 4u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 410u64, 1u64, u32_type(), 0u64, 3u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 411u64, 2u64, u64_type(), 0u64, 0u64, 0u64);
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 412u64, 3u64, i32_type(), 0u64);
+    let no_scalars: [u64; 0] = [];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 833u64, @no_scalars[..], @no_places[..], @no_access[..]);
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 413u64, 4u64, i32_type(), 0u64);
+    let sysctl_scalars: [u64; 3] = [1u64, 2u64, 2u64];
+    let sysctl_places: [u64; 3] = [1u64, 2u64, 3u64];
+    let sysctl_accesses: [u8; 3] = [
+        |tags|::ACCESS_SHARED_BORROW,
+        |tags|::ACCESS_MUTABLE_BORROW,
+        |tags|::ACCESS_MUTABLE_BORROW
+    ];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 834u64, @sysctl_scalars[..], @sysctl_places[..], @sysctl_accesses[..]);
+    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 995u64, 4u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off_m, 0u64, empty_off_m, 0u64, blocks_off_m, writer.offset);
+
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 833u64, |bounds|::HOST_BOUNDARY_ARGS_MACOS_GETPID, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 834u64, |bounds|::HOST_BOUNDARY_ARGS_MACOS_SYSCTL, true));
+    let summary_m: |module_inspection|::ModuleSummary = make_summary(1u64, 2u64, 1u64);
+    let len_m: u64 = writer.offset;
+    init_semantic_checked(bufs, len_m, @summary_m);
+    // MIB = [1, 49, 1000] little-endian (1000 = 0x03E8 -> 0xE8, 0x03, 0, 0)
+    let good_mib: [u8; 12] = [1u8, 0u8, 0u8, 0u8, 49u8, 0u8, 0u8, 0u8, 232u8, 3u8, 0u8, 0u8];
+    let oldlen_64: [u8; 8] = [64u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    _ = seed_arena_place(bufs, 1u64, 22u64, 12u64, @good_mib[..]);
+    let macos_oldp_off: u64 = seed_arena_place(bufs, 2u64, 22u64, 64u64, @empty_bytes[..]);
+    let macos_oldlen_off: u64 = seed_arena_place(bufs, 3u64, 22u64, 8u64, @oldlen_64[..]);
+    expect_true(step_semantic_checked(bufs, len_m, @summary_m) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.lo == 0u64,
+            _ -> false
+        }
+    );
+    // PROCARGS2: argc=3 LE (bytes 0..4), "omega-program\0omega-program\0--mode\0fast\0" (total 4+14+14+7+5=44)
+    expect_vm_byte_at(@bufs.vm, macos_oldp_off, 0u64, 3u8);
+    expect_vm_byte_at(@bufs.vm, macos_oldp_off, 4u64, 111u8);
+    expect_vm_byte_at(@bufs.vm, macos_oldlen_off, 0u64, 44u8);
+
+    // Negative 3 (macOS sysctl wrong pid 999 -> returns -1i32)
+    init_semantic_checked(bufs, len_m, @summary_m);
+    let bad_mib: [u8; 12] = [1u8, 0u8, 0u8, 0u8, 49u8, 0u8, 0u8, 0u8, 231u8, 3u8, 0u8, 0u8];
+    _ = seed_arena_place(bufs, 1u64, 22u64, 12u64, @bad_mib[..]);
+    _ = seed_arena_place(bufs, 2u64, 22u64, 64u64, @empty_bytes[..]);
+    _ = seed_arena_place(bufs, 3u64, 22u64, 8u64, @oldlen_64[..]);
+    expect_true(step_semantic_checked(bufs, len_m, @summary_m) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.lo == 18446744073709551615u64 && value.hi == 18446744073709551615u64,
+            _ -> false
+        }
+    );
+
+    // Positive 3 (Windows GetCommandLineA/W + lstrcpynA/W) & Negative 4-5 (OOB narrow -> 0, odd-aligned wide -> 0).
+    writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_off_w: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_bounded_bytes_type(@mutable writer, bufs, 0u64, 22u64, 64u64);
+    register_boundary_row(bufs, 0u64, 835u64);
+    register_boundary_row(bufs, 1u64, 836u64);
+    register_boundary_row(bufs, 2u64, 837u64);
+    register_boundary_row(bufs, 3u64, 838u64);
+    let blocks_off_w: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 9u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 420u64, 1u64, i32_type(), 0u64, 32u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 421u64, 2u64, u64_type(), 0u64, 9999u64, 0u64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 422u64, 3u64, u64_type(), 0u64, 4294967297u64, 0u64);
+    // 4 = GetCommandLineA() -> 1u64
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 423u64, 4u64, u64_type(), 0u64);
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 835u64, @no_scalars[..], @no_places[..], @no_access[..]);
+    // 5 = lstrcpynA(place 1[64], ptr=4, 32) -> 1u64
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 424u64, 5u64, u64_type(), 0u64);
+    let copy_a_scalars: [u64; 2] = [4u64, 1u64];
+    let dst_a_places: [u64; 1] = [1u64];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 837u64, @copy_a_scalars[..], @dst_a_places[..], @mut_one[..]);
+    // 6 = GetCommandLineW() -> 4294967296u64
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 425u64, 6u64, u64_type(), 0u64);
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 836u64, @no_scalars[..], @no_places[..], @no_access[..]);
+    // 7 = lstrcpynW(place 2[64], ptr=6, 32) -> 4294967296u64
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 426u64, 7u64, u64_type(), 0u64);
+    let copy_w_scalars: [u64; 2] = [6u64, 1u64];
+    let dst_w_places: [u64; 1] = [2u64];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 838u64, @copy_w_scalars[..], @dst_w_places[..], @mut_one[..]);
+    // 8 = lstrcpynA(place 3[64], 9999, 32) -> 0u64 (OOB)
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 427u64, 8u64, u64_type(), 0u64);
+    let oob_a_scalars: [u64; 2] = [2u64, 1u64];
+    let dst_oob_places: [u64; 1] = [3u64];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 837u64, @oob_a_scalars[..], @dst_oob_places[..], @mut_one[..]);
+    // 9 = lstrcpynW(place 3[64], 4294967297, 32) -> 0u64 (unaligned odd offset)
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 428u64, 9u64, u64_type(), 0u64);
+    let odd_w_scalars: [u64; 2] = [3u64, 1u64];
+    write_boundary_call_op(@mutable writer, @mutable bufs.semantic[..], 838u64, @odd_w_scalars[..], @dst_oob_places[..], @mut_one[..]);
+    write_return_scalar(@mutable writer, @mutable bufs.semantic[..], 996u64, 9u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off_w, 0u64, empty_off_w, 0u64, blocks_off_w, writer.offset);
+
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 835u64, |bounds|::HOST_BOUNDARY_ARGS_WIN_GET_A, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 836u64, |bounds|::HOST_BOUNDARY_ARGS_WIN_GET_W, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 837u64, |bounds|::HOST_BOUNDARY_ARGS_WIN_COPY_A, true));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 838u64, |bounds|::HOST_BOUNDARY_ARGS_WIN_COPY_W, true));
+    let summary_w: |module_inspection|::ModuleSummary = make_summary(1u64, 4u64, 1u64);
+    let len_w: u64 = writer.offset;
+    init_semantic_checked(bufs, len_w, @summary_w);
+    let win_a_off: u64 = seed_arena_place(bufs, 1u64, 22u64, 64u64, @empty_bytes[..]);
+    let win_w_off: u64 = seed_arena_place(bufs, 2u64, 22u64, 64u64, @empty_bytes[..]);
+    _ = seed_arena_place(bufs, 3u64, 22u64, 64u64, @empty_bytes[..]);
+    expect_true(step_semantic_checked(bufs, len_w, @summary_w) in |engine|::RunEvent::CompleteNonUnit);
+    // Result 9 (odd-aligned lstrcpynW) == 0u64
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.lo == 0u64,
+            _ -> false
+        }
+    );
+    // Narrow: "omega-program --mode fast\0" (25 chars + NUL)
+    expect_vm_byte_at(@bufs.vm, win_a_off, 0u64, 111u8);
+    expect_vm_byte_at(@bufs.vm, win_a_off, 13u64, 32u8);
+    expect_vm_byte_at(@bufs.vm, win_a_off, 14u64, 45u8);
+    expect_vm_byte_at(@bufs.vm, win_a_off, 25u64, 0u8);
+    // Wide UTF-16LE: 'o'=111, 0, 'm'=109, 0, ..., 't'=116, 0, NUL=0, 0
+    expect_vm_byte_at(@bufs.vm, win_w_off, 0u64, 111u8);
+    expect_vm_byte_at(@bufs.vm, win_w_off, 1u64, 0u8);
+    expect_vm_byte_at(@bufs.vm, win_w_off, 2u64, 109u8);
+    expect_vm_byte_at(@bufs.vm, win_w_off, 3u64, 0u8);
+    expect_vm_byte_at(@bufs.vm, win_w_off, 50u64, 0u8);
+    expect_vm_byte_at(@bufs.vm, win_w_off, 51u64, 0u8);
+
+    |storage|::clear_guest_arguments(@mutable bufs.vm);
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+}
