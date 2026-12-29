@@ -13,7 +13,6 @@ public const COMPACT_FALLBACK_TAG: u8 = 255u8;
 public const RECENT_POOL_WINDOW: u64 = 64u64;
 
 const MAX_U64: u64 = 18446744073709551615u64;
-const MAX_BIT_BYTES: u64 = 2305843009213693951u64;
 
 // Exact bit width needed to encode an N-way choice (0 when N <= 1).
 public machine choice_bit_width(
@@ -159,7 +158,7 @@ public data BitChoiceResult [copy] {
 public machine bit_reader_open(
     bytes: @[u8]
 ) -> OracleBitReader {
-    transition bytes.length > MAX_BIT_BYTES {
+    transition bytes.length > MAX_U64 / 8u64 {
         true -> OracleBitReader { ok: false, bit_position: 0u64, total_bits: 0u64 },
         false -> OracleBitReader {
                 ok: true,
@@ -176,7 +175,7 @@ machine bit_reader_read_bits(
 ) -> BitChoiceResult
     requires width <= 64u64
 {
-    let outcome: BitChoiceResult = match !reader.ok || bytes.length > MAX_BIT_BYTES || reader.total_bits != bytes.length * 8u64 || reader.bit_position > reader.total_bits
+    let outcome: BitChoiceResult = match !reader.ok || bytes.length > MAX_U64 / 8u64 || reader.total_bits != bytes.length * 8u64 || reader.bit_position > reader.total_bits
             || width > reader.total_bits - reader.bit_position {
         true -> BitChoiceResult { ok: false, value: 0u64 },
         false -> read_loop(reader, bytes, width, 0u64, 0u64)

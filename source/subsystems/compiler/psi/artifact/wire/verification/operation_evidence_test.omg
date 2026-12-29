@@ -2244,3 +2244,25 @@ public machine test_publication_evidence_in_slices_positive_and_capacity_limit()
     );
     require_true(small_spans_receipt in |evidence|::Receipt::ResourceLimit);
 }
+
+public machine test_psioevd_header_uses_exact_u32_seal_bound_twins()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable header: [u8; 64];
+    // Positive twin: valid u32 count (0 seals) encodes its 48-byte header cleanly.
+    require_true(|evidence|::encode_psioevd_v3_header(zero_module_identity(), 0u64, @mutable header[..]));
+
+    // Negative twin 1: count > u32::MAX fails closed without overflowing `48 + count * 32`.
+    require_true(!|evidence|::encode_psioevd_v3_header(zero_module_identity(), 4294967296u64, @mutable header[..]));
+
+    // Negative twin 2: count above legacy 134,217,728 cap (134,217,729) fails closed on
+    // insufficient output buffer / truncated fingerprint table rather than a fixed ceiling.
+    require_true(!|evidence|::encode_psioevd_v3_header(zero_module_identity(), 134217729u64, @mutable header[..]));
+    header[44u64] = 1u8;
+    header[45u64] = 0u8;
+    header[46u64] = 0u8;
+    header[47u64] = 8u8;
+    let probed: |evidence|::PsioevdSizeInfo = |evidence|::inspect_psioevd_v3_sizes(@header[..]);
+    require_true(!probed.ok);
+}

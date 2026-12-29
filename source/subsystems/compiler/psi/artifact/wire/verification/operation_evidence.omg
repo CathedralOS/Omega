@@ -33,7 +33,6 @@ use verification/oracle_bitstream/prop_pool.omg;
 public const OPERATION_EVIDENCE_FORMAT_MARKER: u16 = 3u16;
 
 public data PackedDictEpoch = |packed|::DictEpoch;
-const MAX_PSIOEVD_SEALS_FOR_FP: u64 = 134217728u64;
 const MAX_U64: u64 = 18446744073709551615u64;
 
 public const UNPACK_OK: u8 = 0u8;
@@ -144,7 +143,7 @@ public machine inspect_psioevd_v3_sizes(
     let fingerprint: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable position, 32u64);
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable position);
     let seals: u64 = count.value as u64;
-    let outcome: PsioevdSizeInfo = match header.status != |cursor|::HEADER_OK || !fingerprint.ok || !count.ok || seals > MAX_PSIOEVD_SEALS_FOR_FP {
+    let outcome: PsioevdSizeInfo = match header.status != |cursor|::HEADER_OK || !fingerprint.ok || !count.ok || seals > |wire|::U32_MAX_U64 {
         true -> fail,
         false -> {
             let fp_bytes: u64 = seals * 32u64;
@@ -197,10 +196,9 @@ public machine encode_psioevd_v3_header(
     seal_count: u64,
     output: @mutable [u8]
 ) -> bool8
-    ensures !result || seal_count <= MAX_PSIOEVD_SEALS_FOR_FP
+    ensures !result || seal_count <= |wire|::U32_MAX_U64
 {
-    let outcome: bool8 = match module.vocabulary_marker != 143u16 || seal_count > |wire|::U32_MAX_U64 || seal_count > MAX_PSIOEVD_SEALS_FOR_FP
-            || output.length < 48u64 {
+    let outcome: bool8 = match module.vocabulary_marker != 143u16 || seal_count > |wire|::U32_MAX_U64 || output.length < 48u64 {
         true -> false,
         false -> {
             let fp_bytes: u64 = seal_count * 32u64;
@@ -238,7 +236,7 @@ public machine encode_psioevd_v3_intern_one(
 ) -> |prop_pool|::InternSummaryResult {
     let fail: |prop_pool|::InternSummaryResult = |prop_pool|::InternSummaryResult { ok: false, pool_full: false };
     let outcome: |prop_pool|::InternSummaryResult = match seal.machine_id == 0u64 || seal.obligation_id == 0u64 || seal.payload_offset > payload_bytes.length
-            || seal.payload_len == 0u64 || seal.payload_len > payload_bytes.length - seal.payload_offset || seal_index >= MAX_PSIOEVD_SEALS_FOR_FP {
+            || seal.payload_len == 0u64 || seal.payload_len > payload_bytes.length - seal.payload_offset || seal_index >= |wire|::U32_MAX_U64 {
         true -> fail,
         false -> {
             let fp_offset: u64 = 48u64 + seal_index * 32u64;
@@ -337,7 +335,7 @@ public machine encode_psioevd_v3_emit_columns(
     stream: @mutable [u8],
     dict_epoch: @mutable |packed|::DictEpoch
 ) -> u64 {
-    let outcome: u64 = match seals.length > MAX_PSIOEVD_SEALS_FOR_FP || packed_start > output.length || packed_start != 48u64 + seals.length * 32u64 {
+    let outcome: u64 = match seals.length > |wire|::U32_MAX_U64 || packed_start > output.length || packed_start != 48u64 + seals.length * 32u64 {
         true -> 0u64,
         false -> {
             let r0: |bits|::UlebWriteResult = |prop_pool|::prop_pool_write_entries_slices(
@@ -1084,7 +1082,7 @@ public machine unpack_psioevd_v3(
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable position);
     let seals: u64 = count.value as u64;
     let outcome: UnpackedPsioevd = match {
-        header.status != |cursor|::HEADER_OK || !fingerprint.ok || !count.ok || seals > MAX_PSIOEVD_SEALS_FOR_FP -> invalid,
+        header.status != |cursor|::HEADER_OK || !fingerprint.ok || !count.ok || seals > |wire|::U32_MAX_U64 -> invalid,
         module.vocabulary_marker != 143u16 || !matches_digest(bytes, fingerprint.start, @module.program_fingerprint[..]) -> invalid,
         _ -> {
             let fp_bytes: u64 = seals * 32u64;
@@ -1191,7 +1189,7 @@ public machine receive_unpacked_psioevd_v3(
         pool_spans
     );
     let pool_mark: |terms|::ArenaMark = |terms|::arena_mark(@read_core.arena);
-    let outcome: Receipt = match !pool_res.ok || count > MAX_PSIOEVD_SEALS_FOR_FP || count >(unpacked.length - pool_res.next) / 9u64 || fingerprints.length != count * 32u64 {
+    let outcome: Receipt = match !pool_res.ok || count > |wire|::U32_MAX_U64 || count >(unpacked.length - pool_res.next) / 9u64 || fingerprints.length != count * 32u64 {
         true -> Receipt::Invalid,
         false -> {
             let layout: ColumnLayout = scan_v3_columns(unpacked, pool_res.next, pool_res.count, count, read_core);
@@ -1507,7 +1505,7 @@ public machine receive_unpacked_psioevd_v3(
         prev_assumptions_len: @mutable u64,
         prev_axioms_len: @mutable u64
     ) -> u8
-        requires count <= MAX_PSIOEVD_SEALS_FOR_FP
+        requires count <= |wire|::U32_MAX_U64
             && index <= count
             && pool_len <= pool_spans.length
             && pool_len <= 4294967295u64
