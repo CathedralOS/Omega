@@ -13,18 +13,56 @@ use selected_instructions::{
     SelectedStructuralTransport, SelectedValueTransport,
 };
 
-/// When scalar cleanup is off, selection reloads borrowed block parameters
-/// from frame slots before the test and writes the same pointers back on the
-/// edge. Keep the reloads before both paths. Only identity transfers may be
-/// skipped by the packed iterations.
-pub(in crate::auto_vectorize) struct ForwardedBases(
-    SmallMap<LocalStorageSlotId, VirtualRegisterId>,
-);
+/// Borrowed block-parameter base-pointer prefix at a loop header.
+///
+/// Selection reloads borrowed block parameters from frame slots via
+/// `[FrameAddress, Load64]` pairs before the header test. When Stage 01
+/// `local_slot_forwarding` forwards a `Load64` across a materialized
+/// `EdgeTransfer` bridge, it removes the `Load64` while keeping the now-dead
+/// `FrameAddress` evidence row intact. Keep the entire prefix before both
+/// paths, and fail closed if an unpaired `FrameAddress` is still used.
+pub(in crate::auto_vectorize) struct ForwardedBases {
+    slots: SmallMap<LocalStorageSlotId, Option<VirtualRegisterId>>,
+    prefix_instructions: usize,
+}
+
+fn register_is_used_anywhere(function: &SelectedFunction, register: VirtualRegisterId) -> bool {
+    for block in &function.blocks {
+        if block
+            .instructions
+            .iter()
+            .any(|instruction| instruction.vreg_uses().any(|used| used == register))
+        {
+            return true;
+        }
+        if terminator_instruction(&block.terminator)
+            .vreg_uses()
+            .any(|used| used == register)
+        {
+            return true;
+        }
+        for edge in terminator_successors(&block.terminator) {
+            let mut edge_uses_register = false;
+            selected_instructions::compaction::successor_registers(edge, |_, edge_register| {
+                edge_uses_register |= edge_register == register;
+            });
+            if edge_uses_register {
+                return true;
+            }
+        }
+    }
+    false
+}
 
 impl ForwardedBases {
-    pub(in crate::auto_vectorize) fn parse(header: &SelectedBlock) -> Option<Self> {
-        let mut bases = SmallMap::new();
-        for pair @ [address, load] in header.instructions.as_chunks::<2>().0 {
+    pub(in crate::auto_vectorize) fn parse(
+        function: &SelectedFunction,
+        header: &SelectedBlock,
+    ) -> Option<Self> {
+        let mut slots = SmallMap::new();
+        let mut cursor = 0usize;
+        while cursor < header.instructions.len() {
+            let address = &header.instructions[cursor];
             let Kind::FrameAddress {
                 slot:
                     FrameStorageSlotId::Local(
@@ -35,26 +73,53 @@ impl ForwardedBases {
             else {
                 break;
             };
-            let [source, result] = load.operands.as_slice() else {
-                return None;
-            };
-            if load.kind != (Kind::Load64 { byte_offset: 0 })
-                || !address.vreg_defs().eq([source.virtual_register])
-                || bases.get(&slot).is_some()
-                || pair.iter().any(|row| {
-                    row.provenance.has_any_obligations()
-                        || !row.provenance.work_settles_only_claimed_sites()
-                })
+            if slots.get(&slot).is_some()
+                || address.provenance.has_any_obligations()
+                || !address.provenance.work_settles_only_claimed_sites()
+                || address
+                    .operands
+                    .iter()
+                    .any(|operand| operand.fixed_view.is_some())
             {
                 return None;
             }
-            bases.insert(slot, result.virtual_register);
+            let mut address_defs = address.vreg_defs();
+            let address_register = address_defs.next()?;
+            if address_defs.next().is_some() {
+                return None;
+            }
+            let paired_load = header.instructions.get(cursor + 1).and_then(|load| {
+                let [source, result] = load.operands.as_slice() else {
+                    return None;
+                };
+                if load.kind == (Kind::Load64 { byte_offset: 0 })
+                    && source.virtual_register == address_register
+                    && !load.provenance.has_any_obligations()
+                    && load.provenance.work_settles_only_claimed_sites()
+                {
+                    Some(result.virtual_register)
+                } else {
+                    None
+                }
+            });
+            if let Some(loaded_register) = paired_load {
+                slots.insert(slot, Some(loaded_register));
+                cursor += 2;
+            } else if !register_is_used_anywhere(function, address_register) {
+                slots.insert(slot, None);
+                cursor += 1;
+            } else {
+                return None;
+            }
         }
-        Some(Self(bases))
+        Some(Self {
+            slots,
+            prefix_instructions: cursor,
+        })
     }
 
     pub(in crate::auto_vectorize) fn instruction_count(&self) -> usize {
-        2 * self.0.entries.len()
+        self.prefix_instructions
     }
 
     pub(in crate::auto_vectorize) fn forwards(
@@ -62,7 +127,11 @@ impl ForwardedBases {
         slot: LocalStorageSlotId,
         source: VirtualRegisterId,
     ) -> bool {
-        self.0.get(&slot) == Some(&source)
+        self.slots.get(&slot) == Some(&Some(source))
+    }
+
+    pub(in crate::auto_vectorize) fn has_forwarded_slot(&self, slot: LocalStorageSlotId) -> bool {
+        self.slots.get(&slot) == Some(&None)
     }
 
     pub(in crate::auto_vectorize) fn slot_for_register(
@@ -70,8 +139,8 @@ impl ForwardedBases {
         register: VirtualRegisterId,
     ) -> Option<LocalStorageSlotId> {
         let mut found = None;
-        for &(slot, loaded) in self.0.entries.as_slice() {
-            if loaded == register && found.replace(slot).is_some() {
+        for &(slot, loaded) in self.slots.entries.as_slice() {
+            if loaded == Some(register) && found.replace(slot).is_some() {
                 return None;
             }
         }
