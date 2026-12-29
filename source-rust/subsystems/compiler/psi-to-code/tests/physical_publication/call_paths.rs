@@ -9,7 +9,7 @@
 // not test leaf computation or machine-code decoding here.
 
 // The checked-in Psi fixture (`checked.psi`, SHA-256
-// `90a19f3f05a19cd0ec948f2be2d968e589fc70157d056f2245a6564c4290214c`) was captured
+// `4c24c90f9425d8ce6dd3fc9ef53921143f20b2303db3b55168f62c9dce8e70d2`) was captured
 // with the release CLI at format marker 331 (PSIOEVD format marker 3). From the worktree root with
 // `OMEGA_LIBRARY_ROOT="$PWD/source/library"`, run
 // `omega --emit-psi build/calls.psi source-rust/subsystems/compiler/psi-to-code/tests/fixtures/physical_publication/positive/call_paths/main.omg`
@@ -157,6 +157,11 @@ impl Expected {
             path.push((caller, operation.id));
             if let Some(result) = operation.result.as_scalar() {
                 assert_eq!(result.scalar_type, word());
+                // Both pick requirements must survive publication, even for equal arguments.
+                let [count_requirement, answer_requirement] = call.requirement_obligations else {
+                    panic!("expected both checked pick requirements");
+                };
+                assert_ne!(count_requirement, answer_requirement);
                 self.calls.push(ExpectedCall {
                     path: path.clone(),
                     target: target.id,
