@@ -57,7 +57,6 @@ fn executable_receipt(
         [1; 32],
         NativePublicationInputsDigest::from_digest([2; 32]),
         29,
-        None,
         image::PlacedExecutableRegionInventoryDigest::from_digest([5; 32]),
         23,
         NativePublicationEvidenceDigest::from_digest([6; 32]),

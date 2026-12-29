@@ -761,7 +761,8 @@ impl PreparedEmissionSession {
             self.target.architecture,
             &scratch.peephole_rewritten,
             &mut scratch.pcc_scratch,
-        );
+        )
+        .map_err(|error| Ok(StreamedEmissionError::Layout(error)))?;
 
         // --- Stage 08e: Extract compact placement fixups & call caller projection ---
         let pure_tail_trampoline =
