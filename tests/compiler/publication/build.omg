@@ -96,7 +96,7 @@ machine build(
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::call_arguments>();
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::checked_operands>();
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::integer_evidence>();
-    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::test_groups>();
+    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::test_groups, |canonical_tests|::with_publication_buffers>();
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::scalar_views>();
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::nested_arrays_and_borrows>();
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::array_carriers>();

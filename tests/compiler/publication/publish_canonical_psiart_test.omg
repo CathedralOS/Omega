@@ -88,7 +88,9 @@ public trait PublishCanonicalPsiartTests {
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 
-    machine test_groups()
+    machine test_groups(
+        buffers: @mutable |helpers|::PublicationBuffers
+    )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 
@@ -4427,6 +4429,8 @@ machine selected_request(
         service_names,
         @mutable published_view.input
     );
+    let snapshot: |canonical_stage07|::WorkspaceScalarSnapshot = |canonical_stage07|::snapshot_workspace(@published_view);
+    |canonical_stage07|::apply_workspace_snapshot(@mutable buffers.arena, @snapshot);
     |handoff|::release_lowered_types(move frozen);
     result
 }
@@ -6276,12 +6280,13 @@ public machine test_byte_literal_destinations_have_dense_ordinals_and_no_operati
     |helpers|::reject_and_release(move fixture, buffers);
 }
 
-public machine test_publish_registered_group_and_release_its_settings()
+public machine test_publish_registered_group_and_release_its_settings(
+    buffers: @mutable |helpers|::PublicationBuffers
+)
     satisfies PublishCanonicalPsiartTests::test_groups
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     mutable fixture: |handoff|::PublicationFixture = |handoff|::open_empty_fixture();
     let tests: u32 = |helpers|::prelude_record(@mutable fixture.resolved, @mutable fixture.typed, "BuildTests");
     let plan: u32 = |helpers|::prelude_record(@mutable fixture.resolved, @mutable fixture.typed, "BuildPlan");
@@ -6364,16 +6369,11 @@ public machine test_publish_registered_group_and_release_its_settings()
     fixture.program.machine_count = 1;
     _ = |lowered_ir|::set_service_row_count(@mutable fixture.program.reach, 0, 1);
     |helpers|::require_ok(|lowered_ir|::set_service_row_symbol(@mutable fixture.program.reach, 0, 0, owner as u64));
+    fixture.verdict.checked_machine_count = fixture.program.machine_count;
     mutable companion_names: |requests|::CompanionNamePools = |handoff|::make_companion_names();
     let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
-    let publication: |canonical_stage07|::CanonicalPsiCustodyPublishResult = publish_selected(
-        @fixture,
-        @custody,
-        selected,
-        @mutable buffers,
-        @mutable companion_names
-    );
+    let publication: |canonical_stage07|::CanonicalPsiCustodyPublishResult = publish_selected(@fixture, @custody, selected, buffers, @mutable companion_names);
     let size: u64 = publication.result.written;
     |helpers|::require_all_3(publication.result.ok, size > 0, size <= buffers.out_bytes.length);
     // The two checked operations share one host service. Reopening the
@@ -6411,13 +6411,7 @@ public machine test_publish_registered_group_and_release_its_settings()
     |helpers|::set_machine_local_count(@mutable fixture.program, 0, 2);
     |helpers|::require_ok(|lowered_ir|::append_inst(@mutable fixture.program, block, |lowered_ir|::OP_STORE_LOCAL, result, settings_local, registration, 0) == 6);
     |helpers|::require_ok(|helpers|::append_load(@mutable fixture.program, block, result, settings_local) == 7);
-    let bound_result: |canonical_stage07|::CanonicalPsiPublishResult = publish_selected(
-        @fixture,
-        @custody,
-        selected,
-        @mutable buffers,
-        @mutable companion_names
-    ).result;
+    let bound_result: |canonical_stage07|::CanonicalPsiPublishResult = publish_selected(@fixture, @custody, selected, buffers, @mutable companion_names).result;
     mutable published_view_2: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
     |helpers|::require_ok(published_view_2.input.struct_op_results.length >= 1u64 && published_view_2.input.struct_ops.length >= 3u64);
     |helpers|::require_all_3(bound_result.ok, bound_result.written == size, published_view_2.input.struct_op_count == 3);
@@ -6430,7 +6424,7 @@ public machine test_publish_registered_group_and_release_its_settings()
     let nested: u32 = |helpers|::append_field_read(@mutable fixture.program, block, inputs, 7, 1);
     let enabled: u32 = |helpers|::append_const_bool(@mutable fixture.program, block, 1);
     |helpers|::require_ok(|lowered_ir|::append_inst(@mutable fixture.program, block, |lowered_ir|::OP_FIELD_WRITE, |typed_table|::TYPE_BOOL, nested, enabled, 0) == 10);
-    |helpers|::require_ok(publish_selected(@fixture, @custody, selected, @mutable buffers, @mutable companion_names).result.ok);
+    |helpers|::require_ok(publish_selected(@fixture, @custody, selected, buffers, @mutable companion_names).result.ok);
     mutable published_view_3: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
     |helpers|::require_ok(published_view_3.input.struct_ops.length >= 4u64);
     |helpers|::require_ok(published_view_3.input.struct_op_count == 4);
@@ -6487,7 +6481,7 @@ public machine test_publish_registered_group_and_release_its_settings()
     |helpers|::require_ok(|lowered_ir|::append_inst(@mutable fixture.program, block, |lowered_ir|::OP_BOUNDARY_CALL, |typed_table|::TYPE_UNIT, apply, 3, 3) == 13);
     |helpers|::set_instruction_selection(@mutable fixture.program, 11, 3);
     |helpers|::set_instruction_selection(@mutable fixture.program, 12, 3);
-    |helpers|::require_ok(publish_selected(@fixture, @custody, selected, @mutable buffers, @mutable companion_names).result.ok);
+    |helpers|::require_ok(publish_selected(@fixture, @custody, selected, buffers, @mutable companion_names).result.ok);
     mutable published_view_4: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
     |helpers|::require_ok(published_view_4.boundaries.requests.length >= 1u64 && published_view_4.input.struct_op_results.length >= 1u64 && published_view_4.input.struct_ops.length >= 6u64);
     |helpers|::require_ok(published_view_4.boundaries.requests[0].providers.count == 1);
@@ -6506,10 +6500,10 @@ public machine test_publish_registered_group_and_release_its_settings()
     caller_name_span.source_id = 8;
     |resolved_table|::machine_name_spans_set(@mutable fixture.resolved, caller, caller_name_span);
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
-    |helpers|::require_ok(!publish_selected(@fixture, @custody, selected, @mutable buffers, @mutable companion_names).result.ok);
+    |helpers|::require_ok(!publish_selected(@fixture, @custody, selected, buffers, @mutable companion_names).result.ok);
     |resolved_table|::machine_name_spans_set(@mutable fixture.resolved, caller, |handles|::SyntaxSourceSpan { source_id: 7,.. });
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
-    |helpers|::require_ok(!publish_selected(@fixture, @custody, selected, @mutable buffers, @mutable companion_names).result.ok);
+    |helpers|::require_ok(!publish_selected(@fixture, @custody, selected, buffers, @mutable companion_names).result.ok);
     |resolved_table|::machine_name_spans_set(
         @mutable fixture.resolved,
         caller,
@@ -6520,7 +6514,7 @@ public machine test_publish_registered_group_and_release_its_settings()
     );
     |helpers|::set_instruction_selection(@mutable fixture.program, 4, 2);
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
-    |helpers|::require_ok(!publish_selected(@fixture, @custody, selected, @mutable buffers, @mutable companion_names).result.ok);
+    |helpers|::require_ok(!publish_selected(@fixture, @custody, selected, buffers, @mutable companion_names).result.ok);
     |helpers|::set_instruction_selection(@mutable fixture.program, 4, 1);
     |helpers|::set_field_type(@mutable fixture.program, 2, |typed_table|::TYPE_U64);
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
@@ -6531,7 +6525,6 @@ public machine test_publish_registered_group_and_release_its_settings()
     |helpers|::require_ok(!|requests|::test_group(@fixture.program.types.publication, @fixture.program.types, @fixture.program, 1, prepare));
     |handoff|::release_companion_names(move companion_names);
     |handoff|::release_publication_fixture(move fixture);
-    |helpers|::release_buffers(move buffers);
 
     machine field(
         fixture: @mutable |handoff|::PublicationFixture,
@@ -6582,12 +6575,13 @@ public machine test_publish_registered_group_and_release_its_settings()
     }
 }
 
-public machine test_publish_build_prelude_product_target_and_stub_call()
+public machine test_publish_build_prelude_product_target_and_stub_call(
+    buffers: @mutable |helpers|::PublicationBuffers
+)
     satisfies PublishCanonicalPsiartTests::test_groups
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers = |helpers|::make_buffers();
     mutable fixture: |handoff|::PublicationFixture = |handoff|::open_empty_fixture();
     fixture.resolved.has_file_selection = true;
     |resolved_table|::module_in_build_scope_set(@mutable fixture.resolved, 0, true);
@@ -6703,6 +6697,7 @@ public machine test_publish_build_prelude_product_target_and_stub_call()
         |typed_table|::TYPE_UNIT,
         second_block
     );
+    fixture.verdict.checked_machine_count = fixture.program.machine_count;
     mutable companion_names: |requests|::CompanionNamePools = |handoff|::make_companion_names();
     let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
@@ -6711,7 +6706,7 @@ public machine test_publish_build_prelude_product_target_and_stub_call()
         @custody,
         build_machine,
         build_plan_symbol,
-        @mutable buffers,
+        buffers,
         @mutable companion_names
     );
     let size: u64 = publication.result.written;
@@ -6724,17 +6719,16 @@ public machine test_publish_build_prelude_product_target_and_stub_call()
         @custody,
         build_machine,
         product_symbol,
-        @mutable buffers,
+        buffers,
         @mutable companion_names
     );
     |helpers|::require_all_2(!wrong_plan.result.ok, wrong_plan.result.written == 0u64);
 
     // Negative twin 2: unadmitted Stage 06 verdict must refuse fail-closed.
     fixture.verdict.admitted = false;
-    |helpers|::require_ok(!publish_entry(@fixture, @custody, build_machine, build_plan_symbol, @mutable buffers, @mutable companion_names).result.ok);
+    |helpers|::require_ok(!publish_entry(@fixture, @custody, build_machine, build_plan_symbol, buffers, @mutable companion_names).result.ok);
     |handoff|::release_companion_names(move companion_names);
     |handoff|::release_publication_fixture(move fixture);
-    |helpers|::release_buffers(move buffers);
 
     machine publish_entry(
         fixture: @|handoff|::PublicationFixture,
