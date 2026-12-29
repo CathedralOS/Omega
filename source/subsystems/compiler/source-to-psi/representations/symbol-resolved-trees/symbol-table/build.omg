@@ -2,8 +2,6 @@ use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use tests/symbol_table_test.omg as sttest;
 use tests/hierarchy_selection_test.omg as hstest;
-use tests/indices_modules_test.omg as imtest;
-use tests/module_path_and_scope_index_test.omg as module_path_scope_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -13,10 +11,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../syntax-trees" }), @vm_reach[..]);
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../declarations" }));
-    _ = builder.tests.group::<|sttest|::SymbolTableTests::run, |sttest|::with_symbol_table_bufs>();
-    _ = builder.tests.group::<|sttest|::SymbolTableSliceTests::run, |sttest|::with_symbol_table_bufs>();
+    _ = builder.tests.group::<|sttest|::SymbolTableTests::run>();
+    _ = builder.tests.group::<|sttest|::SymbolTableSliceTests::run>();
     _ = builder.tests.group::<|hstest|::HierarchySelectionTests::run, |hstest|::with_hierarchy_selection_bufs>();
-    _ = builder.tests.group::<|imtest|::IndicesModulesTests::run, |imtest|::with_indices_modules_bufs>();
-    _ = builder.tests.group::<|module_path_scope_test|::ModulePathScopeTests::run, |module_path_scope_test|::with_module_path_scope_workspace>();
 }

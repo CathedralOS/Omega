@@ -192,8 +192,8 @@ public machine parse_selected_entry(
 )
     crashes? Trap
 {
-    let selection: |source_selection|::SourceSelection = |source_selection|::SourceSelection { kind: |source_selection|::SEL_ALL, .. };
-    require_true(|parse_batch|::parse_selected(files, source_bytes, @selection, first_page, pages) in |parse_batch|::BatchResult::Complete);
+    let no_flags: [bool8; 0] = [];
+    require_true(|parse_batch|::parse_selected_slices(files, source_bytes, |source_selection|::SEL_ALL, @no_flags[..], 0u64, first_page, pages) in |parse_batch|::BatchResult::Complete);
     require_true(|packed_syntax|::read(|packed_syntax|::view(pages), 0, entry_parsed));
 }
 

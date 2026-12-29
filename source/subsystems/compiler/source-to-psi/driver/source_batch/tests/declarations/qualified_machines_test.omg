@@ -26,11 +26,11 @@ machine resolve(
     crashes? Trap
 {
     let files: [|custody|::SourceFile; 1] = [|custody|::SourceFile { source_id: |source_text|::source_id_new(0), source: |custody|::TextSpan { start: 0, len: source.length }, origin: origin,.. }];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
     mutable bindings: [|resolve_batch|::ResolvedPage; 1];
     mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
-    |test_helpers|::require_true(|batch|::parse_selected(@files[..], source, @all, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
+    |test_helpers|::require_true(|batch|::parse_selected_slices(@files[..], source, |sources|::SEL_ALL, @no_flags[..], 0u64, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
     let result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_module_pages(source, |packed|::view(@pages), @mutable bindings[..], @mutable symbols);
     match expected == |resolved_table|::REFUSAL_NONE {
         true -> |test_helpers|::require_true(result in |resolve_batch|::ModuleResult::Complete),

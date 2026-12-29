@@ -676,9 +676,9 @@ machine resolve_foundation(
     files[1].path = |custody|::TextSpan { start: count, len: 34 };
     files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
     let entry: @[u8] = @bytes[..count];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
-    |test_helpers|::require_true(|batch|::parse_selected(@files[..], bytes, @all, 1, pages) in |batch|::BatchResult::Complete);
+    |test_helpers|::require_true(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 1, pages) in |batch|::BatchResult::Complete);
     mutable entry_page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
     |test_helpers|::require_true(|packed|::read(|packed|::view(pages), 0, @mutable entry_page));
     |test_helpers|::require_true(|resolve_batch|::resolve_imported_with_entry(
