@@ -566,6 +566,7 @@ machine run_u8_suite(
                 machine loop_lengths_step_2(lengths: @[u64; 20], left: @[u8; 144], right: @[u8; 144], wide_in: @[i32; 144], out: @mutable [u8; 144], digests: @mutable [u64; 5], case_index: u64, start: u64, len: u64)
         terminates?
             requires case_index < 20u64
+            requires start < 4u64
                     requires len <= 129u64 {
                         let limit: u64 = start + len;
                         let sad0: u32 = |kint|::u8_sad(left, right, 0u64, len, 17u32);
@@ -677,6 +678,7 @@ machine run_i16_suite(
                 machine loop_lengths_step_2(lengths: @[u64; 20], left: @[i16; 144], right: @[i16; 144], wide_in: @[i32; 144], out: @mutable [i16; 144], digests: @mutable [u64; 6], case_index: u64, start: u64, len: u64)
         terminates?
             requires case_index < 20u64
+            requires start < 4u64
                     requires len <= 129u64 {
                         let limit: u64 = start + len;
                         let dot: i16 = |kint|::i16_dot(left, right, start, limit, -13i16);
@@ -806,6 +808,7 @@ machine run_i32_u32_u64_suite(
                 machine loop_i32_step_2(lengths: @[u64; 20], left: @[i32; 144], right: @[i32; 144], out: @mutable [i32; 144], digests: @mutable [u64; 13], case_index: u64, start: u64, len: u64)
         terminates?
             requires case_index < 20u64
+            requires start < 4u64
                     requires len <= 129u64 {
                         let limit: u64 = start + len;
                         let s0: i32 = |kint|::i32_sum(left, start, limit, -71i32);
@@ -864,6 +867,7 @@ machine run_i32_u32_u64_suite(
                 machine loop_u32_u64_step_2(lengths: @[u64; 20], u32_l: @[u32; 144], u32_r: @[u32; 144], u32_out: @mutable [u32; 144], u64_l: @[u64; 144], u64_r: @[u64; 144], u64_out: @mutable [u64; 144], digests: @mutable [u64; 13], case_index: u64, start: u64, len: u64)
         terminates?
             requires case_index < 20u64
+            requires start < 4u64
                     requires len <= 129u64 {
                         let limit: u64 = start + len;
                         fill_u32_sentinel(u32_out);
@@ -985,6 +989,7 @@ machine run_float_suite(
                 machine loop_floats_step_2(lengths: @[u64; 20], f32_l: @[f32; 144], f32_r: @[f32; 144], f32_out: @mutable [f32; 144], f64_l: @[f64; 144], f64_r: @[f64; 144], f64_out: @mutable [f64; 144], digests: @mutable [u64; 6], case_index: u64, start: u64, len: u64)
         terminates?
             requires case_index < 20u64
+            requires start < 4u64
                     requires len <= 129u64 {
                         let limit: u64 = start + len;
                         fill_f32_sentinel(f32_out);
@@ -1206,6 +1211,7 @@ machine run_slice_alias_lanes_suite(
                 machine loop_cases_step_2(lengths: @[u64; 20], i32_l: @[i32; 144], i32_r: @[i32; 144], i32_out: @mutable [i32; 144], u8_l: @[u8; 144], u8_r: @[u8; 144], u8_out: @mutable [u8; 144], f32_l: @[f32; 144], f32_r: @[f32; 144], f32_out: @mutable [f32; 144], stride_i32_in: @[i32; 400], stride_i32_out: @mutable [i32; 400], stride_u8_in: @[u8; 400], digests: @mutable [u64; 12], case_index: u64, dst_start: u64, start: u64, len: u64)
         terminates?
             requires case_index < 20u64
+            requires start < 4u64 && dst_start < 4u64
                     requires len <= 129u64 {
                         let src_limit: u64 = start + len;
                         let dst_limit: u64 = dst_start + len;

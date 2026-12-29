@@ -549,6 +549,7 @@ impl Lowering<'_> {
         };
         let mut next_place = 1usize;
         let mut saw_fixed_index_segment = false;
+        let mut translated_tail: Vec<Segment> = Vec::new();
         loop {
             let mut progressed = false;
             while next_place <= self.tables.places.len() {
@@ -943,8 +944,28 @@ impl Lowering<'_> {
                             continue;
                         }
                         let tail = &segments_buf[edge.source_prefix.len()..];
+                        let mapped_tail: &[Segment] = if tail.is_empty()
+                            || (edge.source_type.is_some() && edge.source_type == edge.target_type)
+                        {
+                            tail
+                        } else if let (Some(source_type), Some(target_type)) =
+                            (edge.source_type, edge.target_type)
+                        {
+                            if !translate_alias_tail(
+                                types,
+                                source_type,
+                                target_type,
+                                tail,
+                                &mut translated_tail,
+                            ) {
+                                continue;
+                            }
+                            translated_tail.as_slice()
+                        } else {
+                            continue;
+                        };
                         let mut mapped = self.exact_root(edge.target_root)?;
-                        for &segment in edge.target_prefix.iter().chain(tail) {
+                        for &segment in edge.target_prefix.iter().chain(mapped_tail) {
                             mapped = self.project(mapped, segment)?;
                         }
                         let mapped_slot = (mapped.get() - 1) as usize;

@@ -1259,6 +1259,7 @@ fn compile_target(
                                 validators: Some(&request.stage_validators),
                                 advisories: Some(&mut advisories),
                                 declaration_usage: Some(declaration_usage),
+                                retain_object_readback: report_requested,
                             },
                             &mut timings,
                         )

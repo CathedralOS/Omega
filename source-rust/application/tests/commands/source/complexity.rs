@@ -999,8 +999,8 @@ fn comparison_follows_length_inputs_across_calls() {
         assert_eq!(measure(scratch.path(), body, false), expected_work);
         scratch
     };
-    let baseline = stage_variant("independent-lengths", "second", 398);
-    let current = stage_variant("repeated-length", "first", 2318);
+    let baseline = stage_variant("independent-lengths", "second", 430);
+    let current = stage_variant("repeated-length", "first", 2590);
     let (before, after) = (baseline.path(), current.path());
 
     for (base_directory, head_directory, machine_name, expected_code) in [
@@ -1052,7 +1052,7 @@ fn innermost_site_counts_all_enclosing_traversals() {
         report.contains("4 × 3 × 2") && report.contains("maximum 24 visits per site"),
         "{report}"
     );
-    assert_eq!(compare_body("outer(4);", true), 552);
+    assert_eq!(compare_body("outer(4);", true), 712);
 
     let pairs = inspect("repeated_pairs");
     assert!(
