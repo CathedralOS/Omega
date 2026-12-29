@@ -11,13 +11,30 @@ use {omega}/language/core/memory/resident.omg;
 // Memory layout:
 // - `[0 .. 256 MiB)`: Alpha bytecode tape + descending return stack (`sp = 0x10000000`)
 // - `[256 MiB .. 64 GiB)`: upward-growing activation frames (`R1`)
-// - `64 GiB` (`0x10_0000_0000`): 8-byte bump-allocator cursor word (initially 0)
+// - `[64 GiB .. 64 GiB + 4 KiB)`: 512-word (`u64`) allocator header page (initially all 0):
+//   - `words[0]`: bump cursor (initialized to `ALPHA_HEAP_FIRST_PAGE` on first bump)
+//   - `words[1..=24]`: 24 power-of-two size-class freelist heads (`4 KiB << class_index`,
+//     covering 4 KiB..32 GiB; larger requests up to `64 GiB - 4 KiB` bump without pooling)
 // - `[64 GiB + 4 KiB .. 128 GiB)`: 4 KiB-aligned zero-initialized heap pages
+const ALPHA_PAGE_BYTES: u64 = 4096u64;
 const ALPHA_HEAP_CURSOR_ADDR: u64 = 68719476736u64;
 const ALPHA_HEAP_FIRST_PAGE: u64 = 68719480832u64;
 const ALPHA_MEMORY_LIMIT: u64 = 137438953472u64;
+const ALPHA_HEADER_WORD_COUNT: u64 = 512u64;
+const ALPHA_HEADER_BYTES: u64 = 4096u64;
+const ALPHA_SIZE_CLASS_COUNT: u64 = 24u64;
+const ALPHA_MAX_POOLED_BYTES: u64 = 34359738368u64;
 
-data CursorSlot [linear]
+data HeaderPage [linear]
+    requires self.length == 4096u64, |region|::no_wrap(self.base, self.length)
+{
+    base: address;
+    length: u64;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, 0u64, 512u64> in |each|::EachAt::Custody;
+    ticket: |virtual_memory|::OsPageTicket;
+}
+
+data WordSlot [linear]
     requires self.length == 8u64, |region|::no_wrap(self.base, self.length)
 {
     base: address;
@@ -26,50 +43,180 @@ data CursorSlot [linear]
     ticket: |virtual_memory|::OsPageTicket;
 }
 
-machine claim_cursor_slot(
-    slot: @mutable CursorSlot,
-    aligned: u64
-) -> u64
-    requires aligned >= 4096u64, aligned <= ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE
-    reaches none
-{
-    let base: address = slot.base;
-    let outcome: u64 = match (base as u64) != 0u64 && (base as u64) % 8u64 == 0u64 {
-        false -> 0u64,
-        true -> update_cursor_words(|resident|::borrow_slice_mut::<u64, base, 8u64, 1u64>(base, 1u64, @mutable slot.live), aligned)
-    };
-    outcome
+data WordReadOutcome [copy] {
+    ok: bool8;
+    value: u64;
 }
 
-machine update_cursor_words(
-    words: @mutable [u64],
+data ReserveOutcome [copy] {
+    base: u64;
+    from_freelist: bool8;
+}
+
+// Returns the smallest power-of-two size class `0..23` whose block size
+// (`4096 << class_index`, covering 4 KiB..32 GiB) is `>= aligned`, or
+// `ALPHA_SIZE_CLASS_COUNT` (24) for zero or unpooled sizes (`> 32 GiB`).
+machine size_class_index(
     aligned: u64
 ) -> u64
-    requires aligned >= 4096u64, aligned <= ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE
     reaches none
+    ensures result <= ALPHA_SIZE_CLASS_COUNT
 {
-    let outcome: u64 = match words.length == 1u64 {
-        false -> 0u64,
-        true -> {
-            let current: u64 = words[0u64];
-            let candidate: u64 = match current < ALPHA_HEAP_FIRST_PAGE {
-                true -> ALPHA_HEAP_FIRST_PAGE,
-                false -> current
-            };
-            match aligned <= ALPHA_MEMORY_LIMIT && candidate <= ALPHA_MEMORY_LIMIT - aligned && candidate <= 18446744073709551615u64 - aligned {
-                false -> 0u64,
-                true -> {
-                    words[0u64] = candidate + aligned;
-                    candidate
-                }
-            }
+    transition {
+        aligned == 0u64 || aligned > ALPHA_MAX_POOLED_BYTES -> ALPHA_SIZE_CLASS_COUNT,
+        aligned <= 65536u64 -> size_class_small(aligned),
+        aligned <= 1048576u64 -> size_class_medium(aligned),
+        aligned <= 16777216u64 -> size_class_large(aligned),
+        aligned <= 268435456u64 -> size_class_xlarge(aligned),
+        aligned <= 4294967296u64 -> size_class_huge(aligned),
+        _ -> size_class_giant(aligned)
+    }
+
+    machine size_class_small(
+        aligned: u64
+    ) -> u64
+        requires aligned > 0u64, aligned <= 65536u64
+        ensures result <= 4u64
+        reaches none
+    {
+        transition {
+            aligned <= 4096u64 -> 0u64,
+            aligned <= 8192u64 -> 1u64,
+            aligned <= 16384u64 -> 2u64,
+            aligned <= 32768u64 -> 3u64,
+            _ -> 4u64
         }
-    };
-    outcome
+    }
+
+    machine size_class_medium(
+        aligned: u64
+    ) -> u64
+        requires aligned > 65536u64, aligned <= 1048576u64
+        ensures result >= 5u64, result <= 8u64
+        reaches none
+    {
+        transition {
+            aligned <= 131072u64 -> 5u64,
+            aligned <= 262144u64 -> 6u64,
+            aligned <= 524288u64 -> 7u64,
+            _ -> 8u64
+        }
+    }
+
+    machine size_class_large(
+        aligned: u64
+    ) -> u64
+        requires aligned > 1048576u64, aligned <= 16777216u64
+        ensures result >= 9u64, result <= 12u64
+        reaches none
+    {
+        transition {
+            aligned <= 2097152u64 -> 9u64,
+            aligned <= 4194304u64 -> 10u64,
+            aligned <= 8388608u64 -> 11u64,
+            _ -> 12u64
+        }
+    }
+
+    machine size_class_xlarge(
+        aligned: u64
+    ) -> u64
+        requires aligned > 16777216u64, aligned <= 268435456u64
+        ensures result >= 13u64, result <= 16u64
+        reaches none
+    {
+        transition {
+            aligned <= 33554432u64 -> 13u64,
+            aligned <= 67108864u64 -> 14u64,
+            aligned <= 134217728u64 -> 15u64,
+            _ -> 16u64
+        }
+    }
+
+    machine size_class_huge(
+        aligned: u64
+    ) -> u64
+        requires aligned > 268435456u64, aligned <= 4294967296u64
+        ensures result >= 17u64, result <= 20u64
+        reaches none
+    {
+        transition {
+            aligned <= 536870912u64 -> 17u64,
+            aligned <= 1073741824u64 -> 18u64,
+            aligned <= 2147483648u64 -> 19u64,
+            _ -> 20u64
+        }
+    }
+
+    machine size_class_giant(
+        aligned: u64
+    ) -> u64
+        requires aligned > 4294967296u64, aligned <= ALPHA_MAX_POOLED_BYTES
+        ensures result >= 21u64, result <= 23u64
+        reaches none
+    {
+        transition {
+            aligned <= 8589934592u64 -> 21u64,
+            aligned <= 17179869184u64 -> 22u64,
+            _ -> 23u64
+        }
+    }
 }
 
-machine retire_cursor_slot(
-    slot: CursorSlot
+// Returns `4096 << class_index` for pooled size classes `0..23`.
+machine size_class_bytes(
+    class_index: u64
+) -> u64
+    requires class_index < ALPHA_SIZE_CLASS_COUNT
+    ensures result >= ALPHA_PAGE_BYTES, result <= ALPHA_MAX_POOLED_BYTES
+    reaches none
+{
+    transition class_index {
+        0u64 -> 4096u64,
+        1u64 -> 8192u64,
+        2u64 -> 16384u64,
+        3u64 -> 32768u64,
+        4u64 -> 65536u64,
+        5u64 -> 131072u64,
+        6u64 -> 262144u64,
+        7u64 -> 524288u64,
+        8u64 -> 1048576u64,
+        9u64 -> 2097152u64,
+        10u64 -> 4194304u64,
+        11u64 -> 8388608u64,
+        12u64 -> 16777216u64,
+        13u64 -> 33554432u64,
+        14u64 -> 67108864u64,
+        15u64 -> 134217728u64,
+        16u64 -> 268435456u64,
+        17u64 -> 536870912u64,
+        18u64 -> 1073741824u64,
+        19u64 -> 2147483648u64,
+        20u64 -> 4294967296u64,
+        21u64 -> 8589934592u64,
+        22u64 -> 17179869184u64,
+        _ -> 34359738368u64
+    }
+}
+
+machine retire_header_page(
+    header: HeaderPage
+) -> |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
+    requires header.length == 4096u64
+    reaches none
+{
+    let { base, length, live, ticket } = move header;
+    let retired: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |resident|::Movable, u64, base, 8u64, 512u64, length>(move live);
+    |backing|::AcquiredRegion {
+        base: base,
+        length: length,
+        region: move retired,
+        ticket: move ticket
+    }
+}
+
+machine retire_word_slot(
+    slot: WordSlot
 ) -> |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
     requires slot.length == 8u64
     reaches none
@@ -94,17 +241,51 @@ machine grant_checked_zeroed(
     |virtual_memory|::grant_zeroed_mapping(base as address, size)
 }
 
-machine bump_reserve_aligned(
-    aligned: u64
-) -> u64
-    requires aligned >= 4096u64, aligned <= ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE
+machine read_word_slot(
+    slot: @WordSlot
+) -> WordReadOutcome
+    reaches none
+{
+    let base: address = slot.base;
+    let outcome: WordReadOutcome = match (base as u64) != 0u64 && (base as u64) % 8u64 == 0u64 {
+        false -> WordReadOutcome { ok: false, value: 0u64 },
+        true -> {
+            let words: @[u64] = |resident|::borrow_slice::<|region|::Access::ReadWrite, |resident|::Movable, u64, base, 8u64, 1u64>(base, 1u64, @slot.live);
+            WordReadOutcome { ok: true, value: words[0u64] }
+        }
+    };
+    outcome
+}
+
+machine write_word_slot(
+    slot: @mutable WordSlot,
+    value: u64
+) -> bool8
+    reaches none
+{
+    let base: address = slot.base;
+    let outcome: bool8 = match (base as u64) != 0u64 && (base as u64) % 8u64 == 0u64 {
+        false -> false,
+        true -> {
+            let words: @mutable [u64] = |resident|::borrow_slice_mut::<u64, base, 8u64, 1u64>(base, 1u64, @mutable slot.live);
+            words[0u64] = value;
+            true
+        }
+    };
+    outcome
+}
+
+machine read_u64_at(
+    word_address: u64
+) -> WordReadOutcome
+    requires word_address >= ALPHA_HEAP_FIRST_PAGE, (word_address % 8u64) == 0u64, word_address <= ALPHA_MEMORY_LIMIT - 8u64
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u64 = match grant_checked_zeroed(ALPHA_HEAP_CURSOR_ADDR, 8u64) {
-        |virtual_memory|::VirtualMemoryResult::Failed { code as _ } -> 0u64,
+    let outcome: WordReadOutcome = match grant_checked_zeroed(word_address, 8u64) {
+        |virtual_memory|::VirtualMemoryResult::Failed { code as _ } -> WordReadOutcome { ok: false, value: 0u64 },
         |virtual_memory|::VirtualMemoryResult::Ok { mapping } -> {
             let { base, length, region as region_handle, ticket } = move mapping;
-            match (base as u64) == ALPHA_HEAP_CURSOR_ADDR && (base as u64) % 8u64 == 0u64 && length == 8u64 {
+            match (base as u64) == word_address && (base as u64) % 8u64 == 0u64 && length == 8u64 {
                 false -> {
                     let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(|virtual_memory|::forget_zeroed(|backing|::AcquiredRegion {
                         base: base,
@@ -112,28 +293,496 @@ machine bump_reserve_aligned(
                         region: move region_handle,
                         ticket: move ticket
                     }));
-                    0u64
+                    WordReadOutcome { ok: false, value: 0u64 }
                 },
                 true -> {
                     let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, 0u64, 1u64> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base, 8u64, 1u64, length>(move region_handle);
-                    mutable slot: CursorSlot = CursorSlot {
+                    let slot: WordSlot = WordSlot {
                         base: base,
                         length: length,
                         live: move live,
                         ticket: move ticket
                     };
-                    let allocated_base: u64 = claim_cursor_slot(@mutable slot, aligned);
-                    let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(retire_cursor_slot(move slot));
-                    match aligned <= ALPHA_MEMORY_LIMIT && allocated_base >= ALPHA_HEAP_FIRST_PAGE && allocated_base <= ALPHA_MEMORY_LIMIT - aligned
-                            && allocated_base <= 18446744073709551615u64 - aligned {
-                        true -> allocated_base,
-                        false -> 0u64
-                    }
+                    let read_result: WordReadOutcome = read_word_slot(@slot);
+                    let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(retire_word_slot(move slot));
+                    read_result
                 }
             }
         }
     };
     outcome
+}
+
+machine write_u64_at(
+    word_address: u64,
+    value: u64
+) -> bool8
+    requires word_address >= ALPHA_HEAP_FIRST_PAGE, (word_address % 8u64) == 0u64, word_address <= ALPHA_MEMORY_LIMIT - 8u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match grant_checked_zeroed(word_address, 8u64) {
+        |virtual_memory|::VirtualMemoryResult::Failed { code as _ } -> false,
+        |virtual_memory|::VirtualMemoryResult::Ok { mapping } -> {
+            let { base, length, region as region_handle, ticket } = move mapping;
+            match (base as u64) == word_address && (base as u64) % 8u64 == 0u64 && length == 8u64 {
+                false -> {
+                    let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(|virtual_memory|::forget_zeroed(|backing|::AcquiredRegion {
+                        base: base,
+                        length: length,
+                        region: move region_handle,
+                        ticket: move ticket
+                    }));
+                    false
+                },
+                true -> {
+                    let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, 0u64, 1u64> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base, 8u64, 1u64, length>(move region_handle);
+                    mutable slot: WordSlot = WordSlot {
+                        base: base,
+                        length: length,
+                        live: move live,
+                        ticket: move ticket
+                    };
+                    let wrote: bool8 = write_word_slot(@mutable slot, value);
+                    let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(retire_word_slot(move slot));
+                    wrote
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine zero_unknown_mapping(
+    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>,
+    expected_base: u64,
+    expected_length: u64
+) -> bool8
+    requires expected_base >= ALPHA_HEAP_FIRST_PAGE, expected_length >= ALPHA_PAGE_BYTES, expected_length <= ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE, expected_base <= ALPHA_MEMORY_LIMIT - expected_length
+    reaches none
+{
+    let { base, length, region as region_handle, ticket } = move mapping;
+    let outcome: bool8 = match (base as u64) == expected_base && length == expected_length {
+        false -> {
+            let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(|backing|::AcquiredRegion {
+                base: base,
+                length: length,
+                region: move region_handle,
+                ticket: move ticket
+            });
+            false
+        },
+        true -> {
+            let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u8, base> in |resident|::Resident::Live<|resident|::Movable>, base, 1u64, 0u64, length> in |each|::EachAt::Custody = |resident|::zero_initialize::<|region|::UnknownFill, u8, base, 1u64, length, length>(
+                base,
+                length,
+                move region_handle
+            );
+            let retired: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |resident|::Movable, u8, base, 1u64, length, length>(move live);
+            let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(|backing|::AcquiredRegion {
+                base: base,
+                length: length,
+                region: move retired,
+                ticket: move ticket
+            });
+            true
+        }
+    };
+    outcome
+}
+
+machine zero_recycled_range(
+    block_base: u64,
+    byte_length: u64
+) -> bool8
+    requires block_base >= ALPHA_HEAP_FIRST_PAGE, (block_base % ALPHA_PAGE_BYTES) == 0u64, byte_length >= ALPHA_PAGE_BYTES, byte_length <= ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE, block_base <= ALPHA_MEMORY_LIMIT - byte_length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let granted: |backing|::BackingOutcome<|region|::ActiveVirtual, |virtual_memory|::OsPageTicket, i32> = |virtual_memory|::grant_unknown_mapping(
+        block_base as address,
+        byte_length
+    );
+    let outcome: bool8 = match move granted {
+        |backing|::BackingOutcome::Failed { reason as _ } -> false,
+        |backing|::BackingOutcome::Acquired { mapping } -> zero_unknown_mapping(move mapping, block_base, byte_length),
+        |backing|::BackingOutcome::AcquiredZeroed { mapping } -> zero_unknown_mapping(|virtual_memory|::forget_zeroed(move mapping), block_base, byte_length)
+    };
+    outcome
+}
+
+machine bump_from_header_words(
+    words: @mutable [u64],
+    bump_bytes: u64
+) -> ReserveOutcome
+    requires words.length == ALPHA_HEADER_WORD_COUNT, bump_bytes >= ALPHA_PAGE_BYTES, bump_bytes <= ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE
+    reaches none
+{
+    let current: u64 = words[0u64];
+    let candidate: u64 = match current < ALPHA_HEAP_FIRST_PAGE {
+        true -> ALPHA_HEAP_FIRST_PAGE,
+        false -> current
+    };
+    let outcome: ReserveOutcome = match (candidate % ALPHA_PAGE_BYTES) == 0u64 && candidate <= ALPHA_MEMORY_LIMIT - bump_bytes {
+        false -> ReserveOutcome { base: 0u64, from_freelist: false },
+        true -> {
+            words[0u64] = candidate + bump_bytes;
+            ReserveOutcome { base: candidate, from_freelist: false }
+        }
+    };
+    outcome
+}
+
+machine reserve_from_header_words(
+    words: @mutable [u64],
+    aligned: u64,
+    class_index: u64,
+    block_bytes: u64
+) -> ReserveOutcome
+    requires words.length == ALPHA_HEADER_WORD_COUNT, aligned >= ALPHA_PAGE_BYTES, aligned <= ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE, class_index <= ALPHA_SIZE_CLASS_COUNT
+    reaches |virtual_memory|::OsPageMemory
+{
+    transition class_index < ALPHA_SIZE_CLASS_COUNT {
+        false -> bump_from_header_words(words, aligned),
+        true -> reserve_pooled_class(words, aligned, class_index, block_bytes)
+    }
+
+    machine reserve_pooled_class(
+        words: @mutable [u64],
+        aligned: u64,
+        class_index: u64,
+        block_bytes: u64
+    ) -> ReserveOutcome
+        requires words.length == ALPHA_HEADER_WORD_COUNT, aligned >= ALPHA_PAGE_BYTES, aligned <= ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE, class_index < ALPHA_SIZE_CLASS_COUNT
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition block_bytes >= aligned && block_bytes <= ALPHA_MAX_POOLED_BYTES && (block_bytes % ALPHA_PAGE_BYTES) == 0u64 {
+            false -> ReserveOutcome { base: 0u64, from_freelist: false },
+            true -> try_pop_or_bump(words, class_index, block_bytes)
+        }
+    }
+
+    machine try_pop_or_bump(
+        words: @mutable [u64],
+        class_index: u64,
+        block_bytes: u64
+    ) -> ReserveOutcome
+        requires words.length == ALPHA_HEADER_WORD_COUNT, class_index < ALPHA_SIZE_CLASS_COUNT, block_bytes >= ALPHA_PAGE_BYTES, block_bytes <= ALPHA_MAX_POOLED_BYTES, (block_bytes % ALPHA_PAGE_BYTES) == 0u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let slot_index: u64 = 1u64 + class_index;
+        let head: u64 = words[slot_index];
+        transition head == 0u64 {
+            true -> bump_from_header_words(words, block_bytes),
+            false -> pop_or_recover(words, slot_index, head, block_bytes)
+        }
+    }
+
+    machine pop_or_recover(
+        words: @mutable [u64],
+        slot_index: u64,
+        head: u64,
+        block_bytes: u64
+    ) -> ReserveOutcome
+        requires words.length == ALPHA_HEADER_WORD_COUNT, slot_index >= 1u64, slot_index <= ALPHA_SIZE_CLASS_COUNT, head != 0u64, block_bytes >= ALPHA_PAGE_BYTES, block_bytes <= ALPHA_MAX_POOLED_BYTES, (block_bytes % ALPHA_PAGE_BYTES) == 0u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition head >= ALPHA_HEAP_FIRST_PAGE && (head % ALPHA_PAGE_BYTES) == 0u64 && (head % 8u64) == 0u64 && head <= ALPHA_MEMORY_LIMIT - block_bytes {
+            false -> discard_head_and_bump(words, slot_index, block_bytes),
+            true -> pop_valid_head(words, slot_index, head, block_bytes)
+        }
+
+        machine discard_head_and_bump(
+            words: @mutable [u64],
+            slot_index: u64,
+            block_bytes: u64
+        ) -> ReserveOutcome
+            requires words.length == ALPHA_HEADER_WORD_COUNT, slot_index >= 1u64, slot_index <= ALPHA_SIZE_CLASS_COUNT, block_bytes >= ALPHA_PAGE_BYTES, block_bytes <= ALPHA_MAX_POOLED_BYTES
+            reaches none
+        {
+            words[slot_index] = 0u64;
+            bump_from_header_words(words, block_bytes)
+        }
+    }
+
+    machine pop_valid_head(
+        words: @mutable [u64],
+        slot_index: u64,
+        head: u64,
+        block_bytes: u64
+    ) -> ReserveOutcome
+        requires words.length == ALPHA_HEADER_WORD_COUNT, slot_index >= 1u64, slot_index <= ALPHA_SIZE_CLASS_COUNT, head >= ALPHA_HEAP_FIRST_PAGE, (head % ALPHA_PAGE_BYTES) == 0u64, (head % 8u64) == 0u64, block_bytes >= ALPHA_PAGE_BYTES, block_bytes <= ALPHA_MAX_POOLED_BYTES, head <= ALPHA_MEMORY_LIMIT - block_bytes
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let next_read: WordReadOutcome = read_u64_at(head);
+        let outcome: ReserveOutcome = match next_read.ok {
+            false -> ReserveOutcome { base: 0u64, from_freelist: false },
+            true -> {
+                let next_head: u64 = next_read.value;
+                let sanitized_next: u64 = match next_head == 0u64 || (next_head >= ALPHA_HEAP_FIRST_PAGE && (next_head % ALPHA_PAGE_BYTES) == 0u64
+                        && next_head <= ALPHA_MEMORY_LIMIT - block_bytes) {
+                    true -> next_head,
+                    false -> 0u64
+                };
+                words[slot_index] = sanitized_next;
+                ReserveOutcome { base: head, from_freelist: true }
+            }
+        };
+        outcome
+    }
+}
+
+machine claim_header_reserve(
+    header: @mutable HeaderPage,
+    aligned: u64,
+    class_index: u64,
+    block_bytes: u64
+) -> ReserveOutcome
+    requires aligned >= ALPHA_PAGE_BYTES, aligned <= ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE, class_index <= ALPHA_SIZE_CLASS_COUNT
+    reaches |virtual_memory|::OsPageMemory
+{
+    let base: address = header.base;
+    let outcome: ReserveOutcome = match (base as u64) != 0u64 && (base as u64) % 8u64 == 0u64 {
+        false -> ReserveOutcome { base: 0u64, from_freelist: false },
+        true ->
+            reserve_from_header_words(
+                |resident|::borrow_slice_mut::<u64, base, 8u64, 512u64>(base, 512u64, @mutable header.live),
+                aligned,
+                class_index,
+                block_bytes
+            )
+    };
+    outcome
+}
+
+machine reserve_aligned_or_recycle(
+    aligned: u64
+) -> u64
+    requires aligned >= ALPHA_PAGE_BYTES, aligned <= ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE, (aligned % ALPHA_PAGE_BYTES) == 0u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let class_index: u64 = size_class_index(aligned);
+    let block_bytes: u64 = match class_index < ALPHA_SIZE_CLASS_COUNT {
+        true -> size_class_bytes(class_index),
+        false -> aligned
+    };
+    let step: ReserveOutcome = match grant_checked_zeroed(ALPHA_HEAP_CURSOR_ADDR, ALPHA_HEADER_BYTES) {
+        |virtual_memory|::VirtualMemoryResult::Failed { code as _ } -> ReserveOutcome { base: 0u64, from_freelist: false },
+        |virtual_memory|::VirtualMemoryResult::Ok { mapping } -> {
+            let { base, length, region as region_handle, ticket } = move mapping;
+            match (base as u64) == ALPHA_HEAP_CURSOR_ADDR && (base as u64) % 8u64 == 0u64 && length == ALPHA_HEADER_BYTES {
+                false -> {
+                    let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(|virtual_memory|::forget_zeroed(|backing|::AcquiredRegion {
+                        base: base,
+                        length: length,
+                        region: move region_handle,
+                        ticket: move ticket
+                    }));
+                    ReserveOutcome { base: 0u64, from_freelist: false }
+                },
+                true -> {
+                    let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, 0u64, 512u64> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base, 8u64, 512u64, length>(move region_handle);
+                    mutable header: HeaderPage = HeaderPage {
+                        base: base,
+                        length: length,
+                        live: move live,
+                        ticket: move ticket
+                    };
+                    let outcome: ReserveOutcome = claim_header_reserve(@mutable header, aligned, class_index, block_bytes);
+                    let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(retire_header_page(move header));
+                    outcome
+                }
+            }
+        }
+    };
+    transition step.base >= ALPHA_HEAP_FIRST_PAGE && (step.base % ALPHA_PAGE_BYTES) == 0u64 && step.base <= ALPHA_MEMORY_LIMIT - aligned {
+        false -> 0u64,
+        true -> finish_reserved_block(step.base, aligned, step.from_freelist)
+    }
+
+    machine finish_reserved_block(
+        allocated_base: u64,
+        aligned: u64,
+        from_freelist: bool8
+    ) -> u64
+        requires allocated_base >= ALPHA_HEAP_FIRST_PAGE, (allocated_base % ALPHA_PAGE_BYTES) == 0u64, aligned >= ALPHA_PAGE_BYTES, aligned <= ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE, allocated_base <= ALPHA_MEMORY_LIMIT - aligned
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition from_freelist {
+            false -> allocated_base,
+            true -> zero_and_return(allocated_base, aligned)
+        }
+
+        machine zero_and_return(
+            allocated_base: u64,
+            aligned: u64
+        ) -> u64
+            requires allocated_base >= ALPHA_HEAP_FIRST_PAGE, (allocated_base % ALPHA_PAGE_BYTES) == 0u64, aligned >= ALPHA_PAGE_BYTES, aligned <= ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE, allocated_base <= ALPHA_MEMORY_LIMIT - aligned
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let zeroed: bool8 = zero_recycled_range(allocated_base, aligned);
+            transition zeroed {
+                true -> allocated_base,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine push_to_header_words(
+    words: @mutable [u64],
+    block_base: u64,
+    class_index: u64,
+    block_bytes: u64
+) -> bool8
+    requires words.length == ALPHA_HEADER_WORD_COUNT, class_index < ALPHA_SIZE_CLASS_COUNT, block_bytes >= ALPHA_PAGE_BYTES, block_bytes <= ALPHA_MAX_POOLED_BYTES, block_base >= ALPHA_HEAP_FIRST_PAGE, (block_base % ALPHA_PAGE_BYTES) == 0u64, (block_base % 8u64) == 0u64, block_base <= ALPHA_MEMORY_LIMIT - block_bytes
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cursor: u64 = words[0u64];
+    transition cursor >= ALPHA_HEAP_FIRST_PAGE && cursor <= ALPHA_MEMORY_LIMIT && block_base <= cursor - block_bytes {
+        false -> true,
+        true -> push_within_cursor(words, block_base, class_index)
+    }
+
+    machine push_within_cursor(
+        words: @mutable [u64],
+        block_base: u64,
+        class_index: u64
+    ) -> bool8
+        requires words.length == ALPHA_HEADER_WORD_COUNT, class_index < ALPHA_SIZE_CLASS_COUNT, block_base >= ALPHA_HEAP_FIRST_PAGE, (block_base % ALPHA_PAGE_BYTES) == 0u64, (block_base % 8u64) == 0u64, block_base <= ALPHA_MEMORY_LIMIT - ALPHA_PAGE_BYTES
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let slot_index: u64 = 1u64 + class_index;
+        let old_head: u64 = words[slot_index];
+        let outcome: bool8 = match old_head == block_base {
+            true -> true,
+            false -> {
+                match write_u64_at(block_base, old_head) {
+                    true -> {
+                        words[slot_index] = block_base;
+                        true
+                    },
+                    false -> true
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine claim_header_push(
+    header: @mutable HeaderPage,
+    block_base: u64,
+    class_index: u64,
+    block_bytes: u64
+) -> bool8
+    requires class_index < ALPHA_SIZE_CLASS_COUNT, block_bytes >= ALPHA_PAGE_BYTES, block_bytes <= ALPHA_MAX_POOLED_BYTES, block_base >= ALPHA_HEAP_FIRST_PAGE, (block_base % ALPHA_PAGE_BYTES) == 0u64, (block_base % 8u64) == 0u64, block_base <= ALPHA_MEMORY_LIMIT - block_bytes
+    reaches |virtual_memory|::OsPageMemory
+{
+    let base: address = header.base;
+    let outcome: bool8 = match (base as u64) != 0u64 && (base as u64) % 8u64 == 0u64 {
+        false -> true,
+        true ->
+            push_to_header_words(
+                |resident|::borrow_slice_mut::<u64, base, 8u64, 512u64>(base, 512u64, @mutable header.live),
+                block_base,
+                class_index,
+                block_bytes
+            )
+    };
+    outcome
+}
+
+machine recycle_aligned_block(
+    block_base: u64,
+    length: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    transition length == 0u64 {
+        true -> true,
+        false -> recycle_nonzero(block_base, length)
+    }
+
+    machine recycle_nonzero(
+        block_base: u64,
+        length: u64
+    ) -> bool8
+        requires length > 0u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let aligned: u64 = |virtual_memory|::page_round_up_4k(length);
+        transition aligned < ALPHA_PAGE_BYTES || aligned > ALPHA_MAX_POOLED_BYTES || (aligned % ALPHA_PAGE_BYTES) != 0u64 {
+            true -> true,
+            false -> recycle_pooled(block_base, aligned)
+        }
+    }
+
+    machine recycle_pooled(
+        block_base: u64,
+        aligned: u64
+    ) -> bool8
+        requires aligned >= ALPHA_PAGE_BYTES, aligned <= ALPHA_MAX_POOLED_BYTES
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let class_index: u64 = size_class_index(aligned);
+        transition class_index < ALPHA_SIZE_CLASS_COUNT {
+            false -> true,
+            true -> recycle_class(block_base, class_index)
+        }
+    }
+
+    machine recycle_class(
+        block_base: u64,
+        class_index: u64
+    ) -> bool8
+        requires class_index < ALPHA_SIZE_CLASS_COUNT
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let block_bytes: u64 = size_class_bytes(class_index);
+        transition block_base >= ALPHA_HEAP_FIRST_PAGE && (block_base % ALPHA_PAGE_BYTES) == 0u64 && (block_base % 8u64) == 0u64 && block_base <= ALPHA_MEMORY_LIMIT - block_bytes {
+            false -> true,
+            true -> push_freelist_block(block_base, class_index, block_bytes)
+        }
+    }
+
+    machine push_freelist_block(
+        block_base: u64,
+        class_index: u64,
+        block_bytes: u64
+    ) -> bool8
+        requires class_index < ALPHA_SIZE_CLASS_COUNT, block_bytes >= ALPHA_PAGE_BYTES, block_bytes <= ALPHA_MAX_POOLED_BYTES, block_base >= ALPHA_HEAP_FIRST_PAGE, (block_base % ALPHA_PAGE_BYTES) == 0u64, (block_base % 8u64) == 0u64, block_base <= ALPHA_MEMORY_LIMIT - block_bytes
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match grant_checked_zeroed(ALPHA_HEAP_CURSOR_ADDR, ALPHA_HEADER_BYTES) {
+            |virtual_memory|::VirtualMemoryResult::Failed { code as _ } -> true,
+            |virtual_memory|::VirtualMemoryResult::Ok { mapping } -> {
+                let { base, length, region as region_handle, ticket } = move mapping;
+                match (base as u64) == ALPHA_HEAP_CURSOR_ADDR && (base as u64) % 8u64 == 0u64 && length == ALPHA_HEADER_BYTES {
+                    false -> {
+                        let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(|virtual_memory|::forget_zeroed(|backing|::AcquiredRegion {
+                            base: base,
+                            length: length,
+                            region: move region_handle,
+                            ticket: move ticket
+                        }));
+                        true
+                    },
+                    true -> {
+                        let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, 0u64, 512u64> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base, 8u64, 512u64, length>(move region_handle);
+                        mutable header: HeaderPage = HeaderPage {
+                            base: base,
+                            length: length,
+                            live: move live,
+                            ticket: move ticket
+                        };
+                        let pushed: bool8 = claim_header_push(@mutable header, block_base, class_index, block_bytes);
+                        let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(retire_header_page(move header));
+                        pushed
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 public AlphaBootstrapVirtualMemory satisfies |virtual_memory|::VirtualMemoryHost {
@@ -143,19 +792,19 @@ public AlphaBootstrapVirtualMemory satisfies |virtual_memory|::VirtualMemoryHost
         reaches |virtual_memory|::OsPageMemory
     {
         let aligned: u64 = |virtual_memory|::page_round_up_4k(byte_count);
-        transition aligned < 4096u64 || aligned > ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE {
+        transition aligned < ALPHA_PAGE_BYTES || aligned > ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE || (aligned % ALPHA_PAGE_BYTES) != 0u64 {
             true -> (|virtual_memory|::VirtualMemoryResult::Failed { code: -12i32 }),
-            false -> bump_allocate(aligned)
+            false -> reserve_mapping(aligned)
         }
 
-        machine bump_allocate(
+        machine reserve_mapping(
             aligned: u64
         ) -> |virtual_memory|::VirtualMemoryResult
-            requires aligned >= 4096u64, aligned <= ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE
+            requires aligned >= ALPHA_PAGE_BYTES, aligned <= ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE, (aligned % ALPHA_PAGE_BYTES) == 0u64
             reaches |virtual_memory|::OsPageMemory
         {
-            let allocated_base: u64 = bump_reserve_aligned(aligned);
-            transition allocated_base >= ALPHA_HEAP_FIRST_PAGE && allocated_base <= ALPHA_MEMORY_LIMIT - aligned && allocated_base <= 18446744073709551615u64 - aligned {
+            let allocated_base: u64 = reserve_aligned_or_recycle(aligned);
+            transition allocated_base >= ALPHA_HEAP_FIRST_PAGE && allocated_base <= ALPHA_MEMORY_LIMIT - aligned {
                 true -> grant_checked_zeroed(allocated_base, aligned),
                 false -> (|virtual_memory|::VirtualMemoryResult::Failed { code: -12i32 })
             }
@@ -167,8 +816,8 @@ public AlphaBootstrapVirtualMemory satisfies |virtual_memory|::VirtualMemoryHost
     )
         reaches |virtual_memory|::OsPageMemory
     {
-        // Bump-allocated zeroed Alpha pages are not recycled in this minimal bootstrap provider.
-        let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(move storage);
+        let raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(move storage);
+        _ = recycle_aligned_block(raw.base as u64, raw.length);
     }
 }
 
@@ -195,7 +844,7 @@ AlphaBootstrapPages satisfies |pages|::NativePages {
     ) -> u64
         reaches |virtual_memory|::OsPageMemory
     {
-        4096u64
+        ALPHA_PAGE_BYTES
     }
 
     machine reserve(
@@ -204,9 +853,9 @@ AlphaBootstrapPages satisfies |pages|::NativePages {
         reaches |virtual_memory|::OsPageMemory
     {
         let aligned: u64 = |virtual_memory|::page_round_up_4k(length);
-        transition aligned < 4096u64 || aligned > ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE {
+        transition aligned < ALPHA_PAGE_BYTES || aligned > ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE || (aligned % ALPHA_PAGE_BYTES) != 0u64 {
             true -> 0u64,
-            false -> bump_reserve_aligned(aligned)
+            false -> reserve_aligned_or_recycle(aligned)
         }
     }
 
@@ -235,6 +884,6 @@ AlphaBootstrapPages satisfies |pages|::NativePages {
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
     {
-        true
+        recycle_aligned_block(base, length)
     }
 }

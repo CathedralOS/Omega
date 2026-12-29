@@ -1,0 +1,510 @@
+use virtual_memory/pages.omg;
+use virtual_memory/platforms/alpha_bootstrap/virtual_memory.omg as alpha_vm;
+use virtual_memory/virtual_memory.omg;
+
+const TEST_ALPHA_HEAP_FIRST_PAGE: u64 = 68719480832u64;
+const TEST_ALPHA_MEMORY_LIMIT: u64 = 137438953472u64;
+const TEST_ALPHA_MAX_POOLED_BYTES: u64 = 34359738368u64;
+const TEST_UNBUMPED_PAGE: u64 = 103079215104u64;
+
+public trait AlphaVirtualMemoryTests {
+    machine run()
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+machine require_condition(
+    condition: bool8
+)
+    reaches none
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine verify_zero_bytes(
+    bytes: @[u8],
+    index: u64,
+    total: u64
+)
+    requires total <= bytes.length, index <= total, total <= 2097152u64
+    reaches none
+    crashes? Trap
+    terminates by total - index
+{
+    transition index < total {
+        false -> {},
+        true -> verify_zero_bytes_step(bytes, index, total)
+    }
+
+    machine verify_zero_bytes_step(
+        bytes: @[u8],
+        index: u64,
+        total: u64
+    )
+        requires total <= bytes.length, index < total, total <= 2097152u64
+        reaches none
+        crashes? Trap
+        terminates by total - index
+    {
+        require_condition(bytes[index] == 0u8);
+        verify_zero_bytes(bytes, index + 1u64, total)
+    }
+}
+
+machine verify_size_class_table(
+    class_index: u64,
+    expected_bytes: u64
+)
+    requires class_index <= 24u64, expected_bytes >= 4096u64, expected_bytes <= 68719476736u64
+    reaches none
+    crashes? Trap
+    terminates by 24u64 - class_index
+{
+    transition class_index < 24u64 {
+        false -> {},
+        true -> verify_size_class_entry(class_index, expected_bytes)
+    }
+
+    machine verify_size_class_entry(
+        class_index: u64,
+        expected_bytes: u64
+    )
+        requires class_index < 24u64, expected_bytes >= 4096u64, expected_bytes <= 68719476736u64
+        reaches none
+        crashes? Trap
+        terminates by 24u64 - class_index
+    {
+        let block_bytes: u64 = |alpha_vm|::size_class_bytes(class_index);
+        require_condition(block_bytes == expected_bytes);
+        require_condition(|alpha_vm|::size_class_index(block_bytes) == class_index);
+        require_condition(|alpha_vm|::size_class_index(block_bytes - 1u64) == class_index);
+        transition class_index < 23u64 {
+            true -> verify_next_class(class_index, block_bytes),
+            false -> {}
+        }
+    }
+
+    machine verify_next_class(
+        class_index: u64,
+        block_bytes: u64
+    )
+        requires class_index < 23u64, block_bytes >= 4096u64, block_bytes <= 34359738368u64
+        reaches none
+        crashes? Trap
+        terminates by 24u64 - class_index
+    {
+        require_condition(|alpha_vm|::size_class_index(block_bytes + 1u64) == class_index + 1u64);
+        require_condition(|alpha_vm|::size_class_index(block_bytes + 4096u64) == class_index + 1u64);
+        verify_size_class_table(class_index + 1u64, block_bytes + block_bytes)
+    }
+}
+
+// Verifies all 24 power-of-two size classes (4 KiB..32 GiB) plus unpooled boundaries.
+public machine test_size_class_mapping()
+    reaches none
+    crashes? Trap
+{
+    require_condition(|alpha_vm|::size_class_index(0u64) == 24u64);
+    require_condition(|alpha_vm|::size_class_index(1u64) == 0u64);
+    verify_size_class_table(0u64, 4096u64);
+    require_condition(|alpha_vm|::size_class_index(TEST_ALPHA_MAX_POOLED_BYTES + 1u64) == 24u64);
+    require_condition(|alpha_vm|::size_class_index(TEST_ALPHA_MAX_POOLED_BYTES + 4096u64) == 24u64);
+    require_condition(|alpha_vm|::size_class_index(18446744073709551615u64) == 24u64);
+}
+
+machine allocate_bytes_or_trap(
+    byte_count: u64
+) -> |pages|::PageBuffer<u8>
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |pages|::PageBuffer<u8> = match |pages|::allocate_zeroed::<u8>(byte_count) {
+        |pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |pages|::ZeroedAllocation::Ready { storage } -> move storage
+    };
+    move outcome
+}
+
+// Positive twin: 64 KiB allocation -> write 0xAB at start, middle, end ->
+// release -> reallocate -> verify exact same base recycled and all 65,536 bytes zeroed.
+public machine test_recycle_64k_zeroed()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable first_buffer: |pages|::PageBuffer<u8> = allocate_bytes_or_trap(65536u64);
+    let first_base: u64 = first_buffer.base as u64;
+    let first_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable first_buffer);
+    match first_slice.length == 65536u64 {
+        false -> {
+            |pages|::release_plain::<u8>(move first_buffer);
+            crash Trap;
+        },
+        true -> {
+            first_slice[0u64] = 171u8;
+            first_slice[7u64] = 171u8;
+            first_slice[8u64] = 171u8;
+            first_slice[32768u64] = 171u8;
+            first_slice[65535u64] = 171u8;
+        }
+    };
+    |pages|::release_plain::<u8>(move first_buffer);
+
+    let second_buffer: |pages|::PageBuffer<u8> = allocate_bytes_or_trap(65536u64);
+    let second_base: u64 = second_buffer.base as u64;
+    match second_base == first_base {
+        false -> {
+            |pages|::release_plain::<u8>(move second_buffer);
+            crash Trap;
+        },
+        true -> {}
+    };
+    let second_view: @[u8] = |pages|::as_slice::<u8>(@second_buffer);
+    match second_view.length == 65536u64 {
+        false -> {
+            |pages|::release_plain::<u8>(move second_buffer);
+            crash Trap;
+        },
+        true -> {
+            require_condition(second_view[0u64] == 0u8);
+            require_condition(second_view[32768u64] == 0u8);
+            require_condition(second_view[65535u64] == 0u8);
+            verify_zero_bytes(second_view, 0u64, 65536u64);
+        }
+    };
+    |pages|::release_plain::<u8>(move second_buffer);
+}
+
+// Positive twin: 12 KiB and 16 KiB share class 2 (16 KiB blocks). Dirtying the
+// upper 4 KiB of a 16 KiB allocation, recycling through a 12 KiB allocation,
+// and reallocating 16 KiB must still deliver 100% zeroed memory across all 16 KiB.
+public machine test_sub_power_of_two_class_reuse()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable small_first: |pages|::PageBuffer<u8> = allocate_bytes_or_trap(12288u64);
+    let class_base: u64 = small_first.base as u64;
+    let small_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable small_first);
+    match small_slice.length == 12288u64 {
+        false -> {
+            |pages|::release_plain::<u8>(move small_first);
+            crash Trap;
+        },
+        true -> {
+            small_slice[0u64] = 205u8;
+            small_slice[6144u64] = 205u8;
+            small_slice[12287u64] = 205u8;
+        }
+    };
+    |pages|::release_plain::<u8>(move small_first);
+
+    mutable full_second: |pages|::PageBuffer<u8> = allocate_bytes_or_trap(16384u64);
+    match (full_second.base as u64) == class_base {
+        false -> {
+            |pages|::release_plain::<u8>(move full_second);
+            crash Trap;
+        },
+        true -> {}
+    };
+    let full_view: @[u8] = |pages|::as_slice::<u8>(@full_second);
+    match full_view.length == 16384u64 {
+        false -> {
+            |pages|::release_plain::<u8>(move full_second);
+            crash Trap;
+        },
+        true -> {
+            verify_zero_bytes(full_view, 0u64, 16384u64);
+        }
+    };
+    let full_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable full_second);
+    full_mut[0u64] = 239u8;
+    full_mut[12288u64] = 239u8;
+    full_mut[16383u64] = 239u8;
+    |pages|::release_plain::<u8>(move full_second);
+
+    let small_third: |pages|::PageBuffer<u8> = allocate_bytes_or_trap(12288u64);
+    match (small_third.base as u64) == class_base {
+        false -> {
+            |pages|::release_plain::<u8>(move small_third);
+            crash Trap;
+        },
+        true -> {}
+    };
+    let third_view: @[u8] = |pages|::as_slice::<u8>(@small_third);
+    match third_view.length == 12288u64 {
+        false -> {
+            |pages|::release_plain::<u8>(move small_third);
+            crash Trap;
+        },
+        true -> {
+            verify_zero_bytes(third_view, 0u64, 12288u64);
+        }
+    };
+    |pages|::release_plain::<u8>(move small_third);
+
+    let full_fourth: |pages|::PageBuffer<u8> = allocate_bytes_or_trap(16384u64);
+    match (full_fourth.base as u64) == class_base {
+        false -> {
+            |pages|::release_plain::<u8>(move full_fourth);
+            crash Trap;
+        },
+        true -> {}
+    };
+    let fourth_view: @[u8] = |pages|::as_slice::<u8>(@full_fourth);
+    match fourth_view.length == 16384u64 {
+        false -> {
+            |pages|::release_plain::<u8>(move full_fourth);
+            crash Trap;
+        },
+        true -> {
+            verify_zero_bytes(fourth_view, 0u64, 16384u64);
+        }
+    };
+    |pages|::release_plain::<u8>(move full_fourth);
+}
+
+// Positive twin: multi-block LIFO freelist chain keeps concurrent blocks
+// disjoint and zeroes every recycled block upon pop.
+public machine test_lifo_freelist_chain()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable block_first: |pages|::PageBuffer<u8> = allocate_bytes_or_trap(8192u64);
+    mutable block_second: |pages|::PageBuffer<u8> = allocate_bytes_or_trap(8192u64);
+    mutable block_third: |pages|::PageBuffer<u8> = allocate_bytes_or_trap(8192u64);
+    let base_first: u64 = block_first.base as u64;
+    let base_second: u64 = block_second.base as u64;
+    let base_third: u64 = block_third.base as u64;
+    match base_first != base_second && base_second != base_third && base_first != base_third {
+        false -> {
+            |pages|::release_plain::<u8>(move block_third);
+            |pages|::release_plain::<u8>(move block_second);
+            |pages|::release_plain::<u8>(move block_first);
+            crash Trap;
+        },
+        true -> {}
+    };
+
+    let slice_first: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable block_first);
+    let slice_second: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable block_second);
+    let slice_third: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable block_third);
+    match slice_first.length == 8192u64 && slice_second.length == 8192u64 && slice_third.length == 8192u64 {
+        false -> {
+            |pages|::release_plain::<u8>(move block_third);
+            |pages|::release_plain::<u8>(move block_second);
+            |pages|::release_plain::<u8>(move block_first);
+            crash Trap;
+        },
+        true -> {
+            slice_first[0u64] = 17u8;
+            slice_first[8191u64] = 17u8;
+            slice_second[0u64] = 34u8;
+            slice_second[8191u64] = 34u8;
+            slice_third[0u64] = 51u8;
+            slice_third[8191u64] = 51u8;
+        }
+    };
+
+    |pages|::release_plain::<u8>(move block_first);
+    |pages|::release_plain::<u8>(move block_second);
+    |pages|::release_plain::<u8>(move block_third);
+
+    let popped_first: |pages|::PageBuffer<u8> = allocate_bytes_or_trap(8192u64);
+    let popped_second: |pages|::PageBuffer<u8> = allocate_bytes_or_trap(8192u64);
+    let popped_third: |pages|::PageBuffer<u8> = allocate_bytes_or_trap(8192u64);
+    match (popped_first.base as u64) == base_third && (popped_second.base as u64) == base_second && (popped_third.base as u64) == base_first {
+        false -> {
+            |pages|::release_plain::<u8>(move popped_third);
+            |pages|::release_plain::<u8>(move popped_second);
+            |pages|::release_plain::<u8>(move popped_first);
+            crash Trap;
+        },
+        true -> {}
+    };
+
+    let view_first: @[u8] = |pages|::as_slice::<u8>(@popped_first);
+    let view_second: @[u8] = |pages|::as_slice::<u8>(@popped_second);
+    let view_third: @[u8] = |pages|::as_slice::<u8>(@popped_third);
+    match view_first.length == 8192u64 && view_second.length == 8192u64 && view_third.length == 8192u64 {
+        false -> {
+            |pages|::release_plain::<u8>(move popped_third);
+            |pages|::release_plain::<u8>(move popped_second);
+            |pages|::release_plain::<u8>(move popped_first);
+            crash Trap;
+        },
+        true -> {
+            verify_zero_bytes(view_first, 0u64, 8192u64);
+            verify_zero_bytes(view_second, 0u64, 8192u64);
+            verify_zero_bytes(view_third, 0u64, 8192u64);
+        }
+    };
+
+    |pages|::release_plain::<u8>(move popped_third);
+    |pages|::release_plain::<u8>(move popped_second);
+    |pages|::release_plain::<u8>(move popped_first);
+}
+
+// Negative twins: null, misaligned, zero-length, out-of-range, unbumped, and
+// immediate duplicate `NativePages::release` calls plus oversized allocations
+// must fail safely without corrupting any freelist or subsequent allocations.
+public machine test_invalid_releases_do_not_corrupt_freelist()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_condition(|pages|::NativePages::release(0u64, 4096u64));
+    require_condition(|pages|::NativePages::release(TEST_ALPHA_HEAP_FIRST_PAGE + 1u64, 4096u64));
+    require_condition(|pages|::NativePages::release(TEST_ALPHA_HEAP_FIRST_PAGE, 0u64));
+    require_condition(|pages|::NativePages::release(TEST_ALPHA_MEMORY_LIMIT - 4096u64, 8192u64));
+    require_condition(|pages|::NativePages::release(TEST_ALPHA_MEMORY_LIMIT, 4096u64));
+    require_condition(|pages|::NativePages::release(TEST_UNBUMPED_PAGE, 4096u64));
+    require_condition(|pages|::NativePages::release(TEST_ALPHA_HEAP_FIRST_PAGE, 18446744073709551615u64));
+
+    // Negative oversized allocation requests must fail closed.
+    require_condition(|pages|::NativePages::reserve(18446744073709551615u64) == 0u64);
+    require_condition(|pages|::NativePages::reserve(68719476736u64) == 0u64);
+    match |pages|::allocate_zeroed::<u8>(68719476736u64) {
+        |pages|::ZeroedAllocation::Failed -> {},
+        |pages|::ZeroedAllocation::Ready { storage } -> {
+            |pages|::release_plain::<u8>(move storage);
+            crash Trap;
+        }
+    };
+
+    mutable probe: |pages|::PageBuffer<u8> = allocate_bytes_or_trap(4096u64);
+    let probe_base: u64 = probe.base as u64;
+    match probe_base >= TEST_ALPHA_HEAP_FIRST_PAGE && (probe_base % 4096u64) == 0u64 && probe_base != TEST_UNBUMPED_PAGE {
+        false -> {
+            |pages|::release_plain::<u8>(move probe);
+            crash Trap;
+        },
+        true -> {}
+    };
+    let probe_view: @[u8] = |pages|::as_slice::<u8>(@probe);
+    match probe_view.length == 4096u64 {
+        false -> {
+            |pages|::release_plain::<u8>(move probe);
+            crash Trap;
+        },
+        true -> {
+            verify_zero_bytes(probe_view, 0u64, 4096u64);
+        }
+    };
+    let probe_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable probe);
+    probe_mut[0u64] = 85u8;
+    probe_mut[4095u64] = 85u8;
+    |pages|::release_plain::<u8>(move probe);
+
+    // Immediate duplicate release of the current freelist head must not create a self-loop.
+    let raw_block: u64 = |pages|::NativePages::reserve(4096u64);
+    require_condition(raw_block >= TEST_ALPHA_HEAP_FIRST_PAGE && (raw_block % 4096u64) == 0u64);
+    require_condition(|pages|::NativePages::release(raw_block, 4096u64));
+    require_condition(|pages|::NativePages::release(raw_block, 4096u64));
+    let first_after: u64 = |pages|::NativePages::reserve(4096u64);
+    let second_after: u64 = |pages|::NativePages::reserve(4096u64);
+    require_condition(first_after == raw_block);
+    require_condition(second_after >= TEST_ALPHA_HEAP_FIRST_PAGE && (second_after % 4096u64) == 0u64 && second_after != first_after);
+    require_condition(|pages|::NativePages::release(second_after, 4096u64));
+    require_condition(|pages|::NativePages::release(first_after, 4096u64));
+}
+
+machine run_2m_churn_loop(
+    expected_base: u64,
+    remaining: u64
+)
+    requires remaining <= 500u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> {},
+        false -> run_2m_churn_step(expected_base, remaining)
+    }
+
+    machine run_2m_churn_step(
+        expected_base: u64,
+        remaining: u64
+    )
+        requires remaining > 0u64, remaining <= 500u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        terminates by remaining
+    {
+        mutable buffer: |pages|::PageBuffer<u8> = allocate_bytes_or_trap(2097152u64);
+        match (buffer.base as u64) == expected_base {
+            false -> {
+                |pages|::release_plain::<u8>(move buffer);
+                crash Trap;
+            },
+            true -> {}
+        };
+        let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buffer);
+        match slice.length == 2097152u64 {
+            false -> {
+                |pages|::release_plain::<u8>(move buffer);
+                crash Trap;
+            },
+            true -> {
+                require_condition(slice[0u64] == 0u8);
+                require_condition(slice[7u64] == 0u8);
+                require_condition(slice[8u64] == 0u8);
+                require_condition(slice[1048576u64] == 0u8);
+                require_condition(slice[2097151u64] == 0u8);
+                slice[0u64] = 171u8;
+                slice[7u64] = 171u8;
+                slice[8u64] = 171u8;
+                slice[1048576u64] = 171u8;
+                slice[2097151u64] = 171u8;
+            }
+        };
+        |pages|::release_plain::<u8>(move buffer);
+        run_2m_churn_loop(expected_base, remaining - 1u64)
+    }
+}
+
+// Positive twin: 500 iterations of 2 MiB allocate/write/release (1 GiB total churn)
+// must recycle the exact same 2 MiB block every iteration with zeroed bytes.
+public machine test_2m_churn_500_iterations()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable initial: |pages|::PageBuffer<u8> = allocate_bytes_or_trap(2097152u64);
+    let expected_base: u64 = initial.base as u64;
+    let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable initial);
+    match slice.length == 2097152u64 {
+        false -> {
+            |pages|::release_plain::<u8>(move initial);
+            crash Trap;
+        },
+        true -> {
+            slice[0u64] = 171u8;
+            slice[7u64] = 171u8;
+            slice[8u64] = 171u8;
+            slice[1048576u64] = 171u8;
+            slice[2097151u64] = 171u8;
+        }
+    };
+    |pages|::release_plain::<u8>(move initial);
+    run_2m_churn_loop(expected_base, 500u64);
+}
+
+public machine run_alpha_virtual_memory_tests()
+    satisfies AlphaVirtualMemoryTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    test_size_class_mapping();
+    test_recycle_64k_zeroed();
+    test_sub_power_of_two_class_reuse();
+    test_lifo_freelist_chain();
+    test_invalid_releases_do_not_corrupt_freelist();
+    test_2m_churn_500_iterations();
+}
