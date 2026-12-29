@@ -444,12 +444,12 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
             "machine_instructions",
         ),
         (
-            "Native 07: BoundBody -> EncodedBody",
+            "Native 07: FramedBody -> EmittedFunction",
             "machine_instructions",
-            "machine_instructions",
+            "emitted_bytes",
         ),
         (
-            "Native 08: EncodedBody -> BodyObjects",
+            "Native 08: StreamedBody -> BodyObjects",
             "machine_instructions",
             "emitted_bytes",
         ),
@@ -468,7 +468,10 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
         })
         .collect();
     assert_eq!(native_rows[1].output_units, native_rows[2].input_units);
-    assert_eq!(native_rows[4].output_units, native_rows[5].input_units);
+    assert_eq!(native_rows[3].output_units, native_rows[4].input_units);
+    assert_eq!(native_rows[4].input_units, native_rows[5].input_units);
+    // The published text includes alignment padding between emitted functions.
+    assert!(native_rows[5].output_units >= native_rows[4].output_units);
 
     for expected in [
         "Psi 00: SourceFiles -> TokenStreams",
