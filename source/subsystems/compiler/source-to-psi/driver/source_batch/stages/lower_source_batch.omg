@@ -15,6 +15,7 @@ use {prepared_typed_trees_to_lowered_program}/read/proofs/numeric_policy.omg;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/callable_bounds.omg;
 use {syntax_trees_text}/names/identifiers.omg;
 use {prepared_typed_trees_to_lowered_program}/service_ceilings.omg;
+use {prepared_typed_trees_to_lowered_program}/read/bodies/casts.omg;
 use {prepared_typed_trees_to_lowered_program}/read/storage/record_storage.omg;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
@@ -317,6 +318,24 @@ machine emit(
                                             );
                                         },
                                         false -> {
+                                            match carrier_kind == |typed_syntax_side_table|::TY_KIND_INT && predicate.indices.count > 0u32 && declaration.requires_facts.count > 0u32
+                                                    && predicate.subject != 0u32 {
+                                                true ->
+                                                    |casts|::record_indexed_domain_template(
+                                                        @roots.tables,
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        @roots.clauses,
+                                                        declaration.requires_facts,
+                                                        symbol,
+                                                        carrier,
+                                                        predicate.subject,
+                                                        predicate.indices.count,
+                                                        program
+                                                    ),
+                                                false -> {}
+                                            };
                                             let tag: bool8 = carrier_kind == |typed_syntax_side_table|::TY_KIND_INT && predicate.indices.count == 0u32
                                                 && predicate.facts.count == 0u32 && declaration.requires_facts.count == 0u32 && declaration.index_arguments.count == 0u32
                                                 && declaration.generics.type_parameters.count == 0u32 && declaration.generics.lifetime_parameters.count == 0u32

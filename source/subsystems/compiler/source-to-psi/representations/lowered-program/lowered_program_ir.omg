@@ -1953,6 +1953,46 @@ machine ir_sparse_range_set(
     stored
 }
 
+// Comparison relations shared by const-indexed scalar domain templates and
+// record const-parameter requirements.
+public const INDEXED_DOMAIN_REL_LT: u8 = 1u8;
+public const INDEXED_DOMAIN_REL_LE: u8 = 2u8;
+public const INDEXED_DOMAIN_REL_GT: u8 = 3u8;
+public const INDEXED_DOMAIN_REL_GE: u8 = 4u8;
+public const INDEXED_DOMAIN_REL_EQ: u8 = 5u8;
+public const INDEXED_DOMAIN_REL_NE: u8 = 6u8;
+
+public data IndexedDomainAtom [copy] {
+    relation: u8;
+    rhs_is_param: bool8;
+    param_index: u32;
+    const_value: i128;
+}
+
+public data IndexedDomainTemplate [copy] {
+    domain_symbol: u32;
+    carrier: u32;
+    arity: u32;
+    first_atom: u64;
+    atom_count: u64;
+    complete: bool8;
+}
+
+public data IndexedDomainObligation [copy] {
+    inst_id: u32;
+    domain_symbol: u32;
+    carrier: u32;
+    interval: EntryRange;
+}
+
+public data RecordConstBound [copy] {
+    owner: u32;
+    param_position: u32;
+    relation: u8;
+    starts_clause: bool8;
+    value: i128;
+}
+
 // A range is sufficient for interval predicates. Integer exclusions and
 // alternatives are additional conjuncts. Each choice group holds the
 // equalities of one disjunction and is identified by its first row (1-based).
@@ -1972,6 +2012,10 @@ data DomainBoundsTable [linear] {
     keys: |dynamic_buffer|::DynamicBuffer<u64>;
     entries: |dynamic_buffer|::DynamicBuffer<DomainSummary>;
     tests: |dynamic_buffer|::DynamicBuffer<DomainTest>;
+    indexed_templates: |dynamic_buffer|::DynamicBuffer<IndexedDomainTemplate>;
+    indexed_atoms: |dynamic_buffer|::DynamicBuffer<IndexedDomainAtom>;
+    indexed_obligations: |dynamic_buffer|::DynamicBuffer<IndexedDomainObligation>;
+    record_const_bounds: |dynamic_buffer|::DynamicBuffer<RecordConstBound>;
     overflowed: bool8;
 }
 
@@ -1980,7 +2024,21 @@ machine domain_bounds_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { buckets, keys, entries, tests, overflowed as _ } = move table;
+    let {
+        buckets,
+        keys,
+        entries,
+        tests,
+        indexed_templates,
+        indexed_atoms,
+        indexed_obligations,
+        record_const_bounds,
+        overflowed as _
+    } = move table;
+    |dynamic_buffer|::release::<RecordConstBound>(move record_const_bounds);
+    |dynamic_buffer|::release::<IndexedDomainObligation>(move indexed_obligations);
+    |dynamic_buffer|::release::<IndexedDomainAtom>(move indexed_atoms);
+    |dynamic_buffer|::release::<IndexedDomainTemplate>(move indexed_templates);
     |dynamic_buffer|::release::<DomainTest>(move tests);
     sparse_table_release_buffers::<DomainSummary>(move buckets, move keys, move entries);
 }
@@ -1990,6 +2048,10 @@ machine domain_bounds_clear(
 )
     reaches none
 {
+    |dynamic_buffer|::clear::<RecordConstBound>(@mutable table.record_const_bounds);
+    |dynamic_buffer|::clear::<IndexedDomainObligation>(@mutable table.indexed_obligations);
+    |dynamic_buffer|::clear::<IndexedDomainAtom>(@mutable table.indexed_atoms);
+    |dynamic_buffer|::clear::<IndexedDomainTemplate>(@mutable table.indexed_templates);
     |dynamic_buffer|::clear::<DomainTest>(@mutable table.tests);
     sparse_table_clear_buffers::<DomainSummary>(@mutable table.buckets, @mutable table.keys, @mutable table.entries);
     table.overflowed = false;
@@ -2438,91 +2500,112 @@ machine allocate_sparse_bundle(
                         release_buffer_triple::<u32, u64, u64>(move sparse_u64_bufs);
                         SparseBundleOutcome::Failed
                     },
-                    BufferQuadOutcome::Ok { quad as domain_bounds_bufs } -> match allocate_buffer_triple::<u32, u64, SourceRecord>() {
-                        BufferTripleOutcome::Failed -> {
+                    BufferQuadOutcome::Ok { quad as domain_bounds_bufs } -> match allocate_buffer_quad::<IndexedDomainTemplate, IndexedDomainAtom, IndexedDomainObligation, RecordConstBound>() {
+                        BufferQuadOutcome::Failed -> {
                             release_buffer_quad::<u32, u64, DomainSummary, DomainTest>(move domain_bounds_bufs);
                             release_buffer_triple::<u32, u64, CallableBound>(move callable_bound_bufs);
                             release_buffer_triple::<u32, u64, EntryRange>(move sparse_range_bufs);
                             release_buffer_triple::<u32, u64, u64>(move sparse_u64_bufs);
                             SparseBundleOutcome::Failed
                         },
-                        BufferTripleOutcome::Ok { triple as source_record_bufs } ->
+                        BufferQuadOutcome::Ok { quad as indexed_domain_bufs } ->
                             match allocate_buffer_triple::<u32,
-                        u64, DerefPostcondition>() {
+                        u64, SourceRecord>() {
                             BufferTripleOutcome::Failed -> {
-                                release_buffer_triple::<u32, u64, SourceRecord>(move source_record_bufs);
+                                release_buffer_quad::<IndexedDomainTemplate, IndexedDomainAtom, IndexedDomainObligation, RecordConstBound>(move indexed_domain_bufs);
                                 release_buffer_quad::<u32, u64, DomainSummary, DomainTest>(move domain_bounds_bufs);
                                 release_buffer_triple::<u32, u64, CallableBound>(move callable_bound_bufs);
                                 release_buffer_triple::<u32, u64, EntryRange>(move sparse_range_bufs);
                                 release_buffer_triple::<u32, u64, u64>(move sparse_u64_bufs);
                                 SparseBundleOutcome::Failed
                             },
-                            BufferTripleOutcome::Ok { triple as deref_ensure_bufs } -> {
-                                let {
-                                    first as u64_buckets,
-                                    second as u64_keys,
-                                    third as u64_entries
-                                } = move sparse_u64_bufs;
-                                let {
-                                    first as range_buckets,
-                                    second as range_keys,
-                                    third as range_entries
-                                } = move sparse_range_bufs;
-                                let { first as cb_buckets, second as cb_keys, third as cb_entries } = move callable_bound_bufs;
-                                let {
-                                    first as dom_buckets,
-                                    second as dom_keys,
-                                    third as dom_entries,
-                                    fourth as dom_tests
-                                } = move domain_bounds_bufs;
-                                let {
-                                    first as rec_buckets,
-                                    second as rec_keys,
-                                    third as rec_entries
-                                } = move source_record_bufs;
-                                let {
-                                    first as deref_buckets,
-                                    second as deref_keys,
-                                    third as deref_entries
-                                } = move deref_ensure_bufs;
-                                SparseBundleOutcome::Ok {
-                                    bundle: SparseBundle {
-                                        sparse_u64: IrSparseU64Table {
-                                            buckets: move u64_buckets,
-                                            keys: move u64_keys,
-                                            entries: move u64_entries,
-                                            overflowed: false
-                                        },
-                                        sparse_ranges: IrSparseRangeTable {
-                                            buckets: move range_buckets,
-                                            keys: move range_keys,
-                                            entries: move range_entries,
-                                            overflowed: false
-                                        },
-                                        callable_bounds: SparseCallableBoundTable {
-                                            buckets: move cb_buckets,
-                                            keys: move cb_keys,
-                                            entries: move cb_entries,
-                                            overflowed: false
-                                        },
-                                        domain_bounds: DomainBoundsTable {
-                                            buckets: move dom_buckets,
-                                            keys: move dom_keys,
-                                            entries: move dom_entries,
-                                            tests: move dom_tests,
-                                            overflowed: false
-                                        },
-                                        records: SparseSourceRecordTable {
-                                            buckets: move rec_buckets,
-                                            keys: move rec_keys,
-                                            entries: move rec_entries,
-                                            overflowed: false
-                                        },
-                                        deref_ensures: SparseDerefEnsureTable {
-                                            buckets: move deref_buckets,
-                                            keys: move deref_keys,
-                                            entries: move deref_entries,
-                                            overflowed: false
+                            BufferTripleOutcome::Ok { triple as source_record_bufs } -> match allocate_buffer_triple::<u32, u64, DerefPostcondition>() {
+                                BufferTripleOutcome::Failed -> {
+                                    release_buffer_triple::<u32, u64, SourceRecord>(move source_record_bufs);
+                                    release_buffer_quad::<IndexedDomainTemplate, IndexedDomainAtom, IndexedDomainObligation, RecordConstBound>(move indexed_domain_bufs);
+                                    release_buffer_quad::<u32, u64, DomainSummary, DomainTest>(move domain_bounds_bufs);
+                                    release_buffer_triple::<u32, u64, CallableBound>(move callable_bound_bufs);
+                                    release_buffer_triple::<u32, u64, EntryRange>(move sparse_range_bufs);
+                                    release_buffer_triple::<u32, u64, u64>(move sparse_u64_bufs);
+                                    SparseBundleOutcome::Failed
+                                },
+                                BufferTripleOutcome::Ok { triple as deref_ensure_bufs } -> {
+                                    let {
+                                        first as u64_buckets,
+                                        second as u64_keys,
+                                        third as u64_entries
+                                    } = move sparse_u64_bufs;
+                                    let {
+                                        first as range_buckets,
+                                        second as range_keys,
+                                        third as range_entries
+                                    } = move sparse_range_bufs;
+                                    let { first as cb_buckets, second as cb_keys, third as cb_entries } = move callable_bound_bufs;
+                                    let {
+                                        first as dom_buckets,
+                                        second as dom_keys,
+                                        third as dom_entries,
+                                        fourth as dom_tests
+                                    } = move domain_bounds_bufs;
+                                    let {
+                                        first as idx_templates,
+                                        second as idx_atoms,
+                                        third as idx_obligations,
+                                        fourth as rec_const_bounds
+                                    } = move indexed_domain_bufs;
+                                    let {
+                                        first as rec_buckets,
+                                        second as rec_keys,
+                                        third as rec_entries
+                                    } = move source_record_bufs;
+                                    let {
+                                        first as deref_buckets,
+                                        second as deref_keys,
+                                        third as deref_entries
+                                    } = move deref_ensure_bufs;
+                                    SparseBundleOutcome::Ok {
+                                        bundle: SparseBundle {
+                                            sparse_u64: IrSparseU64Table {
+                                                buckets: move u64_buckets,
+                                                keys: move u64_keys,
+                                                entries: move u64_entries,
+                                                overflowed: false
+                                            },
+                                            sparse_ranges: IrSparseRangeTable {
+                                                buckets: move range_buckets,
+                                                keys: move range_keys,
+                                                entries: move range_entries,
+                                                overflowed: false
+                                            },
+                                            callable_bounds: SparseCallableBoundTable {
+                                                buckets: move cb_buckets,
+                                                keys: move cb_keys,
+                                                entries: move cb_entries,
+                                                overflowed: false
+                                            },
+                                            domain_bounds: DomainBoundsTable {
+                                                buckets: move dom_buckets,
+                                                keys: move dom_keys,
+                                                entries: move dom_entries,
+                                                tests: move dom_tests,
+                                                indexed_templates: move idx_templates,
+                                                indexed_atoms: move idx_atoms,
+                                                indexed_obligations: move idx_obligations,
+                                                record_const_bounds: move rec_const_bounds,
+                                                overflowed: false
+                                            },
+                                            records: SparseSourceRecordTable {
+                                                buckets: move rec_buckets,
+                                                keys: move rec_keys,
+                                                entries: move rec_entries,
+                                                overflowed: false
+                                            },
+                                            deref_ensures: SparseDerefEnsureTable {
+                                                buckets: move deref_buckets,
+                                                keys: move deref_keys,
+                                                entries: move deref_entries,
+                                                overflowed: false
+                                            }
                                         }
                                     }
                                 }
@@ -4932,6 +5015,210 @@ public machine set_domain_bounds(
             }
         }
     };
+}
+
+public machine indexed_domain_atom_count(
+    program: @LoweredProgram
+) -> u64
+    reaches none
+{
+    program.domain_bounds.indexed_atoms.length
+}
+
+public machine append_indexed_domain_atom(
+    program: @mutable LoweredProgram,
+    atom: IndexedDomainAtom
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = program.domain_bounds.indexed_atoms.length;
+    column_write_at_bounded::<IndexedDomainAtom>(@mutable program.domain_bounds.indexed_atoms, slot, 18446744073709551615u64, atom)
+}
+
+public machine indexed_domain_atom_at(
+    program: @LoweredProgram,
+    index: u64
+) -> IndexedDomainAtom
+    reaches none
+{
+    let atoms: @[IndexedDomainAtom] = |dynamic_buffer|::as_slice::<IndexedDomainAtom>(@program.domain_bounds.indexed_atoms);
+    let outcome: IndexedDomainAtom = match index < atoms.length {
+        true -> atoms[index],
+        false -> IndexedDomainAtom { .. }
+    };
+    outcome
+}
+
+public machine record_indexed_domain_template(
+    program: @mutable LoweredProgram,
+    template: IndexedDomainTemplate
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = program.domain_bounds.indexed_templates.length;
+    let outcome: bool8 = match template.domain_symbol == 0u32 {
+        true -> false,
+        false -> column_write_at_bounded::<IndexedDomainTemplate>(@mutable program.domain_bounds.indexed_templates, slot, 18446744073709551615u64, template)
+    };
+    outcome
+}
+
+public machine indexed_domain_template_for(
+    program: @LoweredProgram,
+    domain_symbol: u32
+) -> IndexedDomainTemplate
+    reaches none
+{
+    let rows: @[IndexedDomainTemplate] = |dynamic_buffer|::as_slice::<IndexedDomainTemplate>(@program.domain_bounds.indexed_templates);
+    let outcome: IndexedDomainTemplate = match domain_symbol == 0u32 {
+        true -> IndexedDomainTemplate { .. },
+        false -> scan(rows, domain_symbol, rows.length)
+    };
+    outcome
+
+    machine scan(
+        rows: @[IndexedDomainTemplate],
+        domain_symbol: u32,
+        remaining: u64
+    ) -> IndexedDomainTemplate
+        requires remaining <= rows.length
+        terminates by remaining
+    {
+        let found: IndexedDomainTemplate = match remaining == 0u64 {
+            true -> IndexedDomainTemplate { .. },
+            false -> {
+                let row: IndexedDomainTemplate = rows[remaining - 1u64];
+                match row.domain_symbol == domain_symbol {
+                    true -> row,
+                    false -> scan(rows, domain_symbol, remaining - 1u64)
+                }
+            }
+        };
+        found
+    }
+}
+
+public machine record_indexed_domain_obligation(
+    program: @mutable LoweredProgram,
+    obligation: IndexedDomainObligation
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = program.domain_bounds.indexed_obligations.length;
+    let outcome: bool8 = match obligation.inst_id == 0u32 || obligation.domain_symbol == 0u32 {
+        true -> false,
+        false ->
+            column_write_at_bounded::<IndexedDomainObligation>(@mutable program.domain_bounds.indexed_obligations, slot, 18446744073709551615u64, obligation)
+    };
+    outcome
+}
+
+public machine indexed_domain_obligation_for(
+    program: @LoweredProgram,
+    inst_id: u32
+) -> IndexedDomainObligation
+    reaches none
+{
+    let rows: @[IndexedDomainObligation] = |dynamic_buffer|::as_slice::<IndexedDomainObligation>(@program.domain_bounds.indexed_obligations);
+    let outcome: IndexedDomainObligation = match inst_id == 0u32 {
+        true -> IndexedDomainObligation { .. },
+        false -> scan(rows, inst_id, rows.length)
+    };
+    outcome
+
+    machine scan(
+        rows: @[IndexedDomainObligation],
+        inst_id: u32,
+        remaining: u64
+    ) -> IndexedDomainObligation
+        requires remaining <= rows.length
+        terminates by remaining
+    {
+        let found: IndexedDomainObligation = match remaining == 0u64 {
+            true -> IndexedDomainObligation { .. },
+            false -> {
+                let row: IndexedDomainObligation = rows[remaining - 1u64];
+                match row.inst_id == inst_id {
+                    true -> row,
+                    false -> scan(rows, inst_id, remaining - 1u64)
+                }
+            }
+        };
+        found
+    }
+}
+
+public machine append_record_const_bound(
+    program: @mutable LoweredProgram,
+    bound: RecordConstBound
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = program.domain_bounds.record_const_bounds.length;
+    let outcome: bool8 = match bound.owner == 0u32 || bound.param_position == 0u32 {
+        true -> false,
+        false -> column_write_at_bounded::<RecordConstBound>(@mutable program.domain_bounds.record_const_bounds, slot, 18446744073709551615u64, bound)
+    };
+    outcome
+}
+
+public machine record_const_bound_count(
+    program: @LoweredProgram
+) -> u64
+    reaches none
+{
+    program.domain_bounds.record_const_bounds.length
+}
+
+public machine record_const_bound_at(
+    program: @LoweredProgram,
+    index: u64
+) -> RecordConstBound
+    reaches none
+{
+    let rows: @[RecordConstBound] = |dynamic_buffer|::as_slice::<RecordConstBound>(@program.domain_bounds.record_const_bounds);
+    let outcome: RecordConstBound = match index < rows.length {
+        true -> rows[index],
+        false -> RecordConstBound { .. }
+    };
+    outcome
+}
+
+public machine record_const_bound_clauses_for(
+    program: @LoweredProgram,
+    owner: u32
+) -> u64
+    reaches none
+{
+    let rows: @[RecordConstBound] = |dynamic_buffer|::as_slice::<RecordConstBound>(@program.domain_bounds.record_const_bounds);
+    let outcome: u64 = match owner == 0u32 {
+        true -> 0u64,
+        false -> count_rows(rows, owner, rows.length, 0u64)
+    };
+    outcome
+
+    machine count_rows(
+        rows: @[RecordConstBound],
+        owner: u32,
+        remaining: u64,
+        total: u64
+    ) -> u64
+        requires remaining <= rows.length
+        terminates by remaining
+    {
+        let acc: u64 = match remaining == 0u64 {
+            true -> total,
+            false -> {
+                let row: RecordConstBound = rows[remaining - 1u64];
+                let next_total: u64 = match row.owner == owner && row.starts_clause {
+                    true -> total +| 1u64,
+                    false -> total
+                };
+                count_rows(rows, owner, remaining - 1u64, next_total)
+            }
+        };
+        acc
+    }
 }
 
 public machine requirement_id(
