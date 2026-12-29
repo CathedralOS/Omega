@@ -1,0 +1,531 @@
+use establishment_and_atomics.omg;
+use loop_fusion.omg;
+use loop_fusion_tail_chain.omg;
+
+machine require_ok(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine access_view_establishment_row(
+    position: u32,
+    opaque_identity: u64,
+    path_len: u8,
+    path0: u32,
+    path1: u32
+) -> |establishment_and_atomics|::AccessViewEstRow {
+    |establishment_and_atomics|::AccessViewEstRow {
+        machine_id: 1u32,
+        position: position,
+        opaque_identity: opaque_identity,
+        path_len: path_len,
+        path0: path0,
+        path1: path1
+    }
+}
+
+machine empty_loop_op(
+) -> |loop_fusion|::LoopOpRow {
+    |loop_fusion|::LoopOpRow {
+        kind: |loop_fusion|::OP_INTEGER_CONSTANT,
+        arith_op: |loop_fusion|::ARITH_OP_OTHER,
+        result_val: |loop_fusion|::NO_VAL_ID,
+        result_scalar_type: |loop_fusion|::NO_SCALAR_TYPE,
+        left_val: |loop_fusion|::NO_VAL_ID,
+        right_val: |loop_fusion|::NO_VAL_ID,
+        mem_home: |loop_fusion|::NO_VAL_ID,
+        mem_index_val: |loop_fusion|::NO_VAL_ID,
+        mem_written_val: |loop_fusion|::NO_VAL_ID,
+        mem_written_type: |loop_fusion|::NO_SCALAR_TYPE,
+        source_sub_empty: true,
+        extra_sub_empty: true,
+        single_runtime_index_sub: false,
+        dest_is_parameter: false,
+        has_range_obligation: false
+    }
+}
+
+machine integer_less_than_op(
+    result_val: u64,
+    left_val: u64,
+    right_val: u64
+) -> |loop_fusion|::LoopOpRow {
+    mutable operation: |loop_fusion|::LoopOpRow = empty_loop_op();
+    operation.kind = |loop_fusion|::OP_INTEGER_LESS_THAN;
+    operation.result_val = result_val;
+    operation.left_val = left_val;
+    operation.right_val = right_val;
+    operation
+}
+
+machine integer_add_op(
+    result_val: u64,
+    result_scalar_type: u32,
+    left_val: u64,
+    right_val: u64
+) -> |loop_fusion|::LoopOpRow {
+    mutable operation: |loop_fusion|::LoopOpRow = empty_loop_op();
+    operation.kind = |loop_fusion|::OP_INTEGER_ARITHMETIC;
+    operation.arith_op = |loop_fusion|::ARITH_OP_ADD;
+    operation.result_val = result_val;
+    operation.result_scalar_type = result_scalar_type;
+    operation.left_val = left_val;
+    operation.right_val = right_val;
+    operation
+}
+
+machine integer_const_op(
+    result_val: u64
+) -> |loop_fusion|::LoopOpRow {
+    mutable operation: |loop_fusion|::LoopOpRow = empty_loop_op();
+    operation.result_val = result_val;
+    operation
+}
+
+machine byte_sequence_read_op(
+    result_val: u64,
+    result_scalar_type: u32,
+    mem_home: u64,
+    mem_index_val: u64
+) -> |loop_fusion|::LoopOpRow {
+    mutable operation: |loop_fusion|::LoopOpRow = empty_loop_op();
+    operation.kind = |loop_fusion|::OP_BYTE_SEQUENCE_READ;
+    operation.result_val = result_val;
+    operation.result_scalar_type = result_scalar_type;
+    operation.mem_home = mem_home;
+    operation.mem_index_val = mem_index_val;
+    operation
+}
+
+machine byte_sequence_write_op(
+    mem_home: u64,
+    mem_index_val: u64,
+    mem_written_val: u64,
+    mem_written_type: u32
+) -> |loop_fusion|::LoopOpRow {
+    mutable operation: |loop_fusion|::LoopOpRow = empty_loop_op();
+    operation.kind = |loop_fusion|::OP_BYTE_SEQUENCE_WRITE;
+    operation.mem_home = mem_home;
+    operation.mem_index_val = mem_index_val;
+    operation.mem_written_val = mem_written_val;
+    operation.mem_written_type = mem_written_type;
+    operation
+}
+
+machine standard_loop_header_params(
+) -> [|loop_fusion|::ScalarParamRow; 2] {
+    [
+        |loop_fusion|::ScalarParamRow { val_id: 10u64, is_integer: true, iv_type: 1u32 },
+        |loop_fusion|::ScalarParamRow { val_id: 11u64, is_integer: true, iv_type: 1u32 }
+    ]
+}
+
+machine counted_loop_summary(
+    preheader: u64,
+    header: u64,
+    body: u64,
+    exit_block: u64,
+    iv_header: u64,
+    iv_body: u64,
+    iv_next: u64,
+    bound: u64,
+    condition_val: u64
+) -> |loop_fusion|::CountedLoopSummary {
+    |loop_fusion|::CountedLoopSummary {
+        recognized: true,
+        preheader: preheader,
+        header: header,
+        body: body,
+        exit_block: exit_block,
+        iv_header: iv_header,
+        iv_body: iv_body,
+        iv_next: iv_next,
+        iv_type: 1u32,
+        bound: bound,
+        cond: condition_val
+    }
+}
+
+machine standard_tail_chain_loop1(
+) -> |loop_fusion_tail_chain|::SingleLoopMachineSummary {
+    |loop_fusion_tail_chain|::SingleLoopMachineSummary {
+        recognized: true,
+        body_block: 3u64,
+        iv_param_idx: 0u64,
+        bound_param_idx: 1u64,
+        iv_header: 10u64,
+        iv_body: 12u64,
+        iv_next: 14u64,
+        iv_type: 1u32,
+        bound_header: 11u64,
+        exit_kind: |loop_fusion_tail_chain|::TC_EXIT_TAIL_CALL,
+        exit_block: 5u64,
+        tail_call_index: 1u64,
+        tail_callee_id: 20u64
+    }
+}
+
+machine standard_tail_chain_loop2(
+) -> |loop_fusion_tail_chain|::SingleLoopMachineSummary {
+    |loop_fusion_tail_chain|::SingleLoopMachineSummary {
+        recognized: true,
+        body_block: 13u64,
+        iv_param_idx: 0u64,
+        bound_param_idx: 1u64,
+        iv_header: 30u64,
+        iv_body: 32u64,
+        iv_next: 34u64,
+        iv_type: 1u32,
+        bound_header: 31u64,
+        exit_kind: |loop_fusion_tail_chain|::TC_EXIT_RETURN_UNIT,
+        exit_block: 15u64,
+        tail_call_index: 0u64,
+        tail_callee_id: |loop_fusion|::NO_VAL_ID
+    }
+}
+
+machine noop_machine_shape(
+    scalar_param_count: u64
+) -> |loop_fusion_tail_chain|::NoopMachineShape {
+    |loop_fusion_tail_chain|::NoopMachineShape {
+        result_is_unit: true,
+        scalar_param_count: scalar_param_count,
+        struct_param_count: 0u64,
+        block_entry_claim_count: 0u64,
+        block_count: 1u64,
+        block0_op_count: 1u64,
+        block0_op0_is_clean_return_unit: true
+    }
+}
+
+machine check_standard_adjacent_fusion(
+    body2_operations: @[|loop_fusion|::LoopOpRow],
+    entry_claims: @[u64],
+    bridge_scalar_bindings: @[|loop_fusion|::BindingPair]
+) -> |loop_fusion|::FusionLegalityOutcome {
+    mutable dependencies: [u64; 2];
+    mutable home_table: [|loop_fusion|::HomeFlagRow; 2];
+    let loop1: |loop_fusion|::CountedLoopSummary = counted_loop_summary(0u64, 1u64, 2u64, 3u64, 10u64, 12u64, 14u64, 11u64, 20u64);
+    let loop2: |loop_fusion|::CountedLoopSummary = counted_loop_summary(3u64, 4u64, 5u64, 6u64, 30u64, 32u64, 34u64, 31u64, 40u64);
+    let bridge_operations: [|loop_fusion|::LoopOpRow; 1] = [integer_const_op(250u64)];
+    let header1_operations: [|loop_fusion|::LoopOpRow; 1] = [integer_less_than_op(20u64, 10u64, 11u64)];
+    let body1_operations: [|loop_fusion|::LoopOpRow; 1] = [byte_sequence_write_op(500u64, 12u64, 77u64, 2u32)];
+    let header1_homes: [u64; 1] = [500u64];
+    let body1_homes: [u64; 1] = [500u64];
+    let header2_homes: [u64; 1] = [600u64];
+    let eliminated_homes: [u64; 1] = [600u64];
+    let empty_u64: [u64; 0] = [];
+    let empty_pairs: [|loop_fusion|::BindingPair; 0] = [];
+    let loop1_entry_scalars: [|loop_fusion|::BindingPair; 1] = [|loop_fusion|::BindingPair { param_id: 11u64, arg_id: 99u64 }];
+    let loop2_entry_scalars: [|loop_fusion|::BindingPair; 1] = [|loop_fusion|::BindingPair { param_id: 31u64, arg_id: 99u64 }];
+    let loop2_entry_homes: [|loop_fusion|::BindingPair; 1] = [|loop_fusion|::BindingPair { param_id: 600u64, arg_id: 500u64 }];
+    let empty_consts: [|loop_fusion|::IntConstRow; 0] = [];
+    let empty_lengths: [|loop_fusion|::LengthSourceRow; 0] = [];
+    let empty_definitions: [|loop_fusion|::ValueDefBlockRow; 0] = [];
+    |loop_fusion|::check_adjacent_loop_fusion_legality(
+        loop1,
+        loop2,
+        true,
+        @bridge_operations[..],
+        @header1_operations[..],
+        @body1_operations[..],
+        body2_operations,
+        @header1_homes[..],
+        @body1_homes[..],
+        @header2_homes[..],
+        @eliminated_homes[..],
+        entry_claims,
+        @empty_u64[..],
+        false,
+        @loop1_entry_scalars[..],
+        @empty_pairs[..],
+        bridge_scalar_bindings,
+        @loop2_entry_scalars[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @loop2_entry_homes[..],
+        @empty_pairs[..],
+        @empty_consts[..],
+        @empty_lengths[..],
+        @empty_definitions[..],
+        @mutable dependencies[..],
+        @mutable home_table[..]
+    )
+}
+
+machine check_large_header_fusion(
+    header1_operations: @[|loop_fusion|::LoopOpRow],
+    producer_deps_scratch: @mutable [u64]
+) -> |loop_fusion|::FusionLegalityOutcome {
+    let empty_operations: [|loop_fusion|::LoopOpRow; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_pairs: [|loop_fusion|::BindingPair; 0] = [];
+    let empty_lengths: [|loop_fusion|::LengthSourceRow; 0] = [];
+    let empty_definitions: [|loop_fusion|::ValueDefBlockRow; 0] = [];
+    let constants: [|loop_fusion|::IntConstRow; 1] = [|loop_fusion|::IntConstRow { val_id: 500u64, is_signed: false, bits: 10u64 }];
+    let loop1_entry_scalars: [|loop_fusion|::BindingPair; 1] = [|loop_fusion|::BindingPair { param_id: 11u64, arg_id: 500u64 }];
+    let loop2_entry_scalars: [|loop_fusion|::BindingPair; 1] = [|loop_fusion|::BindingPair { param_id: 31u64, arg_id: 500u64 }];
+    let loop1: |loop_fusion|::CountedLoopSummary = counted_loop_summary(0u64, 1u64, 2u64, 3u64, 1000u64, 1000u64, 999u64, 11u64, 1070u64);
+    let loop2: |loop_fusion|::CountedLoopSummary = counted_loop_summary(3u64, 4u64, 5u64, 6u64, 2000u64, 2000u64, 1999u64, 31u64, 2070u64);
+    mutable home_table: [|loop_fusion|::HomeFlagRow; 8];
+    |loop_fusion|::check_adjacent_loop_fusion_legality(
+        loop1,
+        loop2,
+        false,
+        @empty_operations[..],
+        header1_operations,
+        @empty_operations[..],
+        @empty_operations[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        false,
+        @loop1_entry_scalars[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @loop2_entry_scalars[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @constants[..],
+        @empty_lengths[..],
+        @empty_definitions[..],
+        producer_deps_scratch,
+        @mutable home_table[..]
+    )
+}
+
+machine check_standard_tail_chain_case(
+    machine1_address_taken: bool8,
+    call_sites: @[|loop_fusion_tail_chain|::CallSiteArgRow],
+    tail_structs: @[|loop_fusion_tail_chain|::TailStructArgRow],
+    body1_operations: @[|loop_fusion|::LoopOpRow],
+    body2_operations: @[|loop_fusion|::LoopOpRow]
+) -> |loop_fusion_tail_chain|::TailChainFusionOutcome {
+    mutable indices: [u64; 2];
+    mutable used: [bool8; 2];
+    mutable homes: [|loop_fusion_tail_chain|::TcHomeRow; 2];
+    mutable skipped: [bool8; 4];
+    mutable live: [u64; 4];
+    let tail_scalars: [u64; 2] = [100u64, 11u64];
+    let machine1_struct_parameters: [u64; 2] = [500u64, 501u64];
+    let loop1_constants: [|loop_fusion|::IntConstRow; 1] = [|loop_fusion|::IntConstRow { val_id: 100u64, is_signed: false, bits: 0u64 }];
+    let loop1_header_to_param: [|loop_fusion|::BindingPair; 2] = [
+        |loop_fusion|::BindingPair { param_id: 10u64, arg_id: 0u64 },
+        |loop_fusion|::BindingPair { param_id: 11u64, arg_id: 1u64 }
+    ];
+    let loop1_param_to_body: [|loop_fusion|::BindingPair; 2] = [
+        |loop_fusion|::BindingPair { param_id: 0u64, arg_id: 12u64 },
+        |loop_fusion|::BindingPair { param_id: 1u64, arg_id: 11u64 }
+    ];
+    let loop2_param_to_body: [|loop_fusion|::BindingPair; 2] = [
+        |loop_fusion|::BindingPair { param_id: 0u64, arg_id: 32u64 },
+        |loop_fusion|::BindingPair { param_id: 1u64, arg_id: 31u64 }
+    ];
+    let loop1_home_to_struct: [|loop_fusion|::BindingPair; 2] = [
+        |loop_fusion|::BindingPair { param_id: 500u64, arg_id: 0u64 },
+        |loop_fusion|::BindingPair { param_id: 501u64, arg_id: 1u64 }
+    ];
+    let loop2_home_to_struct: [|loop_fusion|::BindingPair; 2] = [
+        |loop_fusion|::BindingPair { param_id: 600u64, arg_id: 0u64 },
+        |loop_fusion|::BindingPair { param_id: 601u64, arg_id: 1u64 }
+    ];
+    |loop_fusion_tail_chain|::check_tail_chain_fusion_legality(
+        1u64,
+        10u64,
+        20u64,
+        true,
+        true,
+        machine1_address_taken,
+        standard_tail_chain_loop1(),
+        standard_tail_chain_loop2(),
+        0u64,
+        0u64,
+        false,
+        call_sites,
+        @tail_scalars[..],
+        tail_structs,
+        2u64,
+        @machine1_struct_parameters[..],
+        @loop1_constants[..],
+        @loop1_header_to_param[..],
+        @loop1_param_to_body[..],
+        @loop2_param_to_body[..],
+        @loop1_home_to_struct[..],
+        @loop2_home_to_struct[..],
+        body1_operations,
+        body2_operations,
+        50u64,
+        80u64,
+        @mutable indices[..],
+        @mutable used[..],
+        @mutable homes[..],
+        @mutable skipped[..],
+        @mutable live[..]
+    )
+}
+
+machine check_large_tail_chain_case(
+    body2_operations: @[|loop_fusion|::LoopOpRow],
+    skip_flags_scratch: @mutable [bool8]
+) -> |loop_fusion_tail_chain|::TailChainFusionOutcome {
+    let call_sites: [|loop_fusion_tail_chain|::CallSiteArgRow; 1] = [|loop_fusion_tail_chain|::CallSiteArgRow { callee_id: 10u64, iv_arg_is_zero_const: true }];
+    let tail_scalars: [u64; 2] = [100u64, 11u64];
+    let empty_structs: [|loop_fusion_tail_chain|::TailStructArgRow; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_pairs: [|loop_fusion|::BindingPair; 0] = [];
+    let empty_operations: [|loop_fusion|::LoopOpRow; 0] = [];
+    let constants: [|loop_fusion|::IntConstRow; 1] = [|loop_fusion|::IntConstRow { val_id: 100u64, is_signed: false, bits: 0u64 }];
+    let loop1_header_to_param: [|loop_fusion|::BindingPair; 2] = [
+        |loop_fusion|::BindingPair { param_id: 10u64, arg_id: 0u64 },
+        |loop_fusion|::BindingPair { param_id: 11u64, arg_id: 1u64 }
+    ];
+    let loop1_param_to_body: [|loop_fusion|::BindingPair; 2] = [
+        |loop_fusion|::BindingPair { param_id: 0u64, arg_id: 12u64 },
+        |loop_fusion|::BindingPair { param_id: 1u64, arg_id: 11u64 }
+    ];
+    let loop2_param_to_body: [|loop_fusion|::BindingPair; 2] = [
+        |loop_fusion|::BindingPair { param_id: 0u64, arg_id: 32u64 },
+        |loop_fusion|::BindingPair { param_id: 1u64, arg_id: 31u64 }
+    ];
+    mutable struct_index_scratch: [u64; 4];
+    mutable used_scratch: [bool8; 4];
+    mutable home_scratch: [|loop_fusion_tail_chain|::TcHomeRow; 4];
+    mutable live_values: [u64; 140];
+    |loop_fusion_tail_chain|::check_tail_chain_fusion_legality(
+        1u64,
+        10u64,
+        20u64,
+        true,
+        true,
+        false,
+        standard_tail_chain_loop1(),
+        standard_tail_chain_loop2(),
+        0u64,
+        0u64,
+        false,
+        @call_sites[..],
+        @tail_scalars[..],
+        @empty_structs[..],
+        0u64,
+        @empty_u64[..],
+        @constants[..],
+        @loop1_header_to_param[..],
+        @loop1_param_to_body[..],
+        @loop2_param_to_body[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_operations[..],
+        body2_operations,
+        50u64,
+        80u64,
+        @mutable struct_index_scratch[..],
+        @mutable used_scratch[..],
+        @mutable home_scratch[..],
+        skip_flags_scratch,
+        @mutable live_values[..]
+    )
+}
+
+machine init_24_establishments_loop(
+    entries: @mutable [|establishment_and_atomics|::AccessViewInputRow],
+    establishments: @mutable [|establishment_and_atomics|::AccessViewEstRow],
+    index: u64
+)
+    requires entries.length == 24u64 && establishments.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index
+{
+    match index < 24u64 {
+        false -> {},
+        true -> {
+            entries[index] = |establishment_and_atomics|::AccessViewInputRow { machine_id: 1u32, position: index as u32, is_exclusive: true };
+            establishments[index] = access_view_establishment_row(index as u32, 200u64 + index, 0u8, 0u32, 0u32);
+            init_24_establishments_loop(entries, establishments, index + 1u64)
+        }
+    };
+}
+
+machine init_280_machine_chain_loop(
+    nodes: @mutable [|loop_fusion_tail_chain|::MachineGraphNode],
+    callees: @mutable [u64],
+    index: u64
+)
+    requires nodes.length == 280u64 && callees.length == 279u64 && index <= 280u64
+    terminates by 280u64 - index
+{
+    match index < 280u64 {
+        false -> {},
+        true -> {
+            let has_next: bool8 = index < 279u64;
+            match has_next {
+                true -> {
+                    callees[index] = 1000u64 + index + 1u64;
+                },
+                false -> {}
+            };
+            nodes[index] = |loop_fusion_tail_chain|::MachineGraphNode {
+                machine_id: 1000u64 + index,
+                has_select_machine: false,
+                addr_targets_start: 0u64,
+                addr_targets_len: 0u64,
+                callees_start: match has_next {
+                    true -> index,
+                    false -> 0u64
+                },
+                callees_len: match has_next {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            };
+            init_280_machine_chain_loop(nodes, callees, index + 1u64)
+        }
+    };
+}
+
+machine init_70_header_dep_ops_loop(
+    operations: @mutable [|loop_fusion|::LoopOpRow],
+    index: u64
+)
+    requires operations.length == 70u64 && index <= 70u64
+    terminates by 70u64 - index
+{
+    match index < 70u64 {
+        false -> {},
+        true -> {
+            operations[index] = integer_add_op(1001u64 + index, 1u32, 1000u64 + index, |loop_fusion|::NO_VAL_ID);
+            init_70_header_dep_ops_loop(operations, index + 1u64)
+        }
+    };
+}
+
+machine init_140_dead_pure_ops_loop(
+    operations: @mutable [|loop_fusion|::LoopOpRow],
+    index: u64
+)
+    requires operations.length == 140u64 && index <= 140u64
+    terminates by 140u64 - index
+{
+    match index < 140u64 {
+        false -> {},
+        true -> {
+            operations[index] = integer_add_op(2000u64 + index, 1u32, 32u64, 31u64);
+            init_140_dead_pure_ops_loop(operations, index + 1u64)
+        }
+    };
+}

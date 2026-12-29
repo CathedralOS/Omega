@@ -1,0 +1,188 @@
+use published_application.omg;
+
+machine require_ok(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine exported_data_row(
+    target_hash: u64,
+    declaration_path_hash: u64,
+    leaf_name_hash: u64,
+    data_id: u64
+) -> |published_application|::ExportedDataCandidate {
+    |published_application|::ExportedDataCandidate {
+        target_hash: target_hash,
+        declaration_path_hash: declaration_path_hash,
+        leaf_name_hash: leaf_name_hash,
+        data_id: data_id
+    }
+}
+
+machine machine_export_row(
+    machine_id: u64,
+    exact_name_hash: u64,
+    leaf_name_hash: u64,
+    is_explicit_data_anchor: bool8,
+    is_unit_zero_param: bool8
+) -> |published_application|::MachineExportCandidate {
+    |published_application|::MachineExportCandidate {
+        machine_id: machine_id,
+        has_exact_name: true,
+        exact_name_hash: exact_name_hash,
+        leaf_name_hash: leaf_name_hash,
+        is_explicit_data_anchor: is_explicit_data_anchor,
+        is_unit_zero_param: is_unit_zero_param
+    }
+}
+
+machine exact_export_request(
+    path_hash: u64,
+    leaf_hash: u64
+) -> |published_application|::SharedLibraryExportRequest {
+    |published_application|::SharedLibraryExportRequest {
+        path_hash: path_hash,
+        lookup_path_hash: path_hash,
+        leaf_hash: leaf_hash,
+        path_is_unqualified: false,
+        lookup_is_unqualified: false
+    }
+}
+
+machine inbound_calling_entry(
+    entry_admitted: bool8,
+    commitment_lo: u64,
+    commitment_hi: u64,
+    application_identity_hash: u64
+) -> |published_application|::InboundCallbackCallingEntry {
+    |published_application|::InboundCallbackCallingEntry {
+        entry_admitted: entry_admitted,
+        has_boundary: true,
+        commitment_lo: commitment_lo,
+        commitment_hi: commitment_hi,
+        application_identity_hash: application_identity_hash
+    }
+}
+
+machine fill_large_export_fixtures(
+    relocation_targets: @mutable [u64],
+    machines: @mutable [|published_application|::MachineExportCandidate],
+    declarations: @mutable [|published_application|::MachineDeclarationBinding],
+    count: u64,
+    index: u64
+)
+    requires count <= 128u64 && count <= relocation_targets.length && count <= machines.length && count <= declarations.length && index <= count
+    terminates by count - index
+{
+    match index == count {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = (count - 1u64) - index;
+            let machine_id: u64 = 100u64 + index;
+            relocation_targets[index] = machine_id;
+            machines[index] = machine_export_row(machine_id, 1000u64 + index, 2000u64 + index, false, false);
+            declarations[index] = |published_application|::MachineDeclarationBinding {
+                machine_id: machine_id,
+                proof_declaration_id: 5000u64 + (reverse_slot % 32u64)
+            };
+            fill_large_export_fixtures(relocation_targets, machines, declarations, count, index + 1u64)
+        }
+    };
+}
+
+machine verify_sorted_roots(
+    roots: @[u64],
+    count: u64,
+    base_id: u64,
+    index: u64
+)
+    requires count <= 128u64 && base_id <= 10000u64 && count <= roots.length && index <= count
+    terminates by count - index
+    crashes? Trap
+{
+    match index == count {
+        true -> {},
+        false -> {
+            require_ok(roots[index] == base_id + index);
+            verify_sorted_roots(roots, count, base_id, index + 1u64)
+        }
+    };
+}
+
+machine fill_reverse_calling_entries(
+    initial: @mutable [|published_application|::CallingApplicationEntry],
+    count: u64,
+    index: u64
+)
+    requires count <= 128u64 && count <= initial.length && index <= count
+    terminates by count - index
+{
+    match index == count {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = (count - 1u64) - index;
+            // Pairs share commitment buckets (reverse_slot / 2) with distinct identities.
+            initial[index] = |published_application|::CallingApplicationEntry {
+                commitment_lo: 100u64 + (reverse_slot / 2u64),
+                commitment_hi: reverse_slot % 4u64,
+                application_identity_hash: 7000u64 + index
+            };
+            fill_reverse_calling_entries(initial, count, index + 1u64)
+        }
+    };
+}
+
+machine fill_reverse_provenance_fixtures(
+    leaves: @mutable [|published_application|::DirectBoundaryLeafEntry],
+    declarations: @mutable [|published_application|::ProviderDeclarationEntry],
+    count: u64,
+    index: u64
+)
+    requires count <= 128u64 && count <= leaves.length && count <= declarations.length && index <= count
+    terminates by count - index
+{
+    match index == count {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = (count - 1u64) - index;
+            // Pairs share name_hash (reverse_slot / 2) with distinct plan_identity_hash.
+            leaves[index] = |published_application|::DirectBoundaryLeafEntry {
+                name_hash: 300u64 + (reverse_slot / 2u64),
+                plan_identity_hash: 10u64 + reverse_slot,
+                satisfied_schema_hash: 8000u64 + reverse_slot
+            };
+            declarations[index] = |published_application|::ProviderDeclarationEntry {
+                name_hash: 300u64 + (index / 2u64),
+                plan_identity_hash: 10u64 + index,
+                default_schema_hash: 4000u64 + index
+            };
+            fill_reverse_provenance_fixtures(leaves, declarations, count, index + 1u64)
+        }
+    };
+}
+
+machine verify_resolved_schemas(
+    resolved: @[u64],
+    count: u64,
+    index: u64
+)
+    requires count <= 128u64 && count <= resolved.length && index <= count
+    terminates by count - index
+    crashes? Trap
+{
+    match index == count {
+        true -> {},
+        false -> {
+            require_ok(resolved[index] == 8000u64 + index);
+            verify_resolved_schemas(resolved, count, index + 1u64)
+        }
+    };
+}

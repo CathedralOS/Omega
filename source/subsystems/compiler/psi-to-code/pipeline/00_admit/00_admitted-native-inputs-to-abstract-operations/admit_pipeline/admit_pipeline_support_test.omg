@@ -1,0 +1,284 @@
+use {admit_calling_policy_plans}/plans/calling_policies.omg;
+use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg;
+use {admit_program_entry}/program_entry.omg;
+use {admit_target_supply}/target_supply_rules.omg;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_machine_forms}/entry.omg as publication;
+use {operation_operands}/integer_arithmetic.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+machine require_ok(
+    condition: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine default_entry_custody(
+) -> |abstract_ir|::AdmittedEntryCustodyInput {
+    |abstract_ir|::AdmittedEntryCustodyInput {
+        custody_kind: |program_entry|::CUSTODY_TOOLCHAIN,
+        slot_has_boundary_schema: true,
+        slot_boundary_schema_id: 10u32,
+        trait_name_id: 10u32,
+        boundary_kind: |target_supply_rules|::BOUNDARY_KIND_MACHINE,
+        execution_kind: |target_supply_rules|::EXECUTION_KIND_PROVIDER,
+        semantic_declaration_hash: 111u64,
+        machine_identity_hash: 222u64,
+        callable_identity_hash: 333u64,
+        ..
+    }
+}
+
+machine default_calling_policy(
+    target_arch: u8
+) -> |abstract_ir|::AdmittedCallingPolicyInput {
+    |abstract_ir|::AdmittedCallingPolicyInput {
+        has_declaration: true,
+        declaration_identifier: 42u64,
+        instance_count: 1u64,
+        declared_default_eligible: true,
+        abi_identifier: 7u64,
+        declaring_application_identifier: 100u64,
+        owner_application_identifier: 100u64,
+        binding_kind: |calling_policies|::BINDING_IMPORT,
+        entry_control: |calling_policies|::CTRL_CALL_RETURN,
+        settled_count: 1u64,
+        settled_abi_0: 7u64,
+        settled_target_0: (target_arch as u64) + 1u64,
+        settled_owner_0: 100u64,
+        settled_app_0: 501u64,
+        ..
+    }
+}
+
+machine const_int_op(
+    result_value_id: u64,
+    result_scalar_type: u8,
+    immediate_magnitude: u64
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: result_value_id,
+        result_scalar_type: result_scalar_type,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: immediate_magnitude,
+        ..
+    }
+}
+
+machine scalar_float_op(
+    result_value_id: u64,
+    result_scalar_type: u8,
+    left_value_id: u64,
+    right_value_id: u64,
+    float_sub_op: u8
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: result_value_id,
+        result_scalar_type: result_scalar_type,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: left_value_id,
+        right_value_id: right_value_id,
+        immediate_magnitude: float_sub_op as u64,
+        ..
+    }
+}
+
+machine return_scalar_block(
+    block_id: u64,
+    scalar_param_count: u64,
+    operations_start: u32,
+    operations_len: u32,
+    terminator_value_id: u32
+) -> |abstract_ir|::AdmittedBlockInput {
+    |abstract_ir|::AdmittedBlockInput {
+        block_id: block_id,
+        scalar_param_count: scalar_param_count,
+        operations_start: operations_start,
+        operations_len: operations_len,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: terminator_value_id,
+        terminator_return_kind: |machine_and_scalar_lowering|::MACHINE_RESULT_SCALAR,
+        scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
+        ..
+    }
+}
+
+machine jump_block(
+    block_id: u64,
+    scalar_param_count: u64,
+    target_block: u64
+) -> |abstract_ir|::AdmittedBlockInput {
+    |abstract_ir|::AdmittedBlockInput {
+        block_id: block_id,
+        scalar_param_count: scalar_param_count,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_JUMP,
+        true_target_block: target_block,
+        ..
+    }
+}
+
+machine scalar_u64_function(
+    machine_id: u64,
+    entry_block_id: u64,
+    blocks_start: u64,
+    blocks_len: u64,
+    parameter_count: u32
+) -> |abstract_ir|::AdmittedFunctionInput {
+    |abstract_ir|::AdmittedFunctionInput {
+        machine_id: machine_id,
+        entry_block_id: entry_block_id,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, parameter_count),
+        result_kind: |machine_and_scalar_lowering|::MACHINE_RESULT_SCALAR,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: blocks_start,
+        blocks_len: blocks_len,
+        ..
+    }
+}
+
+machine seed_valid_input(
+    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    admitted_types: @mutable [u8],
+    admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    target_arch: u8
+)
+    requires admitted_types.length == 65536u64
+        && admitted_functions.length == |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY
+        && admitted_blocks.length == |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY
+        && admitted_operations.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
+{
+    input.target_arch = target_arch;
+    input.entry_machine_id = 1u64;
+    input.entry = |abstract_ir|::EntryInput::Declared {
+        custody: default_entry_custody(),
+        policy: default_calling_policy(target_arch)
+    };
+    input.bindings.count = 0u64;
+    input.arguments.count = 0u64;
+    input.function_count = 1u64;
+    input.block_count = 1u64;
+    input.operation_count = 2u64;
+    admitted_functions[0u64] = scalar_u64_function(1u64, 1u64, 0u64, 1u64, 1u32);
+    input.scalar_types.count = 1u64;
+    admitted_types[0u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    admitted_blocks[0u64] = return_scalar_block(1u64, 1u64, 0u32, 2u32, 2u32);
+    admitted_operations[0u64] = const_int_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 8u64);
+    admitted_operations[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_operation: 2u64,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 0u64,
+        right_value_id: 1u64,
+        overflow_policy: |integer_arithmetic|::OVERFLOW_WRAPPING,
+        obligation: 0u64,
+        ..
+    };
+}
+
+machine declared_entry(
+    facts: |publication|::AdmittedEntry
+) -> |publication|::DeclaredEntry
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    transition facts {
+        |publication|::AdmittedEntry::Declared { entry } -> entry,
+        |publication|::AdmittedEntry::Published { .. } -> {
+            crash Trap;
+        }
+    }
+}
+
+machine published_entry(
+    facts: |publication|::AdmittedEntry
+) -> |publication|::PublishedEntry
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    transition facts {
+        |publication|::AdmittedEntry::Published { entry } -> entry,
+        |publication|::AdmittedEntry::Declared { .. } -> {
+            crash Trap;
+        }
+    }
+}
+
+machine checked_entry(
+) -> |publication|::PublishedEntry {
+    mutable published: |publication|::PublishedEntry = |publication|::PublishedEntry { target_profile: 1u8, .. };
+    published.terminal.vocabulary_marker = 143u16;
+    published.terminal.program_fingerprint[31u64] = 51u8;
+    published
+}
+
+machine expected_float_operand_type(
+    sub_op: u8
+) -> u8 {
+    let outcome: u8 = match sub_op <= |abstract_ir|::FLOAT_OP_CMP_GE_F64 {
+        true ->
+            match (sub_op & 1u8) != 0u8 {
+                true -> |abstract_ir|::SCALAR_TYPE_F64,
+                false -> |abstract_ir|::SCALAR_TYPE_F32
+            },
+        false ->
+            match sub_op == |abstract_ir|::FLOAT_OP_FROM_I32_F32 || sub_op == |abstract_ir|::FLOAT_OP_FROM_I32_F64 {
+                true -> |abstract_ir|::SCALAR_TYPE_I32,
+                false ->
+                    match sub_op == |abstract_ir|::FLOAT_OP_FROM_I64_F32 || sub_op == |abstract_ir|::FLOAT_OP_FROM_I64_F64 {
+                        true -> |abstract_ir|::SCALAR_TYPE_I64,
+                        false ->
+                            match sub_op == |abstract_ir|::FLOAT_OP_TO_I32_SAT_F32 || sub_op == |abstract_ir|::FLOAT_OP_TO_I64_SAT_F32 || sub_op == |abstract_ir|::FLOAT_OP_F32_TO_F64 {
+                                true -> |abstract_ir|::SCALAR_TYPE_F32,
+                                false ->
+                                    match sub_op == |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64 || sub_op == |abstract_ir|::FLOAT_OP_TO_I64_SAT_F64
+                                            || sub_op == |abstract_ir|::FLOAT_OP_F64_TO_F32 {
+                                        true -> |abstract_ir|::SCALAR_TYPE_F64,
+                                        false -> |abstract_ir|::SCALAR_TYPE_INVALID
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine seed_many_return_functions(
+    admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    count: u64,
+    index: u64
+)
+    requires index <= count
+        && count <= admitted_functions.length
+        && count <= admitted_blocks.length
+        && count <= admitted_operations.length
+        && count <= 4294967295u64
+    terminates by count - index
+{
+    match index < count {
+        false -> {},
+        true -> {
+            admitted_functions[index] = scalar_u64_function(index + 1u64, 1u64, index, 1u64, 0u32);
+            admitted_blocks[index] = return_scalar_block(1u64, 0u64, index as u32, 1u32, 1u32);
+            admitted_operations[index] = const_int_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, index);
+            seed_many_return_functions(admitted_functions, admitted_blocks, admitted_operations, count, index + 1u64)
+        }
+    };
+}

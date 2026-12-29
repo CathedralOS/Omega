@@ -1,4 +1,5 @@
 use published_application.omg;
+use published_application_support_test.omg as test_support;
 
 public trait PublishedApplicationTests {
     machine run()
@@ -13,133 +14,67 @@ public machine run_published_application_test<const Test: PublishedApplicationTe
     Test();
 }
 
-machine require_ok(
-    condition: bool8
-)
-    crashes? Trap
-{
-    transition condition {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
 public machine test_shared_library_export_resolution_and_anchor()
     satisfies PublishedApplicationTests::run
     crashes? Trap
 {
     let data_rows: [|published_application|::ExportedDataCandidate; 2] = [
-        |published_application|::ExportedDataCandidate {
-            target_hash: 1u64,
-            declaration_path_hash: 100u64,
-            leaf_name_hash: 10u64,
-            data_id: 500u64
-        },
-        |published_application|::ExportedDataCandidate {
-            target_hash: 2u64,
-            declaration_path_hash: 100u64,
-            leaf_name_hash: 10u64,
-            data_id: 501u64
-        }
+        |test_support|::exported_data_row(1u64, 100u64, 10u64, 500u64),
+        |test_support|::exported_data_row(2u64, 100u64, 10u64, 501u64)
     ];
     let machines: [|published_application|::MachineExportCandidate; 3] = [
-        |published_application|::MachineExportCandidate {
-            machine_id: 11u64,
-            has_exact_name: true,
-            exact_name_hash: 200u64,
-            leaf_name_hash: 20u64,
-            is_explicit_data_anchor: false,
-            is_unit_zero_param: false
-        },
-        |published_application|::MachineExportCandidate {
-            machine_id: 12u64,
-            has_exact_name: true,
-            exact_name_hash: 300u64,
-            leaf_name_hash: 20u64,
-            is_explicit_data_anchor: false,
-            is_unit_zero_param: true
-        },
-        |published_application|::MachineExportCandidate {
-            machine_id: 13u64,
-            has_exact_name: true,
-            exact_name_hash: 400u64,
-            leaf_name_hash: 40u64,
-            is_explicit_data_anchor: true,
-            is_unit_zero_param: false
-        }
+        |test_support|::machine_export_row(11u64, 200u64, 20u64, false, false),
+        |test_support|::machine_export_row(12u64, 300u64, 20u64, false, true),
+        |test_support|::machine_export_row(13u64, 400u64, 40u64, true, false)
     ];
 
     // 1. Unique data match for target 1.
-    let r_data: |published_application|::ExportResolution = |published_application|::resolve_shared_library_export(
-        1u64,
-        100u64,
-        100u64,
-        10u64,
-        false,
-        false,
-        @data_rows[..],
-        2u64,
-        @machines[..],
-        3u64
-    );
-    require_ok(r_data.status == |published_application|::EXPORT_OK_DATA && r_data.resolved_id == 500u64);
+    let data_resolution: |published_application|::ExportResolution = resolve_target_one(100u64, 100u64, 10u64, false, @data_rows[..], @machines[..]);
+    |test_support|::require_ok(data_resolution.status == |published_application|::EXPORT_OK_DATA && data_resolution.resolved_id == 500u64);
 
     // 2. Exact machine match wins over ambiguous leaf match (leaf 20 matches machines 11 and 12, exact 200 matches only 11).
-    let r_fn: |published_application|::ExportResolution = |published_application|::resolve_shared_library_export(
-        1u64,
-        200u64,
-        200u64,
-        20u64,
-        true,
-        true,
-        @data_rows[..],
-        2u64,
-        @machines[..],
-        3u64
-    );
-    require_ok(r_fn.status == |published_application|::EXPORT_OK_FUNCTION && r_fn.resolved_id == 11u64);
+    let function_resolution: |published_application|::ExportResolution = resolve_target_one(200u64, 200u64, 20u64, true, @data_rows[..], @machines[..]);
+    |test_support|::require_ok(function_resolution.status == |published_application|::EXPORT_OK_FUNCTION && function_resolution.resolved_id == 11u64);
 
     // 3. Unqualified leaf 20 without exact match is ambiguous across machines 11 and 12 -> unresolved.
-    let r_ambig_leaf: |published_application|::ExportResolution = |published_application|::resolve_shared_library_export(
-        1u64,
-        999u64,
-        999u64,
-        20u64,
-        true,
-        true,
-        @data_rows[..],
-        2u64,
-        @machines[..],
-        3u64
-    );
-    require_ok(r_ambig_leaf.status == |published_application|::EXPORT_ERR_UNRESOLVED);
+    |test_support|::require_ok(resolve_target_one(999u64, 999u64, 20u64, true, @data_rows[..], @machines[..]).status == |published_application|::EXPORT_ERR_UNRESOLVED);
 
     // 4. Ambiguous match across both data (leaf 10) and machine (exact 200 via lookup_path_hash) fails closed.
-    let r_both: |published_application|::ExportResolution = |published_application|::resolve_shared_library_export(
-        1u64,
-        100u64,
-        200u64,
-        10u64,
-        false,
-        false,
-        @data_rows[..],
-        2u64,
-        @machines[..],
-        3u64
-    );
-    require_ok(r_both.status == |published_application|::EXPORT_ERR_AMBIGUOUS_BOTH);
+    |test_support|::require_ok(resolve_target_one(100u64, 200u64, 10u64, false, @data_rows[..], @machines[..]).status == |published_application|::EXPORT_ERR_AMBIGUOUS_BOTH);
 
     // 5. Data-only library anchor priority: explicit anchor (13) > unit zero-param (12) > first machine (11) > empty.
-    let second_arg: |published_application|::AnchorSelection = |published_application|::select_data_only_library_anchor(@machines[..], 3u64);
-    require_ok(second_arg.found && second_arg.machine_id == 13u64);
-    let a2: |published_application|::AnchorSelection = |published_application|::select_data_only_library_anchor(@machines[..], 2u64);
-    require_ok(a2.found && a2.machine_id == 12u64);
-    let a3: |published_application|::AnchorSelection = |published_application|::select_data_only_library_anchor(@machines[..], 1u64);
-    require_ok(a3.found && a3.machine_id == 11u64);
-    let first_arg: |published_application|::AnchorSelection = |published_application|::select_data_only_library_anchor(@machines[..], 0u64);
-    require_ok(!first_arg.found);
+    let explicit_anchor: |published_application|::AnchorSelection = |published_application|::select_data_only_library_anchor(@machines[..], 3u64);
+    |test_support|::require_ok(explicit_anchor.found && explicit_anchor.machine_id == 13u64);
+    let unit_anchor: |published_application|::AnchorSelection = |published_application|::select_data_only_library_anchor(@machines[..], 2u64);
+    |test_support|::require_ok(unit_anchor.found && unit_anchor.machine_id == 12u64);
+    let fallback_anchor: |published_application|::AnchorSelection = |published_application|::select_data_only_library_anchor(@machines[..], 1u64);
+    |test_support|::require_ok(fallback_anchor.found && fallback_anchor.machine_id == 11u64);
+    let empty_anchor: |published_application|::AnchorSelection = |published_application|::select_data_only_library_anchor(@machines[..], 0u64);
+    |test_support|::require_ok(!empty_anchor.found);
+
+    machine resolve_target_one(
+        path_hash: u64,
+        lookup_path_hash: u64,
+        leaf_hash: u64,
+        unqualified: bool8,
+        rows: @[|published_application|::ExportedDataCandidate],
+        machine_candidates: @[|published_application|::MachineExportCandidate]
+    ) -> |published_application|::ExportResolution
+        requires rows.length >= 2u64 && machine_candidates.length >= 3u64
+    {
+        |published_application|::resolve_shared_library_export(
+            1u64,
+            path_hash,
+            lookup_path_hash,
+            leaf_hash,
+            unqualified,
+            unqualified,
+            rows,
+            2u64,
+            machine_candidates,
+            3u64
+        )
+    }
 }
 
 public machine test_published_entry_callbacks_component_and_auth()
@@ -147,55 +82,48 @@ public machine test_published_entry_callbacks_component_and_auth()
     crashes? Trap
 {
     // 1. Published native entry validation.
-    let ok_entry: |published_application|::PublishedEntryCheck = |published_application|::PublishedEntryCheck {
+    let valid_entry: |published_application|::PublishedEntryCheck = |published_application|::PublishedEntryCheck {
         has_publication_metadata: true,
         has_target_profile: true,
         realization_program_matches: true,
         nomination_program_matches: true,
         nomination_target_matches: true
     };
-    require_ok(|published_application|::validate_published_native_entry(ok_entry) == |published_application|::ENTRY_OK);
-    mutable bad_target: |published_application|::PublishedEntryCheck = ok_entry;
-    bad_target.nomination_target_matches = false;
-    require_ok(|published_application|::validate_published_native_entry(bad_target) == |published_application|::ENTRY_ERR_TARGET_MISMATCH);
-    mutable bad_prog: |published_application|::PublishedEntryCheck = ok_entry;
-    bad_prog.nomination_program_matches = false;
-    require_ok(|published_application|::validate_published_native_entry(bad_prog) == |published_application|::ENTRY_ERR_PROGRAM_MISMATCH);
+    |test_support|::require_ok(|published_application|::validate_published_native_entry(valid_entry) == |published_application|::ENTRY_OK);
+    mutable mutated_entry: |published_application|::PublishedEntryCheck = valid_entry;
+    mutated_entry.nomination_target_matches = false;
+    |test_support|::require_ok(|published_application|::validate_published_native_entry(mutated_entry) == |published_application|::ENTRY_ERR_TARGET_MISMATCH);
+    mutated_entry = valid_entry;
+    mutated_entry.nomination_program_matches = false;
+    |test_support|::require_ok(|published_application|::validate_published_native_entry(mutated_entry) == |published_application|::ENTRY_ERR_PROGRAM_MISMATCH);
 
     // 2. Callback activation: unreached -> skip; interrupt registrar helper -> admitted without boundary;
     // reached ordinary callback without boundary -> refused!
-    require_ok(|published_application|::classify_callback_activation(|published_application|::CallbackActivationInput {
-        operation_reached: false,
-        is_installed_interrupt_registrar: false,
-        entry_admitted: false,
-        has_boundary: false
-    }) == |published_application|::CALLBACK_SKIP);
-    require_ok(|published_application|::classify_callback_activation(|published_application|::CallbackActivationInput {
+    |test_support|::require_ok(|published_application|::classify_callback_activation(|published_application|::CallbackActivationInput { .. }) == |published_application|::CALLBACK_SKIP);
+    |test_support|::require_ok(|published_application|::classify_callback_activation(|published_application|::CallbackActivationInput {
         operation_reached: true,
         is_installed_interrupt_registrar: true,
-        entry_admitted: false,
-        has_boundary: false
+        ..
     }) == |published_application|::CALLBACK_ADMIT_INTERRUPT_HELPER);
-    require_ok(|published_application|::classify_callback_activation(|published_application|::CallbackActivationInput {
+    |test_support|::require_ok(|published_application|::classify_callback_activation(|published_application|::CallbackActivationInput {
         operation_reached: true,
-        is_installed_interrupt_registrar: false,
         entry_admitted: true,
-        has_boundary: true
+        has_boundary: true,
+        ..
     }) == |published_application|::CALLBACK_ADMIT_BOUNDARY_ENTRY);
-    require_ok(|published_application|::classify_callback_activation(|published_application|::CallbackActivationInput {
+    |test_support|::require_ok(|published_application|::classify_callback_activation(|published_application|::CallbackActivationInput {
         operation_reached: true,
-        is_installed_interrupt_registrar: false,
         entry_admitted: true,
-        has_boundary: false
+        ..
     }) == |published_application|::CALLBACK_ERR_MISSING_COMPOSITION_ROOT);
 
     // 3. Component export binding and folded artifact authorization.
-    require_ok(|published_application|::validate_component_export_binding(true, true) == |published_application|::COMPONENT_OK);
-    require_ok(|published_application|::validate_component_export_binding(false, true) == |published_application|::COMPONENT_ERR_PROVIDER_MISMATCH);
-    require_ok(|published_application|::validate_component_export_binding(true, false) == |published_application|::COMPONENT_ERR_MISSING_DECLARATION);
-    require_ok(|published_application|::classify_artifact_authorization(true, true) == |published_application|::AUTH_REUSE_ORIGINAL);
-    require_ok(|published_application|::classify_artifact_authorization(false, true) == |published_application|::AUTH_CONTAINED_FOLDED);
-    require_ok(|published_application|::classify_artifact_authorization(false, false) == |published_application|::AUTH_HOST_FOLDED);
+    |test_support|::require_ok(|published_application|::validate_component_export_binding(true, true) == |published_application|::COMPONENT_OK);
+    |test_support|::require_ok(|published_application|::validate_component_export_binding(false, true) == |published_application|::COMPONENT_ERR_PROVIDER_MISMATCH);
+    |test_support|::require_ok(|published_application|::validate_component_export_binding(true, false) == |published_application|::COMPONENT_ERR_MISSING_DECLARATION);
+    |test_support|::require_ok(|published_application|::classify_artifact_authorization(true, true) == |published_application|::AUTH_REUSE_ORIGINAL);
+    |test_support|::require_ok(|published_application|::classify_artifact_authorization(false, true) == |published_application|::AUTH_CONTAINED_FOLDED);
+    |test_support|::require_ok(|published_application|::classify_artifact_authorization(false, false) == |published_application|::AUTH_HOST_FOLDED);
 }
 
 public machine test_collect_shared_library_exports_and_relocations()
@@ -203,46 +131,15 @@ public machine test_collect_shared_library_exports_and_relocations()
     crashes? Trap
 {
     let data_rows: [|published_application|::ExportedDataCandidate; 2] = [
-        |published_application|::ExportedDataCandidate {
-            target_hash: 1u64,
-            declaration_path_hash: 100u64,
-            leaf_name_hash: 10u64,
-            data_id: 500u64
-        },
-        |published_application|::ExportedDataCandidate {
-            target_hash: 1u64,
-            declaration_path_hash: 101u64,
-            leaf_name_hash: 11u64,
-            data_id: 501u64
-        }
+        |test_support|::exported_data_row(1u64, 100u64, 10u64, 500u64),
+        |test_support|::exported_data_row(1u64, 101u64, 11u64, 501u64)
     ];
     let relocation_ranges: [|published_application|::DataExportRelocationRange; 1] = [|published_application|::DataExportRelocationRange { data_id: 500u64, relocation_start: 0u64, relocation_count: 2u64 }];
     let relocation_targets: [u64; 2] = [12u64, 11u64];
     let machines: [|published_application|::MachineExportCandidate; 3] = [
-        |published_application|::MachineExportCandidate {
-            machine_id: 11u64,
-            has_exact_name: true,
-            exact_name_hash: 200u64,
-            leaf_name_hash: 20u64,
-            is_explicit_data_anchor: false,
-            is_unit_zero_param: false
-        },
-        |published_application|::MachineExportCandidate {
-            machine_id: 12u64,
-            has_exact_name: true,
-            exact_name_hash: 300u64,
-            leaf_name_hash: 21u64,
-            is_explicit_data_anchor: false,
-            is_unit_zero_param: true
-        },
-        |published_application|::MachineExportCandidate {
-            machine_id: 13u64,
-            has_exact_name: true,
-            exact_name_hash: 400u64,
-            leaf_name_hash: 40u64,
-            is_explicit_data_anchor: true,
-            is_unit_zero_param: false
-        }
+        |test_support|::machine_export_row(11u64, 200u64, 20u64, false, false),
+        |test_support|::machine_export_row(12u64, 300u64, 21u64, false, true),
+        |test_support|::machine_export_row(13u64, 400u64, 40u64, true, false)
     ];
     let declarations: [|published_application|::MachineDeclarationBinding; 3] = [
         |published_application|::MachineDeclarationBinding { machine_id: 11u64, proof_declaration_id: 900u64 },
@@ -252,114 +149,118 @@ public machine test_collect_shared_library_exports_and_relocations()
 
     // 1. Mixed data (with relocations to 12, 11) + function (11, already registered):
     // entry is first registered machine (12), export_machines=[12, 11], roots sorted & deduped=[700, 900].
-    let reqs_mixed: [|published_application|::SharedLibraryExportRequest; 2] = [
-        |published_application|::SharedLibraryExportRequest {
-            path_hash: 100u64,
-            lookup_path_hash: 100u64,
-            leaf_hash: 10u64,
-            path_is_unqualified: false,
-            lookup_is_unqualified: false
-        },
-        |published_application|::SharedLibraryExportRequest {
-            path_hash: 200u64,
-            lookup_path_hash: 200u64,
-            leaf_hash: 20u64,
-            path_is_unqualified: false,
-            lookup_is_unqualified: false
-        }
+    let mixed_requests: [|published_application|::SharedLibraryExportRequest; 2] = [
+        |test_support|::exact_export_request(100u64, 10u64),
+        |test_support|::exact_export_request(200u64, 20u64)
     ];
-    let zero_res: |published_application|::ExportResolution = |published_application|::ExportResolution { status: 0u64, resolved_id: 0u64 };
-    mutable export_resolutions: [|published_application|::ExportResolution; 4] = [zero_res, zero_res, zero_res, zero_res];
-    mutable output_machines: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable output_roots: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let c1: |published_application|::SharedLibraryExportCollection = |published_application|::collect_shared_library_exports(
-        1u64,
-        @reqs_mixed[..],
+    mutable export_resolutions: [|published_application|::ExportResolution; 4];
+    mutable output_machines: [u64; 4];
+    mutable output_roots: [u64; 4];
+    let mixed_collection: |published_application|::SharedLibraryExportCollection = collect_case(
+        @mixed_requests[..],
         2u64,
+        3u64,
         @data_rows[..],
-        2u64,
         @relocation_ranges[..],
-        1u64,
         @relocation_targets[..],
-        2u64,
         @machines[..],
-        3u64,
         @declarations[..],
-        3u64,
         @mutable export_resolutions[..],
         @mutable output_machines[..],
         @mutable output_roots[..]
     );
-    require_ok(c1.status == |published_application|::EXPORT_COLLECTION_OK);
-    require_ok(c1.entry_machine_id == 12u64);
-    require_ok(c1.export_machine_count == 2u64 && output_machines[0u64] == 12u64 && output_machines[1u64] == 11u64);
-    require_ok(c1.root_count == 2u64 && output_roots[0u64] == 700u64 && output_roots[1u64] == 900u64);
-    require_ok(export_resolutions[0u64].status == |published_application|::EXPORT_OK_DATA && export_resolutions[1u64].status == |published_application|::EXPORT_OK_FUNCTION);
+    |test_support|::require_ok(mixed_collection.status == |published_application|::EXPORT_COLLECTION_OK && mixed_collection.entry_machine_id == 12u64);
+    |test_support|::require_ok(mixed_collection.export_machine_count == 2u64 && output_machines[0u64] == 12u64 && output_machines[1u64] == 11u64);
+    |test_support|::require_ok(mixed_collection.root_count == 2u64 && output_roots[0u64] == 700u64 && output_roots[1u64] == 900u64);
+    |test_support|::require_ok(export_resolutions[0u64].status == |published_application|::EXPORT_OK_DATA && export_resolutions[1u64].status == |published_application|::EXPORT_OK_FUNCTION);
 
     // 2. Data-only export (data_id 501 has no relocations) falls back to explicit anchor machine 13 (root 800).
-    let reqs_data_only: [|published_application|::SharedLibraryExportRequest; 1] = [|published_application|::SharedLibraryExportRequest { path_hash: 101u64, lookup_path_hash: 101u64, leaf_hash: 11u64, path_is_unqualified: false, lookup_is_unqualified: false }];
-    let c2: |published_application|::SharedLibraryExportCollection = |published_application|::collect_shared_library_exports(
+    let data_only_requests: [|published_application|::SharedLibraryExportRequest; 1] = [|test_support|::exact_export_request(101u64, 11u64)];
+    let data_only_collection: |published_application|::SharedLibraryExportCollection = collect_case(
+        @data_only_requests[..],
         1u64,
-        @reqs_data_only[..],
-        1u64,
+        3u64,
         @data_rows[..],
-        2u64,
         @relocation_ranges[..],
-        1u64,
         @relocation_targets[..],
-        2u64,
         @machines[..],
-        3u64,
         @declarations[..],
-        3u64,
         @mutable export_resolutions[..],
         @mutable output_machines[..],
         @mutable output_roots[..]
     );
-    require_ok(c2.status == |published_application|::EXPORT_COLLECTION_OK && c2.entry_machine_id == 13u64);
-    require_ok(c2.export_machine_count == 1u64 && c2.root_count == 1u64 && output_roots[0u64] == 800u64);
+    |test_support|::require_ok(data_only_collection.status == |published_application|::EXPORT_COLLECTION_OK && data_only_collection.entry_machine_id == 13u64);
+    |test_support|::require_ok(data_only_collection.export_machine_count == 1u64 && data_only_collection.root_count == 1u64 && output_roots[0u64] == 800u64);
 
     // 3. Empty export list refuses with EXPORT_ERR_NO_EXPORTS.
-    let c3: |published_application|::SharedLibraryExportCollection = |published_application|::collect_shared_library_exports(
-        1u64,
-        @reqs_data_only[..],
+    |test_support|::require_ok(collect_case(
+        @data_only_requests[..],
         0u64,
+        3u64,
         @data_rows[..],
-        2u64,
         @relocation_ranges[..],
-        1u64,
         @relocation_targets[..],
-        2u64,
         @machines[..],
-        3u64,
         @declarations[..],
-        3u64,
         @mutable export_resolutions[..],
         @mutable output_machines[..],
         @mutable output_roots[..]
-    );
-    require_ok(c3.status == |published_application|::EXPORT_ERR_NO_EXPORTS);
+    ).status == |published_application|::EXPORT_ERR_NO_EXPORTS);
 
     // 4. Missing checked declaration fails closed with EXPORT_ERR_MISSING_DECLARATION.
-    let c4: |published_application|::SharedLibraryExportCollection = |published_application|::collect_shared_library_exports(
+    |test_support|::require_ok(collect_case(
+        @data_only_requests[..],
         1u64,
-        @reqs_data_only[..],
-        1u64,
+        2u64,
         @data_rows[..],
-        2u64,
         @relocation_ranges[..],
-        1u64,
         @relocation_targets[..],
-        2u64,
         @machines[..],
-        3u64,
         @declarations[..],
-        2u64,
         @mutable export_resolutions[..],
         @mutable output_machines[..],
         @mutable output_roots[..]
-    );
-    require_ok(c4.status == |published_application|::EXPORT_ERR_MISSING_DECLARATION);
+    ).status == |published_application|::EXPORT_ERR_MISSING_DECLARATION);
+
+    machine collect_case(
+        requests: @[|published_application|::SharedLibraryExportRequest],
+        export_count: u64,
+        declaration_count: u64,
+        rows: @[|published_application|::ExportedDataCandidate],
+        ranges: @[|published_application|::DataExportRelocationRange],
+        targets: @[u64],
+        machine_candidates: @[|published_application|::MachineExportCandidate],
+        bindings: @[|published_application|::MachineDeclarationBinding],
+        resolutions: @mutable [|published_application|::ExportResolution],
+        machines_out: @mutable [u64],
+        roots_out: @mutable [u64]
+    ) -> |published_application|::SharedLibraryExportCollection
+        requires export_count <= requests.length
+            && declaration_count <= bindings.length
+            && rows.length >= 2u64
+            && ranges.length >= 1u64
+            && targets.length >= 2u64
+            && machine_candidates.length >= 3u64
+    {
+        |published_application|::collect_shared_library_exports(
+            1u64,
+            requests,
+            export_count,
+            rows,
+            2u64,
+            ranges,
+            1u64,
+            targets,
+            2u64,
+            machine_candidates,
+            3u64,
+            bindings,
+            declaration_count,
+            resolutions,
+            machines_out,
+            roots_out
+        )
+    }
 }
 
 public machine test_active_callbacks_calling_merge_and_provenance_schemas()
@@ -378,15 +279,13 @@ public machine test_active_callbacks_calling_merge_and_provenance_schemas()
             registrar_machine: 1u64,
             registrar_operation: 10u64,
             body_id: 1001u64,
-            entry_admitted: false,
-            has_boundary: false
+            ..
         },
         |published_application|::CallbackApplicationEntry {
             registrar_machine: 9u64,
             registrar_operation: 99u64,
             body_id: 1002u64,
-            entry_admitted: false,
-            has_boundary: false
+            ..
         },
         |published_application|::CallbackApplicationEntry {
             registrar_machine: 2u64,
@@ -396,7 +295,7 @@ public machine test_active_callbacks_calling_merge_and_provenance_schemas()
             has_boundary: true
         }
     ];
-    let interrupt_cbs: [|published_application|::InterruptRegistrationCallbackEntry; 2] = [
+    let interrupt_callbacks: [|published_application|::InterruptRegistrationCallbackEntry; 2] = [
         |published_application|::InterruptRegistrationCallbackEntry {
             machine_id: 3u64,
             operation_id: 30u64,
@@ -404,43 +303,37 @@ public machine test_active_callbacks_calling_merge_and_provenance_schemas()
             entry_admitted: true,
             has_boundary: true
         },
-        |published_application|::InterruptRegistrationCallbackEntry {
-            machine_id: 8u64,
-            operation_id: 80u64,
-            body_id: 2002u64,
-            entry_admitted: false,
-            has_boundary: false
-        }
+        |published_application|::InterruptRegistrationCallbackEntry { machine_id: 8u64, operation_id: 80u64, body_id: 2002u64, .. }
     ];
-    mutable active_bodies: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let cb_ok: |published_application|::ActiveCallbackCollection = |published_application|::collect_active_callback_roots(
+    mutable active_bodies: [u64; 4];
+    let callback_collection: |published_application|::ActiveCallbackCollection = |published_application|::collect_active_callback_roots(
         @reached[..],
         3u64,
         @interrupt_sites[..],
         1u64,
         @callbacks[..],
         3u64,
-        @interrupt_cbs[..],
+        @interrupt_callbacks[..],
         2u64,
         @mutable active_bodies[..]
     );
-    require_ok(cb_ok.status == |published_application|::CALLBACK_COLLECTION_OK && cb_ok.active_count == 3u64);
-    require_ok(active_bodies[0u64] == 1001u64 && active_bodies[1u64] == 1003u64 && active_bodies[2u64] == 2001u64);
+    |test_support|::require_ok(callback_collection.status == |published_application|::CALLBACK_COLLECTION_OK && callback_collection.active_count == 3u64);
+    |test_support|::require_ok(active_bodies[0u64] == 1001u64 && active_bodies[1u64] == 1003u64 && active_bodies[2u64] == 2001u64);
 
     // Reached interrupt callback without boundary fails closed.
-    let bad_interrupt_cbs: [|published_application|::InterruptRegistrationCallbackEntry; 1] = [|published_application|::InterruptRegistrationCallbackEntry { machine_id: 3u64, operation_id: 30u64, body_id: 2003u64, entry_admitted: true, has_boundary: false }];
-    let cb_error: |published_application|::ActiveCallbackCollection = |published_application|::collect_active_callback_roots(
+    let missing_boundary_callbacks: [|published_application|::InterruptRegistrationCallbackEntry; 1] = [|published_application|::InterruptRegistrationCallbackEntry { machine_id: 3u64, operation_id: 30u64, body_id: 2003u64, entry_admitted: true, has_boundary: false }];
+    let failed_callback_collection: |published_application|::ActiveCallbackCollection = |published_application|::collect_active_callback_roots(
         @reached[..],
         3u64,
         @interrupt_sites[..],
         1u64,
         @callbacks[..],
         3u64,
-        @bad_interrupt_cbs[..],
+        @missing_boundary_callbacks[..],
         1u64,
         @mutable active_bodies[..]
     );
-    require_ok(cb_error.status == |published_application|::CALLBACK_ERR_MISSING_COMPOSITION_ROOT);
+    |test_support|::require_ok(failed_callback_collection.status == |published_application|::CALLBACK_ERR_MISSING_COMPOSITION_ROOT);
 
     // 2. Commitment-indexed inbound callback calling application merge (unsorted initial + bucket collision + dedup).
     let initial_calling: [|published_application|::CallingApplicationEntry; 2] = [
@@ -457,64 +350,16 @@ public machine test_active_callbacks_calling_merge_and_provenance_schemas()
     ];
     let inbound: [|published_application|::InboundCallbackCallingEntry; 4] = [
         // Duplicate commitment + identity -> skipped.
-        |published_application|::InboundCallbackCallingEntry {
-            entry_admitted: true,
-            has_boundary: true,
-            commitment_lo: 10u64,
-            commitment_hi: 1u64,
-            application_identity_hash: 400u64
-        },
+        |test_support|::inbound_calling_entry(true, 10u64, 1u64, 400u64),
         // Same commitment bucket, distinct application identity -> appended.
-        |published_application|::InboundCallbackCallingEntry {
-            entry_admitted: true,
-            has_boundary: true,
-            commitment_lo: 10u64,
-            commitment_hi: 1u64,
-            application_identity_hash: 401u64
-        },
+        |test_support|::inbound_calling_entry(true, 10u64, 1u64, 401u64),
         // Not admitted -> skipped.
-        |published_application|::InboundCallbackCallingEntry {
-            entry_admitted: false,
-            has_boundary: true,
-            commitment_lo: 30u64,
-            commitment_hi: 3u64,
-            application_identity_hash: 600u64
-        },
+        |test_support|::inbound_calling_entry(false, 30u64, 3u64, 600u64),
         // Fresh commitment -> appended.
-        |published_application|::InboundCallbackCallingEntry {
-            entry_admitted: true,
-            has_boundary: true,
-            commitment_lo: 15u64,
-            commitment_hi: 1u64,
-            application_identity_hash: 450u64
-        }
+        |test_support|::inbound_calling_entry(true, 15u64, 1u64, 450u64)
     ];
-    let zero_calling: |published_application|::CallingApplicationEntry = |published_application|::CallingApplicationEntry {
-        commitment_lo: 0u64,
-        commitment_hi: 0u64,
-        application_identity_hash: 0u64
-    };
-    let zero_position: |published_application|::CommitmentPosition = |published_application|::CommitmentPosition {
-        commitment_lo: 0u64,
-        commitment_hi: 0u64,
-        position: 0u64
-    };
-    mutable output_calling: [|published_application|::CallingApplicationEntry; 6] = [
-        zero_calling,
-        zero_calling,
-        zero_calling,
-        zero_calling,
-        zero_calling,
-        zero_calling
-    ];
-    mutable scratch_position: [|published_application|::CommitmentPosition; 6] = [
-        zero_position,
-        zero_position,
-        zero_position,
-        zero_position,
-        zero_position,
-        zero_position
-    ];
+    mutable output_calling: [|published_application|::CallingApplicationEntry; 6];
+    mutable scratch_position: [|published_application|::CommitmentPosition; 6];
     let merged: |published_application|::CallingMergeResult = |published_application|::merge_inbound_calling_applications(
         @initial_calling[..],
         2u64,
@@ -523,22 +368,19 @@ public machine test_active_callbacks_calling_merge_and_provenance_schemas()
         @mutable output_calling[..],
         @mutable scratch_position[..]
     );
-    require_ok(merged.status == |published_application|::CALLING_MERGE_OK && merged.calling_count == 4u64);
-    require_ok(output_calling[2u64].application_identity_hash == 401u64);
-    require_ok(output_calling[3u64].application_identity_hash == 450u64);
+    |test_support|::require_ok(merged.status == |published_application|::CALLING_MERGE_OK && merged.calling_count == 4u64);
+    |test_support|::require_ok(output_calling[2u64].application_identity_hash == 401u64 && output_calling[3u64].application_identity_hash == 450u64);
 
     // Undersized output buffer fails closed.
-    mutable tiny_calling: [|published_application|::CallingApplicationEntry; 2] = [zero_calling, zero_calling];
-    mutable tiny_position: [|published_application|::CommitmentPosition; 2] = [zero_position, zero_position];
     let merged_overflow: |published_application|::CallingMergeResult = |published_application|::merge_inbound_calling_applications(
         @initial_calling[..],
         2u64,
         @inbound[..],
         4u64,
-        @mutable tiny_calling[..],
-        @mutable tiny_position[..]
+        @mutable output_calling[0u64..2u64],
+        @mutable scratch_position[0u64..2u64]
     );
-    require_ok(merged_overflow.status == |published_application|::CALLING_MERGE_ERR_CAPACITY_EXCEEDED);
+    |test_support|::require_ok(merged_overflow.status == |published_application|::CALLING_MERGE_ERR_CAPACITY_EXCEEDED);
 
     // 3. Direct-leaf provenance schema resolution (unsorted leaves, same-name distinct plans, fallback).
     let leaves: [|published_application|::DirectBoundaryLeafEntry; 3] = [
@@ -575,10 +417,9 @@ public machine test_active_callbacks_calling_merge_and_provenance_schemas()
             default_schema_hash: 5003u64
         }
     ];
-    let zero_name_position: |published_application|::NamePosition = |published_application|::NamePosition { name_hash: 0u64, position: 0u64 };
-    mutable leaf_order: [|published_application|::NamePosition; 3] = [zero_name_position, zero_name_position, zero_name_position];
-    mutable resolved_schemas: [u64; 3] = [0u64, 0u64, 0u64];
-    let prov_status: u64 = |published_application|::resolve_provider_provenance_schemas(
+    mutable leaf_order: [|published_application|::NamePosition; 3];
+    mutable resolved_schemas: [u64; 3];
+    let provenance_status: u64 = |published_application|::resolve_provider_provenance_schemas(
         @declarations[..],
         3u64,
         @leaves[..],
@@ -586,146 +427,8 @@ public machine test_active_callbacks_calling_merge_and_provenance_schemas()
         @mutable leaf_order[..],
         @mutable resolved_schemas[..]
     );
-    require_ok(prov_status == |published_application|::PROVENANCE_OK);
-    require_ok(resolved_schemas[0u64] == 9102u64);
-    require_ok(resolved_schemas[1u64] == 5002u64);
-    require_ok(resolved_schemas[2u64] == 9200u64);
-}
-
-machine fill_large_export_fixtures(
-    relocation_targets: @mutable [u64],
-    machines: @mutable [|published_application|::MachineExportCandidate],
-    declarations: @mutable [|published_application|::MachineDeclarationBinding],
-    count: u64,
-    index: u64
-)
-    requires count <= 128u64
-    requires count <= relocation_targets.length
-    requires count <= machines.length
-    requires count <= declarations.length
-    requires index <= count
-    terminates by count - index
-{
-    match index == count {
-        true -> {},
-        false -> {
-            let reverse_slot: u64 = (count - 1u64) - index;
-            let machine_id: u64 = 100u64 + index;
-            relocation_targets[index] = machine_id;
-            machines[index] = |published_application|::MachineExportCandidate {
-                machine_id: machine_id,
-                has_exact_name: true,
-                exact_name_hash: 1000u64 + index,
-                leaf_name_hash: 2000u64 + index,
-                is_explicit_data_anchor: false,
-                is_unit_zero_param: false
-            };
-            declarations[index] = |published_application|::MachineDeclarationBinding {
-                machine_id: machine_id,
-                proof_declaration_id: 5000u64 + (reverse_slot % 32u64)
-            };
-            fill_large_export_fixtures(relocation_targets, machines, declarations, count, index + 1u64)
-        }
-    };
-}
-
-machine verify_sorted_roots(
-    roots: @[u64],
-    count: u64,
-    base_id: u64,
-    index: u64
-)
-    requires count <= 128u64
-    requires base_id <= 10000u64
-    requires count <= roots.length
-    requires index <= count
-    terminates by count - index
-    crashes? Trap
-{
-    match index == count {
-        true -> {},
-        false -> {
-            require_ok(roots[index] == base_id + index);
-            verify_sorted_roots(roots, count, base_id, index + 1u64)
-        }
-    };
-}
-
-machine fill_reverse_calling_entries(
-    initial: @mutable [|published_application|::CallingApplicationEntry],
-    count: u64,
-    index: u64
-)
-    requires count <= 128u64
-    requires count <= initial.length
-    requires index <= count
-    terminates by count - index
-{
-    match index == count {
-        true -> {},
-        false -> {
-            let reverse_slot: u64 = (count - 1u64) - index;
-            // Pairs share commitment buckets (reverse_slot / 2) with distinct identities.
-            initial[index] = |published_application|::CallingApplicationEntry {
-                commitment_lo: 100u64 + (reverse_slot / 2u64),
-                commitment_hi: reverse_slot % 4u64,
-                application_identity_hash: 7000u64 + index
-            };
-            fill_reverse_calling_entries(initial, count, index + 1u64)
-        }
-    };
-}
-
-machine fill_reverse_provenance_fixtures(
-    leaves: @mutable [|published_application|::DirectBoundaryLeafEntry],
-    declarations: @mutable [|published_application|::ProviderDeclarationEntry],
-    count: u64,
-    index: u64
-)
-    requires count <= 128u64
-    requires count <= leaves.length
-    requires count <= declarations.length
-    requires index <= count
-    terminates by count - index
-{
-    match index == count {
-        true -> {},
-        false -> {
-            let reverse_slot: u64 = (count - 1u64) - index;
-            // Pairs share name_hash (reverse_slot / 2) with distinct plan_identity_hash.
-            leaves[index] = |published_application|::DirectBoundaryLeafEntry {
-                name_hash: 300u64 + (reverse_slot / 2u64),
-                plan_identity_hash: 10u64 + reverse_slot,
-                satisfied_schema_hash: 8000u64 + reverse_slot
-            };
-            declarations[index] = |published_application|::ProviderDeclarationEntry {
-                name_hash: 300u64 + (index / 2u64),
-                plan_identity_hash: 10u64 + index,
-                default_schema_hash: 4000u64 + index
-            };
-            fill_reverse_provenance_fixtures(leaves, declarations, count, index + 1u64)
-        }
-    };
-}
-
-machine verify_resolved_schemas(
-    resolved: @[u64],
-    count: u64,
-    index: u64
-)
-    requires count <= 128u64
-    requires count <= resolved.length
-    requires index <= count
-    terminates by count - index
-    crashes? Trap
-{
-    match index == count {
-        true -> {},
-        false -> {
-            require_ok(resolved[index] == 8000u64 + index);
-            verify_resolved_schemas(resolved, count, index + 1u64)
-        }
-    };
+    |test_support|::require_ok(provenance_status == |published_application|::PROVENANCE_OK);
+    |test_support|::require_ok(resolved_schemas[0u64] == 9102u64 && resolved_schemas[1u64] == 5002u64 && resolved_schemas[2u64] == 9200u64);
 }
 
 public machine test_large_reverse_roots_calling_merge_and_provenance_heapsort()
@@ -733,13 +436,13 @@ public machine test_large_reverse_roots_calling_merge_and_provenance_heapsort()
     crashes? Trap
 {
     // 1. 64 reverse-ordered relocation proof roots with duplicates -> 32 sorted unique roots.
-    let data_rows: [|published_application|::ExportedDataCandidate; 1] = [|published_application|::ExportedDataCandidate { target_hash: 1u64, declaration_path_hash: 100u64, leaf_name_hash: 10u64, data_id: 500u64 }];
+    let data_rows: [|published_application|::ExportedDataCandidate; 1] = [|test_support|::exported_data_row(1u64, 100u64, 10u64, 500u64)];
     let relocation_ranges: [|published_application|::DataExportRelocationRange; 1] = [|published_application|::DataExportRelocationRange { data_id: 500u64, relocation_start: 0u64, relocation_count: 64u64 }];
-    let export_requests: [|published_application|::SharedLibraryExportRequest; 1] = [|published_application|::SharedLibraryExportRequest { path_hash: 100u64, lookup_path_hash: 100u64, leaf_hash: 10u64, path_is_unqualified: false, lookup_is_unqualified: false }];
+    let export_requests: [|published_application|::SharedLibraryExportRequest; 1] = [|test_support|::exact_export_request(100u64, 10u64)];
     mutable relocation_targets: [u64; 64];
     mutable machines: [|published_application|::MachineExportCandidate; 64];
-    mutable decls: [|published_application|::MachineDeclarationBinding; 64];
-    fill_large_export_fixtures(@mutable relocation_targets[..], @mutable machines[..], @mutable decls[..], 64u64, 0u64);
+    mutable declarations: [|published_application|::MachineDeclarationBinding; 64];
+    |test_support|::fill_large_export_fixtures(@mutable relocation_targets[..], @mutable machines[..], @mutable declarations[..], 64u64, 0u64);
 
     mutable export_resolutions: [|published_application|::ExportResolution; 1];
     mutable output_machines: [u64; 64];
@@ -756,45 +459,30 @@ public machine test_large_reverse_roots_calling_merge_and_provenance_heapsort()
         64u64,
         @machines[..],
         64u64,
-        @decls[..],
+        @declarations[..],
         64u64,
         @mutable export_resolutions[..],
         @mutable output_machines[..],
         @mutable output_roots[..]
     );
-    require_ok(collected.status == |published_application|::EXPORT_COLLECTION_OK);
-    require_ok(collected.export_machine_count == 64u64);
-    require_ok(collected.root_count == 32u64);
-    verify_sorted_roots(@output_roots[..], 32u64, 5000u64, 0u64);
+    |test_support|::require_ok(collected.status == |published_application|::EXPORT_COLLECTION_OK && collected.export_machine_count == 64u64 && collected.root_count == 32u64);
+    |test_support|::verify_sorted_roots(@output_roots[..], 32u64, 5000u64, 0u64);
 
     // 2. 64 reverse-ordered calling applications merged with duplicate + new bucket collision + fresh inbound callbacks.
     mutable initial_calling: [|published_application|::CallingApplicationEntry; 64];
-    fill_reverse_calling_entries(@mutable initial_calling[..], 64u64, 0u64);
+    |test_support|::fill_reverse_calling_entries(@mutable initial_calling[..], 64u64, 0u64);
     let inbound: [|published_application|::InboundCallbackCallingEntry; 3] = [
         // Exact duplicate of initial_calling[25] -> skipped.
-        |published_application|::InboundCallbackCallingEntry {
-            entry_admitted: true,
-            has_boundary: true,
-            commitment_lo: initial_calling[25u64].commitment_lo,
-            commitment_hi: initial_calling[25u64].commitment_hi,
-            application_identity_hash: initial_calling[25u64].application_identity_hash
-        },
+        |test_support|::inbound_calling_entry(
+            true,
+            initial_calling[25u64].commitment_lo,
+            initial_calling[25u64].commitment_hi,
+            initial_calling[25u64].application_identity_hash
+        ),
         // Same commitment bucket as initial_calling[25], distinct identity -> appended.
-        |published_application|::InboundCallbackCallingEntry {
-            entry_admitted: true,
-            has_boundary: true,
-            commitment_lo: initial_calling[25u64].commitment_lo,
-            commitment_hi: initial_calling[25u64].commitment_hi,
-            application_identity_hash: 9901u64
-        },
+        |test_support|::inbound_calling_entry(true, initial_calling[25u64].commitment_lo, initial_calling[25u64].commitment_hi, 9901u64),
         // Fresh commitment -> appended.
-        |published_application|::InboundCallbackCallingEntry {
-            entry_admitted: true,
-            has_boundary: true,
-            commitment_lo: 500u64,
-            commitment_hi: 9u64,
-            application_identity_hash: 9902u64
-        }
+        |test_support|::inbound_calling_entry(true, 500u64, 9u64, 9902u64)
     ];
     mutable output_calling: [|published_application|::CallingApplicationEntry; 68];
     mutable scratch_position: [|published_application|::CommitmentPosition; 68];
@@ -806,30 +494,29 @@ public machine test_large_reverse_roots_calling_merge_and_provenance_heapsort()
         @mutable output_calling[..],
         @mutable scratch_position[..]
     );
-    require_ok(merged.status == |published_application|::CALLING_MERGE_OK && merged.calling_count == 66u64);
-    require_ok(output_calling[64u64].application_identity_hash == 9901u64);
-    require_ok(output_calling[65u64].application_identity_hash == 9902u64);
+    |test_support|::require_ok(merged.status == |published_application|::CALLING_MERGE_OK && merged.calling_count == 66u64);
+    |test_support|::require_ok(output_calling[64u64].application_identity_hash == 9901u64 && output_calling[65u64].application_identity_hash == 9902u64);
 
     // 3. 64 reverse-ordered direct leaves with duplicate name_hash buckets resolved across 64 declarations + fallback miss.
     mutable leaves: [|published_application|::DirectBoundaryLeafEntry; 64];
-    mutable declarations: [|published_application|::ProviderDeclarationEntry; 65];
-    fill_reverse_provenance_fixtures(@mutable leaves[..], @mutable declarations[..], 64u64, 0u64);
-    declarations[64u64] = |published_application|::ProviderDeclarationEntry {
+    mutable provider_declarations: [|published_application|::ProviderDeclarationEntry; 65];
+    |test_support|::fill_reverse_provenance_fixtures(@mutable leaves[..], @mutable provider_declarations[..], 64u64, 0u64);
+    provider_declarations[64u64] = |published_application|::ProviderDeclarationEntry {
         name_hash: 300u64,
         plan_identity_hash: 9999u64,
         default_schema_hash: 4999u64
     };
     mutable leaf_order: [|published_application|::NamePosition; 64];
     mutable resolved_schemas: [u64; 65];
-    let prov_status: u64 = |published_application|::resolve_provider_provenance_schemas(
-        @declarations[..],
+    let provenance_status: u64 = |published_application|::resolve_provider_provenance_schemas(
+        @provider_declarations[..],
         65u64,
         @leaves[..],
         64u64,
         @mutable leaf_order[..],
         @mutable resolved_schemas[..]
     );
-    require_ok(prov_status == |published_application|::PROVENANCE_OK);
-    verify_resolved_schemas(@resolved_schemas[..], 64u64, 0u64);
-    require_ok(resolved_schemas[64u64] == 4999u64);
+    |test_support|::require_ok(provenance_status == |published_application|::PROVENANCE_OK);
+    |test_support|::verify_resolved_schemas(@resolved_schemas[..], 64u64, 0u64);
+    |test_support|::require_ok(resolved_schemas[64u64] == 4999u64);
 }
