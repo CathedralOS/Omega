@@ -27,15 +27,180 @@ machine validate_machine_effects_and_ranks(
         && input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS && input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS
         && input.record_field_init_count <= |canon|::CANONICAL_MAX_RECORD_FIELD_INITS && input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
         && input.struct_op_result_count <= |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS && input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
-        && input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS && input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS;
+        && input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS && input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS && input.callable_contract_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACTS
+        && input.callable_contract_param_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS && input.callable_descriptor_count <= |canon|::CANONICAL_MAX_CALLABLE_DESCRIPTORS;
     let outcome: bool8 = match counts_ok && first <= end && end <= input.machine_count {
         false -> false,
         true -> {
             clear_ext_exit_counts(scratch, first, end);
-            validate_all_machines(input, scratch, first, end) && validate_external_exits(input, scratch, 0u64, first, end)
+            validate_all_machines(input, scratch, first, end) && validate_external_exits(input, scratch, 0u64, first, end) && validate_callable_catalog(input)
         }
     };
     outcome
+}
+
+machine validate_callable_catalog(
+    input: @|canon|::CanonicalPublishInput
+) -> bool8
+    requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
+    requires input.param_count <= |canon|::CANONICAL_MAX_PARAMS
+    requires input.service_count <= |canon|::CANONICAL_MAX_SERVICES
+    requires input.service_parent_count <= |canon|::CANONICAL_MAX_SERVICE_PARENTS
+    requires input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
+    requires input.callable_contract_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACTS
+    requires input.callable_contract_param_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
+    requires input.callable_descriptor_count <= |canon|::CANONICAL_MAX_CALLABLE_DESCRIPTORS
+{
+    validate_contracts(input, 0u64) && validate_descriptors(input, 0u64)
+
+    machine validate_contracts(
+        input: @|canon|::CanonicalPublishInput,
+        contract_index: u64
+    ) -> bool8
+        requires contract_index <= input.callable_contract_count
+        requires input.callable_contract_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACTS
+        requires input.callable_contract_param_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
+        requires input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
+        requires input.service_count <= |canon|::CANONICAL_MAX_SERVICES
+        requires input.service_parent_count <= |canon|::CANONICAL_MAX_SERVICE_PARENTS
+        terminates by input.callable_contract_count - contract_index
+    {
+        let outcome: bool8 = match contract_index == input.callable_contract_count {
+            true -> true,
+            false -> {
+                let row: |canon|::PublishedCallableContract = input.callable_contracts[contract_index];
+                let bounds_ok: bool8 = row.id == contract_index + 1u64 && (row.crash_mask & 252u8) == 0u8 && row.first_scalar_param <= input.callable_contract_param_count
+                    && row.scalar_param_count <= input.callable_contract_param_count - row.first_scalar_param && row.first_service_reach <= input.machine_service_id_count
+                    && row.service_reach_count <= input.machine_service_id_count - row.first_service_reach;
+                match bounds_ok && validate_machine_service_ids(input, row.first_service_reach, row.service_reach_count, 0u64, 0u64) && validate_machine_service_closure(
+                        input,
+                        row.first_service_reach,
+                        row.service_reach_count,
+                        0u64
+                    ) {
+                    true -> validate_contracts(input, contract_index + 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine params_match_contract(
+        input: @|canon|::CanonicalPublishInput,
+        machine_first: u64,
+        contract_first: u64,
+        count: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= count
+        requires machine_first <= input.param_count && count <= input.param_count - machine_first
+        requires contract_first <= input.callable_contract_param_count && count <= input.callable_contract_param_count - contract_first
+        requires input.param_count <= |canon|::CANONICAL_MAX_PARAMS
+        requires input.callable_contract_param_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
+            true -> true,
+            false ->
+                match |scalar|::same_type(
+                        input.params[machine_first + offset].value.scalar_type,
+                        input.callable_contract_params[contract_first + offset].scalar_type
+                    ) {
+                    true -> params_match_contract(input, machine_first, contract_first, count, offset + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+
+    machine reach_subset_of_contract(
+        input: @|canon|::CanonicalPublishInput,
+        machine_first: u64,
+        machine_count: u64,
+        contract_first: u64,
+        contract_count: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= machine_count
+        requires machine_first <= input.machine_service_id_count && machine_count <= input.machine_service_id_count - machine_first
+        requires contract_first <= input.machine_service_id_count && contract_count <= input.machine_service_id_count - contract_first
+        requires input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
+        terminates by machine_count - offset
+    {
+        let outcome: bool8 = match offset == machine_count {
+            true -> true,
+            false ->
+                match slice_has_u64(
+                        @input.machine_service_ids[0u64..input.machine_service_id_count],
+                        contract_first,
+                        contract_count,
+                        input.machine_service_ids[machine_first + offset],
+                        0u64
+                    ) {
+                    true -> reach_subset_of_contract(input, machine_first, machine_count, contract_first, contract_count, offset + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+
+    machine validate_descriptors(
+        input: @|canon|::CanonicalPublishInput,
+        descriptor_index: u64
+    ) -> bool8
+        requires descriptor_index <= input.callable_descriptor_count
+        requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
+        requires input.param_count <= |canon|::CANONICAL_MAX_PARAMS
+        requires input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
+        requires input.callable_contract_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACTS
+        requires input.callable_contract_param_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
+        requires input.callable_descriptor_count <= |canon|::CANONICAL_MAX_CALLABLE_DESCRIPTORS
+        terminates by input.callable_descriptor_count - descriptor_index
+    {
+        let outcome: bool8 = match descriptor_index == input.callable_descriptor_count {
+            true -> true,
+            false -> {
+                let descriptor: |canon|::PublishedMachineDescriptor = input.callable_descriptors[descriptor_index];
+                match descriptor.id == descriptor_index + 1u64 && descriptor.contract_id != 0u64 && descriptor.contract_id <= input.callable_contract_count
+                        && descriptor.machine_id != 0u64 && descriptor.machine_id <= input.machine_count {
+                    false -> false,
+                    true -> {
+                        let contract_row: |canon|::PublishedCallableContract = input.callable_contracts[descriptor.contract_id - 1u64];
+                        let target: |canon|::PublishedMachineSpec = input.machines[descriptor.machine_id - 1u64];
+                        let target_result: |scalar|::ScalarType = match target.result.id == 0u64 {
+                            true -> |scalar|::unit_result_type(),
+                            false -> target.result.scalar_type
+                        };
+                        let effects_ok: bool8 = target.structural_param_count == 0u32 && target.result_kind != 2u8 && target.param_count == contract_row.scalar_param_count
+                            && |scalar|::same_type(target_result, contract_row.result) && (!target.may_suspend || contract_row.may_suspend) && (!target.may_block
+                            || contract_row.may_block) && (!contract_row.terminates || target.promises.termination || target.derived_termination)
+                            && (target.promises.crash_mask & contract_row.crash_mask) == target.promises.crash_mask;
+                        match effects_ok && target.first_param <= input.param_count && contract_row.scalar_param_count <= input.param_count - target.first_param
+                                && contract_row.first_scalar_param <= input.callable_contract_param_count && contract_row.scalar_param_count <= input.callable_contract_param_count - contract_row.first_scalar_param
+                                && target.first_service_reach <= input.machine_service_id_count && target.service_reach_count <= input.machine_service_id_count - target.first_service_reach
+                                && contract_row.first_service_reach <= input.machine_service_id_count && contract_row.service_reach_count <= input.machine_service_id_count - contract_row.first_service_reach {
+                            false -> false,
+                            true ->
+                                match params_match_contract(input, target.first_param, contract_row.first_scalar_param, contract_row.scalar_param_count, 0u64)
+                                        && reach_subset_of_contract(
+                                        input,
+                                        target.first_service_reach,
+                                        target.service_reach_count,
+                                        contract_row.first_service_reach,
+                                        contract_row.service_reach_count,
+                                        0u64
+                                    ) {
+                                    true -> validate_descriptors(input, descriptor_index + 1u64),
+                                    false -> false
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine clear_ext_exit_counts(

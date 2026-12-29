@@ -2,6 +2,11 @@
 // wire encoders and validators in `extended_operation_encoding.omg`.
 
 use codec_test.omg as codec_fixture;
+use envelope.omg as env;
+use publication/closed_module.omg;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_wire_block_wire}/block_wire.omg;
 use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_wire;
 use {psi_wire_call_operations}/call_operations.omg;
@@ -657,4 +662,241 @@ public machine test_native_borrow_ops_round_trip_and_refusals(
             ..
         }
     );
+}
+
+machine seed_runtime_callable_module(
+    buffers: @mutable |codec_fixture|::PublishTestBufs
+) -> bool8 {
+    |canonical_publish|::reset_publish_input(@mutable buffers.input);
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 3u64 };
+    mutable pkg_key: [u8; 32];
+    pkg_key[0] = 7u8;
+    let u64_scalar: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    let name_target_a: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.input, "target_a");
+    let name_target_b: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.input, "target_b");
+    let name_main: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.input, "main");
+    let contract_params: [|scalar|::ScalarType; 1] = [u64_scalar];
+    let empty_reach: [u64; 0] = [];
+    let contract_id: u64 = |canonical_publish|::push_callable_contract(
+        @mutable buffers.input,
+        "callable(params(u64),result(u64),terminates(yes),crashes(0))",
+        @contract_params[..],
+        u64_scalar,
+        false,
+        false,
+        true,
+        @empty_reach[..],
+        0u8
+    );
+    let contract_dup: u64 = |canonical_publish|::push_callable_contract(
+        @mutable buffers.input,
+        "callable(params(u64),result(u64),terminates(yes),crashes(0))",
+        @contract_params[..],
+        u64_scalar,
+        false,
+        false,
+        true,
+        @empty_reach[..],
+        0u8
+    );
+    let desc_a: u64 = |canonical_publish|::push_machine_descriptor(@mutable buffers.input, contract_id, 1u64, "application(machine(target_a))");
+    let desc_a_dup: u64 = |canonical_publish|::push_machine_descriptor(@mutable buffers.input, contract_id, 1u64, "application(machine(target_a))");
+    let desc_b: u64 = |canonical_publish|::push_machine_descriptor(@mutable buffers.input, contract_id, 2u64, "application(machine(target_b))");
+
+    // Parameters: machine 1 param 0 (id 1: u64), machine 2 param 0 (id 1: u64).
+    buffers.input.params[0] = |canonical_publish|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_scalar },
+        is_mutable: false
+    };
+    buffers.input.params[1] = |canonical_publish|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_scalar },
+        is_mutable: false
+    };
+    buffers.input.param_count = 2u64;
+
+    // Ops for machine 3 (main):
+    // op 0: SELECT_MACHINE descriptor 1 -> value 1 : callable(contract 1)
+    // op 1: INTEGER_CONSTANT 42 -> value 2 : u64
+    // op 2: CALL_MACHINE callee=1, contract=1, args=[2] -> value 3 : u64
+    buffers.input.args[0] = 2u64;
+    buffers.input.arg_count = 1u64;
+    buffers.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::callable_type(contract_id) },
+        kind: |scalar|::SELECT_MACHINE,
+        callee: desc_a,
+        ..
+    };
+    buffers.input.ops[1] = |scalar|::ScalarOperation {
+        id: 2u64,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_scalar },
+        kind: |scalar|::INTEGER_CONSTANT,
+        constant: 42u64,
+        ..
+    };
+    buffers.input.ops[2] = |scalar|::ScalarOperation {
+        id: 3u64,
+        result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_scalar },
+        kind: |scalar|::CALL_MACHINE,
+        left: 1u64,
+        callee: contract_id,
+        argument_start: 0u64,
+        argument_count: 1u64,
+        ..
+    };
+    buffers.input.op_count = 3u64;
+
+    // Blocks: block 0 (machine 1 returns param 1), block 1 (machine 2 returns param 1), block 2 (machine 3 returns val 3).
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 1u64 },
+        ..
+    };
+    buffers.input.blocks.rows[1] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 1u64 },
+        ..
+    };
+    buffers.input.blocks.rows[2] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 3u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 },
+        ..
+    };
+    buffers.input.blocks.count = 3u64;
+
+    buffers.input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+        package_key: pkg_key,
+        promises: |canonical_publish|::ScalarPromises { termination: true, .. },
+        id: 1u64,
+        name_start: name_target_a,
+        name_len: 8u64,
+        first_param: 0u64,
+        param_count: 1u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_scalar },
+        ..
+    };
+    buffers.input.machines[1] = |canonical_publish|::PublishedMachineSpec {
+        package_key: pkg_key,
+        promises: |canonical_publish|::ScalarPromises { termination: true, .. },
+        id: 2u64,
+        name_start: name_target_b,
+        name_len: 8u64,
+        first_param: 1u64,
+        param_count: 1u64,
+        first_block: 1u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_scalar },
+        ..
+    };
+    buffers.input.machines[2] = |canonical_publish|::PublishedMachineSpec {
+        package_key: pkg_key,
+        promises: |canonical_publish|::ScalarPromises { termination: true, .. },
+        id: 3u64,
+        name_start: name_main,
+        name_len: 4u64,
+        first_param: 2u64,
+        param_count: 0u64,
+        first_block: 2u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_scalar },
+        ..
+    };
+    buffers.input.machine_count = 3u64;
+
+    contract_id == 1u64 && contract_dup == 1u64 && desc_a == 1u64 && desc_a_dup == 1u64 && desc_b == 2u64
+}
+
+public machine test_runtime_callable_publish_and_decode(
+    buffers: @mutable |codec_fixture|::PublishTestBufs
+)
+    satisfies ExtendedOperationEncodingTests::run
+    crashes? Trap
+{
+    |encoding_fixture|::require_ok(seed_runtime_callable_module(buffers));
+    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    |encoding_fixture|::require_ok(published.ok && published.written > 35u64 && published.written <= buffers.artifact.length);
+}
+
+public machine test_runtime_callable_catalog_and_ops_twins(
+    buffers: @mutable |codec_fixture|::PublishTestBufs
+)
+    satisfies ExtendedOperationEncodingTests::run
+    crashes? Trap
+{
+    // Positive twin: full PSIART v4 publication + Section 32 catalog decode round-trip
+    // with 1 shared callable contract, 2 descriptors, SELECT_MACHINE (138), and CALL_MACHINE (139).
+    |encoding_fixture|::require_ok(seed_runtime_callable_module(buffers));
+    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    |encoding_fixture|::require_ok(published.ok && published.written > 35u64 && published.written <= buffers.artifact.length);
+    let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(
+        @buffers.artifact[0u64..published.written],
+        |closed_module|::default_load_limits()
+    );
+    |encoding_fixture|::require_ok(envelope.status == |env|::ENV_OK && envelope.slices.marker == 4u16);
+    let sem_start: u64 = envelope.slices.semantic_start;
+    let sem_len: u64 = envelope.slices.semantic_len;
+    |encoding_fixture|::require_ok(sem_start <= published.written && sem_len <= published.written - sem_start);
+    mutable tables: |catalog|::ModuleCatalogTables;
+    mutable slices: |codec_fixture|::TestCatalogSlices;
+    let decoded: |catalog|::SemanticModuleResult = |codec_fixture|::decode_test_semantic(
+        @buffers.artifact[sem_start..sem_start + sem_len],
+        @mutable buffers.scratch.identity_slots[..],
+        @mutable tables,
+        @mutable slices
+    );
+    |encoding_fixture|::require_ok(decoded.status == 0u8 && decoded.counts.callable_contract_count == 1u64 && decoded.counts.callable_descriptor_count == 2u64);
+    |encoding_fixture|::require_ok(slices.callable_contracts[0].contract_id == 1u64 && slices.callable_contracts[0].scalar_parameter_count == 1u64);
+    |encoding_fixture|::require_ok(slices.callable_descriptors[0].descriptor_id == 1u64 && slices.callable_descriptors[0].machine_id == 1u64);
+    |encoding_fixture|::require_ok(slices.callable_descriptors[1].descriptor_id == 2u64 && slices.callable_descriptors[1].machine_id == 2u64);
+}
+
+public machine test_runtime_callable_negative_twins(
+    buffers: @mutable |codec_fixture|::PublishTestBufs
+)
+    satisfies ExtendedOperationEncodingTests::run
+    crashes? Trap
+{
+    // Negative twin 1: descriptor targeting crashing machine under crash-free contract fails closed.
+    |encoding_fixture|::require_ok(seed_runtime_callable_module(buffers));
+    buffers.input.machines[0].promises.crash_mask = 1u8;
+    |encoding_fixture|::require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+
+    // Negative twin 2: descriptor targeting machine with wrong parameter type fails closed.
+    |encoding_fixture|::require_ok(seed_runtime_callable_module(buffers));
+    buffers.input.params[0].value.scalar_type = |scalar|::unsigned_type(32u16);
+    |encoding_fixture|::require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+
+    // Negative twin 3: SELECT_MACHINE with unknown descriptor fails closed.
+    |encoding_fixture|::require_ok(seed_runtime_callable_module(buffers));
+    buffers.input.ops[0].callee = 99u64;
+    |encoding_fixture|::require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+
+    // Negative twin 4: CALL_MACHINE with wrong argument count fails closed.
+    |encoding_fixture|::require_ok(seed_runtime_callable_module(buffers));
+    buffers.input.ops[2].argument_count = 0u64;
+    |encoding_fixture|::require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+
+    // Negative twin 5: CALL_MACHINE with mismatched result type fails closed.
+    |encoding_fixture|::require_ok(seed_runtime_callable_module(buffers));
+    buffers.input.ops[2].result.scalar_type = |scalar|::unsigned_type(32u16);
+    |encoding_fixture|::require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
 }

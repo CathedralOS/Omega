@@ -2,7 +2,12 @@ use {wire}/codec_bytes.omg;
 use integer_evidence.omg as evidence;
 use publication/providers/provider_candidates.omg as candidates;
 use {psi_declaration_encoding}/error.omg as decl_err;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_declaration_encoding}/wire.omg as decl_wire;
+use {psi_callable_encoding}/contracts.omg as contract;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_row_writer.omg as row_writer;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acall;
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as sreach;
 use publication/canonical_publish.omg as canon;
@@ -186,6 +191,8 @@ machine collect_boundary_requires(
 machine write_provider_catalog(
     input: @|canon|::CanonicalPublishInput,
     rows: @[|candidates|::Row],
+    contract_id_idx: @[u32],
+    descriptor_origin_idx: @[u32],
     semantic_out: @mutable [u8],
     offset: u64
 ) -> |codec_bytes|::WriteResult {
@@ -195,9 +202,463 @@ machine write_provider_catalog(
         |decl_wire|::write_len(@mutable writer, semantic_out, 0) != |decl_err|::CODEC_OK -> |codec_bytes|::WriteResult { .. },
         |decl_wire|::write_len(@mutable writer, semantic_out, input.candidate_count) != |decl_err|::CODEC_OK -> |codec_bytes|::WriteResult { .. },
         !write_candidates(input, rows, semantic_out, @mutable writer, 0) -> |codec_bytes|::WriteResult { .. },
-        _ -> |publication_lists|::write_zero_u32s(semantic_out, writer.offset, 3)
+        _ -> {
+            let instance_reqs: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(semantic_out, writer.offset, 0u32);
+            let after_contracts: |codec_bytes|::WriteResult = match instance_reqs.ok {
+                true -> write_callable_contracts(input, contract_id_idx, semantic_out, instance_reqs.next_pos),
+                false -> instance_reqs
+            };
+            match after_contracts.ok {
+                true -> write_machine_descriptors(input, descriptor_origin_idx, semantic_out, after_contracts.next_pos),
+                false -> after_contracts
+            }
+        }
     };
     outcome
+}
+
+machine write_callable_contract_params(
+    input: @|canon|::CanonicalPublishInput,
+    output_bytes: @mutable [u8],
+    offset: u64,
+    first_param: u64,
+    count: u64,
+    index: u64
+) -> |codec_bytes|::WriteResult
+    requires index <= count
+    requires first_param <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
+    requires count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS - first_param
+    terminates by count - index
+{
+    let outcome: |codec_bytes|::WriteResult = match index == count {
+        true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        false -> {
+            let written: |codec_bytes|::WriteResult = |canon|::write_publication_value(
+                output_bytes,
+                offset,
+                input.callable_contract_params[first_param + index]
+            );
+            match written.ok {
+                true -> write_callable_contract_params(input, output_bytes, written.next_pos, first_param, count, index + 1u64),
+                false -> written
+            }
+        }
+    };
+    outcome
+}
+
+machine write_scalar_param_order_tags(
+    output_bytes: @mutable [u8],
+    offset: u64,
+    remaining: u64
+) -> |codec_bytes|::WriteResult
+    terminates by remaining
+{
+    let outcome: |codec_bytes|::WriteResult = match remaining == 0u64 {
+        true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        false -> {
+            let written: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, offset, 0u8);
+            match written.ok {
+                true -> write_scalar_param_order_tags(output_bytes, written.next_pos, remaining - 1u64),
+                false -> written
+            }
+        }
+    };
+    outcome
+}
+
+machine write_contract_call_result(
+    output_bytes: @mutable [u8],
+    offset: u64,
+    result_type: |scalar|::ScalarType
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match |scalar|::same_type(result_type, |scalar|::unit_result_type()) {
+        true -> |codec_bytes|::write_byte(output_bytes, offset, |decl_tags|::CALL_RESULT_UNIT),
+        false -> {
+            let tag_write: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, offset, |decl_tags|::CALL_RESULT_SCALAR);
+            match tag_write.ok {
+                false -> tag_write,
+                true -> {
+                    mutable type_writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter {
+                        offset: tag_write.next_pos,
+                        role: |decl_wire|::ROLE_CLOSED_PUBLICATION
+                    };
+                    let type_status: u8 = |places|::encode_scalar_type_wire(@mutable type_writer, output_bytes, |canon|::publication_type(result_type));
+                    match type_status == |decl_err|::CODEC_OK {
+                        true -> |codec_bytes|::write_u64(output_bytes, type_writer.offset, 0u64),
+                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine write_contract_proof_result(
+    output_bytes: @mutable [u8],
+    offset: u64,
+    param_count: u64,
+    result_type: |scalar|::ScalarType
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match |scalar|::same_type(result_type, |scalar|::unit_result_type()) {
+        true -> |codec_bytes|::write_byte(output_bytes, offset, |contract|::MACHINE_RESULT_UNIT),
+        false -> {
+            let tag_write: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, offset, |contract|::MACHINE_RESULT_SCALAR);
+            match tag_write.ok {
+                true ->
+                    |canon|::write_publication_value(
+                        output_bytes,
+                        tag_write.next_pos,
+                        |scalar|::ScalarValue { id: param_count +| 1u64, scalar_type: result_type }
+                    ),
+                false -> tag_write
+            }
+        }
+    };
+    outcome
+}
+
+machine write_callable_contract_envelope(
+    output_bytes: @mutable [u8],
+    offset: u64,
+    service_reach: @[u64],
+    may_suspend: bool8,
+    may_block: bool8,
+    terminates: bool8
+) -> |codec_bytes|::WriteResult {
+    let reach_write: |codec_bytes|::WriteResult = |publication_lists|::write_u64_list(output_bytes, offset, service_reach);
+    let invocations_write: |codec_bytes|::WriteResult = match reach_write.ok {
+        true -> |codec_bytes|::write_u32(output_bytes, reach_write.next_pos, 0u32),
+        false -> reach_write
+    };
+    mutable tail_bytes: [u8; 7];
+    tail_bytes[0] = match may_suspend {
+        true -> 1u8,
+        false -> 0u8
+    };
+    tail_bytes[1] = match may_block {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let tail_len: u64 = match terminates {
+        true -> {
+            tail_bytes[2] = 1u8;
+            7u64
+        },
+        false -> 3u64
+    };
+    transition invocations_write.ok {
+        true -> |codec_bytes|::write_bytes(output_bytes, invocations_write.next_pos, @tail_bytes[0u64..tail_len]),
+        false -> invocations_write
+    }
+}
+
+machine write_callable_contract_proof(
+    input: @|canon|::CanonicalPublishInput,
+    output_bytes: @mutable [u8],
+    offset: u64,
+    row: |canon|::PublishedCallableContract,
+    service_reach: @[u64]
+) -> |codec_bytes|::WriteResult
+    requires row.first_scalar_param <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
+    requires row.scalar_param_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS - row.first_scalar_param
+{
+    let id_write: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, offset, row.id);
+    // Absent declaration (0) and absent selected_application (0).
+    let absent_prefix: [u8; 2] = [0u8, 0u8];
+    let prefix_write: |codec_bytes|::WriteResult = match id_write.ok {
+        true -> |codec_bytes|::write_bytes(output_bytes, id_write.next_pos, @absent_prefix[..]),
+        false -> id_write
+    };
+    let param_count_write: |codec_bytes|::WriteResult = match prefix_write.ok {
+        true -> |codec_bytes|::write_u32(output_bytes, prefix_write.next_pos, row.scalar_param_count as u32),
+        false -> prefix_write
+    };
+    let params_write: |codec_bytes|::WriteResult = match param_count_write.ok {
+        true -> write_callable_contract_params(input, output_bytes, param_count_write.next_pos, row.first_scalar_param, row.scalar_param_count, 0u64),
+        false -> param_count_write
+    };
+    let order_count_write: |codec_bytes|::WriteResult = match params_write.ok {
+        true -> |codec_bytes|::write_u32(output_bytes, params_write.next_pos, row.scalar_param_count as u32),
+        false -> params_write
+    };
+    let order_write: |codec_bytes|::WriteResult = match order_count_write.ok {
+        true -> write_scalar_param_order_tags(output_bytes, order_count_write.next_pos, row.scalar_param_count),
+        false -> order_count_write
+    };
+    let struct_params_write: |codec_bytes|::WriteResult = match order_write.ok {
+        true -> |codec_bytes|::write_u32(output_bytes, order_write.next_pos, 0u32),
+        false -> order_write
+    };
+    let result_write: |codec_bytes|::WriteResult = match struct_params_write.ok {
+        true -> write_contract_proof_result(output_bytes, struct_params_write.next_pos, row.scalar_param_count, row.result),
+        false -> struct_params_write
+    };
+    // Absent result_lifetimes (0) + empty entry_claims (u32 0).
+    let claims_header: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
+    let claims_write: |codec_bytes|::WriteResult = match result_write.ok {
+        true -> |codec_bytes|::write_bytes(output_bytes, result_write.next_pos, @claims_header[..]),
+        false -> result_write
+    };
+    let decl_reach_flag: |codec_bytes|::WriteResult = match claims_write.ok {
+        true -> |codec_bytes|::write_byte(output_bytes, claims_write.next_pos, 1u8),
+        false -> claims_write
+    };
+    let decl_reach_write: |codec_bytes|::WriteResult = match decl_reach_flag.ok {
+        true -> |publication_lists|::write_u64_list(output_bytes, decl_reach_flag.next_pos, service_reach),
+        false -> decl_reach_flag
+    };
+    // Absent declared_synchronous_entries (0) + present declared_crash_routes (1).
+    let sync_and_crash_flags: [u8; 2] = [0u8, 1u8];
+    let crash_flag_write: |codec_bytes|::WriteResult = match decl_reach_write.ok {
+        true -> |codec_bytes|::write_bytes(output_bytes, decl_reach_write.next_pos, @sync_and_crash_flags[..]),
+        false -> decl_reach_write
+    };
+    let decl_crashes_write: |codec_bytes|::WriteResult = |row_writer|::write_crash_routes(output_bytes, crash_flag_write, row.crash_mask);
+    let may_suspend_byte: u8 = match row.may_suspend {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let may_block_byte: u8 = match row.may_block {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let effects_bytes: [u8; 10] = [
+        1u8,
+        may_suspend_byte,
+        1u8,
+        may_block_byte,
+        0u8,
+        0u8,
+        0u8,
+        may_suspend_byte,
+        may_block_byte,
+        0u8
+    ];
+    let effects_write: |codec_bytes|::WriteResult = match decl_crashes_write.ok {
+        true -> |codec_bytes|::write_bytes(output_bytes, decl_crashes_write.next_pos, @effects_bytes[..]),
+        false -> decl_crashes_write
+    };
+    let pub_reach_write: |codec_bytes|::WriteResult = match effects_write.ok {
+        true -> |publication_lists|::write_u64_list(output_bytes, effects_write.next_pos, service_reach),
+        false -> effects_write
+    };
+    // Empty published_synchronous_entries (u32 0), absent published_writes (0),
+    // termination tag, empty content_entry_claims (u32 0).
+    let termination_tag: u8 = match row.terminates {
+        true -> |contract|::TERMINATION_TERMINATES,
+        false -> |contract|::TERMINATION_NO_GUARANTEE
+    };
+    let pub_tail: [u8; 10] = [0u8, 0u8, 0u8, 0u8, 0u8, termination_tag, 0u8, 0u8, 0u8, 0u8];
+    let pub_tail_write: |codec_bytes|::WriteResult = match pub_reach_write.ok {
+        true -> |codec_bytes|::write_bytes(output_bytes, pub_reach_write.next_pos, @pub_tail[..]),
+        false -> pub_reach_write
+    };
+    let pub_crashes_write: |codec_bytes|::WriteResult = |row_writer|::write_crash_routes(output_bytes, pub_tail_write, row.crash_mask);
+    transition pub_crashes_write.ok {
+        true -> |publication_lists|::write_zero_u32s(output_bytes, pub_crashes_write.next_pos, 9u64),
+        false -> pub_crashes_write
+    }
+}
+
+machine write_callable_contracts(
+    input: @|canon|::CanonicalPublishInput,
+    contract_id_idx: @[u32],
+    output_bytes: @mutable [u8],
+    offset: u64
+) -> |codec_bytes|::WriteResult {
+    let count: u64 = input.callable_contract_count;
+    let outcome: |codec_bytes|::WriteResult = match count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACTS && count <= contract_id_idx.length && input.callable_contract_param_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
+            && input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS {
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+        true -> {
+            let count_write: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, offset, count as u32);
+            match count_write.ok {
+                true -> walk_contracts(input, contract_id_idx, output_bytes, count_write.next_pos, 0u64, count),
+                false -> count_write
+            }
+        }
+    };
+    outcome
+
+    machine walk_contracts(
+        input: @|canon|::CanonicalPublishInput,
+        contract_id_idx: @[u32],
+        output_bytes: @mutable [u8],
+        offset: u64,
+        contract_index: u64,
+        count: u64
+    ) -> |codec_bytes|::WriteResult
+        requires contract_index <= count && count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACTS && count <= contract_id_idx.length
+        requires input.callable_contract_param_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
+        requires input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
+        terminates by count - contract_index
+    {
+        let outcome: |codec_bytes|::WriteResult = match contract_index == count {
+            true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+            false -> {
+                let row: |canon|::PublishedCallableContract = input.callable_contracts[contract_index];
+                let identity_idx: u32 = contract_id_idx[contract_index];
+                match row.id == contract_index + 1u64 && identity_idx != 0u32 && row.first_scalar_param <= input.callable_contract_param_count
+                        && row.scalar_param_count <= input.callable_contract_param_count - row.first_scalar_param && row.first_scalar_param <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
+                        && row.scalar_param_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS - row.first_scalar_param && row.first_service_reach <= input.machine_service_id_count
+                        && row.service_reach_count <= input.machine_service_id_count - row.first_service_reach && (row.crash_mask & 252u8) == 0u8 {
+                    false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                    true -> {
+                        let reach_slice: @[u64] = @input.machine_service_ids[row.first_service_reach..row.first_service_reach + row.service_reach_count];
+                        let id_write: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, offset, row.id);
+                        let identity_write: |codec_bytes|::WriteResult = match id_write.ok {
+                            true -> |codec_bytes|::write_u32(output_bytes, id_write.next_pos, identity_idx),
+                            false -> id_write
+                        };
+                        let req_absent: |codec_bytes|::WriteResult = match identity_write.ok {
+                            true -> |codec_bytes|::write_byte(output_bytes, identity_write.next_pos, 0u8),
+                            false -> identity_write
+                        };
+                        let param_count_write: |codec_bytes|::WriteResult = match req_absent.ok {
+                            true -> |codec_bytes|::write_u32(output_bytes, req_absent.next_pos, row.scalar_param_count as u32),
+                            false -> req_absent
+                        };
+                        let params_write: |codec_bytes|::WriteResult = match param_count_write.ok {
+                            true ->
+                                write_callable_contract_params(
+                                    input,
+                                    output_bytes,
+                                    param_count_write.next_pos,
+                                    row.first_scalar_param,
+                                    row.scalar_param_count,
+                                    0u64
+                                ),
+                            false -> param_count_write
+                        };
+                        let order_count_write: |codec_bytes|::WriteResult = match params_write.ok {
+                            true -> |codec_bytes|::write_u32(output_bytes, params_write.next_pos, row.scalar_param_count as u32),
+                            false -> params_write
+                        };
+                        let order_write: |codec_bytes|::WriteResult = match order_count_write.ok {
+                            true -> write_scalar_param_order_tags(output_bytes, order_count_write.next_pos, row.scalar_param_count),
+                            false -> order_count_write
+                        };
+                        let struct_params_write: |codec_bytes|::WriteResult = match order_write.ok {
+                            true -> |codec_bytes|::write_u32(output_bytes, order_write.next_pos, 0u32),
+                            false -> order_write
+                        };
+                        let call_res_write: |codec_bytes|::WriteResult = match struct_params_write.ok {
+                            true -> write_contract_call_result(output_bytes, struct_params_write.next_pos, row.result),
+                            false -> struct_params_write
+                        };
+                        let proof_res_write: |codec_bytes|::WriteResult = match call_res_write.ok {
+                            true -> write_contract_proof_result(output_bytes, call_res_write.next_pos, row.scalar_param_count, row.result),
+                            false -> call_res_write
+                        };
+                        // Empty entry_claim_paths, result_claim_paths, result_reference_regions.
+                        let claims_write: |codec_bytes|::WriteResult = match proof_res_write.ok {
+                            true -> |publication_lists|::write_zero_u32s(output_bytes, proof_res_write.next_pos, 3u64),
+                            false -> proof_res_write
+                        };
+                        let proof_write: |codec_bytes|::WriteResult = match claims_write.ok {
+                            true -> write_callable_contract_proof(input, output_bytes, claims_write.next_pos, row, reach_slice),
+                            false -> claims_write
+                        };
+                        // Empty evidence_contract list.
+                        let lanes_write: |codec_bytes|::WriteResult = match proof_write.ok {
+                            true -> |codec_bytes|::write_u32(output_bytes, proof_write.next_pos, 0u32),
+                            false -> proof_write
+                        };
+                        let env_write: |codec_bytes|::WriteResult = match lanes_write.ok {
+                            true ->
+                                write_callable_contract_envelope(
+                                    output_bytes,
+                                    lanes_write.next_pos,
+                                    reach_slice,
+                                    row.may_suspend,
+                                    row.may_block,
+                                    row.terminates
+                                ),
+                            false -> lanes_write
+                        };
+                        match env_write.ok {
+                            true -> walk_contracts(input, contract_id_idx, output_bytes, env_write.next_pos, contract_index + 1u64, count),
+                            false -> env_write
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine write_machine_descriptors(
+    input: @|canon|::CanonicalPublishInput,
+    descriptor_origin_idx: @[u32],
+    output_bytes: @mutable [u8],
+    offset: u64
+) -> |codec_bytes|::WriteResult {
+    let count: u64 = input.callable_descriptor_count;
+    let outcome: |codec_bytes|::WriteResult = match count <= |canon|::CANONICAL_MAX_CALLABLE_DESCRIPTORS && count <= descriptor_origin_idx.length {
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+        true -> {
+            let count_write: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, offset, count as u32);
+            match count_write.ok {
+                true -> walk_descriptors(input, descriptor_origin_idx, output_bytes, count_write.next_pos, 0u64, count),
+                false -> count_write
+            }
+        }
+    };
+    outcome
+
+    machine walk_descriptors(
+        input: @|canon|::CanonicalPublishInput,
+        descriptor_origin_idx: @[u32],
+        output_bytes: @mutable [u8],
+        offset: u64,
+        descriptor_index: u64,
+        count: u64
+    ) -> |codec_bytes|::WriteResult
+        requires descriptor_index <= count && count <= |canon|::CANONICAL_MAX_CALLABLE_DESCRIPTORS && count <= descriptor_origin_idx.length
+        terminates by count - descriptor_index
+    {
+        let outcome: |codec_bytes|::WriteResult = match descriptor_index == count {
+            true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+            false -> {
+                let row: |canon|::PublishedMachineDescriptor = input.callable_descriptors[descriptor_index];
+                let origin_idx: u32 = descriptor_origin_idx[descriptor_index];
+                match row.id == descriptor_index + 1u64 && row.contract_id != 0u64 && row.contract_id <= input.callable_contract_count && row.machine_id != 0u64
+                        && row.machine_id <= input.machine_count && origin_idx != 0u32 {
+                    false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                    true -> {
+                        let id_write: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, offset, row.id);
+                        let contract_write: |codec_bytes|::WriteResult = match id_write.ok {
+                            true -> |codec_bytes|::write_u64(output_bytes, id_write.next_pos, row.contract_id),
+                            false -> id_write
+                        };
+                        let machine_write: |codec_bytes|::WriteResult = match contract_write.ok {
+                            true -> |codec_bytes|::write_u64(output_bytes, contract_write.next_pos, row.machine_id),
+                            false -> contract_write
+                        };
+                        let origin_write: |codec_bytes|::WriteResult = match machine_write.ok {
+                            true -> |codec_bytes|::write_u32(output_bytes, machine_write.next_pos, origin_idx),
+                            false -> machine_write
+                        };
+                        // Absent conformance (0), absent requirement (0),
+                        // empty refinement_obligations (u32 0), empty refinement_evidence (u32 0).
+                        let tail_bytes: [u8; 10] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+                        let tail_write: |codec_bytes|::WriteResult = match origin_write.ok {
+                            true -> |codec_bytes|::write_bytes(output_bytes, origin_write.next_pos, @tail_bytes[..]),
+                            false -> origin_write
+                        };
+                        match tail_write.ok {
+                            true -> walk_descriptors(input, descriptor_origin_idx, output_bytes, tail_write.next_pos, descriptor_index + 1u64, count),
+                            false -> tail_write
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 const SMALL_BOUNDARY_STRUCT_PARAMS: u64 = 32u64;

@@ -44,12 +44,88 @@ machine build_identities(
                         input,
                         scratch,
                         0
-                    ) && |provider_identities|::intern_providers(input, scratch, 0) && |provider_identities|::intern_candidates(input, scratch, rows, 0),
+                    ) && |provider_identities|::intern_providers(input, scratch, 0) && |provider_identities|::intern_candidates(input, scratch, rows, 0)
+                        && intern_callable_catalog_identities(input, scratch),
                 false -> false
             },
         _ -> false
     };
     outcome
+}
+
+machine intern_callable_catalog_identities(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch
+) -> bool8 {
+    let outcome: bool8 = match input.callable_contract_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACTS && input.callable_contract_param_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
+            && input.callable_descriptor_count <= |canon|::CANONICAL_MAX_CALLABLE_DESCRIPTORS && input.name_len <= |canon|::CANONICAL_MAX_NAMES {
+        false -> false,
+        true -> intern_contracts(input, scratch, 0u64) && intern_descriptors(input, scratch, 0u64)
+    };
+    outcome
+
+    machine intern_contracts(
+        input: @|canon|::CanonicalPublishInput,
+        scratch: @mutable |canon|::CanonicalPublishScratch,
+        contract_index: u64
+    ) -> bool8
+        requires contract_index <= input.callable_contract_count
+        requires input.callable_contract_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACTS
+        requires input.name_len <= |canon|::CANONICAL_MAX_NAMES
+        terminates by input.callable_contract_count - contract_index
+    {
+        let outcome: bool8 = match contract_index == input.callable_contract_count {
+            true -> true,
+            false -> {
+                let row: |canon|::PublishedCallableContract = input.callable_contracts[contract_index];
+                match row.id == contract_index + 1u64 && row.identity_len > 0u64 && row.identity_start <= input.name_len && row.identity_len <= input.name_len - row.identity_start {
+                    false -> false,
+                    true -> {
+                        let identity_idx: u32 = |identity_table|::intern_identity(
+                            scratch,
+                            @input.name_pool[row.identity_start..row.identity_start + row.identity_len]
+                        );
+                        scratch.callable_contract_id_idx[contract_index] = identity_idx;
+                        match identity_idx != 0u32 {
+                            true -> intern_contracts(input, scratch, contract_index + 1u64),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine intern_descriptors(
+        input: @|canon|::CanonicalPublishInput,
+        scratch: @mutable |canon|::CanonicalPublishScratch,
+        descriptor_index: u64
+    ) -> bool8
+        requires descriptor_index <= input.callable_descriptor_count
+        requires input.callable_descriptor_count <= |canon|::CANONICAL_MAX_CALLABLE_DESCRIPTORS
+        requires input.name_len <= |canon|::CANONICAL_MAX_NAMES
+        terminates by input.callable_descriptor_count - descriptor_index
+    {
+        let outcome: bool8 = match descriptor_index == input.callable_descriptor_count {
+            true -> true,
+            false -> {
+                let row: |canon|::PublishedMachineDescriptor = input.callable_descriptors[descriptor_index];
+                match row.id == descriptor_index + 1u64 && row.origin_len > 0u64 && row.origin_start <= input.name_len && row.origin_len <= input.name_len - row.origin_start {
+                    false -> false,
+                    true -> {
+                        let origin_idx: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[row.origin_start..row.origin_start + row.origin_len]);
+                        scratch.callable_descriptor_origin_idx[descriptor_index] = origin_idx;
+                        match origin_idx != 0u32 {
+                            true -> intern_descriptors(input, scratch, descriptor_index + 1u64),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine build_domain_and_service_identities(

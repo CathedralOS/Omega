@@ -286,7 +286,8 @@ machine block_requirements(
                         first_op,
                         count,
                         offset + 1,
-                        extended || structural || operation.result.scalar_type.tag == |places|::SCALAR_IEEE_FLOAT
+                        extended || structural || operation.result.scalar_type.tag == |places|::SCALAR_IEEE_FLOAT || operation.kind == |scalar|::SELECT_MACHINE
+                            || operation.kind == |scalar|::CALL_MACHINE
                     )
             }
         }

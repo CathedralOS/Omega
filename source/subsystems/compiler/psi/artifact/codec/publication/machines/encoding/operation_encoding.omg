@@ -23,6 +23,7 @@ machine write_one_scalar_op(
     operation: |scalar|::ScalarOperation
 ) -> |codec_bytes|::WriteResult {
     let fail: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
+    let is_unit_result: bool8 = operation.kind == |scalar|::UNIT_CALL || (operation.kind == |scalar|::CALL_MACHINE && operation.result.id == 0u64);
     let pref: |bwire|::WireCursor = |bwire|::encode_operation_prefix(
         output_bytes,
         offset,
@@ -32,7 +33,7 @@ machine write_one_scalar_op(
             static_reach_binding: 0u32,
             has_required_contract: false,
             required_contract: 0u64,
-            result_tag: match operation.kind == |scalar|::UNIT_CALL {
+            result_tag: match is_unit_result {
                 true -> |bwire|::TAG_OP_RESULT_UNIT,
                 false -> |bwire|::TAG_OP_RESULT_SCALAR
             }
@@ -40,7 +41,7 @@ machine write_one_scalar_op(
     );
     let publication_value_write_result: |codec_bytes|::WriteResult = match {
         pref.code != |bwire|::OK -> fail,
-        operation.kind == |scalar|::UNIT_CALL ->
+        is_unit_result ->
             |codec_bytes|::WriteResult {
                 ok: operation.result.id == 0u64 && |scalar|::same_type(operation.result.scalar_type, |scalar|::unit_result_type()),
                 next_pos: pref.offset
@@ -55,6 +56,69 @@ machine write_one_scalar_op(
         false -> operation_kind_write_result,
         true ->
             match {
+                operation.kind == |scalar|::SELECT_MACHINE ->
+                    match operation.callee != 0u64 && operation.callee <= input.callable_descriptor_count && operation.callee <= input.callable_descriptors.length
+                            && operation.left == 0u64 && operation.right == 0u64 && operation.constant == 0u64 && operation.argument_count == 0u64
+                            && operation.result.id != 0u64 && |scalar|::same_type(
+                            operation.result.scalar_type,
+                            |scalar|::callable_type(operation.result.scalar_type.contract_id)
+                        ) {
+                        false -> fail,
+                        true -> {
+                            let descriptor: |canon|::PublishedMachineDescriptor = input.callable_descriptors[operation.callee - 1u64];
+                            match descriptor.id == operation.callee && descriptor.contract_id == operation.result.scalar_type.contract_id {
+                                true -> |codec_bytes|::write_u64(output_bytes, operation_kind_write_result.next_pos, operation.callee),
+                                false -> fail
+                            }
+                        }
+                    },
+                operation.kind == |scalar|::CALL_MACHINE ->
+                    match operation.left != 0u64 && operation.callee != 0u64 && operation.callee <= input.callable_contract_count && operation.callee <= input.callable_contracts.length
+                            && operation.right == 0u64 && operation.constant == 0u64 && input.arg_count <= |canon|::CANONICAL_MAX_ARGS && operation.argument_start <= input.arg_count
+                            && operation.argument_count <= input.arg_count - operation.argument_start {
+                        false -> fail,
+                        true -> {
+                            let contract_row: |canon|::PublishedCallableContract = input.callable_contracts[operation.callee - 1u64];
+                            let result_matches: bool8 = match is_unit_result {
+                                true -> |scalar|::same_type(contract_row.result, |scalar|::unit_result_type()),
+                                false ->
+                                    operation.result.scalar_type.tag != |places|::SCALAR_CALLABLE && |scalar|::same_type(
+                                        operation.result.scalar_type,
+                                        contract_row.result
+                                    )
+                            };
+                            match contract_row.id == operation.callee && operation.argument_count == contract_row.scalar_param_count && result_matches {
+                                false -> fail,
+                                true -> {
+                                    let callee_value_write: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(
+                                        output_bytes,
+                                        operation_kind_write_result.next_pos,
+                                        operation.left
+                                    );
+                                    let contract_id_write: |codec_bytes|::WriteResult = match callee_value_write.ok {
+                                        true -> |codec_bytes|::write_u64(output_bytes, callee_value_write.next_pos, operation.callee),
+                                        false -> callee_value_write
+                                    };
+                                    let arguments_write: |codec_bytes|::WriteResult = match contract_id_write.ok {
+                                        true ->
+                                            |publication_lists|::write_u64_list(
+                                                output_bytes,
+                                                contract_id_write.next_pos,
+                                                @input.args[operation.argument_start..operation.argument_start + operation.argument_count]
+                                            ),
+                                        false -> contract_id_write
+                                    };
+                                    // Erased scalars, erased proofs, structural arguments, claim
+                                    // transfers, obligation IDs and crash continuations, in wire order.
+                                    mutable empty_lists: [u8; 24];
+                                    match arguments_write.ok {
+                                        true -> |codec_bytes|::write_bytes(output_bytes, arguments_write.next_pos, @empty_lists[..]),
+                                        false -> arguments_write
+                                    }
+                                }
+                            }
+                        }
+                    },
                 operation.kind == |scalar|::INTEGER_CONSTANT -> |scalar|::write_integer_constant(output_bytes, operation_kind_write_result.next_pos, operation),
                 operation.kind == |scalar|::BOOLEAN_CONSTANT && operation.constant <= 1u64 && |scalar|::is_boolean(operation.result.scalar_type) ->
                     |codec_bytes|::write_byte(output_bytes, operation_kind_write_result.next_pos, operation.constant as u8),
