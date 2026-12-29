@@ -1,11 +1,11 @@
 // Checks four-way execution agreement across Psi, host native binaries, the Omega Alpha reference interpreter, and streamed Alpha bootstrap seeds for scalar, float, structural, and atomic programs.
 use super::{build_manifest, project, support};
 use build_manifest::system_services_application_manifest;
+use platform_custody::temporary_directory::TemporaryDirectory;
 use project_build::observations::{ProcessExitObservation as Exit, trap_presentation};
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use target::TargetProfile;
 
@@ -88,77 +88,34 @@ fn check_native(case: &str, root: &Path, host: TargetProfile, trap: bool) {
     );
 }
 
-struct ReferenceBuildLock {
-    lock_path: PathBuf,
-}
-
-impl Drop for ReferenceBuildLock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.lock_path);
-    }
-}
-
-fn acquire_reference_build_lock(lock_path: &Path) -> ReferenceBuildLock {
-    let deadline = Instant::now() + Duration::from_secs(120);
-    loop {
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(lock_path)
-        {
-            Ok(_) => {
-                return ReferenceBuildLock {
-                    lock_path: lock_path.to_path_buf(),
-                };
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                assert!(
-                    Instant::now() < deadline,
-                    "timed out waiting for alpha_ref build lock at {}",
-                    lock_path.display()
-                );
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            Err(error) => {
-                panic!(
-                    "create alpha_ref build lock {}: {error}",
-                    lock_path.display()
-                );
-            }
-        }
-    }
-}
-
-fn alpha_reference_binary(repository: &Path) -> &'static PathBuf {
-    static REFERENCE_BINARY: OnceLock<PathBuf> = OnceLock::new();
-    REFERENCE_BINARY.get_or_init(|| {
-        let target_directory = repository.join("target");
-        fs::create_dir_all(&target_directory)
-            .unwrap_or_else(|error| panic!("create {}: {error}", target_directory.display()));
-        let _lock = acquire_reference_build_lock(&target_directory.join("alpha_ref_test_bin.lock"));
-        let build_directory = target_directory.join("alpha_ref_test_bin");
-        let manifest = repository.join("tests/bootstrap/interpreted/alpha/reference/build.omg");
-        let build = project::omega(
-            repository,
-            &[
-                "build",
-                "--build-dir",
-                build_directory.to_str().unwrap(),
-                manifest.to_str().unwrap(),
-            ],
-        );
-        assert!(
-            build.status.success(),
-            "building alpha_ref failed: {build:?}"
-        );
-        let executable = build_directory.join(format!("alpha_ref{}", std::env::consts::EXE_SUFFIX));
-        assert!(
-            executable.is_file(),
-            "missing built alpha_ref executable at {}",
-            executable.display()
-        );
-        executable
-    })
+// Nextest runs cases in different processes. Give each test its own executable
+// so a slow build cannot block another test or replace a running reference.
+fn build_alpha_reference() -> (TemporaryDirectory, PathBuf) {
+    let repository = support::repository_root();
+    let directory = project::stage("alpha-reference", &[]);
+    let manifest = repository.join("tests/bootstrap/interpreted/alpha/reference/build.omg");
+    let build = project::omega(
+        repository,
+        &[
+            "build",
+            "--build-dir",
+            directory.path().to_str().unwrap(),
+            manifest.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        build.status.success(),
+        "building alpha_ref failed: {build:?}"
+    );
+    let executable = directory
+        .path()
+        .join(format!("alpha_ref{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        executable.is_file(),
+        "missing built alpha_ref executable at {}",
+        executable.display()
+    );
+    (directory, executable)
 }
 
 fn alpha_seed() -> Option<PathBuf> {
@@ -236,10 +193,8 @@ fn alpha_command(seed: &Path, tape: &Path, input: &[u8]) -> Command {
     command
 }
 
-fn check_tape(case: &str, root: &Path, trap: bool) {
-    let repository = support::repository_root();
+fn check_tape(case: &str, root: &Path, reference: &Path, trap: bool) {
     let tape = root.join("out/alpha_bootstrap/omega-program.tape");
-    let reference = alpha_reference_binary(repository);
     check_execution(
         case,
         root,
@@ -283,27 +238,27 @@ fn assert_psi_alpha_run(case: &str, root: &Path, trap: bool) {
     );
 }
 
-fn run_alpha_four_way_case(case: &str, program: &str, trap: bool) {
+fn run_alpha_four_way_cases(cases: &[(&str, String, bool)]) {
     let Some(host) = TargetProfile::host_if_supported() else {
         return;
     };
-    let directory = project::stage(case, &[("main.omg", program)]);
-    let root = directory.path();
-    assert_psi_alpha_run(case, root, trap);
-    let build = build_pair(root, host);
-    assert!(build.status.success(), "{case}: {build:?}");
-    check_native(case, root, host, trap);
-    check_tape(case, root, trap);
+    let (_reference_directory, reference) = build_alpha_reference();
+    for &(case, ref program, trap) in cases {
+        let directory = project::stage(case, &[("main.omg", program)]);
+        let root = directory.path();
+        assert_psi_alpha_run(case, root, trap);
+        let build = build_pair(root, host);
+        assert!(build.status.success(), "{case}: {build:?}");
+        check_native(case, root, host, trap);
+        check_tape(case, root, &reference, trap);
+    }
 }
 
 fn build_alpha_project_tape(
     case: &str,
     build_source: &str,
     main_source: &str,
-) -> (
-    platform_custody::temporary_directory::TemporaryDirectory,
-    PathBuf,
-) {
+) -> (TemporaryDirectory, PathBuf) {
     let directory = project::stage(
         case,
         &[("build.omg", build_source), ("main.omg", main_source)],
@@ -340,7 +295,7 @@ fn with_geometry_and_expect(body: &str) -> String {
 
 #[test]
 fn alpha_matches_psi_and_native_for_scalar_programs() {
-    for (case, program, trap) in [
+    run_alpha_four_way_cases(&[
         ("alpha-control-flow", with_expect(CONTROL_FLOW), false),
         ("alpha-spill-across-calls", PRESSURE.to_owned(), false),
         (
@@ -378,9 +333,7 @@ fn alpha_matches_psi_and_native_for_scalar_programs() {
             false,
         ),
         ("alpha-intentional-trap", INTENTIONAL_TRAP.to_owned(), true),
-    ] {
-        run_alpha_four_way_case(case, &program, trap);
-    }
+    ]);
 }
 
 #[test]
@@ -388,16 +341,16 @@ fn alpha_matches_psi_and_native_for_ieee_float() {
     let program = format!(
         "use {{omega}}/language/core/float/float.omg as flt;\nuse {{omega}}/language/core/float/float_operations.omg as fop;\n{EXPECT_PRELUDE}\n{IEEE_FLOAT_ARITHMETIC}"
     );
-    run_alpha_four_way_case("alpha-ieee-float", &program, false);
+    run_alpha_four_way_cases(&[("alpha-ieee-float", program, false)]);
 }
 
 #[test]
 fn alpha_matches_psi_and_native_for_projected_cases_and_initializers() {
-    run_alpha_four_way_case(
+    run_alpha_four_way_cases(&[(
         "alpha-projected-cases-inits",
-        &with_expect(PROJECTED_CASES_AND_INITS),
+        with_expect(PROJECTED_CASES_AND_INITS),
         false,
-    );
+    )]);
 }
 
 #[test]
@@ -406,7 +359,7 @@ fn alpha_matches_psi_and_native_for_accessor_scalar_access() {
     let program = format!(
         "use {{omega}}/language/core/memory/access.omg;\nuse {{omega}}/language/core/memory/layout.omg;\nuse {{omega}}/language/core/types/reflect.omg;\n{EXPECT_PRELUDE}\n{ACCESSOR_SCALAR_TRANSFERS}"
     );
-    run_alpha_four_way_case("alpha-accessor-scalar", &program, false);
+    run_alpha_four_way_cases(&[("alpha-accessor-scalar", program, false)]);
 }
 
 #[test]
@@ -431,16 +384,17 @@ fn alpha_matches_psi_for_ieee_float_fma() {
         ],
     );
     assert!(build.status.success(), "{case}: {build:?}");
-    check_tape(case, root, false);
+    let (_reference_directory, reference) = build_alpha_reference();
+    check_tape(case, root, &reference, false);
 }
 
 #[test]
 fn alpha_matches_psi_and_native_for_wide_128_and_saturating_arithmetic() {
-    run_alpha_four_way_case(
+    run_alpha_four_way_cases(&[(
         "alpha-wide-128-and-saturating",
-        &with_expect(WIDE_128_AND_SATURATING_ARITHMETIC),
+        with_expect(WIDE_128_AND_SATURATING_ARITHMETIC),
         false,
-    );
+    )]);
 }
 
 const CONTROL_FLOW: &str = r#"
@@ -1792,8 +1746,7 @@ machine entry_start()
     let (directory, tape) = build_alpha_project_tape("alpha-vm-dynbuf", build_source, main_source);
     let root = directory.path();
 
-    let repository = support::repository_root();
-    let reference = alpha_reference_binary(repository);
+    let (_reference_directory, reference) = build_alpha_reference();
     check_execution(
         "alpha-vm-dynbuf-ref",
         root,
