@@ -389,7 +389,52 @@ fn can_align_with(arena: &TermArena, unfolded: TermHandle, other: TermHandle) ->
         )
 }
 
-/// Fast-path congruence under single-step unfolding of non-function definitions.
+fn is_pure_apply_spine(arena: &TermArena, mut inner: TermHandle) -> bool {
+    // Descending edges in an interned arena exclude cycles.
+    if !arena.is_all_valid_and_interned() {
+        return false;
+    }
+    while let Term::Apply { function, argument } = *arena.node(inner) {
+        if !matches!(arena.node(function), Term::Constant { .. }) {
+            return false;
+        }
+        inner = argument;
+    }
+    matches!(arena.node(inner), Term::Variable(0))
+}
+
+fn spine_redex(
+    arena: &TermArena,
+    signature: &Signature,
+    term: TermHandle,
+    retained: Retention,
+    caller_retained: &impl Fn(u32) -> bool,
+) -> Option<(TermHandle, TermHandle)> {
+    let Term::Apply { function, argument } = *arena.node(term) else {
+        return None;
+    };
+    let Term::Constant {
+        declaration,
+        levels,
+    } = arena.node(function)
+    else {
+        return None;
+    };
+    if !levels.is_empty() || retained.retains(*declaration, caller_retained) {
+        return None;
+    }
+    let definition = signature.get(*declaration)?;
+    if definition.level_arity != 0 || definition.kind != crate::signature::DeclarationKind::Ordinary
+    {
+        return None;
+    }
+    let Term::Lambda { body, .. } = *arena.node(definition.body?) else {
+        return None;
+    };
+    is_pure_apply_spine(arena, body).then_some((body, argument))
+}
+
+/// Congruence under value unfolding and one-step pure-spine delta/beta reduction.
 ///
 /// Comparing `f a` against `f b` where `a` is a named definition whose body is
 /// `b` (for example binary numeral prefixes under `int_pow2`, `int_mul`, or
@@ -424,6 +469,26 @@ fn try_delta_congruent(
             || arena.structurally_equal_dag(current_left, current_right)
         {
             continue;
+        }
+        let same_head = matches!((arena.node(current_left),arena.node(current_right)),
+            (Term::Apply{function:left,..},Term::Apply{function:right,..}) if left==right);
+        if !same_head {
+            if let Some((inner, argument)) =
+                spine_redex(arena, signature, current_left, retained, caller_retained)
+            {
+                budget.consume()?;
+                budget.consume()?;
+                pair = Some((substitute(arena, inner, argument), current_right));
+                continue;
+            }
+            if let Some((inner, argument)) =
+                spine_redex(arena, signature, current_right, retained, caller_retained)
+            {
+                budget.consume()?;
+                budget.consume()?;
+                pair = Some((current_left, substitute(arena, inner, argument)));
+                continue;
+            }
         }
         match (arena.node(current_left), arena.node(current_right)) {
             (
