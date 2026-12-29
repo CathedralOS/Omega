@@ -1,0 +1,1187 @@
+use lookup/declaration_lookup.omg as declarations;
+use resolve/resolve_syntax_declarations.omg as resolve_decls;
+use resolve/resolve_syntax_table_primitives.omg as work_primitives;
+use resolve_syntax.omg as resolver;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait WcS2p2Stage02Tests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine shrink_test_buf<T [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<T>,
+    len: u64
+)
+    requires slot.length <= 4294967294u64 && len <= 4294967294u64
+    ensures slot.length <= 4294967294u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |dynamic_buffer|::allocate_zeroed::<T>(len) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {},
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as fresh } -> {
+            let old_buffer: |dynamic_buffer|::DynamicBuffer<T> = swap_test_buf::<T>(slot, move fresh);
+            |dynamic_buffer|::release::<T>(move old_buffer);
+        }
+    };
+
+    machine swap_test_buf<E [copy]>(
+        dst: @mutable |dynamic_buffer|::DynamicBuffer<E>,
+        replacement: |dynamic_buffer|::DynamicBuffer<E>
+    ) -> |dynamic_buffer|::DynamicBuffer<E>
+        ensures dst.length == replacement.length
+        reaches none
+    {
+        let prior: |dynamic_buffer|::DynamicBuffer<E> = move $dst;
+        $dst = move replacement;
+        move prior
+    }
+}
+
+machine shrink_test_tables(
+    tables: @mutable |trees|::SyntaxTreeTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    shrink_test_buf::<|exprs|::ExpressionNode>(@mutable tables.expressions.nodes, 64u64);
+    shrink_test_buf::<|exprs|::StaticMachineArgument>(@mutable tables.expressions.static_arguments, 64u64);
+    shrink_test_buf::<|flow|::StatementNode>(@mutable tables.statements.statements, 64u64);
+    shrink_test_buf::<|types|::TypeReferenceNode>(@mutable tables.type_references.nodes, 64u64);
+    shrink_test_buf::<|decl|::TypeParameter>(@mutable tables.generics.types, 64u64);
+}
+
+machine make_ident(
+    start: u64,
+    end: u64
+) -> |identifiers|::Identifier {
+    transition start <= 4294967295u64 && end <= 4294967295u64 {
+        true ->
+            |identifiers|::ident_source_backed(
+                1u32,
+                |relocation|::SyntaxSourceSpan {
+                    source_id: 0u32,
+                    span: |relocation|::SyntaxSpan { start: start as u32, end: end as u32 }
+                }
+            ),
+        false -> |identifiers|::ident_missing()
+    }
+}
+
+machine make_handle(
+    slot: u64
+) -> |relocation|::PageHandle
+    requires slot < 4294967295u64
+{
+    |relocation|::PageHandle { arena_index: (slot + 1u64) as u32, generation: 1u32 }
+}
+
+machine make_span(
+    slot: u64,
+    count: u64
+) -> |relocation|::PageHandleSpan
+    requires slot < 4294967295u64 && count <= 4294967295u64
+{
+    |relocation|::PageHandleSpan { start: make_handle(slot), count: count as u32 }
+}
+
+machine init_test_resolved(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |resolved_syntax_side_table|::init_side_table(resolved);
+    |resolved_syntax_side_table|::begin_page(resolved, 256u64, |resolved_syntax_side_table|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+    _ = |resolved_syntax_side_table|::ensure_symbol_len(resolved, 256u64);
+    _ = |resolved_syntax_side_table|::ensure_file_len(resolved, 16u64);
+    _ = |resolved_syntax_side_table|::ensure_file_alias_len(resolved, 16u64);
+}
+
+machine add_symbol(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    kind: u8,
+    parent: u32,
+    text: @[u8],
+    namespace_mask: u32,
+    is_public: bool8,
+    decl_index: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let name_id: u32 = |resolver|::intern_name(@mutable resolved.names, text);
+    |work_primitives|::insert_unique_symbol(resolved, kind, parent, name_id, namespace_mask, is_public, decl_index, 0u64, text.length)
+}
+
+machine set_alias_target(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    alias_sym: u32,
+    target_name: u32,
+    module_scope: u32,
+    same_instance: bool8,
+    named_symbol: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match alias_sym > 0u32 && (alias_sym as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+        true -> {
+            let slot: u64 = (alias_sym - 1u32) as u64;
+            |resolved_syntax_side_table|::mark_cold(resolved, |resolved_syntax_side_table|::COLD_ALIAS_TARGETS, slot);
+            |resolved_syntax_side_table|::alias_targets_set(
+                resolved,
+                slot,
+                |resolved_syntax_side_table|::AliasTarget {
+                    name: target_name,
+                    module_scope: module_scope,
+                    same_instance: same_instance,
+                    named_symbol: named_symbol,
+                    ..
+                }
+            );
+        },
+        false -> {}
+    };
+}
+
+// B2: ProofOutputBindingStatement binds output selectors as KIND_LOCAL in declaration order
+// AFTER resolving the call expression, and fails closed on non-recursive use, duplicate
+// bindings, or invalid selector handles.
+public machine test_proof_output_binding_statement_twins()
+    satisfies WcS2p2Stage02Tests::run
+    crashes? Trap
+{
+    // Offsets:
+    //  0..6  "worker"
+    //  7..12 "prove"
+    // 13..18 "input"
+    // 19..24 "out_a"
+    // 25..30 "out_b"
+    // 31..33 "f0"
+    // 34..36 "f1"
+    let source: @[u8] = "worker prove input out_a out_b f0 f1";
+    let worker_id: |identifiers|::Identifier = make_ident(0u64, 6u64);
+    let prove_id: |identifiers|::Identifier = make_ident(7u64, 12u64);
+    let input_id: |identifiers|::Identifier = make_ident(13u64, 18u64);
+    let out_a_id: |identifiers|::Identifier = make_ident(19u64, 24u64);
+    let out_b_id: |identifiers|::Identifier = make_ident(25u64, 30u64);
+    let f0_id: |identifiers|::Identifier = make_ident(31u64, 33u64);
+    let f1_id: |identifiers|::Identifier = make_ident(34u64, 36u64);
+
+    // Positive twin: prove(input) binds out_a, out_b as KIND_LOCAL for later expressions.
+    run_pob_case(source, worker_id, prove_id, input_id, out_a_id, out_b_id, f0_id, f1_id, 0u8);
+    // Negative twin 1: call references out_a before it is bound -> REFUSAL_UNDECLARED_IDENTIFIER.
+    run_pob_case(source, worker_id, prove_id, input_id, out_a_id, out_b_id, f0_id, f1_id, 1u8);
+    // Negative twin 2: duplicate proof-output binding name (out_a, out_a) -> REFUSAL_BINDING_NAME_CONFLICT.
+    run_pob_case(source, worker_id, prove_id, input_id, out_a_id, out_b_id, f0_id, f1_id, 2u8);
+    // Negative twin 3: out-of-bounds selector handle -> REFUSAL_INVALID_HANDLE.
+    run_pob_case(source, worker_id, prove_id, input_id, out_a_id, out_b_id, f0_id, f1_id, 3u8);
+
+    machine run_pob_case(
+        source: @[u8],
+        worker_id: |identifiers|::Identifier,
+        prove_id: |identifiers|::Identifier,
+        input_id: |identifiers|::Identifier,
+        out_a_id: |identifiers|::Identifier,
+        out_b_id: |identifiers|::Identifier,
+        f0_id: |identifiers|::Identifier,
+        f1_id: |identifiers|::Identifier,
+        case_kind: u8
+    )
+        crashes? Trap
+    {
+        match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+            |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+                mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move resolved_init;
+                init_test_resolved(@mutable resolved);
+                let root: u32 = |resolver|::ROOT_SYMBOL;
+                let prove_sym: u32 = add_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_MACHINE, root, "prove", |resolver|::NS_VALUE, true, 0u32);
+                let worker_sym: u32 = add_symbol(
+                    @mutable resolved,
+                    |resolved_syntax_side_table|::KIND_MACHINE,
+                    root,
+                    "worker",
+                    |resolver|::NS_VALUE,
+                    true,
+                    1u32
+                );
+                let input_sym: u32 = add_symbol(@mutable resolved, |resolver|::KIND_PARAMETER, worker_sym, "input", |resolver|::NS_VALUE, false, 0u32);
+                require_ok(prove_sym != 0u32 && worker_sym != 0u32 && input_sym != 0u32);
+
+                match |trees|::syntax_tree_tables_create() {
+                    |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                        |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                        crash Trap;
+                    },
+                    |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+                        mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                        |trees|::clear(@mutable tables);
+                        shrink_test_tables(@mutable tables);
+                        tables.text.sources[0].generation = 1u32;
+
+                        // Expressions:
+                        //   0: prove
+                        //   1: input (or out_a for non-recursive negative twin)
+                        //   2: call prove(arg)
+                        //   3: out_a
+                        //   4: out_b
+                        |exprs|::expr_path_members_set(@mutable tables.expressions, 0u64, prove_id);
+                        let call_arg_id: |identifiers|::Identifier = match case_kind == 1u8 {
+                            true -> out_a_id,
+                            false -> input_id
+                        };
+                        |exprs|::expr_path_members_set(@mutable tables.expressions, 1u64, call_arg_id);
+                        |exprs|::expr_path_members_set(@mutable tables.expressions, 2u64, out_a_id);
+                        |exprs|::expr_path_members_set(@mutable tables.expressions, 3u64, out_b_id);
+                        tables.expressions.path_count = 4u32;
+
+                        |exprs|::expr_nodes_set(
+                            @mutable tables.expressions,
+                            0u64,
+                            |exprs|::ExpressionNode::Name { members: make_span(0u64, 1u64), extra: 0u32 }
+                        );
+                        |exprs|::expr_nodes_set(
+                            @mutable tables.expressions,
+                            1u64,
+                            |exprs|::ExpressionNode::Name { members: make_span(1u64, 1u64), extra: 0u32 }
+                        );
+                        |exprs|::expr_expression_handles_set(@mutable tables.expressions, 0u64, make_handle(1u64));
+                        tables.expressions.handle_count = 1u32;
+                        |exprs|::expr_call_expressions_set(
+                            @mutable tables.expressions,
+                            0u64,
+                            |exprs|::TableCallExpression {
+                                callee: make_handle(0u64),
+                                arguments: make_span(0u64, 1u64),
+                                ..
+                            }
+                        );
+                        tables.expressions.call_count = 1u32;
+                        |exprs|::expr_nodes_set(@mutable tables.expressions, 2u64, |exprs|::ExpressionNode::Call { slot: 0u32 });
+                        |exprs|::expr_nodes_set(
+                            @mutable tables.expressions,
+                            3u64,
+                            |exprs|::ExpressionNode::Name { members: make_span(2u64, 1u64), extra: 0u32 }
+                        );
+                        |exprs|::expr_nodes_set(
+                            @mutable tables.expressions,
+                            4u64,
+                            |exprs|::ExpressionNode::Name { members: make_span(3u64, 1u64), extra: 0u32 }
+                        );
+                        tables.expressions.count = 5u64;
+
+                        // Selectors:
+                        let second_binding: |identifiers|::Identifier = match case_kind == 2u8 {
+                            true -> out_a_id,
+                            false -> out_b_id
+                        };
+                        _ = |flow|::insert_proof_output_selector(
+                            @mutable tables.statements,
+                            |flow|::TableProofOutputSelector { output_field: f0_id, binding: out_a_id }
+                        );
+                        _ = |flow|::insert_proof_output_selector(
+                            @mutable tables.statements,
+                            |flow|::TableProofOutputSelector { output_field: f1_id, binding: second_binding }
+                        );
+                        let bindings_span: |relocation|::PageHandleSpan = match case_kind == 3u8 {
+                            true -> make_span(5u64, 1u64),
+                            false -> make_span(0u64, 2u64)
+                        };
+                        let pob_stored: u32 = |flow|::store_proof_output_binding(
+                            @mutable tables.statements,
+                            |flow|::TableProofOutputBindingStatement { bindings: bindings_span, call: make_handle(2u64) }
+                        );
+                        require_ok(pob_stored > 0u32);
+                        |flow|::stmt_statements_set(
+                            @mutable tables.statements,
+                            0u64,
+                            |flow|::StatementNode::ProofOutputBindingStatement { slot: pob_stored - 1u32 }
+                        );
+                        |flow|::stmt_statements_set(@mutable tables.statements, 1u64, |flow|::StatementNode::Expression { expression: make_handle(3u64) });
+                        |flow|::stmt_statements_set(@mutable tables.statements, 2u64, |flow|::StatementNode::Expression { expression: make_handle(4u64) });
+                        tables.statements.count = 3u32;
+                        |flow|::stmt_handles_set(@mutable tables.statements, 0u64, make_handle(0u64));
+                        |flow|::stmt_handles_set(@mutable tables.statements, 1u64, make_handle(1u64));
+                        |flow|::stmt_handles_set(@mutable tables.statements, 2u64, make_handle(2u64));
+                        tables.statements.handle_count = 3u32;
+
+                        match |machines|::machine_page_create() {
+                            |machines|::MachinePageCreateOutcome::Failed -> {
+                                |trees|::syntax_tree_tables_release(move tables);
+                                |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                crash Trap;
+                            },
+                            |machines|::MachinePageCreateOutcome::Ok { value as signatures_init } -> {
+                                let signatures: |machines|::MachinePage = move signatures_init;
+                                match |machines|::parameter_page_create() {
+                                    |machines|::ParameterPageCreateOutcome::Failed -> {
+                                        |machines|::machine_page_release(move signatures);
+                                        |trees|::syntax_tree_tables_release(move tables);
+                                        |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                        crash Trap;
+                                    },
+                                    |machines|::ParameterPageCreateOutcome::Ok { value as params_init } -> {
+                                        let params: |machines|::ParameterPage = move params_init;
+                                        match |machines|::clause_page_create() {
+                                            |machines|::ClausePageCreateOutcome::Failed -> {
+                                                |machines|::parameter_page_release(move params);
+                                                |machines|::machine_page_release(move signatures);
+                                                |trees|::syntax_tree_tables_release(move tables);
+                                                |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                                crash Trap;
+                                            },
+                                            |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
+                                                let clauses: |machines|::ClausePage = move clauses_init;
+                                                let members: [|identifiers|::Identifier; 1] = [worker_id];
+                                                let machine_decl: |machines|::Machine = |machines|::Machine {
+                                                    path: make_span(0u64, 1u64),
+                                                    is_public: true,
+                                                    statements: make_span(0u64, 3u64),
+                                                    ..
+                                                };
+                                                |resolver|::resolve_body_after_header(
+                                                    source,
+                                                    @tables,
+                                                    @signatures,
+                                                    @params,
+                                                    @clauses,
+                                                    @members[..],
+                                                    machine_decl,
+                                                    worker_sym,
+                                                    @mutable resolved
+                                                );
+                                                match case_kind {
+                                                    0u8 -> {
+                                                        require_ok(|resolver|::is_ok(@resolved));
+                                                        let out_a_name: u32 = |resolver|::lookup_name_id(@resolved.names, "out_a");
+                                                        let out_b_name: u32 = |resolver|::lookup_name_id(@resolved.names, "out_b");
+                                                        let out_a_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                                            @resolved,
+                                                            worker_sym,
+                                                            out_a_name,
+                                                            |resolver|::KIND_LOCAL
+                                                        );
+                                                        let out_b_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                                            @resolved,
+                                                            worker_sym,
+                                                            out_b_name,
+                                                            |resolver|::KIND_LOCAL
+                                                        );
+                                                        require_ok(out_a_sym != 0u32 && out_b_sym != 0u32 && out_a_sym != out_b_sym);
+                                                        require_ok(|resolved_syntax_side_table|::expr_syms_get(@resolved, 0u64) == prove_sym);
+                                                        require_ok(|resolved_syntax_side_table|::expr_syms_get(@resolved, 1u64) == input_sym);
+                                                        require_ok(|resolved_syntax_side_table|::expr_syms_get(@resolved, 3u64) == out_a_sym);
+                                                        require_ok(|resolved_syntax_side_table|::expr_syms_get(@resolved, 4u64) == out_b_sym);
+                                                    },
+                                                    1u8 -> {
+                                                        require_ok(!|resolver|::is_ok(@resolved));
+                                                        require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+                                                    },
+                                                    2u8 -> {
+                                                        require_ok(!|resolver|::is_ok(@resolved));
+                                                        require_ok(resolved.refusal.kind == |resolved_syntax_side_table|::REFUSAL_BINDING_NAME_CONFLICT);
+                                                    },
+                                                    _ -> {
+                                                        require_ok(!|resolver|::is_ok(@resolved));
+                                                        require_ok(resolved.refusal.kind == |resolver|::REFUSAL_INVALID_HANDLE);
+                                                    }
+                                                };
+                                                |machines|::clause_page_release(move clauses);
+                                                |machines|::parameter_page_release(move params);
+                                                |machines|::machine_page_release(move signatures);
+                                                |trees|::syntax_tree_tables_release(move tables);
+                                                |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                            }
+                                        };
+                                    }
+                                };
+                            }
+                        };
+                    }
+                };
+            }
+        };
+    }
+}
+
+// C1: KIND_TYPE_ALIAS unfolding across local_case, follow_members, select_membership,
+// and domain_constraint (Alias::Variant, Alias::Method, x in Alias::Variant,
+// x in Alias::Domain, x: Alias in |m|::Alias::Dom), with cyclic/broken aliases failing closed.
+public machine test_type_alias_unfolding_paths_and_domains_twins()
+    satisfies WcS2p2Stage02Tests::run
+    crashes? Trap
+{
+    // Offsets:
+    //  0..6   "Choice"
+    //  7..18  "ChoiceAlias"
+    // 19..24  "Ready"
+    // 25..29  "make"
+    // 30..36  "Active"
+    // 37..38  "m"
+    // 39..45  "CycleA"
+    // 46..52  "CycleB"
+    // 53..59  "Broken"
+    // 60..65  "Other"
+    let source: @[u8] = "Choice ChoiceAlias Ready make Active m CycleA CycleB Broken Other";
+    let choice_id: |identifiers|::Identifier = make_ident(0u64, 6u64);
+    let alias_id: |identifiers|::Identifier = make_ident(7u64, 18u64);
+    let ready_id: |identifiers|::Identifier = make_ident(19u64, 24u64);
+    let make_id: |identifiers|::Identifier = make_ident(25u64, 29u64);
+    let active_id: |identifiers|::Identifier = make_ident(30u64, 36u64);
+    let mod_m_id: |identifiers|::Identifier = make_ident(37u64, 38u64);
+    let cycle_a_id: |identifiers|::Identifier = make_ident(39u64, 45u64);
+    let broken_id: |identifiers|::Identifier = make_ident(53u64, 59u64);
+    let other_id: |identifiers|::Identifier = make_ident(60u64, 65u64);
+
+    match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move resolved_init;
+            init_test_resolved(@mutable resolved);
+            let root: u32 = |resolver|::ROOT_SYMBOL;
+
+            // Active module declarations: data Choice { case Ready; machine make(); }
+            // domain Choice::Active; type ChoiceAlias = Choice; type CycleA = CycleB; type CycleB = CycleA; type Broken = Missing;
+            let choice_sym: u32 = add_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_DATA, root, "Choice", |resolver|::NS_TYPE, true, 0u32);
+            let ready_sym: u32 = add_symbol(
+                @mutable resolved,
+                |resolver|::KIND_VARIANT,
+                choice_sym,
+                "Ready",
+                |resolver|::NS_VALUE | |resolver|::NS_TYPE,
+                true,
+                0u32
+            );
+            let make_sym: u32 = add_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_MACHINE, choice_sym, "make", |resolver|::NS_VALUE, true, 1u32);
+            let active_dom_sym: u32 = add_symbol(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DOMAIN,
+                root,
+                "Choice::Active",
+                |resolver|::NS_DOMAIN,
+                true,
+                2u32
+            );
+            let choice_name: u32 = |resolver|::lookup_name_id(@resolved.names, "Choice");
+            let active_name: u32 = |resolver|::intern_name(@mutable resolved.names, "Active");
+            _ = |resolved_syntax_side_table|::domain_push(
+                @mutable resolved,
+                |resolved_syntax_side_table|::MembershipDomain {
+                    symbol: active_dom_sym,
+                    owner_name: choice_name,
+                    owner_scope: root,
+                    leaf_name: active_name,
+                    ..
+                }
+            );
+
+            let alias_sym: u32 = add_symbol(@mutable resolved, |resolver|::KIND_TYPE_ALIAS, root, "ChoiceAlias", |resolver|::NS_TYPE, true, 3u32);
+            set_alias_target(@mutable resolved, alias_sym, choice_name, 0u32, true, choice_sym);
+
+            let cycle_a_sym: u32 = add_symbol(@mutable resolved, |resolver|::KIND_TYPE_ALIAS, root, "CycleA", |resolver|::NS_TYPE, true, 4u32);
+            let cycle_b_sym: u32 = add_symbol(@mutable resolved, |resolver|::KIND_TYPE_ALIAS, root, "CycleB", |resolver|::NS_TYPE, true, 5u32);
+            let cycle_a_name: u32 = |resolver|::lookup_name_id(@resolved.names, "CycleA");
+            let cycle_b_name: u32 = |resolver|::lookup_name_id(@resolved.names, "CycleB");
+            set_alias_target(@mutable resolved, cycle_a_sym, cycle_b_name, 0u32, true, cycle_b_sym);
+            set_alias_target(@mutable resolved, cycle_b_sym, cycle_a_name, 0u32, true, cycle_a_sym);
+
+            let broken_sym: u32 = add_symbol(@mutable resolved, |resolver|::KIND_TYPE_ALIAS, root, "Broken", |resolver|::NS_TYPE, true, 6u32);
+            let missing_name: u32 = |resolver|::intern_name(@mutable resolved.names, "Missing");
+            set_alias_target(@mutable resolved, broken_sym, missing_name, 0u32, true, 0u32);
+
+            // Imported module `m` exposing Choice, ChoiceAlias, Other, and Choice::Active.
+            let mod_m_sym: u32 = add_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_MODULE, root, "m_mod", |resolver|::NS_TYPE, true, 7u32);
+            let mod_choice_sym: u32 = add_symbol(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DATA,
+                mod_m_sym,
+                "Choice",
+                |resolver|::NS_TYPE,
+                true,
+                8u32
+            );
+            let mod_other_sym: u32 = add_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_DATA, mod_m_sym, "Other", |resolver|::NS_TYPE, true, 9u32);
+            let mod_alias_sym: u32 = add_symbol(@mutable resolved, |resolver|::KIND_TYPE_ALIAS, mod_m_sym, "ChoiceAlias", |resolver|::NS_TYPE, true, 10u32);
+            set_alias_target(@mutable resolved, mod_alias_sym, choice_name, mod_m_sym, true, mod_choice_sym);
+            let mod_active_sym: u32 = add_symbol(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DOMAIN,
+                mod_m_sym,
+                "Choice::Active",
+                |resolver|::NS_DOMAIN,
+                true,
+                11u32
+            );
+            _ = |resolved_syntax_side_table|::domain_push(
+                @mutable resolved,
+                |resolved_syntax_side_table|::MembershipDomain {
+                    symbol: mod_active_sym,
+                    owner_name: choice_name,
+                    owner_scope: mod_m_sym,
+                    leaf_name: active_name,
+                    ..
+                }
+            );
+
+            let m_alias_name: u32 = |resolver|::intern_name(@mutable resolved.names, "m");
+            |resolved_syntax_side_table|::file_aliases_set(
+                @mutable resolved,
+                0u64,
+                |resolved_syntax_side_table|::FileAlias {
+                    importer: 0u64,
+                    name: m_alias_name,
+                    scope: mod_m_sym,
+                    same_instance: true,
+                    ..
+                }
+            );
+            resolved.file_alias_count = 1u64;
+            resolved.has_file_selection = true;
+
+            // Shadowing scope: local `ChoiceAlias` shadows the value namespace so local_case runs.
+            let shadow_fn_sym: u32 = add_symbol(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_MACHINE,
+                root,
+                "shadow_fn",
+                |resolver|::NS_VALUE,
+                true,
+                12u32
+            );
+            _ = add_symbol(@mutable resolved, |resolver|::KIND_LOCAL, shadow_fn_sym, "ChoiceAlias", |resolver|::NS_VALUE, false, 0u32);
+            _ = add_symbol(@mutable resolved, |resolver|::KIND_LOCAL, shadow_fn_sym, "CycleA", |resolver|::NS_VALUE, false, 1u32);
+
+            // Direct unfold_type_alias checks (positive + cyclic/broken fail-closed).
+            require_ok(|declarations|::unfold_type_alias(@resolved, alias_sym) == choice_sym);
+            require_ok(|declarations|::unfold_type_alias(@resolved, mod_alias_sym) == mod_choice_sym);
+            require_ok(|declarations|::unfold_type_alias(@resolved, cycle_a_sym) == |resolver|::SYMBOL_NONE);
+            require_ok(|declarations|::unfold_type_alias(@resolved, broken_sym) == |resolver|::SYMBOL_NONE);
+            require_ok(mod_other_sym != 0u32);
+
+            match |trees|::syntax_tree_tables_create() {
+                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                    crash Trap;
+                },
+                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                    |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
+                    tables.text.sources[0].generation = 1u32;
+
+                    // Path spans in expression table:
+                    //  0..2: ChoiceAlias::Ready
+                    //  2..4: ChoiceAlias::make
+                    //  4..6: ChoiceAlias::Active
+                    //  6..8: CycleA::Ready
+                    //  8..10: Broken::Ready
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 0u64, alias_id);
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 1u64, ready_id);
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 2u64, alias_id);
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 3u64, make_id);
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 4u64, alias_id);
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 5u64, active_id);
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 6u64, cycle_a_id);
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 7u64, ready_id);
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 8u64, broken_id);
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 9u64, ready_id);
+                    tables.expressions.path_count = 10u32;
+
+                    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::Name { members: make_span(0u64, 2u64), extra: 0u32 });
+                    |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, |exprs|::ExpressionNode::Name { members: make_span(2u64, 2u64), extra: 0u32 });
+                    |exprs|::expr_nodes_set(@mutable tables.expressions, 2u64, |exprs|::ExpressionNode::Name { members: make_span(4u64, 2u64), extra: 0u32 });
+                    |exprs|::expr_nodes_set(@mutable tables.expressions, 3u64, |exprs|::ExpressionNode::Name { members: make_span(6u64, 2u64), extra: 0u32 });
+                    |exprs|::expr_nodes_set(@mutable tables.expressions, 4u64, |exprs|::ExpressionNode::Name { members: make_span(8u64, 2u64), extra: 0u32 });
+                    tables.expressions.count = 5u64;
+
+                    // 1) select_membership: x in ChoiceAlias::Ready, x in ChoiceAlias::Active, and cyclic/broken fail-closed.
+                    require_ok(|declarations|::select_membership(source, @tables, make_span(0u64, 2u64), @mutable resolved) == ready_sym);
+                    require_ok(|declarations|::select_membership(source, @tables, make_span(4u64, 2u64), @mutable resolved) == active_dom_sym);
+                    require_ok(|declarations|::select_membership(source, @tables, make_span(6u64, 2u64), @mutable resolved) == |resolver|::SYMBOL_NONE);
+                    require_ok(|declarations|::select_membership(source, @tables, make_span(8u64, 2u64), @mutable resolved) == |resolver|::SYMBOL_NONE);
+                    require_ok(|resolver|::is_ok(@resolved));
+
+                    // 2) domain_constraint: x: ChoiceAlias in |m|::ChoiceAlias::Active and |m|::Choice::Active.
+                    |types|::tref_names_set(@mutable tables.type_references, 0u64, alias_id);
+                    |types|::tref_names_set(@mutable tables.type_references, 1u64, active_id);
+                    |types|::tref_names_set(@mutable tables.type_references, 2u64, choice_id);
+                    |types|::tref_names_set(@mutable tables.type_references, 3u64, active_id);
+                    |types|::tref_names_set(@mutable tables.type_references, 4u64, other_id);
+                    |types|::tref_names_set(@mutable tables.type_references, 5u64, active_id);
+                    tables.type_references.used = 6u64;
+
+                    let q_alias_active: |types|::StaticName = |types|::StaticName {
+                        qualifier: mod_m_id,
+                        qualifier_offset: 0u64,
+                        path: make_span(0u64, 2u64)
+                    };
+                    let q_choice_active: |types|::StaticName = |types|::StaticName {
+                        qualifier: mod_m_id,
+                        qualifier_offset: 0u64,
+                        path: make_span(2u64, 2u64)
+                    };
+                    let q_other_active: |types|::StaticName = |types|::StaticName {
+                        qualifier: mod_m_id,
+                        qualifier_offset: 0u64,
+                        path: make_span(4u64, 2u64)
+                    };
+                    require_ok(|declarations|::domain_constraint(source, @tables, q_alias_active, mod_alias_sym, root, @mutable resolved) == mod_active_sym);
+                    require_ok(|declarations|::domain_constraint(source, @tables, q_choice_active, mod_alias_sym, root, @mutable resolved) == mod_active_sym);
+                    require_ok(|declarations|::imported_domain(source, @tables, q_alias_active, @mutable resolved) == mod_active_sym);
+                    require_ok(|resolver|::is_ok(@resolved));
+
+                    // 3) Expression path resolution: ChoiceAlias::Ready, ChoiceAlias::make, ChoiceAlias::Active
+                    //    under BOTH root scope (follow_members) AND shadow_fn_sym (local_case).
+                    match |machines|::machine_page_create() {
+                        |machines|::MachinePageCreateOutcome::Failed -> {
+                            |trees|::syntax_tree_tables_release(move tables);
+                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                            crash Trap;
+                        },
+                        |machines|::MachinePageCreateOutcome::Ok { value as signatures_init } -> {
+                            let signatures: |machines|::MachinePage = move signatures_init;
+                            match |machines|::parameter_page_create() {
+                                |machines|::ParameterPageCreateOutcome::Failed -> {
+                                    |machines|::machine_page_release(move signatures);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                    crash Trap;
+                                },
+                                |machines|::ParameterPageCreateOutcome::Ok { value as params_init } -> {
+                                    let params: |machines|::ParameterPage = move params_init;
+                                    require_ok(|resolver|::resolve_expression(source, @tables, @signatures, @params, make_handle(0u64), root, @mutable resolved) == ready_sym);
+                                    require_ok(|resolver|::resolve_expression(source, @tables, @signatures, @params, make_handle(1u64), root, @mutable resolved) == make_sym);
+                                    require_ok(|resolver|::resolve_expression(source, @tables, @signatures, @params, make_handle(2u64), root, @mutable resolved) == active_dom_sym);
+                                    require_ok(|resolver|::resolve_expression(
+                                        source,
+                                        @tables,
+                                        @signatures,
+                                        @params,
+                                        make_handle(0u64),
+                                        shadow_fn_sym,
+                                        @mutable resolved
+                                    ) == ready_sym);
+                                    require_ok(|resolver|::resolve_expression(
+                                        source,
+                                        @tables,
+                                        @signatures,
+                                        @params,
+                                        make_handle(1u64),
+                                        shadow_fn_sym,
+                                        @mutable resolved
+                                    ) == make_sym);
+                                    require_ok(|resolver|::resolve_expression(
+                                        source,
+                                        @tables,
+                                        @signatures,
+                                        @params,
+                                        make_handle(2u64),
+                                        shadow_fn_sym,
+                                        @mutable resolved
+                                    ) == active_dom_sym);
+                                    require_ok(|resolver|::is_ok(@resolved));
+
+                                    // Fail-closed negative twins:
+                                    //  a) CycleA::Ready under shadow_fn_sym (local_case) -> REFUSAL_UNDECLARED_IDENTIFIER.
+                                    _ = |resolver|::resolve_expression(
+                                        source,
+                                        @tables,
+                                        @signatures,
+                                        @params,
+                                        make_handle(3u64),
+                                        shadow_fn_sym,
+                                        @mutable resolved
+                                    );
+                                    require_ok(!|resolver|::is_ok(@resolved));
+                                    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+
+                                    //  b) Broken::Ready under root (follow_members) -> REFUSAL_UNDECLARED_IDENTIFIER.
+                                    resolved.refusal.kind = |resolved_syntax_side_table|::REFUSAL_NONE;
+                                    _ = |resolver|::resolve_expression(source, @tables, @signatures, @params, make_handle(4u64), root, @mutable resolved);
+                                    require_ok(!|resolver|::is_ok(@resolved));
+                                    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+
+                                    //  c) Wrong carrier |m|::Other::Active on mod_alias_sym -> REFUSAL_UNDECLARED_TYPE.
+                                    resolved.refusal.kind = |resolved_syntax_side_table|::REFUSAL_NONE;
+                                    require_ok(|declarations|::domain_constraint(source, @tables, q_other_active, mod_alias_sym, root, @mutable resolved) == |resolver|::SYMBOL_NONE);
+                                    require_ok(!|resolver|::is_ok(@resolved));
+                                    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+
+                                    //  d) Cyclic alias owner on |m|::ChoiceAlias::Active -> REFUSAL_UNDECLARED_TYPE.
+                                    resolved.refusal.kind = |resolved_syntax_side_table|::REFUSAL_NONE;
+                                    require_ok(|declarations|::domain_constraint(source, @tables, q_alias_active, cycle_a_sym, root, @mutable resolved) == |resolver|::SYMBOL_NONE);
+                                    require_ok(!|resolver|::is_ok(@resolved));
+                                    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+
+                                    |machines|::parameter_page_release(move params);
+                                    |machines|::machine_page_release(move signatures);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+}
+
+// B1-S02: TypeReferenceNode::StaticSelection resolves identically to ConstructorCarrier,
+// binds type_syms / static_syms, validates public interface exposure, and fails closed on
+// invalid handles, undeclared owners, arity mismatch, and private arguments.
+public machine test_static_selection_type_reference_twins()
+    satisfies WcS2p2Stage02Tests::run
+    crashes? Trap
+{
+    // Offsets:
+    //  0..3  "Box"
+    //  4..7  "u32"
+    //  8..14 "Secret"
+    // 15..22 "Missing"
+    // 23..26 "api"
+    // 27..28 "T"
+    let source: @[u8] = "Box u32 Secret Missing api T";
+    let box_id: |identifiers|::Identifier = make_ident(0u64, 3u64);
+    let u32_id: |identifiers|::Identifier = make_ident(4u64, 7u64);
+    let secret_id: |identifiers|::Identifier = make_ident(8u64, 14u64);
+    let missing_id: |identifiers|::Identifier = make_ident(15u64, 22u64);
+    let api_id: |identifiers|::Identifier = make_ident(23u64, 26u64);
+    let param_t_id: |identifiers|::Identifier = make_ident(27u64, 28u64);
+
+    match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move resolved_init;
+            init_test_resolved(@mutable resolved);
+            let root: u32 = |resolver|::ROOT_SYMBOL;
+            let box_sym: u32 = add_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_DATA, root, "Box", |resolver|::NS_TYPE, true, 0u32);
+            let secret_sym: u32 = add_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_DATA, root, "Secret", |resolver|::NS_TYPE, false, 1u32);
+            let api_sym: u32 = add_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_MACHINE, root, "api", |resolver|::NS_VALUE, true, 2u32);
+            let u32_name: u32 = |resolver|::lookup_name_id(@resolved.names, "u32");
+            let u32_sym: u32 = |resolver|::lookup_lexical(@resolved, root, u32_name, |resolver|::NS_TYPE);
+            require_ok(box_sym != 0u32 && secret_sym != 0u32 && api_sym != 0u32 && u32_sym != 0u32);
+
+            match |trees|::syntax_tree_tables_create() {
+                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                    crash Trap;
+                },
+                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                    |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
+                    tables.text.sources[0].generation = 1u32;
+
+                    // Give Box one type parameter `T`.
+                    |decl|::gen_types_set(@mutable tables.generics, 0u64, |decl|::TypeParameter { name: param_t_id, kind: |decl|::TypeParameterKind::Type,.. });
+                    tables.generics.type_count = 1u32;
+                    |resolve_decls|::index_generic_parameters(
+                        source,
+                        @tables,
+                        |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+                        box_sym,
+                        @mutable resolved
+                    );
+                    require_ok(|resolver|::is_ok(@resolved));
+
+                    // Expression path members:
+                    //  0: Box, 1: u32, 2: Secret, 3: Missing
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 0u64, box_id);
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 1u64, u32_id);
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 2u64, secret_id);
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 3u64, missing_id);
+                    tables.expressions.path_count = 4u32;
+
+                    // StaticMachineArguments:
+                    //  0: u32 (arg for Box::<u32>)
+                    //  1: Box::<u32>
+                    //  2: Secret (arg for Box::<Secret>)
+                    //  3: Box::<Secret>
+                    //  4: Missing
+                    //  5: Box (wrong arity: 0 args)
+                    let empty_app: |exprs|::StaticSymbolApplication = |exprs|::StaticSymbolApplication { .. };
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        0u64,
+                        |exprs|::StaticMachineArgument::Name { path: make_span(1u64, 1u64), application: empty_app }
+                    );
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        1u64,
+                        |exprs|::StaticMachineArgument::Name {
+                            path: make_span(0u64, 1u64),
+                            application: |exprs|::StaticSymbolApplication { arguments: make_span(0u64, 1u64), .. }
+                        }
+                    );
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        2u64,
+                        |exprs|::StaticMachineArgument::Name { path: make_span(2u64, 1u64), application: empty_app }
+                    );
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        3u64,
+                        |exprs|::StaticMachineArgument::Name {
+                            path: make_span(0u64, 1u64),
+                            application: |exprs|::StaticSymbolApplication { arguments: make_span(2u64, 1u64), .. }
+                        }
+                    );
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        4u64,
+                        |exprs|::StaticMachineArgument::Name { path: make_span(3u64, 1u64), application: empty_app }
+                    );
+                    |exprs|::expr_static_arguments_set(
+                        @mutable tables.expressions,
+                        5u64,
+                        |exprs|::StaticMachineArgument::Name { path: make_span(0u64, 1u64), application: empty_app }
+                    );
+                    tables.expressions.static_count = 6u32;
+
+                    // TypeReferenceNodes:
+                    //  0: StaticSelection(Box::<u32>)          [positive]
+                    //  1: StaticSelection(Box::<Secret>)       [positive resolve, negative public interface]
+                    //  2: StaticSelection(gen mismatch 99)     [negative REFUSAL_INVALID_HANDLE]
+                    //  3: StaticSelection(Missing)             [negative REFUSAL_UNDECLARED_TYPE]
+                    //  4: StaticSelection(Box with 0 args)     [negative REFUSAL_INVALID_CONSTRUCTOR_APPLICATION]
+                    |types|::tref_nodes_set(@mutable tables.type_references, 0u64, |types|::TypeReferenceNode::StaticSelection { selection: make_handle(1u64) });
+                    |types|::tref_nodes_set(@mutable tables.type_references, 1u64, |types|::TypeReferenceNode::StaticSelection { selection: make_handle(3u64) });
+                    |types|::tref_nodes_set(
+                        @mutable tables.type_references,
+                        2u64,
+                        |types|::TypeReferenceNode::StaticSelection {
+                            selection: |relocation|::PageHandle { arena_index: 2u32, generation: 99u32 }
+                        }
+                    );
+                    |types|::tref_nodes_set(@mutable tables.type_references, 3u64, |types|::TypeReferenceNode::StaticSelection { selection: make_handle(4u64) });
+                    |types|::tref_nodes_set(@mutable tables.type_references, 4u64, |types|::TypeReferenceNode::StaticSelection { selection: make_handle(5u64) });
+                    tables.type_references.count = 5u64;
+
+                    match |machines|::machine_page_create() {
+                        |machines|::MachinePageCreateOutcome::Failed -> {
+                            |trees|::syntax_tree_tables_release(move tables);
+                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                            crash Trap;
+                        },
+                        |machines|::MachinePageCreateOutcome::Ok { value as signatures_init } -> {
+                            let signatures: |machines|::MachinePage = move signatures_init;
+                            match |machines|::parameter_page_create() {
+                                |machines|::ParameterPageCreateOutcome::Failed -> {
+                                    |machines|::machine_page_release(move signatures);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                    crash Trap;
+                                },
+                                |machines|::ParameterPageCreateOutcome::Ok { value as params_init } -> {
+                                    let params: |machines|::ParameterPage = move params_init;
+                                    match |machines|::clause_page_create() {
+                                        |machines|::ClausePageCreateOutcome::Failed -> {
+                                            |machines|::parameter_page_release(move params);
+                                            |machines|::machine_page_release(move signatures);
+                                            |trees|::syntax_tree_tables_release(move tables);
+                                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                            crash Trap;
+                                        },
+                                        |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
+                                            let clauses: |machines|::ClausePage = move clauses_init;
+
+                                            // Positive: StaticSelection(Box::<u32>) binds type_syms[0] = Box, static_syms[1] = Box, static_syms[0] = u32.
+                                            let resolved_box: u32 = |resolver|::resolve_type_reference(
+                                                source,
+                                                @tables,
+                                                @signatures,
+                                                @params,
+                                                make_handle(0u64),
+                                                root,
+                                                @mutable resolved
+                                            );
+                                            require_ok(|resolver|::is_ok(@resolved));
+                                            require_ok(resolved_box == box_sym);
+                                            require_ok(|resolved_syntax_side_table|::type_syms_get(@resolved, 0u64) == box_sym);
+                                            require_ok(|resolved_syntax_side_table|::static_syms_get(@resolved, 1u64) == box_sym);
+                                            require_ok(|resolved_syntax_side_table|::static_syms_get(@resolved, 0u64) == u32_sym);
+
+                                            // Negative 1: generation mismatch -> REFUSAL_INVALID_HANDLE.
+                                            _ = |resolver|::resolve_type_reference(
+                                                source,
+                                                @tables,
+                                                @signatures,
+                                                @params,
+                                                make_handle(2u64),
+                                                root,
+                                                @mutable resolved
+                                            );
+                                            require_ok(!|resolver|::is_ok(@resolved));
+                                            require_ok(resolved.refusal.kind == |resolver|::REFUSAL_INVALID_HANDLE);
+
+                                            // Negative 2: undeclared owner -> REFUSAL_UNDECLARED_TYPE.
+                                            resolved.refusal.kind = |resolved_syntax_side_table|::REFUSAL_NONE;
+                                            _ = |resolver|::resolve_type_reference(
+                                                source,
+                                                @tables,
+                                                @signatures,
+                                                @params,
+                                                make_handle(3u64),
+                                                root,
+                                                @mutable resolved
+                                            );
+                                            require_ok(!|resolver|::is_ok(@resolved));
+                                            require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+
+                                            // Negative 3: wrong arity -> REFUSAL_INVALID_CONSTRUCTOR_APPLICATION.
+                                            resolved.refusal.kind = |resolved_syntax_side_table|::REFUSAL_NONE;
+                                            _ = |resolver|::resolve_type_reference(
+                                                source,
+                                                @tables,
+                                                @signatures,
+                                                @params,
+                                                make_handle(4u64),
+                                                root,
+                                                @mutable resolved
+                                            );
+                                            require_ok(!|resolver|::is_ok(@resolved));
+                                            require_ok(resolved.refusal.kind == |resolved_syntax_side_table|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION);
+
+                                            // Negative 4: public machine returning StaticSelection(Box::<Secret>) -> REFUSAL_PRIVATE_INTERFACE.
+                                            resolved.refusal.kind = |resolved_syntax_side_table|::REFUSAL_NONE;
+                                            let api_decl: |machines|::Machine = |machines|::Machine {
+                                                path: make_span(0u64, 1u64),
+                                                is_public: true,
+                                                return_type: make_handle(1u64),
+                                                span: api_id.source_span,
+                                                ..
+                                            };
+                                            |resolver|::resolve_machine_header(
+                                                source,
+                                                @tables,
+                                                @signatures,
+                                                @params,
+                                                @clauses,
+                                                api_decl,
+                                                api_sym,
+                                                @mutable resolved
+                                            );
+                                            require_ok(!|resolver|::is_ok(@resolved));
+                                            require_ok(resolved.refusal.kind == |resolver|::REFUSAL_PRIVATE_INTERFACE);
+
+                                            |machines|::clause_page_release(move clauses);
+                                            |machines|::parameter_page_release(move params);
+                                            |machines|::machine_page_release(move signatures);
+                                            |trees|::syntax_tree_tables_release(move tables);
+                                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                        }
+                                    };
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+}
+
+// B3-S02: walk_type_params preserves TypeParameterKind::Machine and InferredMachine distinctly
+// in parameter_role instead of collapsing them to PARAMETER_TYPE, and fails closed on duplicates.
+public machine test_machine_type_parameter_roles_twins()
+    satisfies WcS2p2Stage02Tests::run
+    crashes? Trap
+{
+    // Offsets:
+    //  0..1 "T"
+    //  2..3 "S"
+    //  4..5 "N"
+    //  6..7 "V"
+    //  8..9 "P"
+    // 10..11 "M"
+    // 12..13 "I"
+    let source: @[u8] = "T S N V P M I";
+    let t_id: |identifiers|::Identifier = make_ident(0u64, 1u64);
+    let s_id: |identifiers|::Identifier = make_ident(2u64, 3u64);
+    let n_id: |identifiers|::Identifier = make_ident(4u64, 5u64);
+    let v_id: |identifiers|::Identifier = make_ident(6u64, 7u64);
+    let p_id: |identifiers|::Identifier = make_ident(8u64, 9u64);
+    let m_id: |identifiers|::Identifier = make_ident(10u64, 11u64);
+    let i_id: |identifiers|::Identifier = make_ident(12u64, 13u64);
+
+    match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move resolved_init;
+            init_test_resolved(@mutable resolved);
+            let root: u32 = |resolver|::ROOT_SYMBOL;
+            let owner_sym: u32 = add_symbol(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_MACHINE,
+                root,
+                "higher_order",
+                |resolver|::NS_VALUE,
+                true,
+                0u32
+            );
+            let dup_owner_sym: u32 = add_symbol(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_MACHINE,
+                root,
+                "dup_machine",
+                |resolver|::NS_VALUE,
+                true,
+                1u32
+            );
+            require_ok(owner_sym != 0u32 && dup_owner_sym != 0u32);
+
+            match |trees|::syntax_tree_tables_create() {
+                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                    crash Trap;
+                },
+                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                    |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
+                    tables.text.sources[0].generation = 1u32;
+
+                    |decl|::gen_types_set(@mutable tables.generics, 0u64, |decl|::TypeParameter { name: t_id, kind: |decl|::TypeParameterKind::Type,.. });
+                    |decl|::gen_types_set(@mutable tables.generics, 1u64, |decl|::TypeParameter { name: s_id, kind: |decl|::TypeParameterKind::SomeType,.. });
+                    |decl|::gen_types_set(
+                        @mutable tables.generics,
+                        2u64,
+                        |decl|::TypeParameter {
+                            name: n_id,
+                            kind: |decl|::TypeParameterKind::Const { type_reference: |relocation|::PageHandle { .. } },
+                            ..
+                        }
+                    );
+                    |decl|::gen_types_set(
+                        @mutable tables.generics,
+                        3u64,
+                        |decl|::TypeParameter {
+                            name: v_id,
+                            kind: |decl|::TypeParameterKind::Value { type_reference: |relocation|::PageHandle { .. } },
+                            ..
+                        }
+                    );
+                    |decl|::gen_types_set(
+                        @mutable tables.generics,
+                        4u64,
+                        |decl|::TypeParameter {
+                            name: p_id,
+                            kind: |decl|::TypeParameterKind::Proposition { .. },
+                            ..
+                        }
+                    );
+                    |decl|::gen_types_set(@mutable tables.generics, 5u64, |decl|::TypeParameter { name: m_id, kind: |decl|::TypeParameterKind::Machine,.. });
+                    |decl|::gen_types_set(
+                        @mutable tables.generics,
+                        6u64,
+                        |decl|::TypeParameter {
+                            name: i_id,
+                            kind: |decl|::TypeParameterKind::InferredMachine,
+                            ..
+                        }
+                    );
+                    // Duplicate pair for negative twin at slots 7..9 (M, M)
+                    |decl|::gen_types_set(@mutable tables.generics, 7u64, |decl|::TypeParameter { name: m_id, kind: |decl|::TypeParameterKind::Machine,.. });
+                    |decl|::gen_types_set(
+                        @mutable tables.generics,
+                        8u64,
+                        |decl|::TypeParameter {
+                            name: m_id,
+                            kind: |decl|::TypeParameterKind::InferredMachine,
+                            ..
+                        }
+                    );
+                    tables.generics.type_count = 9u32;
+
+                    // Positive twin: all 7 TypeParameterKind variants receive distinct roles.
+                    |resolve_decls|::index_generic_parameters(
+                        source,
+                        @tables,
+                        |decl|::GenericParameters { type_parameters: make_span(0u64, 7u64), .. },
+                        owner_sym,
+                        @mutable resolved
+                    );
+                    require_ok(|resolver|::is_ok(@resolved));
+
+                    let t_name: u32 = |resolver|::lookup_name_id(@resolved.names, "T");
+                    let s_name: u32 = |resolver|::lookup_name_id(@resolved.names, "S");
+                    let n_name: u32 = |resolver|::lookup_name_id(@resolved.names, "N");
+                    let v_name: u32 = |resolver|::lookup_name_id(@resolved.names, "V");
+                    let p_name: u32 = |resolver|::lookup_name_id(@resolved.names, "P");
+                    let m_name: u32 = |resolver|::lookup_name_id(@resolved.names, "M");
+                    let i_name: u32 = |resolver|::lookup_name_id(@resolved.names, "I");
+
+                    let t_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(@resolved, owner_sym, t_name, |resolver|::KIND_GENERIC_PARAM);
+                    let s_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(@resolved, owner_sym, s_name, |resolver|::KIND_GENERIC_PARAM);
+                    let n_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(@resolved, owner_sym, n_name, |resolver|::KIND_GENERIC_PARAM);
+                    let v_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(@resolved, owner_sym, v_name, |resolver|::KIND_GENERIC_PARAM);
+                    let p_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(@resolved, owner_sym, p_name, |resolver|::KIND_GENERIC_PARAM);
+                    let m_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(@resolved, owner_sym, m_name, |resolver|::KIND_GENERIC_PARAM);
+                    let i_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(@resolved, owner_sym, i_name, |resolver|::KIND_GENERIC_PARAM);
+
+                    require_ok(t_sym != 0u32 && s_sym != 0u32 && n_sym != 0u32 && v_sym != 0u32 && p_sym != 0u32 && m_sym != 0u32 && i_sym != 0u32);
+                    require_ok(|resolved_syntax_side_table|::parameter_role_get(@resolved, (t_sym - 1u32) as u64) == |resolved_syntax_side_table|::PARAMETER_TYPE);
+                    require_ok(|resolved_syntax_side_table|::parameter_role_get(@resolved, (s_sym - 1u32) as u64) == |resolved_syntax_side_table|::PARAMETER_WITNESS);
+                    require_ok(|resolved_syntax_side_table|::parameter_role_get(@resolved, (n_sym - 1u32) as u64) == |resolved_syntax_side_table|::PARAMETER_VALUE);
+                    require_ok(|resolved_syntax_side_table|::parameter_role_get(@resolved, (v_sym - 1u32) as u64) == |resolved_syntax_side_table|::PARAMETER_VALUE);
+                    require_ok(|resolved_syntax_side_table|::parameter_role_get(@resolved, (p_sym - 1u32) as u64) == |resolved_syntax_side_table|::PARAMETER_PROPOSITION);
+                    require_ok(|resolved_syntax_side_table|::parameter_role_get(@resolved, (m_sym - 1u32) as u64) == |resolve_decls|::PARAMETER_MACHINE);
+                    require_ok(|resolved_syntax_side_table|::parameter_role_get(@resolved, (i_sym - 1u32) as u64) == |resolve_decls|::PARAMETER_INFERRED_MACHINE);
+                    require_ok(|resolve_decls|::PARAMETER_MACHINE != |resolved_syntax_side_table|::PARAMETER_TYPE);
+                    require_ok(|resolve_decls|::PARAMETER_INFERRED_MACHINE != |resolved_syntax_side_table|::PARAMETER_TYPE);
+                    require_ok(|resolve_decls|::PARAMETER_MACHINE != |resolve_decls|::PARAMETER_INFERRED_MACHINE);
+
+                    // Machine / InferredMachine binders must not be misclassified as plain type parameters.
+                    require_ok(|resolved_syntax_side_table|::type_parameter_position(@resolved, owner_sym, t_name) == 1u32);
+                    require_ok(|resolved_syntax_side_table|::type_parameter_position(@resolved, owner_sym, m_name) == 0u32);
+                    require_ok(|resolved_syntax_side_table|::type_parameter_position(@resolved, owner_sym, i_name) == 0u32);
+                    require_ok(!|resolved_syntax_side_table|::generic_binders_get(@resolved, (owner_sym - 1u32) as u64).plain_types);
+
+                    // Negative twin: duplicate binder name colliding between Machine and InferredMachine fails closed.
+                    |resolve_decls|::index_generic_parameters(
+                        source,
+                        @tables,
+                        |decl|::GenericParameters { type_parameters: make_span(7u64, 2u64), .. },
+                        dup_owner_sym,
+                        @mutable resolved
+                    );
+                    require_ok(!|resolver|::is_ok(@resolved));
+
+                    |trees|::syntax_tree_tables_release(move tables);
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                }
+            };
+        }
+    };
+}

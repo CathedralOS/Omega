@@ -1052,23 +1052,36 @@ machine resolve_name_expression(
         let outcome: u32 = match leaf == 0 {
             true -> SYMBOL_NONE,
             false -> {
-                let owner: u32 = |declarations|::lexical_static(resolved, scope, head, NS_TYPE);
+                let raw_owner: u32 = |declarations|::lexical_static(resolved, scope, head, NS_TYPE);
+                let owner: u32 = |declarations|::unfold_type_alias(resolved, raw_owner);
                 let data_variant: u32 = match {
                     owner == SYMBOL_NONE || (owner as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS -> SYMBOL_NONE,
-                    |resolved_syntax_side_table|::symbol_kind_get(resolved, (owner - 1) as u64) == |resolved_syntax_side_table|::KIND_DATA -> {
+                    |resolved_syntax_side_table|::symbol_kind_get(resolved, (owner - 1u32) as u64) == |resolved_syntax_side_table|::KIND_DATA -> {
                         let value: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(resolved, owner, leaf, KIND_VARIANT);
                         match value != SYMBOL_NONE {
                             true -> value,
-                            false ->
-                                find_attached_domain(
+                            false -> {
+                                let method: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
                                     resolved,
-                                    |resolved_syntax_side_table|::symbol_name_get(resolved, (owner - 1) as u64),
+                                    owner,
                                     leaf,
-                                    resolved.domain_count
-                                )
+                                    |resolved_syntax_side_table|::KIND_MACHINE
+                                );
+                                match method != SYMBOL_NONE {
+                                    true -> method,
+                                    false ->
+                                        find_attached_domain(
+                                            resolved,
+                                            |resolved_syntax_side_table|::symbol_name_get(resolved, (owner - 1u32) as u64),
+                                            |resolved_syntax_side_table|::symbol_parent_get(resolved, (owner - 1u32) as u64),
+                                            leaf,
+                                            resolved.domain_count
+                                        )
+                                }
+                            }
                         }
                     },
-                    |resolved_syntax_side_table|::symbol_kind_get(resolved, (owner - 1) as u64) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE -> {
+                    |resolved_syntax_side_table|::symbol_kind_get(resolved, (owner - 1u32) as u64) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE -> {
                         let builtin_function: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
                             resolved,
                             owner,
@@ -1080,13 +1093,14 @@ machine resolve_name_expression(
                             false ->
                                 find_attached_domain(
                                     resolved,
-                                    |resolved_syntax_side_table|::symbol_name_get(resolved, (owner - 1) as u64),
+                                    |resolved_syntax_side_table|::symbol_name_get(resolved, (owner - 1u32) as u64),
+                                    ROOT_SYMBOL,
                                     leaf,
                                     resolved.domain_count
                                 )
                         }
                     },
-                    |resolved_syntax_side_table|::symbol_kind_get(resolved, (owner - 1) as u64) == |resolved_syntax_side_table|::KIND_TRAIT -> {
+                    |resolved_syntax_side_table|::symbol_kind_get(resolved, (owner - 1u32) as u64) == |resolved_syntax_side_table|::KIND_TRAIT -> {
                         let requirement: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
                             resolved,
                             owner,
@@ -1101,9 +1115,9 @@ machine resolve_name_expression(
                     },
                     _ -> SYMBOL_NONE
                 };
-                // A missing member of a visible data type or local must
+                // A missing member of a visible data type, alias, or local must
                 // not be supplied by an unrelated implementation.
-                match owner != SYMBOL_NONE || |resolved_syntax_side_table|::lexical_candidate(resolved, scope, head, NS_VALUE) != SYMBOL_NONE {
+                match raw_owner != SYMBOL_NONE || |resolved_syntax_side_table|::lexical_candidate(resolved, scope, head, NS_VALUE) != SYMBOL_NONE {
                     true -> data_variant,
                     false -> {
                         let conformance: u32 = |primitives|::lookup_lexical(resolved, scope, head, |resolved_syntax_side_table|::NS_CONFORMANCE);
@@ -1144,15 +1158,17 @@ machine resolve_name_expression(
         machine find_attached_domain(
             resolved: @ResolvedSyntaxSideTable,
             owner_name: u32,
+            owner_scope: u32,
             leaf_name: u32,
             remaining: u64
         ) -> u32 {
             let domains: @[|resolved_syntax_side_table|::MembershipDomain] = |resolved_syntax_side_table|::domains_slice(resolved);
-            scan(domains, owner_name, leaf_name, remaining)
+            scan(domains, owner_name, owner_scope, leaf_name, remaining)
 
             machine scan(
                 domains: @[|resolved_syntax_side_table|::MembershipDomain],
                 owner_name: u32,
+                owner_scope: u32,
                 leaf_name: u32,
                 remaining: u64
             ) -> u32
@@ -1162,9 +1178,9 @@ machine resolve_name_expression(
                     true -> SYMBOL_NONE,
                     false -> {
                         let item: |resolved_syntax_side_table|::MembershipDomain = domains[remaining - 1];
-                        match item.leaf_name == leaf_name && item.owner_name == owner_name {
+                        match item.leaf_name == leaf_name && item.owner_name == owner_name && (item.owner_scope == 0u32 || item.owner_scope == owner_scope) {
                             true -> item.symbol,
-                            false -> scan(domains, owner_name, leaf_name, remaining - 1)
+                            false -> scan(domains, owner_name, owner_scope, leaf_name, remaining - 1)
                         }
                     }
                 };
@@ -1230,27 +1246,40 @@ machine resolve_name_expression(
                 match member_name == 0u32 || !|primitives|::is_ok(resolved) {
                     true -> SYMBOL_NONE,
                     false -> {
-                        let ordinary: u32 = |primitives|::find_direct_child_in_namespace(
-                            resolved,
-                            current_symbol,
-                            member_name,
-                            NS_VALUE | NS_TYPE | |resolved_syntax_side_table|::NS_MATHEMATICAL | |resolved_syntax_side_table|::NS_CONFORMANCE | NS_DOMAIN | |resolved_syntax_side_table|::NS_BUILTIN_FUNCTION
-                        );
-                        let direct_child: u32 = match ordinary == SYMBOL_NONE {
-                            true -> scoped_field(resolved, current_symbol, member_name),
+                        let lookup_owner: u32 = |declarations|::unfold_type_alias(resolved, current_symbol);
+                        let ordinary: u32 = match lookup_owner != SYMBOL_NONE {
+                            true ->
+                                |primitives|::find_direct_child_in_namespace(
+                                    resolved,
+                                    lookup_owner,
+                                    member_name,
+                                    NS_VALUE | NS_TYPE | |resolved_syntax_side_table|::NS_MATHEMATICAL | |resolved_syntax_side_table|::NS_CONFORMANCE | NS_DOMAIN | |resolved_syntax_side_table|::NS_BUILTIN_FUNCTION
+                                ),
+                            false -> SYMBOL_NONE
+                        };
+                        let direct_child: u32 = match ordinary == SYMBOL_NONE && lookup_owner != SYMBOL_NONE {
+                            true -> scoped_field(resolved, lookup_owner, member_name),
                             false -> ordinary
+                        };
+                        let alias_layout_variant: u32 = match direct_child == SYMBOL_NONE && current_symbol != 0u32 && (current_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
+                                && |resolved_syntax_side_table|::symbol_kind_get(resolved, (current_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_TYPE_ALIAS {
+                            true -> |declarations|::membership_variant(resolved, current_symbol, member_name, resolved.symbol_count as u64),
+                            false -> SYMBOL_NONE
                         };
                         let child_symbol: u32 = match {
                             direct_child != SYMBOL_NONE -> direct_child,
-                            current_symbol == 0 || (current_symbol as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS -> SYMBOL_NONE,
-                            |resolved_syntax_side_table|::symbol_kind_get(resolved, (current_symbol - 1) as u64) == |resolved_syntax_side_table|::KIND_TYPE_ALIAS ->
-                                |declarations|::membership_variant(resolved, current_symbol, member_name, resolved.symbol_count as u64),
-                            |resolved_syntax_side_table|::symbol_kind_get(resolved, (current_symbol - 1) as u64) == |resolved_syntax_side_table|::KIND_CONFORMANCE ->
-                                |decl_index|::supplied_requirement(resolved, current_symbol, member_name),
-                            |resolved_syntax_side_table|::symbol_kind_get(resolved, (current_symbol - 1) as u64) == |resolved_syntax_side_table|::KIND_DATA || |resolved_syntax_side_table|::symbol_kind_get(resolved, (current_symbol - 1) as u64) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE ->
+                            alias_layout_variant != SYMBOL_NONE -> alias_layout_variant,
+                            lookup_owner == 0u32 || (lookup_owner as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS -> SYMBOL_NONE,
+                            |resolved_syntax_side_table|::symbol_kind_get(resolved, (lookup_owner - 1u32) as u64) == |resolved_syntax_side_table|::KIND_CONFORMANCE ->
+                                |decl_index|::supplied_requirement(resolved, lookup_owner, member_name),
+                            |resolved_syntax_side_table|::symbol_kind_get(resolved, (lookup_owner - 1u32) as u64) == |resolved_syntax_side_table|::KIND_DATA || |resolved_syntax_side_table|::symbol_kind_get(resolved, (lookup_owner - 1u32) as u64) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE ->
                                 follow_attached_domain(
                                     resolved,
-                                    |resolved_syntax_side_table|::symbol_name_get(resolved, (current_symbol - 1) as u64),
+                                    |resolved_syntax_side_table|::symbol_name_get(resolved, (lookup_owner - 1u32) as u64),
+                                    match |resolved_syntax_side_table|::symbol_kind_get(resolved, (lookup_owner - 1u32) as u64) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE {
+                                        true -> ROOT_SYMBOL,
+                                        false -> |resolved_syntax_side_table|::symbol_parent_get(resolved, (lookup_owner - 1u32) as u64)
+                                    },
                                     member_name,
                                     resolved.domain_count
                                 ),
@@ -1315,15 +1344,17 @@ machine resolve_name_expression(
         machine follow_attached_domain(
             resolved: @ResolvedSyntaxSideTable,
             owner_name: u32,
+            owner_scope: u32,
             leaf_name: u32,
             remaining: u64
         ) -> u32 {
             let domains: @[|resolved_syntax_side_table|::MembershipDomain] = |resolved_syntax_side_table|::domains_slice(resolved);
-            scan(domains, owner_name, leaf_name, remaining)
+            scan(domains, owner_name, owner_scope, leaf_name, remaining)
 
             machine scan(
                 domains: @[|resolved_syntax_side_table|::MembershipDomain],
                 owner_name: u32,
+                owner_scope: u32,
                 leaf_name: u32,
                 remaining: u64
             ) -> u32
@@ -1333,9 +1364,9 @@ machine resolve_name_expression(
                     true -> SYMBOL_NONE,
                     false -> {
                         let item: |resolved_syntax_side_table|::MembershipDomain = domains[remaining - 1];
-                        match item.leaf_name == leaf_name && item.owner_name == owner_name {
+                        match item.leaf_name == leaf_name && item.owner_name == owner_name && (item.owner_scope == 0u32 || item.owner_scope == owner_scope) {
                             true -> item.symbol,
-                            false -> scan(domains, owner_name, leaf_name, remaining - 1)
+                            false -> scan(domains, owner_name, owner_scope, leaf_name, remaining - 1)
                         }
                     }
                 };
@@ -1719,7 +1750,15 @@ machine drain_worklist(
                             |types|::TypeReferenceNode::ConstExpression { expression } -> {
                                 |primitives|::push_work(stack, |primitives|::WORK_EXPR, expression, scope_symbol, resolved);
                             },
-                            |types|::TypeReferenceNode::StaticSelection { .. } -> {},
+                            |types|::TypeReferenceNode::StaticSelection { selection } -> {
+                                match selection.generation == handle.generation {
+                                    true -> {
+                                        let owner: u32 = |calls|::resolve_static_type(source, tables, selection, scope_symbol, true, stack, resolved);
+                                        |resolved_syntax_side_table|::type_syms_set(resolved, slot, owner);
+                                    },
+                                    false -> |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+                                }
+                            },
                             |types|::TypeReferenceNode::ConstructorCarrier { selection } -> {
                                 match selection.generation == handle.generation {
                                     true -> {
@@ -2660,6 +2699,8 @@ machine drain_worklist(
                                     @tables.statements,
                                     pob_slot as u64
                                 );
+                                // LIFO order: bind proof-output locals AFTER the call resolves.
+                                |primitives|::push_work(stack, |primitives|::WORK_BIND_LOCAL, stmt_handle, scope_symbol, resolved);
                                 push_expr_fast(source, tables, value.call, scope_symbol, stack, resolved);
                             },
                             _ -> |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
@@ -2917,7 +2958,17 @@ machine drain_worklist(
                                     false -> {}
                                 },
                             |flow|::StatementNode::AuthoredAssembly -> {},
-                            |flow|::StatementNode::ProofOutputBindingStatement -> {},
+                            |flow|::StatementNode::ProofOutputBindingStatement { slot as pob_slot } ->
+                                match (pob_slot as u64) < tables.statements.proof_output_bindings.length {
+                                    true -> {
+                                        let value: |flow|::TableProofOutputBindingStatement = |flow|::stmt_proof_output_bindings_get(
+                                            @tables.statements,
+                                            pob_slot as u64
+                                        );
+                                        bind_proof_output_selectors(source, tables, value.bindings, handle.generation, scope_symbol, slot as u32, resolved);
+                                    },
+                                    false -> |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                                },
                             |flow|::StatementNode::Dispatch -> {},
                             |flow|::StatementNode::Transition -> {},
                             |flow|::StatementNode::Assignment -> {},
@@ -2930,6 +2981,66 @@ machine drain_worklist(
             },
             false -> {}
         };
+
+        machine bind_proof_output_selectors(
+            source: @[u8],
+            tables: @|trees|::SyntaxTreeTables,
+            bindings: |relocation|::PageHandleSpan,
+            generation: u32,
+            scope_symbol: u32,
+            statement_slot: u32,
+            resolved: @mutable ResolvedSyntaxSideTable
+        ) {
+            let count: u64 = bindings.count as u64;
+            match count == 0u64 || !|primitives|::is_ok(resolved) {
+                true -> {},
+                false -> {
+                    let first: u64 = bindings.start.arena_index as u64;
+                    match bindings.start.generation == generation && first > 0u64 && first - 1u64 <= tables.statements.selectors.length && count <= tables.statements.selectors.length - (first - 1u64)
+                            && first - 1u64 + count <= (tables.statements.selector_count as u64) {
+                        true -> bind_selector_loop(source, tables, first - 1u64, count, 0u64, scope_symbol, statement_slot, resolved),
+                        false -> |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                    }
+                }
+            };
+
+            machine bind_selector_loop(
+                source: @[u8],
+                tables: @|trees|::SyntaxTreeTables,
+                base_slot: u64,
+                total_count: u64,
+                offset: u64,
+                scope_symbol: u32,
+                statement_slot: u32,
+                resolved: @mutable ResolvedSyntaxSideTable
+            )
+                requires base_slot <= tables.statements.
+                selectors.length && total_count <= tables.statements.
+                selectors.length - base_slot && offset <= total_count
+                terminates by total_count - offset
+            {
+                match offset < total_count && |primitives|::is_ok(resolved) {
+                    false -> {},
+                    true -> {
+                        let selector: |flow|::TableProofOutputSelector = |flow|::stmt_selectors_get(@tables.statements, base_slot + offset);
+                        match selector.binding.kind == |identifiers|::IDENT_KIND_MISSING {
+                            true -> |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                            false ->
+                                |primitives|::bind_runtime_name(
+                                    source,
+                                    @tables.statements.generated_names,
+                                    selector.binding,
+                                    KIND_LOCAL,
+                                    scope_symbol,
+                                    statement_slot,
+                                    resolved
+                                )
+                        };
+                        bind_selector_loop(source, tables, base_slot, total_count, offset + 1u64, scope_symbol, statement_slot, resolved)
+                    }
+                };
+            }
+        }
     }
 }
 
@@ -4190,6 +4301,51 @@ public machine resolve_machine_header_with_stack(
         outcome
     }
 
+    machine push_interface_static_span(
+        tables: @|trees|::SyntaxTreeTables,
+        span_handles: |relocation|::PageHandleSpan,
+        owner_sym: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        let first_u32: u32 = span_handles.start.arena_index;
+        let count_u32: u32 = span_handles.count;
+        let first: u64 = first_u32 as u64;
+        let count: u64 = count_u32 as u64;
+        match {
+            count_u32 == 0u32 || first_u32 == 0u32 || !|primitives|::is_ok(resolved) -> {},
+            first - 1u64 > tables.expressions.static_arguments.length || count > tables.expressions.static_arguments.length - (first - 1u64) || first - 1u64 + count >(tables.expressions.static_count as u64) || first_u32 > 4294967295u32 - count_u32 -> {},
+            _ -> walk_static_span(first_u32, count_u32, 0u32, span_handles.start.generation, owner_sym, stack, resolved)
+        };
+
+        machine walk_static_span(
+            first_handle: u32,
+            total: u32,
+            offset: u32,
+            generation: u32,
+            owner_sym: u32,
+            stack: @mutable WorkStack,
+            resolved: @mutable ResolvedSyntaxSideTable
+        )
+            requires first_handle <= 4294967295u32 - total && offset <= total
+            terminates by total - offset
+        {
+            match offset < total && offset <= 4294967295u32 - first_handle && |primitives|::is_ok(resolved) {
+                false -> {},
+                true -> {
+                    |primitives|::push_work(
+                        stack,
+                        |primitives|::WORK_STATIC_TYPE,
+                        |relocation|::PageHandle { arena_index: first_handle + offset, generation: generation },
+                        owner_sym,
+                        resolved
+                    );
+                    walk_static_span(first_handle, total, offset + 1u32, generation, owner_sym, stack, resolved)
+                }
+            };
+        }
+    }
+
     machine push_interface_arg_span(
         tables: @|trees|::SyntaxTreeTables,
         span_handles: |relocation|::PageHandleSpan,
@@ -4269,45 +4425,77 @@ public machine resolve_machine_header_with_stack(
                     match top_index < stack_items.length {
                         false -> {},
                         true -> {
+                            let item_kind: u8 = stack_items[top_index].kind;
                             let type_reference: |relocation|::PageHandle = stack_items[top_index].handle;
                             let slot: u64 = (type_reference.arena_index -| 1u32) as u64;
-                            match type_reference.arena_index == 0u32 || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length
-                                    || slot >= |resolved_syntax_side_table|::EXPRESSION_SLOT_LIMIT {
-                                true -> {},
-                                false -> {
-                                    let resolved_symbol: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, slot);
-                                    match exposes_private_symbol(resolved, resolved_symbol) {
-                                        true ->
-                                            |primitives|::record_refusal(
-                                                resolved,
-                                                REFUSAL_PRIVATE_INTERFACE,
-                                                span.start as u64,
-                                                span.end as u64,
-                                                resolved_symbol,
-                                                SYMBOL_NONE
-                                            ),
+                            match item_kind == |primitives|::WORK_STATIC_TYPE {
+                                true ->
+                                    match type_reference.arena_index == 0u32 || slot >= (tables.expressions.static_count as u64) || slot >= tables.expressions.static_arguments.length {
+                                        true -> {},
                                         false ->
-                                            match |types|::tref_nodes_get(@tables.type_references, slot) {
-                                                |types|::TypeReferenceNode::Named { .. } -> {},
-                                                |types|::TypeReferenceNode::Unit -> {},
-                                                |types|::TypeReferenceNode::SomeOpening { .. } -> {},
-                                                |types|::TypeReferenceNode::ConstExpression { .. } -> {},
-                                                |types|::TypeReferenceNode::StaticSelection { .. } -> {},
-                                                |types|::TypeReferenceNode::ConstructorCarrier { .. } -> {},
-                                                |types|::TypeReferenceNode::Callable { .. } -> {},
-                                                |types|::TypeReferenceNode::Reference { referee,.. } ->
-                                                    |primitives|::push_work(stack, |primitives|::WORK_TYPE, referee, owner_sym, resolved),
-                                                |types|::TypeReferenceNode::Slice { element_type } ->
-                                                    |primitives|::push_work(stack, |primitives|::WORK_TYPE, element_type, owner_sym, resolved),
-                                                |types|::TypeReferenceNode::FixedArray { element_type,.. } ->
-                                                    |primitives|::push_work(stack, |primitives|::WORK_TYPE, element_type, owner_sym, resolved),
-                                                |types|::TypeReferenceNode::Constrained { base_type,.. } ->
-                                                    |primitives|::push_work(stack, |primitives|::WORK_TYPE, base_type, owner_sym, resolved),
-                                                |types|::TypeReferenceNode::Generic { arguments,.. } ->
-                                                    push_interface_arg_span(tables, arguments, owner_sym, stack, resolved)
+                                            match |exprs|::expr_static_arguments_get(@tables.expressions, slot) {
+                                                |exprs|::StaticMachineArgument::TypeReference { type_reference as inner_ref } ->
+                                                    |primitives|::push_work(stack, |primitives|::WORK_TYPE, inner_ref, owner_sym, resolved),
+                                                |exprs|::StaticMachineArgument::Name { application,.. } -> {
+                                                    let static_sym: u32 = |resolved_syntax_side_table|::static_syms_get(resolved, slot);
+                                                    match exposes_private_symbol(resolved, static_sym) {
+                                                        true ->
+                                                            |primitives|::record_refusal(
+                                                                resolved,
+                                                                REFUSAL_PRIVATE_INTERFACE,
+                                                                span.start as u64,
+                                                                span.end as u64,
+                                                                static_sym,
+                                                                SYMBOL_NONE
+                                                            ),
+                                                        false -> push_interface_static_span(tables, application.arguments, owner_sym, stack, resolved)
+                                                    }
+                                                },
+                                                |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> {},
+                                                |exprs|::StaticMachineArgument::ConstLiteral { .. } -> {}
                                             }
-                                    };
-                                }
+                                    },
+                                false ->
+                                    match type_reference.arena_index == 0u32 || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length
+                                            || slot >= |resolved_syntax_side_table|::EXPRESSION_SLOT_LIMIT {
+                                        true -> {},
+                                        false -> {
+                                            let resolved_symbol: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, slot);
+                                            match exposes_private_symbol(resolved, resolved_symbol) {
+                                                true ->
+                                                    |primitives|::record_refusal(
+                                                        resolved,
+                                                        REFUSAL_PRIVATE_INTERFACE,
+                                                        span.start as u64,
+                                                        span.end as u64,
+                                                        resolved_symbol,
+                                                        SYMBOL_NONE
+                                                    ),
+                                                false ->
+                                                    match |types|::tref_nodes_get(@tables.type_references, slot) {
+                                                        |types|::TypeReferenceNode::Named { .. } -> {},
+                                                        |types|::TypeReferenceNode::Unit -> {},
+                                                        |types|::TypeReferenceNode::SomeOpening { .. } -> {},
+                                                        |types|::TypeReferenceNode::ConstExpression { .. } -> {},
+                                                        |types|::TypeReferenceNode::StaticSelection { selection } ->
+                                                            |primitives|::push_work(stack, |primitives|::WORK_STATIC_TYPE, selection, owner_sym, resolved),
+                                                        |types|::TypeReferenceNode::ConstructorCarrier { selection } ->
+                                                            |primitives|::push_work(stack, |primitives|::WORK_STATIC_TYPE, selection, owner_sym, resolved),
+                                                        |types|::TypeReferenceNode::Callable { .. } -> {},
+                                                        |types|::TypeReferenceNode::Reference { referee,.. } ->
+                                                            |primitives|::push_work(stack, |primitives|::WORK_TYPE, referee, owner_sym, resolved),
+                                                        |types|::TypeReferenceNode::Slice { element_type } ->
+                                                            |primitives|::push_work(stack, |primitives|::WORK_TYPE, element_type, owner_sym, resolved),
+                                                        |types|::TypeReferenceNode::FixedArray { element_type,.. } ->
+                                                            |primitives|::push_work(stack, |primitives|::WORK_TYPE, element_type, owner_sym, resolved),
+                                                        |types|::TypeReferenceNode::Constrained { base_type,.. } ->
+                                                            |primitives|::push_work(stack, |primitives|::WORK_TYPE, base_type, owner_sym, resolved),
+                                                        |types|::TypeReferenceNode::Generic { arguments,.. } ->
+                                                            push_interface_arg_span(tables, arguments, owner_sym, stack, resolved)
+                                                    }
+                                            };
+                                        }
+                                    }
                             };
                             drain_interface_stack(tables, span, owner_sym, stack, resolved, fuel - 1u64)
                         }
