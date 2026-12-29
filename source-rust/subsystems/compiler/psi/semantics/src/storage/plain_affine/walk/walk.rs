@@ -830,9 +830,7 @@ pub(super) fn walk(
         reference_candidates,
         &arena.backing,
         &mut arena.live,
-        walks
-            .and_then(|walks| walks.analyses)
-            .and_then(|analyses| analyses.tile_summary(analyses.machine_slots().slot(machine.id)?)),
+        walks.and_then(MachineAffine::tile_summary),
     )?;
     arena.borrowed_headers.clear();
     arena.borrowed_headers.extend(

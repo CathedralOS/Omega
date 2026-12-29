@@ -381,3 +381,20 @@ fn recursive_and_dynamic_calls_use_general_machine_plan() {
     module.machines[0] = machine(ROOT, vec![dynamic]);
     assert_tile_parity(&module, false);
 }
+
+#[test]
+fn local_edits_discard_only_the_edited_tile() {
+    let mut module = affine_module();
+    let mut analyses = ModuleAnalyses::new(&module).unwrap();
+    analyses.prepare_tiles(false);
+    assert!(analyses.tile_summary(0).is_some());
+    let reusable = analyses.into_reusable();
+    module.machines[0] = machine(ROOT, Vec::new());
+    let rebound = ModuleAnalyses::from_reusable_split(&module, reusable, &[0], &[]).unwrap();
+    assert!(rebound.tile_summary(0).is_none());
+    assert!(rebound.tile_summary(1).is_some());
+    assert_eq!(
+        answers(&rebound.affine(id(ROOT)).unwrap()),
+        alone(&module, ROOT)
+    );
+}

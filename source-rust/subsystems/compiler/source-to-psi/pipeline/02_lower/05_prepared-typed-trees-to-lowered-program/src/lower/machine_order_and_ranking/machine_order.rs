@@ -239,6 +239,35 @@ impl<'m> ModuleWalks<'m> {
         }
     }
 
+    pub(crate) fn plan_reference_wave<Output: Send>(
+        &self,
+        slots: &[usize],
+        parallel: bool,
+        plan: impl Fn(
+            usize,
+            Option<&terminal_semantics::reference_ends::Candidates>,
+            Option<&terminal_semantics::reference_ends::ReferenceHistory<'_>>,
+        ) -> Output
+        + Sync,
+    ) -> Result<Vec<Output>, terminal_semantics::reference_ends::Error> {
+        let ids: Vec<_> = slots
+            .iter()
+            .map(|&slot| self.module.machines[slot].id)
+            .collect();
+        if let Some(analyses) = &self.analyses {
+            let wave = terminal_semantics::reference_ends::CandidateWave::new(analyses, ids)?;
+            return wave.map_nonempty(parallel, |slot, candidates, history| {
+                plan(slot, Some(candidates), history)
+            });
+        }
+        // Without a unique module index preserve the ordinary identity refusal.
+        let candidates = self.reference_end_candidates_for(Some(&ids))?;
+        Ok(slots
+            .iter()
+            .map(|&slot| plan(slot, candidates.get(self.module.machines[slot].id), None))
+            .collect())
+    }
+
     /// The reference-end candidates of every machine, or only those listed in
     /// `only_machines` when `Some`.
     pub(crate) fn reference_end_candidates_for(

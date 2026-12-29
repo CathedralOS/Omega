@@ -854,13 +854,7 @@ fn storage_plan(
 ) -> Checked<StorageStepPlan> {
     let module = walks.module();
     let walks = walks.affine(machine.id);
-    let plan = walks.and_then(|walks| {
-        if with_claims {
-            walks.plan_with_claims()
-        } else {
-            walks.plan()
-        }
-    });
+    let plan = walks.and_then(|walks| walks.plan_for_publication(with_claims));
     let plan = match plan {
         Ok(plan) => plan,
         Err(terminal_semantics::plain_affine::Error::MissingActiveCase {

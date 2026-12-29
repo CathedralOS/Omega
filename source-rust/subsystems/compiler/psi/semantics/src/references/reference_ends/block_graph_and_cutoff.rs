@@ -199,6 +199,38 @@ impl<'a> CandidateWave<'a> {
         machine_candidates(self.analyses, machine, prepared, &flow, analysis, scratch)
     }
 
+    /// Consume each candidate set beside its prepared history. The callback
+    /// cannot retain the history across machines or across a module edit.
+    pub fn map_nonempty<Output: Send>(
+        &self,
+        parallel: bool,
+        plan: impl Fn(usize, &Candidates, Option<&ReferenceHistory<'_>>) -> Output + Sync,
+    ) -> Result<Vec<Output>, Error> {
+        let run = |worker: &mut Worker<'_>, slot: usize| {
+            let candidates = self.compute(worker, slot)?;
+            let output = if candidates.is_empty() {
+                None
+            } else {
+                let history = worker
+                    .0
+                    .reference_history(self.analyses.module().machines[slot].id);
+                Some(plan(slot, &candidates, history.as_ref()))
+            };
+            worker.0.release_storage_snapshots();
+            Ok(output)
+        };
+        let results = if parallel {
+            crate::ordered_work::map_in_order(self.active.to_vec(), || self.worker(), run)
+        } else {
+            let mut worker = self.worker();
+            self.active
+                .iter()
+                .map(|&slot| run(&mut worker, slot))
+                .collect()
+        };
+        results.into_iter().filter_map(Result::transpose).collect()
+    }
+
     /// None distinguishes an unrequested machine from an empty, checked set.
     pub fn for_machine(
         &self,
