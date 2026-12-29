@@ -10367,3 +10367,354 @@ public machine test_compact_linked_tape_shrinks_and_preserves_execution()
     |support|::require_true(tape_bytes[|tape|::ENTRY_STUB_BYTES] == 97u8 && tape_bytes[|tape|::ENTRY_STUB_BYTES + 15u64] == 107u8);
     |support|::assert_full_tape_halts_with_exit(@tape_bytes[..], compacted.final_length, @empty_stdin[..], expected_exit);
 }
+
+public machine test_bound_core_resident_zero_and_copy_bytes()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable function_entry: |bound|::BoundFunctionEntry;
+    function_entry.spill_slot_count = 3u64;
+    function_entry.frame_size_bytes = 32u64;
+    mutable target: |tape|::Tape;
+    mutable code: [u8; 8192];
+    target.writing = true;
+    |tape|::immediate(@mutable target, @mutable code[..], 1u8, |tape|::FRAME_STACK_ORIGIN +% 32u64);
+
+    let zero_buf: u64 = |tape|::FRAME_STACK_ORIGIN +% 64u64;
+    let copy_src: u64 = |tape|::FRAME_STACK_ORIGIN +% 128u64;
+    let copy_dst: u64 = |tape|::FRAME_STACK_ORIGIN +% 192u64;
+
+    // 1. BOUND_OP_CORE_RESIDENT_ZERO_BYTES (79u8):
+    //    Write 16 non-zero bytes [1..16] into zero_buf, zero middle slice
+    //    [zero_buf + 2 .. zero_buf + 13) (len = 11: 8B word + 3B tail),
+    //    and exercise len == 0 no-op with dst == 0.
+    let seed_zero_bytes: [u8; 16] = [
+        11u8, 22u8, 33u8, 44u8, 55u8, 66u8, 77u8, 88u8, 99u8, 111u8, 122u8, 133u8, 144u8, 155u8, 166u8, 177u8
+    ];
+    |support|::emit_store_bytes_to_memory(@mutable target, @mutable code[..], zero_buf, @seed_zero_bytes[..], 0u64);
+    let zero_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |bound|::BOUND_OP_CORE_RESIDENT_ZERO_BYTES,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        source_left_preg: 16u8,
+        source_right_preg: 17u8,
+        source_third_preg: |bound|::PHYS_REG_NONE,
+        ..
+    };
+    // Zero middle slice (offset 2, len 11).
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, zero_buf +% 2u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, 11u64);
+    |support|::require_true(|support|::emit_without_traps(@mutable target, @mutable code[..], @function_entry, @zero_op));
+    // Zero len == 0 at address 0 (must not read/write memory or trap).
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, 0u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, 0u64);
+    |support|::require_true(|support|::emit_without_traps(@mutable target, @mutable code[..], @function_entry, @zero_op));
+    // Verify prefix [0..2) untouched, middle [2..13) zeroed, suffix [13..16) untouched.
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, zero_buf +% 1u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_equal(@mutable target, @mutable code[..], 19u8, 22u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, zero_buf +% 2u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_zero(@mutable target, @mutable code[..], 19u8);
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, zero_buf +% 10u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_zero(@mutable target, @mutable code[..], 19u8);
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, zero_buf +% 12u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_zero(@mutable target, @mutable code[..], 19u8);
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, zero_buf +% 13u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_equal(@mutable target, @mutable code[..], 19u8, 155u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, zero_buf +% 15u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_equal(@mutable target, @mutable code[..], 19u8, 177u64);
+
+    // 2. BOUND_OP_CORE_RESIDENT_COPY_BYTES (80u8):
+    //    Non-overlapping copy (len 11), overlapping backward copy (dst = src + 3, len 11;
+    //    and dst = src + 1, len 10), overlapping forward copy (dst = src - 3, len 11),
+    //    self-copy, and len == 0 no-op with src = dst = 0.
+    let copy_pattern: [u8; 16] = [
+        10u8, 20u8, 30u8, 40u8, 50u8, 60u8, 70u8, 80u8, 90u8, 100u8, 110u8, 120u8, 130u8, 140u8, 150u8, 160u8
+    ];
+    |support|::emit_store_bytes_to_memory(@mutable target, @mutable code[..], copy_src, @copy_pattern[..], 0u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, copy_dst +% 11u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 3u8, 238u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::STOREB, 18u8, 3u8);
+    let copy_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |bound|::BOUND_OP_CORE_RESIDENT_COPY_BYTES,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        source_left_preg: 16u8,
+        source_right_preg: 17u8,
+        source_third_preg: 20u8,
+        ..
+    };
+    // 2a. Non-overlapping copy: copy_src[0..11) -> copy_dst[0..11).
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, copy_src);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, copy_dst);
+    |tape|::immediate(@mutable target, @mutable code[..], 20u8, 11u64);
+    |support|::require_true(|support|::emit_without_traps(@mutable target, @mutable code[..], @function_entry, @copy_op));
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, copy_dst);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_equal(@mutable target, @mutable code[..], 19u8, 10u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, copy_dst +% 10u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_equal(@mutable target, @mutable code[..], 19u8, 110u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, copy_dst +% 11u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_equal(@mutable target, @mutable code[..], 19u8, 238u64);
+
+    // 2b. Overlapping backward copy (dst > src): copy_src[0..11) -> copy_src[3..14).
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, copy_src);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, copy_src +% 3u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 20u8, 11u64);
+    |support|::require_true(|support|::emit_without_traps(@mutable target, @mutable code[..], @function_entry, @copy_op));
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, copy_src +% 3u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_equal(@mutable target, @mutable code[..], 19u8, 10u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, copy_src +% 13u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_equal(@mutable target, @mutable code[..], 19u8, 110u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, copy_src +% 14u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_equal(@mutable target, @mutable code[..], 19u8, 150u64);
+
+    // 2c. Overlapping forward copy (dst < src): copy_src[3..14) -> copy_src[0..11).
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, copy_src +% 3u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, copy_src);
+    |tape|::immediate(@mutable target, @mutable code[..], 20u8, 11u64);
+    |support|::require_true(|support|::emit_without_traps(@mutable target, @mutable code[..], @function_entry, @copy_op));
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, copy_src);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_equal(@mutable target, @mutable code[..], 19u8, 10u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, copy_src +% 10u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_equal(@mutable target, @mutable code[..], 19u8, 110u64);
+
+    // 2d. Minimal 1-byte backward overlap (len = 10, word + 2B tail): copy_src[0..10) -> copy_src[1..11).
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, copy_src);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, copy_src +% 1u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 20u8, 10u64);
+    |support|::require_true(|support|::emit_without_traps(@mutable target, @mutable code[..], @function_entry, @copy_op));
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, copy_src +% 1u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_equal(@mutable target, @mutable code[..], 19u8, 10u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, copy_src +% 10u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_equal(@mutable target, @mutable code[..], 19u8, 100u64);
+
+    // 2e. Self-copy and len == 0 no-op at address 0.
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, copy_src);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, copy_src);
+    |tape|::immediate(@mutable target, @mutable code[..], 20u8, 10u64);
+    |support|::require_true(|support|::emit_without_traps(@mutable target, @mutable code[..], @function_entry, @copy_op));
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, 0u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, 0u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 20u8, 0u64);
+    |support|::require_true(|support|::emit_without_traps(@mutable target, @mutable code[..], @function_entry, @copy_op));
+
+    // 2f. Spilled-operand reload for both COPY_BYTES and ZERO_BYTES.
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, copy_src +% 1u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, copy_dst);
+    |tape|::immediate(@mutable target, @mutable code[..], 20u8, 4u64);
+    |support|::require_true(|frame|::write_home(@mutable target, @mutable code[..], @function_entry, |bound|::PHYS_REG_NONE, 1u16, 16u8));
+    |support|::require_true(|frame|::write_home(@mutable target, @mutable code[..], @function_entry, |bound|::PHYS_REG_NONE, 2u16, 17u8));
+    |support|::require_true(|frame|::write_home(@mutable target, @mutable code[..], @function_entry, |bound|::PHYS_REG_NONE, 3u16, 20u8));
+    let spilled_copy_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |bound|::BOUND_OP_CORE_RESIDENT_COPY_BYTES,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        source_left_preg: |bound|::PHYS_REG_NONE,
+        source_left_spill_slot: 1u16,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        source_right_spill_slot: 2u16,
+        source_third_preg: |bound|::PHYS_REG_NONE,
+        source_third_spill_slot: 3u16,
+        ..
+    };
+    |support|::require_true(|support|::emit_without_traps(@mutable target, @mutable code[..], @function_entry, @spilled_copy_op));
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, copy_dst +% 3u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_equal(@mutable target, @mutable code[..], 19u8, 40u64);
+    let spilled_zero_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |bound|::BOUND_OP_CORE_RESIDENT_ZERO_BYTES,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        source_left_preg: |bound|::PHYS_REG_NONE,
+        source_left_spill_slot: 2u16,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        source_right_spill_slot: 3u16,
+        source_third_preg: |bound|::PHYS_REG_NONE,
+        ..
+    };
+    |support|::require_true(|support|::emit_without_traps(@mutable target, @mutable code[..], @function_entry, @spilled_zero_op));
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, copy_dst +% 3u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |support|::emit_assert_register_zero(@mutable target, @mutable code[..], 19u8);
+    |support|::halt_zero_and_assert_full_tape_ok(@mutable target, @mutable code[..]);
+}
+
+public machine test_bound_core_resident_encode_and_compact()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    // 3. End-to-end encode_program + compact_linked_tape with BOTH opcodes
+    //    across multiple blocks so post-link compaction pools repeated
+    //    constants (`74565`, `999`), strictly shrinks the tape, and relocates
+    //    every internal loop/branch target inside both CORE_RESIDENT ops.
+    mutable fixture: |support|::BoundProgramFixture;
+    |support|::init_alpha_fixture(@mutable fixture, 1u64, 1u64, 3u64, 29u64);
+    fixture.functions[0u64] = |support|::function_basic(1u64, 1u64, 0u64, 3u64);
+    fixture.functions[0u64].spill_slot_count = 4u64;
+    fixture.functions[0u64].frame_size_bytes = 32u64;
+    // Block 0 (block_id 1): init buffer, perform overlapping COPY_BYTES, repeat constants -> jump to block 2.
+    fixture.blocks[0u64] = |support|::block_span(1u64, 0u64, 10u64);
+    // R16 = frame base (32 bytes); store 2 words:
+    //   [10, 20, 30, 40, 50, 60, 70, 80] and [90, 100, 110, 120, 130, 140, 50, 60].
+    fixture.instructions[0u64] = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_FRAME_ADDRESS,
+        destination_preg: 16u8,
+        source_left_preg: |bound|::PHYS_REG_NONE,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        memory_offset: 0u32,
+        ..
+    };
+    fixture.instructions[1u64] = |support|::instruction_immediate(|machine_forms|::OP_MOV_IMM64, 17u8, 5784376957523072010u64);
+    fixture.instructions[2u64] = |support|::instruction_immediate(|machine_forms|::OP_MOV_IMM64, 18u8, 4337683883105346650u64);
+    fixture.instructions[3u64] = |support|::instruction_memory(|machine_forms|::OP_STORE_MEM, |bound|::PHYS_REG_NONE, 16u8, 17u8, 0u32, 8u8);
+    fixture.instructions[4u64] = |support|::instruction_memory(|machine_forms|::OP_STORE_MEM, |bound|::PHYS_REG_NONE, 16u8, 18u8, 8u32, 8u8);
+    fixture.instructions[5u64] = |support|::instruction_immediate(|machine_forms|::OP_MOV_IMM64, 24u8, 74565u64);
+    fixture.instructions[6u64] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_ADD_RI, |machine_forms|::ARITH_WRAPPING, 24u8, 24u8, 999u64);
+    // Overlapping backward COPY_BYTES: src = R16, dst = R16 + 3, len = 11.
+    fixture.instructions[7u64] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_ADD_RI, |machine_forms|::ARITH_WRAPPING, 19u8, 16u8, 3u64);
+    fixture.instructions[8u64] = |support|::instruction_immediate(|machine_forms|::OP_MOV_IMM64, 20u8, 11u64);
+    fixture.instructions[9u64] = |bound|::BoundInstructionEntry {
+        opcode: |bound|::BOUND_OP_CORE_RESIDENT_COPY_BYTES,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        source_left_preg: 16u8,
+        source_right_preg: 19u8,
+        source_third_preg: 20u8,
+        ..
+    };
+    fixture.terminators[0u64] = |support|::terminator_jump(|machine_forms|::TERM_JUMP, 2u64);
+
+    // Block 1 (block_id 2): ZERO_BYTES [4..13) + repeat constants -> jump to block 3.
+    fixture.blocks[1u64] = |support|::block_span(2u64, 10u64, 5u64);
+    fixture.instructions[10u64] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_ADD_RI, |machine_forms|::ARITH_WRAPPING, 21u8, 16u8, 4u64);
+    fixture.instructions[11u64] = |support|::instruction_immediate(|machine_forms|::OP_MOV_IMM64, 22u8, 9u64);
+    fixture.instructions[12u64] = |bound|::BoundInstructionEntry {
+        opcode: |bound|::BOUND_OP_CORE_RESIDENT_ZERO_BYTES,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        source_left_preg: 21u8,
+        source_right_preg: 22u8,
+        source_third_preg: |bound|::PHYS_REG_NONE,
+        ..
+    };
+    fixture.instructions[13u64] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_SUB_RI, |machine_forms|::ARITH_WRAPPING, 24u8, 24u8, 74565u64);
+    fixture.instructions[14u64] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_SUB_RI, |machine_forms|::ARITH_WRAPPING, 24u8, 24u8, 999u64);
+    fixture.terminators[1u64] = |support|::terminator_jump(|machine_forms|::TERM_JUMP, 3u64);
+
+    // Block 2 (block_id 3): repeat constants (net 0) + sum bytes at offsets 3, 4, 12, 13, 14 -> 170.
+    fixture.blocks[2u64] = |support|::block_span(3u64, 15u64, 14u64);
+    fixture.instructions[15u64] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_ADD_RI, |machine_forms|::ARITH_WRAPPING, 24u8, 24u8, 74565u64);
+    fixture.instructions[16u64] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_ADD_RI, |machine_forms|::ARITH_WRAPPING, 24u8, 24u8, 999u64);
+    fixture.instructions[17u64] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_SUB_RI, |machine_forms|::ARITH_WRAPPING, 24u8, 24u8, 74565u64);
+    fixture.instructions[18u64] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_SUB_RI, |machine_forms|::ARITH_WRAPPING, 24u8, 24u8, 999u64);
+    fixture.instructions[19u64] = |support|::instruction_memory(|machine_forms|::OP_LOAD_MEM, 26u8, 16u8, |bound|::PHYS_REG_NONE, 3u32, 1u8);
+    fixture.instructions[20u64] = |support|::instruction_memory(|machine_forms|::OP_LOAD_MEM, 27u8, 16u8, |bound|::PHYS_REG_NONE, 4u32, 1u8);
+    fixture.instructions[21u64] = |support|::instruction_memory(|machine_forms|::OP_LOAD_MEM, 28u8, 16u8, |bound|::PHYS_REG_NONE, 12u32, 1u8);
+    fixture.instructions[22u64] = |support|::instruction_memory(|machine_forms|::OP_LOAD_MEM, 29u8, 16u8, |bound|::PHYS_REG_NONE, 13u32, 1u8);
+    fixture.instructions[23u64] = |support|::instruction_memory(|machine_forms|::OP_LOAD_MEM, 30u8, 16u8, |bound|::PHYS_REG_NONE, 14u32, 1u8);
+    fixture.instructions[24u64] = |support|::instruction_auxiliary(|machine_forms|::OP_ADD_RR, |machine_forms|::ARITH_WRAPPING, 26u8, 26u8, 27u8);
+    fixture.instructions[25u64] = |support|::instruction_auxiliary(|machine_forms|::OP_ADD_RR, |machine_forms|::ARITH_WRAPPING, 26u8, 26u8, 28u8);
+    fixture.instructions[26u64] = |support|::instruction_auxiliary(|machine_forms|::OP_ADD_RR, |machine_forms|::ARITH_WRAPPING, 26u8, 26u8, 29u8);
+    fixture.instructions[27u64] = |support|::instruction_auxiliary(|machine_forms|::OP_ADD_RR, |machine_forms|::ARITH_WRAPPING, 26u8, 26u8, 30u8);
+    fixture.instructions[28u64] = |support|::instruction_auxiliary(|machine_forms|::OP_ADD_RR, |machine_forms|::ARITH_WRAPPING, 26u8, 26u8, 24u8);
+    fixture.terminators[2u64] = |support|::terminator_value(|machine_forms|::TERM_RETURN_VALUE, 26u8);
+
+    mutable tape_bytes: [u8; 4096];
+    let uncompacted_length: u64 = |support|::encode_program_ready_length("", @fixture, @mutable tape_bytes[..]);
+    let empty_stdin: [u8; 0] = [];
+    |support|::assert_full_tape_halts_with_exit(@tape_bytes[..], uncompacted_length, @empty_stdin[..], 170u64);
+
+    let code_start: u64 = |tape|::ENTRY_STUB_BYTES;
+    let instruction_count: u64 = |encoding|::count_alpha_tape_instructions(@tape_bytes[..uncompacted_length], code_start, uncompacted_length);
+    |support|::require_true(instruction_count > 0u64 && instruction_count < 1024u64);
+    mutable old_offsets: [u64; 1024];
+    mutable new_offsets: [u64; 1024];
+    mutable target_flags: [u8; 1024];
+    let compacted: |encoding|::CompactTapeOutcome = |encoding|::compact_linked_tape(
+        @mutable tape_bytes[..uncompacted_length],
+        code_start,
+        uncompacted_length,
+        @mutable old_offsets[..],
+        @mutable new_offsets[..],
+        @mutable target_flags[..]
+    );
+    |support|::require_true(compacted.compacted && compacted.final_length < uncompacted_length);
+    |support|::assert_full_tape_halts_with_exit(@tape_bytes[..], compacted.final_length, @empty_stdin[..], 170u64);
+}
+
+public machine test_bound_core_resident_rejections_and_trap()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable function_entry: |bound|::BoundFunctionEntry;
+    let zero_buf: u64 = |tape|::FRAME_STACK_ORIGIN +% 32u64;
+    let empty_stdin: [u8; 0] = [];
+    let zero_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |bound|::BOUND_OP_CORE_RESIDENT_ZERO_BYTES,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        source_left_preg: 16u8,
+        source_right_preg: 17u8,
+        source_third_preg: |bound|::PHYS_REG_NONE,
+        ..
+    };
+
+    // 4. Negative twins: invalid operand shapes/registers fail closed with 0 bytes emitted.
+    mutable rejected_tape: |tape|::Tape;
+    mutable scratch_code: [u8; 64];
+    let bad_zero_dst: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |bound|::BOUND_OP_CORE_RESIDENT_ZERO_BYTES,
+        destination_preg: 16u8,
+        source_left_preg: 16u8,
+        source_right_preg: 17u8,
+        source_third_preg: |bound|::PHYS_REG_NONE,
+        ..
+    };
+    let bad_zero_third: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |bound|::BOUND_OP_CORE_RESIDENT_ZERO_BYTES,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        source_left_preg: 16u8,
+        source_right_preg: 17u8,
+        source_third_preg: 18u8,
+        ..
+    };
+    let bad_copy_missing_third: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |bound|::BOUND_OP_CORE_RESIDENT_COPY_BYTES,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        source_left_preg: 16u8,
+        source_right_preg: 17u8,
+        source_third_preg: |bound|::PHYS_REG_NONE,
+        ..
+    };
+    let bad_copy_reg: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |bound|::BOUND_OP_CORE_RESIDENT_COPY_BYTES,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        source_left_preg: 32u8,
+        source_right_preg: 17u8,
+        source_third_preg: 18u8,
+        ..
+    };
+    |support|::require_true(!|support|::emit_without_traps(@mutable rejected_tape, @mutable scratch_code[..], @function_entry, @bad_zero_dst));
+    |support|::require_true(!|support|::emit_without_traps(@mutable rejected_tape, @mutable scratch_code[..], @function_entry, @bad_zero_third));
+    |support|::require_true(!|support|::emit_without_traps(@mutable rejected_tape, @mutable scratch_code[..], @function_entry, @bad_copy_missing_third));
+    |support|::require_true(!|support|::emit_without_traps(@mutable rejected_tape, @mutable scratch_code[..], @function_entry, @bad_copy_reg));
+    |support|::require_true(rejected_tape.length == 0u64);
+
+    // 5. Runtime negative twin: huge/negative length (`>= 2^63`) traps cleanly.
+    mutable trap_tape: |tape|::Tape;
+    mutable trap_code: [u8; 512];
+    trap_tape.writing = true;
+    |tape|::immediate(@mutable trap_tape, @mutable trap_code[..], 16u8, zero_buf);
+    |tape|::immediate(@mutable trap_tape, @mutable trap_code[..], 17u8, 9223372036854775808u64);
+    |support|::require_true(|support|::emit_without_traps(@mutable trap_tape, @mutable trap_code[..], @function_entry, @zero_op));
+    |support|::emit_halt_zero(@mutable trap_tape, @mutable trap_code[..]);
+    |support|::assert_full_tape_traps(@trap_code[..], trap_tape.length, @empty_stdin[..]);
+}
