@@ -2,7 +2,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 use {native_image}/imports_and_thunks.omg;
-use emit_pipeline.omg as pipeline;
+use hosted_emit_pipeline.omg as pipeline;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_image_elf}/static_executable.omg as elf_static;
 use {image_pe}/emit_pe.omg as pe_emit;
@@ -934,9 +934,7 @@ machine finalize_pe_coff_image(
         text_byte_length: text_length,
         text_file_offset: text_raw,
         entry_address: entry_rva as u64,
-        image_byte_length: final_bytes,
-        pcc_text_byte_length: 0u64,
-        pcc_witness_byte_length: 0u64
+        image_byte_length: final_bytes
     }
 }
 
@@ -1431,7 +1429,7 @@ machine pad_macho_bind_opcodes(
     outcome
 }
 
-machine emit_container(
+public machine emit_container(
     functions: @[|physical|::PhysicalStackFunction],
     function_offsets: @[u32],
     slot_calls: @[|imports_and_thunks|::SlotCallSite],
@@ -1504,7 +1502,7 @@ machine elf_has_non_syscall_import(
     }
 }
 
-machine emit_container_with_unwind(
+public machine emit_container_with_unwind(
     functions: @[|physical|::PhysicalStackFunction],
     function_offsets: @[u32],
     slot_calls: @[|imports_and_thunks|::SlotCallSite],
@@ -1564,8 +1562,8 @@ machine emit_container_with_unwind(
                         0u64,
                         16u64
                     );
-                    match emitted.status {
-                        |elf_static|::ELF_OK -> {
+                    match {
+                        emitted.status == |elf_static|::ELF_OK -> {
                             let elf_symbol_capacity: u64 = container_scratch.length / 2u64;
                             let elf_str_capacity: u64 = container_scratch.length - elf_symbol_capacity;
                             let elf_symbols: LocalSymtabCounts = build_elf64_local_symtab(
@@ -1602,12 +1600,11 @@ machine emit_container_with_unwind(
                                 text_byte_length: text_length,
                                 text_file_offset: emitted.sections.text_offset,
                                 entry_address: emitted.entry_address,
-                                image_byte_length: final_bytes,
-                                pcc_text_byte_length: 0u64,
-                                pcc_witness_byte_length: 0u64
+                                image_byte_length: final_bytes
                             }
                         },
-                        |elf_static|::ELF_ERR_BUFFER_TOO_SMALL -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
+                        emitted.status == |elf_static|::ELF_ERR_BUFFER_TOO_SMALL ->
+                            |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
                         _ -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)
                     }
                 }
@@ -1955,8 +1952,8 @@ machine emit_container_with_unwind(
                         macho_platform,
                         image_output
                     );
-                    match emitted.status {
-                        |macho_emit|::EMIT_OK ->
+                    match {
+                        emitted.status == |macho_emit|::EMIT_OK ->
                             |pipeline|::EmittedNativeImage {
                                 admitted: true,
                                 status: |pipeline|::EMIT_OK,
@@ -1968,11 +1965,10 @@ machine emit_container_with_unwind(
                                 text_byte_length: text_length,
                                 text_file_offset: emitted.plan.text_offset,
                                 entry_address: emitted.plan.text_offset +% entry_offset,
-                                image_byte_length: emitted.bytes_written,
-                                pcc_text_byte_length: 0u64,
-                                pcc_witness_byte_length: 0u64
+                                image_byte_length: emitted.bytes_written
                             },
-                        |macho_emit|::EMIT_ERR_BUFFER_TOO_SMALL -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
+                        emitted.status == |macho_emit|::EMIT_ERR_BUFFER_TOO_SMALL ->
+                            |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
                         _ -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)
                     }
                 }
@@ -2044,8 +2040,8 @@ machine emit_macho_checked(
                 macho_platform,
                 image_output
             );
-            match emitted.status {
-                |macho_emit|::EMIT_OK ->
+            match {
+                emitted.status == |macho_emit|::EMIT_OK ->
                     |pipeline|::EmittedNativeImage {
                         admitted: true,
                         status: |pipeline|::EMIT_OK,
@@ -2057,11 +2053,10 @@ machine emit_macho_checked(
                         text_byte_length: text_length,
                         text_file_offset: emitted.plan.text_offset,
                         entry_address: emitted.plan.text_offset +% entry_offset,
-                        image_byte_length: emitted.bytes_written,
-                        pcc_text_byte_length: 0u64,
-                        pcc_witness_byte_length: 0u64
+                        image_byte_length: emitted.bytes_written
                     },
-                |macho_emit|::EMIT_ERR_BUFFER_TOO_SMALL -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
+                emitted.status == |macho_emit|::EMIT_ERR_BUFFER_TOO_SMALL ->
+                    |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
                 _ -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)
             }
         }

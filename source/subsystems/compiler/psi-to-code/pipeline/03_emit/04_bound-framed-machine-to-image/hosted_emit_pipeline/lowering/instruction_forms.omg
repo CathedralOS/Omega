@@ -1,4 +1,4 @@
-use emit_pipeline.omg as pipeline;
+use hosted_emit_pipeline.omg as pipeline;
 use image/text_buffer.omg as text;
 use x86/x86_memory_forms.omg as x86_bytes;
 use x86/x86_integer.omg;

@@ -1,0 +1,512 @@
+// Unit and integration tests for zero-PCC `emit_hosted_native_pipeline`:
+// - `BOUND_OP_CORE_RESIDENT_ZERO_BYTES` (79) and `BOUND_OP_CORE_RESIDENT_COPY_BYTES` (80)
+//   on both x86-64 and AArch64 (positive encoding + overlap/spill-reload + fail-closed twins)
+// - End-to-end zero-PCC hosted emission via `emit_into_mapped_slice` and fail-closed
+//   profile rejection for non-hosted profiles.
+
+use {system}/virtual_memory/virtual_memory.omg;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {native_stack_demand}/model/physical_stack.omg as physical;
+use {native_stack_demand}/stack_demand.omg as demand;
+use {native_image}/imports_and_thunks.omg;
+use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/opcodes.omg as machine_forms;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use hosted_emit_pipeline.omg as emitter;
+use image/text_buffer.omg as text;
+use x86/x86_instructions.omg as x86;
+use arm64/arm64_instructions.omg as arm64;
+
+public trait HostedEmitPipelineTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine read_le_u32(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+{
+    (bytes[offset] as u32) | ((bytes[offset + 1u64] as u32) << 8u32) | ((bytes[offset + 2u64] as u32) << 16u32) | ((bytes[offset + 3u64] as u32) << 24u32)
+}
+
+machine initial_cursor(
+) -> |text|::EncodeCursor {
+    |text|::EncodeCursor {
+        status: |emitter|::EMIT_OK,
+        site: 0u64,
+        text_len: 0u64,
+        encoded_count: 0u64
+    }
+}
+
+machine resident_zero_inst(
+    base_preg: u8,
+    len_preg: u8
+) -> |bound_ir|::BoundInstructionEntry {
+    |bound_ir|::BoundInstructionEntry {
+        opcode: |bound_ir|::BOUND_OP_CORE_RESIDENT_ZERO_BYTES,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: |bound_ir|::PHYS_REG_NONE,
+        source_left_preg: base_preg,
+        source_right_preg: len_preg,
+        source_third_preg: |bound_ir|::PHYS_REG_NONE,
+        ..
+    }
+}
+
+machine resident_copy_inst(
+    source_preg: u8,
+    destination_preg: u8,
+    len_preg: u8
+) -> |bound_ir|::BoundInstructionEntry {
+    |bound_ir|::BoundInstructionEntry {
+        opcode: |bound_ir|::BOUND_OP_CORE_RESIDENT_COPY_BYTES,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
+        destination_preg: |bound_ir|::PHYS_REG_NONE,
+        source_left_preg: source_preg,
+        source_right_preg: destination_preg,
+        source_third_preg: len_preg,
+        ..
+    }
+}
+
+public machine test_core_resident_zero_and_copy_x86_64()
+    satisfies HostedEmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+    let no_entries: [|publication|::ExternalImportEntry; 0] = [];
+    let empty_trapping: |bound_ir|::BoundTrappingTable = |bound_ir|::BoundTrappingTable { .. };
+    let no_trapping: [|bound_ir|::TrappingInteger; 0] = [];
+    let empty_layout: |bound_ir|::ScalarCallLayout = |bound_ir|::ScalarCallLayout { .. };
+    mutable text_bytes: [u8; 512];
+    mutable scratch: |emitter|::EmitScratch = |emitter|::EmitScratch { .. };
+    mutable slot_calls: [|imports_and_thunks|::SlotCallSite; 4];
+    mutable call_patch_offsets: [u32; 4];
+    mutable calls: [|physical|::PhysicalStackCall; 4];
+
+    // 1. Positive `BOUND_OP_CORE_RESIDENT_ZERO_BYTES` with `base=rbp(5)` and `len=r10(10)` (allocatable/spill scratch).
+    let zero_ok_inst: |bound_ir|::BoundInstructionEntry = resident_zero_inst(5u8, 10u8);
+    let zero_ok: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @no_entries[..],
+        @empty_trapping,
+        @no_trapping[..],
+        empty_layout,
+        @mutable text_bytes[..],
+        true,
+        @zero_ok_inst,
+        1u64,
+        initial_cursor(),
+        @mutable scratch,
+        @mutable slot_calls[..],
+        @mutable call_patch_offsets[..],
+        @mutable calls[..]
+    );
+    // 5B movq xmm0, scratch + 54B encode_zero_bytes + 5B movq scratch, xmm0 = 64B.
+    require_ok(zero_ok.status == |emitter|::EMIT_OK && zero_ok.text_len == 64u64 && zero_ok.encoded_count == 1u64);
+    require_ok(text_bytes[0u64] == 0x66u8 && text_bytes[2u64] == 0x0Fu8 && text_bytes[3u64] == 0x6Eu8);
+    require_ok(text_bytes[59u64] == 0x66u8 && text_bytes[61u64] == 0x0Fu8 && text_bytes[62u64] == 0x7Eu8);
+
+    // 2. Positive `BOUND_OP_CORE_RESIDENT_COPY_BYTES` with spill-reload registers `(r10=10, rax=0, r11=11)` and `(r12=12, r13=13, rbp=5)`.
+    let copy_spill_regs: |bound_ir|::BoundInstructionEntry = resident_copy_inst(10u8, 0u8, 11u8);
+    let copy_ok: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @no_entries[..],
+        @empty_trapping,
+        @no_trapping[..],
+        empty_layout,
+        @mutable text_bytes[..],
+        true,
+        @copy_spill_regs,
+        2u64,
+        initial_cursor(),
+        @mutable scratch,
+        @mutable slot_calls[..],
+        @mutable call_patch_offsets[..],
+        @mutable calls[..]
+    );
+    // 10B save xmm0/xmm1 + 41B overlap/backward prefix + 60B encode_copy_bytes + 10B restore = 121B.
+    require_ok(copy_ok.status == |emitter|::EMIT_OK && copy_ok.text_len == 121u64 && copy_ok.encoded_count == 1u64);
+    // Verify overlap-check jumps: jz +96 (0x74 0x60), jz +88 (0x74 0x58), jb +26 (0x72 0x1A), jae +21 (0x73 0x15), jnz -16 (0x75 0xF0), jmp +60 (0xEB 0x3C).
+    require_ok(text_bytes[13u64] == 0x74u8 && text_bytes[14u64] == 0x60u8);
+    require_ok(text_bytes[21u64] == 0x74u8 && text_bytes[22u64] == 0x58u8);
+    require_ok(text_bytes[23u64] == 0x72u8 && text_bytes[24u64] == 0x1Au8);
+    require_ok(text_bytes[28u64] == 0x73u8 && text_bytes[29u64] == 0x15u8);
+    require_ok(text_bytes[47u64] == 0x75u8 && text_bytes[48u64] == 0xF0u8);
+    require_ok(text_bytes[49u64] == 0xEBu8 && text_bytes[50u64] == 0x3Cu8);
+
+    let copy_high_regs: |bound_ir|::BoundInstructionEntry = resident_copy_inst(12u8, 13u8, 5u8);
+    let copy_high_ok: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @no_entries[..],
+        @empty_trapping,
+        @no_trapping[..],
+        empty_layout,
+        @mutable text_bytes[..],
+        true,
+        @copy_high_regs,
+        3u64,
+        initial_cursor(),
+        @mutable scratch,
+        @mutable slot_calls[..],
+        @mutable call_patch_offsets[..],
+        @mutable calls[..]
+    );
+    require_ok(copy_high_ok.status == |emitter|::EMIT_OK && copy_high_ok.text_len == 121u64);
+
+    // 3. Negative twins (fail closed on `rsp=4`, out-of-range preg, or invalid metadata).
+    let zero_rsp: |bound_ir|::BoundInstructionEntry = resident_zero_inst(4u8, 1u8);
+    let zero_rsp_res: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @no_entries[..],
+        @empty_trapping,
+        @no_trapping[..],
+        empty_layout,
+        @mutable text_bytes[..],
+        true,
+        @zero_rsp,
+        4u64,
+        initial_cursor(),
+        @mutable scratch,
+        @mutable slot_calls[..],
+        @mutable call_patch_offsets[..],
+        @mutable calls[..]
+    );
+    require_ok(zero_rsp_res.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+
+    mutable zero_bad_dst: |bound_ir|::BoundInstructionEntry = resident_zero_inst(0u8, 1u8);
+    zero_bad_dst.destination_preg = 2u8;
+    let zero_dst_res: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @no_entries[..],
+        @empty_trapping,
+        @no_trapping[..],
+        empty_layout,
+        @mutable text_bytes[..],
+        true,
+        @zero_bad_dst,
+        5u64,
+        initial_cursor(),
+        @mutable scratch,
+        @mutable slot_calls[..],
+        @mutable call_patch_offsets[..],
+        @mutable calls[..]
+    );
+    require_ok(zero_dst_res.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
+
+    let copy_missing_third: |bound_ir|::BoundInstructionEntry = resident_copy_inst(0u8, 1u8, |bound_ir|::PHYS_REG_NONE);
+    let copy_third_res: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @no_entries[..],
+        @empty_trapping,
+        @no_trapping[..],
+        empty_layout,
+        @mutable text_bytes[..],
+        true,
+        @copy_missing_third,
+        6u64,
+        initial_cursor(),
+        @mutable scratch,
+        @mutable slot_calls[..],
+        @mutable call_patch_offsets[..],
+        @mutable calls[..]
+    );
+    require_ok(copy_third_res.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+}
+
+public machine test_core_resident_zero_and_copy_aarch64()
+    satisfies HostedEmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+    let no_entries: [|publication|::ExternalImportEntry; 0] = [];
+    let empty_trapping: |bound_ir|::BoundTrappingTable = |bound_ir|::BoundTrappingTable { .. };
+    let no_trapping: [|bound_ir|::TrappingInteger; 0] = [];
+    mutable text_bytes: [u8; 512];
+    mutable scratch: |emitter|::EmitScratch = |emitter|::EmitScratch { .. };
+    mutable slot_calls: [|imports_and_thunks|::SlotCallSite; 4];
+    mutable call_patch_offsets: [u32; 4];
+    mutable calls: [|physical|::PhysicalStackCall; 4];
+
+    // 1. Positive `BOUND_OP_CORE_RESIDENT_ZERO_BYTES` with AArch64 spill registers `(x14, x13)`.
+    let zero_ok_inst: |bound_ir|::BoundInstructionEntry = resident_zero_inst(14u8, 13u8);
+    let zero_ok: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @no_entries[..],
+        @empty_trapping,
+        @no_trapping[..],
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable text_bytes[..],
+        @zero_ok_inst,
+        1u64,
+        initial_cursor(),
+        @mutable scratch,
+        @mutable slot_calls[..],
+        @mutable call_patch_offsets[..],
+        @mutable calls[..]
+    );
+    require_ok(zero_ok.status == |emitter|::EMIT_OK && zero_ok.text_len == 124u64 && zero_ok.encoded_count == 1u64);
+
+    // 2. Positive `BOUND_OP_CORE_RESIDENT_COPY_BYTES` with AArch64 spill registers `(x14=src, x13=dst, x15=len)`.
+    let copy_ok_inst: |bound_ir|::BoundInstructionEntry = resident_copy_inst(14u8, 13u8, 15u8);
+    let copy_ok: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @no_entries[..],
+        @empty_trapping,
+        @no_trapping[..],
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable text_bytes[..],
+        @copy_ok_inst,
+        2u64,
+        initial_cursor(),
+        @mutable scratch,
+        @mutable slot_calls[..],
+        @mutable call_patch_offsets[..],
+        @mutable calls[..]
+    );
+    // 12-word overlap/backward prefix (48B) + 17-word `encode_copy_bytes_a64` (68B) = 116B.
+    require_ok(copy_ok.status == |emitter|::EMIT_OK && copy_ok.text_len == 116u64 && copy_ok.encoded_count == 1u64);
+    // Word 0: `cbz x15, +29` = 0xB400_0000 | (29 << 5) | 15 = 0xB400_03AF.
+    require_ok(read_le_u32(@text_bytes[..], 0u64) == 0xB40003AFu32);
+    // Word 11: `b +18` = 0x1400_0012.
+    require_ok(read_le_u32(@text_bytes[..], 44u64) == 0x14000012u32);
+
+    // 3. Negative twins: scratch registers `x16`/`x17`, `xzr=31`, or invalid metadata fail closed.
+    let zero_x16: |bound_ir|::BoundInstructionEntry = resident_zero_inst(16u8, 1u8);
+    let zero_x16_res: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @no_entries[..],
+        @empty_trapping,
+        @no_trapping[..],
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable text_bytes[..],
+        @zero_x16,
+        3u64,
+        initial_cursor(),
+        @mutable scratch,
+        @mutable slot_calls[..],
+        @mutable call_patch_offsets[..],
+        @mutable calls[..]
+    );
+    require_ok(zero_x16_res.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+
+    let copy_x17: |bound_ir|::BoundInstructionEntry = resident_copy_inst(0u8, 17u8, 2u8);
+    let copy_x17_res: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @no_entries[..],
+        @empty_trapping,
+        @no_trapping[..],
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable text_bytes[..],
+        @copy_x17,
+        4u64,
+        initial_cursor(),
+        @mutable scratch,
+        @mutable slot_calls[..],
+        @mutable call_patch_offsets[..],
+        @mutable calls[..]
+    );
+    require_ok(copy_x17_res.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+}
+
+public machine test_hosted_emit_end_to_end_and_profile_rejection()
+    satisfies HostedEmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable bound: |bound_ir|::BoundFramedMachineProgram = |bound_ir|::BoundFramedMachineProgram {
+        admitted: true,
+        target_arch: |bound_ir|::BOUND_ARCH_X86_64,
+        entry_machine_id: 1u64,
+        function_count: 1u64,
+        block_count: 1u64,
+        instruction_count: 2u64,
+        ..
+    };
+    let functions: [|bound_ir|::BoundFunctionEntry; 1] = [|bound_ir|::BoundFunctionEntry { machine_id: 1u64, entry_block_id: 1u64, blocks_start: 0u64, blocks_len: 1u64, spill_slot_count: 1u64, frame_size_bytes: 16u64,.. }];
+    let no_moves: [|bound_ir|::ParameterMove; 0] = [];
+    let blocks: [|bound_ir|::BoundBlockEntry; 1] = [|bound_ir|::BoundBlockEntry { block_id: 1u64, instructions_start: 0u64, instructions_len: 2u64 }];
+    // Include spilled `source_third_spill_slot == 1u16` on `COPY_BYTES` to exercise 3-GPR reload!
+    let instructions: [|bound_ir|::BoundInstructionEntry; 2] = [
+        resident_zero_inst(0u8, 1u8),
+        |bound_ir|::BoundInstructionEntry {
+            opcode: |bound_ir|::BOUND_OP_CORE_RESIDENT_COPY_BYTES,
+            register_class: |machine_forms|::REG_CLASS_GPR64,
+            destination_preg: |bound_ir|::PHYS_REG_NONE,
+            source_left_preg: 0u8,
+            source_right_preg: 1u8,
+            source_third_preg: |bound_ir|::PHYS_REG_NONE,
+            source_third_spill_slot: 1u16,
+            ..
+        }
+    ];
+    let terminators: [|bound_ir|::BoundTerminatorEntry; 1] = [|bound_ir|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_VALUE, condition_preg: 0u8,.. }];
+    let no_imports: [|publication|::ExternalImportEntry; 0] = [];
+    let no_bytes: [u8; 0] = [];
+    let no_trapping: [|bound_ir|::TrappingInteger; 0] = [];
+    let no_args: [|bound_ir|::CallArgument; 0] = [];
+
+    mutable text_bytes: [u8; 4096];
+    mutable scratch: |emitter|::EmitScratch = |emitter|::EmitScratch { .. };
+    mutable phys_fns: [|physical|::PhysicalStackFunction; 2];
+    mutable fn_offsets: [u32; 2];
+    mutable slot_calls: [|imports_and_thunks|::SlotCallSite; 2];
+    mutable call_patch_offsets: [u32; 2];
+    mutable calls: [|physical|::PhysicalStackCall; 2];
+    mutable nodes: [|demand|::VisitNode; 2];
+    mutable stack: [|demand|::DfsFrame; 2];
+    mutable path: [u64; 2];
+    mutable contributors: [u64; 2];
+    mutable block_ids: [u64; 4];
+    mutable block_offsets: [u64; 4];
+    mutable patch_text_offsets: [u64; 8];
+    mutable patch_target_blocks: [u64; 8];
+    mutable patch_kinds: [u8; 8];
+    mutable patch_cond_codes: [u8; 8];
+    mutable flags_dead_cache: [u8; 4];
+    mutable sig_scratch: [u8; 2048];
+    mutable container_scratch: [u8; 16384];
+    mutable image_output: [u8; 131072];
+    let all_opts: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
+
+    let x64_elf: |emitter|::EmittedNativeImage = |emitter|::emit_into_mapped_slice(
+        @mutable text_bytes[..],
+        @bound,
+        @no_imports[..],
+        @no_bytes[..],
+        @no_bytes[..],
+        @functions[..],
+        @no_moves[..],
+        @blocks[..],
+        @instructions[..],
+        @terminators[..],
+        @no_trapping[..],
+        @no_args[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opts,
+        @mutable scratch,
+        @mutable phys_fns[..],
+        @mutable fn_offsets[..],
+        @mutable slot_calls[..],
+        @mutable call_patch_offsets[..],
+        @mutable calls[..],
+        @mutable nodes[..],
+        @mutable stack[..],
+        @mutable path[..],
+        @mutable contributors[..],
+        @mutable block_ids[..],
+        @mutable block_offsets[..],
+        @mutable patch_text_offsets[..],
+        @mutable patch_target_blocks[..],
+        @mutable patch_kinds[..],
+        @mutable patch_cond_codes[..],
+        @mutable flags_dead_cache[..],
+        @mutable sig_scratch[..],
+        @mutable container_scratch[..],
+        @mutable image_output[..]
+    );
+    require_ok(x64_elf.admitted && x64_elf.status == |emitter|::EMIT_OK && x64_elf.image_byte_length > 0u64);
+    require_ok(image_output[0u64] == 0x7Fu8 && image_output[1u64] == 0x45u8 && image_output[2u64] == 0x4Cu8 && image_output[3u64] == 0x46u8);
+
+    // Same program on AArch64 (`PROFILE_LINUX_ARM64`) emits valid ELF64 with spilled third operand reload!
+    bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
+    let a64_elf: |emitter|::EmittedNativeImage = |emitter|::emit_into_mapped_slice(
+        @mutable text_bytes[..],
+        @bound,
+        @no_imports[..],
+        @no_bytes[..],
+        @no_bytes[..],
+        @functions[..],
+        @no_moves[..],
+        @blocks[..],
+        @instructions[..],
+        @terminators[..],
+        @no_trapping[..],
+        @no_args[..],
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        all_opts,
+        @mutable scratch,
+        @mutable phys_fns[..],
+        @mutable fn_offsets[..],
+        @mutable slot_calls[..],
+        @mutable call_patch_offsets[..],
+        @mutable calls[..],
+        @mutable nodes[..],
+        @mutable stack[..],
+        @mutable path[..],
+        @mutable contributors[..],
+        @mutable block_ids[..],
+        @mutable block_offsets[..],
+        @mutable patch_text_offsets[..],
+        @mutable patch_target_blocks[..],
+        @mutable patch_kinds[..],
+        @mutable patch_cond_codes[..],
+        @mutable flags_dead_cache[..],
+        @mutable sig_scratch[..],
+        @mutable container_scratch[..],
+        @mutable image_output[..]
+    );
+    require_ok(a64_elf.admitted && a64_elf.status == |emitter|::EMIT_OK && a64_elf.image_byte_length > 0u64);
+    require_ok(image_output[0u64] == 0x7Fu8 && image_output[1u64] == 0x45u8 && image_output[2u64] == 0x4Cu8 && image_output[3u64] == 0x46u8);
+
+    // Negative twin: non-hosted profile (`PROFILE_ALPHA_BOOTSTRAP`) fails closed!
+    let alpha_refused: |emitter|::EmittedNativeImage = |emitter|::emit_into_mapped_slice(
+        @mutable text_bytes[..],
+        @bound,
+        @no_imports[..],
+        @no_bytes[..],
+        @no_bytes[..],
+        @functions[..],
+        @no_moves[..],
+        @blocks[..],
+        @instructions[..],
+        @terminators[..],
+        @no_trapping[..],
+        @no_args[..],
+        |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
+        all_opts,
+        @mutable scratch,
+        @mutable phys_fns[..],
+        @mutable fn_offsets[..],
+        @mutable slot_calls[..],
+        @mutable call_patch_offsets[..],
+        @mutable calls[..],
+        @mutable nodes[..],
+        @mutable stack[..],
+        @mutable path[..],
+        @mutable contributors[..],
+        @mutable block_ids[..],
+        @mutable block_offsets[..],
+        @mutable patch_text_offsets[..],
+        @mutable patch_target_blocks[..],
+        @mutable patch_kinds[..],
+        @mutable patch_cond_codes[..],
+        @mutable flags_dead_cache[..],
+        @mutable sig_scratch[..],
+        @mutable container_scratch[..],
+        @mutable image_output[..]
+    );
+    require_ok(!alpha_refused.admitted && alpha_refused.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_TARGET);
+}

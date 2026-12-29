@@ -6,7 +6,7 @@ use {compiler_foundation}/optimization-selections/selections.omg as optimization
 use {native_machine_forms}/arithmetic.omg as machine_arithmetic;
 use {native_machine_forms}/opcodes.omg as machine_opcodes;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_program;
-use image/text_buffer.omg;
+use {emit_hosted_native_pipeline}/image/text_buffer.omg;
 use {image_pe}/image_pe.omg as portable_executable;
 use {image_pe}/unwind/records.omg as unwind_records;
 

@@ -1,0 +1,1338 @@
+// Zero-PCC pure-hosted Stage 04 image emission and linking over the shared
+// `hosted_blocks`, `terminators`, `frames`, `calls`, `patches`, `hosted_stack`,
+// and `container` modules.
+
+use {native_image}/imports_and_thunks.omg;
+use {native_stack_demand}/model/physical_stack.omg as physical;
+use {native_stack_demand}/stack_demand.omg as demand;
+use hosted_emit_pipeline.omg as pipeline;
+use image/hosted_blocks.omg as blocks;
+use image/text_buffer.omg as text;
+use image/patches.omg;
+use lowering/frames.omg;
+use lowering/calls.omg;
+use lowering/terminators.omg;
+use image/container.omg;
+use x86/x86_flags.omg;
+use image/hosted_stack.omg;
+use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/opcodes.omg as machine_forms;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {image_pe}/unwind/unwind.omg as pe_unwind;
+
+public machine emit_hosted_image(
+    storage: @mutable |pipeline|::HostedStorage,
+    text_store: @mutable [u8],
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    bound_functions: @[|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @[|bound_ir|::ParameterMove],
+    bound_blocks: @[|bound_ir|::BoundBlockEntry],
+    bound_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bound_argument_rows: @[|bound_ir|::CallArgument],
+    selected_profile: u8,
+    workspace: @mutable |pipeline|::EmitScratch,
+    functions: @mutable [|physical|::PhysicalStackFunction],
+    function_offsets: @mutable [u32],
+    slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
+    call_patch_offsets: @mutable [u32],
+    calls: @mutable [|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    block_ids: @mutable [u64],
+    block_offsets: @mutable [u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_condition_codes: @mutable [u8],
+    flags_dead_after_cache: @mutable [u8],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
+    image_output: @mutable [u8],
+    first: u64,
+    total: u64
+) -> |pipeline|::EmittedNativeImage
+    reaches |virtual_memory|::OsPageMemory
+{
+    emit_hosted_image_impl(
+        storage,
+        text_store,
+        bound,
+        import_entries,
+        import_names,
+        bound_functions,
+        bound_parameter_moves,
+        bound_blocks,
+        bound_instructions,
+        bound_terminators,
+        bf_trapping,
+        bound_argument_rows,
+        selected_profile,
+        workspace,
+        functions,
+        function_offsets,
+        slot_calls,
+        call_patch_offsets,
+        calls,
+        nodes,
+        stack,
+        path,
+        contributors,
+        block_ids,
+        block_offsets,
+        patch_text_offsets,
+        patch_target_blocks,
+        patch_kinds,
+        patch_condition_codes,
+        flags_dead_after_cache,
+        signature_scratch,
+        container_scratch,
+        image_output,
+        first,
+        total,
+        false,
+        first == 0u64,
+        false
+    )
+}
+
+public machine emit_streamed_function_raw(
+    storage: @mutable |pipeline|::HostedStorage,
+    text_store: @mutable [u8],
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    bound_functions: @[|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @[|bound_ir|::ParameterMove],
+    bound_blocks: @[|bound_ir|::BoundBlockEntry],
+    bound_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bound_argument_rows: @[|bound_ir|::CallArgument],
+    selected_profile: u8,
+    workspace: @mutable |pipeline|::EmitScratch,
+    functions: @mutable [|physical|::PhysicalStackFunction],
+    function_offsets: @mutable [u32],
+    slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
+    call_patch_offsets: @mutable [u32],
+    calls: @mutable [|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    block_ids: @mutable [u64],
+    block_offsets: @mutable [u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_condition_codes: @mutable [u8],
+    flags_dead_after_cache: @mutable [u8],
+    image_output: @mutable [u8],
+    emit_seq: u64,
+    total_functions: u64
+) -> |pipeline|::EmittedNativeImage
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable dummy_sig: [u8; 1] = [0u8];
+    mutable dummy_container: [u8; 1] = [0u8];
+    emit_hosted_image_impl(
+        storage,
+        text_store,
+        bound,
+        import_entries,
+        import_names,
+        bound_functions,
+        bound_parameter_moves,
+        bound_blocks,
+        bound_instructions,
+        bound_terminators,
+        bf_trapping,
+        bound_argument_rows,
+        selected_profile,
+        workspace,
+        functions,
+        function_offsets,
+        slot_calls,
+        call_patch_offsets,
+        calls,
+        nodes,
+        stack,
+        path,
+        contributors,
+        block_ids,
+        block_offsets,
+        patch_text_offsets,
+        patch_target_blocks,
+        patch_kinds,
+        patch_condition_codes,
+        flags_dead_after_cache,
+        @mutable dummy_sig[..],
+        @mutable dummy_container[..],
+        image_output,
+        emit_seq,
+        total_functions,
+        true,
+        emit_seq == 0u64,
+        true
+    )
+}
+
+public machine link_streamed_hosted_image(
+    unwind: @mutable |pipeline|::HostedUnwindTables,
+    text_store: @mutable [u8],
+    text_length: u64,
+    total_functions: u64,
+    encoded_count: u64,
+    entry_machine_id: u64,
+    external_imports: @|publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    selected_profile: u8,
+    workspace: @mutable |pipeline|::EmitScratch,
+    functions: @mutable [|physical|::PhysicalStackFunction],
+    function_offsets: @mutable [u32],
+    slot_calls: @[|imports_and_thunks|::SlotCallSite],
+    call_patch_offsets: @[u32],
+    calls: @[|physical|::PhysicalStackCall],
+    call_patch_count: u64,
+    slot_call_count: u64,
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
+    image_output: @mutable [u8]
+) -> |pipeline|::EmittedNativeImage
+    reaches |virtual_memory|::OsPageMemory
+{
+    let native_target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(
+        selected_profile,
+        |target_profile_mod|::target_linux_x64()
+    );
+    let outcome: |pipeline|::EmittedNativeImage = match text_length == 0u64 || text_length > text_store.length || total_functions == 0u64 || total_functions > functions.length
+            || total_functions > function_offsets.length || total_functions > nodes.length || total_functions > stack.length || total_functions > path.length
+            || total_functions > contributors.length || call_patch_count > call_patch_offsets.length || call_patch_count > calls.length || slot_call_count > slot_calls.length {
+        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, total_functions, selected_profile),
+        false ->
+            match !|hosted_stack|::sort_functions_by_machine_id(functions, function_offsets, total_functions) {
+                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, total_functions, selected_profile),
+                false -> {
+                    workspace.call_patch_count = call_patch_count;
+                    workspace.slot_call_count = slot_call_count;
+                    let calls_ok: bool8 = |patches|::apply_call_patches(
+                        @mutable text_store[..text_length],
+                        workspace,
+                        @functions[..total_functions],
+                        @function_offsets[..total_functions],
+                        call_patch_offsets,
+                        calls,
+                        total_functions,
+                        native_target.architecture
+                    );
+                    let entry_offset: u64 = |patches|::find_function_text_offset(
+                        @functions[..total_functions],
+                        @function_offsets[..total_functions],
+                        total_functions,
+                        entry_machine_id
+                    );
+                    let entry: |hosted_stack|::Entry = |hosted_stack|::finish(
+                        @functions[..],
+                        calls,
+                        nodes,
+                        stack,
+                        path,
+                        contributors,
+                        total_functions,
+                        call_patch_count,
+                        entry_machine_id,
+                        selected_profile,
+                        text_store,
+                        text_length,
+                        entry_offset
+                    );
+                    match !calls_ok || !entry.ok || entry.length == 0u64 || entry.length > text_store.length || entry.offset >= entry.length || container_scratch.length < 8192u64
+                            || signature_scratch.length < 1024u64 {
+                        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, call_patch_count, selected_profile),
+                        false ->
+                            |container|::emit_container_with_unwind(
+                                @functions[..total_functions],
+                                @function_offsets[..total_functions],
+                                slot_calls,
+                                external_imports,
+                                import_entries,
+                                import_names,
+                                text_store,
+                                selected_profile,
+                                native_target,
+                                encoded_count,
+                                entry.length,
+                                entry.offset,
+                                entry.reserve,
+                                workspace,
+                                |dynamic_buffer|::as_slice::<|pe_unwind|::PeFunctionUnwindSpan>(@unwind.spans),
+                                |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@unwind.prologues),
+                                |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@unwind.epilogues),
+                                |dynamic_buffer|::as_slice::<u32>(@unwind.offsets),
+                                signature_scratch,
+                                container_scratch,
+                                image_output
+                            )
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine finish_hosted_image_batch(
+    text_store: @mutable [u8],
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    selected_profile: u8,
+    native_target: |target_profile_mod|::NativeTarget,
+    after_functions: |text|::EncodeCursor,
+    workspace: @mutable |pipeline|::EmitScratch,
+    functions: @[|physical|::PhysicalStackFunction],
+    function_offsets: @[u32],
+    slot_calls: @[|imports_and_thunks|::SlotCallSite],
+    call_patch_offsets: @[u32],
+    calls: @[|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    unwind_spans: @[|pe_unwind|::PeFunctionUnwindSpan],
+    unwind_steps: @[|pe_unwind|::FrameProtocolStep],
+    epilogue_steps: @[|pe_unwind|::FrameProtocolStep],
+    epilogue_offsets: @[u32],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
+    image_output: @mutable [u8],
+    first: u64,
+    total: u64,
+    stop_after_encode: bool8
+) -> |pipeline|::EmittedNativeImage
+    requires total <= functions.length
+        && total <= function_offsets.length
+        && total <= nodes.length
+        && total <= stack.length
+        && total <= path.length
+        && total <= contributors.length
+        && first <= total
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |pipeline|::EmittedNativeImage = match after_functions.status != |pipeline|::EMIT_OK || after_functions.text_len == 0u64 || after_functions.text_len > text_store.length {
+        true ->
+            |pipeline|::failed_emit(
+                match after_functions.status == |pipeline|::EMIT_OK {
+                    true -> |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                    false -> after_functions.status
+                },
+                after_functions.site,
+                selected_profile
+            ),
+        false ->
+            match stop_after_encode {
+                true -> {
+                    workspace.pending_length = after_functions.text_len;
+                    workspace.pending_encoded = after_functions.encoded_count;
+                    |pipeline|::EmittedNativeImage {
+                        admitted: true,
+                        status: |pipeline|::EMIT_OK,
+                        target_profile: selected_profile,
+                        object_format: native_target.object_format,
+                        architecture: native_target.architecture,
+                        encoded_instruction_count: after_functions.encoded_count,
+                        text_byte_length: after_functions.text_len,
+                        ..
+                    }
+                },
+                false ->
+                    match bound.function_count < total - first {
+                        true -> {
+                            workspace.pending_functions = first + bound.function_count;
+                            workspace.pending_total = total;
+                            workspace.pending_profile = selected_profile;
+                            workspace.pending_entry = bound.entry_machine_id;
+                            workspace.pending_facts = bound.entry;
+                            workspace.pending_length = after_functions.text_len;
+                            workspace.pending_encoded = after_functions.encoded_count;
+                            |pipeline|::failed_emit(|pipeline|::EMIT_BATCH_PENDING, first, selected_profile)
+                        },
+                        false -> {
+                            let calls_ok: bool8 = |patches|::apply_call_patches(
+                                @mutable text_store[..after_functions.text_len],
+                                workspace,
+                                @functions[..total],
+                                @function_offsets[..total],
+                                call_patch_offsets,
+                                calls,
+                                total,
+                                native_target.architecture
+                            );
+                            let entry_offset: u64 = |patches|::find_function_text_offset(
+                                @functions[..total],
+                                @function_offsets[..total],
+                                total,
+                                bound.entry_machine_id
+                            );
+                            let entry: |hosted_stack|::Entry = |hosted_stack|::finish(
+                                functions,
+                                calls,
+                                nodes,
+                                stack,
+                                path,
+                                contributors,
+                                total,
+                                workspace.call_patch_count,
+                                bound.entry_machine_id,
+                                selected_profile,
+                                text_store,
+                                after_functions.text_len,
+                                entry_offset
+                            );
+                            match !calls_ok || !entry.ok || entry.length == 0u64 || entry.length > text_store.length || entry.offset >= entry.length
+                                    || container_scratch.length < 8192u64 || signature_scratch.length < 1024u64 {
+                                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
+                                false ->
+                                    |container|::emit_container_with_unwind(
+                                        @functions[..total],
+                                        @function_offsets[..total],
+                                        slot_calls,
+                                        @bound.external_imports,
+                                        import_entries,
+                                        import_names,
+                                        text_store,
+                                        selected_profile,
+                                        native_target,
+                                        after_functions.encoded_count,
+                                        entry.length,
+                                        entry.offset,
+                                        entry.reserve,
+                                        workspace,
+                                        unwind_spans,
+                                        unwind_steps,
+                                        epilogue_steps,
+                                        epilogue_offsets,
+                                        signature_scratch,
+                                        container_scratch,
+                                        image_output
+                                    )
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine emit_hosted_image_impl(
+    storage: @mutable |pipeline|::HostedStorage,
+    text_store: @mutable [u8],
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bound_argument_rows: @[|bound_ir|::CallArgument],
+    selected_profile: u8,
+    workspace: @mutable |pipeline|::EmitScratch,
+    functions: @mutable [|physical|::PhysicalStackFunction],
+    function_offsets: @mutable [u32],
+    slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
+    call_patch_offsets: @mutable [u32],
+    calls: @mutable [|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    block_ids: @mutable [u64],
+    block_offsets: @mutable [u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_cond_codes: @mutable [u8],
+    flags_dead_after_cache: @mutable [u8],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
+    image_output: @mutable [u8],
+    first: u64,
+    total: u64,
+    stop_after_encode: bool8,
+    reset_counters: bool8,
+    append_unsorted: bool8
+) -> |pipeline|::EmittedNativeImage
+    reaches |virtual_memory|::OsPageMemory
+{
+    let native_target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(
+        selected_profile,
+        |target_profile_mod|::target_linux_x64()
+    );
+    let arch_ok: bool8 = match bound.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+        true -> native_target.architecture == |target_profile_mod|::ARCH_X86_64,
+        false -> bound.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && native_target.architecture == |target_profile_mod|::ARCH_AARCH64
+    };
+    let granule: |target_profile_mod|::OptU64 = |target_profile_mod|::stack_commit_granule_bytes(native_target);
+    let outcome: |pipeline|::EmittedNativeImage = match {
+        !granule.some || granule.value == 0u64 ->
+            |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+        !arch_ok -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
+        _ ->
+            match total > nodes.length || total > stack.length || total > path.length || total > contributors.length || total > functions.length
+                    || total > function_offsets.length || first > total || bound.function_count > total - first || first > functions.length || bound.function_count > functions.length - first
+                    || first > function_offsets.length || bound.function_count > function_offsets.length - first || bound.function_count == 0u64
+                    || bound.block_count == 0u64 || bound.function_count > bf_functions.length || bound.block_count > bf_blocks.length || bound.block_count > bf_terminators.length
+                    || bound.parameter_move_count > bf_parameter_moves.length || bound.trapping.count > bf_trapping.length || bound.arguments.count > bound_argument_rows.length
+                    || bound.instruction_count > bf_instructions.length {
+                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_EMPTY_PROGRAM, 0u64, selected_profile),
+                false -> {
+                    match reset_counters {
+                        true -> {
+                            workspace.call_patch_count = 0u64;
+                            workspace.slot_call_count = 0u64;
+                            workspace.pending_length = 0u64;
+                            workspace.pending_encoded = 0u64;
+                        },
+                        false -> {}
+                    };
+                    let init_cursor: |text|::EncodeCursor = |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_OK,
+                        site: 0u64,
+                        text_len: workspace.pending_length,
+                        encoded_count: workspace.pending_encoded
+                    };
+                    let capture_pe_unwind: bool8 = storage.capture_unwind && native_target.object_format == |target_profile_mod|::FMT_COFF;
+                    let steps: |blocks|::UnwindCursor = |blocks|::unwind_cursor(
+                        |dynamic_buffer|::as_slice::<|pe_unwind|::PeFunctionUnwindSpan>(@storage.spans),
+                        first
+                    );
+                    let event_count: u64 = match bound.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                        true -> bound.instruction_count,
+                        false -> 0u64
+                    };
+                    let ready: bool8 = (!capture_pe_unwind || |blocks|::reserve_unwind_tables(
+                        @mutable storage.spans,
+                        @mutable storage.prologues,
+                        @mutable storage.epilogues,
+                        @mutable storage.offsets,
+                        steps,
+                        selected_profile,
+                        granule.value,
+                        bound,
+                        bf_functions,
+                        first
+                    )) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable storage.flag_events, event_count);
+                    let events: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable storage.flag_events);
+                    match ready && (bound.target_arch != |bound_ir|::BOUND_ARCH_X86_64 || events.length >= bound.instruction_count) {
+                        false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, first, selected_profile),
+                        true -> {
+                            let after_functions: |text|::EncodeCursor = encode_all_functions(
+                                @mutable storage.blocks,
+                                @mutable storage.cfg_live,
+                                text_store,
+                                bound,
+                                import_entries,
+                                bf_functions,
+                                bf_parameter_moves,
+                                bf_blocks,
+                                bf_instructions,
+                                bf_terminators,
+                                bf_trapping,
+                                bound_argument_rows,
+                                selected_profile,
+                                granule.value,
+                                0u64,
+                                bound.function_count,
+                                first,
+                                init_cursor,
+                                events,
+                                workspace,
+                                functions,
+                                function_offsets,
+                                slot_calls,
+                                call_patch_offsets,
+                                calls,
+                                block_ids,
+                                block_offsets,
+                                patch_text_offsets,
+                                patch_target_blocks,
+                                patch_kinds,
+                                patch_cond_codes,
+                                flags_dead_after_cache,
+                                capture_pe_unwind,
+                                |dynamic_buffer|::as_mut_slice::<|pe_unwind|::PeFunctionUnwindSpan>(@mutable storage.spans),
+                                |dynamic_buffer|::as_mut_slice::<|pe_unwind|::FrameProtocolStep>(@mutable storage.prologues),
+                                steps.prologue,
+                                |dynamic_buffer|::as_mut_slice::<|pe_unwind|::FrameProtocolStep>(@mutable storage.epilogues),
+                                steps.epilogue,
+                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable storage.offsets),
+                                steps.offsets,
+                                append_unsorted
+                            );
+                            finish_hosted_image_batch(
+                                text_store,
+                                bound,
+                                import_entries,
+                                import_names,
+                                selected_profile,
+                                native_target,
+                                after_functions,
+                                workspace,
+                                @functions[..],
+                                @function_offsets[..],
+                                @slot_calls[..],
+                                @call_patch_offsets[..],
+                                @calls[..],
+                                nodes,
+                                stack,
+                                path,
+                                contributors,
+                                |dynamic_buffer|::as_slice::<|pe_unwind|::PeFunctionUnwindSpan>(@storage.spans),
+                                |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@storage.prologues),
+                                |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@storage.epilogues),
+                                |dynamic_buffer|::as_slice::<u32>(@storage.offsets),
+                                signature_scratch,
+                                container_scratch,
+                                image_output,
+                                first,
+                                total,
+                                stop_after_encode
+                            )
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine encode_all_functions(
+        storage: @mutable |blocks|::BlockStorage,
+        cfg_live: @mutable |blocks|::CfgLiveOutStorage,
+        text_store: @mutable [u8],
+        prog: @|bound_ir|::BoundFramedMachineProgram,
+        import_entries: @[|publication|::ExternalImportEntry],
+        bound_functions: @[|bound_ir|::BoundFunctionEntry],
+        bound_parameter_moves: @[|bound_ir|::ParameterMove],
+        bound_blocks: @[|bound_ir|::BoundBlockEntry],
+        bound_instructions: @[|bound_ir|::BoundInstructionEntry],
+        bound_terminators: @[|bound_ir|::BoundTerminatorEntry],
+        bf_trapping: @[|bound_ir|::TrappingInteger],
+        bf_argument_rows: @[|bound_ir|::CallArgument],
+        profile: u8,
+        probe_interval: u64,
+        function_index: u64,
+        function_count: u64,
+        base: u64,
+        cursor: |text|::EncodeCursor,
+        flag_events: @mutable [u8],
+        ws: @mutable |pipeline|::EmitScratch,
+        functions: @mutable [|physical|::PhysicalStackFunction],
+        function_offsets: @mutable [u32],
+        slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
+        call_patch_offsets: @mutable [u32],
+        calls: @mutable [|physical|::PhysicalStackCall],
+        block_ids: @mutable [u64],
+        block_offsets: @mutable [u64],
+        patch_text_offsets: @mutable [u64],
+        patch_target_blocks: @mutable [u64],
+        patch_kinds: @mutable [u8],
+        patch_condition_codes: @mutable [u8],
+        flags_dead_after_cache: @mutable [u8],
+        capture_unwind: bool8,
+        unwind_spans: @mutable [|pe_unwind|::PeFunctionUnwindSpan],
+        unwind_steps: @mutable [|pe_unwind|::FrameProtocolStep],
+        unwind_step_position: u64,
+        epi_steps: @mutable [|pe_unwind|::FrameProtocolStep],
+        epi_step_position: u64,
+        epi_offs: @mutable [u32],
+        epi_offset_position: u64,
+        append_unsorted: bool8
+    ) -> |text|::EncodeCursor
+        requires function_index <= function_count
+            && function_count <= bound_functions.length
+            && base <= functions.length
+            && function_count <= functions.length - base
+            && base <= function_offsets.length
+            && function_count <= function_offsets.length - base
+            && (prog.target_arch != |bound_ir|::BOUND_ARCH_X86_64 || flag_events.length >= prog.instruction_count)
+        terminates by function_count - function_index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |text|::EncodeCursor = match function_index >= function_count || cursor.status != |pipeline|::EMIT_OK {
+            true -> cursor,
+            false -> {
+                let function: @|bound_ir|::BoundFunctionEntry = @bound_functions[function_index];
+                let bstart: u64 = function.blocks_start;
+                let blen: u64 = function.blocks_len;
+                let move_start: u64 = function.parameter_moves_start;
+                let move_count: u64 = function.parameter_moves_len;
+                match !|bound_ir|::contains_parameter_moves(prog, bound_parameter_moves, function) || move_start > bound_parameter_moves.length
+                        || move_count > bound_parameter_moves.length - move_start || blen == 0u64 || bstart > bound_terminators.length || blen > bound_terminators.length - bstart
+                        || bstart >= bound_blocks.length || blen > bound_blocks.length - bstart || bstart > prog.block_count || blen > prog.block_count - bstart
+                        || blen > block_ids.length || blen > block_offsets.length || blen > flags_dead_after_cache.length {
+                    true ->
+                        |text|::EncodeCursor {
+                            status: |pipeline|::EMIT_REFUSAL_INVALID_SPAN,
+                            site: function_index,
+                            text_len: 0u64,
+                            encoded_count: cursor.encoded_count
+                        },
+                    false -> {
+                        ws.patch_count = 0u64;
+                        ws.block_base = bstart;
+                        ws.dense_prefix = true;
+                        let is_entry_function: bool8 = function.machine_id == prog.entry_machine_id;
+                        let spill_slots: u64 = function.spill_slot_count;
+                        match spill_slots > |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT {
+                            true ->
+                                |text|::EncodeCursor {
+                                    status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                    site: function_index,
+                                    text_len: 0u64,
+                                    encoded_count: cursor.encoded_count
+                                },
+                            false -> {
+                                let frame_bytes: u64 = |blocks|::compute_function_frame_bytes(prog.target_arch, profile, is_entry_function, function);
+                                let frame_fits: bool8 = frame_bytes <= |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT;
+                                let call_start_ok: bool8 = ws.call_patch_count <= 4294967295u64;
+                                match call_start_ok && frame_fits {
+                                    true -> {
+                                        ws.current_frame = |hosted_stack|::frame(function.machine_id, frame_bytes, ws.call_patch_count);
+                                        ws.current_outgoing_bytes = function.outgoing_storage_bytes as u64;
+                                    },
+                                    false -> {}
+                                };
+                                mutable pro_cursor: |frames|::PePrologueCursor = |frames|::PePrologueCursor {
+                                    enabled: capture_unwind,
+                                    no_arm64_pair: profile == |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+                                    base_text_len: cursor.text_len,
+                                    count: unwind_step_position,
+                                    overflow: false
+                                };
+                                let saved_entry: u64 = match !call_start_ok || !frame_fits {
+                                    true -> |text|::INVALID_OFFSET,
+                                    false ->
+                                        |frames|::emit_function_prologue_recorded(
+                                            text_store,
+                                            prog.target_arch,
+                                            frame_bytes,
+                                            probe_interval,
+                                            spill_slots,
+                                            function.vec_spill_slot_count,
+                                            function.has_calls,
+                                            function.callee_saved_mask,
+                                            function.callee_saved_vec_mask,
+                                            cursor.text_len,
+                                            ws,
+                                            unwind_steps,
+                                            @mutable pro_cursor
+                                        )
+                                };
+                                let after_parameters: u64 = |frames|::emit_parameter_moves(
+                                    text_store,
+                                    prog,
+                                    function,
+                                    @bound_parameter_moves[move_start..move_start + move_count],
+                                    0u64,
+                                    frame_bytes,
+                                    saved_entry,
+                                    ws
+                                );
+                                let after_pro: u64 = match after_parameters > |text|::REL32_SPAN || bound_blocks[bstart].block_id == function.entry_block_id {
+                                    true -> after_parameters,
+                                    false ->
+                                        |terminators|::emit_jump_target(
+                                            text_store,
+                                            prog.target_arch,
+                                            0u64,
+                                            function.entry_block_id,
+                                            after_parameters,
+                                            ws,
+                                            block_ids,
+                                            block_offsets,
+                                            patch_text_offsets,
+                                            patch_target_blocks,
+                                            patch_kinds,
+                                            patch_condition_codes
+                                        )
+                                };
+                                match after_pro > |text|::REL32_SPAN {
+                                    true ->
+                                        |text|::EncodeCursor {
+                                            status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                            site: function_index,
+                                            text_len: 0u64,
+                                            encoded_count: cursor.encoded_count
+                                        },
+                                    false -> {
+                                        let function_cursor: |text|::EncodeCursor = |text|::EncodeCursor {
+                                            status: |pipeline|::EMIT_OK,
+                                            site: 0u64,
+                                            text_len: after_pro,
+                                            encoded_count: cursor.encoded_count
+                                        };
+                                        match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                                            true -> |blocks|::clear_dead_cache(@mutable flags_dead_after_cache[..blen], 0u64),
+                                            false -> {}
+                                        };
+                                        let use_cfg_live: bool8 = !function.assembly_verbatim && prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64
+                                            && spill_slots == 0u64 && function.vec_spill_slot_count == 0u64 && function.callee_saved_vec_mask == 0u32
+                                            && blen >= 2u64 && blen <= 4294967294u64 && |selections|::opt_selections_contains(
+                                            ws.selections,
+                                            |catalog|::OPT_POST_ALLOC_PEEPHOLE
+                                        );
+                                        let cfg_live_len: u64 = match use_cfg_live {
+                                            true ->
+                                                |blocks|::run_x86_64_cfg_live_out(
+                                                    cfg_live,
+                                                    prog,
+                                                    bound_blocks,
+                                                    bound_instructions,
+                                                    bound_terminators,
+                                                    profile,
+                                                    function.callee_saved_mask,
+                                                    bstart,
+                                                    blen
+                                                ),
+                                            false -> 0u64
+                                        };
+                                        mutable epi_cursor: |frames|::PeEpilogueCursor = |frames|::PeEpilogueCursor {
+                                            enabled: capture_unwind && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64,
+                                            fn_start: cursor.text_len,
+                                            count: epi_offset_position,
+                                            overflow: false
+                                        };
+                                        let after_blocks: |text|::EncodeCursor = match cfg_live_len > 0u64 {
+                                            true -> {
+                                                let all_lo: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable cfg_live.live_out);
+                                                let cfg_live_slice: @[u16] = match cfg_live_len <= all_lo.length {
+                                                    true -> @all_lo[..cfg_live_len],
+                                                    false -> @all_lo[0u64..0u64]
+                                                };
+                                                encode_function_blocks(
+                                                    storage,
+                                                    text_store,
+                                                    prog,
+                                                    import_entries,
+                                                    bound_functions,
+                                                    bound_parameter_moves,
+                                                    bound_blocks,
+                                                    bound_instructions,
+                                                    bound_terminators,
+                                                    bf_trapping,
+                                                    bf_argument_rows,
+                                                    profile,
+                                                    is_entry_function,
+                                                    function.assembly_verbatim,
+                                                    frame_bytes,
+                                                    spill_slots,
+                                                    function.vec_spill_slot_count,
+                                                    function.has_calls,
+                                                    function.callee_saved_mask,
+                                                    function.callee_saved_vec_mask,
+                                                    bstart,
+                                                    0u64,
+                                                    blen,
+                                                    function_cursor,
+                                                    flag_events,
+                                                    ws,
+                                                    slot_calls,
+                                                    call_patch_offsets,
+                                                    calls,
+                                                    block_ids,
+                                                    block_offsets,
+                                                    patch_text_offsets,
+                                                    patch_target_blocks,
+                                                    patch_kinds,
+                                                    patch_condition_codes,
+                                                    flags_dead_after_cache,
+                                                    cfg_live_slice,
+                                                    epi_offs,
+                                                    @mutable epi_cursor
+                                                )
+                                            },
+                                            false -> {
+                                                let empty_lo: [u16; 0] = [];
+                                                encode_function_blocks(
+                                                    storage,
+                                                    text_store,
+                                                    prog,
+                                                    import_entries,
+                                                    bound_functions,
+                                                    bound_parameter_moves,
+                                                    bound_blocks,
+                                                    bound_instructions,
+                                                    bound_terminators,
+                                                    bf_trapping,
+                                                    bf_argument_rows,
+                                                    profile,
+                                                    is_entry_function,
+                                                    function.assembly_verbatim,
+                                                    frame_bytes,
+                                                    spill_slots,
+                                                    function.vec_spill_slot_count,
+                                                    function.has_calls,
+                                                    function.callee_saved_mask,
+                                                    function.callee_saved_vec_mask,
+                                                    bstart,
+                                                    0u64,
+                                                    blen,
+                                                    function_cursor,
+                                                    flag_events,
+                                                    ws,
+                                                    slot_calls,
+                                                    call_patch_offsets,
+                                                    calls,
+                                                    block_ids,
+                                                    block_offsets,
+                                                    patch_text_offsets,
+                                                    patch_target_blocks,
+                                                    patch_kinds,
+                                                    patch_condition_codes,
+                                                    flags_dead_after_cache,
+                                                    @empty_lo[..],
+                                                    epi_offs,
+                                                    @mutable epi_cursor
+                                                )
+                                            }
+                                        };
+                                        match after_blocks.status != |pipeline|::EMIT_OK {
+                                            true -> after_blocks,
+                                            false -> {
+                                                let patched_ok: bool8 = match after_blocks.text_len <= text_store.length {
+                                                    true ->
+                                                        |patches|::apply_branch_patches(
+                                                            @mutable text_store[..after_blocks.text_len],
+                                                            ws,
+                                                            @block_ids[..],
+                                                            @block_offsets[..],
+                                                            @patch_text_offsets[..],
+                                                            @patch_target_blocks[..],
+                                                            @patch_kinds[..],
+                                                            @patch_condition_codes[..],
+                                                            blen
+                                                        ),
+                                                    false -> false
+                                                };
+                                                let has_epi_offs: bool8 = capture_unwind && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64
+                                                    && epi_cursor.count > epi_offset_position;
+                                                let epi_step_end: u64 = match has_epi_offs {
+                                                    true ->
+                                                        |frames|::build_arm64_epilogue_steps(
+                                                            @unwind_steps[..],
+                                                            unwind_step_position,
+                                                            pro_cursor.count,
+                                                            frame_bytes,
+                                                            epi_steps,
+                                                            epi_step_position
+                                                        ),
+                                                    false -> epi_step_position
+                                                };
+                                                let next_epi_step_position: u64 = match epi_step_end == 18446744073709551615u64 {
+                                                    true -> epi_step_position,
+                                                    false -> epi_step_end
+                                                };
+                                                let span_ok: bool8 = |blocks|::record_pe_unwind_span(
+                                                    capture_unwind,
+                                                    unwind_spans,
+                                                    base + function_index,
+                                                    cursor.text_len,
+                                                    after_blocks.text_len,
+                                                    unwind_step_position,
+                                                    pro_cursor,
+                                                    epi_step_position,
+                                                    epi_step_end,
+                                                    epi_offset_position,
+                                                    epi_cursor
+                                                );
+                                                let recorded_fn_ok: bool8 = match append_unsorted {
+                                                    true ->
+                                                        |hosted_stack|::append_function(
+                                                            functions,
+                                                            function_offsets,
+                                                            base + function_index,
+                                                            ws.current_frame,
+                                                            cursor.text_len
+                                                        ),
+                                                    false ->
+                                                        |hosted_stack|::insert_function(
+                                                            functions,
+                                                            function_offsets,
+                                                            base + function_index,
+                                                            ws.current_frame,
+                                                            cursor.text_len
+                                                        )
+                                                };
+                                                match !patched_ok || !span_ok || !recorded_fn_ok {
+                                                    true ->
+                                                        |text|::EncodeCursor {
+                                                            status: |pipeline|::EMIT_REFUSAL_INVALID_SPAN,
+                                                            site: ws.patch_count,
+                                                            text_len: 0u64,
+                                                            encoded_count: after_blocks.encoded_count
+                                                        },
+                                                    false ->
+                                                        encode_all_functions(
+                                                            storage,
+                                                            cfg_live,
+                                                            text_store,
+                                                            prog,
+                                                            import_entries,
+                                                            bound_functions,
+                                                            bound_parameter_moves,
+                                                            bound_blocks,
+                                                            bound_instructions,
+                                                            bound_terminators,
+                                                            bf_trapping,
+                                                            bf_argument_rows,
+                                                            profile,
+                                                            probe_interval,
+                                                            function_index + 1u64,
+                                                            function_count,
+                                                            base,
+                                                            after_blocks,
+                                                            flag_events,
+                                                            ws,
+                                                            functions,
+                                                            function_offsets,
+                                                            slot_calls,
+                                                            call_patch_offsets,
+                                                            calls,
+                                                            block_ids,
+                                                            block_offsets,
+                                                            patch_text_offsets,
+                                                            patch_target_blocks,
+                                                            patch_kinds,
+                                                            patch_condition_codes,
+                                                            flags_dead_after_cache,
+                                                            capture_unwind,
+                                                            unwind_spans,
+                                                            unwind_steps,
+                                                            pro_cursor.count,
+                                                            epi_steps,
+                                                            next_epi_step_position,
+                                                            epi_offs,
+                                                            epi_cursor.count,
+                                                            append_unsorted
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine encode_function_blocks(
+        storage: @mutable |blocks|::BlockStorage,
+        text_store: @mutable [u8],
+        prog: @|bound_ir|::BoundFramedMachineProgram,
+        import_entries: @[|publication|::ExternalImportEntry],
+        bound_functions: @[|bound_ir|::BoundFunctionEntry],
+        bound_parameter_moves: @[|bound_ir|::ParameterMove],
+        bound_blocks: @[|bound_ir|::BoundBlockEntry],
+        bound_instructions: @[|bound_ir|::BoundInstructionEntry],
+        bound_terminators: @[|bound_ir|::BoundTerminatorEntry],
+        bf_trapping: @[|bound_ir|::TrappingInteger],
+        bf_argument_rows: @[|bound_ir|::CallArgument],
+        profile: u8,
+        is_entry_function: bool8,
+        assembly_verbatim: bool8,
+        frame_bytes: u64,
+        spill_slot_count: u64,
+        vec_spill_slot_count: u64,
+        has_calls: bool8,
+        callee_saved_mask: u32,
+        callee_saved_vec_mask: u32,
+        bstart: u64,
+        boffset: u64,
+        blen: u64,
+        cursor: |text|::EncodeCursor,
+        flag_events: @mutable [u8],
+        ws: @mutable |pipeline|::EmitScratch,
+        slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
+        call_patch_offsets: @mutable [u32],
+        calls: @mutable [|physical|::PhysicalStackCall],
+        block_ids: @mutable [u64],
+        block_offsets: @mutable [u64],
+        patch_text_offsets: @mutable [u64],
+        patch_target_blocks: @mutable [u64],
+        patch_kinds: @mutable [u8],
+        patch_condition_codes: @mutable [u8],
+        flags_dead_after_cache: @mutable [u8],
+        cfg_live_out: @[u16],
+        epi_offs: @mutable [u32],
+        epi_cursor: @mutable |frames|::PeEpilogueCursor
+    ) -> |text|::EncodeCursor
+        requires boffset <= blen
+            && blen <= bound_blocks.length
+            && blen <= block_ids.length
+            && blen <= block_offsets.length
+            && blen <= flags_dead_after_cache.length
+            && bstart <= bound_terminators.length
+            && blen <= bound_terminators.length - bstart
+            && bstart <= bound_blocks.length
+            && blen <= bound_blocks.length - bstart
+            && (prog.target_arch != |bound_ir|::BOUND_ARCH_X86_64 || flag_events.length >= prog.instruction_count)
+        terminates by blen - boffset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |text|::EncodeCursor = match boffset >= blen || cursor.status != |pipeline|::EMIT_OK {
+            true -> cursor,
+            false -> {
+                let bslot: u64 = bstart + boffset;
+                let block: @|bound_ir|::BoundBlockEntry = @bound_blocks[bslot];
+                ws.dense_prefix = ws.dense_prefix && block.block_id == bslot + 1u64;
+                block_ids[boffset] = block.block_id;
+                block_offsets[boffset] = cursor.text_len;
+                let istart: u64 = block.instructions_start;
+                let ilen: u64 = block.instructions_len;
+                match istart > bound_instructions.length || ilen > bound_instructions.length - istart || istart > prog.instruction_count || ilen > prog.instruction_count - istart {
+                    true ->
+                        |text|::EncodeCursor {
+                            status: |pipeline|::EMIT_REFUSAL_INVALID_SPAN,
+                            site: bslot,
+                            text_len: 0u64,
+                            encoded_count: cursor.encoded_count
+                        },
+                    false -> {
+                        let events_length: u64 = match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                            true -> {
+                                |x86_flags|::events(@bound_instructions[istart..istart + ilen], @mutable flag_events[..ilen], 0u64);
+                                ilen
+                            },
+                            false -> 0u64
+                        };
+                        let dead: bool8 = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && ilen != 0u64 && |x86_flags|::dead_after_cached(
+                            prog,
+                            bound_blocks,
+                            bound_instructions,
+                            bound_terminators,
+                            bstart,
+                            blen,
+                            bslot,
+                            @mutable flags_dead_after_cache[..blen]
+                        );
+                        let call_patches_before: u64 = ws.call_patch_count;
+                        let has_ext_ops: bool8 = |blocks|::block_has_extended_ops(bound_instructions, istart, 0u64, ilen);
+                        let run_x86_peephole: bool8 = !assembly_verbatim && !has_ext_ops && prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64
+                            && ilen >= 2u64 && |selections|::opt_selections_contains(ws.selections, |catalog|::OPT_POST_ALLOC_PEEPHOLE);
+                        let live_gpr_at_end: u16 = match run_x86_peephole {
+                            true ->
+                                match boffset < cfg_live_out.length {
+                                    true -> cfg_live_out[boffset],
+                                    false -> |blocks|::x86_64_block_live_gpr_at_end(profile, @bound_terminators[bslot], callee_saved_mask)
+                                },
+                            false -> 65535u16
+                        };
+                        let block_enc: |blocks|::BlockEncodeResult = |blocks|::encode_block_with_post_alloc_opt(
+                            storage,
+                            text_store,
+                            @flag_events[..events_length],
+                            dead,
+                            live_gpr_at_end,
+                            profile,
+                            assembly_verbatim,
+                            run_x86_peephole,
+                            call_patches_before,
+                            prog,
+                            import_entries,
+                            bound_functions,
+                            bound_parameter_moves,
+                            bound_blocks,
+                            bound_instructions,
+                            bound_terminators,
+                            bf_trapping,
+                            bf_argument_rows,
+                            spill_slot_count,
+                            vec_spill_slot_count,
+                            istart,
+                            ilen,
+                            cursor.text_len,
+                            cursor.encoded_count,
+                            ws,
+                            slot_calls,
+                            call_patch_offsets,
+                            calls
+                        );
+                        let after_instructions: |text|::EncodeCursor = block_enc.cursor;
+                        match after_instructions.status != |pipeline|::EMIT_OK {
+                            true -> after_instructions,
+                            false -> {
+                                mutable term_entry: |bound_ir|::BoundTerminatorEntry = bound_terminators[bslot];
+                                let term_spilled: bool8 = term_entry.condition_preg == |bound_ir|::PHYS_REG_NONE && term_entry.condition_spill_slot != |bound_ir|::SPILL_SLOT_NONE
+                                    && (term_entry.condition_spill_slot as u64) <= spill_slot_count;
+                                let folded_len: u64 = match !assembly_verbatim && !has_ext_ops && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64
+                                        && ws.call_patch_count == call_patches_before && !term_spilled && !term_entry.high_result.present && term_entry.terminator_kind == |machine_forms|::TERM_FUSED_CMP_BRANCH
+                                        && (term_entry.branch_condition_kind == 2u64 || term_entry.branch_condition_kind == 3u64) {
+                                    true ->
+                                        |blocks|::try_fold_a64_sub_cmp_zero(
+                                            text_store,
+                                            cursor.text_len,
+                                            after_instructions.text_len,
+                                            prog,
+                                            bound_blocks,
+                                            bound_instructions,
+                                            bound_terminators,
+                                            bstart,
+                                            blen,
+                                            bslot,
+                                            @term_entry
+                                        ),
+                                    false -> after_instructions.text_len
+                                };
+                                let term_scratch: u8 = match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                                    true -> 10u8,
+                                    false -> 14u8
+                                };
+                                let after_low_reload: u64 = match term_spilled {
+                                    true -> {
+                                        term_entry.condition_preg = term_scratch;
+                                        |frames|::emit_spill_load(text_store, prog.target_arch, term_scratch, term_entry.condition_spill_slot, folded_len, ws)
+                                    },
+                                    false -> folded_len
+                                };
+                                let after_term_reload: u64 = match term_entry.high_result.present {
+                                    false -> after_low_reload,
+                                    true -> {
+                                        let low: u8 = term_entry.condition_preg;
+                                        term_entry.condition_preg = 0u8;
+                                        match term_entry.terminator_kind == |machine_forms|::TERM_RETURN_VALUE && prog.scalar_calls.shadow_bytes == 0u32 {
+                                            true ->
+                                                |calls|::transfer_result_pair(
+                                                    text_store,
+                                                    prog.target_arch,
+                                                    true,
+                                                    low,
+                                                    term_entry.high_result,
+                                                    spill_slot_count,
+                                                    after_low_reload,
+                                                    ws
+                                                ),
+                                            false -> |text|::INVALID_OFFSET
+                                        }
+                                    }
+                                };
+                                match after_term_reload > |text|::REL32_SPAN {
+                                    true ->
+                                        |text|::EncodeCursor {
+                                            status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                            site: bslot,
+                                            text_len: 0u64,
+                                            encoded_count: after_instructions.encoded_count
+                                        },
+                                    false -> {
+                                        let term_cursor: |text|::EncodeCursor = |text|::EncodeCursor {
+                                            status: |pipeline|::EMIT_OK,
+                                            site: 0u64,
+                                            text_len: after_term_reload,
+                                            encoded_count: after_instructions.encoded_count
+                                        };
+                                        let has_next_block: bool8 = boffset + 1u64 < blen && bslot + 1u64 < bound_blocks.length;
+                                        let next_block_id: u64 = match has_next_block {
+                                            true -> bound_blocks[bslot + 1u64].block_id,
+                                            false -> 0u64
+                                        };
+                                        mutable term_marks: |terminators|::TerminatorMarks = |terminators|::empty_terminator_marks(after_term_reload);
+                                        let after_term: |text|::EncodeCursor = |terminators|::encode_terminator(
+                                            text_store,
+                                            prog.target_arch,
+                                            profile,
+                                            is_entry_function,
+                                            frame_bytes,
+                                            spill_slot_count,
+                                            vec_spill_slot_count,
+                                            has_calls,
+                                            callee_saved_mask,
+                                            callee_saved_vec_mask,
+                                            boffset + 1u64,
+                                            has_next_block,
+                                            next_block_id,
+                                            @term_entry,
+                                            bslot,
+                                            term_cursor,
+                                            ws,
+                                            @block_ids[..],
+                                            @block_offsets[..],
+                                            patch_text_offsets,
+                                            patch_target_blocks,
+                                            patch_kinds,
+                                            patch_condition_codes,
+                                            epi_offs,
+                                            epi_cursor,
+                                            @mutable term_marks
+                                        );
+                                        encode_function_blocks(
+                                            storage,
+                                            text_store,
+                                            prog,
+                                            import_entries,
+                                            bound_functions,
+                                            bound_parameter_moves,
+                                            bound_blocks,
+                                            bound_instructions,
+                                            bound_terminators,
+                                            bf_trapping,
+                                            bf_argument_rows,
+                                            profile,
+                                            is_entry_function,
+                                            assembly_verbatim,
+                                            frame_bytes,
+                                            spill_slot_count,
+                                            vec_spill_slot_count,
+                                            has_calls,
+                                            callee_saved_mask,
+                                            callee_saved_vec_mask,
+                                            bstart,
+                                            boffset + 1u64,
+                                            blen,
+                                            after_term,
+                                            flag_events,
+                                            ws,
+                                            slot_calls,
+                                            call_patch_offsets,
+                                            calls,
+                                            block_ids,
+                                            block_offsets,
+                                            patch_text_offsets,
+                                            patch_target_blocks,
+                                            patch_kinds,
+                                            patch_condition_codes,
+                                            flags_dead_after_cache,
+                                            cfg_live_out,
+                                            epi_offs,
+                                            epi_cursor
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}

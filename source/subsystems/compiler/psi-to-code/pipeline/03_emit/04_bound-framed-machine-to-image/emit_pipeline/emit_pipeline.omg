@@ -1,4 +1,4 @@
-use image/text_buffer.omg as text;
+use {emit_hosted_native_pipeline}/image/text_buffer.omg as text;
 // Stage 04 entry for bound machine batches. See README.md for the encoding and image paths.
 use image/hosted_image.omg;
 use {native_stack_demand}/model/physical_stack.omg as physical;

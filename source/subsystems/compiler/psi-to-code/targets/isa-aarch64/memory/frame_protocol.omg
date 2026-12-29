@@ -121,8 +121,8 @@ machine append_sized_memory(
             match register_kind == |frame_protocol|::REG_KIND_Q && !naturally_aligned {
                 true -> SmallEncodedResult { error: ISA_FRAME_ERR_OFFSET_OUT_OF_RANGE, len: position },
                 _ -> {
-                    let base_opcode: u32 = match register_kind {
-                        |frame_protocol|::REG_KIND_X -> {
+                    let base_opcode: u32 = match {
+                        register_kind == |frame_protocol|::REG_KIND_X -> {
                             match byte_size {
                                 1u8 -> 956301312u32, // 0x3900_0000
                                 2u8 -> 2030043136u32, // 0x7900_0000
@@ -131,14 +131,14 @@ machine append_sized_memory(
                                 _ -> 0u32
                             }
                         },
-                        |frame_protocol|::REG_KIND_D -> {
+                        register_kind == |frame_protocol|::REG_KIND_D -> {
                             match byte_size {
                                 4u8 -> 3170893824u32, // 0xbd00_0000
                                 8u8 -> 4244635648u32, // 0xfd00_0000
                                 _ -> 0u32
                             }
                         },
-                        |frame_protocol|::REG_KIND_Q -> {
+                        register_kind == |frame_protocol|::REG_KIND_Q -> {
                             match byte_size {
                                 16u8 -> 1031798784u32, // 0x3d80_0000
                                 _ -> 0u32

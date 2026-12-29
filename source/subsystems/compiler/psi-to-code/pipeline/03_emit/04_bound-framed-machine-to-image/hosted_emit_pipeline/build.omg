@@ -1,0 +1,37 @@
+use {system}/virtual_memory/virtual_memory.omg;
+use {omega}/build/dependency.omg;
+use hosted_emit_pipeline_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "emit_hosted_native_pipeline" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_services[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/machine-forms" }));
+    // hosted_stack.omg composes stack demand with the entry shim.
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/runtime-abi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../encoding-and-layout/encoding/entry_encoders" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/machine-code/stack-demand" }));
+    // Shared image, optimization and machine program types.
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image-emission" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/function-identity" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/bound-framed-machine" }));
+    // Hosted profiles and instruction encoders.
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target-x86_64" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/isa-x86_64" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/isa-aarch64" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image" }));
+    // container.omg dispatches to the native image writers.
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../image-elf" }), @vm_services[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image-pe" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image-macho" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/object-file" }));
+    // Post-allocation peephole passes for x86-64 and AArch64.
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../encoding-and-layout/post_alloc_opt/aarch64" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../encoding-and-layout/post_alloc_opt/x86_peephole" }));
+    _ = builder.tests.group::<|test|::HostedEmitPipelineTests::run>();
+}

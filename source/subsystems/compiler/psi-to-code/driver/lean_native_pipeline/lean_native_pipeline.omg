@@ -1,0 +1,2086 @@
+// Zero-PCC, zero-Wasm, zero-Alpha, zero-SIMD hosted native pipeline driver
+// supporting the 6 hosted targets (`linux_x86_64`, `linux_arm64`,
+// `windows_x86_64`, `windows_arm64`, `macos_x86_64`, `macos_arm64`) for the
+// 3-pass Lean Pass-1 Bootstrap (`PR #30217`).
+//
+// Pipeline:
+//   Validation -> Pass 0 sorted fn index + demand + bottom-up IPRA waves ->
+//   Phase 1 per-function streaming (Stages 00..04 via `front_half_pipeline`,
+//   `allocate_native_pipeline`, and `emit_hosted_native_pipeline`) ->
+//   release Phase 1 slabs & encode storage ->
+//   Phase 2 link (`link_streamed_image_with_storage` -> ELF64 / PE64 / Mach-O).
+
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {native_machine_forms}/entry.omg as publication;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {native_stack_demand}/model/physical_stack.omg as physical;
+use {native_stack_demand}/stack_demand.omg as demand;
+use {native_front_half_pipeline}/front_half_pipeline.omg as front_half;
+use {admit_native_pipeline}/batch_storage.omg;
+use {select_native_pipeline}/selected_program_storage.omg as selected_storage;
+use {allocate_native_pipeline}/allocate_pipeline.omg as stage03_allocate;
+use {allocate_native_pipeline}/bound_program_storage.omg as bound_storage;
+use {allocate_native_pipeline}/hosted_storage.omg as allocate_storage;
+use {allocate_native_pipeline}/ipra_pass.omg;
+use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
+use {native_image}/imports_and_thunks.omg;
+use {emit_hosted_native_pipeline}/hosted_emit_pipeline.omg as hosted_emit;
+
+public const LEAN_NATIVE_OK: u8 = 0u8;
+public const LEAN_NATIVE_REFUSAL_UNSUPPORTED_PROFILE: u8 = 1u8;
+public const LEAN_NATIVE_REFUSAL_INVALID_INPUT: u8 = 2u8;
+public const LEAN_NATIVE_REFUSAL_ADMIT: u8 = 3u8;
+public const LEAN_NATIVE_REFUSAL_SELECT: u8 = 4u8;
+public const LEAN_NATIVE_REFUSAL_REWRITE: u8 = 5u8;
+public const LEAN_NATIVE_REFUSAL_ALLOCATE: u8 = 6u8;
+public const LEAN_NATIVE_REFUSAL_EMIT: u8 = 7u8;
+public const LEAN_NATIVE_REFUSAL_BUFFER_TOO_SMALL: u8 = 8u8;
+public const LEAN_NATIVE_REFUSAL_OUT_OF_MEMORY: u8 = 9u8;
+
+const ABI_UNKNOWN: u8 = 255u8;
+const ADMITTED_SLICE_U32_LIMIT: u64 = 4294967295u64;
+const INITIAL_EMIT_TEXT_BYTES: u64 = 65536u64;
+const INITIAL_EMIT_CONTAINER_BYTES: u64 = 65536u64;
+const INITIAL_EMIT_CALL_PATCHES: u64 = 0u64;
+const ESTIMATED_BYTES_PER_OP: u64 = 128u64;
+const ESTIMATED_BYTES_PER_FN: u64 = 1024u64;
+const BATCH_TEXT_HEADROOM: u64 = 4096u64;
+
+public data LeanNativeResult [copy] {
+    ok: bool8;
+    refusal_code: u8;
+    written: u64;
+}
+
+data LeanNativeWorkspaceInner {
+    abstract_batch: |abstract_ir|::AbstractBatchProgram;
+    selected_program: |selected_ir|::SelectedInstructionProgram;
+    bound_program: |bound_ir|::BoundFramedMachineProgram;
+    emit_workspace: |hosted_emit|::EmitPipelineWorkspace;
+    front_half: |front_half|::FrontHalfWorkspace;
+    allocation: |stage03_allocate|::VregAllocationState;
+}
+
+public data LeanNativeWorkspace [linear] {
+    storage: |vm_pages|::PageBuffer<LeanNativeWorkspaceInner>;
+}
+
+public data LeanNativeWorkspaceOutcome {
+    case Failed;
+    case Ok(workspace: LeanNativeWorkspace);
+}
+
+public machine lean_native_workspace_create(
+) -> LeanNativeWorkspaceOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: LeanNativeWorkspaceOutcome = match |vm_pages|::allocate_zeroed::<LeanNativeWorkspaceInner>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> LeanNativeWorkspaceOutcome::Failed,
+        |vm_pages|::ZeroedAllocation::Ready { storage } -> LeanNativeWorkspaceOutcome::Ok { workspace: LeanNativeWorkspace { storage: move storage } }
+    };
+    outcome
+}
+
+public machine lean_native_workspace_release(
+    workspace: LeanNativeWorkspace
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let LeanNativeWorkspace { storage } = move workspace;
+    |vm_pages|::release_plain::<LeanNativeWorkspaceInner>(move storage);
+}
+
+machine fail_result(
+    code: u8
+) -> LeanNativeResult {
+    LeanNativeResult { ok: false, refusal_code: code, written: 0u64 }
+}
+
+machine hosted_abi_for_profile(
+    selected_profile: u8
+) -> u8 {
+    transition {
+        selected_profile == |target_profile_mod|::PROFILE_LINUX_X64 || selected_profile == |target_profile_mod|::PROFILE_MACOS_X64 ->
+            |frame_proto|::ABI_SYSV_AMD64,
+        selected_profile == |target_profile_mod|::PROFILE_WINDOWS_X64 -> |frame_proto|::ABI_MICROSOFT_X64,
+        selected_profile == |target_profile_mod|::PROFILE_LINUX_ARM64 || selected_profile == |target_profile_mod|::PROFILE_WINDOWS_ARM64 ->
+            |frame_proto|::ABI_AAPCS64,
+        selected_profile == |target_profile_mod|::PROFILE_MACOS_ARM64 -> |frame_proto|::ABI_DARWIN_AAPCS64,
+        _ -> ABI_UNKNOWN
+    }
+}
+
+machine expected_target_arch_for_profile(
+    selected_profile: u8
+) -> u8 {
+    transition {
+        selected_profile == |target_profile_mod|::PROFILE_LINUX_X64 || selected_profile == |target_profile_mod|::PROFILE_MACOS_X64 || selected_profile == |target_profile_mod|::PROFILE_WINDOWS_X64 ->
+            |abstract_ir|::TARGET_ARCH_X86_64,
+        selected_profile == |target_profile_mod|::PROFILE_LINUX_ARM64 || selected_profile == |target_profile_mod|::PROFILE_MACOS_ARM64 || selected_profile == |target_profile_mod|::PROFILE_WINDOWS_ARM64 ->
+            |abstract_ir|::TARGET_ARCH_AARCH64,
+        _ -> 255u8
+    }
+}
+
+machine front_stage_refusal(
+    failed_stage: u8
+) -> u8 {
+    transition failed_stage {
+        1u8 -> LEAN_NATIVE_REFUSAL_ADMIT,
+        2u8 -> LEAN_NATIVE_REFUSAL_SELECT,
+        3u8 -> LEAN_NATIVE_REFUSAL_REWRITE,
+        _ -> LEAN_NATIVE_REFUSAL_ADMIT
+    }
+}
+
+machine emit_status_refusal(
+    status: u32
+) -> u8 {
+    transition {
+        status == |hosted_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL -> LEAN_NATIVE_REFUSAL_BUFFER_TOO_SMALL,
+        status == |hosted_emit|::EMIT_REFUSAL_UNSUPPORTED_TARGET -> LEAN_NATIVE_REFUSAL_UNSUPPORTED_PROFILE,
+        _ -> LEAN_NATIVE_REFUSAL_EMIT
+    }
+}
+
+data Pass0Demand [copy] {
+    max_blocks: u64;
+    max_operations: u64;
+    max_fields: u64;
+    max_calls: u64;
+    max_bindings: u64;
+    max_arguments: u64;
+    max_type_bytes: u64;
+    direct_edge_count: u64;
+}
+
+data StreamTotals [copy] {
+    encoded_instructions: u64;
+    text_length: u64;
+}
+
+data StreamPhaseOutcome [copy] {
+    ok: bool8;
+    refusal_code: u8;
+    totals: StreamTotals;
+}
+
+data EmitLinkBufs [linear] {
+    functions: |dynamic_buffer|::DynamicBuffer<|physical|::PhysicalStackFunction>;
+    function_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    nodes: |dynamic_buffer|::DynamicBuffer<|demand|::VisitNode>;
+    stack: |dynamic_buffer|::DynamicBuffer<|demand|::DfsFrame>;
+    path: |dynamic_buffer|::DynamicBuffer<u64>;
+    contributors: |dynamic_buffer|::DynamicBuffer<u64>;
+    slot_calls: |dynamic_buffer|::DynamicBuffer<|imports_and_thunks|::SlotCallSite>;
+    call_patch_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    calls: |dynamic_buffer|::DynamicBuffer<|physical|::PhysicalStackCall>;
+    text_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+data EmitLinkBufsOutcome {
+    case Failed;
+    case Ok(bufs: EmitLinkBufs);
+}
+
+data EmitPerFnScratch [linear] {
+    block_ids: |dynamic_buffer|::DynamicBuffer<u64>;
+    block_offsets: |dynamic_buffer|::DynamicBuffer<u64>;
+    patch_text_offsets: |dynamic_buffer|::DynamicBuffer<u64>;
+    patch_target_blocks: |dynamic_buffer|::DynamicBuffer<u64>;
+    patch_kinds: |dynamic_buffer|::DynamicBuffer<u8>;
+    patch_cond_codes: |dynamic_buffer|::DynamicBuffer<u8>;
+    flags_dead_after_cache: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+data EmitPerFnScratchOutcome {
+    case Failed;
+    case Ok(bufs: EmitPerFnScratch);
+}
+
+data StreamPhase1Slabs [linear] {
+    bt_bufs: |batch_storage|::BatchBuffers;
+    si_bufs: |selected_storage|::SelectedBuffers;
+    bf_bufs: |bound_storage|::BoundBuffers;
+    front_bufs: |front_half|::FrontHalfBuffers;
+    alloc_bufs: |allocate_storage|::AllocBuffers;
+    fn_scratch: EmitPerFnScratch;
+}
+
+data StreamPhase1SlabsOutcome {
+    case Failed;
+    case Ready(slabs: StreamPhase1Slabs);
+}
+
+data Phase2LinkScratch [linear] {
+    container_scratch: |dynamic_buffer|::DynamicBuffer<u8>;
+    signature_scratch: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+data Phase2LinkScratchOutcome {
+    case Failed;
+    case Ready(scratch: Phase2LinkScratch);
+}
+
+data Pass0IpraBufs [linear] {
+    edges: |dynamic_buffer|::DynamicBuffer<|ipra_pass|::StreamCallEdge>;
+    facts: |dynamic_buffer|::DynamicBuffer<|ipra_pass|::StreamFunctionFacts>;
+}
+
+data Pass0IpraBufsOutcome {
+    case Failed;
+    case Ready(bufs: Pass0IpraBufs);
+}
+
+data FnScanTotals [copy] {
+    operations: u64;
+    fields: u64;
+    calls: u64;
+    bindings: u64;
+    arguments: u64;
+    direct_edges: u64;
+    has_any_call: bool8;
+}
+
+machine max_u64_pair(
+    left: u64,
+    right: u64
+) -> u64 {
+    transition left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine stream_shape(
+    function_count: u64,
+    demand_info: Pass0Demand,
+    allow_inlining: bool8
+) -> |abstract_ir|::BatchShape {
+    let largest: |abstract_ir|::BatchShape = |abstract_ir|::BatchShape {
+        functions: function_count,
+        blocks: demand_info.max_blocks,
+        operations: demand_info.max_operations,
+        arguments: demand_info.max_arguments,
+        bindings: demand_info.max_bindings,
+        types: demand_info.max_type_bytes,
+        result_fields: demand_info.max_fields,
+        direct_calls: demand_info.max_calls
+    };
+    |batch_storage|::for_stream(largest, allow_inlining)
+}
+
+machine release_emit_link_bufs(
+    bufs: EmitLinkBufs
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let EmitLinkBufs {
+        functions,
+        function_offsets,
+        nodes,
+        stack,
+        path,
+        contributors,
+        slot_calls,
+        call_patch_offsets,
+        calls,
+        text_bytes
+    } = move bufs;
+    |dynamic_buffer|::release::<u8>(move text_bytes);
+    |dynamic_buffer|::release::<|physical|::PhysicalStackCall>(move calls);
+    |dynamic_buffer|::release::<u32>(move call_patch_offsets);
+    |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
+    |dynamic_buffer|::release::<u64>(move contributors);
+    |dynamic_buffer|::release::<u64>(move path);
+    |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
+    |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
+    |dynamic_buffer|::release::<u32>(move function_offsets);
+    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+}
+
+machine alloc_emit_link_bufs(
+    function_count: u64
+) -> EmitLinkBufsOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let fn_cap: u64 = match function_count == 0u64 {
+        true -> 1u64,
+        false -> function_count
+    };
+    let outcome: EmitLinkBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<|physical|::PhysicalStackFunction>(fn_cap) {
+        |dynamic_buffer|::CreateOutcome::Failed -> EmitLinkBufsOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as functions } ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(fn_cap) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                    EmitLinkBufsOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as function_offsets } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|demand|::VisitNode>(fn_cap) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move function_offsets);
+                            |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                            EmitLinkBufsOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as nodes } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|demand|::DfsFrame>(fn_cap) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
+                                    |dynamic_buffer|::release::<u32>(move function_offsets);
+                                    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                                    EmitLinkBufsOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as stack } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(fn_cap) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
+                                            |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
+                                            |dynamic_buffer|::release::<u32>(move function_offsets);
+                                            |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                                            EmitLinkBufsOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as path } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<u64>(fn_cap) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u64>(move path);
+                                                    |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
+                                                    |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
+                                                    |dynamic_buffer|::release::<u32>(move function_offsets);
+                                                    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                                                    EmitLinkBufsOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as contributors } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<|imports_and_thunks|::SlotCallSite>(INITIAL_EMIT_CALL_PATCHES) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<u64>(move contributors);
+                                                            |dynamic_buffer|::release::<u64>(move path);
+                                                            |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
+                                                            |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
+                                                            |dynamic_buffer|::release::<u32>(move function_offsets);
+                                                            |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                                                            EmitLinkBufsOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as slot_calls } ->
+                                                            match |dynamic_buffer|::allocate_zeroed::<u32>(INITIAL_EMIT_CALL_PATCHES) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
+                                                                    |dynamic_buffer|::release::<u64>(move contributors);
+                                                                    |dynamic_buffer|::release::<u64>(move path);
+                                                                    |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
+                                                                    |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
+                                                                    |dynamic_buffer|::release::<u32>(move function_offsets);
+                                                                    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                                                                    EmitLinkBufsOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as call_patch_offsets } ->
+                                                                    match |dynamic_buffer|::allocate_zeroed::<|physical|::PhysicalStackCall>(INITIAL_EMIT_CALL_PATCHES) {
+                                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                            |dynamic_buffer|::release::<u32>(move call_patch_offsets);
+                                                                            |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
+                                                                            |dynamic_buffer|::release::<u64>(move contributors);
+                                                                            |dynamic_buffer|::release::<u64>(move path);
+                                                                            |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
+                                                                            |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
+                                                                            |dynamic_buffer|::release::<u32>(move function_offsets);
+                                                                            |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                                                                            EmitLinkBufsOutcome::Failed
+                                                                        },
+                                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as calls } ->
+                                                                            match |dynamic_buffer|::allocate_zeroed::<u8>(INITIAL_EMIT_TEXT_BYTES) {
+                                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                                    |dynamic_buffer|::release::<|physical|::PhysicalStackCall>(move calls);
+                                                                                    |dynamic_buffer|::release::<u32>(move call_patch_offsets);
+                                                                                    |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
+                                                                                    |dynamic_buffer|::release::<u64>(move contributors);
+                                                                                    |dynamic_buffer|::release::<u64>(move path);
+                                                                                    |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
+                                                                                    |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
+                                                                                    |dynamic_buffer|::release::<u32>(move function_offsets);
+                                                                                    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                                                                                    EmitLinkBufsOutcome::Failed
+                                                                                },
+                                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as text_bytes } ->
+                                                                                    EmitLinkBufsOutcome::Ok {
+                                                                                        bufs: EmitLinkBufs {
+                                                                                            functions: move functions,
+                                                                                            function_offsets: move function_offsets,
+                                                                                            nodes: move nodes,
+                                                                                            stack: move stack,
+                                                                                            path: move path,
+                                                                                            contributors: move contributors,
+                                                                                            slot_calls: move slot_calls,
+                                                                                            call_patch_offsets: move call_patch_offsets,
+                                                                                            calls: move calls,
+                                                                                            text_bytes: move text_bytes
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_emit_per_fn_scratch(
+    bufs: EmitPerFnScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let EmitPerFnScratch {
+        block_ids,
+        block_offsets,
+        patch_text_offsets,
+        patch_target_blocks,
+        patch_kinds,
+        patch_cond_codes,
+        flags_dead_after_cache
+    } = move bufs;
+    |dynamic_buffer|::release::<u8>(move flags_dead_after_cache);
+    |dynamic_buffer|::release::<u8>(move patch_cond_codes);
+    |dynamic_buffer|::release::<u8>(move patch_kinds);
+    |dynamic_buffer|::release::<u64>(move patch_target_blocks);
+    |dynamic_buffer|::release::<u64>(move patch_text_offsets);
+    |dynamic_buffer|::release::<u64>(move block_offsets);
+    |dynamic_buffer|::release::<u64>(move block_ids);
+}
+
+machine alloc_emit_per_fn_scratch(
+) -> EmitPerFnScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: EmitPerFnScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> EmitPerFnScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as block_ids } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move block_ids);
+                    EmitPerFnScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as block_offsets } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move block_offsets);
+                            |dynamic_buffer|::release::<u64>(move block_ids);
+                            EmitPerFnScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as patch_text_offsets } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move patch_text_offsets);
+                                    |dynamic_buffer|::release::<u64>(move block_offsets);
+                                    |dynamic_buffer|::release::<u64>(move block_ids);
+                                    EmitPerFnScratchOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as patch_target_blocks } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move patch_target_blocks);
+                                            |dynamic_buffer|::release::<u64>(move patch_text_offsets);
+                                            |dynamic_buffer|::release::<u64>(move block_offsets);
+                                            |dynamic_buffer|::release::<u64>(move block_ids);
+                                            EmitPerFnScratchOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as patch_kinds } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u8>(move patch_kinds);
+                                                    |dynamic_buffer|::release::<u64>(move patch_target_blocks);
+                                                    |dynamic_buffer|::release::<u64>(move patch_text_offsets);
+                                                    |dynamic_buffer|::release::<u64>(move block_offsets);
+                                                    |dynamic_buffer|::release::<u64>(move block_ids);
+                                                    EmitPerFnScratchOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as patch_cond_codes } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<u8>(move patch_cond_codes);
+                                                            |dynamic_buffer|::release::<u8>(move patch_kinds);
+                                                            |dynamic_buffer|::release::<u64>(move patch_target_blocks);
+                                                            |dynamic_buffer|::release::<u64>(move patch_text_offsets);
+                                                            |dynamic_buffer|::release::<u64>(move block_offsets);
+                                                            |dynamic_buffer|::release::<u64>(move block_ids);
+                                                            EmitPerFnScratchOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as flags_dead_after_cache } ->
+                                                            EmitPerFnScratchOutcome::Ok {
+                                                                bufs: EmitPerFnScratch {
+                                                                    block_ids: move block_ids,
+                                                                    block_offsets: move block_offsets,
+                                                                    patch_text_offsets: move patch_text_offsets,
+                                                                    patch_target_blocks: move patch_target_blocks,
+                                                                    patch_kinds: move patch_kinds,
+                                                                    patch_cond_codes: move patch_cond_codes,
+                                                                    flags_dead_after_cache: move flags_dead_after_cache
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine ensure_emit_for_streamed_function(
+    emit_link: @mutable EmitLinkBufs,
+    fn_scratch: @mutable EmitPerFnScratch,
+    state: @|hosted_emit|::EmitScratch,
+    function_instructions: u64,
+    function_blocks: u64,
+    direct_calls: u64,
+    external_calls: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let max_u64: u64 = 18446744073709551615u64;
+    let outcome: bool8 = match function_instructions > max_u64 / ESTIMATED_BYTES_PER_OP || function_blocks > 9223372036854775807u64 {
+        true -> false,
+        false -> {
+            let op_bytes: u64 = function_instructions * ESTIMATED_BYTES_PER_OP;
+            let fn_bytes: u64 = ESTIMATED_BYTES_PER_FN;
+            let pending_text: u64 = state.pending_length;
+            let pending_slots: u64 = state.slot_call_count;
+            let pending_calls: u64 = state.call_patch_count;
+            let branches: u64 = function_blocks * 2u64 + 1u64;
+            let graph_ok: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable fn_scratch.block_ids, function_blocks) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+                @mutable fn_scratch.block_offsets,
+                function_blocks
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable fn_scratch.flags_dead_after_cache, function_blocks) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+                @mutable fn_scratch.patch_text_offsets,
+                branches
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable fn_scratch.patch_target_blocks, branches) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
+                @mutable fn_scratch.patch_kinds,
+                branches
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable fn_scratch.patch_cond_codes, branches);
+            match !graph_ok || op_bytes > max_u64 - fn_bytes || op_bytes + fn_bytes > max_u64 - BATCH_TEXT_HEADROOM || pending_text > max_u64 - (op_bytes + fn_bytes + BATCH_TEXT_HEADROOM)
+                    || pending_slots > max_u64 - external_calls || pending_calls > max_u64 - direct_calls {
+                true -> false,
+                false -> {
+                    let needed_text: u64 = pending_text + op_bytes + fn_bytes + BATCH_TEXT_HEADROOM;
+                    let needed_slots: u64 = pending_slots + external_calls;
+                    let needed_calls: u64 = pending_calls + direct_calls;
+                    |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable emit_link.text_bytes, needed_text) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|imports_and_thunks|::SlotCallSite>(
+                        @mutable emit_link.slot_calls,
+                        needed_slots
+                    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable emit_link.call_patch_offsets, needed_calls) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|physical|::PhysicalStackCall>(
+                        @mutable emit_link.calls,
+                        needed_calls
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine release_stream_phase1_slabs(
+    slabs: StreamPhase1Slabs
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let StreamPhase1Slabs {
+        bt_bufs,
+        si_bufs,
+        bf_bufs,
+        front_bufs,
+        alloc_bufs,
+        fn_scratch
+    } = move slabs;
+    release_emit_per_fn_scratch(move fn_scratch);
+    |allocate_storage|::release_alloc_buffers(move alloc_bufs);
+    |front_half|::release_front_half_buffers(move front_bufs);
+    |bound_storage|::release_bound(move bf_bufs);
+    |selected_storage|::release_selected(move si_bufs);
+    |batch_storage|::release_batch(move bt_bufs);
+}
+
+machine alloc_stream_phase1_slabs(
+    plan: |abstract_ir|::BatchShape
+) -> StreamPhase1SlabsOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let selected_shape: |selected_ir|::SelectionShape = |selected_storage|::shape(plan);
+    let outcome: StreamPhase1SlabsOutcome = match |batch_storage|::alloc_batch(plan) {
+        |batch_storage|::BatchBuffersOutcome::Failed -> StreamPhase1SlabsOutcome::Failed,
+        |batch_storage|::BatchBuffersOutcome::Ok { bufs as bt_bufs } ->
+            match |selected_storage|::alloc_selected(selected_shape) {
+                |selected_storage|::SelectedBuffersOutcome::Failed -> {
+                    |batch_storage|::release_batch(move bt_bufs);
+                    StreamPhase1SlabsOutcome::Failed
+                },
+                |selected_storage|::SelectedBuffersOutcome::Ok { bufs as si_bufs } ->
+                    match |bound_storage|::alloc_bound(selected_shape) {
+                        |bound_storage|::BoundBuffersOutcome::Failed -> {
+                            |selected_storage|::release_selected(move si_bufs);
+                            |batch_storage|::release_batch(move bt_bufs);
+                            StreamPhase1SlabsOutcome::Failed
+                        },
+                        |bound_storage|::BoundBuffersOutcome::Ok { bufs as bf_bufs } ->
+                            match |front_half|::alloc_front_half_buffers() {
+                                |front_half|::FrontHalfBuffersOutcome::Failed -> {
+                                    |bound_storage|::release_bound(move bf_bufs);
+                                    |selected_storage|::release_selected(move si_bufs);
+                                    |batch_storage|::release_batch(move bt_bufs);
+                                    StreamPhase1SlabsOutcome::Failed
+                                },
+                                |front_half|::FrontHalfBuffersOutcome::Ok { buffers as front_bufs } ->
+                                    match |allocate_storage|::alloc_buffers_new() {
+                                        |allocate_storage|::AllocBuffersOutcome::Failed -> {
+                                            |front_half|::release_front_half_buffers(move front_bufs);
+                                            |bound_storage|::release_bound(move bf_bufs);
+                                            |selected_storage|::release_selected(move si_bufs);
+                                            |batch_storage|::release_batch(move bt_bufs);
+                                            StreamPhase1SlabsOutcome::Failed
+                                        },
+                                        |allocate_storage|::AllocBuffersOutcome::Ok { buffers as alloc_bufs } ->
+                                            match alloc_emit_per_fn_scratch() {
+                                                EmitPerFnScratchOutcome::Failed -> {
+                                                    |allocate_storage|::release_alloc_buffers(move alloc_bufs);
+                                                    |front_half|::release_front_half_buffers(move front_bufs);
+                                                    |bound_storage|::release_bound(move bf_bufs);
+                                                    |selected_storage|::release_selected(move si_bufs);
+                                                    |batch_storage|::release_batch(move bt_bufs);
+                                                    StreamPhase1SlabsOutcome::Failed
+                                                },
+                                                EmitPerFnScratchOutcome::Ok { bufs as fn_scratch } ->
+                                                    StreamPhase1SlabsOutcome::Ready {
+                                                        slabs: StreamPhase1Slabs {
+                                                            bt_bufs: move bt_bufs,
+                                                            si_bufs: move si_bufs,
+                                                            bf_bufs: move bf_bufs,
+                                                            front_bufs: move front_bufs,
+                                                            alloc_bufs: move alloc_bufs,
+                                                            fn_scratch: move fn_scratch
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine alloc_phase2_link_scratch(
+    needed_container: u64
+) -> Phase2LinkScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let needed_signature: u64 = |hosted_emit|::signature_scratch_capacity(needed_container);
+    let outcome: Phase2LinkScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(needed_container) {
+        |dynamic_buffer|::CreateOutcome::Failed -> Phase2LinkScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as cont } ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(needed_signature) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move cont);
+                    Phase2LinkScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as sig } ->
+                    Phase2LinkScratchOutcome::Ready {
+                        scratch: Phase2LinkScratch { container_scratch: move cont, signature_scratch: move sig }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_phase2_link_scratch(
+    scratch: Phase2LinkScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let Phase2LinkScratch { container_scratch, signature_scratch } = move scratch;
+    |dynamic_buffer|::release::<u8>(move signature_scratch);
+    |dynamic_buffer|::release::<u8>(move container_scratch);
+}
+
+machine alloc_pass0_ipra_bufs(
+    edge_cap: u64,
+    fn_cap: u64
+) -> Pass0IpraBufsOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: Pass0IpraBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<|ipra_pass|::StreamCallEdge>(edge_cap) {
+        |dynamic_buffer|::CreateOutcome::Failed -> Pass0IpraBufsOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as b_edges } ->
+            match |dynamic_buffer|::allocate_zeroed::<|ipra_pass|::StreamFunctionFacts>(fn_cap) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|ipra_pass|::StreamCallEdge>(move b_edges);
+                    Pass0IpraBufsOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as b_facts } ->
+                    Pass0IpraBufsOutcome::Ready {
+                        bufs: Pass0IpraBufs { edges: move b_edges, facts: move b_facts }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_pass0_ipra_bufs(
+    bufs: Pass0IpraBufs
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let Pass0IpraBufs { edges, facts } = move bufs;
+    |dynamic_buffer|::release::<|ipra_pass|::StreamFunctionFacts>(move facts);
+    |dynamic_buffer|::release::<|ipra_pass|::StreamCallEdge>(move edges);
+}
+
+// Pass 0: O(N log N) sorted `(machine_id -> fn_index)` index.
+machine populate_sorted_fn_index(
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    fn_count: u64,
+    ids: @mutable [u64],
+    indices: @mutable [u32]
+)
+    requires fn_count <= ad_fns.length && fn_count <= ids.length && fn_count <= indices.length && fn_count <= 1048576u64
+{
+    fill_pairs(ad_fns, fn_count, ids, indices, 0u64);
+    match fn_count > 1u64 {
+        true -> {
+            build_heap(ids, indices, fn_count, fn_count / 2u64);
+            drain_heap(ids, indices, fn_count - 1u64);
+        },
+        false -> {}
+    };
+
+    machine fill_pairs(
+        fns: @[|abstract_ir|::AdmittedFunctionInput],
+        count: u64,
+        out_ids: @mutable [u64],
+        out_indices: @mutable [u32],
+        index: u64
+    )
+        requires count <= fns.length && count <= out_ids.length && count <= out_indices.length && count <= 1048576u64 && index <= count
+        terminates by count - index
+    {
+        match index < count {
+            false -> {},
+            true -> {
+                out_ids[index] = fns[index].machine_id;
+                out_indices[index] = index as u32;
+                fill_pairs(fns, count, out_ids, out_indices, index + 1u64)
+            }
+        };
+    }
+
+    machine sift_down_u64(
+        keys: @mutable [u64],
+        vals: @mutable [u32],
+        heap_len: u64,
+        root_index: u64,
+        budget: u64
+    )
+        requires heap_len <= keys.length && heap_len <= vals.length && root_index <= heap_len
+        terminates by budget
+    {
+        match budget > 0u64 && root_index < heap_len {
+            false -> {},
+            true -> {
+                let left_child: u64 = match root_index < 4611686018427387903u64 {
+                    true -> root_index * 2u64 + 1u64,
+                    false -> heap_len
+                };
+                match left_child < heap_len {
+                    false -> {},
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_len && keys[right_child] > keys[left_child] {
+                            true -> right_child,
+                            false -> left_child
+                        };
+                        match keys[best_child] > keys[root_index] {
+                            false -> {},
+                            true -> {
+                                let tmp_k: u64 = keys[root_index];
+                                let tmp_v: u32 = vals[root_index];
+                                keys[root_index] = keys[best_child];
+                                vals[root_index] = vals[best_child];
+                                keys[best_child] = tmp_k;
+                                vals[best_child] = tmp_v;
+                                sift_down_u64(keys, vals, heap_len, best_child, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
+
+    machine build_heap(
+        keys: @mutable [u64],
+        vals: @mutable [u32],
+        heap_len: u64,
+        remaining: u64
+    )
+        requires heap_len <= keys.length && heap_len <= vals.length && remaining <= heap_len
+        terminates by remaining
+    {
+        match remaining > 0u64 {
+            false -> {},
+            true -> {
+                let position: u64 = remaining - 1u64;
+                sift_down_u64(keys, vals, heap_len, position, 64u64);
+                build_heap(keys, vals, heap_len, position)
+            }
+        };
+    }
+
+    machine drain_heap(
+        keys: @mutable [u64],
+        vals: @mutable [u32],
+        end_pos: u64
+    )
+        requires end_pos < keys.length && end_pos < vals.length
+        terminates by end_pos
+    {
+        match end_pos > 0u64 {
+            false -> {},
+            true -> {
+                let top_k: u64 = keys[0u64];
+                let top_v: u32 = vals[0u64];
+                keys[0u64] = keys[end_pos];
+                vals[0u64] = vals[end_pos];
+                keys[end_pos] = top_k;
+                vals[end_pos] = top_v;
+                sift_down_u64(keys, vals, end_pos, 0u64, 64u64);
+                drain_heap(keys, vals, end_pos - 1u64)
+            }
+        };
+    }
+}
+
+machine lookup_pass0_fn_index(
+    sorted_ids: @[u64],
+    sorted_indices: @[u32],
+    count: u64,
+    wanted_id: u64
+) -> u64
+    requires count <= sorted_ids.length && count <= sorted_indices.length
+    ensures result <= count
+{
+    let found_pos: u64 = match {
+        wanted_id > 0u64 && wanted_id <= count && sorted_ids[wanted_id - 1u64] == wanted_id -> wanted_id - 1u64,
+        wanted_id < count && sorted_ids[wanted_id] == wanted_id -> wanted_id,
+        _ -> bsearch_u64(sorted_ids, wanted_id, 0u64, count)
+    };
+    let outcome: u64 = match found_pos < count {
+        false -> count,
+        true -> {
+            let mapped: u64 = sorted_indices[found_pos] as u64;
+            match mapped < count {
+                true -> mapped,
+                false -> count
+            }
+        }
+    };
+    outcome
+
+    machine bsearch_u64(
+        ids: @[u64],
+        wanted: u64,
+        lower_bound: u64,
+        upper_bound: u64
+    ) -> u64
+        requires lower_bound <= upper_bound && upper_bound <= ids.length
+        ensures result <= upper_bound
+        terminates by upper_bound - lower_bound
+    {
+        let result: u64 = match lower_bound < upper_bound {
+            false -> upper_bound,
+            true -> {
+                let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+                let mid_id: u64 = ids[midpoint];
+                match {
+                    mid_id == wanted -> midpoint,
+                    mid_id < wanted -> bsearch_u64(ids, wanted, midpoint + 1u64, upper_bound),
+                    _ -> bsearch_u64(ids, wanted, lower_bound, midpoint)
+                }
+            }
+        };
+        result
+    }
+}
+
+machine scan_pass0_functions(
+    entry_machine_id: u64,
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    fn_count: u64,
+    block_limit: u64,
+    op_limit: u64,
+    sorted_ids: @[u64],
+    sorted_indices: @[u32],
+    collect_graph: bool8,
+    write_graph: bool8,
+    out_edges: @mutable [|ipra_pass|::StreamCallEdge],
+    out_facts: @mutable [|ipra_pass|::StreamFunctionFacts],
+    fn_cursor: u64,
+    edge_cursor: u64,
+    acc: Pass0Demand
+) -> Pass0Demand
+    requires fn_count <= ad_fns.length
+        && fn_count <= sorted_ids.length
+        && fn_count <= sorted_indices.length
+        && fn_count <= 1048576u64
+        && block_limit <= ad_blks.length
+        && op_limit <= ad_ops.length
+        && fn_cursor <= fn_count
+    terminates by fn_count - fn_cursor
+{
+    let outcome: Pass0Demand = match fn_cursor < fn_count {
+        false -> acc,
+        true -> {
+            let fn_row: |abstract_ir|::AdmittedFunctionInput = ad_fns[fn_cursor];
+            let b_start: u64 = fn_row.blocks_start;
+            let b_len: u64 = fn_row.blocks_len;
+            let type_bytes: u64 = (fn_row.parameter_types.count as u64) +| (fn_row.result_fields.count as u64);
+            let scanned: FnScanTotals = match b_start <= block_limit && b_len <= block_limit - b_start {
+                false -> FnScanTotals { .. },
+                true ->
+                    scan_fn_blocks(
+                        ad_blks,
+                        ad_ops,
+                        op_limit,
+                        sorted_ids,
+                        sorted_indices,
+                        fn_count,
+                        fn_cursor,
+                        collect_graph,
+                        write_graph,
+                        out_edges,
+                        b_start,
+                        b_start + b_len,
+                        edge_cursor,
+                        FnScanTotals { .. }
+                    )
+            };
+            match write_graph && fn_cursor < out_facts.length {
+                true -> {
+                    out_facts[fn_cursor] = |ipra_pass|::StreamFunctionFacts {
+                        machine_id: fn_row.machine_id,
+                        is_hw_entry: fn_row.machine_id == entry_machine_id || fn_row.assembly_verbatim,
+                        has_any_call: scanned.has_any_call,
+                        virtual_register_count: 0u64
+                    };
+                },
+                false -> {}
+            };
+            let next_acc: Pass0Demand = Pass0Demand {
+                max_blocks: max_u64_pair(acc.max_blocks, b_len),
+                max_operations: max_u64_pair(acc.max_operations, scanned.operations),
+                max_fields: max_u64_pair(acc.max_fields, scanned.fields),
+                max_calls: max_u64_pair(acc.max_calls, scanned.calls),
+                max_bindings: max_u64_pair(acc.max_bindings, scanned.bindings),
+                max_arguments: max_u64_pair(acc.max_arguments, scanned.arguments),
+                max_type_bytes: max_u64_pair(acc.max_type_bytes, type_bytes),
+                direct_edge_count: acc.direct_edge_count +| scanned.direct_edges
+            };
+            scan_pass0_functions(
+                entry_machine_id,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                fn_count,
+                block_limit,
+                op_limit,
+                sorted_ids,
+                sorted_indices,
+                collect_graph,
+                write_graph,
+                out_edges,
+                out_facts,
+                fn_cursor + 1u64,
+                edge_cursor +| scanned.direct_edges,
+                next_acc
+            )
+        }
+    };
+    outcome
+
+    machine scan_fn_ops(
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        sorted_ids: @[u64],
+        sorted_indices: @[u32],
+        fn_count: u64,
+        caller_index: u64,
+        collect_graph: bool8,
+        write_graph: bool8,
+        out_edges: @mutable [|ipra_pass|::StreamCallEdge],
+        op_cursor: u64,
+        op_end: u64,
+        edge_cursor: u64,
+        acc: FnScanTotals
+    ) -> FnScanTotals
+        requires op_cursor <= op_end
+            && op_end <= ad_ops.length
+            && fn_count <= sorted_ids.length
+            && fn_count <= sorted_indices.length
+            && caller_index < fn_count
+            && fn_count <= 1048576u64
+        terminates by op_end - op_cursor
+    {
+        let result: FnScanTotals = match op_cursor < op_end {
+            false -> acc,
+            true -> {
+                let operation: @|abstract_ir|::AdmittedOpInput = @ad_ops[op_cursor];
+                let kind: u8 = operation.operation_kind;
+                let next_args: u64 = acc.arguments +| (operation.arguments.count as u64);
+                let direct_call: u64 = match kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let is_any_call: bool8 = kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL || kind == |abstract_ir|::ADMIT_OP_BYTE_SEQUENCE_EQUAL;
+                let added_edge: u64 = match collect_graph && kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+                    false -> 0u64,
+                    true -> {
+                        let callee_idx: u64 = lookup_pass0_fn_index(sorted_ids, sorted_indices, fn_count, operation.call_target_id);
+                        match callee_idx < fn_count {
+                            false -> 0u64,
+                            true -> {
+                                match write_graph && edge_cursor < out_edges.length {
+                                    true -> {
+                                        out_edges[edge_cursor] = |ipra_pass|::StreamCallEdge {
+                                            caller_index: caller_index as u32,
+                                            callee_index: callee_idx as u32,
+                                            is_tail: false
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                1u64
+                            }
+                        }
+                    }
+                };
+                scan_fn_ops(
+                    ad_ops,
+                    sorted_ids,
+                    sorted_indices,
+                    fn_count,
+                    caller_index,
+                    collect_graph,
+                    write_graph,
+                    out_edges,
+                    op_cursor + 1u64,
+                    op_end,
+                    edge_cursor +| added_edge,
+                    FnScanTotals {
+                        operations: acc.operations,
+                        fields: acc.fields +| (operation.result_field_count as u64),
+                        calls: acc.calls +| direct_call,
+                        bindings: acc.bindings,
+                        arguments: next_args,
+                        direct_edges: acc.direct_edges +| added_edge,
+                        has_any_call: acc.has_any_call || is_any_call
+                    }
+                )
+            }
+        };
+        result
+    }
+
+    machine scan_fn_blocks(
+        ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        op_limit: u64,
+        sorted_ids: @[u64],
+        sorted_indices: @[u32],
+        fn_count: u64,
+        caller_index: u64,
+        collect_graph: bool8,
+        write_graph: bool8,
+        out_edges: @mutable [|ipra_pass|::StreamCallEdge],
+        blk_cursor: u64,
+        blk_end: u64,
+        edge_cursor: u64,
+        acc: FnScanTotals
+    ) -> FnScanTotals
+        requires blk_cursor <= blk_end
+            && blk_end <= ad_blks.length
+            && op_limit <= ad_ops.length
+            && fn_count <= sorted_ids.length
+            && fn_count <= sorted_indices.length
+            && caller_index < fn_count
+            && fn_count <= 1048576u64
+        terminates by blk_end - blk_cursor
+    {
+        let result: FnScanTotals = match blk_cursor < blk_end {
+            false -> acc,
+            true -> {
+                let blk: @|abstract_ir|::AdmittedBlockInput = @ad_blks[blk_cursor];
+                let op_start: u64 = blk.operations_start as u64;
+                let op_len: u64 = blk.operations_len as u64;
+                let next_binds: u64 = acc.bindings +| (blk.scalar_edges.taken.count as u64) +| (blk.scalar_edges.other.count as u64);
+                let next_args: u64 = acc.arguments +| (blk.returned_fields.count as u64);
+                let base_acc: FnScanTotals = FnScanTotals {
+                    operations: acc.operations +| op_len,
+                    fields: acc.fields,
+                    calls: acc.calls,
+                    bindings: next_binds,
+                    arguments: next_args,
+                    direct_edges: acc.direct_edges,
+                    has_any_call: acc.has_any_call
+                };
+                let op_end: u64 = op_start +| op_len;
+                let after_ops: FnScanTotals = match op_start <= op_limit && op_len <= op_limit - op_start && op_start <= op_end && op_end <= ad_ops.length {
+                    false -> base_acc,
+                    true ->
+                        scan_fn_ops(
+                            ad_ops,
+                            sorted_ids,
+                            sorted_indices,
+                            fn_count,
+                            caller_index,
+                            collect_graph,
+                            write_graph,
+                            out_edges,
+                            op_start,
+                            op_end,
+                            edge_cursor,
+                            base_acc
+                        )
+                };
+                let delta_edges: u64 = after_ops.direct_edges -| acc.direct_edges;
+                scan_fn_blocks(
+                    ad_blks,
+                    ad_ops,
+                    op_limit,
+                    sorted_ids,
+                    sorted_indices,
+                    fn_count,
+                    caller_index,
+                    collect_graph,
+                    write_graph,
+                    out_edges,
+                    blk_cursor + 1u64,
+                    blk_end,
+                    edge_cursor +| delta_edges,
+                    after_ops
+                )
+            }
+        };
+        result
+    }
+}
+
+machine build_hosted_ipra_session(
+    ipra_enabled: bool8,
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    sorted_ids: @[u64],
+    sorted_indices: @[u32],
+    demand_info: Pass0Demand
+) -> |ipra_pass|::StreamIpraSessionOutcome
+    requires input.function_count <= ad_fns.length
+        && input.function_count <= sorted_ids.length
+        && input.function_count <= sorted_indices.length
+        && input.function_count <= 1048576u64
+        && input.block_count <= ad_blks.length
+        && input.operation_count <= ad_ops.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let fn_count: u64 = input.function_count;
+    let empty_edges: [|ipra_pass|::StreamCallEdge; 0] = [];
+    let empty_facts: [|ipra_pass|::StreamFunctionFacts; 0] = [];
+    let outcome: |ipra_pass|::StreamIpraSessionOutcome = match !ipra_enabled || fn_count < 2u64 || demand_info.direct_edge_count > 1048576u64 {
+        true -> |ipra_pass|::create_stream_ipra_session(false, fn_count, @empty_edges[..], @empty_facts[..]),
+        false -> {
+            let edge_alloc: u64 = match demand_info.direct_edge_count == 0u64 {
+                true -> 1u64,
+                false -> demand_info.direct_edge_count
+            };
+            match alloc_pass0_ipra_bufs(edge_alloc, fn_count) {
+                Pass0IpraBufsOutcome::Failed -> |ipra_pass|::StreamIpraSessionOutcome::Failed,
+                Pass0IpraBufsOutcome::Ready { bufs as raw_bufs } -> {
+                    mutable bufs: Pass0IpraBufs = move raw_bufs;
+                    let edges_sl: @mutable [|ipra_pass|::StreamCallEdge] = |dynamic_buffer|::as_mut_slice::<|ipra_pass|::StreamCallEdge>(@mutable bufs.edges);
+                    let facts_sl: @mutable [|ipra_pass|::StreamFunctionFacts] = |dynamic_buffer|::as_mut_slice::<|ipra_pass|::StreamFunctionFacts>(@mutable bufs.facts);
+                    let written: Pass0Demand = scan_pass0_functions(
+                        input.entry_machine_id,
+                        ad_fns,
+                        ad_blks,
+                        ad_ops,
+                        fn_count,
+                        input.block_count,
+                        input.operation_count,
+                        sorted_ids,
+                        sorted_indices,
+                        true,
+                        true,
+                        edges_sl,
+                        facts_sl,
+                        0u64,
+                        0u64,
+                        Pass0Demand { .. }
+                    );
+                    let session: |ipra_pass|::StreamIpraSessionOutcome = match written.direct_edge_count == demand_info.direct_edge_count && demand_info.direct_edge_count <= edges_sl.length
+                            && fn_count <= facts_sl.length {
+                        true ->
+                            |ipra_pass|::create_stream_ipra_session(true, fn_count, @edges_sl[0u64..demand_info.direct_edge_count], @facts_sl[0u64..fn_count]),
+                        false -> |ipra_pass|::create_stream_ipra_session(false, fn_count, @empty_edges[..], @empty_facts[..])
+                    };
+                    release_pass0_ipra_bufs(move bufs);
+                    session
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Phase 1: Per-function streaming in bottom-up IPRA wave order (Stages 00..04).
+machine stream_wave_entries(
+    literal_bytes: @[u8],
+    storage: @mutable |hosted_emit|::HostedStorage,
+    ipra_session: @mutable |ipra_pass|::StreamIpraSession,
+    sorted_ids: @[u64],
+    sorted_indices: @[u32],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u32],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    abi: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable LeanNativeWorkspaceInner,
+    front_bufs: @mutable |front_half|::FrontHalfBuffers,
+    alloc_bufs: @mutable |allocate_storage|::AllocBuffers,
+    emit_link: @mutable EmitLinkBufs,
+    fn_scratch: @mutable EmitPerFnScratch,
+    bt_bufs: @mutable |batch_storage|::BatchBuffers,
+    carriers: @mutable [|selected_ir|::ParameterCarrier],
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @mutable [|bound_ir|::TrappingInteger],
+    bf_arg_rows: @mutable [|bound_ir|::CallArgument],
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    image_output: @mutable [u8],
+    entry_cursor: u64,
+    entry_end: u64,
+    emit_seq: u64,
+    totals: StreamTotals
+) -> StreamPhaseOutcome
+    requires entry_cursor <= entry_end
+    reaches |virtual_memory|::OsPageMemory
+    terminates by entry_end - entry_cursor
+{
+    let outcome: StreamPhaseOutcome = match entry_cursor >= entry_end {
+        true -> StreamPhaseOutcome { ok: true, refusal_code: LEAN_NATIVE_OK, totals: totals },
+        false -> {
+            let wave_entry: |ipra_pass|::StreamWaveEntry = |ipra_pass|::stream_wave_entry(ipra_session, entry_cursor);
+            let target_fn: u64 = wave_entry.function_index as u64;
+            let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_streamed_function_with_buffers(
+                literal_bytes,
+                carriers,
+                input,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_ev_idx,
+                ad_ev_rows,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                target_fn,
+                sorted_ids,
+                sorted_indices,
+                selections,
+                @mutable workspace.abstract_batch,
+                |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AbstractFunctionEntry>(@mutable bt_bufs.functions),
+                |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AbstractBlockEntry>(@mutable bt_bufs.blocks),
+                |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AbstractTerminatorEntry>(@mutable bt_bufs.terminators),
+                |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AbstractOperationEntry>(@mutable bt_bufs.operations),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bt_bufs.arguments),
+                |dynamic_buffer|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable bt_bufs.bindings),
+                |dynamic_buffer|::as_mut_slice::<|proof|::AcceptedObligationFactRecord>(@mutable bt_bufs.facts),
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable bt_bufs.scalar_type_bytes),
+                @mutable workspace.selected_program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                @mutable workspace.front_half,
+                front_bufs
+            );
+            match !front.admitted {
+                true -> StreamPhaseOutcome {
+                        ok: false,
+                        refusal_code: front_stage_refusal(front.failed_stage),
+                        totals: totals
+                    },
+                false -> {
+                    let alloc_status: u32 = |allocate_storage|::allocate_streamed_function_with_buffers(
+                        workspace.abstract_batch.function_count,
+                        @carriers[..],
+                        @workspace.selected_program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        abi,
+                        @mutable workspace.bound_program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        @mutable workspace.allocation,
+                        alloc_bufs,
+                        ipra_session,
+                        wave_entry
+                    );
+                    match alloc_status != |bound_ir|::ALLOC_OK || !workspace.bound_program.admitted {
+                        true -> StreamPhaseOutcome {
+                                ok: false,
+                                refusal_code: LEAN_NATIVE_REFUSAL_ALLOCATE,
+                                totals: totals
+                            },
+                        false -> {
+                            let grew_ok: bool8 = workspace.bound_program.function_count == 1u64 && ensure_emit_for_streamed_function(
+                                emit_link,
+                                fn_scratch,
+                                @workspace.emit_workspace.state,
+                                workspace.bound_program.instruction_count,
+                                workspace.bound_program.block_count,
+                                workspace.bound_program.direct_calls,
+                                workspace.bound_program.external_calls
+                            );
+                            match !grew_ok {
+                                true -> StreamPhaseOutcome {
+                                        ok: false,
+                                        refusal_code: LEAN_NATIVE_REFUSAL_OUT_OF_MEMORY,
+                                        totals: totals
+                                    },
+                                false -> {
+                                    let emitted: |hosted_emit|::EmittedNativeImage = |hosted_emit|::emit_streamed_function_with_storage(
+                                        storage,
+                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable emit_link.text_bytes),
+                                        @workspace.bound_program,
+                                        import_entries,
+                                        import_names,
+                                        import_params,
+                                        bf_functions,
+                                        bf_parameter_moves,
+                                        bf_blocks,
+                                        bf_instructions,
+                                        bf_terminators,
+                                        bf_trapping,
+                                        bf_arg_rows,
+                                        selected_profile,
+                                        selections,
+                                        @mutable workspace.emit_workspace.state,
+                                        |dynamic_buffer|::as_mut_slice::<|physical|::PhysicalStackFunction>(@mutable emit_link.functions),
+                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable emit_link.function_offsets),
+                                        |dynamic_buffer|::as_mut_slice::<|imports_and_thunks|::SlotCallSite>(@mutable emit_link.slot_calls),
+                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable emit_link.call_patch_offsets),
+                                        |dynamic_buffer|::as_mut_slice::<|physical|::PhysicalStackCall>(@mutable emit_link.calls),
+                                        |dynamic_buffer|::as_mut_slice::<|demand|::VisitNode>(@mutable emit_link.nodes),
+                                        |dynamic_buffer|::as_mut_slice::<|demand|::DfsFrame>(@mutable emit_link.stack),
+                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable emit_link.path),
+                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable emit_link.contributors),
+                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable fn_scratch.block_ids),
+                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable fn_scratch.block_offsets),
+                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable fn_scratch.patch_text_offsets),
+                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable fn_scratch.patch_target_blocks),
+                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable fn_scratch.patch_kinds),
+                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable fn_scratch.patch_cond_codes),
+                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable fn_scratch.flags_dead_after_cache),
+                                        image_output,
+                                        emit_seq,
+                                        input.function_count
+                                    );
+                                    match !emitted.admitted || emitted.status != |hosted_emit|::EMIT_OK {
+                                        true -> StreamPhaseOutcome {
+                                                ok: false,
+                                                refusal_code: emit_status_refusal(emitted.status),
+                                                totals: totals
+                                            },
+                                        false ->
+                                            stream_wave_entries(
+                                                literal_bytes,
+                                                storage,
+                                                ipra_session,
+                                                sorted_ids,
+                                                sorted_indices,
+                                                input,
+                                                import_entries,
+                                                import_names,
+                                                import_params,
+                                                ad_types,
+                                                ad_bindings,
+                                                ad_args,
+                                                ad_ev_idx,
+                                                ad_ev_rows,
+                                                ad_fns,
+                                                ad_blks,
+                                                ad_ops,
+                                                selected_profile,
+                                                abi,
+                                                selections,
+                                                workspace,
+                                                front_bufs,
+                                                alloc_bufs,
+                                                emit_link,
+                                                fn_scratch,
+                                                bt_bufs,
+                                                carriers,
+                                                bf_functions,
+                                                bf_parameter_moves,
+                                                bf_blocks,
+                                                bf_instructions,
+                                                bf_terminators,
+                                                bf_trapping,
+                                                bf_arg_rows,
+                                                si_functions,
+                                                si_blocks,
+                                                si_instructions,
+                                                si_terminators,
+                                                si_trapping,
+                                                si_arg_vregs,
+                                                si_arg_param_bits,
+                                                image_output,
+                                                entry_cursor + 1u64,
+                                                entry_end,
+                                                emit_seq +| 1u64,
+                                                StreamTotals {
+                                                    encoded_instructions: emitted.encoded_instruction_count,
+                                                    text_length: emitted.text_byte_length
+                                                }
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine stream_all_waves(
+    literal_bytes: @[u8],
+    storage: @mutable |hosted_emit|::HostedStorage,
+    ipra_session: @mutable |ipra_pass|::StreamIpraSession,
+    sorted_ids: @[u64],
+    sorted_indices: @[u32],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u32],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    abi: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable LeanNativeWorkspaceInner,
+    front_bufs: @mutable |front_half|::FrontHalfBuffers,
+    alloc_bufs: @mutable |allocate_storage|::AllocBuffers,
+    emit_link: @mutable EmitLinkBufs,
+    fn_scratch: @mutable EmitPerFnScratch,
+    bt_bufs: @mutable |batch_storage|::BatchBuffers,
+    carriers: @mutable [|selected_ir|::ParameterCarrier],
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @mutable [|bound_ir|::TrappingInteger],
+    bf_arg_rows: @mutable [|bound_ir|::CallArgument],
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    image_output: @mutable [u8],
+    wave_index: u64,
+    wave_count: u64,
+    emit_seq: u64,
+    totals: StreamTotals
+) -> StreamPhaseOutcome
+    requires wave_index <= wave_count
+    reaches |virtual_memory|::OsPageMemory
+    terminates by wave_count - wave_index
+{
+    let outcome: StreamPhaseOutcome = match wave_index >= wave_count {
+        true ->
+            match emit_seq == input.function_count {
+                true -> StreamPhaseOutcome { ok: true, refusal_code: LEAN_NATIVE_OK, totals: totals },
+                false -> StreamPhaseOutcome {
+                        ok: false,
+                        refusal_code: LEAN_NATIVE_REFUSAL_EMIT,
+                        totals: totals
+                    }
+            },
+        false -> {
+            let span: |ipra_pass|::StreamWaveSpan = |ipra_pass|::stream_wave_span(ipra_session, wave_index);
+            let span_end: u64 = span.start +| span.len;
+            match span.start > span_end || span_end > input.function_count {
+                true -> StreamPhaseOutcome {
+                        ok: false,
+                        refusal_code: LEAN_NATIVE_REFUSAL_ALLOCATE,
+                        totals: totals
+                    },
+                false -> {
+                    let wave_res: StreamPhaseOutcome = stream_wave_entries(
+                        literal_bytes,
+                        storage,
+                        ipra_session,
+                        sorted_ids,
+                        sorted_indices,
+                        input,
+                        import_entries,
+                        import_names,
+                        import_params,
+                        ad_types,
+                        ad_bindings,
+                        ad_args,
+                        ad_ev_idx,
+                        ad_ev_rows,
+                        ad_fns,
+                        ad_blks,
+                        ad_ops,
+                        selected_profile,
+                        abi,
+                        selections,
+                        workspace,
+                        front_bufs,
+                        alloc_bufs,
+                        emit_link,
+                        fn_scratch,
+                        bt_bufs,
+                        carriers,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        image_output,
+                        span.start,
+                        span_end,
+                        emit_seq,
+                        totals
+                    );
+                    match !wave_res.ok {
+                        true -> wave_res,
+                        false ->
+                            stream_all_waves(
+                                literal_bytes,
+                                storage,
+                                ipra_session,
+                                sorted_ids,
+                                sorted_indices,
+                                input,
+                                import_entries,
+                                import_names,
+                                import_params,
+                                ad_types,
+                                ad_bindings,
+                                ad_args,
+                                ad_ev_idx,
+                                ad_ev_rows,
+                                ad_fns,
+                                ad_blks,
+                                ad_ops,
+                                selected_profile,
+                                abi,
+                                selections,
+                                workspace,
+                                front_bufs,
+                                alloc_bufs,
+                                emit_link,
+                                fn_scratch,
+                                bt_bufs,
+                                carriers,
+                                bf_functions,
+                                bf_parameter_moves,
+                                bf_blocks,
+                                bf_instructions,
+                                bf_terminators,
+                                bf_trapping,
+                                bf_arg_rows,
+                                si_functions,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                si_trapping,
+                                si_arg_vregs,
+                                si_arg_param_bits,
+                                image_output,
+                                wave_index + 1u64,
+                                wave_count,
+                                emit_seq +| span.len,
+                                wave_res.totals
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine run_stream_encode_phase(
+    literal_bytes: @[u8],
+    storage: @mutable |hosted_emit|::HostedStorage,
+    emit_link: @mutable EmitLinkBufs,
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u32],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    abi: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable LeanNativeWorkspaceInner,
+    image_output: @mutable [u8]
+) -> StreamPhaseOutcome
+    requires ad_fns.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_blks.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_ops.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_bindings.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_args.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_ev_idx.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_ev_rows.length <= ADMITTED_SLICE_U32_LIMIT
+    reaches |virtual_memory|::OsPageMemory
+{
+    let fn_count: u64 = input.function_count;
+    let failed_oom: StreamPhaseOutcome = StreamPhaseOutcome {
+        ok: false,
+        refusal_code: LEAN_NATIVE_REFUSAL_OUT_OF_MEMORY,
+        totals: StreamTotals { .. }
+    };
+    let outcome: StreamPhaseOutcome = match fn_count == 0u64 || fn_count > 1048576u64 || fn_count > ad_fns.length || input.block_count > ad_blks.length
+            || input.operation_count > ad_ops.length {
+        true -> StreamPhaseOutcome {
+                ok: false,
+                refusal_code: LEAN_NATIVE_REFUSAL_INVALID_INPUT,
+                totals: StreamTotals { .. }
+            },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(fn_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> failed_oom,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_ids } -> {
+                    mutable b_ids: |dynamic_buffer|::DynamicBuffer<u64> = move raw_ids;
+                    let res_outer: StreamPhaseOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(fn_count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> failed_oom,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_idx } -> {
+                            mutable b_idx: |dynamic_buffer|::DynamicBuffer<u32> = move raw_idx;
+                            let ids_sl: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable b_ids);
+                            let idx_sl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable b_idx);
+                            populate_sorted_fn_index(ad_fns, fn_count, ids_sl, idx_sl);
+                            let ipra_enabled: bool8 = |selections|::opt_selections_contains(selections, |catalog|::OPT_INTERPROCEDURAL_REGISTER_ALLOCATION);
+                            let allow_inlining: bool8 = |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING);
+                            mutable dummy_edges: [|ipra_pass|::StreamCallEdge; 0] = [];
+                            mutable dummy_facts: [|ipra_pass|::StreamFunctionFacts; 0] = [];
+                            let demand_info: Pass0Demand = scan_pass0_functions(
+                                input.entry_machine_id,
+                                ad_fns,
+                                ad_blks,
+                                ad_ops,
+                                fn_count,
+                                input.block_count,
+                                input.operation_count,
+                                @ids_sl[..],
+                                @idx_sl[..],
+                                ipra_enabled && fn_count >= 2u64,
+                                false,
+                                @mutable dummy_edges[..],
+                                @mutable dummy_facts[..],
+                                0u64,
+                                0u64,
+                                Pass0Demand { .. }
+                            );
+                            let res_p0: StreamPhaseOutcome = match build_hosted_ipra_session(
+                                    ipra_enabled,
+                                    input,
+                                    ad_fns,
+                                    ad_blks,
+                                    ad_ops,
+                                    @ids_sl[..],
+                                    @idx_sl[..],
+                                    demand_info
+                                ) {
+                                |ipra_pass|::StreamIpraSessionOutcome::Failed -> failed_oom,
+                                |ipra_pass|::StreamIpraSessionOutcome::Ready { session as raw_sess } -> {
+                                    mutable ipra_session: |ipra_pass|::StreamIpraSession = move raw_sess;
+                                    let res_run: StreamPhaseOutcome = match alloc_stream_phase1_slabs(stream_shape(fn_count, demand_info, allow_inlining)) {
+                                        StreamPhase1SlabsOutcome::Failed -> failed_oom,
+                                        StreamPhase1SlabsOutcome::Ready { slabs as raw_slabs } -> {
+                                            mutable slabs: StreamPhase1Slabs = move raw_slabs;
+                                            let wave_count: u64 = |ipra_pass|::stream_wave_count(@ipra_session);
+                                            let ran: StreamPhaseOutcome = stream_all_waves(
+                                                literal_bytes,
+                                                storage,
+                                                @mutable ipra_session,
+                                                @ids_sl[..],
+                                                @idx_sl[..],
+                                                input,
+                                                import_entries,
+                                                import_names,
+                                                import_params,
+                                                ad_types,
+                                                ad_bindings,
+                                                ad_args,
+                                                ad_ev_idx,
+                                                ad_ev_rows,
+                                                ad_fns,
+                                                ad_blks,
+                                                ad_ops,
+                                                selected_profile,
+                                                abi,
+                                                selections,
+                                                workspace,
+                                                @mutable slabs.front_bufs,
+                                                @mutable slabs.alloc_bufs,
+                                                emit_link,
+                                                @mutable slabs.fn_scratch,
+                                                @mutable slabs.bt_bufs,
+                                                |dynamic_buffer|::as_mut_slice::<|selected_ir|::ParameterCarrier>(@mutable slabs.si_bufs.carriers),
+                                                |dynamic_buffer|::as_mut_slice::<|bound_ir|::BoundFunctionEntry>(@mutable slabs.bf_bufs.functions),
+                                                |dynamic_buffer|::as_mut_slice::<|bound_ir|::ParameterMove>(@mutable slabs.bf_bufs.parameter_moves),
+                                                |dynamic_buffer|::as_mut_slice::<|bound_ir|::BoundBlockEntry>(@mutable slabs.bf_bufs.blocks),
+                                                |dynamic_buffer|::as_mut_slice::<|bound_ir|::BoundInstructionEntry>(@mutable slabs.bf_bufs.instructions),
+                                                |dynamic_buffer|::as_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable slabs.bf_bufs.terminators),
+                                                |dynamic_buffer|::as_mut_slice::<|bound_ir|::TrappingInteger>(@mutable slabs.bf_bufs.trapping),
+                                                |dynamic_buffer|::as_mut_slice::<|bound_ir|::CallArgument>(@mutable slabs.bf_bufs.arguments),
+                                                |dynamic_buffer|::as_mut_slice::<|selected_ir|::SelectedFunctionEntry>(@mutable slabs.si_bufs.functions),
+                                                |dynamic_buffer|::as_mut_slice::<|selected_ir|::SelectedBlockEntry>(@mutable slabs.si_bufs.blocks),
+                                                |dynamic_buffer|::as_mut_slice::<|selected_ir|::SelectedInstructionEntry>(@mutable slabs.si_bufs.instructions),
+                                                |dynamic_buffer|::as_mut_slice::<|selected_ir|::SelectedTerminatorEntry>(@mutable slabs.si_bufs.terminators),
+                                                |dynamic_buffer|::as_mut_slice::<|selected_ir|::TrappingInteger>(@mutable slabs.si_bufs.trapping),
+                                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable slabs.si_bufs.arguments),
+                                                |dynamic_buffer|::as_mut_slice::<u16>(@mutable slabs.si_bufs.widths),
+                                                image_output,
+                                                0u64,
+                                                wave_count,
+                                                0u64,
+                                                StreamTotals { .. }
+                                            );
+                                            release_stream_phase1_slabs(move slabs);
+                                            ran
+                                        }
+                                    };
+                                    |ipra_pass|::release_stream_ipra_session(move ipra_session);
+                                    res_run
+                                }
+                            };
+                            |dynamic_buffer|::release::<u32>(move b_idx);
+                            res_p0
+                        }
+                    };
+                    |dynamic_buffer|::release::<u64>(move b_ids);
+                    res_outer
+                }
+            }
+    };
+    outcome
+}
+
+// Phase 2: Link functions, check physical stack demand, and emit hosted container.
+machine run_stream_link_phase(
+    unwind_tables: @mutable |hosted_emit|::HostedUnwindTables,
+    emit_link: @mutable EmitLinkBufs,
+    phase1: StreamPhaseOutcome,
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    selected_profile: u8,
+    workspace: @mutable LeanNativeWorkspaceInner,
+    image_output: @mutable [u8]
+) -> LeanNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: LeanNativeResult = match !phase1.ok {
+        true -> fail_result(phase1.refusal_code),
+        false -> {
+            let max_u64: u64 = 18446744073709551615u64;
+            let fn_bytes_est: u64 = match input.function_count <= max_u64 / 64u64 {
+                true -> input.function_count * 64u64,
+                false -> max_u64
+            };
+            let container_ok: bool8 = fn_bytes_est <= max_u64 - INITIAL_EMIT_CONTAINER_BYTES && phase1.totals.text_length <= max_u64 - (fn_bytes_est + INITIAL_EMIT_CONTAINER_BYTES);
+            match !container_ok {
+                true -> fail_result(LEAN_NATIVE_REFUSAL_OUT_OF_MEMORY),
+                false -> {
+                    let needed_container: u64 = phase1.totals.text_length + fn_bytes_est + INITIAL_EMIT_CONTAINER_BYTES;
+                    match alloc_phase2_link_scratch(needed_container) {
+                        Phase2LinkScratchOutcome::Failed -> fail_result(LEAN_NATIVE_REFUSAL_OUT_OF_MEMORY),
+                        Phase2LinkScratchOutcome::Ready { scratch as raw_p2 } -> {
+                            mutable link_scratch: Phase2LinkScratch = move raw_p2;
+                            let emitted: |hosted_emit|::EmittedNativeImage = |hosted_emit|::link_streamed_image_with_storage(
+                                unwind_tables,
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable emit_link.text_bytes),
+                                phase1.totals.text_length,
+                                input.function_count,
+                                phase1.totals.encoded_instructions,
+                                input.entry_machine_id,
+                                @workspace.abstract_batch.external_imports,
+                                import_entries,
+                                import_names,
+                                import_params,
+                                selected_profile,
+                                @mutable workspace.emit_workspace.state,
+                                |dynamic_buffer|::as_mut_slice::<|physical|::PhysicalStackFunction>(@mutable emit_link.functions),
+                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable emit_link.function_offsets),
+                                |dynamic_buffer|::as_slice::<|imports_and_thunks|::SlotCallSite>(@emit_link.slot_calls),
+                                |dynamic_buffer|::as_slice::<u32>(@emit_link.call_patch_offsets),
+                                |dynamic_buffer|::as_slice::<|physical|::PhysicalStackCall>(@emit_link.calls),
+                                workspace.emit_workspace.state.call_patch_count,
+                                workspace.emit_workspace.state.slot_call_count,
+                                |dynamic_buffer|::as_mut_slice::<|demand|::VisitNode>(@mutable emit_link.nodes),
+                                |dynamic_buffer|::as_mut_slice::<|demand|::DfsFrame>(@mutable emit_link.stack),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable emit_link.path),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable emit_link.contributors),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable link_scratch.signature_scratch),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable link_scratch.container_scratch),
+                                image_output
+                            );
+                            release_phase2_link_scratch(move link_scratch);
+                            match !emitted.admitted || emitted.status != |hosted_emit|::EMIT_OK || emitted.image_byte_length == 0u64 || emitted.image_byte_length > image_output.length {
+                                true -> fail_result(emit_status_refusal(emitted.status)),
+                                false -> LeanNativeResult {
+                                        ok: true,
+                                        refusal_code: LEAN_NATIVE_OK,
+                                        written: emitted.image_byte_length
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine compile_admitted_hosted_inner(
+    literal_bytes: @[u8],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u32],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable LeanNativeWorkspaceInner,
+    image_output: @mutable [u8]
+) -> LeanNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let abi: u8 = hosted_abi_for_profile(selected_profile);
+    let expected_arch: u8 = expected_target_arch_for_profile(selected_profile);
+    let published_profile_ok: bool8 = match input.entry {
+        |abstract_ir|::EntryInput::Published { entry } -> entry.target_profile == 0u8 || entry.target_profile == selected_profile,
+        |abstract_ir|::EntryInput::Declared { .. } -> true
+    };
+    let slices_ok: bool8 = ad_fns.length <= ADMITTED_SLICE_U32_LIMIT && ad_blks.length <= ADMITTED_SLICE_U32_LIMIT && ad_ops.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_bindings.length <= ADMITTED_SLICE_U32_LIMIT && ad_args.length <= ADMITTED_SLICE_U32_LIMIT && ad_ev_idx.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_ev_rows.length <= ADMITTED_SLICE_U32_LIMIT && input.function_count <= ad_fns.length && input.block_count <= ad_blks.length && input.operation_count <= ad_ops.length
+        && input.bindings.count <= ad_bindings.length && input.arguments.count <= ad_args.length && input.operation_count <= ad_ev_idx.length
+        && input.evidence_count <= ad_ev_rows.length;
+    let outcome: LeanNativeResult = match {
+        abi == ABI_UNKNOWN || !|hosted_emit|::is_hosted_profile(selected_profile) -> fail_result(LEAN_NATIVE_REFUSAL_UNSUPPORTED_PROFILE),
+        image_output.length == 0u64 -> fail_result(LEAN_NATIVE_REFUSAL_BUFFER_TOO_SMALL),
+        !slices_ok || !published_profile_ok || input.target_arch != expected_arch -> fail_result(LEAN_NATIVE_REFUSAL_INVALID_INPUT),
+        _ -> {
+            let valid_status: u32 = |front_half|::validate_input_for_batches(
+                input,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_ev_idx,
+                ad_ev_rows,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                @mutable workspace.abstract_batch
+            );
+            match valid_status != |abstract_ir|::ADMIT_OK {
+                true -> fail_result(LEAN_NATIVE_REFUSAL_ADMIT),
+                false ->
+                    match alloc_emit_link_bufs(input.function_count) {
+                        EmitLinkBufsOutcome::Failed -> fail_result(LEAN_NATIVE_REFUSAL_OUT_OF_MEMORY),
+                        EmitLinkBufsOutcome::Ok { bufs as raw_link } -> {
+                            mutable emit_link: EmitLinkBufs = move raw_link;
+                            let capture_unwind: bool8 = |target_profile_mod|::profile_imports_through_pe(selected_profile);
+                            let linked: LeanNativeResult = match |hosted_emit|::create_hosted_storage(capture_unwind) {
+                                |hosted_emit|::HostedStorageOutcome::Failed -> fail_result(LEAN_NATIVE_REFUSAL_OUT_OF_MEMORY),
+                                |hosted_emit|::HostedStorageOutcome::Ok { storage as raw_storage } -> {
+                                    mutable hosted_storage: |hosted_emit|::HostedStorage = move raw_storage;
+                                    let phase1: StreamPhaseOutcome = run_stream_encode_phase(
+                                        literal_bytes,
+                                        @mutable hosted_storage,
+                                        @mutable emit_link,
+                                        input,
+                                        import_entries,
+                                        import_names,
+                                        import_params,
+                                        ad_types,
+                                        ad_bindings,
+                                        ad_args,
+                                        ad_ev_idx,
+                                        ad_ev_rows,
+                                        ad_fns,
+                                        ad_blks,
+                                        ad_ops,
+                                        selected_profile,
+                                        abi,
+                                        selections,
+                                        workspace,
+                                        image_output
+                                    );
+                                    mutable unwind_tables: |hosted_emit|::HostedUnwindTables = |hosted_emit|::finish_hosted_encode_storage(move hosted_storage);
+                                    let linked_res: LeanNativeResult = run_stream_link_phase(
+                                        @mutable unwind_tables,
+                                        @mutable emit_link,
+                                        phase1,
+                                        input,
+                                        import_entries,
+                                        import_names,
+                                        import_params,
+                                        selected_profile,
+                                        workspace,
+                                        image_output
+                                    );
+                                    |hosted_emit|::release_hosted_unwind_tables(move unwind_tables);
+                                    linked_res
+                                }
+                            };
+                            release_emit_link_bufs(move emit_link);
+                            linked
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine compile_admitted_hosted(
+    literal_bytes: @[u8],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u32],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable LeanNativeWorkspace,
+    image_output: @mutable [u8]
+) -> LeanNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let inner_slice: @mutable [LeanNativeWorkspaceInner] = |vm_pages|::as_mut_slice::<LeanNativeWorkspaceInner>(@mutable workspace.storage);
+    transition inner_slice.length >= 1u64 {
+        false -> fail_result(LEAN_NATIVE_REFUSAL_OUT_OF_MEMORY),
+        true ->
+            compile_admitted_hosted_inner(
+                literal_bytes,
+                input,
+                import_entries,
+                import_names,
+                import_params,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_ev_idx,
+                ad_ev_rows,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                selected_profile,
+                selections,
+                @mutable inner_slice[0u64],
+                image_output
+            )
+    }
+}

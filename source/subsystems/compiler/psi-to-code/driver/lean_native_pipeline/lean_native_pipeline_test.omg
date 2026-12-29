@@ -1,0 +1,536 @@
+// Positive and fail-closed negative twin tests for `lean_native_pipeline`:
+// 1. Positive emission across ALL 6 hosted profiles (`linux_x86_64`, `linux_arm64`,
+//    `windows_x86_64`, `windows_arm64`, `macos_x86_64`, `macos_arm64`) verifying
+//    exact ELF (`\x7fELF`), PE (`MZ` + `PE\0\0`), and Mach-O (`0xFEEDFACF`) magic
+//    headers and non-zero output.
+// 2. End-to-end compilation of `ADMIT_OP_CORE_RESIDENT_ZERO_BYTES` and
+//    `ADMIT_OP_CORE_RESIDENT_COPY_BYTES` on both x86-64 and AArch64.
+// 3. Negative twins: unsupported profiles (`0`, `PROFILE_ALPHA_BOOTSTRAP`,
+//    `PROFILE_WASM32_WASI`), malformed inputs (missing entry, arch mismatch, bad
+//    obligation evidence), and too-small `image_output` all fail closed (`!ok`).
+
+use {system}/virtual_memory/virtual_memory.omg;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {native_machine_forms}/entry.omg as publication;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use lean_native_pipeline.omg as lean;
+
+public trait LeanNativePipelineTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine read_le_u32(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+{
+    (bytes[offset] as u32) | ((bytes[offset + 1u64] as u32) << 8u32) | ((bytes[offset + 2u64] as u32) << 16u32) | ((bytes[offset + 3u64] as u32) << 24u32)
+}
+
+machine make_published_entry(
+    profile: u8
+) -> |abstract_ir|::EntryInput {
+    mutable fingerprint: [u8; 32];
+    fingerprint[0u64] = 42u8;
+    let entry: |publication|::PublishedEntry = |publication|::PublishedEntry { target_profile: profile, .. };
+    mutable published: |publication|::PublishedEntry = entry;
+    published.terminal.vocabulary_marker = 1u16;
+    published.terminal.program_fingerprint = fingerprint;
+    |abstract_ir|::EntryInput::Published { entry: published }
+}
+
+machine target_arch_for_profile(
+    profile: u8
+) -> u8 {
+    transition {
+        profile == |target_profile_mod|::PROFILE_LINUX_X64 || profile == |target_profile_mod|::PROFILE_MACOS_X64 || profile == |target_profile_mod|::PROFILE_WINDOWS_X64 ->
+            |abstract_ir|::TARGET_ARCH_X86_64,
+        _ -> |abstract_ir|::TARGET_ARCH_AARCH64
+    }
+}
+
+machine verify_elf_header(
+    bytes: @[u8],
+    written: u64
+)
+    crashes? Trap
+{
+    require_ok(written >= 64u64 && written <= bytes.length);
+    require_ok(bytes[0u64] == 0x7Fu8 && bytes[1u64] == 0x45u8 && bytes[2u64] == 0x4Cu8 && bytes[3u64] == 0x46u8);
+}
+
+machine verify_pe_header(
+    bytes: @[u8],
+    written: u64
+)
+    crashes? Trap
+{
+    require_ok(written >= 128u64 && written <= bytes.length);
+    require_ok(bytes[0u64] == 0x4Du8 && bytes[1u64] == 0x5Au8);
+    let pe_offset: u64 = read_le_u32(bytes, 0x3Cu64) as u64;
+    require_ok(pe_offset <= written - 4u64);
+    require_ok(bytes[pe_offset] == 0x50u8 && bytes[pe_offset + 1u64] == 0x45u8 && bytes[pe_offset + 2u64] == 0x00u8 && bytes[pe_offset + 3u64] == 0x00u8);
+}
+
+machine verify_macho_header(
+    bytes: @[u8],
+    written: u64
+)
+    crashes? Trap
+{
+    require_ok(written >= 64u64 && written <= bytes.length);
+    require_ok(read_le_u32(bytes, 0u64) == 0xFEEDFACFu32);
+}
+
+machine compile_return_42_for_profile(
+    workspace: @mutable |lean|::LeanNativeWorkspace,
+    image_output: @mutable [u8],
+    profile: u8
+) -> |lean|::LeanNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let input: |abstract_ir|::AdmittedNativeInputProgram = |abstract_ir|::AdmittedNativeInputProgram {
+        target_arch: target_arch_for_profile(profile),
+        entry_machine_id: 1u64,
+        entry: make_published_entry(profile),
+        function_count: 1u64,
+        block_count: 1u64,
+        operation_count: 1u64,
+        ..
+    };
+    let functions: [|abstract_ir|::AdmittedFunctionInput; 1] = [|abstract_ir|::AdmittedFunctionInput { machine_id: 1u64, entry_block_id: 1u64, blocks_start: 0u64, blocks_len: 1u64, result_kind: 1u8, result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,.. }];
+    let blocks: [|abstract_ir|::AdmittedBlockInput; 1] = [|abstract_ir|::AdmittedBlockInput { block_id: 1u64, operations_start: 0u32, operations_len: 1u32, terminator_value_id: 1u32, terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE, terminator_return_kind: 1u8,.. }];
+    let ops: [|abstract_ir|::AdmittedOpInput; 1] = [|abstract_ir|::AdmittedOpInput { psi_machine: 1u64, psi_operation: 1u64, result_value_id: 1u64, immediate_magnitude: 42u64, operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT, result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64, register_class: |abstract_ir|::REG_CLASS_GPR64, has_immediate: true,.. }];
+    let no_bytes: [u8; 0] = [];
+    let no_imports: [|publication|::ExternalImportEntry; 0] = [];
+    let no_bindings: [|abstract_ir|::ScalarBinding; 0] = [];
+    let no_u32: [u32; 0] = [];
+    let ev_idx: [u32; 1] = [0u32];
+    let no_ev: [|abstract_ir|::IntegerEvidence; 0] = [];
+    let selections: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
+    |lean|::compile_admitted_hosted(
+        @no_bytes[..],
+        @input,
+        @no_imports[..],
+        @no_bytes[..],
+        @no_bytes[..],
+        @no_bytes[..],
+        @no_bindings[..],
+        @no_u32[..],
+        @ev_idx[..],
+        @no_ev[..],
+        @functions[..],
+        @blocks[..],
+        @ops[..],
+        profile,
+        selections,
+        workspace,
+        image_output
+    )
+}
+
+public machine test_compile_all_six_hosted_profiles()
+    satisfies LeanNativePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lean|::lean_native_workspace_create() {
+        |lean|::LeanNativeWorkspaceOutcome::Failed -> {
+            crash Trap;
+        },
+        |lean|::LeanNativeWorkspaceOutcome::Ok { workspace as raw_ws } -> {
+            mutable workspace: |lean|::LeanNativeWorkspace = move raw_ws;
+            mutable image_output: [u8; 131072];
+
+            let linux_x64: |lean|::LeanNativeResult = compile_return_42_for_profile(
+                @mutable workspace,
+                @mutable image_output[..],
+                |target_profile_mod|::PROFILE_LINUX_X64
+            );
+            require_ok(linux_x64.ok && linux_x64.refusal_code == |lean|::LEAN_NATIVE_OK);
+            verify_elf_header(@image_output[..], linux_x64.written);
+
+            let linux_arm64: |lean|::LeanNativeResult = compile_return_42_for_profile(
+                @mutable workspace,
+                @mutable image_output[..],
+                |target_profile_mod|::PROFILE_LINUX_ARM64
+            );
+            require_ok(linux_arm64.ok && linux_arm64.refusal_code == |lean|::LEAN_NATIVE_OK);
+            verify_elf_header(@image_output[..], linux_arm64.written);
+
+            let windows_x64: |lean|::LeanNativeResult = compile_return_42_for_profile(
+                @mutable workspace,
+                @mutable image_output[..],
+                |target_profile_mod|::PROFILE_WINDOWS_X64
+            );
+            require_ok(windows_x64.ok && windows_x64.refusal_code == |lean|::LEAN_NATIVE_OK);
+            verify_pe_header(@image_output[..], windows_x64.written);
+
+            let windows_arm64: |lean|::LeanNativeResult = compile_return_42_for_profile(
+                @mutable workspace,
+                @mutable image_output[..],
+                |target_profile_mod|::PROFILE_WINDOWS_ARM64
+            );
+            require_ok(windows_arm64.ok && windows_arm64.refusal_code == |lean|::LEAN_NATIVE_OK);
+            verify_pe_header(@image_output[..], windows_arm64.written);
+
+            let macos_x64: |lean|::LeanNativeResult = compile_return_42_for_profile(
+                @mutable workspace,
+                @mutable image_output[..],
+                |target_profile_mod|::PROFILE_MACOS_X64
+            );
+            require_ok(macos_x64.ok && macos_x64.refusal_code == |lean|::LEAN_NATIVE_OK);
+            verify_macho_header(@image_output[..], macos_x64.written);
+
+            let macos_arm64: |lean|::LeanNativeResult = compile_return_42_for_profile(
+                @mutable workspace,
+                @mutable image_output[..],
+                |target_profile_mod|::PROFILE_MACOS_ARM64
+            );
+            require_ok(macos_arm64.ok && macos_arm64.refusal_code == |lean|::LEAN_NATIVE_OK);
+            verify_macho_header(@image_output[..], macos_arm64.written);
+
+            |lean|::lean_native_workspace_release(move workspace);
+        }
+    };
+}
+
+public machine test_compile_core_resident_zero_and_copy_end_to_end()
+    satisfies LeanNativePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lean|::lean_native_workspace_create() {
+        |lean|::LeanNativeWorkspaceOutcome::Failed -> {
+            crash Trap;
+        },
+        |lean|::LeanNativeWorkspaceOutcome::Ok { workspace as raw_ws } -> {
+            mutable workspace: |lean|::LeanNativeWorkspace = move raw_ws;
+            mutable image_output: [u8; 131072];
+
+            // Build a single function with two frame locals (`16B` each),
+            // `ADMIT_OP_CORE_RESIDENT_ZERO_BYTES`, and `ADMIT_OP_CORE_RESIDENT_COPY_BYTES`.
+            let functions: [|abstract_ir|::AdmittedFunctionInput; 1] = [|abstract_ir|::AdmittedFunctionInput { machine_id: 1u64, entry_block_id: 1u64, blocks_start: 0u64, blocks_len: 1u64, result_kind: 1u8, result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,.. }];
+            let blocks: [|abstract_ir|::AdmittedBlockInput; 1] = [|abstract_ir|::AdmittedBlockInput { block_id: 1u64, operations_start: 0u32, operations_len: 5u32, terminator_value_id: 3u32, terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE, terminator_return_kind: 1u8,.. }];
+            let ops: [|abstract_ir|::AdmittedOpInput; 5] = [
+                |abstract_ir|::AdmittedOpInput {
+                    psi_machine: 1u64,
+                    psi_operation: 1u64,
+                    result_value_id: 1u64,
+                    local_storage_bytes: 16u32,
+                    operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    ..
+                },
+                |abstract_ir|::AdmittedOpInput {
+                    psi_machine: 1u64,
+                    psi_operation: 2u64,
+                    result_value_id: 2u64,
+                    local_storage_bytes: 16u32,
+                    operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    ..
+                },
+                |abstract_ir|::AdmittedOpInput {
+                    psi_machine: 1u64,
+                    psi_operation: 3u64,
+                    result_value_id: 3u64,
+                    immediate_magnitude: 16u64,
+                    operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    has_immediate: true,
+                    ..
+                },
+                |abstract_ir|::AdmittedOpInput {
+                    psi_machine: 1u64,
+                    psi_operation: 4u64,
+                    left_value_id: 1u64,
+                    right_value_id: 3u64,
+                    operation_kind: |abstract_ir|::ADMIT_OP_CORE_RESIDENT_ZERO_BYTES,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    ..
+                },
+                |abstract_ir|::AdmittedOpInput {
+                    psi_machine: 1u64,
+                    psi_operation: 5u64,
+                    left_value_id: 1u64,
+                    right_value_id: 2u64,
+                    third_value_id: 3u64,
+                    operation_kind: |abstract_ir|::ADMIT_OP_CORE_RESIDENT_COPY_BYTES,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    ..
+                }
+            ];
+            let no_bytes: [u8; 0] = [];
+            let no_imports: [|publication|::ExternalImportEntry; 0] = [];
+            let no_bindings: [|abstract_ir|::ScalarBinding; 0] = [];
+            let no_u32: [u32; 0] = [];
+            let ev_idx: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+            let no_ev: [|abstract_ir|::IntegerEvidence; 0] = [];
+            let selections: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
+
+            let x64_input: |abstract_ir|::AdmittedNativeInputProgram = |abstract_ir|::AdmittedNativeInputProgram {
+                target_arch: |abstract_ir|::TARGET_ARCH_X86_64,
+                entry_machine_id: 1u64,
+                entry: make_published_entry(|target_profile_mod|::PROFILE_LINUX_X64),
+                function_count: 1u64,
+                block_count: 1u64,
+                operation_count: 5u64,
+                ..
+            };
+            let x64_res: |lean|::LeanNativeResult = |lean|::compile_admitted_hosted(
+                @no_bytes[..],
+                @x64_input,
+                @no_imports[..],
+                @no_bytes[..],
+                @no_bytes[..],
+                @no_bytes[..],
+                @no_bindings[..],
+                @no_u32[..],
+                @ev_idx[..],
+                @no_ev[..],
+                @functions[..],
+                @blocks[..],
+                @ops[..],
+                |target_profile_mod|::PROFILE_LINUX_X64,
+                selections,
+                @mutable workspace,
+                @mutable image_output[..]
+            );
+            require_ok(x64_res.ok && x64_res.refusal_code == |lean|::LEAN_NATIVE_OK);
+            verify_elf_header(@image_output[..], x64_res.written);
+
+            let a64_input: |abstract_ir|::AdmittedNativeInputProgram = |abstract_ir|::AdmittedNativeInputProgram {
+                target_arch: |abstract_ir|::TARGET_ARCH_AARCH64,
+                entry_machine_id: 1u64,
+                entry: make_published_entry(|target_profile_mod|::PROFILE_LINUX_ARM64),
+                function_count: 1u64,
+                block_count: 1u64,
+                operation_count: 5u64,
+                ..
+            };
+            let a64_res: |lean|::LeanNativeResult = |lean|::compile_admitted_hosted(
+                @no_bytes[..],
+                @a64_input,
+                @no_imports[..],
+                @no_bytes[..],
+                @no_bytes[..],
+                @no_bytes[..],
+                @no_bindings[..],
+                @no_u32[..],
+                @ev_idx[..],
+                @no_ev[..],
+                @functions[..],
+                @blocks[..],
+                @ops[..],
+                |target_profile_mod|::PROFILE_LINUX_ARM64,
+                selections,
+                @mutable workspace,
+                @mutable image_output[..]
+            );
+            require_ok(a64_res.ok && a64_res.refusal_code == |lean|::LEAN_NATIVE_OK);
+            verify_elf_header(@image_output[..], a64_res.written);
+
+            |lean|::lean_native_workspace_release(move workspace);
+        }
+    };
+}
+
+public machine test_negative_twins_fail_closed()
+    satisfies LeanNativePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lean|::lean_native_workspace_create() {
+        |lean|::LeanNativeWorkspaceOutcome::Failed -> {
+            crash Trap;
+        },
+        |lean|::LeanNativeWorkspaceOutcome::Ok { workspace as raw_ws } -> {
+            mutable workspace: |lean|::LeanNativeWorkspace = move raw_ws;
+            mutable image_output: [u8; 131072];
+
+            // 1. Unsupported profiles fail closed (`0u8`, Alpha, Wasm).
+            let zero_prof: |lean|::LeanNativeResult = compile_return_42_for_profile(@mutable workspace, @mutable image_output[..], 0u8);
+            require_ok(!zero_prof.ok && zero_prof.refusal_code == |lean|::LEAN_NATIVE_REFUSAL_UNSUPPORTED_PROFILE && zero_prof.written == 0u64);
+
+            let alpha_prof: |lean|::LeanNativeResult = compile_return_42_for_profile(
+                @mutable workspace,
+                @mutable image_output[..],
+                |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP
+            );
+            require_ok(!alpha_prof.ok && alpha_prof.refusal_code == |lean|::LEAN_NATIVE_REFUSAL_UNSUPPORTED_PROFILE && alpha_prof.written == 0u64);
+
+            let wasm_prof: |lean|::LeanNativeResult = compile_return_42_for_profile(
+                @mutable workspace,
+                @mutable image_output[..],
+                |target_profile_mod|::PROFILE_WASM32_WASI
+            );
+            require_ok(!wasm_prof.ok && wasm_prof.refusal_code == |lean|::LEAN_NATIVE_REFUSAL_UNSUPPORTED_PROFILE && wasm_prof.written == 0u64);
+
+            // 2. Too-small `image_output` fails closed.
+            let tiny_res: |lean|::LeanNativeResult = compile_return_42_for_profile(
+                @mutable workspace,
+                @mutable image_output[..64u64],
+                |target_profile_mod|::PROFILE_LINUX_X64
+            );
+            require_ok(!tiny_res.ok && tiny_res.written == 0u64);
+
+            let zero_buf_res: |lean|::LeanNativeResult = compile_return_42_for_profile(
+                @mutable workspace,
+                @mutable image_output[..0u64],
+                |target_profile_mod|::PROFILE_LINUX_X64
+            );
+            require_ok(!zero_buf_res.ok && zero_buf_res.refusal_code == |lean|::LEAN_NATIVE_REFUSAL_BUFFER_TOO_SMALL);
+
+            // 3. Malformed inputs: missing entry_machine_id, arch mismatch, bad obligation evidence.
+            let no_bytes: [u8; 0] = [];
+            let no_imports: [|publication|::ExternalImportEntry; 0] = [];
+            let no_bindings: [|abstract_ir|::ScalarBinding; 0] = [];
+            let no_u32: [u32; 0] = [];
+            let ev_idx: [u32; 1] = [0u32];
+            let no_ev: [|abstract_ir|::IntegerEvidence; 0] = [];
+            let selections: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
+            let functions: [|abstract_ir|::AdmittedFunctionInput; 1] = [|abstract_ir|::AdmittedFunctionInput { machine_id: 1u64, entry_block_id: 1u64, blocks_start: 0u64, blocks_len: 1u64, result_kind: 1u8, result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,.. }];
+            let blocks: [|abstract_ir|::AdmittedBlockInput; 1] = [|abstract_ir|::AdmittedBlockInput { block_id: 1u64, operations_start: 0u32, operations_len: 1u32, terminator_value_id: 1u32, terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE, terminator_return_kind: 1u8,.. }];
+            let ops: [|abstract_ir|::AdmittedOpInput; 1] = [|abstract_ir|::AdmittedOpInput { psi_machine: 1u64, psi_operation: 1u64, result_value_id: 1u64, immediate_magnitude: 42u64, operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT, result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64, register_class: |abstract_ir|::REG_CLASS_GPR64, has_immediate: true,.. }];
+
+            let missing_entry: |abstract_ir|::AdmittedNativeInputProgram = |abstract_ir|::AdmittedNativeInputProgram {
+                target_arch: |abstract_ir|::TARGET_ARCH_X86_64,
+                entry_machine_id: 99u64,
+                entry: make_published_entry(|target_profile_mod|::PROFILE_LINUX_X64),
+                function_count: 1u64,
+                block_count: 1u64,
+                operation_count: 1u64,
+                ..
+            };
+            let missing_entry_res: |lean|::LeanNativeResult = |lean|::compile_admitted_hosted(
+                @no_bytes[..],
+                @missing_entry,
+                @no_imports[..],
+                @no_bytes[..],
+                @no_bytes[..],
+                @no_bytes[..],
+                @no_bindings[..],
+                @no_u32[..],
+                @ev_idx[..],
+                @no_ev[..],
+                @functions[..],
+                @blocks[..],
+                @ops[..],
+                |target_profile_mod|::PROFILE_LINUX_X64,
+                selections,
+                @mutable workspace,
+                @mutable image_output[..]
+            );
+            require_ok(!missing_entry_res.ok && missing_entry_res.refusal_code == |lean|::LEAN_NATIVE_REFUSAL_ADMIT);
+
+            let arch_mismatch: |abstract_ir|::AdmittedNativeInputProgram = |abstract_ir|::AdmittedNativeInputProgram {
+                target_arch: |abstract_ir|::TARGET_ARCH_AARCH64,
+                entry_machine_id: 1u64,
+                entry: make_published_entry(|target_profile_mod|::PROFILE_LINUX_X64),
+                function_count: 1u64,
+                block_count: 1u64,
+                operation_count: 1u64,
+                ..
+            };
+            let arch_mismatch_res: |lean|::LeanNativeResult = |lean|::compile_admitted_hosted(
+                @no_bytes[..],
+                @arch_mismatch,
+                @no_imports[..],
+                @no_bytes[..],
+                @no_bytes[..],
+                @no_bytes[..],
+                @no_bindings[..],
+                @no_u32[..],
+                @ev_idx[..],
+                @no_ev[..],
+                @functions[..],
+                @blocks[..],
+                @ops[..],
+                |target_profile_mod|::PROFILE_LINUX_X64,
+                selections,
+                @mutable workspace,
+                @mutable image_output[..]
+            );
+            require_ok(!arch_mismatch_res.ok && arch_mismatch_res.refusal_code == |lean|::LEAN_NATIVE_REFUSAL_INVALID_INPUT);
+
+            // Missing obligation evidence on checked trapping add fails closed at Stage 00.
+            let bad_ev_ops: [|abstract_ir|::AdmittedOpInput; 2] = [
+                ops[0u64],
+                |abstract_ir|::AdmittedOpInput {
+                    psi_machine: 1u64,
+                    psi_operation: 2u64,
+                    result_value_id: 2u64,
+                    left_value_id: 1u64,
+                    right_value_id: 1u64,
+                    obligation: 7u64,
+                    trapping: |abstract_ir|::TrappingInteger {
+                        primitive: |abstract_ir|::TRAPPING_ADD,
+                        operand_type: |abstract_ir|::SCALAR_TYPE_U64
+                    },
+                    operation_kind: |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    ..
+                }
+            ];
+            let bad_ev_blocks: [|abstract_ir|::AdmittedBlockInput; 1] = [|abstract_ir|::AdmittedBlockInput { block_id: 1u64, operations_start: 0u32, operations_len: 2u32, terminator_value_id: 2u32, terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE, terminator_return_kind: 1u8,.. }];
+            let bad_ev_idx: [u32; 2] = [0u32, 0u32];
+            let bad_ev_input: |abstract_ir|::AdmittedNativeInputProgram = |abstract_ir|::AdmittedNativeInputProgram {
+                target_arch: |abstract_ir|::TARGET_ARCH_X86_64,
+                entry_machine_id: 1u64,
+                entry: make_published_entry(|target_profile_mod|::PROFILE_LINUX_X64),
+                function_count: 1u64,
+                block_count: 1u64,
+                operation_count: 2u64,
+                ..
+            };
+            let bad_ev_res: |lean|::LeanNativeResult = |lean|::compile_admitted_hosted(
+                @no_bytes[..],
+                @bad_ev_input,
+                @no_imports[..],
+                @no_bytes[..],
+                @no_bytes[..],
+                @no_bytes[..],
+                @no_bindings[..],
+                @no_u32[..],
+                @bad_ev_idx[..],
+                @no_ev[..],
+                @functions[..],
+                @bad_ev_blocks[..],
+                @bad_ev_ops[..],
+                |target_profile_mod|::PROFILE_LINUX_X64,
+                selections,
+                @mutable workspace,
+                @mutable image_output[..]
+            );
+            require_ok(!bad_ev_res.ok && bad_ev_res.refusal_code == |lean|::LEAN_NATIVE_REFUSAL_ADMIT);
+
+            |lean|::lean_native_workspace_release(move workspace);
+        }
+    };
+}

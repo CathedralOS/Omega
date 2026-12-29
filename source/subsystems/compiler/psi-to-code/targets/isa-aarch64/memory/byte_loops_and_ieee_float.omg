@@ -6,8 +6,6 @@
 // Mirrors `selected_form_encoding/operations/byte_sequences.rs` and
 // `selected_form_encoding/float_forms/ieee_float_arithmetic.rs`.
 
-use {hardware}/simd/simd.omg;
-use {hardware}/simd/u32x16.omg as lanes;
 use {wire}/codec_bytes.omg;
 use encoding/immediate_offset.omg;
 use encoding/selected_form_encoding.omg;
@@ -2994,13 +2992,12 @@ public machine encode_const_vector_copy_bytes_exact_a64(
 // (40 B) for 136/160 B with zero branches, loop counters, or `nzcv` writes.
 // Place both base fields at their final bit offsets. The scratch
 // register occupies bits 0..4 only in a final 8-byte transfer.
-public machine copy_fields(
-    source: @|simd|::Lanes<u32, 16>,
-    destination: @|simd|::Lanes<u32, 16>,
-    scratch: @|simd|::Lanes<u32, 16>
-) -> |simd|::Lanes<u32, 16> {
-    let bases: |simd|::Lanes<u32, 16> = |lanes|::bit_or(@|lanes|::shift_left::<5>(source), @|lanes|::shift_left::<21>(destination));
-    |lanes|::bit_or(@bases, scratch)
+public machine copy_fields_scalar(
+    source: u8,
+    destination: u8,
+    scratch: u8
+) -> u32 {
+    ((source as u32) << 5u32) | ((destination as u32) << 21u32) | (scratch as u32)
 }
 
 public machine valid_copy(
@@ -3022,14 +3019,7 @@ public machine encode_const_vector_copy_bytes_a64(
     ensures result.next_len <= out.length
 {
     let outcome: |immediate_offset|::AppendBytesResult = match valid_copy(source, destination, scratch, byte_count) {
-        true -> {
-            let fields: |simd|::Lanes<u32, 16> = copy_fields(
-                @|lanes|::splat(source as u32),
-                @|lanes|::splat(destination as u32),
-                @|lanes|::splat(scratch as u32)
-            );
-            emit_copy(fields.values[0], byte_count, out)
-        },
+        true -> emit_copy(copy_fields_scalar(source, destination, scratch), byte_count, out),
         false -> fail_at(0)
     };
     outcome

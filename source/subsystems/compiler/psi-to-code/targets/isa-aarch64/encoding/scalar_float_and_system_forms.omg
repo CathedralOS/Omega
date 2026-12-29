@@ -732,10 +732,10 @@ machine bound_word(
 machine clamp_narrow_op(
     operation: u8
 ) -> u32 {
-    transition operation {
-        |saturating_forms|::SAT_OP_ADD -> 2332033024,
-        |saturating_forms|::SAT_OP_SUBTRACT -> 3405774848,
-        |saturating_forms|::SAT_OP_DIVIDE -> 2596277248,
+    transition {
+        operation == |saturating_forms|::SAT_OP_ADD -> 2332033024,
+        operation == |saturating_forms|::SAT_OP_SUBTRACT -> 3405774848,
+        operation == |saturating_forms|::SAT_OP_DIVIDE -> 2596277248,
         _ -> 2600500224
     }
 }
@@ -819,20 +819,21 @@ machine append_saturating(
     requires left <= 30 && right <= 30 && value <= 30 && scratch <= 30
     ensures result.next_len <= output_bytes.length
 {
-    let outcome: |immediate_offset|::AppendBytesResult = match form.kind {
-        |saturating_forms|::SAT_REAL_ADD_U64 ->
+    let outcome: |immediate_offset|::AppendBytesResult = match {
+        form.kind == |saturating_forms|::SAT_REAL_ADD_U64 ->
             push_w2(output_bytes, 0, |selected_form_encoding|::word_rrr(2868903936u32, value, left, right), word_rr(3667865600u32, value, value)),
-        |saturating_forms|::SAT_REAL_SUBTRACT_UNSIGNED ->
+        form.kind == |saturating_forms|::SAT_REAL_SUBTRACT_UNSIGNED ->
             push_w2(output_bytes, 0, |selected_form_encoding|::word_rrr(3942645760u32, value, left, right), word_rr(2594119680u32, value, value)),
-        |saturating_forms|::SAT_REAL_DIVIDE_UNSIGNED -> push_w(output_bytes, 0, |selected_form_encoding|::word_rrr(2596276224u32, value, left, right)),
-        |saturating_forms|::SAT_REAL_REMAINDER -> {
+        form.kind == |saturating_forms|::SAT_REAL_DIVIDE_UNSIGNED ->
+            push_w(output_bytes, 0, |selected_form_encoding|::word_rrr(2596276224u32, value, left, right)),
+        form.kind == |saturating_forms|::SAT_REAL_REMAINDER -> {
             let div_operation: u32 = match form.flag {
                 true -> 2596277248,
                 false -> 2596276224
             };
             push_w2(output_bytes, 0, |selected_form_encoding|::word_rrr(div_operation, value, left, right), word_msub(value, value, right, left))
         },
-        |saturating_forms|::SAT_REAL_CLAMP_NARROW -> {
+        form.kind == |saturating_forms|::SAT_REAL_CLAMP_NARROW -> {
             let bounds: |saturating_forms|::ClampBounds = |saturating_forms|::realization_clamp_bounds(form);
             let upper_condition: u8 = (|saturating_forms|::realization_upper_condition(form) & 15u32) as u8;
             let first: |immediate_offset|::AppendBytesResult = push_w4(
@@ -855,7 +856,7 @@ machine append_saturating(
                 false -> first
             }
         },
-        |saturating_forms|::SAT_REAL_MULTIPLY_I64 -> {
+        form.kind == |saturating_forms|::SAT_REAL_MULTIPLY_I64 -> {
             let after_rrr_instruction: |immediate_offset|::AppendBytesResult = push_w3(
                 output_bytes,
                 0u64,
@@ -875,7 +876,7 @@ machine append_saturating(
                 false -> fail_at(0u64)
             }
         },
-        |saturating_forms|::SAT_REAL_MULTIPLY_U64 ->
+        form.kind == |saturating_forms|::SAT_REAL_MULTIPLY_U64 ->
             push_w4(
                 output_bytes,
                 0u64,
@@ -884,7 +885,7 @@ machine append_saturating(
                 |selected_form_encoding|::word_cmp_imm(true, scratch, 0u16),
                 word_rr(3667853312u32, value, value)
             ),
-        |saturating_forms|::SAT_REAL_OVERFLOW_I64 -> {
+        form.kind == |saturating_forms|::SAT_REAL_OVERFLOW_I64 -> {
             let operation_entry: u32 = match form.flag {
                 true -> 3942645760u32, // 0xeb00_0000
                 false -> 2868903936u32 // 0xab00_0000
@@ -898,7 +899,7 @@ machine append_saturating(
                 |selected_form_encoding|::word_csel(value, scratch, value, |selected_form_encoding|::COND_VS)
             )
         },
-        |saturating_forms|::SAT_REAL_DIVIDE_I64 -> {
+        form.kind == |saturating_forms|::SAT_REAL_DIVIDE_I64 -> {
             let low_word: |immediate_offset|::AppendBytesResult = push_w3(
                 output_bytes,
                 0u64,

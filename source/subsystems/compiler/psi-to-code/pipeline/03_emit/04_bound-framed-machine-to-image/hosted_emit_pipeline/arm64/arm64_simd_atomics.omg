@@ -7,7 +7,7 @@
 // $body_sp == 0 for Native PCC, and fail closed on any invalid selector, width,
 // ordering, arch, or register.
 
-use emit_pipeline.omg as pipeline;
+use hosted_emit_pipeline.omg as pipeline;
 use image/text_buffer.omg as text;
 use arm64/arm64_opcodes.omg as opcodes;
 use arm64/arm64_integer.omg;
@@ -162,11 +162,11 @@ machine a64_rmw_alu_base(
         true -> 0x8000_0000u32,
         false -> 0u32
     };
-    let op_bits: u32 = match rmw_op {
-        |machine_forms|::ATOMIC_RMW_FETCH_ADD -> 0x0b00_0000u32,
-        |machine_forms|::ATOMIC_RMW_FETCH_SUB -> 0x4b00_0000u32,
-        |machine_forms|::ATOMIC_RMW_FETCH_AND -> 0x0a00_0000u32,
-        |machine_forms|::ATOMIC_RMW_FETCH_OR -> 0x2a00_0000u32,
+    let op_bits: u32 = match {
+        rmw_op == |machine_forms|::ATOMIC_RMW_FETCH_ADD -> 0x0b00_0000u32,
+        rmw_op == |machine_forms|::ATOMIC_RMW_FETCH_SUB -> 0x4b00_0000u32,
+        rmw_op == |machine_forms|::ATOMIC_RMW_FETCH_AND -> 0x0a00_0000u32,
+        rmw_op == |machine_forms|::ATOMIC_RMW_FETCH_OR -> 0x2a00_0000u32,
         _ -> 0x4a00_0000u32 // XOR
     };
     wide_bit | op_bits
@@ -303,9 +303,9 @@ machine encode_aarch64_atomic(
                     match width_bytes != 0u8 || ord_b != 0u8 || instruction.auxiliary_kind != ord_a || !|machine_forms|::valid_atomic_fence_ordering(ord_a) {
                         true -> fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
                         false -> {
-                            let fence_kind: u8 = match ord_a {
-                                |machine_forms|::ATOMIC_FENCE_RECEIVE -> |arm64_scalar|::FENCE_AARCH64_LOAD,
-                                |machine_forms|::ATOMIC_FENCE_PUBLISH -> |arm64_scalar|::FENCE_AARCH64_STORE,
+                            let fence_kind: u8 = match {
+                                ord_a == |machine_forms|::ATOMIC_FENCE_RECEIVE -> |arm64_scalar|::FENCE_AARCH64_LOAD,
+                                ord_a == |machine_forms|::ATOMIC_FENCE_PUBLISH -> |arm64_scalar|::FENCE_AARCH64_STORE,
                                 _ -> |arm64_scalar|::FENCE_AARCH64_FULL
                             };
                             mutable fence_buf: [u8; 8];

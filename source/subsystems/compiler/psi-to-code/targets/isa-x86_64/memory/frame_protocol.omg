@@ -209,22 +209,22 @@ public machine gpr_register_code_of_view(
 ) -> OptRegCode
     ensures result.code < 16u8
 {
-    transition view_id {
-        |physical_model|::VIEW_RAX -> OptRegCode { some: true, code: 0u8 },
-        |physical_model|::VIEW_RCX -> OptRegCode { some: true, code: 1u8 },
-        |physical_model|::VIEW_RDX -> OptRegCode { some: true, code: 2u8 },
-        |physical_model|::VIEW_RBX -> OptRegCode { some: true, code: 3u8 },
-        |physical_model|::VIEW_RBP -> OptRegCode { some: true, code: 5u8 },
-        |physical_model|::VIEW_RSI -> OptRegCode { some: true, code: 6u8 },
-        |physical_model|::VIEW_RDI -> OptRegCode { some: true, code: 7u8 },
-        |physical_model|::VIEW_R8 -> OptRegCode { some: true, code: 8u8 },
-        |physical_model|::VIEW_R9 -> OptRegCode { some: true, code: 9u8 },
-        |physical_model|::VIEW_R10 -> OptRegCode { some: true, code: 10u8 },
-        |physical_model|::VIEW_R11 -> OptRegCode { some: true, code: 11u8 },
-        |physical_model|::VIEW_R12 -> OptRegCode { some: true, code: 12u8 },
-        |physical_model|::VIEW_R13 -> OptRegCode { some: true, code: 13u8 },
-        |physical_model|::VIEW_R14 -> OptRegCode { some: true, code: 14u8 },
-        |physical_model|::VIEW_R15 -> OptRegCode { some: true, code: 15u8 },
+    transition {
+        view_id == |physical_model|::VIEW_RAX -> OptRegCode { some: true, code: 0u8 },
+        view_id == |physical_model|::VIEW_RCX -> OptRegCode { some: true, code: 1u8 },
+        view_id == |physical_model|::VIEW_RDX -> OptRegCode { some: true, code: 2u8 },
+        view_id == |physical_model|::VIEW_RBX -> OptRegCode { some: true, code: 3u8 },
+        view_id == |physical_model|::VIEW_RBP -> OptRegCode { some: true, code: 5u8 },
+        view_id == |physical_model|::VIEW_RSI -> OptRegCode { some: true, code: 6u8 },
+        view_id == |physical_model|::VIEW_RDI -> OptRegCode { some: true, code: 7u8 },
+        view_id == |physical_model|::VIEW_R8 -> OptRegCode { some: true, code: 8u8 },
+        view_id == |physical_model|::VIEW_R9 -> OptRegCode { some: true, code: 9u8 },
+        view_id == |physical_model|::VIEW_R10 -> OptRegCode { some: true, code: 10u8 },
+        view_id == |physical_model|::VIEW_R11 -> OptRegCode { some: true, code: 11u8 },
+        view_id == |physical_model|::VIEW_R12 -> OptRegCode { some: true, code: 12u8 },
+        view_id == |physical_model|::VIEW_R13 -> OptRegCode { some: true, code: 13u8 },
+        view_id == |physical_model|::VIEW_R14 -> OptRegCode { some: true, code: 14u8 },
+        view_id == |physical_model|::VIEW_R15 -> OptRegCode { some: true, code: 15u8 },
         _ -> OptRegCode { some: false, code: 0u8 }
     }
 }
