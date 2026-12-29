@@ -10970,7 +10970,7 @@ public machine summarize_returns(
                         true
                     },
                     instruction.op == OP_CALL -> collect_arguments(program, instruction, slot, 0),
-                    _ -> instruction.op >= OP_CONST_UINT && instruction.op <= OP_DECOMPOSE
+                    _ -> instruction.op >= OP_CONST_UINT && instruction.op <= OP_PACKED_OPERATION
                 };
                 match recorded {
                     true -> collect(program, slot + 1, end),

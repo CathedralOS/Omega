@@ -579,7 +579,10 @@ machine observes_place(
     let after: u64 = next +| 1;
     let outcome: bool8 = match {
         slot >= program.insts.length || slot >= program.inst_count as u64 -> false,
-        next >= program.insts.length || next >= program.inst_count as u64 || |lowered_ir|::insts_at(program, next).arg_a as u64 != next -> false,
+        next >= program.insts.length || next >= program.inst_count as u64 -> false,
+        (|lowered_ir|::insts_at(program, slot).op == |lowered_ir|::OP_FIELD_READ || |lowered_ir|::insts_at(program, slot).op == |lowered_ir|::OP_INDEX_READ) && feeds_packed_operation_only(program, slot, next, 8u64) ->
+            true,
+        |lowered_ir|::insts_at(program, next).arg_a as u64 != next -> false,
         |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_STORAGE_ALIGNMENT || |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_COLLECTION_LENGTH ->
             true,
         |lowered_ir|::insts_at(program, next).op != |lowered_ir|::OP_BORROW -> false,
@@ -589,6 +592,98 @@ machine observes_place(
         _ -> |lowered_ir|::insts_at(program, after).op == |lowered_ir|::OP_STORAGE_ADDRESS && |lowered_ir|::insts_at(program, after).arg_a as u64 == after
     };
     outcome
+
+    machine args_contain_ssa(
+        program: @|lowered_ir|::LoweredProgram,
+        first: u64,
+        offset: u64,
+        count: u64,
+        target_ssa: u32
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+    {
+        let found: bool8 = match offset == count {
+            true -> false,
+            false -> {
+                let idx: u64 = first +| offset;
+                match idx >= program.args.length || idx >= (program.arg_count as u64) {
+                    true -> false,
+                    false ->
+                        match |lowered_ir|::args_at(program, idx) == target_ssa {
+                            true -> true,
+                            false -> args_contain_ssa(program, first, offset + 1u64, count, target_ssa)
+                        }
+                }
+            }
+        };
+        found
+    }
+
+    machine no_later_non_packed_use(
+        program: @|lowered_ir|::LoweredProgram,
+        cursor: u64,
+        ssa_id: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let clean: bool8 = match remaining == 0u64 || cursor >= program.insts.length || cursor >= (program.inst_count as u64) {
+            true -> true,
+            false -> {
+                let row: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, cursor);
+                match {
+                    row.op == |lowered_ir|::OP_PACKED_OPERATION -> no_later_non_packed_use(program, cursor + 1u64, ssa_id, remaining - 1u64),
+                    row.op == |lowered_ir|::OP_CALL || row.op == |lowered_ir|::OP_BOUNDARY_CALL ->
+                        match args_contain_ssa(program, row.arg_b as u64, 0u64, row.imm_u64, ssa_id) {
+                            true -> false,
+                            false -> no_later_non_packed_use(program, cursor + 1u64, ssa_id, remaining - 1u64)
+                        },
+                    row.op == |lowered_ir|::OP_STRUCT_INIT || row.op == |lowered_ir|::OP_ARRAY_INIT ->
+                        match args_contain_ssa(program, row.arg_a as u64, 0u64, row.arg_b as u64, ssa_id) {
+                            true -> false,
+                            false -> no_later_non_packed_use(program, cursor + 1u64, ssa_id, remaining - 1u64)
+                        },
+                    row.arg_a == ssa_id || row.arg_b == ssa_id -> false,
+                    _ -> no_later_non_packed_use(program, cursor + 1u64, ssa_id, remaining - 1u64)
+                }
+            }
+        };
+        clean
+    }
+
+    machine feeds_packed_operation_only(
+        program: @|lowered_ir|::LoweredProgram,
+        producer_slot: u64,
+        cursor: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let result_ok: bool8 = match remaining == 0u64 || producer_slot >= 0xffff_fffeu64 || cursor >= program.insts.length || cursor >= (program.inst_count as u64) {
+            true -> false,
+            false -> {
+                let ssa_id: u32 = (producer_slot + 1u64) as u32;
+                let row: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, cursor);
+                match {
+                    row.op == |lowered_ir|::OP_PACKED_OPERATION ->
+                        args_contain_ssa(program, row.arg_b as u64, 0u64, |lowered_ir|::packed_op_arg_count(row.arg_a), ssa_id) && no_later_non_packed_use(
+                            program,
+                            cursor + 1u64,
+                            ssa_id,
+                            8u64
+                        ),
+                    row.op == |lowered_ir|::OP_LOAD_LOCAL || row.op == |lowered_ir|::OP_FIELD_READ || row.op == |lowered_ir|::OP_INDEX_READ || row.op == |lowered_ir|::OP_CONST_UINT || row.op == |lowered_ir|::OP_CONST_INT ->
+                        match row.arg_a != ssa_id && row.arg_b != ssa_id {
+                            true -> feeds_packed_operation_only(program, producer_slot, cursor + 1u64, remaining - 1u64),
+                            false -> false
+                        },
+                    _ -> false
+                }
+            }
+        };
+        result_ok
+    }
 }
 
 machine observes_write_only_borrow(

@@ -3254,6 +3254,7 @@ machine supported_statements(
             let supported: bool8 = match statement {
                 |flow|::StatementNode::Call { .. } -> true,
                 |flow|::StatementNode::Expression { .. } -> true,
+                |flow|::StatementNode::AuthoredAssembly { .. } -> true,
                 |flow|::StatementNode::LocalData { slot as stmt_slot } if (stmt_slot as u64) < roots.tables.statements.local_data.length ->
                     |flow|::stmt_local_data_get(@roots.tables.statements, stmt_slot as u64).initial_value.arena_index != 0 || supported_default(
                         workspace,

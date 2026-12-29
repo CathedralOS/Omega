@@ -16,6 +16,7 @@ use production/publication/structure/crash_routes.omg;
 use cleanup.omg;
 use production/publication/places/places.omg;
 use production/publication/places/place_updates.omg;
+use production/publication/places/place_uses.omg;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use production/publication/values/value_bindings.omg;
 use production/publication/values/scalar_homes.omg;
@@ -10913,4 +10914,39 @@ public machine test_stage07_packed_operation_negative_twins()
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
+}
+
+public machine test_stage07_packed_field_read_observed_place_twins()
+    satisfies PackedOperationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    let block_id: u32 = |lowered_program|::append_block(@mutable program);
+    check(block_id != 0u32);
+    let root_ssa: u32 = |lowered_program|::append_inst(@mutable program, block_id, |lowered_program|::OP_PARAM, 20u32, 0u32, 0u32, 0u64);
+    let field_ssa: u32 = |lowered_program|::append_inst(@mutable program, block_id, |lowered_program|::OP_FIELD_READ, 20u32, root_ssa, 0u32, 0u64);
+    check(field_ssa == 2u32);
+    let arg_start: u32 = program.arg_count;
+    check(|lowered_program|::append_arg(@mutable program, field_ssa));
+    let packed_ssa: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        block_id,
+        |lowered_program|::OP_PACKED_OPERATION,
+        20u32,
+        |lowered_program|::pack_packed_op_meta(143u8, 31u8, 1u8),
+        arg_start,
+        0x4eu64
+    );
+    check(packed_ssa == 3u32);
+
+    // Positive twin: OP_FIELD_READ feeding OP_PACKED_OPERATION is observed as a zero-copy place.
+    check(|place_uses|::observes_place(@program, 1u64));
+
+    // Negative twin: adding an ordinary non-packed consumer fails closed (not observed).
+    let store_ssa: u32 = |lowered_program|::append_inst(@mutable program, block_id, |lowered_program|::OP_STORE_LOCAL, 20u32, 0u32, field_ssa, 0u64);
+    check(store_ssa == 4u32);
+    check(!|place_uses|::observes_place(@program, 1u64));
+
+    |lowered_program|::lowered_program_release(move program);
 }
