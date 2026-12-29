@@ -1,7 +1,7 @@
 // Tests for Stage 06 (`06_lowered-program-to-checked-program`) formation
 // passes: clause application prefix checkpointing and content projections.
-use clause_applications.omg as clauses;
-use content_projections.omg as proj;
+use clause_applications.omg;
+use content_projections.omg;
 use formation.omg;
 
 public data Trap {}
@@ -9,6 +9,18 @@ public data Trap {}
 public trait Stage06FormationTests {
     machine run()
         crashes? Trap;
+}
+
+data ClauseScratchSingleWord {
+    active_words: [u64; 1];
+    checkpoints: [|clause_applications|::ClauseCheckpointHeader; 4];
+    checkpoint_words: [u64; 4];
+}
+
+data ClauseScratchFourWords {
+    active_words: [u64; 4];
+    checkpoints: [|clause_applications|::ClauseCheckpointHeader; 4];
+    checkpoint_words: [u64; 16];
 }
 
 machine expect_true(
@@ -24,6 +36,164 @@ machine expect_true(
     }
 }
 
+machine fill_u64_loop(
+    destination: @mutable [u64],
+    index: u64,
+    value: u64
+)
+    requires index <= destination.length
+    terminates by destination.length - index
+{
+    match index < destination.length {
+        false -> {},
+        true -> {
+            destination[index] = value;
+            fill_u64_loop(destination, index + 1u64, value)
+        }
+    };
+}
+
+machine make_clause_call_row(
+    at_completion: bool8,
+    premise_start: u64,
+    premise_len: u64,
+    requirement_id: u64
+) -> |clause_applications|::ClauseCallRow {
+    |clause_applications|::ClauseCallRow {
+        at_completion: at_completion,
+        premise_start: premise_start,
+        premise_len: premise_len,
+        requirement_id: requirement_id
+    }
+}
+
+machine make_empty_clause_scratch_single_word(
+) -> ClauseScratchSingleWord {
+    let empty_header: |clause_applications|::ClauseCheckpointHeader = |clause_applications|::empty_checkpoint_header();
+    ClauseScratchSingleWord {
+        active_words: [0u64],
+        checkpoints: [empty_header, empty_header, empty_header, empty_header],
+        checkpoint_words: [0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+machine run_default_clause_slices(
+    calls: @[|clause_applications|::ClauseCallRow],
+    call_count: u64,
+    pool: @[u64],
+    scratch: @mutable ClauseScratchSingleWord
+) -> |clause_applications|::ClauseCheckOut
+    requires call_count <= calls.length
+{
+    |clause_applications|::check_clause_applications_slices(
+        calls,
+        call_count,
+        pool,
+        |clause_applications|::COMPLETION_ONLY_PREMISE_MIN,
+        1u64,
+        @mutable scratch.active_words[..],
+        @mutable scratch.checkpoints[..],
+        @mutable scratch.checkpoint_words[..]
+    )
+}
+
+machine make_dirty_clause_scratch_four_words(
+) -> ClauseScratchFourWords {
+    let all_ones: u64 = 18446744073709551615u64;
+    let empty_header: |clause_applications|::ClauseCheckpointHeader = |formation|::formation_empty_checkpoint_header();
+    mutable scratch: ClauseScratchFourWords = ClauseScratchFourWords {
+        active_words: zero_value::<[u64; 4]>(),
+        checkpoints: [empty_header, empty_header, empty_header, empty_header],
+        checkpoint_words: zero_value::<[u64; 16]>()
+    };
+    fill_u64_loop(@mutable scratch.active_words[..], 0u64, all_ones);
+    fill_u64_loop(@mutable scratch.checkpoint_words[..], 0u64, all_ones);
+    scratch
+}
+
+machine run_formation_clause_slices_four_words(
+    calls: @[|clause_applications|::ClauseCallRow],
+    call_count: u64,
+    pool: @[u64],
+    scratch: @mutable ClauseScratchFourWords
+) -> |clause_applications|::ClauseCheckOut
+    requires call_count <= calls.length
+{
+    |formation|::formation_check_clause_applications_slices(
+        calls,
+        call_count,
+        pool,
+        160u64,
+        4u64,
+        @mutable scratch.active_words[..],
+        @mutable scratch.checkpoints[..],
+        @mutable scratch.checkpoint_words[..]
+    )
+}
+
+machine make_projection_header(
+    domain_id: u64,
+    parameter_len: u64,
+    expr_kind: u8,
+    algebra_kind: u8,
+    fingerprint: u64
+) -> |content_projections|::ProjectionHeaderRow {
+    |content_projections|::ProjectionHeaderRow {
+        decl_domain_id: domain_id,
+        proj_domain_id: domain_id,
+        parameter_len: parameter_len,
+        expr_kind: expr_kind,
+        algebra_kind: algebra_kind,
+        stored_fingerprint: fingerprint,
+        expected_fingerprint: fingerprint
+    }
+}
+
+machine make_interval_pair(
+    start: u64,
+    end: u64
+) -> |content_projections|::IntervalPair {
+    |content_projections|::IntervalPair { start: start, end: end }
+}
+
+machine make_scalar_carrier(
+    kind: u8,
+    bits: u64
+) -> |clause_applications|::ScalarCarrierKey {
+    |clause_applications|::ScalarCarrierKey { kind: kind, bits: bits, is_signed: false, is_address: false }
+}
+
+machine make_embedded_scalar_node(
+    kind: u8,
+    application_id: u64,
+    carrier: |clause_applications|::ScalarCarrierKey,
+    left_child: u64,
+    right_child: u64
+) -> |clause_applications|::EmbeddedScalarNode {
+    |clause_applications|::EmbeddedScalarNode {
+        kind: kind,
+        application_id: application_id,
+        carrier: carrier,
+        left_child: left_child,
+        right_child: right_child
+    }
+}
+
+machine make_divisor_math_node(
+    kind: u8,
+    embed_root: u64,
+    left_child: u64,
+    right_child: u64
+) -> |clause_applications|::DivisorMathNode {
+    |clause_applications|::DivisorMathNode {
+        kind: kind,
+        literal_value: 0i64,
+        embed_root: embed_root,
+        left_child: left_child,
+        right_child: right_child
+    }
+}
+
 public machine test_clause_prefix_checkpoint_reuse_and_sibling_isolation()
     satisfies Stage06FormationTests::run
     crashes? Trap
@@ -33,43 +203,13 @@ public machine test_clause_prefix_checkpoint_reuse_and_sibling_isolation()
     // call 1: [1, 2]
     // call 2: [1, 2, 3]
     let pool: [u64; 6] = [1u64, 1u64, 2u64, 1u64, 2u64, 3u64];
-    let first_clause_call_row: |clauses|::ClauseCallRow = |clauses|::ClauseCallRow {
-        at_completion: false,
-        premise_start: 0u64,
-        premise_len: 1u64,
-        requirement_id: 1u64
-    };
-    let second_clause_call_row: |clauses|::ClauseCallRow = |clauses|::ClauseCallRow {
-        at_completion: false,
-        premise_start: 1u64,
-        premise_len: 2u64,
-        requirement_id: 2u64
-    };
-    let third_clause_call_row: |clauses|::ClauseCallRow = |clauses|::ClauseCallRow {
-        at_completion: false,
-        premise_start: 3u64,
-        premise_len: 3u64,
-        requirement_id: 3u64
-    };
-    let calls: [|clauses|::ClauseCallRow; 3] = [
-        first_clause_call_row,
-        second_clause_call_row,
-        third_clause_call_row
+    let calls: [|clause_applications|::ClauseCallRow; 3] = [
+        make_clause_call_row(false, 0u64, 1u64, 1u64),
+        make_clause_call_row(false, 1u64, 2u64, 2u64),
+        make_clause_call_row(false, 3u64, 3u64, 3u64)
     ];
-    let third_value: |clauses|::ClauseCheckpointHeader = |clauses|::empty_checkpoint_header();
-    mutable active_words: [u64; 1] = [0u64];
-    mutable cps: [|clauses|::ClauseCheckpointHeader; 4] = [third_value, third_value, third_value, third_value];
-    mutable cp_words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let clause_check_output: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications_slices(
-        @calls[..],
-        3u64,
-        @pool[..],
-        |clauses|::COMPLETION_ONLY_PREMISE_MIN,
-        1u64,
-        @mutable active_words[..],
-        @mutable cps[..],
-        @mutable cp_words[..]
-    );
+    mutable scratch: ClauseScratchSingleWord = make_empty_clause_scratch_single_word();
+    let clause_check_output: |clause_applications|::ClauseCheckOut = run_default_clause_slices(@calls[..], 3u64, @pool[..], @mutable scratch);
     expect_true(clause_check_output.ok);
     // Only 1 new premise per call (3 total instead of 1 + 2 + 3 = 6), and only
     // 2 checkpoints pushed (final call skips pushing a useless checkpoint!).
@@ -77,45 +217,18 @@ public machine test_clause_prefix_checkpoint_reuse_and_sibling_isolation()
     expect_true(clause_check_output.checkpoints_pushed == 2u64);
 
     // Single-call fast path pushes 0 checkpoints.
-    let single_out: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications_slices(
-        @calls[..],
-        1u64,
-        @pool[..],
-        |clauses|::COMPLETION_ONLY_PREMISE_MIN,
-        1u64,
-        @mutable active_words[..],
-        @mutable cps[..],
-        @mutable cp_words[..]
-    );
+    let single_out: |clause_applications|::ClauseCheckOut = run_default_clause_slices(@calls[..], 1u64, @pool[..], @mutable scratch);
     expect_true(single_out.ok);
     expect_true(single_out.premises_evaluated == 1u64);
     expect_true(single_out.checkpoints_pushed == 0u64);
 
     // Negative twin: sibling call drops premise 2 and must NOT reuse it.
     let sib_pool: [u64; 3] = [1u64, 2u64, 1u64];
-    let fourth_clause_call_row: |clauses|::ClauseCallRow = |clauses|::ClauseCallRow {
-        at_completion: false,
-        premise_start: 0u64,
-        premise_len: 2u64,
-        requirement_id: 2u64
-    };
-    let fifth_clause_call_row: |clauses|::ClauseCallRow = |clauses|::ClauseCallRow {
-        at_completion: false,
-        premise_start: 2u64,
-        premise_len: 1u64,
-        requirement_id: 2u64
-    };
-    let sib_calls: [|clauses|::ClauseCallRow; 2] = [fourth_clause_call_row, fifth_clause_call_row];
-    let sib_out: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications_slices(
-        @sib_calls[..],
-        2u64,
-        @sib_pool[..],
-        |clauses|::COMPLETION_ONLY_PREMISE_MIN,
-        1u64,
-        @mutable active_words[..],
-        @mutable cps[..],
-        @mutable cp_words[..]
-    );
+    let sib_calls: [|clause_applications|::ClauseCallRow; 2] = [
+        make_clause_call_row(false, 0u64, 2u64, 2u64),
+        make_clause_call_row(false, 2u64, 1u64, 2u64)
+    ];
+    let sib_out: |clause_applications|::ClauseCheckOut = run_default_clause_slices(@sib_calls[..], 2u64, @sib_pool[..], @mutable scratch);
     expect_true(!sib_out.ok);
     expect_true(sib_out.failed_call_index == 1u64);
 }
@@ -127,33 +240,12 @@ public machine test_clause_checkpoint_respects_completion_phase()
     // Premise 35 is completion-only (>= 32). Call 0 is at_completion=true,
     // call 1 is at_completion=false with the same premise and must fail.
     let pool: [u64; 2] = [35u64, 35u64];
-    let first_clause_call_row: |clauses|::ClauseCallRow = |clauses|::ClauseCallRow {
-        at_completion: true,
-        premise_start: 0u64,
-        premise_len: 1u64,
-        requirement_id: 35u64
-    };
-    let second_clause_call_row: |clauses|::ClauseCallRow = |clauses|::ClauseCallRow {
-        at_completion: false,
-        premise_start: 1u64,
-        premise_len: 1u64,
-        requirement_id: 35u64
-    };
-    let calls: [|clauses|::ClauseCallRow; 2] = [first_clause_call_row, second_clause_call_row];
-    let third_value: |clauses|::ClauseCheckpointHeader = |clauses|::empty_checkpoint_header();
-    mutable active_words: [u64; 1] = [0u64];
-    mutable cps: [|clauses|::ClauseCheckpointHeader; 2] = [third_value, third_value];
-    mutable cp_words: [u64; 2] = [0u64, 0u64];
-    let clause_check_output: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications_slices(
-        @calls[..],
-        2u64,
-        @pool[..],
-        |clauses|::COMPLETION_ONLY_PREMISE_MIN,
-        1u64,
-        @mutable active_words[..],
-        @mutable cps[..],
-        @mutable cp_words[..]
-    );
+    let calls: [|clause_applications|::ClauseCallRow; 2] = [
+        make_clause_call_row(true, 0u64, 1u64, 35u64),
+        make_clause_call_row(false, 1u64, 1u64, 35u64)
+    ];
+    mutable scratch: ClauseScratchSingleWord = make_empty_clause_scratch_single_word();
+    let clause_check_output: |clause_applications|::ClauseCheckOut = run_default_clause_slices(@calls[..], 2u64, @pool[..], @mutable scratch);
     expect_true(!clause_check_output.ok);
     expect_true(clause_check_output.failed_call_index == 1u64);
 }
@@ -162,112 +254,100 @@ public machine test_content_projection_header_and_decimal_parsing()
     satisfies Stage06FormationTests::run
     crashes? Trap
 {
-    let good_hdr: |proj|::ProjectionHeaderRow = |proj|::ProjectionHeaderRow {
-        decl_domain_id: 7u64,
-        proj_domain_id: 7u64,
-        parameter_len: 4u64,
-        expr_kind: |proj|::EXPR_INTERVAL_SET,
-        algebra_kind: |proj|::ALGEBRA_INTERVAL_SET,
-        stored_fingerprint: 12345u64,
-        expected_fingerprint: 12345u64
-    };
-    expect_true(|proj|::validate_projection_header(good_hdr) == |proj|::PROJ_OK);
+    let good_hdr: |content_projections|::ProjectionHeaderRow = make_projection_header(
+        7u64,
+        4u64,
+        |content_projections|::EXPR_INTERVAL_SET,
+        |content_projections|::ALGEBRA_INTERVAL_SET,
+        12345u64
+    );
+    expect_true(|content_projections|::validate_projection_header(good_hdr) == |content_projections|::PROJ_OK);
 
-    let bad_kind: |proj|::ProjectionHeaderRow = |proj|::ProjectionHeaderRow {
-        decl_domain_id: 7u64,
-        proj_domain_id: 7u64,
-        parameter_len: 4u64,
-        expr_kind: |proj|::EXPR_COUNTED_QUANTITY,
-        algebra_kind: |proj|::ALGEBRA_INTERVAL_SET,
-        stored_fingerprint: 12345u64,
-        expected_fingerprint: 12345u64
-    };
-    expect_true(|proj|::validate_projection_header(bad_kind) == |proj|::PROJ_FOREIGN_IDENTITY);
+    let bad_kind: |content_projections|::ProjectionHeaderRow = make_projection_header(
+        7u64,
+        4u64,
+        |content_projections|::EXPR_COUNTED_QUANTITY,
+        |content_projections|::ALGEBRA_INTERVAL_SET,
+        12345u64
+    );
+    expect_true(|content_projections|::validate_projection_header(bad_kind) == |content_projections|::PROJ_FOREIGN_IDENTITY);
 
     // "0" -> valid, 0
     let zero_buffer: [u8; 1] = [48u8];
-    let z_out: |proj|::DecimalParseOut = |proj|::parse_decimal_natural(@zero_buffer[..], 0u64, 1u64);
-    expect_true(z_out.valid);
-    expect_true(!z_out.overflowed_u64);
-    expect_true(z_out.value_u64 == 0u64);
+    let z_out: |content_projections|::DecimalParseOut = |content_projections|::parse_decimal_natural(@zero_buffer[..], 0u64, 1u64);
+    expect_true(z_out.valid && !z_out.overflowed_u64 && z_out.value_u64 == 0u64);
 
     // "01" -> invalid leading zero
     let lead_zero: [u8; 2] = [48u8, 49u8];
-    let lz_out: |proj|::DecimalParseOut = |proj|::parse_decimal_natural(@lead_zero[..], 0u64, 2u64);
-    expect_true(!lz_out.valid);
+    expect_true(!|content_projections|::parse_decimal_natural(@lead_zero[..], 0u64, 2u64).valid);
 
     // "4207" -> valid, 4207
     let number_buffer: [u8; 4] = [52u8, 50u8, 48u8, 55u8];
-    let n_out: |proj|::DecimalParseOut = |proj|::parse_decimal_natural(@number_buffer[..], 0u64, 4u64);
-    expect_true(n_out.valid);
-    expect_true(!n_out.overflowed_u64);
-    expect_true(n_out.value_u64 == 4207u64);
+    let n_out: |content_projections|::DecimalParseOut = |content_projections|::parse_decimal_natural(@number_buffer[..], 0u64, 4u64);
+    expect_true(n_out.valid && !n_out.overflowed_u64 && n_out.value_u64 == 4207u64);
 
     // "12a4" -> invalid non-digit
     let invalid_buffer: [u8; 4] = [49u8, 50u8, 97u8, 52u8];
-    let b_out: |proj|::DecimalParseOut = |proj|::parse_decimal_natural(@invalid_buffer[..], 0u64, 4u64);
-    expect_true(!b_out.valid);
+    expect_true(!|content_projections|::parse_decimal_natural(@invalid_buffer[..], 0u64, 4u64).valid);
 }
 
 public machine test_content_projection_embeddings_depth_and_intervals()
     satisfies Stage06FormationTests::run
     crashes? Trap
 {
-    expect_true(|proj|::validate_embedded_scalar(true, false, 64u64) == |proj|::PROJ_OK);
-    expect_true(|proj|::validate_embedded_scalar(false, true, 8u64) == |proj|::PROJ_OK);
-    expect_true(|proj|::validate_embedded_scalar(false, true, 64u64) == |proj|::PROJ_OK);
+    expect_true(|content_projections|::validate_embedded_scalar(true, false, 64u64) == |content_projections|::PROJ_OK);
+    expect_true(|content_projections|::validate_embedded_scalar(false, true, 8u64) == |content_projections|::PROJ_OK);
+    expect_true(|content_projections|::validate_embedded_scalar(false, true, 64u64) == |content_projections|::PROJ_OK);
     // Signed integer or unsupported width (e.g. u128) rejected.
-    expect_true(|proj|::validate_embedded_scalar(false, false, 64u64) == |proj|::PROJ_BAD_EMBEDDING);
-    expect_true(|proj|::validate_embedded_scalar(false, true, 128u64) == |proj|::PROJ_BAD_EMBEDDING);
+    expect_true(|content_projections|::validate_embedded_scalar(false, false, 64u64) == |content_projections|::PROJ_BAD_EMBEDDING);
+    expect_true(|content_projections|::validate_embedded_scalar(false, true, 128u64) == |content_projections|::PROJ_BAD_EMBEDDING);
 
-    expect_true(|proj|::check_expression_depth(512u64, 513u64) == |proj|::PROJ_OK);
-    expect_true(|proj|::check_expression_depth(512u64, 512u64) == |proj|::PROJ_DEPTH_EXCEEDED);
+    expect_true(|content_projections|::check_expression_depth(512u64, 513u64) == |content_projections|::PROJ_OK);
+    expect_true(|content_projections|::check_expression_depth(512u64, 512u64) == |content_projections|::PROJ_DEPTH_EXCEEDED);
 
-    let good_intervals: [|proj|::IntervalPair; 3] = [
-        |proj|::IntervalPair { start: 0u64, end: 4u64 },
-        |proj|::IntervalPair { start: 4u64, end: 10u64 },
-        |proj|::IntervalPair { start: 12u64, end: 12u64 }
+    let good_intervals: [|content_projections|::IntervalPair; 3] = [
+        make_interval_pair(0u64, 4u64),
+        make_interval_pair(4u64, 10u64),
+        make_interval_pair(12u64, 12u64)
     ];
-    expect_true(|proj|::validate_interval_set(@good_intervals[..], 3u64) == |proj|::PROJ_OK);
+    expect_true(|content_projections|::validate_interval_set(@good_intervals[..], 3u64) == |content_projections|::PROJ_OK);
 
     // Overlapping intervals (prev.end 10 > next.start 9) rejected.
-    let overlap_intervals: [|proj|::IntervalPair; 2] = [
-        |proj|::IntervalPair { start: 0u64, end: 10u64 },
-        |proj|::IntervalPair { start: 9u64, end: 15u64 }
+    let overlap_intervals: [|content_projections|::IntervalPair; 2] = [
+        make_interval_pair(0u64, 10u64),
+        make_interval_pair(9u64, 15u64)
     ];
-    expect_true(|proj|::validate_interval_set(@overlap_intervals[..], 2u64) == |proj|::PROJ_UNORDERED_INTERVAL);
+    expect_true(|content_projections|::validate_interval_set(@overlap_intervals[..], 2u64) == |content_projections|::PROJ_UNORDERED_INTERVAL);
 
     // Inverted interval (start 8 > end 5) rejected.
-    let inverted_intervals: [|proj|::IntervalPair; 1] = [|proj|::IntervalPair { start: 8u64, end: 5u64 }];
-    expect_true(|proj|::validate_interval_set(@inverted_intervals[..], 1u64) == |proj|::PROJ_UNORDERED_INTERVAL);
+    let inverted_intervals: [|content_projections|::IntervalPair; 1] = [make_interval_pair(8u64, 5u64)];
+    expect_true(|content_projections|::validate_interval_set(@inverted_intervals[..], 1u64) == |content_projections|::PROJ_UNORDERED_INTERVAL);
 }
 
 public machine test_wired_formation_entrypoints()
     satisfies Stage06FormationTests::run
     crashes? Trap
 {
-    let hdr: |clauses|::ClauseCheckpointHeader = |formation|::formation_empty_checkpoint_header();
+    let hdr: |clause_applications|::ClauseCheckpointHeader = |formation|::formation_empty_checkpoint_header();
     expect_true(!hdr.at_completion && hdr.premise_len == 0u64 && hdr.word_offset == 0u64);
     expect_true(|formation|::formation_is_valid_embedded_scalar(true, false, 64u64));
     expect_true(!|formation|::formation_is_valid_embedded_scalar(false, false, 0u64));
-    expect_true(|formation|::formation_validate_embedded_scalar(false, true, 32u64) == |proj|::PROJ_OK);
-    expect_true(|formation|::formation_check_expression_depth(512u64, 513u64) == |proj|::PROJ_OK);
-    expect_true(|formation|::formation_check_expression_depth(512u64, 512u64) == |proj|::PROJ_DEPTH_EXCEEDED);
-    let good_hdr: |proj|::ProjectionHeaderRow = |proj|::ProjectionHeaderRow {
-        decl_domain_id: 3u64,
-        proj_domain_id: 3u64,
-        parameter_len: 1u64,
-        expr_kind: |proj|::EXPR_COUNTED_QUANTITY,
-        algebra_kind: |proj|::ALGEBRA_COUNTED_QUANTITY,
-        stored_fingerprint: 99u64,
-        expected_fingerprint: 99u64
-    };
-    expect_true(|formation|::formation_validate_projection_header(good_hdr) == |proj|::PROJ_OK);
+    expect_true(|formation|::formation_validate_embedded_scalar(false, true, 32u64) == |content_projections|::PROJ_OK);
+    expect_true(|formation|::formation_check_expression_depth(512u64, 513u64) == |content_projections|::PROJ_OK);
+    expect_true(|formation|::formation_check_expression_depth(512u64, 512u64) == |content_projections|::PROJ_DEPTH_EXCEEDED);
+    let good_hdr: |content_projections|::ProjectionHeaderRow = make_projection_header(
+        3u64,
+        1u64,
+        |content_projections|::EXPR_COUNTED_QUANTITY,
+        |content_projections|::ALGEBRA_COUNTED_QUANTITY,
+        99u64
+    );
+    expect_true(|formation|::formation_validate_projection_header(good_hdr) == |content_projections|::PROJ_OK);
     let digits: [u8; 3] = [49u8, 50u8, 51u8];
-    let parsed: |proj|::DecimalParseOut = |formation|::formation_parse_decimal_natural(@digits[..], 0u64, 3u64);
+    let parsed: |content_projections|::DecimalParseOut = |formation|::formation_parse_decimal_natural(@digits[..], 0u64, 3u64);
     expect_true(parsed.valid && !parsed.overflowed_u64 && parsed.value_u64 == 123u64);
-    let ivs: [|proj|::IntervalPair; 1] = [|proj|::IntervalPair { start: 2u64, end: 5u64 }];
-    expect_true(|formation|::formation_validate_interval_set(@ivs[..], 1u64) == |proj|::PROJ_OK);
+    let ivs: [|content_projections|::IntervalPair; 1] = [make_interval_pair(2u64, 5u64)];
+    expect_true(|formation|::formation_validate_interval_set(@ivs[..], 1u64) == |content_projections|::PROJ_OK);
 }
 
 public machine test_clause_applications_slices_beyond_64_facts_and_dirty_scratch()
@@ -279,178 +359,73 @@ public machine test_clause_applications_slices_beyond_64_facts_and_dirty_scratch
     // Call 1: pre-completion premises [70, 130] -> req 130 (reuses checkpoint 0)
     // Call 2: pre-completion premises [70, 130, 159] -> req 159 (reuses checkpoint 1, skips final push)
     let pool: [u64; 6] = [70u64, 70u64, 130u64, 70u64, 130u64, 159u64];
-    let first_clause_call_row: |clauses|::ClauseCallRow = |clauses|::ClauseCallRow {
-        at_completion: false,
-        premise_start: 0u64,
-        premise_len: 1u64,
-        requirement_id: 70u64
-    };
-    let second_clause_call_row: |clauses|::ClauseCallRow = |clauses|::ClauseCallRow {
-        at_completion: false,
-        premise_start: 1u64,
-        premise_len: 2u64,
-        requirement_id: 130u64
-    };
-    let third_clause_call_row: |clauses|::ClauseCallRow = |clauses|::ClauseCallRow {
-        at_completion: false,
-        premise_start: 3u64,
-        premise_len: 3u64,
-        requirement_id: 159u64
-    };
-    let calls: [|clauses|::ClauseCallRow; 3] = [
-        first_clause_call_row,
-        second_clause_call_row,
-        third_clause_call_row
+    let calls: [|clause_applications|::ClauseCallRow; 3] = [
+        make_clause_call_row(false, 0u64, 1u64, 70u64),
+        make_clause_call_row(false, 1u64, 2u64, 130u64),
+        make_clause_call_row(false, 3u64, 3u64, 159u64)
     ];
 
     // Pre-fill active_words and checkpoint_words with dirty all-ones bits to prove
     // stale scratch never leaks false-positive fact proofs.
-    let all_ones: u64 = 18446744073709551615u64;
-    mutable active_words: [u64; 4] = [all_ones, all_ones, all_ones, all_ones];
-    let third_value: |clauses|::ClauseCheckpointHeader = |formation|::formation_empty_checkpoint_header();
-    mutable cps: [|clauses|::ClauseCheckpointHeader; 4] = [third_value, third_value, third_value, third_value];
-    mutable cp_words: [u64; 16] = [
-        all_ones,
-        all_ones,
-        all_ones,
-        all_ones,
-        all_ones,
-        all_ones,
-        all_ones,
-        all_ones,
-        all_ones,
-        all_ones,
-        all_ones,
-        all_ones,
-        all_ones,
-        all_ones,
-        all_ones,
-        all_ones
-    ];
-
-    let clause_check_output: |clauses|::ClauseCheckOut = |formation|::formation_check_clause_applications_slices(
-        @calls[..],
-        3u64,
-        @pool[..],
-        160u64,
-        4u64,
-        @mutable active_words[..],
-        @mutable cps[..],
-        @mutable cp_words[..]
-    );
+    mutable scratch: ClauseScratchFourWords = make_dirty_clause_scratch_four_words();
+    let clause_check_output: |clause_applications|::ClauseCheckOut = run_formation_clause_slices_four_words(@calls[..], 3u64, @pool[..], @mutable scratch);
     expect_true(clause_check_output.ok);
     expect_true(clause_check_output.premises_evaluated == 3u64);
     expect_true(clause_check_output.checkpoints_pushed == 2u64);
 
     // Negative twin 1: dirty scratch must NOT prove an unestablished fact (fact 200).
-    let unproved_call: [|clauses|::ClauseCallRow; 1] = [|clauses|::ClauseCallRow { at_completion: true, premise_start: 0u64, premise_len: 1u64, requirement_id: 200u64 }];
-    mutable dirty_active: [u64; 4] = [all_ones, all_ones, all_ones, all_ones];
-    let unproved_out: |clauses|::ClauseCheckOut = |formation|::formation_check_clause_applications_slices(
-        @unproved_call[..],
-        1u64,
-        @pool[..],
-        160u64,
-        4u64,
-        @mutable dirty_active[..],
-        @mutable cps[..],
-        @mutable cp_words[..]
-    );
+    let unproved_call: [|clause_applications|::ClauseCallRow; 1] = [make_clause_call_row(true, 0u64, 1u64, 200u64)];
+    fill_u64_loop(@mutable scratch.active_words[..], 0u64, 18446744073709551615u64);
+    let unproved_out: |clause_applications|::ClauseCheckOut = run_formation_clause_slices_four_words(@unproved_call[..], 1u64, @pool[..], @mutable scratch);
     expect_true(!unproved_out.ok && unproved_out.failed_call_index == 0u64);
 
     // Positive + negative twin 2: completion-only fact 250 (>= 160, < 256) succeeds at_completion=true,
     // fails when followed by at_completion=false with the same premise.
     let phase_pool: [u64; 2] = [250u64, 250u64];
-    let phase_calls: [|clauses|::ClauseCallRow; 2] = [
-        |clauses|::ClauseCallRow {
-            at_completion: true,
-            premise_start: 0u64,
-            premise_len: 1u64,
-            requirement_id: 250u64
-        },
-        |clauses|::ClauseCallRow {
-            at_completion: false,
-            premise_start: 1u64,
-            premise_len: 1u64,
-            requirement_id: 250u64
-        }
+    let phase_calls: [|clause_applications|::ClauseCallRow; 2] = [
+        make_clause_call_row(true, 0u64, 1u64, 250u64),
+        make_clause_call_row(false, 1u64, 1u64, 250u64)
     ];
-    let phase_out: |clauses|::ClauseCheckOut = |formation|::formation_check_clause_applications_slices(
-        @phase_calls[..],
-        2u64,
-        @phase_pool[..],
-        160u64,
-        4u64,
-        @mutable active_words[..],
-        @mutable cps[..],
-        @mutable cp_words[..]
-    );
+    let phase_out: |clause_applications|::ClauseCheckOut = run_formation_clause_slices_four_words(@phase_calls[..], 2u64, @phase_pool[..], @mutable scratch);
     expect_true(!phase_out.ok && phase_out.failed_call_index == 1u64);
 
     // Negative twin 3: sibling call drops high-bit fact 130 and must fail closed.
     let sib_pool: [u64; 3] = [70u64, 130u64, 70u64];
-    let sib_calls: [|clauses|::ClauseCallRow; 2] = [
-        |clauses|::ClauseCallRow {
-            at_completion: false,
-            premise_start: 0u64,
-            premise_len: 2u64,
-            requirement_id: 130u64
-        },
-        |clauses|::ClauseCallRow {
-            at_completion: false,
-            premise_start: 2u64,
-            premise_len: 1u64,
-            requirement_id: 130u64
-        }
+    let sib_calls: [|clause_applications|::ClauseCallRow; 2] = [
+        make_clause_call_row(false, 0u64, 2u64, 130u64),
+        make_clause_call_row(false, 2u64, 1u64, 130u64)
     ];
-    let sib_out: |clauses|::ClauseCheckOut = |formation|::formation_check_clause_applications_slices(
-        @sib_calls[..],
-        2u64,
-        @sib_pool[..],
-        160u64,
-        4u64,
-        @mutable active_words[..],
-        @mutable cps[..],
-        @mutable cp_words[..]
-    );
+    let sib_out: |clause_applications|::ClauseCheckOut = run_formation_clause_slices_four_words(@sib_calls[..], 2u64, @sib_pool[..], @mutable scratch);
     expect_true(!sib_out.ok && sib_out.failed_call_index == 1u64);
 
     // Negative twin 4: fact ID >= words_per_checkpoint * 64 (256) and undersized active_words fail closed.
     let oob_pool: [u64; 1] = [256u64];
-    let oob_calls: [|clauses|::ClauseCallRow; 1] = [|clauses|::ClauseCallRow { at_completion: true, premise_start: 0u64, premise_len: 1u64, requirement_id: 256u64 }];
-    let oob_out: |clauses|::ClauseCheckOut = |formation|::formation_check_clause_applications_slices(
-        @oob_calls[..],
-        1u64,
-        @oob_pool[..],
-        160u64,
-        4u64,
-        @mutable active_words[..],
-        @mutable cps[..],
-        @mutable cp_words[..]
-    );
+    let oob_calls: [|clause_applications|::ClauseCallRow; 1] = [make_clause_call_row(true, 0u64, 1u64, 256u64)];
+    let oob_out: |clause_applications|::ClauseCheckOut = run_formation_clause_slices_four_words(@oob_calls[..], 1u64, @oob_pool[..], @mutable scratch);
     expect_true(!oob_out.ok && oob_out.failed_call_index == 0u64);
 
-    let short_active_out: |clauses|::ClauseCheckOut = |formation|::formation_check_clause_applications_slices(
+    let short_active_out: |clause_applications|::ClauseCheckOut = |formation|::formation_check_clause_applications_slices(
         @calls[..],
         1u64,
         @pool[..],
         160u64,
         4u64,
-        @mutable active_words[0u64..2u64],
-        @mutable cps[..],
-        @mutable cp_words[..]
+        @mutable scratch.active_words[0u64..2u64],
+        @mutable scratch.checkpoints[..],
+        @mutable scratch.checkpoint_words[..]
     );
     expect_true(!short_active_out.ok && short_active_out.failed_call_index == 0u64);
 
     // Empty-calls O(1) fast path succeeds even with zero-width buffers.
-    let empty_out: |clauses|::ClauseCheckOut = |formation|::formation_check_clause_applications_slices(
+    let empty_out: |clause_applications|::ClauseCheckOut = |formation|::formation_check_clause_applications_slices(
         @calls[..],
         0u64,
         @pool[..],
         160u64,
         0u64,
-        @mutable active_words[0u64..0u64],
-        @mutable cps[0u64..0u64],
-        @mutable cp_words[0u64..0u64]
+        @mutable scratch.active_words[0u64..0u64],
+        @mutable scratch.checkpoints[0u64..0u64],
+        @mutable scratch.checkpoint_words[0u64..0u64]
     );
     expect_true(empty_out.ok && empty_out.premises_evaluated == 0u64 && empty_out.checkpoints_pushed == 0u64);
 }
@@ -459,43 +434,28 @@ public machine test_application_literal_fact_formation_and_divisor_layout_bounds
     satisfies Stage06FormationTests::run
     crashes? Trap
 {
-    let u64_carrier: |clauses|::ScalarCarrierKey = |clauses|::ScalarCarrierKey {
-        kind: |clauses|::SCALAR_CARRIER_INTEGER,
-        bits: 64u64,
-        is_signed: false,
-        is_address: false
-    };
-    let bool_carrier: |clauses|::ScalarCarrierKey = |clauses|::ScalarCarrierKey {
-        kind: |clauses|::SCALAR_CARRIER_BOOLEAN,
-        bits: 1u64,
-        is_signed: false,
-        is_address: false
-    };
-    let u32_carrier: |clauses|::ScalarCarrierKey = |clauses|::ScalarCarrierKey {
-        kind: |clauses|::SCALAR_CARRIER_INTEGER,
-        bits: 32u64,
-        is_signed: false,
-        is_address: false
-    };
-    mutable equations: [|clauses|::FormedEquationFact; 8];
+    let u64_carrier: |clause_applications|::ScalarCarrierKey = make_scalar_carrier(|clause_applications|::SCALAR_CARRIER_INTEGER, 64u64);
+    let bool_carrier: |clause_applications|::ScalarCarrierKey = make_scalar_carrier(|clause_applications|::SCALAR_CARRIER_BOOLEAN, 1u64);
+    let u32_carrier: |clause_applications|::ScalarCarrierKey = make_scalar_carrier(|clause_applications|::SCALAR_CARRIER_INTEGER, 32u64);
+    mutable equations: [|clause_applications|::FormedEquationFact; 8];
 
     // Positive: ScalarTerm::Application == integer literal appends once and deduplicates by (app, carrier).
-    let first_eq: |clauses|::FactFormationResult = |formation|::formation_form_application_literal_equation(
+    let first_eq: |clause_applications|::FactFormationResult = |formation|::formation_form_application_literal_equation(
         7u64,
         u64_carrier,
-        |clauses|::SCALAR_RHS_INTEGER_LITERAL,
+        |clause_applications|::SCALAR_RHS_INTEGER_LITERAL,
         8u64,
         @mutable equations[..],
         0u64
     );
     expect_true(first_eq.succeeded && first_eq.appended && first_eq.equation_count == 1u64);
-    expect_true(equations[0u64].fact_kind == |clauses|::FORMED_FACT_APPLICATION_LITERAL && equations[0u64].rhs_bits == 8u64);
+    expect_true(equations[0u64].fact_kind == |clause_applications|::FORMED_FACT_APPLICATION_LITERAL && equations[0u64].rhs_bits == 8u64);
 
     // Duplicate (app=7, u64) does not append a second row.
-    let dup_eq: |clauses|::FactFormationResult = |formation|::formation_form_application_literal_equation(
+    let dup_eq: |clause_applications|::FactFormationResult = |formation|::formation_form_application_literal_equation(
         7u64,
         u64_carrier,
-        |clauses|::SCALAR_RHS_INTEGER_LITERAL,
+        |clause_applications|::SCALAR_RHS_INTEGER_LITERAL,
         16u64,
         @mutable equations[..],
         first_eq.equation_count
@@ -503,10 +463,10 @@ public machine test_application_literal_fact_formation_and_divisor_layout_bounds
     expect_true(dup_eq.succeeded && !dup_eq.appended && dup_eq.equation_count == 1u64);
 
     // Different carrier (app=7, bool) is distinct and appends cleanly.
-    let bool_eq: |clauses|::FactFormationResult = |formation|::formation_form_application_literal_equation(
+    let bool_eq: |clause_applications|::FactFormationResult = |formation|::formation_form_application_literal_equation(
         7u64,
         bool_carrier,
-        |clauses|::SCALAR_RHS_BOOLEAN_LITERAL,
+        |clause_applications|::SCALAR_RHS_BOOLEAN_LITERAL,
         1u64,
         @mutable equations[..],
         dup_eq.equation_count
@@ -514,20 +474,20 @@ public machine test_application_literal_fact_formation_and_divisor_layout_bounds
     expect_true(bool_eq.succeeded && bool_eq.appended && bool_eq.equation_count == 2u64);
 
     // Negative twins: non-literal RHS, carrier/RHS mismatch, and zero application ID fail closed.
-    let invalid_right_operand: |clauses|::FactFormationResult = |formation|::formation_form_application_literal_equation(
+    let invalid_right_operand: |clause_applications|::FactFormationResult = |formation|::formation_form_application_literal_equation(
         9u64,
         u64_carrier,
-        |clauses|::SCALAR_RHS_OTHER,
+        |clause_applications|::SCALAR_RHS_OTHER,
         0u64,
         @mutable equations[..],
         bool_eq.equation_count
     );
     expect_true(!invalid_right_operand.succeeded && !invalid_right_operand.appended && invalid_right_operand.equation_count == 2u64);
 
-    let bad_carrier: |clauses|::FactFormationResult = |formation|::formation_form_application_literal_equation(
+    let bad_carrier: |clause_applications|::FactFormationResult = |formation|::formation_form_application_literal_equation(
         9u64,
         bool_carrier,
-        |clauses|::SCALAR_RHS_INTEGER_LITERAL,
+        |clause_applications|::SCALAR_RHS_INTEGER_LITERAL,
         4u64,
         @mutable equations[..],
         bool_eq.equation_count
@@ -536,74 +496,33 @@ public machine test_application_literal_fact_formation_and_divisor_layout_bounds
 
     // Divisor layout-observation bound collection: align_of (app 11) emits >= 1,
     // size_of (app 12) and mismatched carrier (app 11 with u32) emit nothing.
-    let catalog: [|clauses|::ScalarApplicationCatalogRow; 2] = [
-        |clauses|::ScalarApplicationCatalogRow {
+    let no_child: u64 = |clause_applications|::NO_TERM_CHILD;
+    let catalog: [|clause_applications|::ScalarApplicationCatalogRow; 2] = [
+        |clause_applications|::ScalarApplicationCatalogRow {
             application_id: 11u64,
             is_layout_alignment: true,
             carrier: u64_carrier
         },
-        |clauses|::ScalarApplicationCatalogRow {
+        |clause_applications|::ScalarApplicationCatalogRow {
             application_id: 12u64,
             is_layout_alignment: false,
             carrier: u64_carrier
         }
     ];
-    let scalar_nodes: [|clauses|::EmbeddedScalarNode; 4] = [
-        |clauses|::EmbeddedScalarNode {
-            kind: |clauses|::EMBED_SCALAR_APPLICATION,
-            application_id: 11u64,
-            carrier: u64_carrier,
-            left_child: |clauses|::NO_TERM_CHILD,
-            right_child: |clauses|::NO_TERM_CHILD
-        },
-        |clauses|::EmbeddedScalarNode {
-            kind: |clauses|::EMBED_SCALAR_APPLICATION,
-            application_id: 12u64,
-            carrier: u64_carrier,
-            left_child: |clauses|::NO_TERM_CHILD,
-            right_child: |clauses|::NO_TERM_CHILD
-        },
-        |clauses|::EmbeddedScalarNode {
-            kind: |clauses|::EMBED_SCALAR_APPLICATION,
-            application_id: 11u64,
-            carrier: u32_carrier,
-            left_child: |clauses|::NO_TERM_CHILD,
-            right_child: |clauses|::NO_TERM_CHILD
-        },
-        |clauses|::EmbeddedScalarNode {
-            kind: |clauses|::EMBED_SCALAR_BINARY,
-            application_id: 0u64,
-            carrier: u64_carrier,
-            left_child: 0u64,
-            right_child: 1u64
-        }
+    let scalar_nodes: [|clause_applications|::EmbeddedScalarNode; 4] = [
+        make_embedded_scalar_node(|clause_applications|::EMBED_SCALAR_APPLICATION, 11u64, u64_carrier, no_child, no_child),
+        make_embedded_scalar_node(|clause_applications|::EMBED_SCALAR_APPLICATION, 12u64, u64_carrier, no_child, no_child),
+        make_embedded_scalar_node(|clause_applications|::EMBED_SCALAR_APPLICATION, 11u64, u32_carrier, no_child, no_child),
+        make_embedded_scalar_node(|clause_applications|::EMBED_SCALAR_BINARY, 0u64, u64_carrier, 0u64, 1u64)
     ];
-    let divisor_nodes: [|clauses|::DivisorMathNode; 3] = [
-        |clauses|::DivisorMathNode {
-            kind: |clauses|::DIVISOR_NODE_EMBED,
-            literal_value: 0i64,
-            embed_root: 3u64,
-            left_child: |clauses|::NO_TERM_CHILD,
-            right_child: |clauses|::NO_TERM_CHILD
-        },
-        |clauses|::DivisorMathNode {
-            kind: |clauses|::DIVISOR_NODE_EMBED,
-            literal_value: 0i64,
-            embed_root: 2u64,
-            left_child: |clauses|::NO_TERM_CHILD,
-            right_child: |clauses|::NO_TERM_CHILD
-        },
-        |clauses|::DivisorMathNode {
-            kind: |clauses|::DIVISOR_NODE_BINARY,
-            literal_value: 0i64,
-            embed_root: |clauses|::NO_TERM_CHILD,
-            left_child: 0u64,
-            right_child: 1u64
-        }
+    let divisor_nodes: [|clause_applications|::DivisorMathNode; 3] = [
+        make_divisor_math_node(|clause_applications|::DIVISOR_NODE_EMBED, 3u64, no_child, no_child),
+        make_divisor_math_node(|clause_applications|::DIVISOR_NODE_EMBED, 2u64, no_child, no_child),
+        make_divisor_math_node(|clause_applications|::DIVISOR_NODE_BINARY, no_child, 0u64, 1u64)
     ];
     mutable divisor_stack: [u64; 8];
     mutable scalar_stack: [u64; 8];
-    let div_out: |clauses|::DivisorFormationResult = |formation|::formation_collect_divisor_layout_bounds(
+    let div_out: |clause_applications|::DivisorFormationResult = |formation|::formation_collect_divisor_layout_bounds(
         @catalog[..],
         @divisor_nodes[..],
         @scalar_nodes[..],
@@ -615,11 +534,11 @@ public machine test_application_literal_fact_formation_and_divisor_layout_bounds
         32u64
     );
     expect_true(div_out.succeeded && div_out.bounds_added == 1u64 && div_out.equation_count == 3u64);
-    expect_true(equations[2u64].fact_kind == |clauses|::FORMED_FACT_LAYOUT_ALIGNMENT_MIN_ONE);
+    expect_true(equations[2u64].fact_kind == |clause_applications|::FORMED_FACT_LAYOUT_ALIGNMENT_MIN_ONE);
     expect_true(equations[2u64].application_id == 11u64 && equations[2u64].rhs_bits == 1u64);
 
     // Repeating divisor collection deduplicates the already-present alignment bound.
-    let div_repeat: |clauses|::DivisorFormationResult = |formation|::formation_collect_divisor_layout_bounds(
+    let div_repeat: |clause_applications|::DivisorFormationResult = |formation|::formation_collect_divisor_layout_bounds(
         @catalog[..],
         @divisor_nodes[..],
         @scalar_nodes[..],

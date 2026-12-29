@@ -2,7 +2,8 @@
 // iterative DAG ancestry, selected-parent attenuation, and release checks.
 
 use ancestry.omg;
-use conflicts.omg as conf;
+use conflicts.omg;
+use loans_support_test.omg;
 use loans_verification.omg;
 use sources_and_formation.omg;
 
@@ -11,604 +12,395 @@ public trait StorageLoansTests {
         crashes? Trap;
 }
 
-machine assert_true(
-    cond: bool8
-)
-    ensures cond
-    crashes? Trap
-{
-    transition cond {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
+machine make_loan_occurrence(
+    point_block: u64,
+    point_pos: u64,
+    exact_place: u64,
+    access: u64,
+    obligation: u64,
+    lender_kind: u64,
+    lender_loan: u64
+) -> |conflicts|::LoanOccurrenceRow {
+    |conflicts|::LoanOccurrenceRow {
+        point_block: point_block,
+        point_pos: point_pos,
+        exact_place: exact_place,
+        access: access,
+        obligation: obligation,
+        lender_kind: lender_kind,
+        lender_loan: lender_loan
     }
+}
+
+machine make_region_spec(
+    kind: u64,
+    provider_access: u64,
+    root_place: u64,
+    path_start: u64,
+    path_len: u64
+) -> |conflicts|::LoanRegionSpec {
+    |conflicts|::LoanRegionSpec {
+        kind: kind,
+        provider_access: provider_access,
+        root_place: root_place,
+        path_start: path_start,
+        path_len: path_len
+    }
+}
+
+machine make_selected_loan_node(
+    obligation: u64,
+    access: u64,
+    upgrades_shared: bool8,
+    selected_start: u64,
+    selected_count: u64,
+    co_live_mask: u64
+) -> |ancestry|::FormedLoanNode {
+    |ancestry|::FormedLoanNode {
+        obligation: obligation,
+        access: access,
+        upgrades_shared: upgrades_shared,
+        lender_kind: |conflicts|::LENDER_SELECTED,
+        parent_obligation: 0u64,
+        selected_start: selected_start,
+        selected_count: selected_count,
+        co_live_mask: co_live_mask
+    }
+}
+
+machine run_check_loan_ancestry(
+    child_slot: u64,
+    target_slot: u64,
+    any_mode: bool8,
+    formed: @[|ancestry|::FormedLoanNode],
+    selected_parents: @[u64],
+    by_obligation: @[u64]
+) -> u64
+    requires formed.length <= 8u64 && child_slot < formed.length && target_slot < formed.length
+{
+    mutable visited: [u64; 8];
+    mutable stack: [|ancestry|::DfsFrame; 8];
+    |ancestry|::check_loan_ancestry(
+        child_slot,
+        target_slot,
+        any_mode,
+        formed,
+        formed.length,
+        selected_parents,
+        by_obligation,
+        @mutable visited[..],
+        @mutable stack[..]
+    )
+}
+
+machine run_release_before_children(
+    released_slot: u64,
+    holding_loans: @[u64],
+    formed: @[|ancestry|::FormedLoanNode],
+    selected_parents: @[u64],
+    by_obligation: @[u64]
+) -> u64
+    requires formed.length <= 8u64 && released_slot < formed.length
+{
+    mutable visited: [u64; 8];
+    mutable stack: [|ancestry|::DfsFrame; 8];
+    |ancestry|::check_release_before_children(
+        released_slot,
+        holding_loans,
+        holding_loans.length,
+        formed,
+        formed.length,
+        selected_parents,
+        by_obligation,
+        @mutable visited[..],
+        @mutable stack[..]
+    )
 }
 
 public machine test_loan_occurrences_sorted_take_and_first_unclaimed_match_rust()
     satisfies StorageLoansTests::run
     crashes? Trap
 {
-    mutable rows: [|conf|::LoanOccurrenceRow; 4] = [
-        |conf|::LoanOccurrenceRow {
-            point_block: 2u64,
-            point_pos: 1u64,
-            exact_place: 10u64,
-            access: |conf|::REF_MUTABLE,
-            obligation: 50u64,
-            lender_kind: |conf|::LENDER_OWNER,
-            lender_loan: 0u64
-        },
-        |conf|::LoanOccurrenceRow {
-            point_block: 1u64,
-            point_pos: 3u64,
-            exact_place: 5u64,
-            access: |conf|::REF_SHARED,
-            obligation: 20u64,
-            lender_kind: |conf|::LENDER_INCOMING,
-            lender_loan: 0u64
-        },
-        |conf|::LoanOccurrenceRow {
-            point_block: 1u64,
-            point_pos: 3u64,
-            exact_place: 5u64,
-            access: |conf|::REF_SHARED,
-            obligation: 12u64,
-            lender_kind: |conf|::LENDER_LOAN,
-            lender_loan: 7u64
-        },
-        |conf|::LoanOccurrenceRow {
-            point_block: 3u64,
-            point_pos: 0u64,
-            exact_place: 1u64,
-            access: |conf|::REF_WRITE_ONLY,
-            obligation: 8u64,
-            lender_kind: |conf|::LENDER_PROVIDER,
-            lender_loan: 0u64
-        }
+    mutable rows: [|conflicts|::LoanOccurrenceRow; 4] = [
+        make_loan_occurrence(2u64, 1u64, 10u64, |conflicts|::REF_MUTABLE, 50u64, |conflicts|::LENDER_OWNER, 0u64),
+        make_loan_occurrence(1u64, 3u64, 5u64, |conflicts|::REF_SHARED, 20u64, |conflicts|::LENDER_INCOMING, 0u64),
+        make_loan_occurrence(1u64, 3u64, 5u64, |conflicts|::REF_SHARED, 12u64, |conflicts|::LENDER_LOAN, 7u64),
+        make_loan_occurrence(3u64, 0u64, 1u64, |conflicts|::REF_WRITE_ONLY, 8u64, |conflicts|::LENDER_PROVIDER, 0u64)
     ];
-    mutable next: [u64; 4];
-    let _built: u64 = |conf|::build_loan_occurrences(@mutable rows[..], @mutable next[..], 4u64);
+    mutable next_indices: [u64; 4];
+    let _built: u64 = |conflicts|::build_loan_occurrences(@mutable rows[..], @mutable next_indices[..], 4u64);
 
     // First unclaimed across all groups is obligation 8 (smallest across groups).
-    assert_true(|conf|::first_unclaimed_loan_occurrence(@rows[..], @next[..], 4u64) == 8u64);
+    |loans_support_test|::assert_true(|conflicts|::first_unclaimed_loan_occurrence(@rows[..], @next_indices[..], 4u64) == 8u64);
 
     // Taking duplicate key (1, 3, 5, SHARED) consumes obligation 12 first, then 20, then none.
-    let first_loan_take_result: |conf|::LoanTakeResult = |conf|::take_loan_occurrence(@rows[..], @mutable next[..], 4u64, 1u64, 3u64, 5u64, |conf|::REF_SHARED);
-    assert_true(first_loan_take_result.found && first_loan_take_result.obligation == 12u64 && first_loan_take_result.lender_kind == |conf|::LENDER_LOAN
-        && first_loan_take_result.lender_loan == 7u64);
-    let second_loan_take_result: |conf|::LoanTakeResult = |conf|::take_loan_occurrence(@rows[..], @mutable next[..], 4u64, 1u64, 3u64, 5u64, |conf|::REF_SHARED);
-    assert_true(second_loan_take_result.found && second_loan_take_result.obligation == 20u64 && second_loan_take_result.lender_kind == |conf|::LENDER_INCOMING);
-    let third_loan_take_result: |conf|::LoanTakeResult = |conf|::take_loan_occurrence(@rows[..], @mutable next[..], 4u64, 1u64, 3u64, 5u64, |conf|::REF_SHARED);
-    assert_true(!third_loan_take_result.found);
+    let first_take: |conflicts|::LoanTakeResult = |conflicts|::take_loan_occurrence(
+        @rows[..],
+        @mutable next_indices[..],
+        4u64,
+        1u64,
+        3u64,
+        5u64,
+        |conflicts|::REF_SHARED
+    );
+    |loans_support_test|::assert_true(first_take.found && first_take.obligation == 12u64 && first_take.lender_kind == |conflicts|::LENDER_LOAN
+        && first_take.lender_loan == 7u64);
+    let second_take: |conflicts|::LoanTakeResult = |conflicts|::take_loan_occurrence(
+        @rows[..],
+        @mutable next_indices[..],
+        4u64,
+        1u64,
+        3u64,
+        5u64,
+        |conflicts|::REF_SHARED
+    );
+    |loans_support_test|::assert_true(second_take.found && second_take.obligation == 20u64 && second_take.lender_kind == |conflicts|::LENDER_INCOMING);
+    |loans_support_test|::assert_true(!|conflicts|::take_loan_occurrence(@rows[..], @mutable next_indices[..], 4u64, 1u64, 3u64, 5u64, |conflicts|::REF_SHARED).found);
 
     // Claim the remaining two occurrences and verify first_unclaimed returns ABSENT_U64.
-    let fourth_loan_take_result: |conf|::LoanTakeResult = |conf|::take_loan_occurrence(
+    let fourth_take: |conflicts|::LoanTakeResult = |conflicts|::take_loan_occurrence(
         @rows[..],
-        @mutable next[..],
+        @mutable next_indices[..],
         4u64,
         3u64,
         0u64,
         1u64,
-        |conf|::REF_WRITE_ONLY
+        |conflicts|::REF_WRITE_ONLY
     );
-    assert_true(fourth_loan_take_result.found && fourth_loan_take_result.obligation == 8u64);
-    assert_true(|conf|::first_unclaimed_loan_occurrence(@rows[..], @next[..], 4u64) == 50u64);
-    let fifth_loan_take_result: |conf|::LoanTakeResult = |conf|::take_loan_occurrence(
+    |loans_support_test|::assert_true(fourth_take.found && fourth_take.obligation == 8u64);
+    |loans_support_test|::assert_true(|conflicts|::first_unclaimed_loan_occurrence(@rows[..], @next_indices[..], 4u64) == 50u64);
+    let fifth_take: |conflicts|::LoanTakeResult = |conflicts|::take_loan_occurrence(
         @rows[..],
-        @mutable next[..],
+        @mutable next_indices[..],
         4u64,
         2u64,
         1u64,
         10u64,
-        |conf|::REF_MUTABLE
+        |conflicts|::REF_MUTABLE
     );
-    assert_true(fifth_loan_take_result.found && fifth_loan_take_result.obligation == 50u64);
-    assert_true(|conf|::first_unclaimed_loan_occurrence(@rows[..], @next[..], 4u64) == |conf|::ABSENT_U64);
+    |loans_support_test|::assert_true(fifth_take.found && fifth_take.obligation == 50u64);
+    |loans_support_test|::assert_true(|conflicts|::first_unclaimed_loan_occurrence(@rows[..], @next_indices[..], 4u64) == |conflicts|::ABSENT_U64);
 }
 
 public machine test_competing_borrows_checks_regions_providers_image_bytes_and_disjoint_fields()
     satisfies StorageLoansTests::run
     crashes? Trap
 {
-    let segments: [|conf|::PathSegment; 4] = [
-        |conf|::PathSegment { kind: |conf|::SEG_FIELD, index_or_field: 0u64 },
-        |conf|::PathSegment { kind: |conf|::SEG_FIELD, index_or_field: 1u64 },
-        |conf|::PathSegment { kind: |conf|::SEG_FIELD, index_or_field: 0u64 },
-        |conf|::PathSegment { kind: |conf|::SEG_RUNTIME_INDEX, index_or_field: 99u64 }
+    let segments: [|conflicts|::PathSegment; 4] = [
+        |loans_support_test|::make_field_segment(0u64),
+        |loans_support_test|::make_field_segment(1u64),
+        |loans_support_test|::make_field_segment(0u64),
+        |loans_support_test|::make_runtime_index_segment(99u64)
     ];
     // Disjoint record fields root.f0 vs root.f1 allow simultaneous exclusive borrows.
-    let first_loan_region_specification: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
-        kind: |conf|::REGION_STORAGE,
-        provider_access: |conf|::STRUCT_OWNED,
-        root_place: 10u64,
-        path_start: 0u64,
-        path_len: 1u64
-    };
-    let second_loan_region_specification: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
-        kind: |conf|::REGION_STORAGE,
-        provider_access: |conf|::STRUCT_OWNED,
-        root_place: 10u64,
-        path_start: 1u64,
-        path_len: 1u64
-    };
-    let f0_dyn: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
-        kind: |conf|::REGION_STORAGE,
-        provider_access: |conf|::STRUCT_OWNED,
-        root_place: 10u64,
-        path_start: 2u64,
-        path_len: 2u64
-    };
-    assert_true(|conf|::competing_borrows(
-        |conf|::REF_MUTABLE,
-        first_loan_region_specification,
-        |conf|::REF_MUTABLE,
-        second_loan_region_specification,
+    let field_zero_region: |conflicts|::LoanRegionSpec = make_region_spec(|conflicts|::REGION_STORAGE, |conflicts|::STRUCT_OWNED, 10u64, 0u64, 1u64);
+    let field_one_region: |conflicts|::LoanRegionSpec = make_region_spec(|conflicts|::REGION_STORAGE, |conflicts|::STRUCT_OWNED, 10u64, 1u64, 1u64);
+    let field_zero_dynamic: |conflicts|::LoanRegionSpec = make_region_spec(|conflicts|::REGION_STORAGE, |conflicts|::STRUCT_OWNED, 10u64, 2u64, 2u64);
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_MUTABLE,
+        field_zero_region,
+        |conflicts|::REF_MUTABLE,
+        field_one_region,
         @segments[..]
-    ) == |conf|::CONFLICT_NONE);
+    ) == |conflicts|::CONFLICT_NONE);
     // Prefix overlap root.f0 vs root.f0[dyn] conflicts!
-    assert_true(|conf|::competing_borrows(|conf|::REF_MUTABLE, first_loan_region_specification, |conf|::REF_MUTABLE, f0_dyn, @segments[..]) == |conf|::CONFLICT_TWICE_EXCLUSIVE);
-    assert_true(|conf|::competing_borrows(|conf|::REF_MUTABLE, first_loan_region_specification, |conf|::REF_SHARED, f0_dyn, @segments[..]) == |conf|::CONFLICT_EXCLUSIVE_AND_SHARED);
-    assert_true(|conf|::competing_borrows(|conf|::REF_SHARED, first_loan_region_specification, |conf|::REF_SHARED, f0_dyn, @segments[..]) == |conf|::CONFLICT_NONE);
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_MUTABLE,
+        field_zero_region,
+        |conflicts|::REF_MUTABLE,
+        field_zero_dynamic,
+        @segments[..]
+    ) == |conflicts|::CONFLICT_TWICE_EXCLUSIVE);
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_MUTABLE,
+        field_zero_region,
+        |conflicts|::REF_SHARED,
+        field_zero_dynamic,
+        @segments[..]
+    ) == |conflicts|::CONFLICT_EXCLUSIVE_AND_SHARED);
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_SHARED,
+        field_zero_region,
+        |conflicts|::REF_SHARED,
+        field_zero_dynamic,
+        @segments[..]
+    ) == |conflicts|::CONFLICT_NONE);
 
     // ImmutableImageBytes and shared Provider reject exclusive loans with AccessExceedsParent.
-    let img: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
-        kind: |conf|::REGION_IMMUTABLE_IMAGE_BYTES,
-        provider_access: |conf|::STRUCT_SHARED_BORROW,
-        root_place: 0u64,
-        path_start: 0u64,
-        path_len: 0u64
-    };
-    assert_true(|conf|::competing_borrows(|conf|::REF_MUTABLE, img, |conf|::REF_SHARED, img, @segments[..]) == |conf|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    let image_region: |conflicts|::LoanRegionSpec = make_region_spec(
+        |conflicts|::REGION_IMMUTABLE_IMAGE_BYTES,
+        |conflicts|::STRUCT_SHARED_BORROW,
+        0u64,
+        0u64,
+        0u64
+    );
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_MUTABLE,
+        image_region,
+        |conflicts|::REF_SHARED,
+        image_region,
+        @segments[..]
+    ) == |conflicts|::CONFLICT_ACCESS_EXCEEDS_PARENT);
 
     // Two mutable providers never establish disjointness -> TwiceExclusive / ExclusiveAndShared.
-    let mutable_prov: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
-        kind: |conf|::REGION_PROVIDER,
-        provider_access: |conf|::STRUCT_MUTABLE_BORROW,
-        root_place: 0u64,
-        path_start: 0u64,
-        path_len: 0u64
-    };
-    assert_true(|conf|::competing_borrows(|conf|::REF_MUTABLE, mutable_prov, |conf|::REF_MUTABLE, mutable_prov, @segments[..]) == |conf|::CONFLICT_TWICE_EXCLUSIVE);
-    assert_true(|conf|::competing_borrows(|conf|::REF_MUTABLE, mutable_prov, |conf|::REF_SHARED, mutable_prov, @segments[..]) == |conf|::CONFLICT_EXCLUSIVE_AND_SHARED);
+    let mutable_provider: |conflicts|::LoanRegionSpec = make_region_spec(|conflicts|::REGION_PROVIDER, |conflicts|::STRUCT_MUTABLE_BORROW, 0u64, 0u64, 0u64);
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_MUTABLE,
+        mutable_provider,
+        |conflicts|::REF_MUTABLE,
+        mutable_provider,
+        @segments[..]
+    ) == |conflicts|::CONFLICT_TWICE_EXCLUSIVE);
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_MUTABLE,
+        mutable_provider,
+        |conflicts|::REF_SHARED,
+        mutable_provider,
+        @segments[..]
+    ) == |conflicts|::CONFLICT_EXCLUSIVE_AND_SHARED);
 
     // ProviderAndStorage checks both provider component and backing storage component.
-    let prov_store_f0: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
-        kind: |conf|::REGION_PROVIDER_AND_STORAGE,
-        provider_access: |conf|::STRUCT_MUTABLE_BORROW,
-        root_place: 10u64,
-        path_start: 0u64,
-        path_len: 1u64
-    };
-    assert_true(|conf|::competing_borrows(|conf|::REF_MUTABLE, prov_store_f0, |conf|::REF_SHARED, first_loan_region_specification, @segments[..]) == |conf|::CONFLICT_EXCLUSIVE_AND_SHARED);
-    assert_true(|conf|::competing_borrows(|conf|::REF_MUTABLE, prov_store_f0, |conf|::REF_MUTABLE, second_loan_region_specification, @segments[..]) == |conf|::CONFLICT_NONE);
+    let provider_and_storage_field_zero: |conflicts|::LoanRegionSpec = make_region_spec(
+        |conflicts|::REGION_PROVIDER_AND_STORAGE,
+        |conflicts|::STRUCT_MUTABLE_BORROW,
+        10u64,
+        0u64,
+        1u64
+    );
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_MUTABLE,
+        provider_and_storage_field_zero,
+        |conflicts|::REF_SHARED,
+        field_zero_region,
+        @segments[..]
+    ) == |conflicts|::CONFLICT_EXCLUSIVE_AND_SHARED);
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_MUTABLE,
+        provider_and_storage_field_zero,
+        |conflicts|::REF_MUTABLE,
+        field_one_region,
+        @segments[..]
+    ) == |conflicts|::CONFLICT_NONE);
 }
 
 public machine test_ancestry_iterative_dag_handles_single_chain_selected_all_any_and_cycles()
     satisfies StorageLoansTests::run
     crashes? Trap
 {
-    // DAG:
-    //   slot 0 (ob 1): Owner
-    //   slot 1 (ob 2): Owner (independent root)
-    //   slot 2 (ob 3): Loan(ob 1)
-    //   slot 3 (ob 4): Selected [ob 3, ob 2]  (co_live: slot 2 co-lives with slot 0; slot 1 does NOT co-live with slot 0)
-    //   slot 4 (ob 5): Loan(ob 6)  (cycle with slot 5)
-    //   slot 5 (ob 6): Loan(ob 5)
+    // DAG: slot 0 (ob 1): Owner; slot 1 (ob 2): Owner; slot 2 (ob 3): Loan(ob 1);
+    // slot 3 (ob 4): Selected [ob 3, ob 2]; slot 4 (ob 5) <-> slot 5 (ob 6) cycle.
     let formed: [|ancestry|::FormedLoanNode; 6] = [
-        |ancestry|::FormedLoanNode {
-            obligation: 1u64,
-            access: |conf|::REF_MUTABLE,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_OWNER,
-            parent_obligation: 0u64,
-            selected_start: 0u64,
-            selected_count: 0u64,
-            co_live_mask: 63u64
-        },
-        |ancestry|::FormedLoanNode {
-            obligation: 2u64,
-            access: |conf|::REF_MUTABLE,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_OWNER,
-            parent_obligation: 0u64,
-            selected_start: 0u64,
-            selected_count: 0u64,
-            co_live_mask: 62u64
-        },
-        |ancestry|::FormedLoanNode {
-            obligation: 3u64,
-            access: |conf|::REF_SHARED,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_LOAN,
-            parent_obligation: 1u64,
-            selected_start: 0u64,
-            selected_count: 0u64,
-            co_live_mask: 63u64
-        },
-        |ancestry|::FormedLoanNode {
-            obligation: 4u64,
-            access: |conf|::REF_SHARED,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_SELECTED,
-            parent_obligation: 0u64,
-            selected_start: 0u64,
-            selected_count: 2u64,
-            co_live_mask: 63u64
-        },
-        |ancestry|::FormedLoanNode {
-            obligation: 5u64,
-            access: |conf|::REF_SHARED,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_LOAN,
-            parent_obligation: 6u64,
-            selected_start: 0u64,
-            selected_count: 0u64,
-            co_live_mask: 63u64
-        },
-        |ancestry|::FormedLoanNode {
-            obligation: 6u64,
-            access: |conf|::REF_SHARED,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_LOAN,
-            parent_obligation: 5u64,
-            selected_start: 0u64,
-            selected_count: 0u64,
-            co_live_mask: 63u64
-        }
+        |loans_support_test|::make_formed_loan_node(1u64, |conflicts|::REF_MUTABLE, |conflicts|::LENDER_OWNER, 0u64, 63u64),
+        |loans_support_test|::make_formed_loan_node(2u64, |conflicts|::REF_MUTABLE, |conflicts|::LENDER_OWNER, 0u64, 62u64),
+        |loans_support_test|::make_formed_loan_node(3u64, |conflicts|::REF_SHARED, |conflicts|::LENDER_LOAN, 1u64, 63u64),
+        make_selected_loan_node(4u64, |conflicts|::REF_SHARED, false, 0u64, 2u64, 63u64),
+        |loans_support_test|::make_formed_loan_node(5u64, |conflicts|::REF_SHARED, |conflicts|::LENDER_LOAN, 6u64, 63u64),
+        |loans_support_test|::make_formed_loan_node(6u64, |conflicts|::REF_SHARED, |conflicts|::LENDER_LOAN, 5u64, 63u64)
     ];
     let selected_parents: [u64; 2] = [3u64, 2u64];
-    mutable by_ob: [u64; 10];
-    let _idx_built: u64 = |ancestry|::build_obligation_index(@formed[..], 6u64, @mutable by_ob[..]);
-    mutable visited: [u64; 8];
-    mutable stack: [|ancestry|::DfsFrame; 8] = [
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame()
-    ];
+    mutable by_obligation: [u64; 10];
+    let _index_built: u64 = |ancestry|::build_obligation_index(@formed[..], 6u64, @mutable by_obligation[..]);
 
     // Single chain: slot 2 descends from slot 0 (both any & all modes).
-    assert_true(|ancestry|::check_loan_ancestry(
-        2u64,
-        0u64,
-        true,
-        @formed[..],
-        6u64,
-        @selected_parents[..],
-        @by_ob[..],
-        @mutable visited[..],
-        @mutable stack[..]
-    ) == |ancestry|::ANC_OK_TRUE);
-    assert_true(|ancestry|::check_loan_ancestry(
-        2u64,
-        0u64,
-        false,
-        @formed[..],
-        6u64,
-        @selected_parents[..],
-        @by_ob[..],
-        @mutable visited[..],
-        @mutable stack[..]
-    ) == |ancestry|::ANC_OK_TRUE);
+    |loans_support_test|::assert_true(run_check_loan_ancestry(2u64, 0u64, true, @formed[..], @selected_parents[..], @by_obligation[..]) == |ancestry|::ANC_OK_TRUE);
+    |loans_support_test|::assert_true(run_check_loan_ancestry(2u64, 0u64, false, @formed[..], @selected_parents[..], @by_obligation[..]) == |ancestry|::ANC_OK_TRUE);
 
     // Selected slot 3 -> [ob 3 (descends from ob 1), ob 2 (not co-live with ob 1)]:
-    // - may_descend (any=true) from slot 0 is true (via ob 3).
-    // - descends_from (any=false) from slot 0 is ALSO true because ob 2 is filtered out by co_live_mask!
-    // - may_descend from slot 1 (ob 2) is true, but descends_from from slot 1 is FALSE because ob 3 co-lives with slot 1 and does not descend from slot 1!
-    assert_true(|ancestry|::check_loan_ancestry(
-        3u64,
-        0u64,
-        true,
-        @formed[..],
-        6u64,
-        @selected_parents[..],
-        @by_ob[..],
-        @mutable visited[..],
-        @mutable stack[..]
-    ) == |ancestry|::ANC_OK_TRUE);
-    assert_true(|ancestry|::check_loan_ancestry(
-        3u64,
-        0u64,
-        false,
-        @formed[..],
-        6u64,
-        @selected_parents[..],
-        @by_ob[..],
-        @mutable visited[..],
-        @mutable stack[..]
-    ) == |ancestry|::ANC_OK_TRUE);
-    assert_true(|ancestry|::check_loan_ancestry(
-        3u64,
-        1u64,
-        true,
-        @formed[..],
-        6u64,
-        @selected_parents[..],
-        @by_ob[..],
-        @mutable visited[..],
-        @mutable stack[..]
-    ) == |ancestry|::ANC_OK_TRUE);
-    assert_true(|ancestry|::check_loan_ancestry(
-        3u64,
-        1u64,
-        false,
-        @formed[..],
-        6u64,
-        @selected_parents[..],
-        @by_ob[..],
-        @mutable visited[..],
-        @mutable stack[..]
-    ) == |ancestry|::ANC_OK_FALSE);
+    // may_descend & descends_from slot 0 both true; from slot 1: may_descend true, descends_from false!
+    |loans_support_test|::assert_true(run_check_loan_ancestry(3u64, 0u64, true, @formed[..], @selected_parents[..], @by_obligation[..]) == |ancestry|::ANC_OK_TRUE);
+    |loans_support_test|::assert_true(run_check_loan_ancestry(3u64, 0u64, false, @formed[..], @selected_parents[..], @by_obligation[..]) == |ancestry|::ANC_OK_TRUE);
+    |loans_support_test|::assert_true(run_check_loan_ancestry(3u64, 1u64, true, @formed[..], @selected_parents[..], @by_obligation[..]) == |ancestry|::ANC_OK_TRUE);
+    |loans_support_test|::assert_true(run_check_loan_ancestry(3u64, 1u64, false, @formed[..], @selected_parents[..], @by_obligation[..]) == |ancestry|::ANC_OK_FALSE);
 
     // Cycle detection: slot 4 <-> slot 5 returns ANC_ERR_CYCLE.
-    assert_true(|ancestry|::check_loan_ancestry(
-        4u64,
-        0u64,
-        true,
-        @formed[..],
-        6u64,
-        @selected_parents[..],
-        @by_ob[..],
-        @mutable visited[..],
-        @mutable stack[..]
-    ) == |ancestry|::ANC_ERR_CYCLE);
+    |loans_support_test|::assert_true(run_check_loan_ancestry(4u64, 0u64, true, @formed[..], @selected_parents[..], @by_obligation[..]) == |ancestry|::ANC_ERR_CYCLE);
 }
 
 public machine test_selected_parents_access_attenuation_and_release_before_children()
     satisfies StorageLoansTests::run
     crashes? Trap
 {
-    // slot 0 (ob 1): Shared parent
-    // slot 1 (ob 2): Mutable child reborrowing ob 1 WITHOUT upgrades_shared -> rejected
-    // slot 2 (ob 3): Mutable child reborrowing ob 1 WITH upgrades_shared -> permitted
-    // slot 3 (ob 4): WriteOnly parent
+    // slot 0 (ob 1): Shared parent; slot 1 (ob 2): Mutable child without upgrades_shared -> rejected
+    // slot 2 (ob 3): Mutable child with upgrades_shared -> permitted; slot 3 (ob 4): WriteOnly parent
     // slot 4 (ob 5): Shared child reborrowing ob 4 -> rejected
     let formed: [|ancestry|::FormedLoanNode; 5] = [
-        |ancestry|::FormedLoanNode {
-            obligation: 1u64,
-            access: |conf|::REF_SHARED,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_OWNER,
-            parent_obligation: 0u64,
-            selected_start: 0u64,
-            selected_count: 0u64,
-            co_live_mask: 31u64
-        },
-        |ancestry|::FormedLoanNode {
-            obligation: 2u64,
-            access: |conf|::REF_MUTABLE,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_SELECTED,
-            parent_obligation: 0u64,
-            selected_start: 0u64,
-            selected_count: 1u64,
-            co_live_mask: 31u64
-        },
-        |ancestry|::FormedLoanNode {
-            obligation: 3u64,
-            access: |conf|::REF_MUTABLE,
-            upgrades_shared: true,
-            lender_kind: |conf|::LENDER_SELECTED,
-            parent_obligation: 0u64,
-            selected_start: 0u64,
-            selected_count: 1u64,
-            co_live_mask: 31u64
-        },
-        |ancestry|::FormedLoanNode {
-            obligation: 4u64,
-            access: |conf|::REF_WRITE_ONLY,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_OWNER,
-            parent_obligation: 0u64,
-            selected_start: 0u64,
-            selected_count: 0u64,
-            co_live_mask: 31u64
-        },
-        |ancestry|::FormedLoanNode {
-            obligation: 5u64,
-            access: |conf|::REF_SHARED,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_SELECTED,
-            parent_obligation: 0u64,
-            selected_start: 1u64,
-            selected_count: 1u64,
-            co_live_mask: 31u64
-        }
+        |loans_support_test|::make_formed_loan_node(1u64, |conflicts|::REF_SHARED, |conflicts|::LENDER_OWNER, 0u64, 31u64),
+        make_selected_loan_node(2u64, |conflicts|::REF_MUTABLE, false, 0u64, 1u64, 31u64),
+        make_selected_loan_node(3u64, |conflicts|::REF_MUTABLE, true, 0u64, 1u64, 31u64),
+        |loans_support_test|::make_formed_loan_node(4u64, |conflicts|::REF_WRITE_ONLY, |conflicts|::LENDER_OWNER, 0u64, 31u64),
+        make_selected_loan_node(5u64, |conflicts|::REF_SHARED, false, 1u64, 1u64, 31u64)
     ];
     let selected_parents: [u64; 2] = [1u64, 4u64];
-    mutable by_ob: [u64; 8];
-    let _built: u64 = |ancestry|::build_obligation_index(@formed[..], 5u64, @mutable by_ob[..]);
-    assert_true(|ancestry|::check_selected_parents_access(1u64, @formed[..], 5u64, @selected_parents[..], @by_ob[..]) == |ancestry|::ANC_ERR_ACCESS_EXCEEDS_PARENT);
-    assert_true(|ancestry|::check_selected_parents_access(2u64, @formed[..], 5u64, @selected_parents[..], @by_ob[..]) == |ancestry|::ANC_OK_TRUE);
-    assert_true(|ancestry|::check_selected_parents_access(4u64, @formed[..], 5u64, @selected_parents[..], @by_ob[..]) == |ancestry|::ANC_ERR_ACCESS_EXCEEDS_PARENT);
+    mutable by_obligation: [u64; 8];
+    let _built: u64 = |ancestry|::build_obligation_index(@formed[..], 5u64, @mutable by_obligation[..]);
+    |loans_support_test|::assert_true(|ancestry|::check_selected_parents_access(1u64, @formed[..], 5u64, @selected_parents[..], @by_obligation[..]) == |ancestry|::ANC_ERR_ACCESS_EXCEEDS_PARENT);
+    |loans_support_test|::assert_true(|ancestry|::check_selected_parents_access(2u64, @formed[..], 5u64, @selected_parents[..], @by_obligation[..]) == |ancestry|::ANC_OK_TRUE);
+    |loans_support_test|::assert_true(|ancestry|::check_selected_parents_access(4u64, @formed[..], 5u64, @selected_parents[..], @by_obligation[..]) == |ancestry|::ANC_ERR_ACCESS_EXCEEDS_PARENT);
 
     // Releasing slot 0 while slot 2 (its descendant) is still held triggers ReleaseBeforeChildren.
     let holding_with_child: [u64; 2] = [3u64, 2u64];
     let holding_unrelated: [u64; 1] = [3u64];
-    mutable visited: [u64; 8];
-    mutable stack: [|ancestry|::DfsFrame; 8] = [
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame()
-    ];
-    assert_true(|ancestry|::check_release_before_children(
-        0u64,
-        @holding_with_child[..],
-        2u64,
-        @formed[..],
-        5u64,
-        @selected_parents[..],
-        @by_ob[..],
-        @mutable visited[..],
-        @mutable stack[..]
-    ) == |conf|::CONFLICT_RELEASE_BEFORE_CHILDREN);
-    assert_true(|ancestry|::check_release_before_children(
-        0u64,
-        @holding_unrelated[..],
-        1u64,
-        @formed[..],
-        5u64,
-        @selected_parents[..],
-        @by_ob[..],
-        @mutable visited[..],
-        @mutable stack[..]
-    ) == |conf|::CONFLICT_NONE);
+    |loans_support_test|::assert_true(run_release_before_children(0u64, @holding_with_child[..], @formed[..], @selected_parents[..], @by_obligation[..]) == |conflicts|::CONFLICT_RELEASE_BEFORE_CHILDREN);
+    |loans_support_test|::assert_true(run_release_before_children(0u64, @holding_unrelated[..], @formed[..], @selected_parents[..], @by_obligation[..]) == |conflicts|::CONFLICT_NONE);
 
     // Root-loan fast path returns ANC_OK_FALSE without touching visited.
+    mutable visited: [u64; 8];
+    mutable stack: [|ancestry|::DfsFrame; 8];
     visited[0u64] = 999u64;
-    assert_true(|ancestry|::check_loan_ancestry(
+    |loans_support_test|::assert_true(|ancestry|::check_loan_ancestry(
         3u64,
         0u64,
         true,
         @formed[..],
         5u64,
         @selected_parents[..],
-        @by_ob[..],
+        @by_obligation[..],
         @mutable visited[..],
         @mutable stack[..]
     ) == |ancestry|::ANC_OK_FALSE);
-    assert_true(visited[0u64] == 999u64);
+    |loans_support_test|::assert_true(visited[0u64] == 999u64);
 }
 
 public machine test_release_before_children_fails_closed_on_invalid_index_cycle_and_stack_overflow()
     satisfies StorageLoansTests::run
     crashes? Trap
 {
-    // slot 0 (ob 1): Owner
-    // slot 1 (ob 2): Loan(ob 3)  (cycle with slot 2)
-    // slot 2 (ob 3): Loan(ob 2)
-    // slot 3 (ob 4): Owner (unrelated)
-    // slot 4 (ob 5): Loan(ob 4)
-    // slot 5 (ob 6): Loan(ob 5)  (depth 2 chain to unrelated root; overflows a 1-slot stack)
+    // slot 0 (ob 1): Owner; slot 1 (ob 2) <-> slot 2 (ob 3) cycle;
+    // slot 3 (ob 4): Owner; slot 4 (ob 5): Loan(ob 4); slot 5 (ob 6): Loan(ob 5) (overflows 1-slot stack).
     let formed: [|ancestry|::FormedLoanNode; 6] = [
-        |ancestry|::FormedLoanNode {
-            obligation: 1u64,
-            access: |conf|::REF_MUTABLE,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_OWNER,
-            parent_obligation: 0u64,
-            selected_start: 0u64,
-            selected_count: 0u64,
-            co_live_mask: 63u64
-        },
-        |ancestry|::FormedLoanNode {
-            obligation: 2u64,
-            access: |conf|::REF_SHARED,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_LOAN,
-            parent_obligation: 3u64,
-            selected_start: 0u64,
-            selected_count: 0u64,
-            co_live_mask: 63u64
-        },
-        |ancestry|::FormedLoanNode {
-            obligation: 3u64,
-            access: |conf|::REF_SHARED,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_LOAN,
-            parent_obligation: 2u64,
-            selected_start: 0u64,
-            selected_count: 0u64,
-            co_live_mask: 63u64
-        },
-        |ancestry|::FormedLoanNode {
-            obligation: 4u64,
-            access: |conf|::REF_MUTABLE,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_OWNER,
-            parent_obligation: 0u64,
-            selected_start: 0u64,
-            selected_count: 0u64,
-            co_live_mask: 63u64
-        },
-        |ancestry|::FormedLoanNode {
-            obligation: 5u64,
-            access: |conf|::REF_SHARED,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_LOAN,
-            parent_obligation: 4u64,
-            selected_start: 0u64,
-            selected_count: 0u64,
-            co_live_mask: 63u64
-        },
-        |ancestry|::FormedLoanNode {
-            obligation: 6u64,
-            access: |conf|::REF_SHARED,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_LOAN,
-            parent_obligation: 5u64,
-            selected_start: 0u64,
-            selected_count: 0u64,
-            co_live_mask: 63u64
-        }
+        |loans_support_test|::make_formed_loan_node(1u64, |conflicts|::REF_MUTABLE, |conflicts|::LENDER_OWNER, 0u64, 63u64),
+        |loans_support_test|::make_formed_loan_node(2u64, |conflicts|::REF_SHARED, |conflicts|::LENDER_LOAN, 3u64, 63u64),
+        |loans_support_test|::make_formed_loan_node(3u64, |conflicts|::REF_SHARED, |conflicts|::LENDER_LOAN, 2u64, 63u64),
+        |loans_support_test|::make_formed_loan_node(4u64, |conflicts|::REF_MUTABLE, |conflicts|::LENDER_OWNER, 0u64, 63u64),
+        |loans_support_test|::make_formed_loan_node(5u64, |conflicts|::REF_SHARED, |conflicts|::LENDER_LOAN, 4u64, 63u64),
+        |loans_support_test|::make_formed_loan_node(6u64, |conflicts|::REF_SHARED, |conflicts|::LENDER_LOAN, 5u64, 63u64)
     ];
     let selected_parents: [u64; 1] = [0u64];
-    mutable by_ob: [u64; 10];
-    let _built: u64 = |ancestry|::build_obligation_index(@formed[..], 6u64, @mutable by_ob[..]);
-    mutable visited: [u64; 8];
-    mutable stack: [|ancestry|::DfsFrame; 8] = [
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame()
-    ];
+    mutable by_obligation: [u64; 10];
+    let _built: u64 = |ancestry|::build_obligation_index(@formed[..], 6u64, @mutable by_obligation[..]);
 
-    // Out-of-bounds held loan index fails closed.
+    // Out-of-bounds held loan index and cyclic ancestry fail closed.
     let holding_oob: [u64; 1] = [99u64];
-    assert_true(|ancestry|::check_release_before_children(
-        0u64,
-        @holding_oob[..],
-        1u64,
-        @formed[..],
-        6u64,
-        @selected_parents[..],
-        @by_ob[..],
-        @mutable visited[..],
-        @mutable stack[..]
-    ) == |conf|::CONFLICT_RELEASE_BEFORE_CHILDREN);
+    |loans_support_test|::assert_true(run_release_before_children(0u64, @holding_oob[..], @formed[..], @selected_parents[..], @by_obligation[..]) == |conflicts|::CONFLICT_RELEASE_BEFORE_CHILDREN);
 
-    // Cyclic ancestry in held loan fails closed instead of treating ANC_ERR_CYCLE as unrelated.
     let holding_cycle: [u64; 1] = [1u64];
-    assert_true(|ancestry|::check_release_before_children(
-        0u64,
-        @holding_cycle[..],
-        1u64,
-        @formed[..],
-        6u64,
-        @selected_parents[..],
-        @by_ob[..],
-        @mutable visited[..],
-        @mutable stack[..]
-    ) == |conf|::CONFLICT_RELEASE_BEFORE_CHILDREN);
+    |loans_support_test|::assert_true(run_release_before_children(0u64, @holding_cycle[..], @formed[..], @selected_parents[..], @by_obligation[..]) == |conflicts|::CONFLICT_RELEASE_BEFORE_CHILDREN);
 
     // DFS stack overflow while checking unrelated chain fails closed.
+    mutable visited: [u64; 8];
     mutable tiny_stack: [|ancestry|::DfsFrame; 1] = [|ancestry|::empty_dfs_frame()];
     let holding_deep: [u64; 1] = [5u64];
-    assert_true(|ancestry|::check_release_before_children(
+    |loans_support_test|::assert_true(|ancestry|::check_release_before_children(
         0u64,
         @holding_deep[..],
         1u64,
         @formed[..],
         6u64,
         @selected_parents[..],
-        @by_ob[..],
+        @by_obligation[..],
         @mutable visited[..],
         @mutable tiny_stack[..]
-    ) == |conf|::CONFLICT_RELEASE_BEFORE_CHILDREN);
+    ) == |conflicts|::CONFLICT_RELEASE_BEFORE_CHILDREN);
 }
 
 public machine test_loans_fail_closed_on_unknown_tags_and_self_loop()
@@ -616,77 +408,45 @@ public machine test_loans_fail_closed_on_unknown_tags_and_self_loop()
     crashes? Trap
 {
     // 1. access_permits_child must reject REF_NONE and unknown child_access tags even under REF_MUTABLE or upgrades_shared.
-    assert_true(!|conf|::access_permits_child(|conf|::REF_MUTABLE, |conf|::REF_NONE, false));
-    assert_true(!|conf|::access_permits_child(|conf|::REF_MUTABLE, 99u64, false));
-    assert_true(!|conf|::access_permits_child(|conf|::REF_SHARED, |conf|::REF_NONE, true));
-    assert_true(!|conf|::access_permits_child(|conf|::REF_SHARED, 99u64, true));
+    |loans_support_test|::assert_true(!|conflicts|::access_permits_child(|conflicts|::REF_MUTABLE, |conflicts|::REF_NONE, false));
+    |loans_support_test|::assert_true(!|conflicts|::access_permits_child(|conflicts|::REF_MUTABLE, 99u64, false));
+    |loans_support_test|::assert_true(!|conflicts|::access_permits_child(|conflicts|::REF_SHARED, |conflicts|::REF_NONE, true));
+    |loans_support_test|::assert_true(!|conflicts|::access_permits_child(|conflicts|::REF_SHARED, 99u64, true));
 
     // 2. competing_borrows must fail closed on unknown region kind or invalid reference access.
-    let segments: [|conf|::PathSegment; 1] = [|conf|::PathSegment { kind: |conf|::SEG_FIELD, index_or_field: 0u64 }];
-    let valid_reg: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
-        kind: |conf|::REGION_STORAGE,
-        provider_access: |conf|::STRUCT_OWNED,
-        root_place: 1u64,
-        path_start: 0u64,
-        path_len: 1u64
-    };
-    let bad_reg: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
-        kind: 99u64,
-        provider_access: |conf|::STRUCT_OWNED,
-        root_place: 2u64,
-        path_start: 0u64,
-        path_len: 1u64
-    };
-    assert_true(|conf|::competing_borrows(|conf|::REF_SHARED, valid_reg, |conf|::REF_SHARED, bad_reg, @segments[..]) != |conf|::CONFLICT_NONE);
-    assert_true(|conf|::competing_borrows(|conf|::REF_NONE, valid_reg, |conf|::REF_SHARED, valid_reg, @segments[..]) != |conf|::CONFLICT_NONE);
+    let segments: [|conflicts|::PathSegment; 1] = [|loans_support_test|::make_field_segment(0u64)];
+    let valid_region: |conflicts|::LoanRegionSpec = make_region_spec(|conflicts|::REGION_STORAGE, |conflicts|::STRUCT_OWNED, 1u64, 0u64, 1u64);
+    let invalid_region: |conflicts|::LoanRegionSpec = make_region_spec(99u64, |conflicts|::STRUCT_OWNED, 2u64, 0u64, 1u64);
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_SHARED,
+        valid_region,
+        |conflicts|::REF_SHARED,
+        invalid_region,
+        @segments[..]
+    ) != |conflicts|::CONFLICT_NONE);
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(|conflicts|::REF_NONE, valid_region, |conflicts|::REF_SHARED, valid_region, @segments[..]) != |conflicts|::CONFLICT_NONE);
 
     // 3. check_loan_ancestry must reject direct self-loop loans as ANC_ERR_CYCLE and unknown lender_kind as ANC_ERR_MISSING_PARENT.
+    mutable stale_owner_node: |ancestry|::FormedLoanNode = |loans_support_test|::make_formed_loan_node(
+        3u64,
+        |conflicts|::REF_SHARED,
+        |conflicts|::LENDER_OWNER,
+        0u64,
+        7u64
+    );
+    stale_owner_node.selected_count = 1u64;
     let formed: [|ancestry|::FormedLoanNode; 3] = [
-        |ancestry|::FormedLoanNode {
-            obligation: 1u64,
-            access: |conf|::REF_SHARED,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_LOAN,
-            parent_obligation: 1u64,
-            selected_start: 0u64,
-            selected_count: 0u64,
-            co_live_mask: 7u64
-        },
-        |ancestry|::FormedLoanNode {
-            obligation: 2u64,
-            access: |conf|::REF_SHARED,
-            upgrades_shared: false,
-            lender_kind: 99u64,
-            parent_obligation: 0u64,
-            selected_start: 0u64,
-            selected_count: 0u64,
-            co_live_mask: 7u64
-        },
-        |ancestry|::FormedLoanNode {
-            obligation: 3u64,
-            access: |conf|::REF_SHARED,
-            upgrades_shared: false,
-            lender_kind: |conf|::LENDER_OWNER,
-            parent_obligation: 0u64,
-            selected_start: 0u64,
-            selected_count: 1u64,
-            co_live_mask: 7u64
-        }
+        |loans_support_test|::make_formed_loan_node(1u64, |conflicts|::REF_SHARED, |conflicts|::LENDER_LOAN, 1u64, 7u64),
+        |loans_support_test|::make_formed_loan_node(2u64, |conflicts|::REF_SHARED, 99u64, 0u64, 7u64),
+        stale_owner_node
     ];
-    let sel_parents: [u64; 1] = [1u64];
-    mutable by_ob: [u64; 8];
-    _ = |ancestry|::build_obligation_index(@formed[..], 3u64, @mutable by_ob[..]);
-    mutable visited: [u64; 4];
-    mutable stack: [|ancestry|::DfsFrame; 4] = [
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame(),
-        |ancestry|::empty_dfs_frame()
-    ];
-    assert_true(|ancestry|::check_loan_ancestry(0u64, 0u64, true, @formed[..], 3u64, @sel_parents[..], @by_ob[..], @mutable visited[..], @mutable stack[..]) == |ancestry|::ANC_ERR_CYCLE);
-    assert_true(|ancestry|::check_loan_ancestry(1u64, 0u64, true, @formed[..], 3u64, @sel_parents[..], @by_ob[..], @mutable visited[..], @mutable stack[..]) == |ancestry|::ANC_ERR_MISSING_PARENT);
+    let selected_parents: [u64; 1] = [1u64];
+    mutable by_obligation: [u64; 8];
+    _ = |ancestry|::build_obligation_index(@formed[..], 3u64, @mutable by_obligation[..]);
+    |loans_support_test|::assert_true(run_check_loan_ancestry(0u64, 0u64, true, @formed[..], @selected_parents[..], @by_obligation[..]) == |ancestry|::ANC_ERR_CYCLE);
+    |loans_support_test|::assert_true(run_check_loan_ancestry(1u64, 0u64, true, @formed[..], @selected_parents[..], @by_obligation[..]) == |ancestry|::ANC_ERR_MISSING_PARENT);
     // LENDER_OWNER with stale selected_count=1 must still be treated as root (ANC_OK_FALSE), not selected.
-    assert_true(|ancestry|::check_loan_ancestry(2u64, 0u64, true, @formed[..], 3u64, @sel_parents[..], @by_ob[..], @mutable visited[..], @mutable stack[..]) == |ancestry|::ANC_OK_FALSE);
+    |loans_support_test|::assert_true(run_check_loan_ancestry(2u64, 0u64, true, @formed[..], @selected_parents[..], @by_obligation[..]) == |ancestry|::ANC_OK_FALSE);
 }
 
 public machine test_empty_loan_records_and_access()
@@ -694,66 +454,97 @@ public machine test_empty_loan_records_and_access()
     crashes? Trap
 {
     let frame: |ancestry|::DfsFrame = |ancestry|::empty_dfs_frame();
-    assert_true(frame.loan_idx == 0u64 && frame.next_edge == 0u64);
-    assert_true(|conf|::access_is_exclusive(|conf|::REF_MUTABLE));
-    assert_true(!|conf|::access_is_exclusive(|conf|::REF_SHARED));
+    |loans_support_test|::assert_true(frame.loan_idx == 0u64 && frame.next_edge == 0u64);
+    |loans_support_test|::assert_true(|conflicts|::access_is_exclusive(|conflicts|::REF_MUTABLE));
+    |loans_support_test|::assert_true(!|conflicts|::access_is_exclusive(|conflicts|::REF_SHARED));
     let selection: |loans_verification|::IndexSelectorSpec = |loans_verification|::empty_index_selector();
-    assert_true(selection.selector_kind == |loans_verification|::SELECTOR_FIXED && selection.selector_value == 0u64);
+    |loans_support_test|::assert_true(selection.selector_kind == |loans_verification|::SELECTOR_FIXED && selection.selector_value == 0u64);
     let record: |sources_and_formation|::FormedLoanRecord = |sources_and_formation|::empty_formed_loan_record();
-    assert_true(record.obligation == 0u64 && !record.has_invocation);
+    |loans_support_test|::assert_true(record.obligation == 0u64 && !record.has_invocation);
 }
 
 public machine test_write_only_and_invalid_provider_access_fail_closed()
     satisfies StorageLoansTests::run
     crashes? Trap
 {
-    let segments: [|conf|::PathSegment; 2] = [
-        |conf|::PathSegment { kind: |conf|::SEG_FIELD, index_or_field: 0u64 },
-        |conf|::PathSegment { kind: |conf|::SEG_FIELD, index_or_field: 1u64 }
+    let segments: [|conflicts|::PathSegment; 2] = [
+        |loans_support_test|::make_field_segment(0u64),
+        |loans_support_test|::make_field_segment(1u64)
     ];
-    let storage_f1: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
-        kind: |conf|::REGION_STORAGE,
-        provider_access: |conf|::STRUCT_OWNED,
-        root_place: 10u64,
-        path_start: 1u64,
-        path_len: 1u64
-    };
-    let prov_wo: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
-        kind: |conf|::REGION_PROVIDER,
-        provider_access: |conf|::STRUCT_WRITE_ONLY_BORROW,
-        root_place: 0u64,
-        path_start: 0u64,
-        path_len: 0u64
-    };
-    let prov_store_wo_f0: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
-        kind: |conf|::REGION_PROVIDER_AND_STORAGE,
-        provider_access: |conf|::STRUCT_WRITE_ONLY_BORROW,
-        root_place: 10u64,
-        path_start: 0u64,
-        path_len: 1u64
-    };
-    let prov_bad: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
-        kind: |conf|::REGION_PROVIDER,
-        provider_access: 99u64,
-        root_place: 0u64,
-        path_start: 0u64,
-        path_len: 0u64
-    };
-    let prov_store_bad: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
-        kind: |conf|::REGION_PROVIDER_AND_STORAGE,
-        provider_access: 99u64,
-        root_place: 10u64,
-        path_start: 0u64,
-        path_len: 1u64
-    };
+    let storage_field_one: |conflicts|::LoanRegionSpec = make_region_spec(|conflicts|::REGION_STORAGE, |conflicts|::STRUCT_OWNED, 10u64, 1u64, 1u64);
+    let provider_write_only: |conflicts|::LoanRegionSpec = make_region_spec(
+        |conflicts|::REGION_PROVIDER,
+        |conflicts|::STRUCT_WRITE_ONLY_BORROW,
+        0u64,
+        0u64,
+        0u64
+    );
+    let provider_storage_write_only: |conflicts|::LoanRegionSpec = make_region_spec(
+        |conflicts|::REGION_PROVIDER_AND_STORAGE,
+        |conflicts|::STRUCT_WRITE_ONLY_BORROW,
+        10u64,
+        0u64,
+        1u64
+    );
+    let provider_invalid: |conflicts|::LoanRegionSpec = make_region_spec(|conflicts|::REGION_PROVIDER, 99u64, 0u64, 0u64, 0u64);
+    let provider_storage_invalid: |conflicts|::LoanRegionSpec = make_region_spec(|conflicts|::REGION_PROVIDER_AND_STORAGE, 99u64, 10u64, 0u64, 1u64);
+
     // Negative twins: write-only providers refuse shared/mutable borrows and invalid tags fail closed.
-    assert_true(|conf|::competing_borrows(|conf|::REF_SHARED, prov_wo, |conf|::REF_SHARED, storage_f1, @segments[..]) == |conf|::CONFLICT_ACCESS_EXCEEDS_PARENT);
-    assert_true(|conf|::competing_borrows(|conf|::REF_MUTABLE, prov_wo, |conf|::REF_SHARED, storage_f1, @segments[..]) == |conf|::CONFLICT_ACCESS_EXCEEDS_PARENT);
-    assert_true(|conf|::competing_borrows(|conf|::REF_SHARED, prov_store_wo_f0, |conf|::REF_SHARED, storage_f1, @segments[..]) == |conf|::CONFLICT_ACCESS_EXCEEDS_PARENT);
-    assert_true(|conf|::competing_borrows(|conf|::REF_SHARED, prov_bad, |conf|::REF_SHARED, storage_f1, @segments[..]) == |conf|::CONFLICT_ACCESS_EXCEEDS_PARENT);
-    assert_true(|conf|::competing_borrows(|conf|::REF_SHARED, prov_store_bad, |conf|::REF_SHARED, storage_f1, @segments[..]) == |conf|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_SHARED,
+        provider_write_only,
+        |conflicts|::REF_SHARED,
+        storage_field_one,
+        @segments[..]
+    ) == |conflicts|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_MUTABLE,
+        provider_write_only,
+        |conflicts|::REF_SHARED,
+        storage_field_one,
+        @segments[..]
+    ) == |conflicts|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_SHARED,
+        provider_storage_write_only,
+        |conflicts|::REF_SHARED,
+        storage_field_one,
+        @segments[..]
+    ) == |conflicts|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_SHARED,
+        provider_invalid,
+        |conflicts|::REF_SHARED,
+        storage_field_one,
+        @segments[..]
+    ) == |conflicts|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_SHARED,
+        provider_storage_invalid,
+        |conflicts|::REF_SHARED,
+        storage_field_one,
+        @segments[..]
+    ) == |conflicts|::CONFLICT_ACCESS_EXCEEDS_PARENT);
     // Positive twins: write-only borrow over write-only provider succeeds against disjoint storage and conflicts with itself.
-    assert_true(|conf|::competing_borrows(|conf|::REF_WRITE_ONLY, prov_wo, |conf|::REF_SHARED, storage_f1, @segments[..]) == |conf|::CONFLICT_NONE);
-    assert_true(|conf|::competing_borrows(|conf|::REF_WRITE_ONLY, prov_store_wo_f0, |conf|::REF_MUTABLE, storage_f1, @segments[..]) == |conf|::CONFLICT_NONE);
-    assert_true(|conf|::competing_borrows(|conf|::REF_WRITE_ONLY, prov_wo, |conf|::REF_WRITE_ONLY, prov_wo, @segments[..]) == |conf|::CONFLICT_TWICE_EXCLUSIVE);
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_WRITE_ONLY,
+        provider_write_only,
+        |conflicts|::REF_SHARED,
+        storage_field_one,
+        @segments[..]
+    ) == |conflicts|::CONFLICT_NONE);
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_WRITE_ONLY,
+        provider_storage_write_only,
+        |conflicts|::REF_MUTABLE,
+        storage_field_one,
+        @segments[..]
+    ) == |conflicts|::CONFLICT_NONE);
+    |loans_support_test|::assert_true(|conflicts|::competing_borrows(
+        |conflicts|::REF_WRITE_ONLY,
+        provider_write_only,
+        |conflicts|::REF_WRITE_ONLY,
+        provider_write_only,
+        @segments[..]
+    ) == |conflicts|::CONFLICT_TWICE_EXCLUSIVE);
 }
