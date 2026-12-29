@@ -686,7 +686,11 @@ public machine check_source_text(
                         emit_generic_violation(violations, relative_path, line_number, next1, classify_generic_param_list(list, token_index +| 2u64, false));
                         token_index +| 3u64
                     },
-                    |byte_buffer|::bytes_equal(current, "asm") && has_next1 && |byte_buffer|::bytes_equal(next1, "machine") -> {
+                    brace_depth == 0u64 && |byte_buffer|::bytes_equal(current, "where") -> {
+                        emit_subset_violation(violations, relative_path, line_number, "`where` clause is outside the self-host subset", "", "");
+                        token_index +| 1u64
+                    },
+                    |byte_buffer|::bytes_equal(current, "asm") && has_next1 && (|byte_buffer|::bytes_equal(next1, "machine") || |byte_buffer|::bytes_equal(next1, "[")) -> {
                         emit_subset_violation(violations, relative_path, line_number, "`asm machine` declaration is outside the self-host subset", "", "");
                         token_index +| 2u64
                     },
@@ -810,6 +814,209 @@ public machine bootstrap_subset_violations(
         transition file_index >= total_files {
             true -> {},
             false -> blocks? scan_files(repository_root, files, file_index + 1u64, violations)
+        }
+    }
+}
+
+machine is_hosted_only_import(
+    alias_name: @[u8],
+    path_text: @[u8]
+) -> bool8
+    reaches none
+{
+    let is_system_hosted: bool8 = |byte_buffer|::bytes_equal(alias_name, "system") && (|byte_buffer|::bytes_starts_with(path_text, "thread/")
+        || |byte_buffer|::bytes_starts_with(path_text, "wait_wake/") || |byte_buffer|::bytes_starts_with(path_text, "network/") || |byte_buffer|::bytes_starts_with(
+        path_text,
+        "audio/"
+    ) || |byte_buffer|::bytes_starts_with(path_text, "window/") || |byte_buffer|::bytes_starts_with(path_text, "input/") || |byte_buffer|::bytes_starts_with(
+        path_text,
+        "loader/"
+    ) || |byte_buffer|::bytes_starts_with(path_text, "console_process/") || |byte_buffer|::bytes_starts_with(path_text, "process_list/"));
+    let is_omega_hosted: bool8 = |byte_buffer|::bytes_equal(alias_name, "omega") && (|byte_buffer|::bytes_starts_with(path_text, "language/core/concurrency/")
+        || |byte_buffer|::bytes_starts_with(path_text, "language/core/process/program_launch"));
+    let is_worker_hosted: bool8 = |byte_buffer|::bytes_equal(alias_name, "worker_host") || |byte_buffer|::bytes_equal(alias_name, "bounded_process");
+    is_system_hosted || is_omega_hosted || is_worker_hosted
+}
+
+// Reject hosted-only concurrency, thread, network, window, audio, and
+// subprocess imports in the freestanding `alpha_main.omg` closure.
+public machine check_alpha_hosted_imports(
+    relative_path: @[u8],
+    tokens: @|text_list|::TextList,
+    violations: @mutable |text_list|::TextList
+)
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+{
+    scan_use_tokens(relative_path, tokens, 0u64, violations);
+
+    machine match_tok(
+        list: @|text_list|::TextList,
+        index: u64,
+        expected: @[u8]
+    ) -> bool8
+        reaches none
+    {
+        index < |text_list|::text_list_count(list) && |byte_buffer|::bytes_equal(|text_list|::text_list_at(list, index), expected)
+    }
+
+    machine append_import_path(
+        list: @|text_list|::TextList,
+        index: u64,
+        destination: @mutable |byte_buffer|::ByteBuffer
+    )
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let total: u64 = |text_list|::text_list_count(list);
+        let done: bool8 = index >= total || match_tok(list, index, ";") || match_tok(list, index, "as");
+        match done {
+            true -> {},
+            false -> |byte_buffer|::buffer_append_bytes(destination, |text_list|::text_list_at(list, index))
+        };
+        transition done {
+            true -> {},
+            false -> append_import_path(list, index +| 1u64, destination)
+        }
+    }
+
+    machine scan_use_tokens(
+        rel_path: @[u8],
+        list: @|text_list|::TextList,
+        cursor: u64,
+        out_violations: @mutable |text_list|::TextList
+    )
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let total: u64 = |text_list|::text_list_count(list);
+        let next_cursor: u64 = match cursor >= total {
+            true -> total,
+            false ->
+                match match_tok(list, cursor, "use") && match_tok(list, cursor +| 1u64, "{") && match_tok(list, cursor +| 3u64, "}") && match_tok(
+                        list,
+                        cursor +| 4u64,
+                        "/"
+                    ) {
+                    false -> cursor +| 1u64,
+                    true -> {
+                        let alias_name: @[u8] = |text_list|::text_list_at(list, cursor +| 2u64);
+                        mutable path_buf: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(64u64);
+                        append_import_path(list, cursor +| 5u64, @mutable path_buf);
+                        let path_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@path_buf);
+                        match is_hosted_only_import(alias_name, path_slice) {
+                            true -> {
+                                let detail: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3("{", alias_name, "}/");
+                                emit_subset_violation(
+                                    out_violations,
+                                    rel_path,
+                                    1u64,
+                                    "hosted-only import `",
+                                    |byte_buffer|::buffer_as_bytes(@detail),
+                                    "` breaks freestanding alpha_main.omg closure"
+                                );
+                                |byte_buffer|::buffer_release(move detail);
+                            },
+                            false -> {}
+                        };
+                        |byte_buffer|::buffer_release(move path_buf);
+                        cursor +| 5u64
+                    }
+                }
+        };
+        transition cursor >= total || next_cursor <= cursor {
+            true -> {},
+            false -> scan_use_tokens(rel_path, list, next_cursor, out_violations)
+        }
+    }
+}
+
+// Reject duplicate top-level free `machine` names within the same unit in the
+// `alpha_main.omg` closure.
+public machine check_free_machine_overloads(
+    relative_path: @[u8],
+    text: @[u8],
+    violations: @mutable |text_list|::TextList
+)
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable lexed: SubsetTokenList = SubsetTokenList {
+        tokens: |text_list|::text_list_create(),
+        meta: |dynamic_storage|::u64_list_create(64u64)
+    };
+    lex_omega_for_subset(text, @mutable lexed);
+    mutable seen_names: |text_list|::StringSet = |text_list|::string_set_create();
+    scan_machines(relative_path, @lexed, 0u64, @mutable seen_names, violations);
+    |text_list|::string_set_release(move seen_names);
+    token_list_release(move lexed);
+
+    machine scan_machines(
+        rel_path: @[u8],
+        list: @SubsetTokenList,
+        token_index: u64,
+        seen: @mutable |text_list|::StringSet,
+        out_violations: @mutable |text_list|::TextList
+    )
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let total: u64 = |text_list|::text_list_count(@list.tokens);
+        match token_index >= total {
+            true -> {},
+            false -> {
+                let current: @[u8] = |text_list|::text_list_at(@list.tokens, token_index);
+                let line_number: u64 = |dynamic_storage|::u64_list_get(@list.meta, token_index *| 2u64);
+                let brace_depth: u64 = |dynamic_storage|::u64_list_get(@list.meta, (token_index *| 2u64) +| 1u64);
+                let prev: @[u8] = match token_index > 0u64 {
+                    true -> |text_list|::text_list_at(@list.tokens, token_index - 1u64),
+                    false -> @current[0..0]
+                };
+                let has_name: bool8 = (token_index +| 1u64) < total;
+                let has_after: bool8 = (token_index +| 2u64) < total;
+                let is_top_free_machine: bool8 = brace_depth == 0u64 && is_statement_or_item_start(prev, token_index) && |byte_buffer|::bytes_equal(
+                    current,
+                    "machine"
+                ) && has_name && has_after;
+                match is_top_free_machine {
+                    false -> {},
+                    true -> {
+                        let candidate_name: @[u8] = |text_list|::text_list_at(@list.tokens, token_index +| 1u64);
+                        let after_name: @[u8] = |text_list|::text_list_at(@list.tokens, token_index +| 2u64);
+                        let is_free_decl: bool8 = is_identifier(candidate_name) && (|byte_buffer|::bytes_equal(after_name, "(") || |byte_buffer|::bytes_equal(
+                            after_name,
+                            "<"
+                        ));
+                        match is_free_decl {
+                            false -> {},
+                            true ->
+                                match |text_list|::string_set_contains(seen, candidate_name) {
+                                    true ->
+                                        emit_subset_violation(
+                                            out_violations,
+                                            rel_path,
+                                            line_number,
+                                            "overloaded free machine `",
+                                            candidate_name,
+                                            "` is outside the self-host subset"
+                                        ),
+                                    false -> {
+                                        _ = |text_list|::string_set_insert(seen, candidate_name);
+                                    }
+                                }
+                        };
+                    }
+                };
+            }
+        };
+        transition token_index >= total {
+            true -> {},
+            false -> scan_machines(rel_path, list, token_index +| 1u64, seen, out_violations)
         }
     }
 }

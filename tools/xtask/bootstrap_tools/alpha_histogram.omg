@@ -1,0 +1,1983 @@
+// Multi-error v3 audit histogram probe for `Omega-in-Epsilon` (`alpha-histogram` subcommand).
+// Builds an opt-in v3 audit packet for `source/application/alpha_main.omg` (from the live
+// checkout, from an existing v2 deployment `.bin` via `--from-bin`, or a synthetic 2-unit
+// `--self-test` fixture), streams it to `omega-constructor` / `omega-constructor-accel`,
+// decodes all `(phase, rc, coord)` refusals in one pass, and prints a phase/location histogram.
+
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/console/console.omg as stdout_console;
+use {system}/console/stderr.omg as stderr_console;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_rules}/bootstrap_subset.omg as subset;
+use {xtask_rules}/dynamic_storage.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
+use {xtask_shared}/process.omg;
+use {xtask_shared}/text_list.omg;
+
+const DEFAULT_MAX_ENTRIES: u64 = 40u64;
+const DEFAULT_TIMEOUT_SECONDS: u64 = 1200u64;
+
+public data AuditRecord [copy] {
+    phase: u32;
+    rc: u32;
+    coord: u32;
+}
+
+public data DecodedAudit [linear] {
+    valid: bool8;
+    exit_code: i32;
+    failure_count: u32;
+    overflow_count: u32;
+    records: |dynamic_buffer|::DynamicBuffer<AuditRecord>;
+}
+
+public data CoordLocation [copy] {
+    line: u64;
+    col: u64;
+    line_start: u64;
+    line_end: u64;
+}
+
+public data UnitMeta [copy] {
+    pkg_index: u64;
+    path_index: u64;
+    source_start: u32;
+    source_end: u32;
+}
+
+data PkgRow [copy] {
+    name_start: u32;
+    name_end: u32;
+    role: u32;
+}
+
+data EdgeRow [copy] {
+    req_pkg: u32;
+    tgt_pkg: u32;
+    alias_start: u32;
+    alias_end: u32;
+}
+
+data UnitRow [copy] {
+    pkg_id: u32;
+    src_start: u32;
+    src_end: u32;
+    path_start: u32;
+    path_end: u32;
+}
+
+public data AuditPacket [linear] {
+    packet: |byte_buffer|::ByteBuffer;
+    arena: |byte_buffer|::ByteBuffer;
+    pkg_names: |text_list|::TextList;
+    unit_paths: |text_list|::TextList;
+    units: |dynamic_buffer|::DynamicBuffer<UnitMeta>;
+}
+
+data PacketBuildOutcome {
+    case Ok(built: AuditPacket);
+    case Failed(message: |byte_buffer|::ByteBuffer);
+}
+
+data CliOptions [copy] {
+    show_help: bool8;
+    self_test: bool8;
+    has_constructor: bool8;
+    constructor_index: u64;
+    has_root: bool8;
+    root_index: u64;
+    has_from_bin: bool8;
+    from_bin_index: u64;
+    max_entries: u64;
+    timeout_seconds: u64;
+    invalid: bool8;
+}
+
+data ArenaSpan [copy] {
+    start: u32;
+    end: u32;
+}
+
+data UnitLookup [copy] {
+    case Found(index: u64);
+    case NotFound;
+}
+
+machine alloc_buf<Item [copy]>(
+    initial_capacity: u64
+) -> |dynamic_buffer|::DynamicBuffer<Item>
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cap: u64 = |byte_buffer|::max_u64(initial_capacity, 16u64);
+    let created: |dynamic_buffer|::CreateOutcome<Item> = |dynamic_buffer|::allocate::<Item>(cap);
+    transition move created {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Abort;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer
+    }
+}
+
+machine push_item<Item [copy]>(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<Item>,
+    value: Item
+)
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ok: bool8 = |dynamic_buffer|::push_in_place::<Item>(buffer, value);
+    transition ok {
+        true -> {},
+        false -> {
+            crash Abort;
+        }
+    }
+}
+
+public machine append_u32_le(
+    destination: @mutable |byte_buffer|::ByteBuffer,
+    value: u32
+)
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    |byte_buffer|::buffer_append_byte(destination, (value & 255u32) as u8);
+    |byte_buffer|::buffer_append_byte(destination, ((value >> 8u32) & 255u32) as u8);
+    |byte_buffer|::buffer_append_byte(destination, ((value >> 16u32) & 255u32) as u8);
+    |byte_buffer|::buffer_append_byte(destination, ((value >> 24u32) & 255u32) as u8);
+}
+
+machine to_u32_clamped(
+    value: u64
+) -> u32
+    reaches none
+{
+    transition value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+machine u32_to_i32_clamped(
+    value: u32
+) -> i32
+    reaches none
+{
+    transition value <= 2147483647u32 {
+        true -> value as i32,
+        false -> 1
+    }
+}
+
+public machine read_u32_le(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+        false -> 0u32,
+        true -> {
+            let b0: u32 = bytes[offset] as u32;
+            let b1: u32 = bytes[offset + 1u64] as u32;
+            let b2: u32 = bytes[offset + 2u64] as u32;
+            let b3: u32 = bytes[offset + 3u64] as u32;
+            b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+        }
+    };
+    outcome
+}
+
+public machine phase_name(
+    phase_id: u32
+) -> @[u8]
+    reaches none
+{
+    transition phase_id {
+        0u32 -> "fatal_or_other",
+        1u32 -> "unit_imports",
+        2u32 -> "data_names",
+        3u32 -> "scoped_data",
+        4u32 -> "layouts",
+        5u32 -> "declarations",
+        6u32 -> "unit_bodies",
+        7u32 -> "machine_bodies",
+        8u32 -> "mono_machines",
+        _ -> "unknown_phase"
+    }
+}
+
+public machine rc_name(
+    rc_id: u32
+) -> @[u8]
+    reaches none
+{
+    transition rc_id {
+        1u32 -> "Reject",
+        2u32 -> "Incomplete",
+        3u32 -> "ResourceFailure",
+        4u32 -> "InternalFailure",
+        _ -> "Unknown"
+    }
+}
+
+public machine audit_packet_release(
+    built: AuditPacket
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let AuditPacket { packet, arena, pkg_names, unit_paths, units } = move built;
+    |byte_buffer|::buffer_release(move packet);
+    |byte_buffer|::buffer_release(move arena);
+    |text_list|::text_list_release(move pkg_names);
+    |text_list|::text_list_release(move unit_paths);
+    |dynamic_buffer|::release::<UnitMeta>(move units);
+}
+
+public machine decoded_audit_release(
+    decoded: DecodedAudit
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let DecodedAudit {
+        valid as _,
+        exit_code as _,
+        failure_count as _,
+        overflow_count as _,
+        records
+    } = move decoded;
+    |dynamic_buffer|::release::<AuditRecord>(move records);
+}
+
+public machine decode_audit_output(
+    raw: @[u8],
+    process_exit: i32
+) -> DecodedAudit
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+{
+    let is_accel_tagged: bool8 = raw.length >= 5u64 && (raw[0] == 0u8 || raw[0] == 1u8 || raw[0] == 2u8);
+    let payload_offset: u64 = match is_accel_tagged {
+        true -> 5u64,
+        false -> 0u64
+    };
+    let effective_exit: i32 = match is_accel_tagged {
+        true -> u32_to_i32_clamped(read_u32_le(raw, 1u64)),
+        false -> process_exit
+    };
+    mutable records: |dynamic_buffer|::DynamicBuffer<AuditRecord> = alloc_buf::<AuditRecord>(32u64);
+    let outcome: DecodedAudit = match raw.length < payload_offset +| 8u64 {
+        true -> DecodedAudit {
+                valid: false,
+                exit_code: effective_exit,
+                failure_count: 0u32,
+                overflow_count: 0u32,
+                records: move records
+            },
+        false -> {
+            let count: u32 = read_u32_le(raw, payload_offset);
+            let overflow: u32 = read_u32_le(raw, payload_offset +| 4u64);
+            decode_entries(raw, payload_offset +| 8u64, 0u32, count, @mutable records);
+            DecodedAudit {
+                valid: true,
+                exit_code: effective_exit,
+                failure_count: count,
+                overflow_count: overflow,
+                records: move records
+            }
+        }
+    };
+    move outcome
+
+    machine decode_entries(
+        bytes: @[u8],
+        base_offset: u64,
+        entry_index: u32,
+        total_entries: u32,
+        destination: @mutable |dynamic_buffer|::DynamicBuffer<AuditRecord>
+    )
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let byte_pos: u64 = base_offset +| ((entry_index as u64) *| 12u64);
+        let done: bool8 = entry_index >= total_entries || byte_pos +| 12u64 > bytes.length;
+        match done {
+            true -> {},
+            false -> {
+                let rec: AuditRecord = AuditRecord {
+                    phase: read_u32_le(bytes, byte_pos),
+                    rc: read_u32_le(bytes, byte_pos +| 4u64),
+                    coord: read_u32_le(bytes, byte_pos +| 8u64)
+                };
+                push_item::<AuditRecord>(destination, rec);
+            }
+        };
+        transition done {
+            true -> {},
+            false -> decode_entries(bytes, base_offset, entry_index +| 1u32, total_entries, destination)
+        }
+    }
+}
+
+public machine resolve_coord_line_col(
+    source: @[u8],
+    rel_offset: u64
+) -> CoordLocation
+    terminates?
+    reaches none
+{
+    let clamped: u64 = |byte_buffer|::min_u64(rel_offset, source.length);
+    scan_prefix(source, clamped, 0u64, 1u64, 0u64)
+
+    machine scan_prefix(
+        bytes: @[u8],
+        limit: u64,
+        cursor: u64,
+        line_number: u64,
+        line_start: u64
+    ) -> CoordLocation
+        requires limit <= bytes.length && cursor <= limit && line_start <= cursor
+        terminates?
+        reaches none
+    {
+        let outcome: CoordLocation = match cursor >= limit {
+            true -> {
+                let line_end: u64 = |byte_buffer|::find_byte_from(bytes, 10u8, line_start);
+                CoordLocation {
+                    line: line_number,
+                    col: (limit -| line_start) +| 1u64,
+                    line_start: line_start,
+                    line_end: line_end
+                }
+            },
+            false ->
+                match bytes[cursor] == 10u8 {
+                    true -> scan_prefix(bytes, limit, cursor + 1u64, line_number +| 1u64, cursor + 1u64),
+                    false -> scan_prefix(bytes, limit, cursor + 1u64, line_number, line_start)
+                }
+        };
+        outcome
+    }
+}
+
+machine arena_put(
+    arena: @mutable |byte_buffer|::ByteBuffer,
+    blob: @[u8]
+) -> ArenaSpan
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u32 = to_u32_clamped(|byte_buffer|::buffer_length(arena));
+    |byte_buffer|::buffer_append_bytes(arena, blob);
+    let end: u32 = to_u32_clamped(|byte_buffer|::buffer_length(arena));
+    ArenaSpan { start: start, end: end }
+}
+
+machine assemble_v3_packet(
+    pkg_rows: @|dynamic_buffer|::DynamicBuffer<PkgRow>,
+    edge_rows: @|dynamic_buffer|::DynamicBuffer<EdgeRow>,
+    unit_rows: @|dynamic_buffer|::DynamicBuffer<UnitRow>,
+    entry_unit: u32,
+    entry_name: ArenaSpan,
+    arena_bytes: @[u8]
+) -> |byte_buffer|::ByteBuffer
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+{
+    let pkg_count: u64 = |dynamic_buffer|::len::<PkgRow>(pkg_rows);
+    let edge_count: u64 = |dynamic_buffer|::len::<EdgeRow>(edge_rows);
+    let unit_count: u64 = |dynamic_buffer|::len::<UnitRow>(unit_rows);
+    mutable pkt: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(36u64 +| (pkg_count *| 12u64) +| (edge_count *| 16u64) +| (unit_count *| 20u64) +| arena_bytes.length);
+    append_u32_le(@mutable pkt, 0u32);
+    append_u32_le(@mutable pkt, 3u32);
+    append_u32_le(@mutable pkt, to_u32_clamped(pkg_count));
+    append_u32_le(@mutable pkt, to_u32_clamped(edge_count));
+    append_u32_le(@mutable pkt, to_u32_clamped(unit_count));
+    append_u32_le(@mutable pkt, entry_unit);
+    append_u32_le(@mutable pkt, entry_name.start);
+    append_u32_le(@mutable pkt, entry_name.end);
+    append_u32_le(@mutable pkt, to_u32_clamped(arena_bytes.length));
+    write_pkgs(pkg_rows, 0u64, @mutable pkt);
+    write_edges(edge_rows, 0u64, @mutable pkt);
+    write_units(unit_rows, 0u64, @mutable pkt);
+    |byte_buffer|::buffer_append_bytes(@mutable pkt, arena_bytes);
+    move pkt
+
+    machine write_pkgs(
+        rows: @|dynamic_buffer|::DynamicBuffer<PkgRow>,
+        index: u64,
+        out: @mutable |byte_buffer|::ByteBuffer
+    )
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let slice: @[PkgRow] = |dynamic_buffer|::as_slice::<PkgRow>(rows);
+        match index >= slice.length {
+            true -> {},
+            false -> {
+                let row: PkgRow = slice[index];
+                append_u32_le(out, row.name_start);
+                append_u32_le(out, row.name_end);
+                append_u32_le(out, row.role);
+            }
+        };
+        transition index >= slice.length {
+            true -> {},
+            false -> write_pkgs(rows, index +| 1u64, out)
+        }
+    }
+
+    machine write_edges(
+        rows: @|dynamic_buffer|::DynamicBuffer<EdgeRow>,
+        index: u64,
+        out: @mutable |byte_buffer|::ByteBuffer
+    )
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let slice: @[EdgeRow] = |dynamic_buffer|::as_slice::<EdgeRow>(rows);
+        match index >= slice.length {
+            true -> {},
+            false -> {
+                let row: EdgeRow = slice[index];
+                append_u32_le(out, row.req_pkg);
+                append_u32_le(out, row.tgt_pkg);
+                append_u32_le(out, row.alias_start);
+                append_u32_le(out, row.alias_end);
+            }
+        };
+        transition index >= slice.length {
+            true -> {},
+            false -> write_edges(rows, index +| 1u64, out)
+        }
+    }
+
+    machine write_units(
+        rows: @|dynamic_buffer|::DynamicBuffer<UnitRow>,
+        index: u64,
+        out: @mutable |byte_buffer|::ByteBuffer
+    )
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let slice: @[UnitRow] = |dynamic_buffer|::as_slice::<UnitRow>(rows);
+        match index >= slice.length {
+            true -> {},
+            false -> {
+                let row: UnitRow = slice[index];
+                append_u32_le(out, row.pkg_id);
+                append_u32_le(out, row.src_start);
+                append_u32_le(out, row.src_end);
+                append_u32_le(out, row.path_start);
+                append_u32_le(out, row.path_end);
+            }
+        };
+        transition index >= slice.length {
+            true -> {},
+            false -> write_units(rows, index +| 1u64, out)
+        }
+    }
+}
+
+public machine build_self_test_packet(
+) -> AuditPacket
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+{
+    let main_src: @[u8] = "use helper.omg as helper;\nmachine entry_start() -> u8 {\n    let a: u8 = |helper|::bad_one();\n    let b: u8 = |helper|::bad_two();\n    let c: u8 = |helper|::bad_three();\n    a +% b +% c\n}\n";
+    let helper_src: @[u8] = "public machine bad_one() -> u8 {\n    missing_symbol_one()\n}\npublic machine bad_two() -> u8 {\n    missing_symbol_two()\n}\npublic machine bad_three() -> u8 {\n    missing_symbol_three()\n}\n";
+
+    mutable arena: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(1024u64);
+    let p0: ArenaSpan = arena_put(@mutable arena, "test_app");
+    let p1: ArenaSpan = arena_put(@mutable arena, "omega_language_core");
+    let u0_src: ArenaSpan = arena_put(@mutable arena, main_src);
+    let u0_path: ArenaSpan = arena_put(@mutable arena, "main.omg");
+    let u1_src: ArenaSpan = arena_put(@mutable arena, helper_src);
+    let u1_path: ArenaSpan = arena_put(@mutable arena, "helper.omg");
+    let en: ArenaSpan = arena_put(@mutable arena, "entry_start");
+
+    mutable pkg_rows: |dynamic_buffer|::DynamicBuffer<PkgRow> = alloc_buf::<PkgRow>(4u64);
+    push_item::<PkgRow>(@mutable pkg_rows, PkgRow { name_start: p0.start, name_end: p0.end, role: 0u32 });
+    push_item::<PkgRow>(@mutable pkg_rows, PkgRow { name_start: p1.start, name_end: p1.end, role: 1u32 });
+
+    mutable edge_rows: |dynamic_buffer|::DynamicBuffer<EdgeRow> = alloc_buf::<EdgeRow>(4u64);
+
+    mutable unit_rows: |dynamic_buffer|::DynamicBuffer<UnitRow> = alloc_buf::<UnitRow>(4u64);
+    push_item::<UnitRow>(
+        @mutable unit_rows,
+        UnitRow {
+            pkg_id: 0u32,
+            src_start: u0_src.start,
+            src_end: u0_src.end,
+            path_start: u0_path.start,
+            path_end: u0_path.end
+        }
+    );
+    push_item::<UnitRow>(
+        @mutable unit_rows,
+        UnitRow {
+            pkg_id: 0u32,
+            src_start: u1_src.start,
+            src_end: u1_src.end,
+            path_start: u1_path.start,
+            path_end: u1_path.end
+        }
+    );
+
+    let packet: |byte_buffer|::ByteBuffer = assemble_v3_packet(@pkg_rows, @edge_rows, @unit_rows, 0u32, en, |byte_buffer|::buffer_as_bytes(@arena));
+    |dynamic_buffer|::release::<PkgRow>(move pkg_rows);
+    |dynamic_buffer|::release::<EdgeRow>(move edge_rows);
+    |dynamic_buffer|::release::<UnitRow>(move unit_rows);
+
+    mutable pkg_names: |text_list|::TextList = |text_list|::text_list_create();
+    |text_list|::text_list_append(@mutable pkg_names, "test_app");
+    mutable unit_paths: |text_list|::TextList = |text_list|::text_list_create();
+    |text_list|::text_list_append(@mutable unit_paths, "main.omg");
+    |text_list|::text_list_append(@mutable unit_paths, "helper.omg");
+    mutable units: |dynamic_buffer|::DynamicBuffer<UnitMeta> = alloc_buf::<UnitMeta>(4u64);
+    push_item::<UnitMeta>(@mutable units, UnitMeta { pkg_index: 0u64, path_index: 0u64, source_start: u0_src.start, source_end: u0_src.end });
+    push_item::<UnitMeta>(@mutable units, UnitMeta { pkg_index: 0u64, path_index: 1u64, source_start: u1_src.start, source_end: u1_src.end });
+
+    AuditPacket {
+        packet: move packet,
+        arena: move arena,
+        pkg_names: move pkg_names,
+        unit_paths: move unit_paths,
+        units: move units
+    }
+}
+
+machine find_unit_for_coord(
+    units: @|dynamic_buffer|::DynamicBuffer<UnitMeta>,
+    coord: u32
+) -> UnitLookup
+    terminates?
+    reaches none
+{
+    scan(units, 0u64, coord)
+
+    machine scan(
+        items: @|dynamic_buffer|::DynamicBuffer<UnitMeta>,
+        index: u64,
+        target_coord: u32
+    ) -> UnitLookup
+        terminates?
+        reaches none
+    {
+        let slice: @[UnitMeta] = |dynamic_buffer|::as_slice::<UnitMeta>(items);
+        let outcome: UnitLookup = match index >= slice.length {
+            true -> UnitLookup::NotFound,
+            false -> {
+                let meta: UnitMeta = slice[index];
+                match target_coord >= meta.source_start && target_coord < meta.source_end {
+                    true -> UnitLookup::Found { index: index },
+                    false -> scan(items, index +| 1u64, target_coord)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine build_packet_from_repo(
+    repository_root: @[u8]
+) -> PacketBuildOutcome
+    blocks?
+    crashes? Abort
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+{
+    // Collect all `.omg` files across application, foundation, subsystems, and bundled libraries.
+    let roots: [@[u8]; 6] = [
+        "source/application",
+        "source/foundation",
+        "source/subsystems",
+        "source/library/core",
+        "source/library/system",
+        "source/library/hardware"
+    ];
+    mutable all_files: |text_list|::TextList = |text_list|::text_list_create();
+    mutable errors: |text_list|::TextList = |text_list|::text_list_create();
+    blocks? gather_roots(@roots[..], 0u64, repository_root, @mutable all_files, @mutable errors);
+    |text_list|::text_list_release(move errors);
+
+    mutable file_index: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+    index_all_files(@all_files, 0u64, @mutable file_index);
+
+    mutable build_files: |text_list|::TextList = |text_list|::text_list_create();
+    mutable pkg_by_name: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+    mutable pkg_name_by_dir: |text_list|::StringMap = |text_list|::string_map_create();
+
+    let app_dir: |byte_buffer|::ByteBuffer = |host_io|::path_join(repository_root, "source/application");
+    let core_dir: |byte_buffer|::ByteBuffer = |host_io|::path_join(repository_root, "source/library/core");
+    let system_dir: |byte_buffer|::ByteBuffer = |host_io|::path_join(repository_root, "source/library/system");
+    let hardware_dir: |byte_buffer|::ByteBuffer = |host_io|::path_join(repository_root, "source/library/hardware");
+    let app_dir_s: @[u8] = |byte_buffer|::buffer_as_bytes(@app_dir);
+    let core_dir_s: @[u8] = |byte_buffer|::buffer_as_bytes(@core_dir);
+    let system_dir_s: @[u8] = |byte_buffer|::buffer_as_bytes(@system_dir);
+    let hardware_dir_s: @[u8] = |byte_buffer|::buffer_as_bytes(@hardware_dir);
+
+    |text_list|::string_map_set(@mutable pkg_name_by_dir, app_dir_s, "omega");
+    |text_list|::string_map_set(@mutable pkg_name_by_dir, core_dir_s, "omega_language_core");
+    |text_list|::string_map_set(@mutable pkg_name_by_dir, system_dir_s, "system");
+    |text_list|::string_map_set(@mutable pkg_name_by_dir, hardware_dir_s, "hardware");
+    blocks? index_package_manifests(@all_files, 0u64, @mutable build_files, @mutable pkg_by_name, @mutable pkg_name_by_dir);
+
+    let entry_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(repository_root, "source/application/alpha_main.omg");
+    let lookup: |dynamic_storage|::CountLookup = |dynamic_storage|::count_map_lookup(@file_index, |byte_buffer|::buffer_as_bytes(@entry_path));
+    transition lookup {
+        |dynamic_storage|::CountLookup::Missing ->
+            fail_missing_entry(
+                move entry_path,
+                move hardware_dir,
+                move system_dir,
+                move core_dir,
+                move app_dir,
+                move pkg_name_by_dir,
+                move pkg_by_name,
+                move build_files,
+                move file_index,
+                move all_files
+            ),
+        |dynamic_storage|::CountLookup::Found { value as entry_file_idx } ->
+            blocks? build_and_release(
+                entry_file_idx,
+                move entry_path,
+                move hardware_dir,
+                move system_dir,
+                move core_dir,
+                move app_dir,
+                move pkg_name_by_dir,
+                move pkg_by_name,
+                move build_files,
+                move file_index,
+                move all_files
+            )
+    }
+
+    machine fail_missing_entry(
+        entry_path: |byte_buffer|::ByteBuffer,
+        hardware_dir: |byte_buffer|::ByteBuffer,
+        system_dir: |byte_buffer|::ByteBuffer,
+        core_dir: |byte_buffer|::ByteBuffer,
+        app_dir: |byte_buffer|::ByteBuffer,
+        pkg_name_by_dir: |text_list|::StringMap,
+        pkg_by_name: |dynamic_storage|::CountMap,
+        build_files: |text_list|::TextList,
+        file_index: |dynamic_storage|::CountMap,
+        all_files: |text_list|::TextList
+    ) -> PacketBuildOutcome
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |byte_buffer|::buffer_release(move entry_path);
+        |byte_buffer|::buffer_release(move hardware_dir);
+        |byte_buffer|::buffer_release(move system_dir);
+        |byte_buffer|::buffer_release(move core_dir);
+        |byte_buffer|::buffer_release(move app_dir);
+        |text_list|::string_map_release(move pkg_name_by_dir);
+        |dynamic_storage|::count_map_release(move pkg_by_name);
+        |text_list|::text_list_release(move build_files);
+        |dynamic_storage|::count_map_release(move file_index);
+        |text_list|::text_list_release(move all_files);
+        PacketBuildOutcome::Failed {
+            message: |byte_buffer|::buffer_from_bytes("alpha-histogram: missing source/application/alpha_main.omg")
+        }
+    }
+
+    machine build_and_release(
+        entry_file_idx: u64,
+        entry_path: |byte_buffer|::ByteBuffer,
+        hardware_dir: |byte_buffer|::ByteBuffer,
+        system_dir: |byte_buffer|::ByteBuffer,
+        core_dir: |byte_buffer|::ByteBuffer,
+        app_dir: |byte_buffer|::ByteBuffer,
+        pkg_name_by_dir: |text_list|::StringMap,
+        pkg_by_name: |dynamic_storage|::CountMap,
+        build_files: |text_list|::TextList,
+        file_index: |dynamic_storage|::CountMap,
+        all_files: |text_list|::TextList
+    ) -> PacketBuildOutcome
+        blocks?
+        crashes? Abort
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let built_outcome: PacketBuildOutcome = blocks? build_from_entry(
+            @all_files,
+            @file_index,
+            @build_files,
+            @pkg_by_name,
+            @pkg_name_by_dir,
+            |byte_buffer|::buffer_as_bytes(@app_dir),
+            |byte_buffer|::buffer_as_bytes(@core_dir),
+            |byte_buffer|::buffer_as_bytes(@system_dir),
+            |byte_buffer|::buffer_as_bytes(@hardware_dir),
+            |byte_buffer|::buffer_as_bytes(@entry_path),
+            entry_file_idx
+        );
+        |byte_buffer|::buffer_release(move entry_path);
+        |byte_buffer|::buffer_release(move hardware_dir);
+        |byte_buffer|::buffer_release(move system_dir);
+        |byte_buffer|::buffer_release(move core_dir);
+        |byte_buffer|::buffer_release(move app_dir);
+        |text_list|::string_map_release(move pkg_name_by_dir);
+        |dynamic_storage|::count_map_release(move pkg_by_name);
+        |text_list|::text_list_release(move build_files);
+        |dynamic_storage|::count_map_release(move file_index);
+        |text_list|::text_list_release(move all_files);
+        move built_outcome
+    }
+
+    machine build_from_entry(
+        all_files: @|text_list|::TextList,
+        file_index: @|dynamic_storage|::CountMap,
+        build_files: @|text_list|::TextList,
+        pkg_by_name: @|dynamic_storage|::CountMap,
+        pkg_name_by_dir: @|text_list|::StringMap,
+        app_dir_s: @[u8],
+        core_dir_s: @[u8],
+        system_dir_s: @[u8],
+        hardware_dir_s: @[u8],
+        entry_slice: @[u8],
+        entry_file_idx: u64
+    ) -> PacketBuildOutcome
+        blocks?
+        crashes? Abort
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        mutable unit_queue: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+        |dynamic_storage|::count_map_set(@mutable unit_queue, entry_slice, entry_file_idx);
+
+        mutable pkg_dirs: |text_list|::TextList = |text_list|::text_list_create();
+        mutable pkg_dir_to_id: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+        |text_list|::text_list_append(@mutable pkg_dirs, app_dir_s);
+        |dynamic_storage|::count_map_set(@mutable pkg_dir_to_id, app_dir_s, 0u64);
+        |text_list|::text_list_append(@mutable pkg_dirs, core_dir_s);
+        |dynamic_storage|::count_map_set(@mutable pkg_dir_to_id, core_dir_s, 1u64);
+        |text_list|::text_list_append(@mutable pkg_dirs, system_dir_s);
+        |dynamic_storage|::count_map_set(@mutable pkg_dir_to_id, system_dir_s, 2u64);
+
+        mutable arena: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(1048576u64);
+        mutable unit_rows: |dynamic_buffer|::DynamicBuffer<UnitRow> = alloc_buf::<UnitRow>(256u64);
+        mutable unit_meta: |dynamic_buffer|::DynamicBuffer<UnitMeta> = alloc_buf::<UnitMeta>(256u64);
+        mutable unit_rel_paths: |text_list|::TextList = |text_list|::text_list_create();
+        mutable edge_rows: |dynamic_buffer|::DynamicBuffer<EdgeRow> = alloc_buf::<EdgeRow>(256u64);
+        mutable edge_seen: |text_list|::StringSet = |text_list|::string_set_create();
+
+        blocks? bfs_units(
+            all_files,
+            file_index,
+            build_files,
+            pkg_by_name,
+            app_dir_s,
+            core_dir_s,
+            system_dir_s,
+            hardware_dir_s,
+            @mutable unit_queue,
+            0u64,
+            @mutable pkg_dirs,
+            @mutable pkg_dir_to_id,
+            @mutable arena,
+            @mutable unit_rows,
+            @mutable unit_meta,
+            @mutable unit_rel_paths,
+            @mutable edge_rows,
+            @mutable edge_seen
+        );
+
+        mutable pkg_rows: |dynamic_buffer|::DynamicBuffer<PkgRow> = alloc_buf::<PkgRow>(64u64);
+        mutable pkg_names: |text_list|::TextList = |text_list|::text_list_create();
+        build_pkg_rows(@pkg_dirs, 0u64, core_dir_s, system_dir_s, pkg_name_by_dir, @mutable arena, @mutable pkg_rows, @mutable pkg_names);
+
+        let en: ArenaSpan = arena_put(@mutable arena, "entry_start");
+        let packet: |byte_buffer|::ByteBuffer = assemble_v3_packet(@pkg_rows, @edge_rows, @unit_rows, 0u32, en, |byte_buffer|::buffer_as_bytes(@arena));
+
+        |dynamic_buffer|::release::<PkgRow>(move pkg_rows);
+        |dynamic_buffer|::release::<EdgeRow>(move edge_rows);
+        |dynamic_buffer|::release::<UnitRow>(move unit_rows);
+        |text_list|::string_set_release(move edge_seen);
+        |dynamic_storage|::count_map_release(move pkg_dir_to_id);
+        |text_list|::text_list_release(move pkg_dirs);
+        |dynamic_storage|::count_map_release(move unit_queue);
+
+        PacketBuildOutcome::Ok {
+            built: AuditPacket {
+                packet: move packet,
+                arena: move arena,
+                pkg_names: move pkg_names,
+                unit_paths: move unit_rel_paths,
+                units: move unit_meta
+            }
+        }
+    }
+
+    machine gather_roots(
+        roots: @[@[u8]],
+        root_index: u64,
+        repo_root: @[u8],
+        files: @mutable |text_list|::TextList,
+        errs: @mutable |text_list|::TextList
+    )
+        requires root_index <= roots.length
+        blocks?
+        crashes? Abort
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    {
+        match root_index >= roots.length {
+            true -> {},
+            false -> {
+                let dir_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(repo_root, roots[root_index]);
+                blocks? |dynamic_storage|::collect_files_tree(|byte_buffer|::buffer_as_bytes(@dir_path), repo_root, ".omg", false, files, errs);
+                |byte_buffer|::buffer_release(move dir_path);
+            }
+        };
+        transition root_index >= roots.length {
+            true -> {},
+            false -> blocks? gather_roots(roots, root_index + 1u64, repo_root, files, errs)
+        }
+    }
+
+    machine index_all_files(
+        files: @|text_list|::TextList,
+        index: u64,
+        map: @mutable |dynamic_storage|::CountMap
+    )
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let total: u64 = |text_list|::text_list_count(files);
+        match index >= total {
+            true -> {},
+            false -> |dynamic_storage|::count_map_set(map, |text_list|::text_list_at(files, index), index)
+        };
+        transition index >= total {
+            true -> {},
+            false -> index_all_files(files, index +| 1u64, map)
+        }
+    }
+
+    machine index_package_manifests(
+        files: @|text_list|::TextList,
+        index: u64,
+        builds: @mutable |text_list|::TextList,
+        pkgs: @mutable |dynamic_storage|::CountMap,
+        names_by_dir: @mutable |text_list|::StringMap
+    )
+        blocks?
+        crashes? Abort
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let total: u64 = |text_list|::text_list_count(files);
+        match index >= total {
+            true -> {},
+            false -> {
+                let file_path: @[u8] = |text_list|::text_list_at(files, index);
+                match |byte_buffer|::bytes_ends_with(file_path, "/build.omg") {
+                    false -> {},
+                    true -> {
+                        |text_list|::text_list_append(builds, file_path);
+                        match blocks? |dynamic_storage|::read_file_bytes(file_path) {
+                            |host_io|::FileReadOutcome::Ok { contents } -> {
+                                let tokens: |text_list|::TextList = |subset|::import_tokens(|byte_buffer|::buffer_as_bytes(@contents));
+                                let pkg_dir: @[u8] = |dynamic_storage|::path_parent(file_path);
+                                record_manifest_name(@tokens, 0u64, index, pkg_dir, pkgs, names_by_dir);
+                                |text_list|::text_list_release(move tokens);
+                                |byte_buffer|::buffer_release(move contents);
+                            },
+                            |host_io|::FileReadOutcome::Missing -> {},
+                            |host_io|::FileReadOutcome::Failed { kind as _ } -> {}
+                        };
+                    }
+                };
+            }
+        };
+        transition index >= total {
+            true -> {},
+            false -> blocks? index_package_manifests(files, index +| 1u64, builds, pkgs, names_by_dir)
+        }
+    }
+
+    machine tok_eq(
+        tokens: @|text_list|::TextList,
+        idx: u64,
+        expected: @[u8]
+    ) -> bool8
+        reaches none
+    {
+        idx < |text_list|::text_list_count(tokens) && |byte_buffer|::bytes_equal(|text_list|::text_list_at(tokens, idx), expected)
+    }
+
+    machine record_manifest_name(
+        tokens: @|text_list|::TextList,
+        idx: u64,
+        file_idx: u64,
+        pkg_dir: @[u8],
+        pkgs: @mutable |dynamic_storage|::CountMap,
+        names_by_dir: @mutable |text_list|::StringMap
+    )
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let total: u64 = |text_list|::text_list_count(tokens);
+        let is_prod: bool8 = tok_eq(tokens, idx, "BuildProduct") && tok_eq(tokens, idx +| 1u64, "::") && (tok_eq(tokens, idx +| 2u64, "Package")
+            || tok_eq(tokens, idx +| 2u64, "Library") || tok_eq(tokens, idx +| 2u64, "Application")) && tok_eq(tokens, idx +| 3u64, "{") && tok_eq(
+            tokens,
+            idx +| 4u64,
+            "name"
+        ) && tok_eq(tokens, idx +| 5u64, ":") && (idx +| 6u64) < total;
+        match is_prod {
+            false -> {},
+            true -> {
+                let lit: @[u8] = |text_list|::text_list_at(tokens, idx +| 6u64);
+                match lit.length > 2u64 && lit[0] == 34u8 && lit[lit.length - 1u64] == 34u8 {
+                    true -> {
+                        let name: @[u8] = @lit[1..(lit.length - 1u64)];
+                        |dynamic_storage|::count_map_set(pkgs, name, file_idx);
+                        |text_list|::string_map_set(names_by_dir, pkg_dir, name);
+                    },
+                    false -> {}
+                };
+            }
+        };
+        transition idx >= total || is_prod {
+            true -> {},
+            false -> record_manifest_name(tokens, idx +| 1u64, file_idx, pkg_dir, pkgs, names_by_dir)
+        }
+    }
+
+    machine find_owner_pkg_dir<'view>(
+        builds: @|text_list|::TextList,
+        source_path: @'view [u8],
+        app_dir_s: @[u8],
+        core_dir_s: @[u8],
+        system_dir_s: @[u8],
+        hardware_dir_s: @[u8]
+    ) -> @'view [u8]
+        terminates?
+        reaches none
+    {
+        let best_len: u64 = match {
+            |byte_buffer|::bytes_starts_with(source_path, core_dir_s) && source_path.length > core_dir_s.length && |dynamic_storage|::is_path_separator(source_path[core_dir_s.length]) ->
+                core_dir_s.length,
+            |byte_buffer|::bytes_starts_with(source_path, system_dir_s) && source_path.length > system_dir_s.length && |dynamic_storage|::is_path_separator(source_path[system_dir_s.length]) ->
+                system_dir_s.length,
+            |byte_buffer|::bytes_starts_with(source_path, hardware_dir_s) && source_path.length > hardware_dir_s.length && |dynamic_storage|::is_path_separator(source_path[hardware_dir_s.length]) ->
+                hardware_dir_s.length,
+            _ -> {
+                let b_len: u64 = longest_build_parent(builds, source_path, 0u64, 0u64);
+                match b_len > 0u64 {
+                    true -> b_len,
+                    false ->
+                        match |byte_buffer|::bytes_starts_with(source_path, app_dir_s) && source_path.length > app_dir_s.length {
+                            true -> app_dir_s.length,
+                            false -> 0u64
+                        }
+                }
+            }
+        };
+        let clamped: u64 = |byte_buffer|::min_u64(best_len, source_path.length);
+        @source_path[0..clamped]
+    }
+
+    machine longest_build_parent(
+        builds: @|text_list|::TextList,
+        source_path: @[u8],
+        idx: u64,
+        best: u64
+    ) -> u64
+        terminates?
+        reaches none
+    {
+        let total: u64 = |text_list|::text_list_count(builds);
+        let outcome: u64 = match idx >= total {
+            true -> best,
+            false -> {
+                let bp: @[u8] = |text_list|::text_list_at(builds, idx);
+                let parent: @[u8] = |dynamic_storage|::path_parent(bp);
+                let owns: bool8 = parent.length > best && parent.length < source_path.length && |dynamic_storage|::is_path_separator(source_path[parent.length])
+                    && |byte_buffer|::bytes_starts_with(source_path, parent);
+                let next_best: u64 = match owns {
+                    true -> parent.length,
+                    false -> best
+                };
+                longest_build_parent(builds, source_path, idx +| 1u64, next_best)
+            }
+        };
+        outcome
+    }
+
+    machine intern_pkg_dir(
+        pkg_dir: @[u8],
+        pkg_dirs: @mutable |text_list|::TextList,
+        pkg_dir_to_id: @mutable |dynamic_storage|::CountMap
+    ) -> u64
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u64 = match |dynamic_storage|::count_map_lookup(pkg_dir_to_id, pkg_dir) {
+            |dynamic_storage|::CountLookup::Found { value } -> value,
+            |dynamic_storage|::CountLookup::Missing -> {
+                let next_id: u64 = |text_list|::text_list_count(pkg_dirs);
+                |text_list|::text_list_append(pkg_dirs, pkg_dir);
+                |dynamic_storage|::count_map_set(pkg_dir_to_id, pkg_dir, next_id);
+                next_id
+            }
+        };
+        outcome
+    }
+
+    machine collect_use_path(
+        tokens: @|text_list|::TextList,
+        start_idx: u64
+    ) -> |byte_buffer|::ByteBuffer
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buf: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(64u64);
+        append_use_path_tokens(tokens, start_idx, @mutable buf);
+        move buf
+    }
+
+    machine append_use_path_tokens(
+        tokens: @|text_list|::TextList,
+        idx: u64,
+        out: @mutable |byte_buffer|::ByteBuffer
+    )
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let total: u64 = |text_list|::text_list_count(tokens);
+        let done: bool8 = idx >= total || tok_eq(tokens, idx, ";") || tok_eq(tokens, idx, "as");
+        match done {
+            true -> {},
+            false -> |byte_buffer|::buffer_append_bytes(out, |text_list|::text_list_at(tokens, idx))
+        };
+        transition done {
+            true -> {},
+            false -> append_use_path_tokens(tokens, idx +| 1u64, out)
+        }
+    }
+
+    machine record_edge(
+        req_pkg_id: u64,
+        tgt_pkg_id: u64,
+        alias_name: @[u8],
+        arena: @mutable |byte_buffer|::ByteBuffer,
+        edge_rows: @mutable |dynamic_buffer|::DynamicBuffer<EdgeRow>,
+        edge_seen: @mutable |text_list|::StringSet
+    )
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable key: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(48u64);
+        |byte_buffer|::buffer_append_u64(@mutable key, req_pkg_id);
+        |byte_buffer|::buffer_append_byte(@mutable key, 58u8);
+        |byte_buffer|::buffer_append_bytes(@mutable key, alias_name);
+        let key_s: @[u8] = |byte_buffer|::buffer_as_bytes(@key);
+        match |text_list|::string_set_contains(edge_seen, key_s) {
+            true -> {},
+            false -> {
+                _ = |text_list|::string_set_insert(edge_seen, key_s);
+                let sp: ArenaSpan = arena_put(arena, alias_name);
+                push_item::<EdgeRow>(
+                    edge_rows,
+                    EdgeRow {
+                        req_pkg: to_u32_clamped(req_pkg_id),
+                        tgt_pkg: to_u32_clamped(tgt_pkg_id),
+                        alias_start: sp.start,
+                        alias_end: sp.end
+                    }
+                );
+            }
+        };
+        |byte_buffer|::buffer_release(move key);
+    }
+
+    machine scan_unit_uses(
+        all_files: @|text_list|::TextList,
+        file_index: @|dynamic_storage|::CountMap,
+        pkg_by_name: @|dynamic_storage|::CountMap,
+        cur_pkg_dir: @[u8],
+        cur_pkg_id: u64,
+        core_dir_s: @[u8],
+        system_dir_s: @[u8],
+        hardware_dir_s: @[u8],
+        tokens: @|text_list|::TextList,
+        idx: u64,
+        unit_queue: @mutable |dynamic_storage|::CountMap,
+        pkg_dirs: @mutable |text_list|::TextList,
+        pkg_dir_to_id: @mutable |dynamic_storage|::CountMap,
+        arena: @mutable |byte_buffer|::ByteBuffer,
+        edge_rows: @mutable |dynamic_buffer|::DynamicBuffer<EdgeRow>,
+        edge_seen: @mutable |text_list|::StringSet
+    )
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let total: u64 = |text_list|::text_list_count(tokens);
+        let next_idx: u64 = match idx >= total {
+            true -> total,
+            false ->
+                match !tok_eq(tokens, idx, "use") {
+                    true -> idx +| 1u64,
+                    false -> {
+                        let qualified: bool8 = tok_eq(tokens, idx +| 1u64, "{") && tok_eq(tokens, idx +| 3u64, "}") && tok_eq(tokens, idx +| 4u64, "/");
+                        match qualified {
+                            false -> {
+                                let rel_buf: |byte_buffer|::ByteBuffer = collect_use_path(tokens, idx +| 1u64);
+                                let full: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3(cur_pkg_dir, "/", |byte_buffer|::buffer_as_bytes(@rel_buf));
+                                enqueue_if_present(file_index, |byte_buffer|::buffer_as_bytes(@full), unit_queue);
+                                |byte_buffer|::buffer_release(move full);
+                                |byte_buffer|::buffer_release(move rel_buf);
+                                idx +| 1u64
+                            },
+                            true -> {
+                                let alias_name: @[u8] = |text_list|::text_list_at(tokens, idx +| 2u64);
+                                let qual_rel_buf: |byte_buffer|::ByteBuffer = collect_use_path(tokens, idx +| 5u64);
+                                handle_qualified_use(
+                                    all_files,
+                                    file_index,
+                                    pkg_by_name,
+                                    cur_pkg_id,
+                                    core_dir_s,
+                                    system_dir_s,
+                                    hardware_dir_s,
+                                    alias_name,
+                                    |byte_buffer|::buffer_as_bytes(@qual_rel_buf),
+                                    unit_queue,
+                                    pkg_dirs,
+                                    pkg_dir_to_id,
+                                    arena,
+                                    edge_rows,
+                                    edge_seen
+                                );
+                                |byte_buffer|::buffer_release(move qual_rel_buf);
+                                idx +| 5u64
+                            }
+                        }
+                    }
+                }
+        };
+        transition idx >= total || next_idx <= idx {
+            true -> {},
+            false ->
+                scan_unit_uses(
+                    all_files,
+                    file_index,
+                    pkg_by_name,
+                    cur_pkg_dir,
+                    cur_pkg_id,
+                    core_dir_s,
+                    system_dir_s,
+                    hardware_dir_s,
+                    tokens,
+                    next_idx,
+                    unit_queue,
+                    pkg_dirs,
+                    pkg_dir_to_id,
+                    arena,
+                    edge_rows,
+                    edge_seen
+                )
+        }
+    }
+
+    machine handle_qualified_use(
+        all_files: @|text_list|::TextList,
+        file_index: @|dynamic_storage|::CountMap,
+        pkg_by_name: @|dynamic_storage|::CountMap,
+        cur_pkg_id: u64,
+        core_dir_s: @[u8],
+        system_dir_s: @[u8],
+        hardware_dir_s: @[u8],
+        alias_name: @[u8],
+        raw_rel: @[u8],
+        unit_queue: @mutable |dynamic_storage|::CountMap,
+        pkg_dirs: @mutable |text_list|::TextList,
+        pkg_dir_to_id: @mutable |dynamic_storage|::CountMap,
+        arena: @mutable |byte_buffer|::ByteBuffer,
+        edge_rows: @mutable |dynamic_buffer|::DynamicBuffer<EdgeRow>,
+        edge_seen: @mutable |text_list|::StringSet
+    )
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match {
+            |byte_buffer|::bytes_equal(alias_name, "omega") -> {
+                let trimmed_rel: @[u8] = match |byte_buffer|::bytes_starts_with(raw_rel, "language/core/") && raw_rel.length >= 14u64 {
+                    true -> @raw_rel[14..raw_rel.length],
+                    false -> raw_rel
+                };
+                let full: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3(core_dir_s, "/", trimmed_rel);
+                enqueue_if_present(file_index, |byte_buffer|::buffer_as_bytes(@full), unit_queue);
+                |byte_buffer|::buffer_release(move full);
+            },
+            |byte_buffer|::bytes_equal(alias_name, "system") -> {
+                let tgt_id: u64 = intern_pkg_dir(system_dir_s, pkg_dirs, pkg_dir_to_id);
+                record_edge(cur_pkg_id, tgt_id, alias_name, arena, edge_rows, edge_seen);
+                let full: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3(system_dir_s, "/", raw_rel);
+                enqueue_if_present(file_index, |byte_buffer|::buffer_as_bytes(@full), unit_queue);
+                |byte_buffer|::buffer_release(move full);
+            },
+            |byte_buffer|::bytes_equal(alias_name, "hardware") -> {
+                let tgt_id: u64 = intern_pkg_dir(hardware_dir_s, pkg_dirs, pkg_dir_to_id);
+                record_edge(cur_pkg_id, tgt_id, alias_name, arena, edge_rows, edge_seen);
+                let full: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3(hardware_dir_s, "/", raw_rel);
+                enqueue_if_present(file_index, |byte_buffer|::buffer_as_bytes(@full), unit_queue);
+                |byte_buffer|::buffer_release(move full);
+            },
+            _ ->
+                match |dynamic_storage|::count_map_lookup(pkg_by_name, alias_name) {
+                    |dynamic_storage|::CountLookup::Missing -> {},
+                    |dynamic_storage|::CountLookup::Found { value as build_idx } -> {
+                        let tgt_dir: @[u8] = |dynamic_storage|::path_parent(|text_list|::text_list_at(all_files, build_idx));
+                        let tgt_id: u64 = intern_pkg_dir(tgt_dir, pkg_dirs, pkg_dir_to_id);
+                        record_edge(cur_pkg_id, tgt_id, alias_name, arena, edge_rows, edge_seen);
+                        let full: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3(tgt_dir, "/", raw_rel);
+                        enqueue_if_present(file_index, |byte_buffer|::buffer_as_bytes(@full), unit_queue);
+                        |byte_buffer|::buffer_release(move full);
+                    }
+                }
+        };
+    }
+
+    machine enqueue_if_present(
+        file_index: @|dynamic_storage|::CountMap,
+        full_path: @[u8],
+        unit_queue: @mutable |dynamic_storage|::CountMap
+    )
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match |dynamic_storage|::count_map_contains(unit_queue, full_path) {
+            true -> {},
+            false ->
+                match |dynamic_storage|::count_map_lookup(file_index, full_path) {
+                    |dynamic_storage|::CountLookup::Missing -> {},
+                    |dynamic_storage|::CountLookup::Found { value as fidx } -> |dynamic_storage|::count_map_set(unit_queue, full_path, fidx)
+                }
+        };
+    }
+
+    machine bfs_units(
+        all_files: @|text_list|::TextList,
+        file_index: @|dynamic_storage|::CountMap,
+        builds: @|text_list|::TextList,
+        pkg_by_name: @|dynamic_storage|::CountMap,
+        app_dir_s: @[u8],
+        core_dir_s: @[u8],
+        system_dir_s: @[u8],
+        hardware_dir_s: @[u8],
+        unit_queue: @mutable |dynamic_storage|::CountMap,
+        position: u64,
+        pkg_dirs: @mutable |text_list|::TextList,
+        pkg_dir_to_id: @mutable |dynamic_storage|::CountMap,
+        arena: @mutable |byte_buffer|::ByteBuffer,
+        unit_rows: @mutable |dynamic_buffer|::DynamicBuffer<UnitRow>,
+        unit_meta: @mutable |dynamic_buffer|::DynamicBuffer<UnitMeta>,
+        unit_rel_paths: @mutable |text_list|::TextList,
+        edge_rows: @mutable |dynamic_buffer|::DynamicBuffer<EdgeRow>,
+        edge_seen: @mutable |text_list|::StringSet
+    )
+        blocks?
+        crashes? Abort
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let finished: bool8 = position >= |dynamic_storage|::count_map_count(unit_queue);
+        match finished {
+            true -> {},
+            false -> {
+                let fidx: u64 = |dynamic_storage|::count_map_value_at(unit_queue, position);
+                let full_path: @[u8] = |text_list|::text_list_at(all_files, fidx);
+                let owner_dir: @[u8] = find_owner_pkg_dir(builds, full_path, app_dir_s, core_dir_s, system_dir_s, hardware_dir_s);
+                let pkg_id: u64 = intern_pkg_dir(owner_dir, pkg_dirs, pkg_dir_to_id);
+                let rel_unit: @[u8] = |dynamic_storage|::strip_repo_prefix(owner_dir, full_path);
+                match blocks? |dynamic_storage|::read_file_bytes(full_path) {
+                    |host_io|::FileReadOutcome::Ok { contents } -> {
+                        let raw_src: @[u8] = |byte_buffer|::buffer_as_bytes(@contents);
+                        let src_span: ArenaSpan = arena_put(arena, raw_src);
+                        let path_span: ArenaSpan = arena_put(arena, rel_unit);
+                        let path_idx: u64 = |text_list|::text_list_count(unit_rel_paths);
+                        |text_list|::text_list_append(unit_rel_paths, rel_unit);
+                        push_item::<UnitRow>(
+                            unit_rows,
+                            UnitRow {
+                                pkg_id: to_u32_clamped(pkg_id),
+                                src_start: src_span.start,
+                                src_end: src_span.end,
+                                path_start: path_span.start,
+                                path_end: path_span.end
+                            }
+                        );
+                        push_item::<UnitMeta>(
+                            unit_meta,
+                            UnitMeta {
+                                pkg_index: pkg_id,
+                                path_index: path_idx,
+                                source_start: src_span.start,
+                                source_end: src_span.end
+                            }
+                        );
+                        let tokens: |text_list|::TextList = |subset|::import_tokens(raw_src);
+                        scan_unit_uses(
+                            all_files,
+                            file_index,
+                            pkg_by_name,
+                            owner_dir,
+                            pkg_id,
+                            core_dir_s,
+                            system_dir_s,
+                            hardware_dir_s,
+                            @tokens,
+                            0u64,
+                            unit_queue,
+                            pkg_dirs,
+                            pkg_dir_to_id,
+                            arena,
+                            edge_rows,
+                            edge_seen
+                        );
+                        |text_list|::text_list_release(move tokens);
+                        |byte_buffer|::buffer_release(move contents);
+                    },
+                    |host_io|::FileReadOutcome::Missing -> {},
+                    |host_io|::FileReadOutcome::Failed { kind as _ } -> {}
+                };
+            }
+        };
+        transition finished {
+            true -> {},
+            false ->
+                blocks? bfs_units(
+                    all_files,
+                    file_index,
+                    builds,
+                    pkg_by_name,
+                    app_dir_s,
+                    core_dir_s,
+                    system_dir_s,
+                    hardware_dir_s,
+                    unit_queue,
+                    position +| 1u64,
+                    pkg_dirs,
+                    pkg_dir_to_id,
+                    arena,
+                    unit_rows,
+                    unit_meta,
+                    unit_rel_paths,
+                    edge_rows,
+                    edge_seen
+                )
+        }
+    }
+
+    machine build_pkg_rows(
+        pkg_dirs: @|text_list|::TextList,
+        idx: u64,
+        core_dir_s: @[u8],
+        system_dir_s: @[u8],
+        names_by_dir: @|text_list|::StringMap,
+        arena: @mutable |byte_buffer|::ByteBuffer,
+        pkg_rows: @mutable |dynamic_buffer|::DynamicBuffer<PkgRow>,
+        pkg_names: @mutable |text_list|::TextList
+    )
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let total: u64 = |text_list|::text_list_count(pkg_dirs);
+        match idx >= total {
+            true -> {},
+            false -> {
+                let pdir: @[u8] = |text_list|::text_list_at(pkg_dirs, idx);
+                let pname: @[u8] = match |text_list|::string_map_get(names_by_dir, pdir) {
+                    |text_list|::StringMapLookup::Found { value } -> value,
+                    |text_list|::StringMapLookup::Missing -> |dynamic_storage|::path_file_name(pdir)
+                };
+                let role: u32 = match {
+                    |byte_buffer|::bytes_equal(pdir, core_dir_s) -> 1u32,
+                    |byte_buffer|::bytes_equal(pdir, system_dir_s) -> 2u32,
+                    _ -> 0u32
+                };
+                let ns: ArenaSpan = arena_put(arena, pname);
+                push_item::<PkgRow>(pkg_rows, PkgRow { name_start: ns.start, name_end: ns.end, role: role });
+                |text_list|::text_list_append(pkg_names, pname);
+            }
+        };
+        transition idx >= total {
+            true -> {},
+            false -> build_pkg_rows(pkg_dirs, idx +| 1u64, core_dir_s, system_dir_s, names_by_dir, arena, pkg_rows, pkg_names)
+        }
+    }
+}
+
+machine write_summary_report(
+    built: @AuditPacket,
+    decoded: @DecodedAudit,
+    max_entries: u64
+)
+    crashes? Abort
+    terminates?
+    reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory
+{
+    let total_units: u64 = |dynamic_buffer|::len::<UnitMeta>(@built.units);
+    let arena_bytes: @[u8] = |byte_buffer|::buffer_as_bytes(@built.arena);
+    mutable header: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes("Omega-in-Epsilon v3 audit: ");
+    |byte_buffer|::buffer_append_u64(@mutable header, decoded.failure_count as u64);
+    |byte_buffer|::buffer_append_bytes(@mutable header, " unique failure(s) (overflow=");
+    |byte_buffer|::buffer_append_u64(@mutable header, decoded.overflow_count as u64);
+    |byte_buffer|::buffer_append_bytes(@mutable header, ") across ");
+    |byte_buffer|::buffer_append_u64(@mutable header, total_units);
+    |byte_buffer|::buffer_append_bytes(@mutable header, " units (");
+    |byte_buffer|::buffer_append_u64(@mutable header, arena_bytes.length);
+    |byte_buffer|::buffer_append_bytes(@mutable header, " B)");
+    |stdout_console|::Console::write_line(|byte_buffer|::buffer_as_bytes(@header));
+    |byte_buffer|::buffer_release(move header);
+
+    mutable phase_counts: [u64; 9] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    count_phases(@decoded.records, 0u64, @mutable phase_counts[..]);
+    |stdout_console|::Console::write_line("\nBy phase:");
+    print_phase_counts(@phase_counts[..], 0u64);
+
+    let rec_count: u64 = |dynamic_buffer|::len::<AuditRecord>(@decoded.records);
+    let show_count: u64 = |byte_buffer|::min_u64(rec_count, max_entries);
+    match show_count > 0u64 {
+        false -> {},
+        true -> {
+            |stdout_console|::Console::write_line("\nFailures:");
+            print_records(built, @decoded.records, 0u64, show_count);
+        }
+    };
+
+    machine count_phases(
+        records: @|dynamic_buffer|::DynamicBuffer<AuditRecord>,
+        index: u64,
+        counts: @mutable [u64]
+    )
+        terminates?
+        reaches none
+    {
+        let slice: @[AuditRecord] = |dynamic_buffer|::as_slice::<AuditRecord>(records);
+        match index >= slice.length {
+            true -> {},
+            false -> {
+                let rec: AuditRecord = slice[index];
+                let bucket: u64 = match (rec.phase as u64) < counts.length {
+                    true -> rec.phase as u64,
+                    false -> 0u64
+                };
+                match bucket < counts.length {
+                    true -> {
+                        counts[bucket] = counts[bucket] +| 1u64;
+                    },
+                    false -> {}
+                };
+            }
+        };
+        transition index >= slice.length {
+            true -> {},
+            false -> count_phases(records, index +| 1u64, counts)
+        }
+    }
+
+    machine print_phase_counts(
+        counts: @[u64],
+        phase_idx: u64
+    )
+        crashes? Abort
+        terminates?
+        reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory
+    {
+        match phase_idx >= counts.length {
+            true -> {},
+            false ->
+                match counts[phase_idx] == 0u64 {
+                    true -> {},
+                    false -> {
+                        mutable line: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes("  ");
+                        |byte_buffer|::buffer_append_u64(@mutable line, counts[phase_idx]);
+                        |byte_buffer|::buffer_append_bytes(@mutable line, "  ");
+                        |byte_buffer|::buffer_append_bytes(@mutable line, phase_name(to_u32_clamped(phase_idx)));
+                        |stdout_console|::Console::write_line(|byte_buffer|::buffer_as_bytes(@line));
+                        |byte_buffer|::buffer_release(move line);
+                    }
+                }
+        };
+        transition phase_idx >= counts.length {
+            true -> {},
+            false -> print_phase_counts(counts, phase_idx +| 1u64)
+        }
+    }
+
+    machine print_records(
+        packet_info: @AuditPacket,
+        records: @|dynamic_buffer|::DynamicBuffer<AuditRecord>,
+        index: u64,
+        limit: u64
+    )
+        crashes? Abort
+        terminates?
+        reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory
+    {
+        let arena_view: @[u8] = |byte_buffer|::buffer_as_bytes(@packet_info.arena);
+        let rec_slice: @[AuditRecord] = |dynamic_buffer|::as_slice::<AuditRecord>(records);
+        let unit_slice: @[UnitMeta] = |dynamic_buffer|::as_slice::<UnitMeta>(@packet_info.units);
+        match index >= limit || index >= rec_slice.length {
+            true -> {},
+            false -> {
+                let rec: AuditRecord = rec_slice[index];
+                mutable line: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes("  [");
+                |byte_buffer|::buffer_append_bytes(@mutable line, phase_name(rec.phase));
+                |byte_buffer|::buffer_append_byte(@mutable line, 58u8);
+                |byte_buffer|::buffer_append_bytes(@mutable line, rc_name(rec.rc));
+                |byte_buffer|::buffer_append_bytes(@mutable line, "] ");
+                match find_unit_for_coord(@packet_info.units, rec.coord) {
+                    UnitLookup::NotFound -> {
+                        |byte_buffer|::buffer_append_bytes(@mutable line, "<global> coord=");
+                        |byte_buffer|::buffer_append_u64(@mutable line, rec.coord as u64);
+                    },
+                    UnitLookup::Found { index as unit_idx } ->
+                        match unit_idx < unit_slice.length {
+                            false -> {},
+                            true -> {
+                                let meta: UnitMeta = unit_slice[unit_idx];
+                                let ss: u64 = meta.source_start as u64;
+                                let se: u64 = |byte_buffer|::min_u64(meta.source_end as u64, arena_view.length);
+                                |byte_buffer|::buffer_append_bytes(@mutable line, |text_list|::text_list_at(@packet_info.pkg_names, meta.pkg_index));
+                                |byte_buffer|::buffer_append_byte(@mutable line, 47u8);
+                                |byte_buffer|::buffer_append_bytes(@mutable line, |text_list|::text_list_at(@packet_info.unit_paths, meta.path_index));
+                                match ss <= se && (rec.coord as u64) >= ss {
+                                    false -> {},
+                                    true -> {
+                                        let unit_src: @[u8] = @arena_view[ss..se];
+                                        let loc: CoordLocation = resolve_coord_line_col(unit_src, (rec.coord as u64) -| ss);
+                                        |byte_buffer|::buffer_append_byte(@mutable line, 58u8);
+                                        |byte_buffer|::buffer_append_u64(@mutable line, loc.line);
+                                        |byte_buffer|::buffer_append_byte(@mutable line, 58u8);
+                                        |byte_buffer|::buffer_append_u64(@mutable line, loc.col);
+                                        |byte_buffer|::buffer_append_bytes(@mutable line, "  ");
+                                        match loc.line_start <= loc.line_end && loc.line_end <= unit_src.length {
+                                            true ->
+                                                |byte_buffer|::buffer_append_bytes(
+                                                    @mutable line,
+                                                    |byte_buffer|::trim_ascii_bytes(@unit_src[loc.line_start..loc.line_end])
+                                                ),
+                                            false -> {}
+                                        };
+                                    }
+                                };
+                            }
+                        }
+                };
+                |stdout_console|::Console::write_line(|byte_buffer|::buffer_as_bytes(@line));
+                |byte_buffer|::buffer_release(move line);
+            }
+        };
+        transition index >= limit {
+            true -> {},
+            false -> print_records(packet_info, records, index +| 1u64, limit)
+        }
+    }
+}
+
+machine parse_options(
+    arguments: @|text_list|::TextList,
+    start_index: u64
+) -> CliOptions
+    terminates?
+    reaches none
+{
+    let init: CliOptions = CliOptions {
+        show_help: false,
+        self_test: false,
+        has_constructor: false,
+        constructor_index: 0u64,
+        has_root: false,
+        root_index: 0u64,
+        has_from_bin: false,
+        from_bin_index: 0u64,
+        max_entries: DEFAULT_MAX_ENTRIES,
+        timeout_seconds: DEFAULT_TIMEOUT_SECONDS,
+        invalid: false
+    };
+    step(arguments, start_index, init)
+
+    machine step(
+        args: @|text_list|::TextList,
+        idx: u64,
+        cur: CliOptions
+    ) -> CliOptions
+        terminates?
+        reaches none
+    {
+        let total: u64 = |text_list|::text_list_count(args);
+        let outcome: CliOptions = match idx >= total || cur.invalid {
+            true -> cur,
+            false -> {
+                let arg: @[u8] = |text_list|::text_list_at(args, idx);
+                let has_val: bool8 = (idx +| 1u64) < total;
+                mutable updated: CliOptions = cur;
+                match {
+                    |byte_buffer|::bytes_equal(arg, "-h") || |byte_buffer|::bytes_equal(arg, "--help") -> {
+                        updated.show_help = true;
+                        step(args, idx +| 1u64, updated)
+                    },
+                    |byte_buffer|::bytes_equal(arg, "--self-test") -> {
+                        updated.self_test = true;
+                        step(args, idx +| 1u64, updated)
+                    },
+                    |byte_buffer|::bytes_equal(arg, "--constructor") && has_val -> {
+                        updated.has_constructor = true;
+                        updated.constructor_index = idx +| 1u64;
+                        step(args, idx +| 2u64, updated)
+                    },
+                    |byte_buffer|::bytes_equal(arg, "--root") && has_val -> {
+                        updated.has_root = true;
+                        updated.root_index = idx +| 1u64;
+                        step(args, idx +| 2u64, updated)
+                    },
+                    |byte_buffer|::bytes_equal(arg, "--from-bin") && has_val -> {
+                        updated.has_from_bin = true;
+                        updated.from_bin_index = idx +| 1u64;
+                        step(args, idx +| 2u64, updated)
+                    },
+                    |byte_buffer|::bytes_equal(arg, "--max-entries") && has_val ->
+                        match |byte_buffer|::parse_u64_decimal(|text_list|::text_list_at(args, idx +| 1u64)) {
+                            |byte_buffer|::ParsedU64::Ok { value } -> {
+                                updated.max_entries = value;
+                                step(args, idx +| 2u64, updated)
+                            },
+                            |byte_buffer|::ParsedU64::Invalid -> {
+                                updated.invalid = true;
+                                updated
+                            }
+                        },
+                    |byte_buffer|::bytes_equal(arg, "--timeout-seconds") && has_val ->
+                        match |byte_buffer|::parse_u64_decimal(|text_list|::text_list_at(args, idx +| 1u64)) {
+                            |byte_buffer|::ParsedU64::Ok { value } -> {
+                                updated.timeout_seconds = value;
+                                step(args, idx +| 2u64, updated)
+                            },
+                            |byte_buffer|::ParsedU64::Invalid -> {
+                                updated.invalid = true;
+                                updated
+                            }
+                        },
+                    _ -> {
+                        updated.invalid = true;
+                        updated
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine verify_self_test_result(
+    built: @AuditPacket,
+    decoded: @DecodedAudit
+) -> bool8
+    terminates?
+    reaches none
+{
+    let rec_slice: @[AuditRecord] = |dynamic_buffer|::as_slice::<AuditRecord>(@decoded.records);
+    let count_ok: bool8 = decoded.valid && decoded.failure_count == 3u32 && rec_slice.length == 3u64;
+    let outcome: bool8 = match count_ok {
+        false -> false,
+        true -> {
+            let arena_view: @[u8] = |byte_buffer|::buffer_as_bytes(@built.arena);
+            let r0: AuditRecord = rec_slice[0];
+            let r1: AuditRecord = rec_slice[1];
+            let r2: AuditRecord = rec_slice[2];
+            line_for_coord(built, arena_view, r0.coord) == 2u64 && line_for_coord(built, arena_view, r1.coord) == 5u64 && line_for_coord(
+                built,
+                arena_view,
+                r2.coord
+            ) == 8u64
+        }
+    };
+    outcome
+
+    machine line_for_coord(
+        packet_info: @AuditPacket,
+        arena_view: @[u8],
+        coord: u32
+    ) -> u64
+        terminates?
+        reaches none
+    {
+        let unit_slice: @[UnitMeta] = |dynamic_buffer|::as_slice::<UnitMeta>(@packet_info.units);
+        let outcome: u64 = match find_unit_for_coord(@packet_info.units, coord) {
+            UnitLookup::NotFound -> 0u64,
+            UnitLookup::Found { index as uidx } ->
+                match uidx < unit_slice.length {
+                    false -> 0u64,
+                    true -> {
+                        let meta: UnitMeta = unit_slice[uidx];
+                        let ss: u64 = meta.source_start as u64;
+                        let se: u64 = |byte_buffer|::min_u64(meta.source_end as u64, arena_view.length);
+                        match ss <= se && (coord as u64) >= ss {
+                            false -> 0u64,
+                            true -> resolve_coord_line_col(@arena_view[ss..se], (coord as u64) -| ss).line
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+public machine run_cli(
+    arguments: @|text_list|::TextList,
+    start_index: u64
+) -> i32
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let options: CliOptions = parse_options(arguments, start_index);
+    let outcome: i32 = match {
+        options.show_help -> {
+            |stdout_console|::Console::write_line("usage: xtask alpha-histogram --constructor <path> [--root <dir>] [--max-entries <N>] [--timeout-seconds <N>] [--self-test]");
+            0
+        },
+        options.invalid || !options.has_constructor -> {
+            |stderr_console|::ErrorConsole::write_line("alpha-histogram: expected --constructor <path> [--root <dir>] [--max-entries <N>] [--timeout-seconds <N>] [--self-test]");
+            2
+        },
+        _ -> {
+            let constructor_path: @[u8] = |text_list|::text_list_at(arguments, options.constructor_index);
+            match options.self_test {
+                true -> {
+                    let built: AuditPacket = build_self_test_packet();
+                    let code: i32 = blocks? execute_and_report(constructor_path, @built, options, true);
+                    audit_packet_release(move built);
+                    code
+                },
+                false -> blocks? run_repo_audit(constructor_path, arguments, options)
+            }
+        }
+    };
+    outcome
+
+    machine run_repo_audit(
+        constructor_path: @[u8],
+        arguments: @|text_list|::TextList,
+        options: CliOptions
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        transition options.has_root {
+            true -> blocks? run_explicit_root(constructor_path, arguments, options),
+            false -> blocks? run_discovered_root(constructor_path, options)
+        }
+    }
+
+    machine run_explicit_root(
+        constructor_path: @[u8],
+        arguments: @|text_list|::TextList,
+        options: CliOptions
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let root_arg: @[u8] = |text_list|::text_list_at(arguments, options.root_index);
+        blocks? run_for_root(constructor_path, root_arg, options)
+    }
+
+    machine run_discovered_root(
+        constructor_path: @[u8],
+        options: CliOptions
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let discovered: |dynamic_storage|::WorkspaceDiscoveryOutcome = blocks? |dynamic_storage|::discover_workspace_root();
+        transition move discovered {
+            |dynamic_storage|::WorkspaceDiscoveryOutcome::NotFound -> fail_no_root(),
+            |dynamic_storage|::WorkspaceDiscoveryOutcome::GitCheckoutNotWorkspace { root_path } -> fail_not_workspace(move root_path),
+            |dynamic_storage|::WorkspaceDiscoveryOutcome::Found { root_path as repo_root } ->
+                blocks? run_for_owned_root(constructor_path, move repo_root, options)
+        }
+    }
+
+    machine fail_no_root(
+    ) -> i32
+        reaches |process_authority|::StandardError
+    {
+        |stderr_console|::ErrorConsole::write_line("alpha-histogram: could not locate repository root");
+        2
+    }
+
+    machine fail_not_workspace(
+        root_path: |byte_buffer|::ByteBuffer
+    ) -> i32
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+    {
+        |byte_buffer|::buffer_release(move root_path);
+        |stderr_console|::ErrorConsole::write_line("alpha-histogram: git checkout is not an Omega workspace");
+        2
+    }
+
+    machine run_for_owned_root(
+        constructor_path: @[u8],
+        repo_root: |byte_buffer|::ByteBuffer,
+        options: CliOptions
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let code: i32 = blocks? run_for_root(constructor_path, |byte_buffer|::buffer_as_bytes(@repo_root), options);
+        |byte_buffer|::buffer_release(move repo_root);
+        code
+    }
+
+    machine run_for_root(
+        constructor_path: @[u8],
+        repo_root: @[u8],
+        options: CliOptions
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let packet_res: PacketBuildOutcome = blocks? build_packet_from_repo(repo_root);
+        transition move packet_res {
+            PacketBuildOutcome::Failed { message } -> fail_packet_build(move message),
+            PacketBuildOutcome::Ok { built } -> blocks? run_built_packet(constructor_path, move built, options)
+        }
+    }
+
+    machine fail_packet_build(
+        message: |byte_buffer|::ByteBuffer
+    ) -> i32
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+    {
+        |stderr_console|::ErrorConsole::write_line(|byte_buffer|::buffer_as_bytes(@message));
+        |byte_buffer|::buffer_release(move message);
+        2
+    }
+
+    machine run_built_packet(
+        constructor_path: @[u8],
+        built: AuditPacket,
+        options: CliOptions
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let code: i32 = blocks? execute_and_report(constructor_path, @built, options, false);
+        audit_packet_release(move built);
+        code
+    }
+
+    machine execute_and_report(
+        constructor_path: @[u8],
+        built: @AuditPacket,
+        options: CliOptions,
+        is_self_test: bool8
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let empty_args: [@[u8]; 0] = [];
+        let empty_env: [@[u8]; 0] = [];
+        let timeout_ms: u64 = options.timeout_seconds *| 1000u64;
+        let result: |process|::CommandResult = blocks? |process|::run_captured_with_stdin(
+            constructor_path,
+            @empty_args[..],
+            ".",
+            @empty_env[..],
+            |byte_buffer|::buffer_as_bytes(@built.packet),
+            timeout_ms
+        );
+        let outcome: i32 = match !result.spawned || result.timed_out {
+            true -> {
+                |stderr_console|::ErrorConsole::write_line("alpha-histogram: failed to run constructor or timed out");
+                2
+            },
+            false -> {
+                let decoded: DecodedAudit = decode_audit_output(|process|::command_result_stdout(@result), u32_to_i32_clamped(result.exit_code));
+                let code: i32 = match !decoded.valid {
+                    true -> {
+                        |stderr_console|::ErrorConsole::write_line("alpha-histogram: invalid or truncated v3 audit response");
+                        2
+                    },
+                    false ->
+                        match is_self_test {
+                            true ->
+                                match verify_self_test_result(built, @decoded) {
+                                    true -> {
+                                        |stdout_console|::Console::write_line("alpha-histogram self-test: PASS (collected all 3 failures at lines 2, 5, 8)");
+                                        0
+                                    },
+                                    false -> {
+                                        write_summary_report(built, @decoded, options.max_entries);
+                                        |stderr_console|::ErrorConsole::write_line("alpha-histogram self-test: FAIL");
+                                        1
+                                    }
+                                },
+                            false -> {
+                                write_summary_report(built, @decoded, options.max_entries);
+                                match decoded.failure_count == 0u32 {
+                                    true -> 0,
+                                    false -> 1
+                                }
+                            }
+                        }
+                };
+                decoded_audit_release(move decoded);
+                code
+            }
+        };
+        |process|::command_result_release(move result);
+        outcome
+    }
+}

@@ -1,5 +1,6 @@
 // Registered unit tests for `tools/xtask` (`omega run --tests --exclude-tag host tools/xtask/build.omg`).
 
+use bootstrap_tools/alpha_histogram.omg;
 use bootstrap_tools/gamma_invoke.omg;
 use bootstrap_tools/rust_producer_omission.omg as omission;
 use bootstrap_tools/source_closure.omg as closure;
@@ -54,10 +55,13 @@ public machine test_usage_text_uses_psi_not_terminal_psi()
     let has_psi: bool8 = |byte_buffer|::bytes_contains(text, "Psi");
     let has_terminal_psi: bool8 = |byte_buffer|::bytes_contains(text, "Terminal Psi");
     let has_alpha_forge: bool8 = |byte_buffer|::bytes_contains(text, "alpha-forge");
+    let has_alpha_histogram: bool8 = |byte_buffer|::bytes_contains(text, "alpha-histogram");
+    let has_alpha_subset: bool8 = |byte_buffer|::bytes_contains(text, "alpha-subset");
     let has_gamma_invoke: bool8 = |byte_buffer|::bytes_contains(text, "gamma-invoke");
     let has_source_closure: bool8 = |byte_buffer|::bytes_contains(text, "source-closure");
     let has_omission: bool8 = |byte_buffer|::bytes_contains(text, "rust-producer-omission");
-    require_true(has_psi && !has_terminal_psi && has_alpha_forge && has_gamma_invoke && has_source_closure && has_omission);
+    require_true(has_psi && !has_terminal_psi && has_alpha_forge && has_alpha_histogram && has_alpha_subset && has_gamma_invoke && has_source_closure
+        && has_omission);
 }
 
 public machine test_bytes_and_sha256_helpers()
@@ -1010,4 +1014,39 @@ public machine test_json_unicode_escape_and_array_iteration()
         };
         outcome
     }
+}
+
+public machine test_alpha_histogram_packet_and_decode()
+    satisfies Suite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let built: |alpha_histogram|::AuditPacket = |alpha_histogram|::build_self_test_packet();
+    let pkt: @[u8] = |byte_buffer|::buffer_as_bytes(@built.packet);
+    require_true(pkt.length > 36u64);
+    require_true(|alpha_histogram|::read_u32_le(pkt, 0u64) == 0u32);
+    require_true(|alpha_histogram|::read_u32_le(pkt, 4u64) == 3u32);
+    require_true(|alpha_histogram|::read_u32_le(pkt, 8u64) == 2u32);
+    require_true(|alpha_histogram|::read_u32_le(pkt, 16u64) == 2u32);
+    |alpha_histogram|::audit_packet_release(move built);
+
+    mutable raw: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(64u64);
+    |byte_buffer|::buffer_append_byte(@mutable raw, 0u8);
+    |alpha_histogram|::append_u32_le(@mutable raw, 2u32);
+    |alpha_histogram|::append_u32_le(@mutable raw, 1u32);
+    |alpha_histogram|::append_u32_le(@mutable raw, 0u32);
+    |alpha_histogram|::append_u32_le(@mutable raw, 7u32);
+    |alpha_histogram|::append_u32_le(@mutable raw, 1u32);
+    |alpha_histogram|::append_u32_le(@mutable raw, 42u32);
+    let decoded: |alpha_histogram|::DecodedAudit = |alpha_histogram|::decode_audit_output(|byte_buffer|::buffer_as_bytes(@raw), 2);
+    require_true(decoded.valid && decoded.exit_code == 2 && decoded.failure_count == 1u32 && decoded.overflow_count == 0u32);
+    |alpha_histogram|::decoded_audit_release(move decoded);
+    |byte_buffer|::buffer_release(move raw);
+
+    let loc: |alpha_histogram|::CoordLocation = |alpha_histogram|::resolve_coord_line_col("first\nsecond\nthird", 8u64);
+    require_true(loc.line == 2u64 && loc.col == 3u64);
+    require_true(|byte_buffer|::bytes_equal(|alpha_histogram|::phase_name(7u32), "machine_bodies"));
+    require_true(|byte_buffer|::bytes_equal(|alpha_histogram|::rc_name(2u32), "Incomplete"));
 }

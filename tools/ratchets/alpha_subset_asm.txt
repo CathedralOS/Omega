@@ -1,5 +1,5 @@
 # Audited `asm machine` leaf files reachable from `source/application/alpha_main.omg`.
-# Checked by `python3 tools/bootstrap/check_alpha_subset.py`.
+# Checked by `./target/release/xtask alpha-subset` (and `xtask check-rules`).
 # Entries may only be removed or sealed in `Omega-in-Epsilon` (`bootstrap/omega/`).
 # Do not add new `asm machine` files to `source/application/` or `source/subsystems/compiler/`.
 source/library/core/cryptography/blake3.omg
