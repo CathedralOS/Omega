@@ -394,6 +394,131 @@ pub fn decode_join_witness_blob(
     })
 }
 
+/// Compresses one machine's Pass 1 verified `(goal, used_assumptions, used_axioms)`
+/// judgments into a deduplicated proposition-pool blob (no `ProofNode` AST and
+/// no oracle bitstream) for fail-closed Pass 2 `EvidenceMode::None` carry.
+pub fn encode_verified_goals_blob(
+    entries: &[(&Proposition, &[Proposition], &[Proposition])],
+) -> Option<Vec<u8>> {
+    if entries.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut pool = PropositionBytePool::with_capacity(
+        entries.len().saturating_mul(3),
+        entries.len().saturating_mul(96),
+    );
+    let mut next_expected_new_id = 0usize;
+    let mut body = Writer::with_capacity(entries.len().saturating_mul(16).max(64));
+    let mut prop_bytes = Vec::with_capacity(128);
+    let mut intern_prop =
+        |proposition: &Proposition, pool: &mut PropositionBytePool| -> Result<usize, CodecError> {
+            prop_bytes.clear();
+            let mut prop_writer = Writer::with_bytes(std::mem::take(&mut prop_bytes));
+            let write_result = write_compact_proposition(&mut prop_writer, proposition);
+            prop_bytes = prop_writer.finish();
+            write_result?;
+            pool.intern(&prop_bytes)
+        };
+
+    write_usize(&mut body, entries.len()).ok()?;
+    let mut previous_assumptions: Vec<usize> = Vec::new();
+    let mut previous_axioms: Vec<usize> = Vec::new();
+    let mut scratch_indices: Vec<usize> = Vec::new();
+    for &(goal, assumptions, axioms) in entries {
+        let goal_index = intern_prop(goal, &mut pool).ok()?;
+        write_hybrid_pool_index(&mut body, goal_index, &mut next_expected_new_id).ok()?;
+
+        scratch_indices.clear();
+        scratch_indices.reserve(assumptions.len());
+        for assumption in assumptions {
+            scratch_indices.push(intern_prop(assumption, &mut pool).ok()?);
+        }
+        write_hypothesis_pool_refs_from_indices(
+            &mut body,
+            &scratch_indices,
+            &mut next_expected_new_id,
+            &mut previous_assumptions,
+        )
+        .ok()?;
+
+        scratch_indices.clear();
+        scratch_indices.reserve(axioms.len());
+        for axiom in axioms {
+            scratch_indices.push(intern_prop(axiom, &mut pool).ok()?);
+        }
+        write_hypothesis_pool_refs_from_indices(
+            &mut body,
+            &scratch_indices,
+            &mut next_expected_new_id,
+            &mut previous_axioms,
+        )
+        .ok()?;
+    }
+
+    let body_bytes = body.finish();
+    let mut output = Writer::with_capacity(pool.raw_bytes().len() + body_bytes.len() + 16);
+    write_usize(&mut output, pool.len()).ok()?;
+    output.bytes(pool.raw_bytes());
+    output.bytes(&body_bytes);
+    Some(output.finish())
+}
+
+/// Decodes one machine's compressed Pass 1 verified-goal blob produced by
+/// [`encode_verified_goals_blob`], failing closed (`None`) on any malformed data.
+pub fn decode_verified_goals_blob(
+    blob: &[u8],
+) -> Option<Vec<(Proposition, Vec<Proposition>, Vec<Proposition>)>> {
+    if blob.is_empty() {
+        return Some(Vec::new());
+    }
+    with_seal_decode_scratch(|scratch| {
+        let mut reader = Reader::new_untracked(blob);
+        let pool = decode_proposition_pool(&mut reader, scratch).ok()?;
+        let pool_len = pool.propositions.len();
+        let mut next_expected_new_id = 0usize;
+
+        let entry_count = read_bounded_count(&mut reader, 3).ok()?;
+        let mut decoded = Vec::with_capacity(entry_count);
+        let mut previous_assumptions: Vec<usize> = Vec::new();
+        let mut previous_axioms: Vec<usize> = Vec::new();
+        for _ in 0..entry_count {
+            let goal_index =
+                read_hybrid_pool_index(&mut reader, pool_len, &mut next_expected_new_id).ok()?;
+            let goal = pool.propositions[goal_index].clone();
+
+            let assumption_indices = read_hypothesis_pool_refs(
+                &mut reader,
+                pool_len,
+                &mut next_expected_new_id,
+                &mut previous_assumptions,
+            )
+            .ok()?;
+            let assumptions: Vec<Proposition> = assumption_indices
+                .into_iter()
+                .map(|index| pool.propositions[index].clone())
+                .collect();
+
+            let axiom_indices = read_hypothesis_pool_refs(
+                &mut reader,
+                pool_len,
+                &mut next_expected_new_id,
+                &mut previous_axioms,
+            )
+            .ok()?;
+            let axioms: Vec<Proposition> = axiom_indices
+                .into_iter()
+                .map(|index| pool.propositions[index].clone())
+                .collect();
+
+            decoded.push((goal, assumptions, axioms));
+        }
+        if reader.remaining() != 0 {
+            return None;
+        }
+        Some(decoded)
+    })
+}
+
 #[derive(Debug)]
 struct OwnedMachineSealBlobs {
     valid: bool,
@@ -2711,5 +2836,44 @@ mod tests {
         ) {
             assert!(mapped.decode_machine_seals(0).is_none());
         }
+    }
+
+    #[test]
+    fn verified_goals_blob_roundtrip_and_malformed_input_fails_closed() {
+        let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let left_value = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u64_type));
+        let limit_ten = ScalarTerm::integer(u64_type, IntegerValue::Unsigned(10)).unwrap();
+        let limit_twenty = ScalarTerm::integer(u64_type, IntegerValue::Unsigned(20)).unwrap();
+        let goal_first = Proposition::LessThan(left_value.clone(), limit_twenty);
+        let assumption_first = Proposition::LessThan(left_value.clone(), limit_ten.clone());
+        let axiom_first = Proposition::Equal(left_value, limit_ten);
+
+        assert_eq!(encode_verified_goals_blob(&[]).unwrap(), Vec::<u8>::new());
+        assert_eq!(decode_verified_goals_blob(&[]).unwrap(), Vec::new());
+
+        let assumptions_first = [assumption_first.clone()];
+        let axioms_first = [axiom_first.clone()];
+        let entries = [
+            (
+                &goal_first,
+                assumptions_first.as_slice(),
+                axioms_first.as_slice(),
+            ),
+            (&Proposition::Truth, &[][..], &[][..]),
+        ];
+        let encoded = encode_verified_goals_blob(&entries).expect("encode verified goals");
+        let decoded = decode_verified_goals_blob(&encoded).expect("decode verified goals");
+        assert_eq!(
+            decoded,
+            vec![
+                (goal_first, vec![assumption_first], vec![axiom_first]),
+                (Proposition::Truth, Vec::new(), Vec::new()),
+            ]
+        );
+
+        let mut trailing = encoded.clone();
+        trailing.push(0);
+        assert!(decode_verified_goals_blob(&trailing).is_none());
+        assert!(decode_verified_goals_blob(&encoded[..encoded.len() - 1]).is_none());
     }
 }

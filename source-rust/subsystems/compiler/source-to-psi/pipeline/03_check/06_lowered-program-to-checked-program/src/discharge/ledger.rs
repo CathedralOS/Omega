@@ -23,7 +23,8 @@ type ExternalContentEntry = ([u8; 32], [u8; 32], Arc<MappedProofLedger>, usize);
 type ExternalIdentityIndex = Arc<[ExternalIdentityEntry]>;
 type ExternalContentIndex = Arc<[ExternalContentEntry]>;
 
-enum ExternalCandidates {
+#[derive(Clone)]
+pub(super) enum ExternalCandidates {
     Identity {
         index: ExternalIdentityIndex,
         range: std::ops::Range<usize>,
@@ -632,6 +633,7 @@ impl<'a> Batch<'a> {
                 Arc::new(MachineProofs {
                     position,
                     prior: prior.filter(|_| clean).cloned(),
+                    prior_in_process_seals: None,
                     prior_from_pass_one: false,
                     prior_seals: OnceLock::new(),
                     prior_post_opt: None,
@@ -697,6 +699,7 @@ impl<'a> Batch<'a> {
                 Arc::new(MachineProofs {
                     position,
                     prior: Some(Arc::clone(&pass_one)),
+                    prior_in_process_seals: None,
                     prior_from_pass_one: true,
                     prior_seals: OnceLock::new(),
                     prior_post_opt: prior_artifact.filter(|_| clean).cloned(),
@@ -745,6 +748,7 @@ impl<'a> Batch<'a> {
                 Arc::new(MachineProofs {
                     position,
                     prior: None,
+                    prior_in_process_seals: None,
                     prior_from_pass_one: false,
                     prior_seals: OnceLock::new(),
                     prior_post_opt: None,
@@ -859,8 +863,9 @@ impl<'a> Batch<'a> {
 pub(super) struct MachineProofs {
     position: usize,
     prior: Option<Arc<ProofLedger>>,
+    prior_in_process_seals: Option<super::PassOneMachineSeals>,
     prior_from_pass_one: bool,
-    prior_seals: OnceLock<Vec<ObligationEvidenceSeal>>, // Lazily decoded on first lookup from compressed prior `ProofLedger`.
+    prior_seals: OnceLock<Vec<ObligationEvidenceSeal>>, // Lazily decoded on first lookup from compressed prior `ProofLedger` or in-process Pass 1 seals.
     prior_post_opt: Option<Arc<ProofLedger>>,
     stdlib_prior: Option<ExternalCandidates>,
     stdlib_seals: OnceLock<Vec<ObligationEvidenceSeal>>, // Lazily decoded from verified external `.psi` ledger on first lookup.
@@ -873,6 +878,47 @@ pub(super) struct MachineProofs {
 }
 
 impl MachineProofs {
+    /// Constructs a Pass 2 proof-candidate handle backed by compressed Pass 1
+    /// in-process `OperationSafety` / terminal `CollectionRequirement` seals
+    /// while preserving any external stdlib/dependency fallback candidates.
+    /// Seals decode lazily via `OnceLock` only on machines entering Pass 2.
+    pub(super) fn from_pass_one_in_process_seals(
+        position: usize,
+        seals: super::PassOneMachineSeals,
+        stdlib_prior: Option<ExternalCandidates>,
+    ) -> Self {
+        Self {
+            position,
+            prior: None,
+            prior_in_process_seals: Some(seals),
+            prior_from_pass_one: true,
+            prior_seals: OnceLock::new(),
+            prior_post_opt: None,
+            stdlib_prior,
+            stdlib_seals: OnceLock::new(),
+            output: Mutex::default(),
+            sealed_output: Mutex::default(),
+            searched: AtomicBool::new(false),
+            pass_reused: AtomicBool::new(false),
+            hits: AtomicUsize::new(0),
+            record_output: false,
+        }
+    }
+
+    #[inline]
+    pub(super) fn has_prior_from_pass_one(&self) -> bool {
+        self.prior_from_pass_one
+    }
+
+    #[inline]
+    pub(super) fn stdlib_prior_clone(&self) -> Option<ExternalCandidates> {
+        self.stdlib_prior.clone()
+    }
+
+    #[inline]
+    pub(super) fn hits(&self) -> usize {
+        self.hits.load(Ordering::Relaxed)
+    }
     /// Compresses this machine's Pass 1 output seals into its compact
     /// `PSIOEVD\0` blob right after machine completion and releases all
     /// unpacked `ObligationEvidenceSeal`s so Pass 1 never accumulates
@@ -917,6 +963,7 @@ impl MachineProofs {
             && !self.rechecked()
             && (self.stdlib_prior.is_none()
                 || self.prior.is_some()
+                || self.prior_in_process_seals.is_some()
                 || self.hits.load(Ordering::Relaxed) != 0)
     }
 
@@ -987,19 +1034,35 @@ impl MachineProofs {
         obligation: ObligationId,
         goal: &Proposition,
     ) -> Option<&ObligationEvidenceSeal> {
-        let same_program = self.prior.as_ref().and_then(|prior| {
+        let same_program = if self.prior.is_some() || self.prior_in_process_seals.is_some() {
             let records = self.prior_seals.get_or_init(|| {
-                prior
-                    .decode_machine_seals(self.position)
-                    .unwrap_or_default()
+                if let Some(prior) = &self.prior {
+                    prior
+                        .decode_machine_seals(self.position)
+                        .unwrap_or_default()
+                } else if let Some(in_process) = &self.prior_in_process_seals {
+                    let mut decoded = in_process.decode_seals(self.position).unwrap_or_default();
+                    if !decoded
+                        .windows(2)
+                        .all(|pair| pair[0].obligation < pair[1].obligation)
+                    {
+                        retain_unique_obligation_seals(&mut decoded);
+                    }
+                    decoded
+                } else {
+                    Vec::new()
+                }
             });
-            let seal = records.get(
-                records
-                    .binary_search_by_key(&obligation, |seal| seal.obligation)
-                    .ok()?,
-            )?;
-            (seal.machine == machine && seal.goal_matches(goal).ok() == Some(true)).then_some(seal)
-        });
+            records
+                .binary_search_by_key(&obligation, |seal| seal.obligation)
+                .ok()
+                .and_then(|found_index| records.get(found_index))
+                .filter(|seal| {
+                    seal.machine == machine && seal.goal_matches(goal).ok() == Some(true)
+                })
+        } else {
+            None
+        };
         same_program.or_else(|| {
             self.stdlib_candidates(obligation)
                 .find(|seal| seal.goal_matches(goal).ok() == Some(true))
@@ -1709,7 +1772,12 @@ impl MachineProofs {
         graph: &crate::graph::Graph,
         tables: &terminal_check_tables::MachineTables,
         seal_mode: super::goals::EvidenceMode,
-    ) -> terminal_check_tables::Checked<Option<super::Discharged>> {
+    ) -> terminal_check_tables::Checked<
+        Option<(
+            super::Discharged,
+            Option<(Vec<Proposition>, Vec<Proposition>)>,
+        )>,
+    > {
         if !self.is_pass_one_verified_seal(seal)
             || seal.machine != machine
             || seal.obligation != obligation
@@ -1740,14 +1808,17 @@ impl MachineProofs {
         if self.record_output {
             self.record_seal(seal.clone());
         }
-        Ok(Some(match seal_mode {
+        let premises = matches!(seal_mode, super::goals::EvidenceMode::None)
+            .then_some((decoded.assumptions, decoded.axioms));
+        let discharged = match seal_mode {
             super::goals::EvidenceMode::None => super::Discharged::Verified,
             super::goals::EvidenceMode::OperationSafety => {
                 super::Discharged::OperationSeal(Arc::new(seal.clone()))
             }
             super::goals::EvidenceMode::CollectionRequirement
             | super::goals::EvidenceMode::Retained => unreachable!(),
-        }))
+        };
+        Ok(Some((discharged, premises)))
     }
 
     #[allow(clippy::too_many_arguments)]

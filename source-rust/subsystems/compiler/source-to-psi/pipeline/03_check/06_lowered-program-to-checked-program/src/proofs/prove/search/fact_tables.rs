@@ -3118,6 +3118,7 @@ pub(crate) struct WorkerBuffers {
     pub(crate) knowledge: Option<crate::KnowledgeIndex>,
     pub(crate) known: crate::known::KnownScratch,
     pub(crate) prover_pool: Vec<crate::prove::ProverScratchPool>,
+    pub(crate) batch_verify: crate::discharge::verification::BatchVerifyScratch,
 }
 
 impl std::fmt::Debug for CheckingScratch {
@@ -3149,6 +3150,7 @@ impl CheckingScratch {
         if let Some(worker) = &mut self.worker {
             worker.goals = None;
             worker.known.trim_for_reuse();
+            worker.batch_verify.trim_after_machine();
             if worker
                 .spare_bounds
                 .as_ref()
