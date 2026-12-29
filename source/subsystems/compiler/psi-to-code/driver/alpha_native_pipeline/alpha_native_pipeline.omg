@@ -88,6 +88,25 @@ const INITIAL_CALL_PATCH_CAPACITY: u64 = 256u64;
 // arbitrary 1 MiB ceiling.
 const BATCH_TYPE_POOL_BYTES: u64 = 65536u64;
 
+// Bounded geometric growth attempts (up to 2^8 = 256x, capped at
+// `ADMITTED_SLICE_U32_LIMIT`) when decoding a dense PSIART v4 artifact whose
+// admitted tables exceed the initial byte-scaled guess.
+const ADMITTED_DECODE_GROWTH_STEPS: u64 = 8u64;
+const INITIAL_ALPHA_DECODE_FUNCTIONS: u64 = 256u64;
+const INITIAL_ALPHA_DECODE_BLOCKS: u64 = 256u64;
+const INITIAL_ALPHA_DECODE_OPERATIONS: u64 = 2048u64;
+
+public data AlphaAdmittedSeedCapacities [copy] {
+    type_bytes: u64;
+    bindings: u64;
+    arguments: u64;
+    evidence_indices: u64;
+    evidence_rows: u64;
+    functions: u64;
+    blocks: u64;
+    operations: u64;
+}
+
 public data AlphaNativeWorkspace {
     input_program: |abstract_ir|::AdmittedNativeInputProgram;
     abstract_batch: |abstract_ir|::AbstractBatchProgram;
@@ -142,6 +161,46 @@ machine clamp_alpha_admitted_cap(
     }
 }
 
+machine clamp_seed_capacity(
+    requested: u64
+) -> u64
+    ensures result >= 1u64 && result <= ADMITTED_SLICE_U32_LIMIT
+{
+    transition {
+        requested == 0u64 -> 1u64,
+        requested > ADMITTED_SLICE_U32_LIMIT -> ADMITTED_SLICE_U32_LIMIT,
+        _ -> requested
+    }
+}
+
+public machine default_admitted_seed_caps(
+    artifact_bytes_len: u64
+) -> AlphaAdmittedSeedCapacities {
+    let operations_cap: u64 = clamp_alpha_admitted_cap(INITIAL_ALPHA_DECODE_OPERATIONS, artifact_bytes_len / 8u64);
+    AlphaAdmittedSeedCapacities {
+        type_bytes: clamp_alpha_admitted_cap(BATCH_TYPE_POOL_BYTES, artifact_bytes_len),
+        bindings: operations_cap,
+        arguments: operations_cap,
+        evidence_indices: operations_cap,
+        evidence_rows: operations_cap,
+        functions: clamp_alpha_admitted_cap(INITIAL_ALPHA_DECODE_FUNCTIONS, artifact_bytes_len / 64u64),
+        blocks: clamp_alpha_admitted_cap(INITIAL_ALPHA_DECODE_BLOCKS, artifact_bytes_len / 32u64),
+        operations: operations_cap
+    }
+}
+
+machine next_admitted_capacity(
+    current: u64
+) -> u64
+    ensures result >= 1u64 && result <= ADMITTED_SLICE_U32_LIMIT
+{
+    transition {
+        current == 0u64 -> 1u64,
+        current > ADMITTED_SLICE_U32_LIMIT / 2u64 -> ADMITTED_SLICE_U32_LIMIT,
+        _ -> current * 2u64
+    }
+}
+
 data AlphaAdmittedBuffers [linear] {
     type_buf: |dynamic_buffer|::DynamicBuffer<u8>;
     literals: |dynamic_buffer|::DynamicBuffer<u8>;
@@ -160,14 +219,18 @@ data AlphaAdmittedBuffersOutcome {
 }
 
 machine alloc_admitted_buffers(
-    artifact_bytes_len: u64
+    seed_caps: AlphaAdmittedSeedCapacities
 ) -> AlphaAdmittedBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let type_pool_bytes: u64 = clamp_alpha_admitted_cap(BATCH_TYPE_POOL_BYTES, artifact_bytes_len);
-    let functions_cap: u64 = clamp_alpha_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY, artifact_bytes_len / 64u64);
-    let blocks_cap: u64 = clamp_alpha_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY, artifact_bytes_len / 32u64);
-    let operations_cap: u64 = clamp_alpha_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY, artifact_bytes_len / 8u64);
+    let type_pool_bytes: u64 = clamp_seed_capacity(seed_caps.type_bytes);
+    let bindings_cap: u64 = clamp_seed_capacity(seed_caps.bindings);
+    let arguments_cap: u64 = clamp_seed_capacity(seed_caps.arguments);
+    let evidence_indices_cap: u64 = clamp_seed_capacity(seed_caps.evidence_indices);
+    let evidence_rows_cap: u64 = clamp_seed_capacity(seed_caps.evidence_rows);
+    let functions_cap: u64 = clamp_seed_capacity(seed_caps.functions);
+    let blocks_cap: u64 = clamp_seed_capacity(seed_caps.blocks);
+    let operations_cap: u64 = clamp_seed_capacity(seed_caps.operations);
     let outcome: AlphaAdmittedBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(type_pool_bytes) {
         |dynamic_buffer|::CreateOutcome::Failed -> AlphaAdmittedBuffersOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_type_buf } ->
@@ -177,14 +240,14 @@ machine alloc_admitted_buffers(
                     AlphaAdmittedBuffersOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_literals } ->
-                    match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::ScalarBinding>(operations_cap) {
+                    match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::ScalarBinding>(bindings_cap) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<u8>(move raw_type_buf);
                             |dynamic_buffer|::release::<u8>(move raw_literals);
                             AlphaAdmittedBuffersOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as bindings } ->
-                            match |dynamic_buffer|::allocate_zeroed::<u32>(operations_cap) {
+                            match |dynamic_buffer|::allocate_zeroed::<u32>(arguments_cap) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<u8>(move raw_type_buf);
                                     |dynamic_buffer|::release::<u8>(move raw_literals);
@@ -192,7 +255,7 @@ machine alloc_admitted_buffers(
                                     AlphaAdmittedBuffersOutcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as arguments } ->
-                                    match |dynamic_buffer|::allocate_zeroed::<u32>(operations_cap) {
+                                    match |dynamic_buffer|::allocate_zeroed::<u32>(evidence_indices_cap) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
                                             |dynamic_buffer|::release::<u8>(move raw_type_buf);
                                             |dynamic_buffer|::release::<u8>(move raw_literals);
@@ -207,6 +270,7 @@ machine alloc_admitted_buffers(
                                                 move bindings,
                                                 move arguments,
                                                 move evidence_indices,
+                                                evidence_rows_cap,
                                                 functions_cap,
                                                 blocks_cap,
                                                 operations_cap
@@ -224,13 +288,14 @@ machine alloc_admitted_buffers(
         bindings: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::ScalarBinding>,
         arguments: |dynamic_buffer|::DynamicBuffer<u32>,
         evidence_indices: |dynamic_buffer|::DynamicBuffer<u32>,
+        evidence_rows_cap: u64,
         functions_cap: u64,
         blocks_cap: u64,
         operations_cap: u64
     ) -> AlphaAdmittedBuffersOutcome
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: AlphaAdmittedBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::IntegerEvidence>(operations_cap) {
+        let outcome: AlphaAdmittedBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::IntegerEvidence>(evidence_rows_cap) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 |dynamic_buffer|::release::<u8>(move type_buf);
                 |dynamic_buffer|::release::<u8>(move literals);
@@ -437,10 +502,24 @@ public machine compile_psiart_v4_to_alpha(
 ) -> AlphaNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
+    compile_psiart_v4_to_alpha_with_seed_caps(artifact_bytes, workspace, default_admitted_seed_caps(artifact_bytes.length), image_output)
+}
+
+// Same pipeline as `compile_psiart_v4_to_alpha`, accepting caller-chosen seed
+// capacities for the admitted decode buffers so dense-artifact geometric retry
+// and growth can be exercised deterministically.
+public machine compile_psiart_v4_to_alpha_with_seed_caps(
+    artifact_bytes: @[u8],
+    workspace: @mutable AlphaNativeWorkspace,
+    seed_caps: AlphaAdmittedSeedCapacities,
+    image_output: @mutable [u8]
+) -> AlphaNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
     let selected_outcome: AlphaNativeResult = match artifact_bytes.length < 16u64 {
         true -> failed_alpha(STAGE_DECODE, |admitted_bridge|::BRIDGE_ERR_INVALID_PSIART, 0u64),
         false -> {
-            match alloc_admitted_buffers(artifact_bytes.length) {
+            match alloc_admitted_buffers(seed_caps) {
                 AlphaAdmittedBuffersOutcome::Failed -> failed_alpha(STAGE_DECODE, |admitted_bridge|::BRIDGE_ERR_INVALID_PSIART, 0u64),
                 AlphaAdmittedBuffersOutcome::Ok { bufs as raw } -> {
                     mutable admitted_buffers: AlphaAdmittedBuffers = move raw;
@@ -454,12 +533,48 @@ public machine compile_psiart_v4_to_alpha(
     selected_outcome
 }
 
-machine compile_with_admitted_buffers(
+machine double_admitted_slice<Element [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Element>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let current_length: u64 = |dynamic_buffer|::len::<Element>(@$slot);
+    let target_length: u64 = next_admitted_capacity(current_length);
+    |dynamic_buffer|::clear::<Element>(slot);
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<Element>(slot, target_length)
+}
+
+machine can_grow_admitted_buffers(
+    admitted_buffers: @AlphaAdmittedBuffers
+) -> bool8 {
+    |dynamic_buffer|::len::<u8>(@admitted_buffers.type_buf) < ADMITTED_SLICE_U32_LIMIT || |dynamic_buffer|::len::<|abstract_ir|::ScalarBinding>(@admitted_buffers.bindings) < ADMITTED_SLICE_U32_LIMIT
+        || |dynamic_buffer|::len::<u32>(@admitted_buffers.arguments) < ADMITTED_SLICE_U32_LIMIT || |dynamic_buffer|::len::<u32>(@admitted_buffers.evidence_indices) < ADMITTED_SLICE_U32_LIMIT
+        || |dynamic_buffer|::len::<|abstract_ir|::IntegerEvidence>(@admitted_buffers.evidence_rows) < ADMITTED_SLICE_U32_LIMIT || |dynamic_buffer|::len::<|abstract_ir|::AdmittedFunctionInput>(@admitted_buffers.functions) < ADMITTED_SLICE_U32_LIMIT
+        || |dynamic_buffer|::len::<|abstract_ir|::AdmittedBlockInput>(@admitted_buffers.blocks) < ADMITTED_SLICE_U32_LIMIT || |dynamic_buffer|::len::<|abstract_ir|::AdmittedOpInput>(@admitted_buffers.operations) < ADMITTED_SLICE_U32_LIMIT
+}
+
+machine grow_admitted_buffers(
+    admitted_buffers: @mutable AlphaAdmittedBuffers
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    double_admitted_slice::<u8>(@mutable admitted_buffers.type_buf) && double_admitted_slice::<|abstract_ir|::ScalarBinding>(@mutable admitted_buffers.bindings)
+        && double_admitted_slice::<u32>(@mutable admitted_buffers.arguments) && double_admitted_slice::<u32>(@mutable admitted_buffers.evidence_indices)
+        && double_admitted_slice::<|abstract_ir|::IntegerEvidence>(@mutable admitted_buffers.evidence_rows) && double_admitted_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.functions)
+        && double_admitted_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable admitted_buffers.blocks) && double_admitted_slice::<|abstract_ir|::AdmittedOpInput>(@mutable admitted_buffers.operations)
+}
+
+machine is_retryable_decode_capacity_error(
+    error_code: u32
+) -> bool8 {
+    error_code == |admitted_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE || error_code == |admitted_bridge|::BRIDGE_ERR_UNSUPPORTED_OP
+}
+
+machine decode_artifact_once(
     artifact_bytes: @[u8],
-    workspace: @mutable AlphaNativeWorkspace,
-    admitted_buffers: @mutable AlphaAdmittedBuffers,
-    image_output: @mutable [u8]
-) -> AlphaNativeResult
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    admitted_buffers: @mutable AlphaAdmittedBuffers
+) -> |admitted_bridge|::BlockTranslationStatus
     reaches |virtual_memory|::OsPageMemory
 {
     let input_types: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable admitted_buffers.type_buf);
@@ -470,14 +585,19 @@ machine compile_with_admitted_buffers(
     let input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.functions);
     let input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable admitted_buffers.blocks);
     let input_operations: @mutable [|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable admitted_buffers.operations);
-    let outcome: AlphaNativeResult = match input_bindings.length <= ADMITTED_SLICE_U32_LIMIT && input_arguments.length <= ADMITTED_SLICE_U32_LIMIT
-            && evidence_indices.length <= ADMITTED_SLICE_U32_LIMIT && evidence_rows.length <= ADMITTED_SLICE_U32_LIMIT && input_functions.length <= ADMITTED_SLICE_U32_LIMIT
-            && input_blocks.length <= ADMITTED_SLICE_U32_LIMIT && input_operations.length <= ADMITTED_SLICE_U32_LIMIT {
-        false -> failed_alpha(STAGE_DECODE, |admitted_bridge|::BRIDGE_ERR_INVALID_PSIART, 0u64),
-        true -> {
-            let lowered: |admitted_bridge|::BlockTranslationStatus = decode_artifact(
+    transition input_bindings.length <= ADMITTED_SLICE_U32_LIMIT && input_arguments.length <= ADMITTED_SLICE_U32_LIMIT && evidence_indices.length <= ADMITTED_SLICE_U32_LIMIT
+            && evidence_rows.length <= ADMITTED_SLICE_U32_LIMIT && input_functions.length <= ADMITTED_SLICE_U32_LIMIT && input_blocks.length <= ADMITTED_SLICE_U32_LIMIT
+            && input_operations.length <= ADMITTED_SLICE_U32_LIMIT {
+        false -> |admitted_bridge|::BlockTranslationStatus {
+                ok: false,
+                error_code: |admitted_bridge|::BRIDGE_ERR_INVALID_PSIART,
+                error_site: 0u64,
+                ..
+            },
+        true ->
+            decode_artifact(
                 artifact_bytes,
-                @mutable workspace.input_program,
+                input_program,
                 input_types,
                 input_bindings,
                 input_arguments,
@@ -487,43 +607,90 @@ machine compile_with_admitted_buffers(
                 input_blocks,
                 input_operations,
                 @mutable admitted_buffers.literals
+            )
+    }
+}
+
+machine decode_artifact_with_growth(
+    artifact_bytes: @[u8],
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    admitted_buffers: @mutable AlphaAdmittedBuffers,
+    remaining_growths: u64
+) -> |admitted_bridge|::BlockTranslationStatus
+    reaches |virtual_memory|::OsPageMemory
+    terminates by remaining_growths
+{
+    $input_program = |abstract_ir|::AdmittedNativeInputProgram { .. };
+    |dynamic_buffer|::clear::<u8>(@mutable admitted_buffers.literals);
+    let lowered: |admitted_bridge|::BlockTranslationStatus = decode_artifact_once(artifact_bytes, input_program, admitted_buffers);
+    let outcome: |admitted_bridge|::BlockTranslationStatus = match lowered.ok || remaining_growths == 0u64 || !is_retryable_decode_capacity_error(lowered.error_code)
+            || !can_grow_admitted_buffers(@$admitted_buffers) {
+        true -> lowered,
+        false ->
+            match grow_admitted_buffers(admitted_buffers) {
+                false -> lowered,
+                true -> decode_artifact_with_growth(artifact_bytes, input_program, admitted_buffers, remaining_growths - 1u64)
+            }
+    };
+    outcome
+}
+
+machine compile_with_admitted_buffers(
+    artifact_bytes: @[u8],
+    workspace: @mutable AlphaNativeWorkspace,
+    admitted_buffers: @mutable AlphaAdmittedBuffers,
+    image_output: @mutable [u8]
+) -> AlphaNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lowered: |admitted_bridge|::BlockTranslationStatus = decode_artifact_with_growth(
+        artifact_bytes,
+        @mutable workspace.input_program,
+        admitted_buffers,
+        ADMITTED_DECODE_GROWTH_STEPS
+    );
+    let outcome: AlphaNativeResult = match lowered.ok {
+        false -> failed_alpha(STAGE_DECODE, lowered.error_code, lowered.error_site),
+        true -> {
+            workspace.abstract_batch.admitted = false;
+            workspace.selected_program.admitted = false;
+            let input_types: @[u8] = |dynamic_buffer|::as_slice::<u8>(@admitted_buffers.type_buf);
+            let input_bindings: @[|abstract_ir|::ScalarBinding] = |dynamic_buffer|::as_slice::<|abstract_ir|::ScalarBinding>(@admitted_buffers.bindings);
+            let input_arguments: @[u32] = |dynamic_buffer|::as_slice::<u32>(@admitted_buffers.arguments);
+            let evidence_indices: @[u32] = |dynamic_buffer|::as_slice::<u32>(@admitted_buffers.evidence_indices);
+            let evidence_rows: @[|abstract_ir|::IntegerEvidence] = |dynamic_buffer|::as_slice::<|abstract_ir|::IntegerEvidence>(@admitted_buffers.evidence_rows);
+            let input_functions: @[|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedFunctionInput>(@admitted_buffers.functions);
+            let input_blocks: @[|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedBlockInput>(@admitted_buffers.blocks);
+            let input_operations: @[|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedOpInput>(@admitted_buffers.operations);
+            let input_literals: @[u8] = |dynamic_buffer|::as_slice::<u8>(@admitted_buffers.literals);
+            let valid_status: u32 = |stage00_admit|::validate_input_for_batches(
+                @workspace.input_program,
+                input_types,
+                input_bindings,
+                input_arguments,
+                evidence_indices,
+                evidence_rows,
+                input_functions,
+                input_blocks,
+                input_operations,
+                @mutable workspace.abstract_batch
             );
-            match lowered.ok {
-                false -> failed_alpha(STAGE_DECODE, lowered.error_code, lowered.error_site),
-                true -> {
-                    workspace.abstract_batch.admitted = false;
-                    workspace.selected_program.admitted = false;
-                    let input_literals: @[u8] = |dynamic_buffer|::as_slice::<u8>(@admitted_buffers.literals);
-                    let valid_status: u32 = |stage00_admit|::validate_input_for_batches(
-                        @workspace.input_program,
-                        @input_types[..],
-                        @input_bindings[..],
-                        @input_arguments[..],
-                        @evidence_indices[..],
-                        @evidence_rows[..],
-                        @input_functions[..],
-                        @input_blocks[..],
-                        @input_operations[..],
-                        @mutable workspace.abstract_batch
-                    );
-                    match valid_status != |abstract_ir|::ADMIT_OK {
-                        true -> failed_alpha(STAGE_ADMIT, valid_status, workspace.abstract_batch.refusal_site),
-                        false ->
-                            compile_admitted(
-                                workspace,
-                                @input_types[..],
-                                @input_bindings[..],
-                                @input_arguments[..],
-                                @evidence_indices[..],
-                                @evidence_rows[..],
-                                @input_functions[..],
-                                @input_blocks[..],
-                                @input_operations[..],
-                                input_literals,
-                                image_output
-                            )
-                    }
-                }
+            match valid_status != |abstract_ir|::ADMIT_OK {
+                true -> failed_alpha(STAGE_ADMIT, valid_status, workspace.abstract_batch.refusal_site),
+                false ->
+                    compile_admitted(
+                        workspace,
+                        input_types,
+                        input_bindings,
+                        input_arguments,
+                        evidence_indices,
+                        evidence_rows,
+                        input_functions,
+                        input_blocks,
+                        input_operations,
+                        input_literals,
+                        image_output
+                    )
             }
         }
     };
@@ -636,7 +803,8 @@ public machine compile_psiart_v4_to_alpha_with_bufs(
                                 batch_blocks.length,
                                 batch_operations.length,
                                 batch_bindings.length,
-                                batch_arguments.length
+                                batch_arguments.length,
+                                batch_types.length
                             );
                             let symbol_count: u64 = match total == 0u64 {
                                 true -> 1u64,
@@ -717,7 +885,11 @@ public machine compile_psiart_v4_to_alpha_with_bufs(
                                                             |dynamic_buffer|::release::<u64>(move alpha_funcs_buffer);
                                                             |dynamic_buffer|::release::<|selected_ir|::ParameterCarrier>(move carriers_buffer);
                                                             |dynamic_buffer|::release::<|alpha|::AlphaPackageSymbol>(move symbols_buffer);
-                                                            outcome
+                                                            finalize_emitted_tape(
+                                                                outcome,
+                                                                |dynamic_buffer|::as_slice::<u8>(input_literals).length,
+                                                                image_output
+                                                            )
                                                         }
                                                     }
                                             }
@@ -811,7 +983,8 @@ machine compile_admitted(
                 plan.blocks,
                 plan.operations,
                 plan.bindings,
-                plan.arguments
+                plan.arguments,
+                plan.types
             );
             let selected_outcome: AlphaNativeResult = match alloc_stage_buffers(plan) {
                 AlphaStageBuffersOutcome::Failed -> failed_alpha(STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
@@ -897,7 +1070,7 @@ machine compile_with_stage_buffers(
     let symbols: @mutable [|alpha|::AlphaPackageSymbol] = |dynamic_buffer|::as_mut_slice::<|alpha|::AlphaPackageSymbol>(@mutable stage_buffers.symbols);
     let alpha_labels: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable stage_buffers.alpha_labels);
     let alpha_functions: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable stage_buffers.alpha_functions);
-    compile_alpha_batches(
+    let emitted: AlphaNativeResult = compile_alpha_batches(
         workspace,
         bound_functions,
         parameter_moves,
@@ -941,7 +1114,85 @@ machine compile_with_stage_buffers(
         limit,
         total,
         total
-    )
+    );
+    finalize_emitted_tape(emitted, literal_bytes.length, image_output)
+}
+
+// Applies post-link whole-tape peephole + high-register constant-pool compaction
+// to an admitted linked Alpha tape, leaving `[0..code_start)` invariant and
+// falling back cleanly to the uncompacted linked tape if temporary scratch
+// allocation fails or compaction does not strictly reduce size.
+machine finalize_emitted_tape(
+    emitted: AlphaNativeResult,
+    literal_byte_length: u64,
+    image_output: @mutable [u8]
+) -> AlphaNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let code_start: u64 = |tape|::ENTRY_STUB_BYTES +| literal_byte_length;
+    let code_end: u64 = emitted.image_byte_length;
+    let outcome: AlphaNativeResult = match !emitted.admitted || code_start >= code_end || code_end > image_output.length {
+        true -> emitted,
+        false -> {
+            let instruction_count: u64 = |alpha|::count_alpha_tape_instructions(@image_output[..code_end], code_start, code_end);
+            match instruction_count == 0u64 || instruction_count >= ADMITTED_SLICE_U32_LIMIT {
+                true -> emitted,
+                false -> {
+                    let offset_slots: u64 = instruction_count + 1u64;
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(offset_slots) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> emitted,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_old } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(offset_slots) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move raw_old);
+                                    emitted
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_new } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u8>(instruction_count) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move raw_new);
+                                            |dynamic_buffer|::release::<u64>(move raw_old);
+                                            emitted
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_targets } -> {
+                                            mutable old_offsets_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move raw_old;
+                                            mutable new_offsets_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move raw_new;
+                                            mutable target_flags_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move raw_targets;
+                                            let compacted: |alpha|::CompactTapeOutcome = |alpha|::compact_linked_tape(
+                                                @mutable image_output[..code_end],
+                                                code_start,
+                                                code_end,
+                                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable old_offsets_buffer),
+                                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable new_offsets_buffer),
+                                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable target_flags_buffer)
+                                            );
+                                            |dynamic_buffer|::release::<u8>(move target_flags_buffer);
+                                            |dynamic_buffer|::release::<u64>(move new_offsets_buffer);
+                                            |dynamic_buffer|::release::<u64>(move old_offsets_buffer);
+                                            match compacted.compacted && compacted.final_length <= code_end {
+                                                true ->
+                                                    AlphaNativeResult {
+                                                        admitted: emitted.admitted,
+                                                        failed_stage: emitted.failed_stage,
+                                                        status_code: emitted.status_code,
+                                                        refusal_site: emitted.refusal_site,
+                                                        required_tape_bytes: emitted.required_tape_bytes,
+                                                        entry_machine_id: emitted.entry_machine_id,
+                                                        machine_count: emitted.machine_count,
+                                                        encoded_instruction_count: emitted.encoded_instruction_count,
+                                                        image_byte_length: compacted.final_length
+                                                    },
+                                                false -> emitted
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 data AlphaBatchUsage [copy] {
@@ -979,7 +1230,8 @@ machine batch_end(
     batch_blocks_capacity: u64,
     batch_operations_capacity: u64,
     batch_bindings_capacity: u64,
-    batch_arguments_capacity: u64
+    batch_arguments_capacity: u64,
+    batch_types_capacity: u64
 ) -> u64
     requires first <= total
     ensures result <= total
@@ -989,6 +1241,7 @@ machine batch_end(
     let max_operations: u64 = batch_operations_capacity;
     let max_bindings: u64 = batch_bindings_capacity;
     let max_arguments: u64 = batch_arguments_capacity;
+    let max_types: u64 = batch_types_capacity;
     pack_next(
         input,
         ad_types,
@@ -1007,6 +1260,8 @@ machine batch_end(
         max_operations,
         max_bindings,
         max_arguments,
+        max_types,
+        0u64,
         0u64,
         0u64,
         0u64,
@@ -1032,10 +1287,12 @@ machine batch_end(
         max_operations: u64,
         max_bindings: u64,
         max_arguments: u64,
+        max_types: u64,
         used_blocks: u64,
         used_operations: u64,
         used_bindings: u64,
         used_arguments: u64,
+        used_types: u64,
         function_count: u64
     ) -> u64
         requires start <= cursor && cursor <= limit
@@ -1047,6 +1304,7 @@ machine batch_end(
             true -> {
                 let function_blocks: u64 = admitted_functions[cursor].blocks_len;
                 let function_start: u64 = admitted_functions[cursor].blocks_start;
+                let function_types: u64 = (admitted_functions[cursor].parameter_types.count as u64) +| (admitted_functions[cursor].result_fields.count as u64);
                 let usage: AlphaBatchUsage = count_fn_usage(
                     source,
                     admitted_types,
@@ -1069,7 +1327,8 @@ machine batch_end(
                 let fits_operations: bool8 = !usage.overflow && usage.ops <= max_operations && used_operations <= max_operations - usage.ops;
                 let fits_bindings: bool8 = !usage.overflow && usage.bindings <= max_bindings && used_bindings <= max_bindings - usage.bindings;
                 let fits_arguments: bool8 = !usage.overflow && usage.args <= max_arguments && used_arguments <= max_arguments - usage.args;
-                match fits_blocks && fits_operations && fits_bindings && fits_arguments {
+                let fits_types: bool8 = function_types <= max_types && used_types <= max_types - function_types;
+                match fits_blocks && fits_operations && fits_bindings && fits_arguments && fits_types {
                     true ->
                         pack_next(
                             source,
@@ -1089,10 +1348,12 @@ machine batch_end(
                             max_operations,
                             max_bindings,
                             max_arguments,
+                            max_types,
                             used_blocks +| function_blocks,
                             used_operations +| usage.ops,
                             used_bindings +| usage.bindings,
                             used_arguments +| usage.args,
+                            used_types +| function_types,
                             function_count + 1u64
                         ),
                     false ->
@@ -1580,7 +1841,8 @@ machine compile_alpha_batches(
                                 bt_blocks.length,
                                 bt_operations.length,
                                 bt_bindings.length,
-                                bt_arguments.length
+                                bt_arguments.length,
+                                bt_types.length
                             );
                             match next > limit && remaining > 0u64 {
                                 true ->

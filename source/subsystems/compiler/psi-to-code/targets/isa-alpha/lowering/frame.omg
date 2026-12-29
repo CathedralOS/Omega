@@ -18,11 +18,39 @@ machine slot_address(
     slot: u64
 ) {
     let displacement: u64 = 0u64 -% (slot *% 8u64);
-    match displacement == 0u64 {
-        true -> |tape|::pair(table, output_bytes, |tape|::MOV, 4u8, 1u8),
-        false -> {
+    let can_reuse_r4: bool8 = table.const_tracking && table.r4_frame_disp_valid;
+    match {
+        can_reuse_r4 && displacement == table.r4_frame_disp -> {},
+        can_reuse_r4 && table.r2_is_eight && displacement == (table.r4_frame_disp +% 8u64) -> {
+            |tape|::pair(table, output_bytes, |tape|::ADD, 4u8, 2u8);
+            table.r4_frame_disp_valid = true;
+            table.r4_frame_disp = displacement;
+        },
+        can_reuse_r4 && table.r2_is_eight && displacement == (table.r4_frame_disp -% 8u64) -> {
+            |tape|::pair(table, output_bytes, |tape|::SUB, 4u8, 2u8);
+            table.r4_frame_disp_valid = true;
+            table.r4_frame_disp = displacement;
+        },
+        displacement == 0u64 -> {
+            |tape|::pair(table, output_bytes, |tape|::MOV, 4u8, 1u8);
+            match table.const_tracking {
+                true -> {
+                    table.r4_frame_disp_valid = true;
+                    table.r4_frame_disp = 0u64;
+                },
+                false -> {}
+            };
+        },
+        _ -> {
             |tape|::immediate(table, output_bytes, 4u8, displacement);
             |tape|::pair(table, output_bytes, |tape|::ADD, 4u8, 1u8);
+            match table.const_tracking {
+                true -> {
+                    table.r4_frame_disp_valid = true;
+                    table.r4_frame_disp = displacement;
+                },
+                false -> {}
+            };
         }
     };
 }
@@ -48,8 +76,8 @@ public machine frame_address(
     offset: u64,
     destination: u8
 ) -> bool8 {
-    let outcome: bool8 = match (offset & 7u64) != 0u64 || func.spill_slot_count == 0u64 || (offset >> 3u64) >= func.spill_slot_count || destination >= 32u8
-            || destination == 1u8 {
+    let outcome: bool8 = match (offset & 7u64) != 0u64 || func.spill_slot_count == 0u64 || func.spill_slot_count > |bound|::ALPHA_FRAME_SLOTS_LIMIT
+            || (offset >> 3u64) >= func.spill_slot_count || destination >= 32u8 || destination == 1u8 {
         true -> false,
         false -> {
             let displacement: u64 = offset -% (func.spill_slot_count *% 8u64);
@@ -68,7 +96,9 @@ public machine frame_address(
 
 // Computes the caller-owned transient indirect-result (sret) buffer address
 // for `byte_count` bytes at 8-byte-aligned `offset` within the caller's
-// spill/local region into `dst`.
+// spill/local region into `dst`. Permits indirect returns up to 65535 bytes
+// (`u16` max, matching `select_pipeline/lowering/record_results.omg`), bounded
+// by `ALPHA_FRAME_SLOTS_LIMIT` and the caller's spill/local region.
 public machine result_storage_address(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -77,8 +107,12 @@ public machine result_storage_address(
     byte_count: u64,
     destination: u8
 ) -> bool8 {
-    let region_bytes: u64 = func.spill_slot_count *% 8u64;
-    let outcome: bool8 = match byte_count == 0u64 || byte_count > 512u64 || (offset & 7u64) != 0u64 || func.spill_slot_count == 0u64 || offset > region_bytes
+    let spill_slots_valid: bool8 = func.spill_slot_count > 0u64 && func.spill_slot_count <= |bound|::ALPHA_FRAME_SLOTS_LIMIT;
+    let region_bytes: u64 = match spill_slots_valid {
+        true -> func.spill_slot_count *% 8u64,
+        false -> 0u64
+    };
+    let outcome: bool8 = match !spill_slots_valid || byte_count == 0u64 || byte_count > 65535u64 || (offset & 7u64) != 0u64 || offset > region_bytes
             || byte_count > region_bytes - offset || destination >= 32u8 || destination == 1u8 {
         true -> false,
         false -> {
@@ -206,8 +240,14 @@ public machine leave(
     match func.frame_size_bytes != 0 {
         true -> {
             _ = saved_registers(table, out, func, true);
-            |tape|::immediate(table, out, 3, func.frame_size_bytes);
-            |tape|::pair(table, out, |tape|::SUB, 1, 3);
+            let cached_size: |tape|::ConstRegLookup = |tape|::find_const_reg(@$table, func.frame_size_bytes);
+            match cached_size.found && cached_size.reg != 1u8 {
+                true -> |tape|::pair(table, out, |tape|::SUB, 1u8, cached_size.reg),
+                false -> {
+                    |tape|::immediate(table, out, 3u8, func.frame_size_bytes);
+                    |tape|::pair(table, out, |tape|::SUB, 1u8, 3u8);
+                }
+            };
         },
         false -> {}
     };

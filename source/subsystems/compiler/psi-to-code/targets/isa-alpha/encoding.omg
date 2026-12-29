@@ -208,6 +208,7 @@ public machine encode_package(
             tag.base_address = base_address;
             tag.length = base_address;
             tag.r2_is_eight = true;
+            tag.r255_is_zero = true;
             tag.const_tracking = true;
             |tape|::reset_const_cache(@mutable tag);
             tag.functions_sorted = match program.function_count > 1u64 {
@@ -324,6 +325,7 @@ public machine encode_package_relocatable(
             tag.literal_base = |tape|::ENTRY_STUB_BYTES;
             tag.length = base_address;
             tag.r2_is_eight = true;
+            tag.r255_is_zero = true;
             tag.const_tracking = true;
             |tape|::reset_const_cache(@mutable tag);
             tag.functions_sorted = match program.function_count > 1u64 {
@@ -1323,8 +1325,14 @@ machine test_bit_branch(
                 true -> fall_index,
                 false -> taken_index
             };
-            |tape|::immediate(table, output_bytes, 3, 0u64);
-            |tape|::pair(table, output_bytes, |tape|::JLT, test_register, 3);
+            let zero_register: u8 = match table.r255_is_zero {
+                true -> 255u8,
+                false -> {
+                    |tape|::immediate(table, output_bytes, 3, 0u64);
+                    3u8
+                }
+            };
+            |tape|::pair(table, output_bytes, |tape|::JLT, test_register, zero_register);
             |tape|::word(table, output_bytes, labels[one_index]);
             match zero_index != next_block_index {
                 true -> {
@@ -2302,9 +2310,11 @@ machine generate(
             mutable patch_cursor: PatchCursor;
             table.const_tracking = false;
             table.r2_is_eight = false;
+            table.r255_is_zero = false;
             emit_entry_stub(table, output_bytes, address);
             |tape|::place_literals(table, output_bytes, literal_bytes);
             table.r2_is_eight = true;
+            table.r255_is_zero = true;
             table.const_tracking = true;
             |tape|::reset_const_cache(table);
             let ok: bool8 = functions(
@@ -3851,6 +3861,1722 @@ public machine compact_code(
                     }
                 }
             }
+        };
+        outcome
+    }
+}
+
+// =========================================================================
+// Post-link Alpha bytecode peephole + dynamic constant-pool compaction
+// =========================================================================
+//
+// Why `peephole_pass` / `compact_code` above cannot be called directly inside
+// `encode_package_relocatable`:
+//   1. `encode`, `encode_package`, and `encode_package_relocatable` emit raw
+//      Alpha VM bytecode directly via two-pass `Tape`, not `@[AlphaInst]`
+//      (which also omits `JNZ`).
+//   2. `compact_code` assigns its constant pool to `R32..R127`, which conflicts
+//      with helper scratch registers `R32..R42` used by `byte_sequences`,
+//      `element_views`, `float`, `memory`, `references`, and `structural`.
+//   3. Per-batch relocatable encoding cannot emit a variable-length startup
+//      pool at tape offset 0 without shifting `ENTRY_STUB_BYTES` (fixed at 31
+//      bytes by the bootstrap host contract) and `literal_base`.
+//
+// Instead:
+//   - Two-pass emission (`Tape`) compacts straight-line code using `R255 == 0`
+//     (VM zero-init invariant), `R2 == 8` (entry stub invariant), intra-block
+//     constant tracking, and `R4` frame-displacement caching (`±R2` stepping).
+//   - After `link::append` finishes patching all `AlphaCallPatch` call sites
+//     and writing the 31-byte entry stub, `compact_linked_tape` compacts the
+//     entire executable region `[code_start..code_end)` in place:
+//       * Peephole-elides identity `MOV`, fallthrough `JMP`, dead-scratch
+//         (`R3..R15`) arithmetic identities, destination forwarding, and
+//         3-instruction ALU forwarding (treating `R9` live at `RET` and all
+//         registers live across `CALL`/branches/labels).
+//       * Selects up to 95 heavy-hitter constants in `O(N)` into completely
+//         unused high registers `R160..R254` (disjoint from `R0..R42`,
+//         `R128..R136`, and `R255`).
+//       * Relocates every `JMP`/`JZ`/`JNZ`/`JLT`/`JEQ`/`CALL` target and the
+//         entry target via exact `old_offsets -> new_offsets` mapping.
+//       * Appends any constant-pool startup trampoline at `new_code_end`
+//         (`IMM R_pool, val` + `JMP new_entry`) and patches byte 21 of the
+//         fixed 31-byte entry stub to `CALL` the trampoline so `[0..code_start)`
+//         and every `OP_LITERAL_ADDRESS` literal offset stay invariant.
+
+const COMPACT_HASH_BUCKET_COUNT: u64 = 256u64;
+const COMPACT_POOL_REGISTER_FIRST: u8 = 160u8;
+const COMPACT_POOL_REGISTER_COUNT: u64 = 95u64;
+const COMPACT_LIVENESS_SCAN_STEPS: u64 = 16u64;
+
+const COMPACT_EMIT_DROP: u8 = 0u8;
+const COMPACT_EMIT_COPY_RELOC: u8 = 1u8;
+const COMPACT_EMIT_PAIR1: u8 = 2u8;
+const COMPACT_EMIT_PAIR2: u8 = 3u8;
+const COMPACT_EMIT_IMM1: u8 = 4u8;
+const COMPACT_EMIT_OP2_REG: u8 = 5u8;
+
+public data CompactTapeOutcome [copy] {
+    compacted: bool8;
+    final_length: u64;
+    instruction_count: u64;
+    pool_count: u64;
+}
+
+data DecodedAlphaInst [copy] {
+    valid: bool8;
+    opcode: u8;
+    first_reg: u8;
+    second_reg: u8;
+    byte_length: u64;
+    word_value: u64;
+}
+
+data CompactScanSummary [copy] {
+    ok: bool8;
+    instruction_count: u64;
+    r2_written: bool8;
+    r255_written: bool8;
+}
+
+data CompactStepPlan [copy] {
+    consume_count: u64;
+    emit_bytes: u64;
+    emit_kind: u8;
+    opcode1: u8;
+    reg1_a: u8;
+    reg1_b: u8;
+    opcode2: u8;
+    reg2_a: u8;
+    reg2_b: u8;
+    imm_value: u64;
+}
+
+data CompactSizingSummary [copy] {
+    ok: bool8;
+    new_code_end: u64;
+}
+
+data CompactPoolSelection [copy] {
+    count: u64;
+    estimated_savings: u64;
+}
+
+machine alpha_instruction_length(
+    opcode: u8
+) -> u64 {
+    transition {
+        opcode == |tape|::RET || opcode == |tape|::TRAP -> 1u64,
+        opcode == |tape|::HALT || opcode == |tape|::READ || opcode == |tape|::WRITE -> 2u64,
+        opcode >= |tape|::MOV && opcode <= |tape|::STORE -> 3u64,
+        opcode == |tape|::JMP || opcode == |tape|::CALL -> 9u64,
+        opcode == |tape|::IMM || opcode == |tape|::JZ || opcode == |tape|::JNZ -> 10u64,
+        opcode == |tape|::JLT || opcode == |tape|::JEQ -> 11u64,
+        _ -> 0u64
+    }
+}
+
+machine alpha_target_field_offset(
+    opcode: u8
+) -> u64 {
+    transition {
+        opcode == |tape|::JMP || opcode == |tape|::CALL -> 1u64,
+        opcode == |tape|::JZ || opcode == |tape|::JNZ -> 2u64,
+        opcode == |tape|::JLT || opcode == |tape|::JEQ -> 3u64,
+        _ -> 0u64
+    }
+}
+
+machine read_tape_word_le(
+    tape: @[u8],
+    offset: u64
+) -> u64
+    requires tape.length >= 8u64 && offset <= tape.length - 8u64
+{
+    (tape[offset] as u64) | ((tape[offset + 1u64] as u64) << 8u64) | ((tape[offset + 2u64] as u64) << 16u64) | ((tape[offset + 3u64] as u64) << 24u64) | ((tape[offset + 4u64] as u64) << 32u64) | ((tape[offset + 5u64] as u64) << 40u64) | ((tape[offset + 6u64] as u64) << 48u64) | ((tape[offset + 7u64] as u64) << 56u64)
+}
+
+// Counts valid Alpha instructions in `[code_start..code_end)`. Returns `0` on
+// invalid bounds, unknown opcodes, or truncated instructions (fail closed).
+public machine count_alpha_tape_instructions(
+    tape: @[u8],
+    code_start: u64,
+    code_end: u64
+) -> u64 {
+    let outcome: u64 = match code_start < code_end && code_end <= tape.length && code_end <= |tape|::TAPE_CODE_REGION_BYTES {
+        false -> 0u64,
+        true -> walk_count(tape, code_start, code_end, 0u64)
+    };
+    outcome
+
+    machine walk_count(
+        bytes: @[u8],
+        cursor: u64,
+        limit: u64,
+        count: u64
+    ) -> u64
+        requires cursor <= limit && limit <= bytes.length
+        terminates by limit - cursor
+    {
+        let result_count: u64 = match cursor >= limit {
+            true -> count,
+            false -> {
+                let instruction_length: u64 = alpha_instruction_length(bytes[cursor]);
+                match instruction_length == 0u64 || instruction_length > limit - cursor {
+                    true -> 0u64,
+                    false -> walk_count(bytes, cursor + instruction_length, limit, count +% 1u64)
+                }
+            }
+        };
+        result_count
+    }
+}
+
+machine decode_alpha_inst_at(
+    tape: @[u8],
+    byte_offset: u64,
+    code_end: u64
+) -> DecodedAlphaInst
+    requires code_end <= tape.length
+    ensures !result.valid || (result.byte_length >= 1u64 && byte_offset < code_end && result.byte_length <= code_end - byte_offset)
+{
+    let outcome: DecodedAlphaInst = match byte_offset >= code_end {
+        true -> DecodedAlphaInst { .. },
+        false -> {
+            let remaining: u64 = code_end - byte_offset;
+            let opcode: u8 = tape[byte_offset];
+            match {
+                (opcode == |tape|::RET || opcode == |tape|::TRAP) && remaining >= 1u64 -> DecodedAlphaInst { valid: true, opcode: opcode, byte_length: 1u64, .. },
+                (opcode == |tape|::HALT || opcode == |tape|::READ || opcode == |tape|::WRITE) && remaining >= 2u64 ->
+                    DecodedAlphaInst {
+                        valid: true,
+                        opcode: opcode,
+                        first_reg: tape[byte_offset + 1u64],
+                        byte_length: 2u64,
+                        ..
+                    },
+                opcode >= |tape|::MOV && opcode <= |tape|::STORE && remaining >= 3u64 ->
+                    DecodedAlphaInst {
+                        valid: true,
+                        opcode: opcode,
+                        first_reg: tape[byte_offset + 1u64],
+                        second_reg: tape[byte_offset + 2u64],
+                        byte_length: 3u64,
+                        ..
+                    },
+                (opcode == |tape|::JMP || opcode == |tape|::CALL) && remaining >= 9u64 ->
+                    DecodedAlphaInst {
+                        valid: true,
+                        opcode: opcode,
+                        byte_length: 9u64,
+                        word_value: read_tape_word_le(tape, byte_offset + 1u64),
+                        ..
+                    },
+                (opcode == |tape|::IMM || opcode == |tape|::JZ || opcode == |tape|::JNZ) && remaining >= 10u64 ->
+                    DecodedAlphaInst {
+                        valid: true,
+                        opcode: opcode,
+                        first_reg: tape[byte_offset + 1u64],
+                        byte_length: 10u64,
+                        word_value: read_tape_word_le(tape, byte_offset + 2u64),
+                        ..
+                    },
+                (opcode == |tape|::JLT || opcode == |tape|::JEQ) && remaining >= 11u64 ->
+                    DecodedAlphaInst {
+                        valid: true,
+                        opcode: opcode,
+                        first_reg: tape[byte_offset + 1u64],
+                        second_reg: tape[byte_offset + 2u64],
+                        byte_length: 11u64,
+                        word_value: read_tape_word_le(tape, byte_offset + 3u64)
+                    },
+                _ -> DecodedAlphaInst { .. }
+            }
+        }
+    };
+    outcome
+}
+
+machine compact_hash_bucket(
+    bits: u64
+) -> u64
+    ensures result < COMPACT_HASH_BUCKET_COUNT
+{
+    ((bits *% 11400714819323198485u64) >> 56u64) & 255u64
+}
+
+machine is_compact_scratch(
+    register_number: u8
+) -> bool8 {
+    register_number >= 3u8 && register_number <= 15u8
+}
+
+machine is_compact_alu(
+    opcode: u8
+) -> bool8 {
+    opcode == |tape|::ADD || opcode == |tape|::SUB || opcode == |tape|::MUL || opcode == |tape|::DIV || opcode == |tape|::MOD
+}
+
+machine compact_inst_reads_reg(
+    instruction: DecodedAlphaInst,
+    register_number: u8
+) -> bool8 {
+    let opcode: u8 = instruction.opcode;
+    let is_alu: bool8 = is_compact_alu(opcode);
+    transition {
+        opcode == |tape|::HALT || opcode == |tape|::WRITE || opcode == |tape|::JZ || opcode == |tape|::JNZ -> instruction.first_reg == register_number,
+        opcode == |tape|::MOV || opcode == |tape|::LOAD || opcode == |tape|::LOADB -> instruction.second_reg == register_number,
+        is_alu || opcode == |tape|::STORE || opcode == |tape|::STOREB || opcode == |tape|::JLT || opcode == |tape|::JEQ ->
+            instruction.first_reg == register_number || instruction.second_reg == register_number,
+        _ -> false
+    }
+}
+
+machine compact_inst_overwrites_reg(
+    instruction: DecodedAlphaInst,
+    register_number: u8
+) -> bool8 {
+    let opcode: u8 = instruction.opcode;
+    transition {
+        opcode == |tape|::IMM || opcode == |tape|::MOV || opcode == |tape|::LOAD || opcode == |tape|::LOADB || opcode == |tape|::READ ->
+            instruction.first_reg == register_number,
+        _ -> false
+    }
+}
+
+machine compact_bsearch_offset(
+    offsets: @[u64],
+    count: u64,
+    needle: u64
+) -> u64
+    requires count <= offsets.length
+    ensures result <= count
+{
+    search_span(offsets, needle, 0u64, count, count)
+
+    machine search_span(
+        table: @[u64],
+        target_offset: u64,
+        lower_bound: u64,
+        span: u64,
+        not_found: u64
+    ) -> u64
+        ensures result <= not_found
+        terminates by span
+    {
+        let outcome: u64 = match span == 0u64 || lower_bound >= table.length || span > table.length - lower_bound {
+            true -> not_found,
+            false -> {
+                let half: u64 = span / 2u64;
+                let midpoint: u64 = lower_bound + half;
+                let candidate: u64 = table[midpoint];
+                match {
+                    candidate == target_offset ->
+                        match midpoint < not_found {
+                            true -> midpoint,
+                            false -> not_found
+                        },
+                    candidate < target_offset -> search_span(table, target_offset, midpoint + 1u64, span - half - 1u64, not_found),
+                    _ -> search_span(table, target_offset, lower_bound, half, not_found)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine is_scratch_dead_after(
+    tape: @[u8],
+    code_end: u64,
+    old_offsets: @[u64],
+    target_flags: @[u8],
+    register_number: u8,
+    start_index: u64,
+    instruction_count: u64
+) -> bool8
+    requires code_end <= tape.length && instruction_count <= old_offsets.length && instruction_count <= target_flags.length
+{
+    scan_forward(tape, code_end, old_offsets, target_flags, register_number, start_index, instruction_count, COMPACT_LIVENESS_SCAN_STEPS)
+
+    machine scan_forward(
+        bytes: @[u8],
+        limit: u64,
+        offsets: @[u64],
+        targets: @[u8],
+        watched_register: u8,
+        index: u64,
+        total_instructions: u64,
+        steps_remaining: u64
+    ) -> bool8
+        requires limit <= bytes.length && total_instructions <= offsets.length && total_instructions <= targets.length
+        terminates by steps_remaining
+    {
+        let outcome: bool8 = match steps_remaining == 0u64 || index >= total_instructions {
+            true -> false,
+            false ->
+                match targets[index] != 0u8 {
+                    true -> false,
+                    false -> {
+                        let instruction: DecodedAlphaInst = decode_alpha_inst_at(bytes, offsets[index], limit);
+                        match !instruction.valid {
+                            true -> false,
+                            false ->
+                                match {
+                                    instruction.opcode == |tape|::TRAP -> true,
+                                    instruction.opcode == |tape|::HALT -> instruction.first_reg != watched_register,
+                                    instruction.opcode == |tape|::RET -> watched_register != |frame|::RESULT_HIGH,
+                                    instruction.opcode == |tape|::JMP || instruction.opcode == |tape|::JZ || instruction.opcode == |tape|::JNZ || instruction.opcode == |tape|::JLT || instruction.opcode == |tape|::JEQ || instruction.opcode == |tape|::CALL ->
+                                        false,
+                                    compact_inst_reads_reg(instruction, watched_register) -> false,
+                                    compact_inst_overwrites_reg(instruction, watched_register) -> true,
+                                    _ ->
+                                        scan_forward(bytes, limit, offsets, targets, watched_register, index + 1u64, total_instructions, steps_remaining - 1u64)
+                                }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+machine lookup_compact_pool_register(
+    bits: u64,
+    r2_written: bool8,
+    r255_written: bool8,
+    pool_bucket_reg: @[u8],
+    pool_bucket_val: @[u64]
+) -> u8
+    requires pool_bucket_reg.length == COMPACT_HASH_BUCKET_COUNT && pool_bucket_val.length == COMPACT_HASH_BUCKET_COUNT
+{
+    let outcome: u8 = match {
+        !r255_written && bits == 0u64 -> 255u8,
+        !r2_written && bits == 8u64 -> 2u8,
+        _ -> {
+            let bucket: u64 = compact_hash_bucket(bits);
+            match pool_bucket_reg[bucket] != 0u8 && pool_bucket_val[bucket] == bits {
+                true -> pool_bucket_reg[bucket],
+                false -> 0u8
+            }
+        }
+    };
+    outcome
+}
+
+// Single shared rewrite planner invoked by both Pass 3a (sizing) and Pass 3b
+// (monotonic in-place emission) so every `new_offsets[index]` matches byte-for-byte.
+machine plan_compact_step(
+    tape: @[u8],
+    code_end: u64,
+    old_offsets: @[u64],
+    target_flags: @[u8],
+    instruction_count: u64,
+    cursor: u64,
+    r2_written: bool8,
+    r255_written: bool8,
+    pool_bucket_reg: @[u8],
+    pool_bucket_val: @[u64]
+) -> CompactStepPlan
+    requires code_end <= tape.length && instruction_count < old_offsets.length && instruction_count <= target_flags.length && cursor < instruction_count
+    requires pool_bucket_reg.length == COMPACT_HASH_BUCKET_COUNT && pool_bucket_val.length == COMPACT_HASH_BUCKET_COUNT
+    ensures result.consume_count >= 1u64 && result.consume_count <= instruction_count - cursor
+{
+    let inst0: DecodedAlphaInst = decode_alpha_inst_at(tape, old_offsets[cursor], code_end);
+    let default_plan: CompactStepPlan = CompactStepPlan {
+        consume_count: 1u64,
+        emit_bytes: inst0.byte_length,
+        emit_kind: COMPACT_EMIT_COPY_RELOC,
+        ..
+    };
+    let has_next1: bool8 = cursor + 1u64 < instruction_count && target_flags[cursor + 1u64] == 0u8;
+    let has_next2: bool8 = has_next1 && cursor + 2u64 < instruction_count && target_flags[cursor + 2u64] == 0u8;
+    let outcome: CompactStepPlan = match {
+        !inst0.valid -> default_plan,
+        inst0.opcode == |tape|::MOV && inst0.first_reg == inst0.second_reg && cursor + 1u64 < instruction_count ->
+            CompactStepPlan {
+                consume_count: 1u64,
+                emit_bytes: 0u64,
+                emit_kind: COMPACT_EMIT_DROP,
+                ..
+            },
+        inst0.opcode == |tape|::JMP && cursor + 1u64 < instruction_count && inst0.word_value == old_offsets[cursor + 1u64] ->
+            CompactStepPlan {
+                consume_count: 1u64,
+                emit_bytes: 0u64,
+                emit_kind: COMPACT_EMIT_DROP,
+                ..
+            },
+        _ ->
+            plan_multi_or_imm(
+                tape,
+                code_end,
+                old_offsets,
+                target_flags,
+                instruction_count,
+                cursor,
+                inst0,
+                has_next1,
+                has_next2,
+                r2_written,
+                r255_written,
+                pool_bucket_reg,
+                pool_bucket_val,
+                default_plan
+            )
+    };
+    outcome
+
+    machine plan_multi_or_imm(
+        bytes: @[u8],
+        limit: u64,
+        offsets: @[u64],
+        targets: @[u8],
+        total_instructions: u64,
+        index: u64,
+        first_inst: DecodedAlphaInst,
+        can_pair1: bool8,
+        can_pair2: bool8,
+        r2_dirty: bool8,
+        r255_dirty: bool8,
+        pool_reg_buckets: @[u8],
+        pool_val_buckets: @[u64],
+        fallback: CompactStepPlan
+    ) -> CompactStepPlan
+        requires limit <= bytes.length && total_instructions < offsets.length && total_instructions <= targets.length && index < total_instructions
+        requires pool_reg_buckets.length == COMPACT_HASH_BUCKET_COUNT && pool_val_buckets.length == COMPACT_HASH_BUCKET_COUNT
+        requires fallback.consume_count == 1u64
+        ensures result.consume_count >= 1u64 && result.consume_count <= total_instructions - index
+    {
+        // Rule 3: 3-instruction dead-scratch ALU forwarding (`MOV s, a; ALU s, b; MOV target, s`).
+        let alu3_plan: CompactStepPlan = match can_pair2 && index + 2u64 < total_instructions && first_inst.opcode == |tape|::MOV && is_compact_scratch(first_inst.first_reg)
+                && first_inst.first_reg != first_inst.second_reg {
+            false -> CompactStepPlan { consume_count: 0u64, .. },
+            true -> {
+                let scratch_reg: u8 = first_inst.first_reg;
+                let source_a: u8 = first_inst.second_reg;
+                let second_inst: DecodedAlphaInst = decode_alpha_inst_at(bytes, offsets[index + 1u64], limit);
+                let third_inst: DecodedAlphaInst = decode_alpha_inst_at(bytes, offsets[index + 2u64], limit);
+                match second_inst.valid && third_inst.valid && is_compact_alu(second_inst.opcode) && second_inst.first_reg == scratch_reg && third_inst.opcode == |tape|::MOV
+                        && third_inst.second_reg == scratch_reg && third_inst.first_reg != scratch_reg && is_scratch_dead_after(
+                        bytes,
+                        limit,
+                        offsets,
+                        targets,
+                        scratch_reg,
+                        index + 3u64,
+                        total_instructions
+                    ) {
+                    false -> CompactStepPlan { consume_count: 0u64, .. },
+                    true -> {
+                        let source_b: u8 = second_inst.second_reg;
+                        let target_reg: u8 = third_inst.first_reg;
+                        let alu_opcode: u8 = second_inst.opcode;
+                        let commutative: bool8 = alu_opcode == |tape|::ADD || alu_opcode == |tape|::MUL;
+                        match {
+                            source_b != scratch_reg && target_reg != source_b ->
+                                match target_reg == source_a {
+                                    true ->
+                                        CompactStepPlan {
+                                            consume_count: 3u64,
+                                            emit_bytes: 3u64,
+                                            emit_kind: COMPACT_EMIT_PAIR1,
+                                            opcode1: alu_opcode,
+                                            reg1_a: target_reg,
+                                            reg1_b: source_b,
+                                            ..
+                                        },
+                                    false ->
+                                        CompactStepPlan {
+                                            consume_count: 3u64,
+                                            emit_bytes: 6u64,
+                                            emit_kind: COMPACT_EMIT_PAIR2,
+                                            opcode1: |tape|::MOV,
+                                            reg1_a: target_reg,
+                                            reg1_b: source_a,
+                                            opcode2: alu_opcode,
+                                            reg2_a: target_reg,
+                                            reg2_b: source_b,
+                                            ..
+                                        }
+                                },
+                            source_b == scratch_reg && commutative ->
+                                match target_reg == source_a {
+                                    true ->
+                                        CompactStepPlan {
+                                            consume_count: 3u64,
+                                            emit_bytes: 3u64,
+                                            emit_kind: COMPACT_EMIT_PAIR1,
+                                            opcode1: alu_opcode,
+                                            reg1_a: target_reg,
+                                            reg1_b: target_reg,
+                                            ..
+                                        },
+                                    false ->
+                                        CompactStepPlan {
+                                            consume_count: 3u64,
+                                            emit_bytes: 6u64,
+                                            emit_kind: COMPACT_EMIT_PAIR2,
+                                            opcode1: |tape|::MOV,
+                                            reg1_a: target_reg,
+                                            reg1_b: source_a,
+                                            opcode2: alu_opcode,
+                                            reg2_a: target_reg,
+                                            reg2_b: target_reg,
+                                            ..
+                                        }
+                                },
+                            source_b != scratch_reg && target_reg == source_b && commutative ->
+                                CompactStepPlan {
+                                    consume_count: 3u64,
+                                    emit_bytes: 3u64,
+                                    emit_kind: COMPACT_EMIT_PAIR1,
+                                    opcode1: alu_opcode,
+                                    reg1_a: target_reg,
+                                    reg1_b: source_a,
+                                    ..
+                                },
+                            _ -> CompactStepPlan { consume_count: 0u64, .. }
+                        }
+                    }
+                }
+            }
+        };
+        let outcome: CompactStepPlan = match alu3_plan.consume_count >= 1u64 && alu3_plan.consume_count <= total_instructions - index {
+            true -> alu3_plan,
+            false ->
+                match first_inst.opcode == |tape|::IMM {
+                    true ->
+                        plan_imm_step(
+                            bytes,
+                            limit,
+                            offsets,
+                            targets,
+                            total_instructions,
+                            index,
+                            first_inst,
+                            can_pair1,
+                            r2_dirty,
+                            r255_dirty,
+                            pool_reg_buckets,
+                            pool_val_buckets,
+                            fallback
+                        ),
+                    false -> plan_pair_forward_step(bytes, limit, offsets, targets, total_instructions, index, first_inst, can_pair1, fallback)
+                }
+        };
+        outcome
+    }
+
+    machine plan_imm_step(
+        bytes: @[u8],
+        limit: u64,
+        offsets: @[u64],
+        targets: @[u8],
+        total_instructions: u64,
+        index: u64,
+        first_inst: DecodedAlphaInst,
+        can_pair1: bool8,
+        r2_dirty: bool8,
+        r255_dirty: bool8,
+        pool_reg_buckets: @[u8],
+        pool_val_buckets: @[u64],
+        fallback: CompactStepPlan
+    ) -> CompactStepPlan
+        requires limit <= bytes.length && total_instructions < offsets.length && total_instructions <= targets.length && index < total_instructions
+        requires pool_reg_buckets.length == COMPACT_HASH_BUCKET_COUNT && pool_val_buckets.length == COMPACT_HASH_BUCKET_COUNT
+        requires fallback.consume_count == 1u64
+        ensures result.consume_count >= 1u64 && result.consume_count <= total_instructions - index
+    {
+        let imm_dst: u8 = first_inst.first_reg;
+        let imm_bits: u64 = first_inst.word_value;
+        let pool_register: u8 = lookup_compact_pool_register(imm_bits, r2_dirty, r255_dirty, pool_reg_buckets, pool_val_buckets);
+        let single_imm_plan: CompactStepPlan = match pool_register != 0u8 {
+            false -> fallback,
+            true ->
+                match imm_dst == pool_register {
+                    true -> CompactStepPlan {
+                            consume_count: 1u64,
+                            emit_bytes: 0u64,
+                            emit_kind: COMPACT_EMIT_DROP,
+                            ..
+                        },
+                    false ->
+                        CompactStepPlan {
+                            consume_count: 1u64,
+                            emit_bytes: 3u64,
+                            emit_kind: COMPACT_EMIT_PAIR1,
+                            opcode1: |tape|::MOV,
+                            reg1_a: imm_dst,
+                            reg1_b: pool_register,
+                            ..
+                        }
+                }
+        };
+        let outcome: CompactStepPlan = match can_pair1 && index + 1u64 < total_instructions {
+            false -> single_imm_plan,
+            true -> {
+                let second_inst: DecodedAlphaInst = decode_alpha_inst_at(bytes, offsets[index + 1u64], limit);
+                let second_op: u8 = second_inst.opcode;
+                match {
+                    !second_inst.valid -> single_imm_plan,
+                    second_op == |tape|::HALT && second_inst.first_reg == imm_dst && pool_register != 0u8 ->
+                        CompactStepPlan {
+                            consume_count: 2u64,
+                            emit_bytes: 2u64,
+                            emit_kind: COMPACT_EMIT_OP2_REG,
+                            opcode1: |tape|::HALT,
+                            reg1_a: pool_register,
+                            ..
+                        },
+                    (second_op == |tape|::LOAD || second_op == |tape|::LOADB) && second_inst.first_reg == imm_dst && second_inst.second_reg == imm_dst && pool_register != 0u8 ->
+                        CompactStepPlan {
+                            consume_count: 2u64,
+                            emit_bytes: 3u64,
+                            emit_kind: COMPACT_EMIT_PAIR1,
+                            opcode1: second_op,
+                            reg1_a: imm_dst,
+                            reg1_b: pool_register,
+                            ..
+                        },
+                    !is_compact_scratch(imm_dst) || !is_scratch_dead_after(bytes, limit, offsets, targets, imm_dst, index + 2u64, total_instructions) ->
+                        single_imm_plan,
+                    imm_bits == 0u64 && (second_op == |tape|::ADD || second_op == |tape|::SUB) && second_inst.second_reg == imm_dst && second_inst.first_reg != imm_dst ->
+                        CompactStepPlan {
+                            consume_count: 2u64,
+                            emit_bytes: 0u64,
+                            emit_kind: COMPACT_EMIT_DROP,
+                            ..
+                        },
+                    imm_bits == 1u64 && (second_op == |tape|::MUL || second_op == |tape|::DIV) && second_inst.second_reg == imm_dst && second_inst.first_reg != imm_dst ->
+                        CompactStepPlan {
+                            consume_count: 2u64,
+                            emit_bytes: 0u64,
+                            emit_kind: COMPACT_EMIT_DROP,
+                            ..
+                        },
+                    imm_bits == 0u64 && second_op == |tape|::MUL && second_inst.second_reg == imm_dst && second_inst.first_reg != imm_dst ->
+                        match !r255_dirty {
+                            true ->
+                                CompactStepPlan {
+                                    consume_count: 2u64,
+                                    emit_bytes: 3u64,
+                                    emit_kind: COMPACT_EMIT_PAIR1,
+                                    opcode1: |tape|::MOV,
+                                    reg1_a: second_inst.first_reg,
+                                    reg1_b: 255u8,
+                                    ..
+                                },
+                            false ->
+                                CompactStepPlan {
+                                    consume_count: 2u64,
+                                    emit_bytes: 10u64,
+                                    emit_kind: COMPACT_EMIT_IMM1,
+                                    opcode1: |tape|::IMM,
+                                    reg1_a: second_inst.first_reg,
+                                    imm_value: 0u64,
+                                    ..
+                                }
+                        },
+                    imm_bits == 2u64 && second_op == |tape|::MUL && second_inst.second_reg == imm_dst && second_inst.first_reg != imm_dst ->
+                        CompactStepPlan {
+                            consume_count: 2u64,
+                            emit_bytes: 3u64,
+                            emit_kind: COMPACT_EMIT_PAIR1,
+                            opcode1: |tape|::ADD,
+                            reg1_a: second_inst.first_reg,
+                            reg1_b: second_inst.first_reg,
+                            ..
+                        },
+                    pool_register != 0u8 && (is_compact_alu(second_op) || second_op == |tape|::MOV || second_op == |tape|::LOAD || second_op == |tape|::LOADB) && second_inst.second_reg == imm_dst && second_inst.first_reg != imm_dst ->
+                        match second_op == |tape|::MOV && second_inst.first_reg == pool_register {
+                            true -> CompactStepPlan {
+                                    consume_count: 2u64,
+                                    emit_bytes: 0u64,
+                                    emit_kind: COMPACT_EMIT_DROP,
+                                    ..
+                                },
+                            false ->
+                                CompactStepPlan {
+                                    consume_count: 2u64,
+                                    emit_bytes: 3u64,
+                                    emit_kind: COMPACT_EMIT_PAIR1,
+                                    opcode1: second_op,
+                                    reg1_a: second_inst.first_reg,
+                                    reg1_b: pool_register,
+                                    ..
+                                }
+                        },
+                    pool_register != 0u8 && (second_op == |tape|::STORE || second_op == |tape|::STOREB) && (second_inst.first_reg == imm_dst || second_inst.second_reg == imm_dst) ->
+                        CompactStepPlan {
+                            consume_count: 2u64,
+                            emit_bytes: 3u64,
+                            emit_kind: COMPACT_EMIT_PAIR1,
+                            opcode1: second_op,
+                            reg1_a: match second_inst.first_reg == imm_dst {
+                                true -> pool_register,
+                                false -> second_inst.first_reg
+                            },
+                            reg1_b: match second_inst.second_reg == imm_dst {
+                                true -> pool_register,
+                                false -> second_inst.second_reg
+                            },
+                            ..
+                        },
+                    pool_register != 0u8 && second_op == |tape|::WRITE && second_inst.first_reg == imm_dst ->
+                        CompactStepPlan {
+                            consume_count: 2u64,
+                            emit_bytes: 2u64,
+                            emit_kind: COMPACT_EMIT_OP2_REG,
+                            opcode1: |tape|::WRITE,
+                            reg1_a: pool_register,
+                            ..
+                        },
+                    second_op == |tape|::MOV && second_inst.second_reg == imm_dst && second_inst.first_reg != imm_dst ->
+                        match pool_register != 0u8 {
+                            true ->
+                                CompactStepPlan {
+                                    consume_count: 2u64,
+                                    emit_bytes: 3u64,
+                                    emit_kind: COMPACT_EMIT_PAIR1,
+                                    opcode1: |tape|::MOV,
+                                    reg1_a: second_inst.first_reg,
+                                    reg1_b: pool_register,
+                                    ..
+                                },
+                            false ->
+                                CompactStepPlan {
+                                    consume_count: 2u64,
+                                    emit_bytes: 10u64,
+                                    emit_kind: COMPACT_EMIT_IMM1,
+                                    opcode1: |tape|::IMM,
+                                    reg1_a: second_inst.first_reg,
+                                    imm_value: imm_bits,
+                                    ..
+                                }
+                        },
+                    _ -> single_imm_plan
+                }
+            }
+        };
+        outcome
+    }
+
+    machine plan_pair_forward_step(
+        bytes: @[u8],
+        limit: u64,
+        offsets: @[u64],
+        targets: @[u8],
+        total_instructions: u64,
+        index: u64,
+        first_inst: DecodedAlphaInst,
+        can_pair1: bool8,
+        fallback: CompactStepPlan
+    ) -> CompactStepPlan
+        requires limit <= bytes.length && total_instructions < offsets.length && total_instructions <= targets.length && index < total_instructions
+        requires fallback.consume_count == 1u64
+        ensures result.consume_count >= 1u64 && result.consume_count <= total_instructions - index
+    {
+        let scratch_reg: u8 = first_inst.first_reg;
+        let can_forward_op: bool8 = first_inst.opcode == |tape|::MOV || first_inst.opcode == |tape|::LOAD || first_inst.opcode == |tape|::LOADB
+            || first_inst.opcode == |tape|::READ;
+        let outcome: CompactStepPlan = match can_pair1 && index + 1u64 < total_instructions && can_forward_op && is_compact_scratch(scratch_reg) {
+            false -> fallback,
+            true -> {
+                let second_inst: DecodedAlphaInst = decode_alpha_inst_at(bytes, offsets[index + 1u64], limit);
+                match second_inst.valid && second_inst.opcode == |tape|::MOV && second_inst.second_reg == scratch_reg && second_inst.first_reg != scratch_reg
+                        && is_scratch_dead_after(bytes, limit, offsets, targets, scratch_reg, index + 2u64, total_instructions) {
+                    false -> fallback,
+                    true ->
+                        match {
+                            first_inst.opcode == |tape|::READ ->
+                                CompactStepPlan {
+                                    consume_count: 2u64,
+                                    emit_bytes: 2u64,
+                                    emit_kind: COMPACT_EMIT_OP2_REG,
+                                    opcode1: |tape|::READ,
+                                    reg1_a: second_inst.first_reg,
+                                    ..
+                                },
+                            first_inst.opcode == |tape|::MOV && second_inst.first_reg == first_inst.second_reg ->
+                                CompactStepPlan {
+                                    consume_count: 2u64,
+                                    emit_bytes: 0u64,
+                                    emit_kind: COMPACT_EMIT_DROP,
+                                    ..
+                                },
+                            _ ->
+                                CompactStepPlan {
+                                    consume_count: 2u64,
+                                    emit_bytes: 3u64,
+                                    emit_kind: COMPACT_EMIT_PAIR1,
+                                    opcode1: first_inst.opcode,
+                                    reg1_a: second_inst.first_reg,
+                                    reg1_b: first_inst.second_reg,
+                                    ..
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Compacts a linked Alpha tape `[code_start..code_end)` in place using caller-
+// supplied scratch slices sized from `count_alpha_tape_instructions`. Fails
+// closed without mutating `tape` if the entry stub, any opcode, or any branch/
+// call target is invalid, or if compaction does not strictly reduce byte size.
+public machine compact_linked_tape(
+    tape: @mutable [u8],
+    code_start: u64,
+    code_end: u64,
+    old_offsets: @mutable [u64],
+    new_offsets: @mutable [u64],
+    target_flags: @mutable [u8]
+) -> CompactTapeOutcome {
+    let unmodified: CompactTapeOutcome = CompactTapeOutcome {
+        compacted: false,
+        final_length: code_end,
+        instruction_count: 0u64,
+        pool_count: 0u64
+    };
+    let stub_valid: bool8 = code_start >= |tape|::ENTRY_STUB_BYTES && code_end > code_start && code_end <= tape.length && code_end <= |tape|::TAPE_CODE_REGION_BYTES
+        && tape[0u64] == |tape|::IMM && tape[1u64] == 1u8 && read_tape_word_le(@tape[..], 2u64) == |tape|::FRAME_STACK_ORIGIN && tape[10u64] == |tape|::IMM
+        && tape[11u64] == 2u8 && read_tape_word_le(@tape[..], 12u64) == 8u64 && tape[20u64] == |tape|::CALL && tape[29u64] == |tape|::HALT && tape[30u64] == 0u8;
+    let outcome: CompactTapeOutcome = match stub_valid {
+        false -> unmodified,
+        true -> {
+            let original_entry: u64 = read_tape_word_le(@tape[..], 21u64);
+            match original_entry < code_start || original_entry >= code_end {
+                true -> unmodified,
+                false -> {
+                    mutable used_regs: [bool8; 256];
+                    let scan: CompactScanSummary = scan_tape_instructions(@tape[..], code_start, code_end, old_offsets, target_flags, @mutable used_regs[..]);
+                    let instruction_count: u64 = scan.instruction_count;
+                    match !scan.ok || instruction_count == 0u64 || instruction_count >= old_offsets.length || instruction_count >= new_offsets.length
+                            || instruction_count > target_flags.length {
+                        true -> unmodified,
+                        false -> {
+                            old_offsets[instruction_count] = code_end;
+                            let entry_index: u64 = compact_bsearch_offset(@old_offsets[..], instruction_count, original_entry);
+                            match entry_index >= instruction_count {
+                                true -> unmodified,
+                                false -> {
+                                    target_flags[entry_index] = 1u8;
+                                    match mark_all_targets(@tape[..], code_end, @old_offsets[..], target_flags, instruction_count, 0u64) {
+                                        false -> unmodified,
+                                        true -> {
+                                            mutable bucket_values: [u64; 256];
+                                            mutable bucket_votes: [u64; 256];
+                                            mutable exact_hits: [u64; 256];
+                                            mutable pool_bucket_reg: [u8; 256];
+                                            mutable pool_bucket_val: [u64; 256];
+                                            mutable pool_regs: [u8; 95];
+                                            mutable pool_vals: [u64; 95];
+                                            collect_heavy_hitter_candidates(
+                                                @tape[..],
+                                                code_end,
+                                                @old_offsets[..],
+                                                instruction_count,
+                                                scan.r2_written,
+                                                scan.r255_written,
+                                                @mutable bucket_values[..],
+                                                @mutable bucket_votes[..],
+                                                0u64
+                                            );
+                                            count_exact_candidate_hits(
+                                                @tape[..],
+                                                code_end,
+                                                @old_offsets[..],
+                                                instruction_count,
+                                                @bucket_values[..],
+                                                @bucket_votes[..],
+                                                @mutable exact_hits[..],
+                                                0u64
+                                            );
+                                            let pool_count: u64 = select_constant_pool(
+                                                @used_regs[..],
+                                                @bucket_values[..],
+                                                @mutable exact_hits[..],
+                                                @mutable pool_bucket_reg[..],
+                                                @mutable pool_bucket_val[..],
+                                                @mutable pool_regs[..],
+                                                @mutable pool_vals[..]
+                                            );
+                                            let sizing: CompactSizingSummary = size_compacted_tape(
+                                                @tape[..],
+                                                code_start,
+                                                code_end,
+                                                @old_offsets[..],
+                                                new_offsets,
+                                                @target_flags[..],
+                                                instruction_count,
+                                                scan.r2_written,
+                                                scan.r255_written,
+                                                @pool_bucket_reg[..],
+                                                @pool_bucket_val[..],
+                                                0u64,
+                                                code_start
+                                            );
+                                            let trampoline_bytes: u64 = match pool_count > 0u64 {
+                                                true -> pool_count *% 10u64 +% 9u64,
+                                                false -> 0u64
+                                            };
+                                            let final_length: u64 = sizing.new_code_end +% trampoline_bytes;
+                                            match !sizing.ok || sizing.new_code_end < code_start || sizing.new_code_end > code_end || final_length >= code_end {
+                                                true ->
+                                                    CompactTapeOutcome {
+                                                        compacted: false,
+                                                        final_length: code_end,
+                                                        instruction_count: instruction_count,
+                                                        pool_count: 0u64
+                                                    },
+                                                false -> {
+                                                    new_offsets[instruction_count] = sizing.new_code_end;
+                                                    let new_entry: u64 = new_offsets[entry_index];
+                                                    let emitted_ok: bool8 = rewrite_compacted_tape(
+                                                        tape,
+                                                        code_end,
+                                                        @old_offsets[..],
+                                                        @new_offsets[..],
+                                                        @target_flags[..],
+                                                        instruction_count,
+                                                        scan.r2_written,
+                                                        scan.r255_written,
+                                                        @pool_bucket_reg[..],
+                                                        @pool_bucket_val[..],
+                                                        0u64,
+                                                        code_start,
+                                                        sizing.new_code_end
+                                                    );
+                                                    match emitted_ok {
+                                                        false ->
+                                                            CompactTapeOutcome {
+                                                                compacted: false,
+                                                                final_length: code_end,
+                                                                instruction_count: instruction_count,
+                                                                pool_count: 0u64
+                                                            },
+                                                        true -> {
+                                                            let stub_patched: bool8 = match pool_count > 0u64 {
+                                                                true ->
+                                                                    match write_pool_trampoline(
+                                                                            tape,
+                                                                            @pool_regs[..],
+                                                                            @pool_vals[..],
+                                                                            pool_count,
+                                                                            new_entry,
+                                                                            0u64,
+                                                                            sizing.new_code_end
+                                                                        ) {
+                                                                        true -> {
+                                                                            write_word_le(tape, 21u64, sizing.new_code_end);
+                                                                            true
+                                                                        },
+                                                                        false -> false
+                                                                    },
+                                                                false -> {
+                                                                    write_word_le(tape, 21u64, new_entry);
+                                                                    true
+                                                                }
+                                                            };
+                                                            match stub_patched {
+                                                                true ->
+                                                                    CompactTapeOutcome {
+                                                                        compacted: true,
+                                                                        final_length: final_length,
+                                                                        instruction_count: instruction_count,
+                                                                        pool_count: pool_count
+                                                                    },
+                                                                false ->
+                                                                    CompactTapeOutcome {
+                                                                        compacted: false,
+                                                                        final_length: code_end,
+                                                                        instruction_count: instruction_count,
+                                                                        pool_count: 0u64
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine scan_tape_instructions(
+        bytes: @[u8],
+        start_offset: u64,
+        end_offset: u64,
+        offsets_out: @mutable [u64],
+        targets_out: @mutable [u8],
+        used_registers: @mutable [bool8]
+    ) -> CompactScanSummary
+        requires start_offset <= end_offset && end_offset <= bytes.length && used_registers.length == 256u64
+    {
+        step_scan(bytes, start_offset, end_offset, offsets_out, targets_out, used_registers, 0u64, false, false)
+
+        machine step_scan(
+            source: @[u8],
+            cursor: u64,
+            limit: u64,
+            offsets: @mutable [u64],
+            targets: @mutable [u8],
+            used: @mutable [bool8],
+            count: u64,
+            r2_dirty: bool8,
+            r255_dirty: bool8
+        ) -> CompactScanSummary
+            requires cursor <= limit && limit <= source.length && used.length == 256u64
+            terminates by limit - cursor
+        {
+            let summary: CompactScanSummary = match cursor >= limit {
+                true -> CompactScanSummary {
+                        ok: true,
+                        instruction_count: count,
+                        r2_written: r2_dirty,
+                        r255_written: r255_dirty
+                    },
+                false -> {
+                    let instruction: DecodedAlphaInst = decode_alpha_inst_at(source, cursor, limit);
+                    match !instruction.valid || instruction.byte_length == 0u64 || instruction.byte_length > limit - cursor || count >= offsets.length
+                            || count >= targets.length {
+                        true -> CompactScanSummary { .. },
+                        false -> {
+                            offsets[count] = cursor;
+                            targets[count] = 0u8;
+                            let opcode: u8 = instruction.opcode;
+                            let has_first: bool8 = opcode == |tape|::HALT || opcode == |tape|::IMM || (opcode >= |tape|::MOV && opcode <= |tape|::STORE)
+                                || opcode == |tape|::JZ || opcode == |tape|::JNZ || opcode == |tape|::JLT || opcode == |tape|::JEQ || opcode == |tape|::READ
+                                || opcode == |tape|::WRITE;
+                            let has_second: bool8 = (opcode >= |tape|::MOV && opcode <= |tape|::STORE) || opcode == |tape|::JLT || opcode == |tape|::JEQ;
+                            let writes_first: bool8 = opcode == |tape|::IMM || opcode == |tape|::MOV || is_compact_alu(opcode) || opcode == |tape|::LOADB
+                                || opcode == |tape|::LOAD || opcode == |tape|::READ;
+                            match has_first {
+                                true -> {
+                                    used[instruction.first_reg as u64] = true;
+                                },
+                                false -> {}
+                            };
+                            match has_second {
+                                true -> {
+                                    used[instruction.second_reg as u64] = true;
+                                },
+                                false -> {}
+                            };
+                            let next_r2_dirty: bool8 = r2_dirty || (writes_first && instruction.first_reg == 2u8);
+                            let next_r255_dirty: bool8 = r255_dirty || (writes_first && instruction.first_reg == 255u8);
+                            step_scan(source, cursor + instruction.byte_length, limit, offsets, targets, used, count + 1u64, next_r2_dirty, next_r255_dirty)
+                        }
+                    }
+                }
+            };
+            summary
+        }
+    }
+
+    machine mark_all_targets(
+        bytes: @[u8],
+        limit: u64,
+        offsets: @[u64],
+        targets: @mutable [u8],
+        total_instructions: u64,
+        index: u64
+    ) -> bool8
+        requires limit <= bytes.length && total_instructions <= offsets.length && total_instructions <= targets.length && index <= total_instructions
+        terminates by total_instructions - index
+    {
+        let outcome: bool8 = match index >= total_instructions {
+            true -> true,
+            false -> {
+                let instruction: DecodedAlphaInst = decode_alpha_inst_at(bytes, offsets[index], limit);
+                match !instruction.valid {
+                    true -> false,
+                    false -> {
+                        let target_field: u64 = alpha_target_field_offset(instruction.opcode);
+                        match target_field == 0u64 {
+                            true -> mark_all_targets(bytes, limit, offsets, targets, total_instructions, index + 1u64),
+                            false -> {
+                                let target_index: u64 = compact_bsearch_offset(offsets, total_instructions, instruction.word_value);
+                                match target_index >= total_instructions {
+                                    true -> false,
+                                    false -> {
+                                        targets[target_index] = 1u8;
+                                        mark_all_targets(bytes, limit, offsets, targets, total_instructions, index + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine collect_heavy_hitter_candidates(
+        bytes: @[u8],
+        limit: u64,
+        offsets: @[u64],
+        total_instructions: u64,
+        r2_dirty: bool8,
+        r255_dirty: bool8,
+        bucket_vals: @mutable [u64],
+        bucket_votes: @mutable [u64],
+        index: u64
+    )
+        requires limit <= bytes.length && total_instructions <= offsets.length && index <= total_instructions
+        requires bucket_vals.length == COMPACT_HASH_BUCKET_COUNT && bucket_votes.length == COMPACT_HASH_BUCKET_COUNT
+        terminates by total_instructions - index
+    {
+        match index >= total_instructions {
+            true -> {},
+            false -> {
+                let instruction: DecodedAlphaInst = decode_alpha_inst_at(bytes, offsets[index], limit);
+                match instruction.valid && instruction.opcode == |tape|::IMM {
+                    true -> {
+                        let bits: u64 = instruction.word_value;
+                        let skip_fixed: bool8 = (!r255_dirty && bits == 0u64) || (!r2_dirty && bits == 8u64);
+                        match skip_fixed {
+                            true -> {},
+                            false -> {
+                                let bucket: u64 = compact_hash_bucket(bits);
+                                match {
+                                    bucket_votes[bucket] == 0u64 -> {
+                                        bucket_vals[bucket] = bits;
+                                        bucket_votes[bucket] = 1u64;
+                                    },
+                                    bucket_vals[bucket] == bits -> {
+                                        bucket_votes[bucket] = bucket_votes[bucket] +| 1u64;
+                                    },
+                                    _ -> {
+                                        bucket_votes[bucket] = bucket_votes[bucket] - 1u64;
+                                    }
+                                };
+                            }
+                        };
+                    },
+                    false -> {}
+                };
+                collect_heavy_hitter_candidates(bytes, limit, offsets, total_instructions, r2_dirty, r255_dirty, bucket_vals, bucket_votes, index + 1u64)
+            }
+        };
+    }
+
+    machine count_exact_candidate_hits(
+        bytes: @[u8],
+        limit: u64,
+        offsets: @[u64],
+        total_instructions: u64,
+        bucket_vals: @[u64],
+        bucket_votes: @[u64],
+        exact_hits: @mutable [u64],
+        index: u64
+    )
+        requires limit <= bytes.length && total_instructions <= offsets.length && index <= total_instructions
+        requires bucket_vals.length == COMPACT_HASH_BUCKET_COUNT
+            && bucket_votes.length == COMPACT_HASH_BUCKET_COUNT
+            && exact_hits.length == COMPACT_HASH_BUCKET_COUNT
+        terminates by total_instructions - index
+    {
+        match index >= total_instructions {
+            true -> {},
+            false -> {
+                let instruction: DecodedAlphaInst = decode_alpha_inst_at(bytes, offsets[index], limit);
+                match instruction.valid && instruction.opcode == |tape|::IMM {
+                    true -> {
+                        let bits: u64 = instruction.word_value;
+                        let bucket: u64 = compact_hash_bucket(bits);
+                        match bucket_votes[bucket] > 0u64 && bucket_vals[bucket] == bits {
+                            true -> {
+                                exact_hits[bucket] = exact_hits[bucket] +| 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                count_exact_candidate_hits(bytes, limit, offsets, total_instructions, bucket_vals, bucket_votes, exact_hits, index + 1u64)
+            }
+        };
+    }
+
+    machine select_constant_pool(
+        used_registers: @[bool8],
+        bucket_vals: @[u64],
+        exact_hits: @mutable [u64],
+        pool_bucket_reg: @mutable [u8],
+        pool_bucket_val: @mutable [u64],
+        pool_regs: @mutable [u8],
+        pool_vals: @mutable [u64]
+    ) -> u64
+        requires used_registers.length == 256u64 && bucket_vals.length == COMPACT_HASH_BUCKET_COUNT && exact_hits.length == COMPACT_HASH_BUCKET_COUNT
+        requires pool_bucket_reg.length == COMPACT_HASH_BUCKET_COUNT && pool_bucket_val.length == COMPACT_HASH_BUCKET_COUNT
+        requires pool_regs.length == COMPACT_POOL_REGISTER_COUNT && pool_vals.length == COMPACT_POOL_REGISTER_COUNT
+        ensures result <= COMPACT_POOL_REGISTER_COUNT
+    {
+        let selected: CompactPoolSelection = fill_slots(
+            used_registers,
+            bucket_vals,
+            exact_hits,
+            pool_bucket_reg,
+            pool_bucket_val,
+            pool_regs,
+            pool_vals,
+            0u64,
+            0u64,
+            0u64
+        );
+        let trampoline_cost: u64 = match selected.count > 0u64 {
+            true -> selected.count *% 10u64 +% 9u64,
+            false -> 0u64
+        };
+        let outcome: u64 = match selected.count > 0u64 && selected.estimated_savings <= trampoline_cost {
+            true -> {
+                clear_bucket_regs(pool_bucket_reg, 0u64);
+                0u64
+            },
+            false -> selected.count
+        };
+        outcome
+
+        machine clear_bucket_regs(
+            regs: @mutable [u8],
+            index: u64
+        )
+            requires index <= regs.length
+            terminates by regs.length - index
+        {
+            match index >= regs.length {
+                true -> {},
+                false -> {
+                    regs[index] = 0u8;
+                    clear_bucket_regs(regs, index + 1u64)
+                }
+            };
+        }
+
+        machine find_free_high_register(
+            used: @[bool8],
+            slot_index: u64
+        ) -> u64
+            requires used.length == 256u64 && slot_index <= COMPACT_POOL_REGISTER_COUNT
+            ensures result >= slot_index && result <= COMPACT_POOL_REGISTER_COUNT
+            terminates by COMPACT_POOL_REGISTER_COUNT - slot_index
+        {
+            let outcome: u64 = match slot_index >= COMPACT_POOL_REGISTER_COUNT {
+                true -> COMPACT_POOL_REGISTER_COUNT,
+                false -> {
+                    let register_index: u64 = (COMPACT_POOL_REGISTER_FIRST as u64) + slot_index;
+                    match !used[register_index] {
+                        true -> slot_index,
+                        false -> find_free_high_register(used, slot_index + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine find_best_bucket(
+            vals: @[u64],
+            hits: @[u64],
+            bucket_index: u64,
+            best_bucket: u64,
+            best_hits: u64,
+            best_value: u64
+        ) -> u64
+            requires vals.length == COMPACT_HASH_BUCKET_COUNT && hits.length == COMPACT_HASH_BUCKET_COUNT
+            requires bucket_index <= COMPACT_HASH_BUCKET_COUNT && best_bucket <= COMPACT_HASH_BUCKET_COUNT
+            ensures result <= COMPACT_HASH_BUCKET_COUNT
+            terminates by COMPACT_HASH_BUCKET_COUNT - bucket_index
+        {
+            let outcome: u64 = match bucket_index >= COMPACT_HASH_BUCKET_COUNT {
+                true -> best_bucket,
+                false -> {
+                    let candidate_hits: u64 = hits[bucket_index];
+                    let candidate_value: u64 = vals[bucket_index];
+                    let better: bool8 = candidate_hits >= 2u64 && (candidate_hits > best_hits || (candidate_hits == best_hits && (best_bucket >= COMPACT_HASH_BUCKET_COUNT
+                        || candidate_value < best_value)));
+                    match better {
+                        true -> find_best_bucket(vals, hits, bucket_index + 1u64, bucket_index, candidate_hits, candidate_value),
+                        false -> find_best_bucket(vals, hits, bucket_index + 1u64, best_bucket, best_hits, best_value)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine fill_slots(
+            used: @[bool8],
+            vals: @[u64],
+            hits: @mutable [u64],
+            bucket_reg_map: @mutable [u8],
+            bucket_val_map: @mutable [u64],
+            out_regs: @mutable [u8],
+            out_vals: @mutable [u64],
+            next_register_slot: u64,
+            selected_count: u64,
+            savings_accumulator: u64
+        ) -> CompactPoolSelection
+            requires used.length == 256u64 && vals.length == COMPACT_HASH_BUCKET_COUNT && hits.length == COMPACT_HASH_BUCKET_COUNT
+            requires bucket_reg_map.length == COMPACT_HASH_BUCKET_COUNT && bucket_val_map.length == COMPACT_HASH_BUCKET_COUNT
+            requires out_regs.length == COMPACT_POOL_REGISTER_COUNT && out_vals.length == COMPACT_POOL_REGISTER_COUNT
+            requires next_register_slot <= COMPACT_POOL_REGISTER_COUNT && selected_count <= next_register_slot
+            ensures result.count <= COMPACT_POOL_REGISTER_COUNT
+            terminates by COMPACT_POOL_REGISTER_COUNT - next_register_slot
+        {
+            let free_slot: u64 = find_free_high_register(used, next_register_slot);
+            let outcome: CompactPoolSelection = match free_slot >= COMPACT_POOL_REGISTER_COUNT || selected_count >= COMPACT_POOL_REGISTER_COUNT {
+                true -> CompactPoolSelection {
+                        count: selected_count,
+                        estimated_savings: savings_accumulator
+                    },
+                false -> {
+                    let best_bucket: u64 = find_best_bucket(vals, @hits[..], 0u64, COMPACT_HASH_BUCKET_COUNT, 0u64, 0u64);
+                    match best_bucket >= COMPACT_HASH_BUCKET_COUNT {
+                        true -> CompactPoolSelection {
+                                count: selected_count,
+                                estimated_savings: savings_accumulator
+                            },
+                        false -> {
+                            let hit_count: u64 = hits[best_bucket];
+                            let constant_value: u64 = vals[best_bucket];
+                            let assigned_reg: u8 = ((COMPACT_POOL_REGISTER_FIRST as u64) + free_slot) as u8;
+                            hits[best_bucket] = 0u64;
+                            bucket_reg_map[best_bucket] = assigned_reg;
+                            bucket_val_map[best_bucket] = constant_value;
+                            out_regs[selected_count] = assigned_reg;
+                            out_vals[selected_count] = constant_value;
+                            fill_slots(
+                                used,
+                                vals,
+                                hits,
+                                bucket_reg_map,
+                                bucket_val_map,
+                                out_regs,
+                                out_vals,
+                                free_slot + 1u64,
+                                selected_count + 1u64,
+                                savings_accumulator +| (hit_count *| 7u64)
+                            )
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine size_compacted_tape(
+        bytes: @[u8],
+        start_offset: u64,
+        limit: u64,
+        offsets_old: @[u64],
+        offsets_new: @mutable [u64],
+        targets: @[u8],
+        total_instructions: u64,
+        r2_dirty: bool8,
+        r255_dirty: bool8,
+        pool_reg_buckets: @[u8],
+        pool_val_buckets: @[u64],
+        cursor: u64,
+        write_offset: u64
+    ) -> CompactSizingSummary
+        requires limit <= bytes.length && total_instructions < offsets_old.length && total_instructions < offsets_new.length
+        requires total_instructions <= targets.length && cursor <= total_instructions
+        requires pool_reg_buckets.length == COMPACT_HASH_BUCKET_COUNT && pool_val_buckets.length == COMPACT_HASH_BUCKET_COUNT
+        terminates by total_instructions - cursor
+    {
+        let outcome: CompactSizingSummary = match cursor >= total_instructions {
+            true -> CompactSizingSummary { ok: true, new_code_end: write_offset },
+            false -> {
+                let plan: CompactStepPlan = plan_compact_step(
+                    bytes,
+                    limit,
+                    offsets_old,
+                    targets,
+                    total_instructions,
+                    cursor,
+                    r2_dirty,
+                    r255_dirty,
+                    pool_reg_buckets,
+                    pool_val_buckets
+                );
+                let next_cursor: u64 = cursor + plan.consume_count;
+                let span_start: u64 = offsets_old[cursor];
+                let span_end: u64 = offsets_old[next_cursor];
+                match span_end > limit || span_end < span_start || plan.emit_bytes > span_end - span_start || write_offset > span_start || write_offset > limit
+                        || plan.emit_bytes > limit - write_offset {
+                    true -> CompactSizingSummary { ok: false, new_code_end: limit },
+                    false -> {
+                        offsets_new[cursor] = write_offset;
+                        match plan.consume_count >= 2u64 {
+                            true -> {
+                                offsets_new[cursor + 1u64] = write_offset;
+                            },
+                            false -> {}
+                        };
+                        match plan.consume_count >= 3u64 {
+                            true -> {
+                                offsets_new[cursor + 2u64] = write_offset;
+                            },
+                            false -> {}
+                        };
+                        size_compacted_tape(
+                            bytes,
+                            start_offset,
+                            limit,
+                            offsets_old,
+                            offsets_new,
+                            targets,
+                            total_instructions,
+                            r2_dirty,
+                            r255_dirty,
+                            pool_reg_buckets,
+                            pool_val_buckets,
+                            next_cursor,
+                            write_offset + plan.emit_bytes
+                        )
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine emit_relocated_single(
+        bytes: @mutable [u8],
+        instruction: DecodedAlphaInst,
+        offsets_old: @[u64],
+        offsets_new: @[u64],
+        total_instructions: u64,
+        write_offset: u64
+    ) -> bool8
+        requires total_instructions < offsets_old.length && total_instructions < offsets_new.length
+    {
+        let opcode: u8 = instruction.opcode;
+        let outcome: bool8 = match write_offset > bytes.length {
+            true -> false,
+            false -> {
+                let remaining: u64 = bytes.length - write_offset;
+                match {
+                    (opcode == |tape|::JMP || opcode == |tape|::CALL) && remaining >= 9u64 -> {
+                        let target_index: u64 = compact_bsearch_offset(offsets_old, total_instructions, instruction.word_value);
+                        match target_index >= total_instructions {
+                            true -> false,
+                            false -> {
+                                bytes[write_offset] = opcode;
+                                write_word_le(bytes, write_offset + 1u64, offsets_new[target_index]);
+                                true
+                            }
+                        }
+                    },
+                    (opcode == |tape|::JZ || opcode == |tape|::JNZ) && remaining >= 10u64 -> {
+                        let target_index: u64 = compact_bsearch_offset(offsets_old, total_instructions, instruction.word_value);
+                        match target_index >= total_instructions {
+                            true -> false,
+                            false -> {
+                                bytes[write_offset] = opcode;
+                                bytes[write_offset + 1u64] = instruction.first_reg;
+                                write_word_le(bytes, write_offset + 2u64, offsets_new[target_index]);
+                                true
+                            }
+                        }
+                    },
+                    (opcode == |tape|::JLT || opcode == |tape|::JEQ) && remaining >= 11u64 -> {
+                        let target_index: u64 = compact_bsearch_offset(offsets_old, total_instructions, instruction.word_value);
+                        match target_index >= total_instructions {
+                            true -> false,
+                            false -> {
+                                bytes[write_offset] = opcode;
+                                bytes[write_offset + 1u64] = instruction.first_reg;
+                                bytes[write_offset + 2u64] = instruction.second_reg;
+                                write_word_le(bytes, write_offset + 3u64, offsets_new[target_index]);
+                                true
+                            }
+                        }
+                    },
+                    (opcode == |tape|::RET || opcode == |tape|::TRAP) && remaining >= 1u64 -> {
+                        bytes[write_offset] = opcode;
+                        true
+                    },
+                    (opcode == |tape|::HALT || opcode == |tape|::READ || opcode == |tape|::WRITE) && remaining >= 2u64 -> {
+                        bytes[write_offset] = opcode;
+                        bytes[write_offset + 1u64] = instruction.first_reg;
+                        true
+                    },
+                    opcode >= |tape|::MOV && opcode <= |tape|::STORE && remaining >= 3u64 -> {
+                        bytes[write_offset] = opcode;
+                        bytes[write_offset + 1u64] = instruction.first_reg;
+                        bytes[write_offset + 2u64] = instruction.second_reg;
+                        true
+                    },
+                    opcode == |tape|::IMM && remaining >= 10u64 -> {
+                        bytes[write_offset] = |tape|::IMM;
+                        bytes[write_offset + 1u64] = instruction.first_reg;
+                        write_word_le(bytes, write_offset + 2u64, instruction.word_value);
+                        true
+                    },
+                    _ -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine rewrite_compacted_tape(
+        bytes: @mutable [u8],
+        limit: u64,
+        offsets_old: @[u64],
+        offsets_new: @[u64],
+        targets: @[u8],
+        total_instructions: u64,
+        r2_dirty: bool8,
+        r255_dirty: bool8,
+        pool_reg_buckets: @[u8],
+        pool_val_buckets: @[u64],
+        cursor: u64,
+        write_offset: u64,
+        expected_end: u64
+    ) -> bool8
+        requires limit <= bytes.length && total_instructions < offsets_old.length && total_instructions < offsets_new.length
+        requires total_instructions <= targets.length && cursor <= total_instructions
+        requires pool_reg_buckets.length == COMPACT_HASH_BUCKET_COUNT && pool_val_buckets.length == COMPACT_HASH_BUCKET_COUNT
+        terminates by total_instructions - cursor
+    {
+        let outcome: bool8 = match cursor >= total_instructions {
+            true -> write_offset == expected_end,
+            false -> {
+                let plan: CompactStepPlan = plan_compact_step(
+                    @bytes[..],
+                    limit,
+                    offsets_old,
+                    targets,
+                    total_instructions,
+                    cursor,
+                    r2_dirty,
+                    r255_dirty,
+                    pool_reg_buckets,
+                    pool_val_buckets
+                );
+                let next_cursor: u64 = cursor + plan.consume_count;
+                let span_start: u64 = offsets_old[cursor];
+                let span_end: u64 = offsets_old[next_cursor];
+                let first_inst: DecodedAlphaInst = decode_alpha_inst_at(@bytes[..], span_start, limit);
+                match span_end < span_start || plan.emit_bytes > span_end - span_start || write_offset > span_start || write_offset > bytes.length
+                        || plan.emit_bytes > bytes.length - write_offset {
+                    true -> false,
+                    false -> {
+                        let step_ok: bool8 = match {
+                            plan.emit_kind == COMPACT_EMIT_DROP -> true,
+                            plan.emit_kind == COMPACT_EMIT_COPY_RELOC ->
+                                emit_relocated_single(bytes, first_inst, offsets_old, offsets_new, total_instructions, write_offset),
+                            plan.emit_kind == COMPACT_EMIT_PAIR1 -> {
+                                match plan.emit_bytes == 3u64 {
+                                    false -> false,
+                                    true -> {
+                                        bytes[write_offset] = plan.opcode1;
+                                        bytes[write_offset + 1u64] = plan.reg1_a;
+                                        bytes[write_offset + 2u64] = plan.reg1_b;
+                                        true
+                                    }
+                                }
+                            },
+                            plan.emit_kind == COMPACT_EMIT_PAIR2 -> {
+                                match plan.emit_bytes == 6u64 {
+                                    false -> false,
+                                    true -> {
+                                        bytes[write_offset] = plan.opcode1;
+                                        bytes[write_offset + 1u64] = plan.reg1_a;
+                                        bytes[write_offset + 2u64] = plan.reg1_b;
+                                        bytes[write_offset + 3u64] = plan.opcode2;
+                                        bytes[write_offset + 4u64] = plan.reg2_a;
+                                        bytes[write_offset + 5u64] = plan.reg2_b;
+                                        true
+                                    }
+                                }
+                            },
+                            plan.emit_kind == COMPACT_EMIT_IMM1 -> {
+                                match plan.emit_bytes == 10u64 {
+                                    false -> false,
+                                    true -> {
+                                        bytes[write_offset] = |tape|::IMM;
+                                        bytes[write_offset + 1u64] = plan.reg1_a;
+                                        write_word_le(bytes, write_offset + 2u64, plan.imm_value);
+                                        true
+                                    }
+                                }
+                            },
+                            plan.emit_kind == COMPACT_EMIT_OP2_REG -> {
+                                match plan.emit_bytes == 2u64 {
+                                    false -> false,
+                                    true -> {
+                                        bytes[write_offset] = plan.opcode1;
+                                        bytes[write_offset + 1u64] = plan.reg1_a;
+                                        true
+                                    }
+                                }
+                            },
+                            _ -> false
+                        };
+                        match step_ok {
+                            false -> false,
+                            true ->
+                                rewrite_compacted_tape(
+                                    bytes,
+                                    limit,
+                                    offsets_old,
+                                    offsets_new,
+                                    targets,
+                                    total_instructions,
+                                    r2_dirty,
+                                    r255_dirty,
+                                    pool_reg_buckets,
+                                    pool_val_buckets,
+                                    next_cursor,
+                                    write_offset + plan.emit_bytes,
+                                    expected_end
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine write_pool_trampoline(
+        bytes: @mutable [u8],
+        regs: @[u8],
+        vals: @[u64],
+        count: u64,
+        entry_target: u64,
+        index: u64,
+        write_offset: u64
+    ) -> bool8
+        requires count <= regs.length && count <= vals.length && index <= count
+        terminates by count - index
+    {
+        let outcome: bool8 = match {
+            index >= count && bytes.length >= 9u64 && write_offset <= bytes.length - 9u64 -> {
+                bytes[write_offset] = |tape|::JMP;
+                write_word_le(bytes, write_offset + 1u64, entry_target);
+                true
+            },
+            index < count && bytes.length >= 10u64 && write_offset <= bytes.length - 10u64 -> {
+                bytes[write_offset] = |tape|::IMM;
+                bytes[write_offset + 1u64] = regs[index];
+                write_word_le(bytes, write_offset + 2u64, vals[index]);
+                write_pool_trampoline(bytes, regs, vals, count, entry_target, index + 1u64, write_offset + 10u64)
+            },
+            _ -> false
         };
         outcome
     }
