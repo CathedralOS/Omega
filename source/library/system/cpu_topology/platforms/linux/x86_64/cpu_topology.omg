@@ -1,3 +1,4 @@
+use cpu_topology/platforms/linux/ranges/ranges.omg;
 use cpu_topology/cpu_topology.omg;
 use {omega}/language/core/collections/slice.omg as slice_ops;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
@@ -75,41 +76,68 @@ public LinuxCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
     }
 }
 
-// Sysfs repeats a physical core's sorted sibling list for every thread on it.
-// The first member is therefore a key even when it is currently offline.
-// A fixed 8 KiB bitmap covers CPU identifiers 0 through 65535. A larger
-// identifier, a truncated list, or a changing online count uses the fallback.
-data CoreScan {
-    seen: [u64; 1024];
-    physical: u64;
-    logical: u64;
+// Linux publishes sorted lists of unsigned CPU IDs. Keep a read cursor,
+// including a partially decoded range, across short reads. No table is
+// indexed by the largest CPU ID.
+data Reader {
+    descriptor: i32;
+    bytes: [u8; 4096];
+    position: u64;
+    length: u64;
+    minimum: u64;
 }
 
-data CpuNumber [copy] {
-    value: u64;
-    next: u64;
-}
-
-machine read_sysfs(
-    path: @[u8; 80],
-    output: @mutable [u8; 4096]
-) -> u64
+machine next_range(
+    reader: @mutable Reader
+) -> |ranges|::Range
     reaches |filesystem|::FilesystemContentRead
 {
-    let descriptor: i32 = LinuxCpuTopologyIo::open_topology(path, 524288i32);
-    let outcome: u64 = match descriptor >= 0i32 {
+    mutable decoder: |ranges|::Decoder = |ranges|::Decoder { .. };
+    // Canonical decimal u32 endpoints, optional hyphen and one delimiter.
+    read_range(reader, @mutable decoder, 22u64)
+}
+
+machine read_range(
+    reader: @mutable Reader,
+    decoder: @mutable |ranges|::Decoder,
+    remaining: u64
+) -> |ranges|::Range
+    reaches |filesystem|::FilesystemContentRead
+    terminates by remaining
+{
+    match reader.position == reader.length {
         true -> {
-            let bytes_read: i64 = LinuxCpuTopologyIo::read(descriptor, output, 4096u64);
-            _ = LinuxCpuTopologyIo::close(descriptor);
-            // A full buffer could contain just the prefix of a longer CPU list.
-            match bytes_read > 0i64 && bytes_read < 4096i64 {
-                true -> bytes_read as u64,
+            let count: i64 = LinuxCpuTopologyIo::read(reader.descriptor, @mutable reader.bytes, 4096u64);
+            reader.position = 0u64;
+            reader.length = match count > 0i64 && count <= 4096i64 {
+                true -> count as u64,
                 false -> 0u64
+            };
+        },
+        false -> {}
+    };
+    let position: u64 = reader.position;
+    let interval: |ranges|::Range = match position < reader.length && reader.length <= 4096u64 && remaining > 0u64 {
+        true -> {
+            decoder.position = position;
+            let parsed: |ranges|::Range = |ranges|::consume(decoder, @reader.bytes[..reader.length], reader.minimum, reader.length);
+            reader.position = decoder.position;
+            parsed
+        },
+        false -> |ranges|::Range { final_range: true, .. }
+    };
+    let result: |ranges|::Range = match {
+        interval.valid && interval.last <= 4294967295u64 -> {
+            reader.minimum = interval.last + 1u64;
+            match interval.final_range && reader.position != reader.length {
+                true -> |ranges|::Range { .. },
+                false -> interval
             }
         },
-        false -> 0u64
+        !interval.final_range && remaining > 0u64 -> read_range(reader, decoder, remaining - 1u64),
+        _ -> |ranges|::Range { .. }
     };
-    outcome
+    result
 }
 
 machine append_path_bytes(
@@ -154,124 +182,140 @@ machine append_decimal(
     }
 }
 
-// Read a decimal CPU identifier. A caller rejects zero progress, an unknown
-// delimiter and values outside the sibling bitmap.
-machine parse_cpu_number(
-    list: @[u8; 4096],
-    length: u64,
-    position: u64,
-    accumulated: u64,
-    remaining: u64
-) -> CpuNumber
-    requires length <= 4096u64, position <= length
-    terminates by remaining
+machine open_online(
+) -> i32
+    reaches |filesystem|::FilesystemContentRead
 {
-    let has_digit: bool8 = position < length && remaining > 0u64 && accumulated <= 65535u64 && list[position] >= 48u8 && list[position] <= 57u8;
-    transition has_digit {
-        true -> parse_cpu_number(list, length, position + 1u64, accumulated * 10u64 + ((list[position] as u64) - 48u64), remaining - 1u64),
-        false -> CpuNumber { value: accumulated, next: position }
-    }
+    mutable path: [u8; 80];
+    _ = append_path_bytes(@mutable path, "/sys/devices/system/cpu/online\0", 0u64);
+    LinuxCpuTopologyIo::open_topology(@path, 524288i32)
 }
 
-machine first_sibling(
-    cpu_id: u64
-) -> u64
+// Count this CPU only if there is no lower online sibling. The lowest
+// member of the sibling list itself may be offline.
+data Membership [copy] {
+    case First;
+    case Shared;
+    case Invalid;
+}
+
+machine membership(
+    siblings: @mutable Reader,
+    online: @mutable Reader,
+    group: |ranges|::Range,
+    active: |ranges|::Range,
+    cpu: u64,
+    earlier: bool8,
+    found: bool8,
+    remaining: u64
+) -> Membership
+    reaches |filesystem|::FilesystemContentRead
+    terminates by remaining
+{
+    let overlap: bool8 = active.first <= group.last && group.first <= active.last;
+    let shared: bool8 = earlier || (overlap && active.first < cpu && group.first < cpu);
+    let present: bool8 = found || (group.first <= cpu && cpu <= group.last && active.first <= cpu && cpu <= active.last);
+    let result: Membership = match {
+        !group.valid || !active.valid || remaining == 0u64 -> Membership::Invalid,
+        !present && active.last < group.last && !active.final_range -> {
+            let next: |ranges|::Range = next_range(online);
+            membership(siblings, online, group, next, cpu, shared, present, remaining - 1u64)
+        },
+        !group.final_range -> {
+            let next: |ranges|::Range = next_range(siblings);
+            membership(siblings, online, next, active, cpu, shared, present, remaining - 1u64)
+        },
+        !present -> Membership::Invalid,
+        present && !shared -> Membership::First,
+        present && shared -> Membership::Shared,
+        _ -> Membership::Invalid
+    };
+    result
+}
+
+machine classify(
+    current: |ranges|::Range,
+    cpu: u64
+) -> Membership
     reaches |filesystem|::FilesystemContentRead
 {
     mutable path: [u8; 80];
     let prefix_end: u64 = append_path_bytes(@mutable path, "/sys/devices/system/cpu/cpu", 0u64);
-    let number_end: u64 = append_decimal(@mutable path, prefix_end, cpu_id, 10000u64, 5u64);
+    let number_end: u64 = append_decimal(@mutable path, prefix_end, cpu, 1000000000u64, 10u64);
     _ = append_path_bytes(@mutable path, "/topology/thread_siblings_list\0", number_end);
-    mutable list: [u8; 4096];
-    let length: u64 = read_sysfs(@path, @mutable list);
-    let outcome: u64 = match length > 0u64 && length <= 4096u64 {
-        false -> 65536u64,
+    let descriptor: i32 = LinuxCpuTopologyIo::open_topology(@path, 524288i32);
+    let result: Membership = match descriptor >= 0i32 {
+        false -> Membership::Invalid,
         true -> {
-            let parsed: CpuNumber = parse_cpu_number(@list, length, 0u64, 0u64, length);
-            match list[length - 1u64] == 10u8 && parsed.next > 0u64 && parsed.next < length {
-                true -> {
-                    let delimiter: u8 = list[parsed.next];
-                    match delimiter == 44u8 || delimiter == 45u8 || delimiter == 10u8 {
-                        true -> parsed.value,
-                        false -> 65536u64
-                    }
-                },
-                false -> 65536u64
-            }
-        }
-    };
-    outcome
-}
-
-machine observe_range(
-    scan: @mutable CoreScan,
-    cpu_id: u64,
-    last_cpu: u64,
-    remaining: u64
-) -> bool8
-    requires cpu_id <= last_cpu, last_cpu < 65536u64
-    reaches |filesystem|::FilesystemContentRead
-    terminates by remaining
-{
-    let representative: u64 = first_sibling(cpu_id);
-    let valid_core: bool8 = representative <= cpu_id && representative < 65536u64;
-    match valid_core {
-        true -> {
-            let word_index: u64 = representative / 64u64;
-            let bit_mask: u64 = 1u64 << (representative % 64u64);
-            let existing_word: u64 = scan.seen[word_index];
-            scan.seen[word_index] = existing_word | bit_mask;
-            let additional: u64 = match (existing_word & bit_mask) == 0u64 {
-                true -> 1u64,
-                false -> 0u64
+            mutable siblings: Reader = Reader { descriptor: descriptor, .. };
+            let group: |ranges|::Range = next_range(@mutable siblings);
+            // Only a sibling before this online range needs a second cursor.
+            let restart: bool8 = group.first < current.first;
+            let snapshot: i32 = match restart {
+                true -> open_online(),
+                false -> -1i32
             };
-            scan.physical = scan.physical +% additional;
-            scan.logical = scan.logical +% 1u64;
-        },
-        false -> {}
-    };
-    transition valid_core && cpu_id < last_cpu && remaining > 0u64 {
-        true -> observe_range(scan, cpu_id + 1u64, last_cpu, remaining - 1u64),
-        false -> valid_core
-    }
-}
-
-machine scan_online_ranges(
-    scan: @mutable CoreScan,
-    bytes: @[u8; 4096],
-    length: u64,
-    position: u64,
-    minimum_cpu: u64,
-    remaining: u64
-) -> bool8
-    requires position < length, length <= 4096u64
-    reaches |filesystem|::FilesystemContentRead
-    terminates by remaining
-{
-    let first: CpuNumber = parse_cpu_number(bytes, length, position, 0u64, length);
-    let outcome: bool8 = match first.next > position && first.next < length && first.value >= minimum_cpu && first.value < 65536u64 && remaining > 0u64 {
-        false -> false,
-        true -> {
-            let is_range: bool8 = bytes[first.next] == 45u8;
-            let last: CpuNumber = match is_range {
-                true -> parse_cpu_number(bytes, length, first.next + 1u64, 0u64, length),
-                false -> first
-            };
-            match last.value >= first.value && last.value < 65536u64 && last.next < length && last.next > position && (!is_range || last.next > first.next + 1u64) {
-                false -> false,
+            let member: Membership = match !restart || snapshot >= 0i32 {
+                false -> Membership::Invalid,
                 true -> {
-                    let observed_ok: bool8 = observe_range(scan, first.value, last.value, last.value - first.value);
-                    let next_position: u64 = last.next + 1u64;
-                    let delimiter: u8 = bytes[last.next];
-                    match observed_ok && delimiter == 44u8 && next_position < length {
-                        true -> scan_online_ranges(scan, bytes, length, next_position, last.value + 1u64, remaining - 1u64),
-                        false -> observed_ok && delimiter == 10u8 && next_position == length
-                    }
+                    mutable online: Reader = Reader { descriptor: snapshot, .. };
+                    let active: |ranges|::Range = match restart {
+                        true -> next_range(@mutable online),
+                        false -> |ranges|::Range {
+                                first: current.first,
+                                last: current.last,
+                                valid: current.valid,
+                                final_range: true
+                            }
+                    };
+                    // Each of two sorted lists consumes at most 2^32 ranges.
+                    let answer: Membership = membership(@mutable siblings, @mutable online, group, active, cpu, false, false, 8589934592u64);
+                    match restart {
+                        true -> {
+                            _ = LinuxCpuTopologyIo::close(snapshot);
+                        },
+                        false -> {}
+                    };
+                    answer
                 }
-            }
+            };
+            _ = LinuxCpuTopologyIo::close(descriptor);
+            member
         }
     };
-    outcome
+    result
+}
+
+machine count_cores(
+    reader: @mutable Reader,
+    group: |ranges|::Range,
+    cpu: u64,
+    physical: u64,
+    remaining: u64
+) -> u64
+    reaches |filesystem|::FilesystemContentRead
+    terminates by remaining
+{
+    let member: Membership = match group.valid && cpu <= group.last && group.last <= 4294967295u64 && remaining > 0u64 {
+        true -> classify(group, cpu),
+        false -> Membership::Invalid
+    };
+    let count: u64 = match member {
+        Membership::First -> physical +% 1u64,
+        Membership::Shared -> physical,
+        Membership::Invalid -> 0u64
+    };
+    let result: u64 = match {
+        count == 0u64 || remaining == 0u64 -> 0u64,
+        cpu < group.last -> count_cores(reader, group, cpu + 1u64, count, remaining - 1u64),
+        !group.final_range -> {
+            let next: |ranges|::Range = next_range(reader);
+            count_cores(reader, next, next.first, count, remaining - 1u64)
+        },
+        remaining == 1u64 -> count,
+        _ -> 0u64
+    };
+    result
 }
 
 machine linux_physical_core_count(
@@ -279,20 +323,19 @@ machine linux_physical_core_count(
 ) -> u64
     reaches |filesystem|::FilesystemContentRead
 {
-    mutable path: [u8; 80];
-    _ = append_path_bytes(@mutable path, "/sys/devices/system/cpu/online\0", 0u64);
-    mutable online_buffer: [u8; 4096];
-    let length: u64 = read_sysfs(@path, @mutable online_buffer);
-    let outcome: u64 = match length > 0u64 && length <= 4096u64 {
+    let descriptor: i32 = open_online();
+    let count: u64 = match descriptor >= 0i32 {
         true -> {
-            mutable scan: CoreScan = CoreScan { .. };
-            let parsed_ok: bool8 = scan_online_ranges(@mutable scan, @online_buffer, length, 0u64, 0u64, length);
-            match parsed_ok && scan.logical == logical_cores && scan.physical > 0u64 {
-                true -> scan.physical,
-                false -> logical_cores
-            }
+            mutable reader: Reader = Reader { descriptor: descriptor, .. };
+            let first: |ranges|::Range = next_range(@mutable reader);
+            let total: u64 = count_cores(@mutable reader, first, first.first, 0u64, logical_cores);
+            _ = LinuxCpuTopologyIo::close(descriptor);
+            total
         },
-        false -> logical_cores
+        false -> 0u64
     };
-    outcome
+    transition count > 0u64 && count <= logical_cores {
+        true -> count,
+        false -> logical_cores
+    }
 }

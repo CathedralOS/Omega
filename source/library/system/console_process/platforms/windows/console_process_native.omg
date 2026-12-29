@@ -292,12 +292,12 @@ machine encode_command_line(
         position: u64,
         entry_index: u64
     ) -> bool8
-        requires command_buffer.length > 0 && command_buffer.length <= 32768 && entry_index <= 127
+        requires command_buffer.length > 0 && command_buffer.length <= 32768 && entry_index <= arguments.length
         reaches none
-        terminates by 127 - entry_index
+        terminates by arguments.length - entry_index
     {
         let cursor: U16Cursor = match {
-            entry_index < arguments.length && entry_index < 127 -> {
+            entry_index < arguments.length -> {
                 let space_cursor: U16Cursor = push_u16_32k(command_buffer, position, 32);
                 match space_cursor.ok {
                     true -> append_quoted_arg(command_buffer, space_cursor.position, arguments[entry_index]),
@@ -310,7 +310,7 @@ machine encode_command_line(
             },
             _ -> U16Cursor { ok: false, position: position }
         };
-        transition entry_index < arguments.length && entry_index < 127 && cursor.ok {
+        transition entry_index < arguments.length && cursor.ok {
             true -> walk_args(arguments, command_buffer, cursor.position, entry_index + 1),
             false -> cursor.ok
         }
@@ -537,18 +537,17 @@ machine encode_env_block(
         entry_index: u64,
         offset: u64
     ) -> bool8
-        requires destination.length >= 4 && destination.length <= 16384 && entry_index <= 64
+        requires destination.length >= 4 && destination.length <= 16384 && entry_index <= environment.length
         reaches none
-        terminates by 64 - entry_index
+        terminates by environment.length - entry_index
     {
-        let written_units: i64 = match entry_index < environment.length && entry_index < 64 && offset < destination.length - 1 {
+        let written_units: i64 = match entry_index < environment.length && offset < destination.length - 1 {
             true -> |utf8|::to_terminated_utf16(environment[entry_index], @mutable destination[offset..destination.length - 1]),
             false -> -1
         };
         let step_ok: bool8 = written_units > 0 && offset < destination.length - 1 && (written_units as u64) <= (destination.length - 1) - offset;
         transition {
-            entry_index < environment.length && entry_index < 64 && step_ok ->
-                walk_entries(environment, destination, entry_index + 1, offset + (written_units as u64)),
+            entry_index < environment.length && step_ok -> walk_entries(environment, destination, entry_index + 1, offset + (written_units as u64)),
             entry_index == environment.length && offset <= destination.length - 1 -> finish_with_windows_baseline(environment, destination, offset),
             _ -> false
         }

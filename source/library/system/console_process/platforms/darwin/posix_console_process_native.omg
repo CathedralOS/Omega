@@ -1,3 +1,4 @@
+use console_process/platforms/posix/packing/packing.omg;
 // Shared Darwin native child-process provider over `/usr/lib/libSystem.B.dylib`
 // (`_pipe`, `___ioctl`, `___fcntl`, `_fork`, `_setpgid`, `_chdir`, `_open`, `_dup2`,
 // `_execv`, `_execve`, `_waitpid`, `_kill`, `_read`, `_write`, `_close`, `__exit`,
@@ -415,8 +416,8 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
         true -> |common|::copy_nul_path(working_directory, @mutable working_directory_buffer),
         false -> true
     };
-    let argument_bytes: u64 = |common|::measure_cstr_list(arguments, 0, 0, arguments.length);
-    let env_bytes: u64 = |common|::measure_cstr_list(environment, 0, 0, environment.length);
+    let argument_bytes: u64 = |packing|::measure_cstr_list(arguments, 0, 0, arguments.length);
+    let env_bytes: u64 = |packing|::measure_cstr_list(environment, 0, 0, environment.length);
     let need_small: bool8 = executable.length < 4096 && argument_bytes <= 4096 && env_bytes <= 4096 && (executable.length + 1 + argument_bytes + env_bytes) <= 4096;
     let outcome: |raw_console_process|::PosixSpawnRaw = match exe_ok && cwd_ok {
         true ->
@@ -454,12 +455,12 @@ machine darwin_pack_and_fork_slab<const Io: DarwinPosixConsoleProcessIo, const S
     stderr_mode: i32,
     cpu_seconds: u32
 ) -> |raw_console_process|::PosixSpawnRaw
-    requires SlabCap <= |common|::SLAB_CAP
+    requires SlabCap > 0
     reaches |authority|::ProgramLaunch
 {
     mutable slab: [u8; SlabCap];
     let slab_base: u64 = address_of(@slab[0]) as u64;
-    transition slab_base > 0 && slab_base <= |common|::MAX_SLAB_BASE {
+    transition slab_base > 0 && slab_base <= 18446744073709551615u64 - SlabCap {
         true ->
             darwin_pack_and_fork::<Io>(
                 exe_buf,
@@ -493,17 +494,16 @@ machine darwin_pack_and_fork<const Io: DarwinPosixConsoleProcessIo>(
     stderr_mode: i32,
     cpu_seconds: u32
 ) -> |raw_console_process|::PosixSpawnRaw
-    requires slab.length <= |common|::SLAB_CAP && slab_base <= |common|::MAX_SLAB_BASE
     reaches |authority|::ProgramLaunch
 {
     mutable argv_ptrs: [u64; 129];
     mutable envp_ptrs: [u64; 65];
     let inherit_env: bool8 = environment.length == 0;
-    mutable pack_state: |common|::PackState = |common|::PackState { ok: true, position: 0 };
-    |common|::pack_argv_pointers(slab, slab_base, executable, arguments, @mutable argv_ptrs, @mutable pack_state);
+    mutable pack_state: |packing|::PackState = |packing|::PackState { ok: true, position: 0 };
+    |packing|::pack_argv_pointers(slab, slab_base, executable, arguments, @mutable argv_ptrs[..], @mutable pack_state);
     match pack_state.ok && !inherit_env {
         true -> {
-            |common|::pack_envp_pointers(slab, slab_base, environment, @mutable envp_ptrs[..], @mutable pack_state);
+            |packing|::pack_strings(slab, slab_base, environment, @mutable envp_ptrs[..], @mutable pack_state, 0);
         },
         false -> {}
     };

@@ -1,0 +1,8 @@
+use packing.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "packing" };
+    _ = builder.tests.group::<|packing|::PackingTests::run>();
+}
