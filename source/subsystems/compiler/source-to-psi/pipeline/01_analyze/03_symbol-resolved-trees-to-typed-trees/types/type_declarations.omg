@@ -1726,6 +1726,10 @@ machine lower_static_type(
         _ -> {
             let slot: u64 = index - 1;
             let argument: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(@tables.expressions, slot);
+            let symbol: u32 = match slot < resolved.static_syms.length {
+                true -> |resolved_syntax_side_table|::static_syms_get(resolved, slot),
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+            };
             match work.phase == STATIC_EXPAND {
                 true -> {
                     push_type_work(stack, STATIC_FINISH, work.handle, typed);
@@ -1734,9 +1738,8 @@ machine lower_static_type(
                             type_arguments(tables, application.arguments, STATIC_EXPAND, stack, typed);
                             match application.member.arena_index != 0u32 {
                                 true ->
-                                    match application.member.generation == work.handle.generation {
-                                        true -> push_type_work(stack, STATIC_EXPAND, application.member, typed),
-                                        false ->
+                                    match {
+                                        !static_member_is_plain_name(@tables.expressions, application.member, work.handle.generation) ->
                                             |typed_syntax_side_table|::record_refusal(
                                                 typed,
                                                 |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE,
@@ -1744,7 +1747,9 @@ machine lower_static_type(
                                                 0u64,
                                                 0u32,
                                                 0u32
-                                            )
+                                            ),
+                                        is_data_variant_carrier(tables, resolved, symbol, application.member, work.handle.generation) -> {},
+                                        _ -> push_type_work(stack, STATIC_EXPAND, application.member, typed)
                                     },
                                 false -> {}
                             };
@@ -1768,13 +1773,19 @@ machine lower_static_type(
                     };
                 },
                 false -> {
-                    let symbol: u32 = |resolved_syntax_side_table|::static_syms_get(resolved, slot);
                     let type_id: u32 = match argument {
                         |exprs|::StaticMachineArgument::Name { application,.. } ->
-                            match application.member.arena_index != 0u32 {
+                            match application.member.arena_index != 0u32 && !is_data_variant_carrier(
+                                    tables,
+                                    resolved,
+                                    symbol,
+                                    application.member,
+                                    work.handle.generation
+                                ) {
                                 true -> {
                                     let member_index: u64 = application.member.arena_index as u64;
-                                    let raw_member_type: u32 = match member_index > 0u64 && member_index <= typed.static_types.length {
+                                    let member_plain: bool8 = static_member_is_plain_name(@tables.expressions, application.member, work.handle.generation);
+                                    let raw_member_type: u32 = match member_plain && member_index > 0u64 && member_index <= typed.static_types.length {
                                         true -> |typed_syntax_side_table|::static_types_get(typed, member_index - 1u64),
                                         false -> |typed_syntax_side_table|::TYPE_NONE
                                     };
@@ -1783,10 +1794,11 @@ machine lower_static_type(
                                         true -> |typed_syntax_side_table|::type_data_c(@typed.pool, raw_member_type),
                                         false -> raw_member_type
                                     };
+                                    let owner_kind: u8 = lookup_symbol_kind(resolved, symbol);
+                                    let valid_member_owner: bool8 = owner_kind == |resolved_syntax_side_table|::KIND_TRAIT || owner_kind == |resolved_syntax_side_table|::KIND_DATA;
                                     match {
-                                        member_type == |typed_syntax_side_table|::TYPE_NONE -> |typed_syntax_side_table|::TYPE_NONE,
+                                        member_type == |typed_syntax_side_table|::TYPE_NONE || !valid_member_owner -> |typed_syntax_side_table|::TYPE_NONE,
                                         application.arguments.count == 0u32 -> member_type,
-                                        lookup_symbol_kind(resolved, symbol) != |resolved_syntax_side_table|::KIND_TRAIT -> |typed_syntax_side_table|::TYPE_NONE,
                                         _ -> {
                                             let owner_instance: u32 = instance_type(
                                                 tables,
@@ -1828,6 +1840,49 @@ machine lower_static_type(
             }
         }
     };
+}
+
+machine static_member_is_plain_name(
+    expressions: @|exprs|::ExpressionTable,
+    member: |relocation|::PageHandle,
+    expected_generation: u32
+) -> bool8 {
+    let member_index: u64 = member.arena_index as u64;
+    let outcome: bool8 = match member.generation == expected_generation && member_index > 0u64 && member_index <= (expressions.static_count as u64)
+            && member_index <= expressions.static_arguments.length {
+        false -> false,
+        true ->
+            match |exprs|::expr_static_arguments_get(expressions, member_index - 1u64) {
+                |exprs|::StaticMachineArgument::Name { path, application } ->
+                    path.count == 1u32 && !|exprs|::has_application(application) && application.member.arena_index == 0u32,
+                |exprs|::StaticMachineArgument::ConstLiteral { .. } -> false,
+                |exprs|::StaticMachineArgument::TypeReference { .. } -> false,
+                |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> false
+            }
+    };
+    outcome
+}
+
+machine is_data_variant_carrier(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    owner_symbol: u32,
+    member: |relocation|::PageHandle,
+    expected_generation: u32
+) -> bool8 {
+    let owner_kind: u8 = lookup_symbol_kind(resolved, owner_symbol);
+    let target_owner: u32 = match owner_kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS {
+        true -> |resolved_syntax_side_table|::named_declaration(resolved, owner_symbol),
+        false -> owner_symbol
+    };
+    let target_is_data: bool8 = lookup_symbol_kind(resolved, target_owner) == |resolved_syntax_side_table|::KIND_DATA;
+    let member_index: u64 = member.arena_index as u64;
+    let member_symbol: u32 = match member_index > 0u64 && member_index <= resolved.static_syms.length {
+        true -> |resolved_syntax_side_table|::static_syms_get(resolved, member_index - 1u64),
+        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+    };
+    let member_is_variant_or_unresolved: bool8 = member_symbol == |resolved_syntax_side_table|::SYMBOL_NONE || lookup_symbol_kind(resolved, member_symbol) == |resolved_syntax_side_table|::KIND_VARIANT;
+    target_is_data && member_is_variant_or_unresolved && static_member_is_plain_name(@tables.expressions, member, expected_generation)
 }
 
 machine static_argument_type(
