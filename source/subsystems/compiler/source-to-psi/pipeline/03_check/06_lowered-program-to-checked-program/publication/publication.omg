@@ -9,6 +9,7 @@
 use {stage06_verdict_publication}/advisories_and_math.omg;
 use {stage06_verdict_publication}/verdict_publication.omg;
 use optimization.omg;
+use pass_two_proof_preservation.omg as pass2_pres;
 
 public const VERDICT_ACCEPTED: u8 = 0u8;
 public const VERDICT_REJECTED: u8 = 1u8;
@@ -769,4 +770,40 @@ public machine publication_classify_machine_changes(
     inversion_count: u32
 ) -> u8 {
     |optimization|::classify_machine_changes(before_meta, after_meta, before_ops, before_count, after_ops, after_count, inversions, inversion_count)
+}
+
+public machine publication_classify_changes_detailed(
+    meta: |pass2_pres|::MachinePreservationMeta,
+    values: @[|pass2_pres|::ScalarValueRow],
+    idom: @[u32],
+    obligations: @[|pass2_pres|::ObligationRefRow],
+    block_param_quals: @[|pass2_pres|::BlockParamQualification],
+    before_ops: @[|pass2_pres|::ProofPreservationOp],
+    after_ops: @[|pass2_pres|::ProofPreservationOp],
+    term_edits: @[|pass2_pres|::TerminatorEditSummary],
+    before_edge_args: @[u32],
+    after_edge_args: @[u32],
+    boolean_unwrap_scratch: @mutable [|pass2_pres|::BooleanUnwrapEdge],
+    sub_scratch: @mutable [|pass2_pres|::ValueSubstitution],
+    target_param_scratch: @mutable [|pass2_pres|::TargetParamSubstitution],
+    replaced_scratch: @mutable [u32],
+    folded_op_scratch: @mutable [u32]
+) -> |pass2_pres|::DetailedChange {
+    |pass2_pres|::classify_changes_detailed(
+        meta,
+        values,
+        idom,
+        obligations,
+        block_param_quals,
+        before_ops,
+        after_ops,
+        term_edits,
+        before_edge_args,
+        after_edge_args,
+        boolean_unwrap_scratch,
+        sub_scratch,
+        target_param_scratch,
+        replaced_scratch,
+        folded_op_scratch
+    )
 }

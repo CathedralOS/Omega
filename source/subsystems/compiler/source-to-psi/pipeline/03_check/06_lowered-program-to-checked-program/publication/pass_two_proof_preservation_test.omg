@@ -1,0 +1,1062 @@
+// Positive and fail-closed negative twin tests for Stage 06 Pass 2
+// proof-preserving invalidation (1:1 mirror of Rust PR `#29854`).
+
+use optimization.omg as opt;
+use pass_two_proof_preservation.omg as pres;
+use publication.omg as pub_entry;
+
+public trait Stage06PassTwoProofPreservationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine plain_bool_desc(
+) -> |opt|::TypeDescriptor {
+    |opt|::TypeDescriptor {
+        type_kind: |opt|::TYPE_KIND_BOOL,
+        is_rigid: false,
+        is_address_int: false,
+        is_callable: false,
+        qualification_set_id: 0u32
+    }
+}
+
+machine plain_u64_desc(
+) -> |opt|::TypeDescriptor {
+    |opt|::TypeDescriptor {
+        type_kind: |opt|::TYPE_KIND_INT,
+        is_rigid: false,
+        is_address_int: false,
+        is_callable: false,
+        qualification_set_id: 0u32
+    }
+}
+
+machine qual_u64_desc(
+) -> |opt|::TypeDescriptor {
+    |opt|::TypeDescriptor {
+        type_kind: |opt|::TYPE_KIND_INT,
+        is_rigid: false,
+        is_address_int: false,
+        is_callable: false,
+        qualification_set_id: 7u32
+    }
+}
+
+machine clean_meta(
+) -> |pres|::MachinePreservationMeta {
+    |pres|::MachinePreservationMeta {
+        base: |opt|::MachineOptMeta {
+            block_count: 4u32,
+            entry_block: 0u32,
+            obligations_digest_matches: true,
+            suspension_frontier_matches: true,
+            nonlocal_proof_table_matches: true,
+            force_proofs_recheck: false
+        },
+        ranked_scc_changed: false,
+        return_result_has_scalar: true,
+        return_result_qualification_set_id: 0u32,
+        obligations_len_matches: true,
+        obligations_remapped_identical: true,
+        dead_ref_flags: |pres|::DeadValueReferenceFlags {
+            has_index_arguments: false,
+            has_quotient_soundness: false,
+            referenced_in_applied_operations: false,
+            referenced_in_realized_guarantees: false,
+            referenced_in_record_index_equalities: false,
+            referenced_in_erased_terms: false,
+            referenced_in_structural_arguments: false,
+            referenced_in_terminators: false,
+            referenced_in_operations: false
+        }
+    }
+}
+
+machine empty_value_row(
+) -> |pres|::ScalarValueRow {
+    |pres|::ScalarValueRow {
+        present: false,
+        descriptor: plain_u64_desc(),
+        is_signed: false,
+        bit_width: 64u16,
+        def_block: 0u32,
+        def_is_param: false,
+        def_position: 0u32,
+        is_protected: false,
+        pure_expr_kind: |pres|::PURE_EXPR_NONE,
+        sub_op_tag: 0u8,
+        operand_left: 0u32,
+        operand_right: 0u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: false
+    }
+}
+
+machine make_edge(
+    edge_id: u32,
+    target_block: u32,
+    arg_start: u32,
+    arg_count: u32
+) -> |pres|::SuccessorEdgeSummary {
+    |pres|::SuccessorEdgeSummary {
+        edge_id: edge_id,
+        target_block: target_block,
+        arg_start: arg_start,
+        arg_count: arg_count,
+        erased_args_digest: 11u64,
+        erased_proofs_digest: 22u64,
+        structural_args_digest: 33u64,
+        cleanup_actions_digest: 44u64
+    }
+}
+
+// Suite 1 (mirroring `boolean_unwrap_preserves_proofs_and_tampered_polarity_fails_closed`):
+// - Unqualified `BooleanNot` and `BooleanEqual(_, false)` / `BooleanEqual(_, true)` unwrap chains
+//   preserve Pass 1 proofs (`RECHECK_NONE`), even paired with dominating GVN edge arg substitutions.
+// - Tampered polarity, qualified boolean condition, changed `ranked_scc`, or unverified local-not
+//   fallback fail closed (`RECHECK_BODY` or `RECHECK_BRANCH_POLARITY`).
+public machine test_boolean_unwrap_preserves_proofs_and_tampered_polarity_fails_closed()
+    satisfies Stage06PassTwoProofPreservationTests::run
+    crashes? Trap
+{
+    let b_desc: |opt|::TypeDescriptor = plain_bool_desc();
+    let u_desc: |opt|::TypeDescriptor = plain_u64_desc();
+    mutable values: [|pres|::ScalarValueRow; 8];
+    values[0u64] = |pres|::ScalarValueRow {
+        present: true,
+        descriptor: b_desc,
+        is_signed: false,
+        bit_width: 1u16,
+        def_block: 0u32,
+        def_is_param: true,
+        def_position: 0u32,
+        is_protected: false,
+        pure_expr_kind: |pres|::PURE_EXPR_NONE,
+        sub_op_tag: 0u8,
+        operand_left: 0u32,
+        operand_right: 0u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: false
+    };
+    values[1u64] = |pres|::ScalarValueRow {
+        present: true,
+        descriptor: b_desc,
+        is_signed: false,
+        bit_width: 1u16,
+        def_block: 0u32,
+        def_is_param: false,
+        def_position: 0u32,
+        is_protected: false,
+        pure_expr_kind: |pres|::PURE_EXPR_BOOLEAN_CONSTANT,
+        sub_op_tag: 0u8,
+        operand_left: 0u32,
+        operand_right: 0u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: true
+    };
+    // v2 = BooleanEqual(v0, false) -> flips polarity of v0
+    values[2u64] = |pres|::ScalarValueRow {
+        present: true,
+        descriptor: b_desc,
+        is_signed: false,
+        bit_width: 1u16,
+        def_block: 0u32,
+        def_is_param: false,
+        def_position: 1u32,
+        is_protected: false,
+        pure_expr_kind: |pres|::PURE_EXPR_BOOLEAN_EQUAL,
+        sub_op_tag: 0u8,
+        operand_left: 0u32,
+        operand_right: 1u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: true
+    };
+    // v3 = BooleanNot(v2) -> same polarity as v0 (double flip)
+    values[3u64] = |pres|::ScalarValueRow {
+        present: true,
+        descriptor: b_desc,
+        is_signed: false,
+        bit_width: 1u16,
+        def_block: 0u32,
+        def_is_param: false,
+        def_position: 2u32,
+        is_protected: false,
+        pure_expr_kind: |pres|::PURE_EXPR_BOOLEAN_NOT,
+        sub_op_tag: 0u8,
+        operand_left: 2u32,
+        operand_right: 0u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: true
+    };
+    // v4 = param u64, v5 = v4 +% 0u64 (copy identity), v6 = 0u64
+    values[4u64] = |pres|::ScalarValueRow {
+        present: true,
+        descriptor: u_desc,
+        is_signed: false,
+        bit_width: 64u16,
+        def_block: 0u32,
+        def_is_param: true,
+        def_position: 1u32,
+        is_protected: false,
+        pure_expr_kind: |pres|::PURE_EXPR_NONE,
+        sub_op_tag: 0u8,
+        operand_left: 0u32,
+        operand_right: 0u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: false
+    };
+    values[6u64] = |pres|::ScalarValueRow {
+        present: true,
+        descriptor: u_desc,
+        is_signed: false,
+        bit_width: 64u16,
+        def_block: 0u32,
+        def_is_param: false,
+        def_position: 3u32,
+        is_protected: false,
+        pure_expr_kind: |pres|::PURE_EXPR_INTEGER_CONSTANT,
+        sub_op_tag: 0u8,
+        operand_left: 0u32,
+        operand_right: 0u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: true
+    };
+    values[5u64] = |pres|::ScalarValueRow {
+        present: true,
+        descriptor: u_desc,
+        is_signed: false,
+        bit_width: 64u16,
+        def_block: 0u32,
+        def_is_param: false,
+        def_position: 4u32,
+        is_protected: false,
+        pure_expr_kind: |pres|::PURE_EXPR_WRAPPING_INTEGER_ADD,
+        sub_op_tag: 0u8,
+        operand_left: 4u32,
+        operand_right: 6u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: true
+    };
+    // v7 = qualified boolean (must NEVER enter boolean unwrap chain)
+    values[7u64] = |pres|::ScalarValueRow {
+        present: true,
+        descriptor: |opt|::TypeDescriptor {
+            type_kind: |opt|::TYPE_KIND_BOOL,
+            is_rigid: false,
+            is_address_int: false,
+            is_callable: false,
+            qualification_set_id: 5u32
+        },
+        is_signed: false,
+        bit_width: 1u16,
+        def_block: 0u32,
+        def_is_param: false,
+        def_position: 5u32,
+        is_protected: false,
+        pure_expr_kind: |pres|::PURE_EXPR_BOOLEAN_NOT,
+        sub_op_tag: 0u8,
+        operand_left: 0u32,
+        operand_right: 0u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: false
+    };
+
+    let idom: [u32; 4] = [|pres|::NO_IMMEDIATE_DOMINATOR, 0u32, 0u32, 1u32];
+    let obligations: [|pres|::ObligationRefRow; 0] = [];
+    let param_quals: [|pres|::BlockParamQualification; 2] = [
+        |pres|::BlockParamQualification {
+            block_id: 1u32,
+            param_index: 0u32,
+            qualification_set_id: 0u32
+        },
+        |pres|::BlockParamQualification {
+            block_id: 2u32,
+            param_index: 0u32,
+            qualification_set_id: 0u32
+        }
+    ];
+    let ops_empty: [|pres|::ProofPreservationOp; 0] = [];
+    let before_args: [u32; 2] = [5u32, 4u32];
+    let after_args: [u32; 2] = [4u32, 4u32];
+
+    mutable unwrap_scratch: [|pres|::BooleanUnwrapEdge; 8];
+    mutable sub_scratch: [|pres|::ValueSubstitution; 8];
+    mutable param_scratch: [|pres|::TargetParamSubstitution; 8];
+    mutable rep_scratch: [u32; 4];
+    mutable fold_scratch: [u32; 4];
+
+    // 1. Positive A: inverted conditional (`v2 -> v0` with swapped edges + copy-identity edge arg `v5 -> v4`) -> RECHECK_NONE!
+    let term_inv: [|pres|::TerminatorEditSummary; 1] = [|pres|::TerminatorEditSummary { block_id: 0u32, term_kind: |pres|::TERM_KIND_CONDITIONAL, before_condition: 2u32, after_condition: 0u32, before_true_edge: make_edge(10u32, 1u32, 0u32, 1u32), before_false_edge: make_edge(11u32, 2u32, 1u32, 1u32), after_true_edge: make_edge(11u32, 2u32, 1u32, 1u32), after_false_edge: make_edge(10u32, 1u32, 0u32, 1u32), has_local_not_fallback: false, non_scalar_fields_identical: true }];
+    let res_inv: |pres|::DetailedChange = |pres|::classify_changes_detailed(
+        clean_meta(),
+        @values[..],
+        @idom[..],
+        @obligations[..],
+        @param_quals[..],
+        @ops_empty[..],
+        @ops_empty[..],
+        @term_inv[..],
+        @before_args[..],
+        @after_args[..],
+        @mutable unwrap_scratch[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_inv.recheck == |opt|::RECHECK_NONE && !res_inv.storage_scalar_changed && !res_inv.ranked_scc_changed);
+
+    // 2. Positive B: double-flip same-polarity unwrap (`v3 -> v0` keeping edges intact) -> RECHECK_NONE!
+    let term_same: [|pres|::TerminatorEditSummary; 1] = [|pres|::TerminatorEditSummary { block_id: 0u32, term_kind: |pres|::TERM_KIND_CONDITIONAL, before_condition: 3u32, after_condition: 0u32, before_true_edge: make_edge(10u32, 1u32, 0u32, 1u32), before_false_edge: make_edge(11u32, 2u32, 1u32, 1u32), after_true_edge: make_edge(10u32, 1u32, 0u32, 1u32), after_false_edge: make_edge(11u32, 2u32, 1u32, 1u32), has_local_not_fallback: false, non_scalar_fields_identical: true }];
+    let res_same: |pres|::DetailedChange = |pres|::classify_changes_detailed(
+        clean_meta(),
+        @values[..],
+        @idom[..],
+        @obligations[..],
+        @param_quals[..],
+        @ops_empty[..],
+        @ops_empty[..],
+        @term_same[..],
+        @before_args[..],
+        @after_args[..],
+        @mutable unwrap_scratch[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_same.recheck == |opt|::RECHECK_NONE);
+
+    // 3. Negative twin A: tampered polarity (swapped edges on double-flip `v3 -> v0`, which is SAME polarity!) -> RECHECK_BODY!
+    let term_tampered: [|pres|::TerminatorEditSummary; 1] = [|pres|::TerminatorEditSummary { block_id: 0u32, term_kind: |pres|::TERM_KIND_CONDITIONAL, before_condition: 3u32, after_condition: 0u32, before_true_edge: make_edge(10u32, 1u32, 0u32, 1u32), before_false_edge: make_edge(11u32, 2u32, 1u32, 1u32), after_true_edge: make_edge(11u32, 2u32, 1u32, 1u32), after_false_edge: make_edge(10u32, 1u32, 0u32, 1u32), has_local_not_fallback: false, non_scalar_fields_identical: true }];
+    let res_tampered: |pres|::DetailedChange = |pres|::classify_changes_detailed(
+        clean_meta(),
+        @values[..],
+        @idom[..],
+        @obligations[..],
+        @param_quals[..],
+        @ops_empty[..],
+        @ops_empty[..],
+        @term_tampered[..],
+        @before_args[..],
+        @after_args[..],
+        @mutable unwrap_scratch[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_tampered.recheck == |opt|::RECHECK_BODY);
+
+    // 4. Negative twin B: qualified boolean (`v7 -> v0`) fails closed (not admitted as verified boolean chain).
+    let term_qual_bool: [|pres|::TerminatorEditSummary; 1] = [|pres|::TerminatorEditSummary { block_id: 0u32, term_kind: |pres|::TERM_KIND_CONDITIONAL, before_condition: 7u32, after_condition: 0u32, before_true_edge: make_edge(10u32, 1u32, 0u32, 1u32), before_false_edge: make_edge(11u32, 2u32, 1u32, 1u32), after_true_edge: make_edge(11u32, 2u32, 1u32, 1u32), after_false_edge: make_edge(10u32, 1u32, 0u32, 1u32), has_local_not_fallback: true, non_scalar_fields_identical: true }];
+    let res_qual_bool: |pres|::DetailedChange = |pres|::classify_changes_detailed(
+        clean_meta(),
+        @values[..],
+        @idom[..],
+        @obligations[..],
+        @param_quals[..],
+        @ops_empty[..],
+        @ops_empty[..],
+        @term_qual_bool[..],
+        @before_args[..],
+        @after_args[..],
+        @mutable unwrap_scratch[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_qual_bool.recheck == |opt|::RECHECK_BRANCH_POLARITY);
+
+    // 5. Negative twin C: inverted conditional with `ranked_scc_changed == true` stays at RECHECK_BRANCH_POLARITY!
+    mutable meta_scc: |pres|::MachinePreservationMeta = clean_meta();
+    meta_scc.ranked_scc_changed = true;
+    let res_scc: |pres|::DetailedChange = |pres|::classify_changes_detailed(
+        meta_scc,
+        @values[..],
+        @idom[..],
+        @obligations[..],
+        @param_quals[..],
+        @ops_empty[..],
+        @ops_empty[..],
+        @term_inv[..],
+        @before_args[..],
+        @after_args[..],
+        @mutable unwrap_scratch[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_scc.recheck == |opt|::RECHECK_BRANCH_POLARITY && res_scc.ranked_scc_changed);
+}
+
+// Suite 2 (mirroring `dominating_gvn_substitution_preserves_proofs_and_nondominating_or_obligation_edits_fail_closed`):
+// - Strictly dominating commutative GVN (`x +% 1` vs `1 +% x`) and copy identities (`x & ~0`, `x *% 1`, `x <<% 0`)
+//   preserve Pass 1 proofs (`RECHECK_NONE`) on pure ops and unqualified returns/jump parameters.
+// - Non-dominating GVN, obligation-attached op edits (e.g. `ExactIntegerAdd` with `OperationSafety`),
+//   qualified target block params / return scalars, and protected values fail closed (`RECHECK_SCALAR_INPUTS`).
+public machine test_dominating_gvn_substitution_and_fail_closed_twins()
+    satisfies Stage06PassTwoProofPreservationTests::run
+    crashes? Trap
+{
+    let u_desc: |opt|::TypeDescriptor = plain_u64_desc();
+    mutable values: [|pres|::ScalarValueRow; 8];
+    // v0: param x (block 0)
+    values[0u64] = |pres|::ScalarValueRow {
+        present: true,
+        descriptor: u_desc,
+        is_signed: false,
+        bit_width: 64u16,
+        def_block: 0u32,
+        def_is_param: true,
+        def_position: 0u32,
+        is_protected: false,
+        pure_expr_kind: |pres|::PURE_EXPR_NONE,
+        sub_op_tag: 0u8,
+        operand_left: 0u32,
+        operand_right: 0u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: false
+    };
+    // v1: const 1u64 (block 0, pos 0)
+    values[1u64] = |pres|::ScalarValueRow {
+        present: true,
+        descriptor: u_desc,
+        is_signed: false,
+        bit_width: 64u16,
+        def_block: 0u32,
+        def_is_param: false,
+        def_position: 0u32,
+        is_protected: false,
+        pure_expr_kind: |pres|::PURE_EXPR_INTEGER_CONSTANT,
+        sub_op_tag: 0u8,
+        operand_left: 0u32,
+        operand_right: 0u32,
+        bool_literal: false,
+        int_literal_bits: 1u64,
+        int_literal_negative: false,
+        is_dead_eliminable: true
+    };
+    // v2: x +% 1 (block 0, pos 1) — dominates block 1
+    values[2u64] = |pres|::ScalarValueRow {
+        present: true,
+        descriptor: u_desc,
+        is_signed: false,
+        bit_width: 64u16,
+        def_block: 0u32,
+        def_is_param: false,
+        def_position: 1u32,
+        is_protected: false,
+        pure_expr_kind: |pres|::PURE_EXPR_WRAPPING_INTEGER_ADD,
+        sub_op_tag: 0u8,
+        operand_left: 0u32,
+        operand_right: 1u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: true
+    };
+    // v3: 1 +% x (block 1, pos 0) — commutative equivalent, dominated by v2
+    values[3u64] = |pres|::ScalarValueRow {
+        present: true,
+        descriptor: u_desc,
+        is_signed: false,
+        bit_width: 64u16,
+        def_block: 1u32,
+        def_is_param: false,
+        def_position: 0u32,
+        is_protected: false,
+        pure_expr_kind: |pres|::PURE_EXPR_WRAPPING_INTEGER_ADD,
+        sub_op_tag: 0u8,
+        operand_left: 1u32,
+        operand_right: 0u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: true
+    };
+    // v4: x +% 1 in sibling block 2 (does NOT dominate block 1!)
+    values[4u64] = |pres|::ScalarValueRow {
+        present: true,
+        descriptor: u_desc,
+        is_signed: false,
+        bit_width: 64u16,
+        def_block: 2u32,
+        def_is_param: false,
+        def_position: 0u32,
+        is_protected: false,
+        pure_expr_kind: |pres|::PURE_EXPR_WRAPPING_INTEGER_ADD,
+        sub_op_tag: 0u8,
+        operand_left: 0u32,
+        operand_right: 1u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: true
+    };
+    // v5: const ~0u64 (u64::MAX)
+    values[5u64] = |pres|::ScalarValueRow {
+        present: true,
+        descriptor: u_desc,
+        is_signed: false,
+        bit_width: 64u16,
+        def_block: 0u32,
+        def_is_param: false,
+        def_position: 2u32,
+        is_protected: false,
+        pure_expr_kind: |pres|::PURE_EXPR_INTEGER_CONSTANT,
+        sub_op_tag: 0u8,
+        operand_left: 0u32,
+        operand_right: 0u32,
+        bool_literal: false,
+        int_literal_bits: 18446744073709551615u64,
+        int_literal_negative: false,
+        is_dead_eliminable: true
+    };
+    // v6: v0 & ~0u64 (copy identity -> v0)
+    values[6u64] = |pres|::ScalarValueRow {
+        present: true,
+        descriptor: u_desc,
+        is_signed: false,
+        bit_width: 64u16,
+        def_block: 1u32,
+        def_is_param: false,
+        def_position: 1u32,
+        is_protected: false,
+        pure_expr_kind: |pres|::PURE_EXPR_INTEGER_BITWISE_AND,
+        sub_op_tag: 0u8,
+        operand_left: 0u32,
+        operand_right: 5u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: true
+    };
+    // v7: result of pure wrapping add in block 1
+    values[7u64] = |pres|::ScalarValueRow {
+        present: true,
+        descriptor: u_desc,
+        is_signed: false,
+        bit_width: 64u16,
+        def_block: 1u32,
+        def_is_param: false,
+        def_position: 2u32,
+        is_protected: false,
+        pure_expr_kind: |pres|::PURE_EXPR_WRAPPING_INTEGER_ADD,
+        sub_op_tag: 0u8,
+        operand_left: 3u32,
+        operand_right: 6u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: true
+    };
+
+    // Dominator tree: 0 -> 1, 0 -> 2 (1 and 2 are siblings, neither dominates the other)
+    let idom: [u32; 4] = [|pres|::NO_IMMEDIATE_DOMINATOR, 0u32, 0u32, 1u32];
+    let no_obs: [|pres|::ObligationRefRow; 0] = [];
+    let param_quals: [|pres|::BlockParamQualification; 1] = [|pres|::BlockParamQualification { block_id: 3u32, param_index: 0u32, qualification_set_id: 0u32 }];
+    let term_empty: [|pres|::TerminatorEditSummary; 0] = [];
+    let edge_empty: [u32; 0] = [];
+
+    let before_pure: [|pres|::ProofPreservationOp; 1] = [|pres|::ProofPreservationOp { operation_id: 10u32, block_id: 1u32, op_kind: |opt|::OP_BINARY, pure_expr_kind: |pres|::PURE_EXPR_WRAPPING_INTEGER_ADD, sub_op_tag: 0u8, result_value: 7u32, has_scalar_result: true, operand_a: 3u32, operand_b: 6u32, operand_count: 2u8, scalar_type: u_desc, is_dead_eliminable: true, is_valid_constant_fold: false, is_call_scalar_args_only: false, is_arithmetic_input_only: false, non_operand_fields_identical: true }];
+    let after_gvn_ok: [|pres|::ProofPreservationOp; 1] = [|pres|::ProofPreservationOp { operation_id: 10u32, block_id: 1u32, op_kind: |opt|::OP_BINARY, pure_expr_kind: |pres|::PURE_EXPR_WRAPPING_INTEGER_ADD, sub_op_tag: 0u8, result_value: 7u32, has_scalar_result: true, operand_a: 2u32, operand_b: 0u32, operand_count: 2u8, scalar_type: u_desc, is_dead_eliminable: true, is_valid_constant_fold: false, is_call_scalar_args_only: false, is_arithmetic_input_only: false, non_operand_fields_identical: true }];
+
+    mutable unwrap_scratch: [|pres|::BooleanUnwrapEdge; 8];
+    mutable sub_scratch: [|pres|::ValueSubstitution; 8];
+    mutable param_scratch: [|pres|::TargetParamSubstitution; 8];
+    mutable rep_scratch: [u32; 4];
+    mutable fold_scratch: [u32; 4];
+
+    // 1. Positive: dominating commutative GVN (`v3 -> v2`) + bitwise all-ones copy identity (`v6 -> v0`) -> RECHECK_NONE!
+    let res_ok: |pres|::DetailedChange = |pres|::classify_changes_detailed(
+        clean_meta(),
+        @values[..],
+        @idom[..],
+        @no_obs[..],
+        @param_quals[..],
+        @before_pure[..],
+        @after_gvn_ok[..],
+        @term_empty[..],
+        @edge_empty[..],
+        @edge_empty[..],
+        @mutable unwrap_scratch[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_ok.recheck == |opt|::RECHECK_NONE);
+
+    // 2. Negative twin A: non-dominating sibling (`v3 -> v4` from block 2) fails closed to RECHECK_SCALAR_INPUTS!
+    let after_nondom: [|pres|::ProofPreservationOp; 1] = [|pres|::ProofPreservationOp { operation_id: 10u32, block_id: 1u32, op_kind: |opt|::OP_BINARY, pure_expr_kind: |pres|::PURE_EXPR_WRAPPING_INTEGER_ADD, sub_op_tag: 0u8, result_value: 7u32, has_scalar_result: true, operand_a: 4u32, operand_b: 0u32, operand_count: 2u8, scalar_type: u_desc, is_dead_eliminable: true, is_valid_constant_fold: false, is_call_scalar_args_only: false, is_arithmetic_input_only: false, non_operand_fields_identical: true }];
+    let res_nondom: |pres|::DetailedChange = |pres|::classify_changes_detailed(
+        clean_meta(),
+        @values[..],
+        @idom[..],
+        @no_obs[..],
+        @param_quals[..],
+        @before_pure[..],
+        @after_nondom[..],
+        @term_empty[..],
+        @edge_empty[..],
+        @edge_empty[..],
+        @mutable unwrap_scratch[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_nondom.recheck == |opt|::RECHECK_SCALAR_INPUTS);
+
+    // 3. Negative twin B: obligation-attached op (OperationSafety on op 10) fails closed to RECHECK_SCALAR_INPUTS!
+    let obs_safety: [|pres|::ObligationRefRow; 1] = [|pres|::ObligationRefRow { site_kind: |pres|::OBLIGATION_SITE_OPERATION_SAFETY, operation_id: 10u32, scalar_value: 0u32 }];
+    let res_ob: |pres|::DetailedChange = |pres|::classify_changes_detailed(
+        clean_meta(),
+        @values[..],
+        @idom[..],
+        @obs_safety[..],
+        @param_quals[..],
+        @before_pure[..],
+        @after_gvn_ok[..],
+        @term_empty[..],
+        @edge_empty[..],
+        @edge_empty[..],
+        @mutable unwrap_scratch[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_ob.recheck == |opt|::RECHECK_SCALAR_INPUTS);
+
+    // 4. Negative twin C: substituted Return scalar when contract result is qualified -> fails closed to RECHECK_SCALAR_INPUTS!
+    let term_ret: [|pres|::TerminatorEditSummary; 1] = [|pres|::TerminatorEditSummary { block_id: 1u32, term_kind: |pres|::TERM_KIND_RETURN, before_condition: 3u32, after_condition: 2u32, before_true_edge: make_edge(0u32, 0u32, 0u32, 0u32), before_false_edge: make_edge(0u32, 0u32, 0u32, 0u32), after_true_edge: make_edge(0u32, 0u32, 0u32, 0u32), after_false_edge: make_edge(0u32, 0u32, 0u32, 0u32), has_local_not_fallback: false, non_scalar_fields_identical: true }];
+    let ops_empty: [|pres|::ProofPreservationOp; 0] = [];
+    mutable meta_qual_ret: |pres|::MachinePreservationMeta = clean_meta();
+    meta_qual_ret.return_result_qualification_set_id = 3u32;
+    let res_qual_ret: |pres|::DetailedChange = |pres|::classify_changes_detailed(
+        meta_qual_ret,
+        @values[..],
+        @idom[..],
+        @no_obs[..],
+        @param_quals[..],
+        @ops_empty[..],
+        @ops_empty[..],
+        @term_ret[..],
+        @edge_empty[..],
+        @edge_empty[..],
+        @mutable unwrap_scratch[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_qual_ret.recheck == |opt|::RECHECK_SCALAR_INPUTS);
+
+    // 5. Negative twin D: protected old_value fails closed to RECHECK_SCALAR_INPUTS!
+    values[3u64].is_protected = true;
+    let res_prot: |pres|::DetailedChange = |pres|::classify_changes_detailed(
+        clean_meta(),
+        @values[..],
+        @idom[..],
+        @no_obs[..],
+        @param_quals[..],
+        @before_pure[..],
+        @after_gvn_ok[..],
+        @term_empty[..],
+        @edge_empty[..],
+        @edge_empty[..],
+        @mutable unwrap_scratch[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_prot.recheck == |opt|::RECHECK_SCALAR_INPUTS);
+}
+
+// Suite 3 (mirroring `dead_pure_scalar_fold_with_crash_terminator_checks_site_guard_references`):
+// - Folding a genuinely unused pure scalar op into a constant in a machine with a `Crash`
+//   terminator returns `RECHECK_NONE`.
+// - If `record_index_equalities`, `is_protected` (contract requires), `ExecutableMembership`,
+//   or `index_arguments` / `quotient_soundness` references the folded value, it fails closed
+//   to `RECHECK_PROOFS`.
+public machine test_dead_pure_scalar_fold_with_crash_terminator_twins()
+    satisfies Stage06PassTwoProofPreservationTests::run
+    crashes? Trap
+{
+    let u_desc: |opt|::TypeDescriptor = plain_u64_desc();
+    mutable values: [|pres|::ScalarValueRow; 3];
+    values[0u64] = empty_value_row();
+    values[0u64].present = true;
+    values[0u64].def_is_param = true;
+    values[1u64] = empty_value_row();
+    values[1u64].present = true;
+    values[1u64].pure_expr_kind = |pres|::PURE_EXPR_INTEGER_CONSTANT;
+    values[1u64].int_literal_bits = 7u64;
+    values[1u64].is_dead_eliminable = true;
+    values[2u64] = empty_value_row();
+    values[2u64].present = true;
+    values[2u64].def_position = 1u32;
+    values[2u64].pure_expr_kind = |pres|::PURE_EXPR_WRAPPING_INTEGER_ADD;
+    values[2u64].operand_left = 0u32;
+    values[2u64].operand_right = 1u32;
+    values[2u64].is_dead_eliminable = true;
+
+    let idom: [u32; 2] = [|pres|::NO_IMMEDIATE_DOMINATOR, 0u32];
+    let no_obs: [|pres|::ObligationRefRow; 0] = [];
+    let no_quals: [|pres|::BlockParamQualification; 0] = [];
+    let edge_empty: [u32; 0] = [];
+
+    let crash_term: [|pres|::TerminatorEditSummary; 1] = [|pres|::TerminatorEditSummary { block_id: 1u32, term_kind: |pres|::TERM_KIND_CRASH, before_condition: 0u32, after_condition: 0u32, before_true_edge: make_edge(0u32, 0u32, 0u32, 0u32), before_false_edge: make_edge(0u32, 0u32, 0u32, 0u32), after_true_edge: make_edge(0u32, 0u32, 0u32, 0u32), after_false_edge: make_edge(0u32, 0u32, 0u32, 0u32), has_local_not_fallback: false, non_scalar_fields_identical: true }];
+    let before_fold: [|pres|::ProofPreservationOp; 1] = [|pres|::ProofPreservationOp { operation_id: 20u32, block_id: 0u32, op_kind: |opt|::OP_BINARY, pure_expr_kind: |pres|::PURE_EXPR_WRAPPING_INTEGER_ADD, sub_op_tag: 0u8, result_value: 2u32, has_scalar_result: true, operand_a: 0u32, operand_b: 1u32, operand_count: 2u8, scalar_type: u_desc, is_dead_eliminable: true, is_valid_constant_fold: false, is_call_scalar_args_only: false, is_arithmetic_input_only: false, non_operand_fields_identical: true }];
+    let after_fold: [|pres|::ProofPreservationOp; 1] = [|pres|::ProofPreservationOp { operation_id: 20u32, block_id: 0u32, op_kind: |opt|::OP_PURE_SCALAR_CONST, pure_expr_kind: |pres|::PURE_EXPR_INTEGER_CONSTANT, sub_op_tag: 0u8, result_value: 2u32, has_scalar_result: true, operand_a: 0u32, operand_b: 0u32, operand_count: 0u8, scalar_type: u_desc, is_dead_eliminable: true, is_valid_constant_fold: true, is_call_scalar_args_only: false, is_arithmetic_input_only: false, non_operand_fields_identical: true }];
+
+    mutable unwrap_scratch: [|pres|::BooleanUnwrapEdge; 4];
+    mutable sub_scratch: [|pres|::ValueSubstitution; 4];
+    mutable param_scratch: [|pres|::TargetParamSubstitution; 4];
+    mutable rep_scratch: [u32; 4];
+    mutable fold_scratch: [u32; 4];
+
+    // 1. Positive: genuinely unused dead wrapping add folded to 0u64 in a Crash machine -> RECHECK_NONE!
+    let res_ok: |pres|::DetailedChange = |pres|::classify_changes_detailed(
+        clean_meta(),
+        @values[..],
+        @idom[..],
+        @no_obs[..],
+        @no_quals[..],
+        @before_fold[..],
+        @after_fold[..],
+        @crash_term[..],
+        @edge_empty[..],
+        @edge_empty[..],
+        @mutable unwrap_scratch[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_ok.recheck == |opt|::RECHECK_NONE);
+
+    // 2. Negative twin A: referenced in `record_index_equalities` -> fails closed to RECHECK_PROOFS!
+    mutable meta_rie: |pres|::MachinePreservationMeta = clean_meta();
+    meta_rie.dead_ref_flags.referenced_in_record_index_equalities = true;
+    let res_rie: |pres|::DetailedChange = |pres|::classify_changes_detailed(
+        meta_rie,
+        @values[..],
+        @idom[..],
+        @no_obs[..],
+        @no_quals[..],
+        @before_fold[..],
+        @after_fold[..],
+        @crash_term[..],
+        @edge_empty[..],
+        @edge_empty[..],
+        @mutable unwrap_scratch[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_rie.recheck == |opt|::RECHECK_PROOFS);
+
+    // 3. Negative twin B: `index_arguments` present -> fails closed to RECHECK_PROOFS!
+    mutable meta_idx: |pres|::MachinePreservationMeta = clean_meta();
+    meta_idx.dead_ref_flags.has_index_arguments = true;
+    let res_idx: |pres|::DetailedChange = |pres|::classify_changes_detailed(
+        meta_idx,
+        @values[..],
+        @idom[..],
+        @no_obs[..],
+        @no_quals[..],
+        @before_fold[..],
+        @after_fold[..],
+        @crash_term[..],
+        @edge_empty[..],
+        @edge_empty[..],
+        @mutable unwrap_scratch[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_idx.recheck == |opt|::RECHECK_PROOFS);
+
+    // 4. Negative twin C: `ExecutableMembership` obligation references folded value 2 -> fails closed to RECHECK_PROOFS!
+    let obs_mem: [|pres|::ObligationRefRow; 1] = [|pres|::ObligationRefRow { site_kind: |pres|::OBLIGATION_SITE_EXECUTABLE_MEMBERSHIP, operation_id: 99u32, scalar_value: 2u32 }];
+    let res_mem: |pres|::DetailedChange = |pres|::classify_changes_detailed(
+        clean_meta(),
+        @values[..],
+        @idom[..],
+        @obs_mem[..],
+        @no_quals[..],
+        @before_fold[..],
+        @after_fold[..],
+        @crash_term[..],
+        @edge_empty[..],
+        @edge_empty[..],
+        @mutable unwrap_scratch[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_mem.recheck == |opt|::RECHECK_PROOFS);
+
+    // 5. Negative twin D: folded value is protected (referenced in contract.requires) -> fails closed to RECHECK_PROOFS!
+    values[2u64].is_protected = true;
+    let res_prot: |pres|::DetailedChange = |pres|::classify_changes_detailed(
+        clean_meta(),
+        @values[..],
+        @idom[..],
+        @no_obs[..],
+        @no_quals[..],
+        @before_fold[..],
+        @after_fold[..],
+        @crash_term[..],
+        @edge_empty[..],
+        @edge_empty[..],
+        @mutable unwrap_scratch[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_prot.recheck == |opt|::RECHECK_PROOFS);
+}
+
+// Suite 4: algebraic copy identities (`-0`, `*1`, `|0`, `^0`, `<<0`, `>>0`, `== true`, signed `-1i32 & x`),
+// qualified target block param / qualified op result fail-closed twins, and `publication.omg` wrapper wiring.
+public machine test_copy_identities_and_qualified_target_fail_closed_twins()
+    satisfies Stage06PassTwoProofPreservationTests::run
+    crashes? Trap
+{
+    let u_desc: |opt|::TypeDescriptor = plain_u64_desc();
+    let q_desc: |opt|::TypeDescriptor = qual_u64_desc();
+    let b_desc: |opt|::TypeDescriptor = plain_bool_desc();
+    let i32_desc: |opt|::TypeDescriptor = plain_u64_desc();
+
+    mutable values: [|pres|::ScalarValueRow; 14];
+    // v0: u64 param x
+    values[0u64] = empty_value_row();
+    values[0u64].present = true;
+    values[0u64].def_is_param = true;
+    // v1: const 0u64
+    values[1u64] = empty_value_row();
+    values[1u64].present = true;
+    values[1u64].pure_expr_kind = |pres|::PURE_EXPR_INTEGER_CONSTANT;
+    values[1u64].int_literal_bits = 0u64;
+    // v2: const 1u64
+    values[2u64] = empty_value_row();
+    values[2u64].present = true;
+    values[2u64].def_position = 1u32;
+    values[2u64].pure_expr_kind = |pres|::PURE_EXPR_INTEGER_CONSTANT;
+    values[2u64].int_literal_bits = 1u64;
+    // v3: x -% 0
+    values[3u64] = empty_value_row();
+    values[3u64].present = true;
+    values[3u64].def_position = 2u32;
+    values[3u64].pure_expr_kind = |pres|::PURE_EXPR_WRAPPING_INTEGER_SUBTRACT;
+    values[3u64].operand_left = 0u32;
+    values[3u64].operand_right = 1u32;
+    // v4: v3 *% 1
+    values[4u64] = empty_value_row();
+    values[4u64].present = true;
+    values[4u64].def_position = 3u32;
+    values[4u64].pure_expr_kind = |pres|::PURE_EXPR_WRAPPING_INTEGER_MULTIPLY;
+    values[4u64].operand_left = 3u32;
+    values[4u64].operand_right = 2u32;
+    // v5: v4 <<% 0
+    values[5u64] = empty_value_row();
+    values[5u64].present = true;
+    values[5u64].def_position = 4u32;
+    values[5u64].pure_expr_kind = |pres|::PURE_EXPR_WRAPPING_INTEGER_SHIFT_LEFT;
+    values[5u64].operand_left = 4u32;
+    values[5u64].operand_right = 1u32;
+    // v6: 0 -% x (NOT a copy identity -> must fail closed!)
+    values[6u64] = empty_value_row();
+    values[6u64].present = true;
+    values[6u64].def_position = 5u32;
+    values[6u64].pure_expr_kind = |pres|::PURE_EXPR_WRAPPING_INTEGER_SUBTRACT;
+    values[6u64].operand_left = 1u32;
+    values[6u64].operand_right = 0u32;
+    // v7: signed i32 param y
+    values[7u64] = empty_value_row();
+    values[7u64].present = true;
+    values[7u64].descriptor = i32_desc;
+    values[7u64].is_signed = true;
+    values[7u64].bit_width = 32u16;
+    values[7u64].def_is_param = true;
+    // v8: signed -1i32 (all-ones for i32)
+    values[8u64] = empty_value_row();
+    values[8u64].present = true;
+    values[8u64].descriptor = i32_desc;
+    values[8u64].is_signed = true;
+    values[8u64].bit_width = 32u16;
+    values[8u64].def_position = 6u32;
+    values[8u64].pure_expr_kind = |pres|::PURE_EXPR_INTEGER_CONSTANT;
+    values[8u64].int_literal_negative = true;
+    values[8u64].int_literal_bits = 1u64;
+    // v9: y & -1i32 -> copy identity to y
+    values[9u64] = empty_value_row();
+    values[9u64].present = true;
+    values[9u64].descriptor = i32_desc;
+    values[9u64].is_signed = true;
+    values[9u64].bit_width = 32u16;
+    values[9u64].def_position = 7u32;
+    values[9u64].pure_expr_kind = |pres|::PURE_EXPR_INTEGER_BITWISE_AND;
+    values[9u64].operand_left = 7u32;
+    values[9u64].operand_right = 8u32;
+    // v10: bool param b, v11: true, v12: b == true -> copy identity to b
+    values[10u64] = empty_value_row();
+    values[10u64].present = true;
+    values[10u64].descriptor = b_desc;
+    values[10u64].bit_width = 1u16;
+    values[10u64].def_is_param = true;
+    values[11u64] = empty_value_row();
+    values[11u64].present = true;
+    values[11u64].descriptor = b_desc;
+    values[11u64].bit_width = 1u16;
+    values[11u64].def_position = 8u32;
+    values[11u64].pure_expr_kind = |pres|::PURE_EXPR_BOOLEAN_CONSTANT;
+    values[11u64].bool_literal = true;
+    values[12u64] = empty_value_row();
+    values[12u64].present = true;
+    values[12u64].descriptor = b_desc;
+    values[12u64].bit_width = 1u16;
+    values[12u64].def_position = 9u32;
+    values[12u64].pure_expr_kind = |pres|::PURE_EXPR_BOOLEAN_EQUAL;
+    values[12u64].operand_left = 10u32;
+    values[12u64].operand_right = 11u32;
+    // v13: qualified u64 value
+    values[13u64] = empty_value_row();
+    values[13u64].present = true;
+    values[13u64].descriptor = q_desc;
+    values[13u64].def_position = 10u32;
+
+    mutable unwraps: [|pres|::BooleanUnwrapEdge; 14];
+    expect_true(|pres|::build_boolean_unwraps(@values[..], 14u64, @mutable unwraps[..]));
+
+    // Positive copy-identity chains: `(((x -% 0) *% 1) <<% 0) == x`, `y & -1i32 == y`, `b == true == b`.
+    expect_true(|pres|::values_provably_equal(@values[..], @unwraps[..], 5u32, 0u32, |pres|::PURE_EQUIVALENCE_DEPTH_BUDGET));
+    expect_true(|pres|::values_provably_equal(@values[..], @unwraps[..], 9u32, 7u32, |pres|::PURE_EQUIVALENCE_DEPTH_BUDGET));
+    expect_true(|pres|::values_provably_equal(@values[..], @unwraps[..], 12u32, 10u32, |pres|::PURE_EQUIVALENCE_DEPTH_BUDGET));
+    // Negative copy identity: `0 -% x` is NOT equal to `x`!
+    expect_true(!|pres|::values_provably_equal(@values[..], @unwraps[..], 6u32, 0u32, |pres|::PURE_EQUIVALENCE_DEPTH_BUDGET));
+
+    let idom: [u32; 2] = [|pres|::NO_IMMEDIATE_DOMINATOR, 0u32];
+    let no_obs: [|pres|::ObligationRefRow; 0] = [];
+    let ops_empty: [|pres|::ProofPreservationOp; 0] = [];
+    let before_jump_args: [u32; 1] = [5u32];
+    let after_jump_args: [u32; 1] = [0u32];
+    let jump_edit: [|pres|::TerminatorEditSummary; 1] = [|pres|::TerminatorEditSummary { block_id: 0u32, term_kind: |pres|::TERM_KIND_JUMP, before_condition: 0u32, after_condition: 0u32, before_true_edge: make_edge(1u32, 1u32, 0u32, 1u32), before_false_edge: make_edge(0u32, 0u32, 0u32, 0u32), after_true_edge: make_edge(1u32, 1u32, 0u32, 1u32), after_false_edge: make_edge(0u32, 0u32, 0u32, 0u32), has_local_not_fallback: false, non_scalar_fields_identical: true }];
+    let ok_param_quals: [|pres|::BlockParamQualification; 1] = [|pres|::BlockParamQualification { block_id: 1u32, param_index: 0u32, qualification_set_id: 0u32 }];
+    let qual_param_quals: [|pres|::BlockParamQualification; 1] = [|pres|::BlockParamQualification { block_id: 1u32, param_index: 0u32, qualification_set_id: 9u32 }];
+
+    mutable sub_scratch: [|pres|::ValueSubstitution; 4];
+    mutable param_scratch: [|pres|::TargetParamSubstitution; 4];
+    mutable rep_scratch: [u32; 4];
+    mutable fold_scratch: [u32; 4];
+
+    // Positive via `publication_classify_changes_detailed`: Jump arg `v5 -> v0` into unqualified block param -> RECHECK_NONE!
+    let res_jump_ok: |pres|::DetailedChange = |pub_entry|::publication_classify_changes_detailed(
+        clean_meta(),
+        @values[..],
+        @idom[..],
+        @no_obs[..],
+        @ok_param_quals[..],
+        @ops_empty[..],
+        @ops_empty[..],
+        @jump_edit[..],
+        @before_jump_args[..],
+        @after_jump_args[..],
+        @mutable unwraps[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_jump_ok.recheck == |opt|::RECHECK_NONE);
+
+    // Negative twin A: Jump arg into QUALIFIED target block parameter -> fails closed to RECHECK_SCALAR_INPUTS!
+    let res_jump_qual: |pres|::DetailedChange = |pub_entry|::publication_classify_changes_detailed(
+        clean_meta(),
+        @values[..],
+        @idom[..],
+        @no_obs[..],
+        @qual_param_quals[..],
+        @ops_empty[..],
+        @ops_empty[..],
+        @jump_edit[..],
+        @before_jump_args[..],
+        @after_jump_args[..],
+        @mutable unwraps[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_jump_qual.recheck == |opt|::RECHECK_SCALAR_INPUTS);
+
+    // Negative twin B: editing an op with a qualified scalar result fails closed to RECHECK_BODY!
+    let qual_op_before: [|pres|::ProofPreservationOp; 1] = [|pres|::ProofPreservationOp { operation_id: 30u32, block_id: 0u32, op_kind: |opt|::OP_BINARY, pure_expr_kind: |pres|::PURE_EXPR_WRAPPING_INTEGER_ADD, sub_op_tag: 0u8, result_value: 13u32, has_scalar_result: true, operand_a: 5u32, operand_b: 1u32, operand_count: 2u8, scalar_type: q_desc, is_dead_eliminable: true, is_valid_constant_fold: false, is_call_scalar_args_only: false, is_arithmetic_input_only: false, non_operand_fields_identical: true }];
+    let qual_op_after: [|pres|::ProofPreservationOp; 1] = [|pres|::ProofPreservationOp { operation_id: 30u32, block_id: 0u32, op_kind: |opt|::OP_BINARY, pure_expr_kind: |pres|::PURE_EXPR_WRAPPING_INTEGER_ADD, sub_op_tag: 0u8, result_value: 13u32, has_scalar_result: true, operand_a: 0u32, operand_b: 1u32, operand_count: 2u8, scalar_type: q_desc, is_dead_eliminable: true, is_valid_constant_fold: false, is_call_scalar_args_only: false, is_arithmetic_input_only: false, non_operand_fields_identical: true }];
+    let term_empty: [|pres|::TerminatorEditSummary; 0] = [];
+    let edge_empty: [u32; 0] = [];
+    let res_qual_op: |pres|::DetailedChange = |pub_entry|::publication_classify_changes_detailed(
+        clean_meta(),
+        @values[..],
+        @idom[..],
+        @no_obs[..],
+        @ok_param_quals[..],
+        @qual_op_before[..],
+        @qual_op_after[..],
+        @term_empty[..],
+        @edge_empty[..],
+        @edge_empty[..],
+        @mutable unwraps[..],
+        @mutable sub_scratch[..],
+        @mutable param_scratch[..],
+        @mutable rep_scratch[..],
+        @mutable fold_scratch[..]
+    );
+    expect_true(res_qual_op.recheck == |opt|::RECHECK_BODY);
+    expect_true(u_desc.qualification_set_id == 0u32);
+}
