@@ -499,7 +499,7 @@ impl AeGraphBodyScratch {
                     is_edge_transfer_argument,
                     mem_inst_ids,
                     protected_foreign_ops,
-                    &emit_rows,
+                    emit_rows,
                 )
             },
         );

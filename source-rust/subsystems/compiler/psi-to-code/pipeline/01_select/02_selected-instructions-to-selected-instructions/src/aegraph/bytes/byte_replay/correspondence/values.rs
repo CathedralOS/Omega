@@ -84,6 +84,8 @@ impl Value {
 enum Symbol {
     VectorZero, // Distinct 128-bit zero atom so it never aliases scalar 0.
     Input(u32), // External virtual register ID.
+    ImageAddress(std::sync::Arc<str>), // Uninterpreted exact `ImageAddress{...}` reference; never aliases distinct references or scalars.
+    ByteViewAddress(Value, Value), // Uninterpreted ordered `(base, offset)` address computation; non-commutative.
     Select(std::sync::Arc<str>, Value, Value), // (canonical_condition, true_arm, false_arm) after arm normalization.
     Unary(&'static str, u8, Value), // ("not"|"mask"|"sign"|"logical"|"arithmetic", width_or_shift, inner).
     Binary(&'static str, Value, Value), // ("and"|"or"|"xor", min_operand, max_operand) in sorted order.
@@ -138,6 +140,8 @@ impl Algebra {
                         Symbol::Unary("sign", width, _) => *width,
                         Symbol::Input(_)
                         | Symbol::VectorZero
+                        | Symbol::ImageAddress(_)
+                        | Symbol::ByteViewAddress(..)
                         | Symbol::Select(..)
                         | Symbol::Unary(..)
                         | Symbol::Binary(..) => 64,
@@ -161,7 +165,11 @@ impl Algebra {
                 let maximum = self.unsigned_limit(left).max(self.unsigned_limit(right));
                 (maximum < u64::MAX).then_some((0, i128::from(maximum)))
             }
-            Symbol::VectorZero | Symbol::Unary(..) | Symbol::Binary(..) => None,
+            Symbol::VectorZero
+            | Symbol::ImageAddress(_)
+            | Symbol::ByteViewAddress(..)
+            | Symbol::Unary(..)
+            | Symbol::Binary(..) => None,
         }
     }
 
@@ -242,6 +250,14 @@ impl Algebra {
 
     pub(super) fn input(&mut self, register: u32) -> Value {
         self.intern(Symbol::Input(register))
+    }
+
+    pub(super) fn image_address(&mut self, reference: &str) -> Value {
+        self.intern(Symbol::ImageAddress(reference.into()))
+    }
+
+    pub(super) fn byte_view_address(&mut self, base: Value, offset: Value) -> Value {
+        self.intern(Symbol::ByteViewAddress(base, offset))
     }
 
     pub(super) fn apply(&mut self, name: &str, arguments: &[Value]) -> Check<Value> {

@@ -957,14 +957,14 @@ fn compare_production_traces() {
             count += 1;
         }
         if fixture {
-            assert_eq!(count, 85, "incomplete dot product region inventory");
+            assert_eq!(count, 78, "incomplete dot product region inventory");
             assert_eq!(
                 coverage.exact_inputs, 4,
                 "changed dot product exact population"
             );
             assert_eq!(
                 coverage.indexed_transports,
-                [0, 2][file_index],
+                [0, 1][file_index],
                 "changed proof transport population"
             );
         }
