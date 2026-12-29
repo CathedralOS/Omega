@@ -14,27 +14,254 @@ public trait LinearFlowTests {
         crashes? Trap;
 }
 
+data FlowAnalysisWorkspace {
+    carries: [bool8; 8];
+    offsets: [u64; 8];
+    projections: [|token_wait|::Projection; 16];
+    projections_used: u64;
+    entry_metas: [|flow_state|::FlowBlockEntryMeta; 4];
+    entry_live: [|flow_state|::FlowLiveToken; 16];
+    entry_origins: [|flow_state|::FlowOriginEntry; 16];
+    entry_occupancy: [|flow_state|::FlowOccupancyEntry; 16];
+    work_live: [|flow_state|::FlowLiveToken; 8];
+    work_origins: [|flow_state|::FlowOriginEntry; 8];
+    work_fields: [|flow_state|::FlowFieldEntry; 8];
+    work_pools: [|flow_state|::FlowTaskPoolEntry; 8];
+    work_occupancy: [|flow_state|::FlowOccupancyEntry; 8];
+    temporary_live: [|flow_state|::FlowLiveToken; 8];
+    actuals: [|token_wait|::PlacePath; 8];
+    queue: [u64; 8];
+    out_live: [|flow_state|::FlowLiveToken; 32];
+    out_live_used: u64;
+    out_sites: [|flow_state|::FlowSite; 32];
+    out_site_used: u64;
+    tokens_scratch: [|token_wait|::LiveToken; 16];
+    edges_scratch: [|token_wait|::WaitEdge; 16];
+}
+
 machine require_true(
     condition: bool8
 )
     crashes? Trap
 {
     transition condition {
-        true -> ok(),
-        _ -> fail()
-    }
-
-    machine ok() {
-    }
-
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
 }
 
+machine make_machine_row(
+    machine_id: u64,
+    core_op: u8,
+    termination_guaranteed: bool8,
+    param_start: u64,
+    param_length: u64,
+    place_start: u64,
+    place_length: u64,
+    block_start: u64,
+    block_length: u64,
+    entry_block_index: u64
+) -> |flow_state|::FlowMachineRow {
+    |flow_state|::FlowMachineRow {
+        machine_id: machine_id,
+        core_op: core_op,
+        termination_guaranteed: termination_guaranteed,
+        has_ranked_scc: false,
+        param_start: param_start,
+        param_len: param_length,
+        place_start: place_start,
+        place_len: place_length,
+        block_start: block_start,
+        block_len: block_length,
+        entry_block_idx: entry_block_index
+    }
+}
+
+machine make_block_row(
+    block_id: u64,
+    operation_start: u64,
+    operation_length: u64,
+    terminator_kind: u8,
+    terminator_target_id: u64,
+    edge_length: u64
+) -> |flow_state|::FlowBlockRow {
+    |flow_state|::FlowBlockRow {
+        block_id: block_id,
+        op_start: operation_start,
+        op_len: operation_length,
+        term_kind: terminator_kind,
+        term_target_id: terminator_target_id,
+        term_arg_start: 0u64,
+        term_arg_len: 0u64,
+        term_return_place: 0u64,
+        edge_start: 0u64,
+        edge_len: edge_length,
+        cleanup_start: 0u64,
+        cleanup_len: 0u64
+    }
+}
+
+machine make_call_operation(
+    operation_id: u64,
+    operation_kind: u8,
+    target_id: u64,
+    result_place_id: u64,
+    result_type_id: u64,
+    argument_length: u64
+) -> |flow_state|::FlowOpRow {
+    |flow_state|::FlowOpRow {
+        operation_id: operation_id,
+        op_kind: operation_kind,
+        target_id: target_id,
+        result_place_id: result_place_id,
+        result_type_id: result_type_id,
+        arg_start: 0u64,
+        arg_len: argument_length,
+        dest_place_id: 0u64,
+        dest_path_empty: true,
+        dest_has_referent: false,
+        has_field: false,
+        suspension_crossing: false,
+        field_start: 0u64,
+        field_len: 0u64,
+        callback_start: 0u64,
+        callback_len: 0u64,
+        pure_callback_ok: false,
+        pure_callback_holds_tokens_ok: false
+    }
+}
+
+machine make_boundary_row(
+    boundary_id: u64,
+    resolve_kind: u8
+) -> |flow_state|::FlowBoundaryRow {
+    |flow_state|::FlowBoundaryRow {
+        boundary_id: boundary_id,
+        task_boundary_kind: |flow_classification|::TASK_BOUNDARY_NONE,
+        worker_machine_id: 0u64,
+        resolve_kind: resolve_kind,
+        resolved_machine_id: 0u64,
+        imported_summary_idx: 0u64,
+        may_block: false,
+        reaches_wait_wake: false,
+        may_suspend: false,
+        is_internal_park: false,
+        is_step_worker: false,
+        is_provider: false,
+        is_prepare_activation: false,
+        prepare_ready_case: 0u64,
+        prepare_owner_field: 0u64,
+        has_trap_crash: false,
+        has_sync_entries: false,
+        param_start: 0u64,
+        param_len: 0u64,
+        pending_body_start: 0u64,
+        pending_body_len: 0u64
+    }
+}
+
+machine make_summary_meta(
+    input_count: u64,
+    site_length: u64
+) -> |flow_state|::FlowSummaryMeta {
+    |flow_state|::FlowSummaryMeta {
+        status: |flow_state|::FLOW_STATUS_OK,
+        input_count: input_count,
+        site_start: 0u64,
+        site_len: site_length,
+        has_handlers: false,
+        has_returned_origin: false,
+        returned_origin: |flow_state|::unknown_path(),
+        has_returned_task_pool: false,
+        returned_task_pool: |flow_state|::unknown_path()
+    }
+}
+
+machine analyze_with_workspace(
+    workspace: @mutable FlowAnalysisWorkspace,
+    machine_index: u64,
+    machines: @[|flow_state|::FlowMachineRow],
+    places: @[|flow_state|::FlowPlaceRow],
+    type_rows: @[|flow_classification|::FlowTypeRow],
+    blocks: @[|flow_state|::FlowBlockRow],
+    operations: @[|flow_state|::FlowOpRow],
+    arguments: @[|flow_state|::FlowStructuralArg],
+    edges: @[|flow_state|::FlowEdgeRow],
+    boundaries: @[|flow_state|::FlowBoundaryRow],
+    imported_summaries: @[|flow_state|::FlowSummaryMeta],
+    pre_summaries: @[|flow_state|::FlowSummaryMeta],
+    pre_has_summary: @[bool8],
+    task_offset: u64
+) -> |flow_state|::FlowSummaryMeta
+    requires machine_index < machines.length && machine_index < 8u64
+{
+    let cleanups: [|flow_state|::FlowCleanupRow; 0] = [];
+    let callbacks: [u64; 0] = [];
+    let boundary_parameters: [u64; 0] = [];
+    let pending_bodies: [u64; 0] = [];
+    |flow|::analyze_machine_flow(
+        machine_index,
+        machines,
+        places,
+        type_rows,
+        @workspace.carries[..],
+        blocks,
+        operations,
+        arguments,
+        edges,
+        @cleanups[..],
+        @callbacks[..],
+        boundaries,
+        @boundary_parameters[..],
+        @pending_bodies[..],
+        imported_summaries,
+        pre_summaries,
+        pre_has_summary,
+        @workspace.offsets[..],
+        task_offset,
+        @mutable workspace.projections[..],
+        @mutable workspace.projections_used,
+        @mutable workspace.entry_metas[..],
+        @mutable workspace.entry_live[..],
+        @mutable workspace.entry_origins[..],
+        @mutable workspace.entry_occupancy[..],
+        @mutable workspace.work_live[..],
+        @mutable workspace.work_origins[..],
+        @mutable workspace.work_fields[..],
+        @mutable workspace.work_pools[..],
+        @mutable workspace.work_occupancy[..],
+        @mutable workspace.temporary_live[..],
+        @mutable workspace.actuals[..],
+        @mutable workspace.queue[..],
+        @mutable workspace.out_live[..],
+        @mutable workspace.out_live_used,
+        @mutable workspace.out_sites[..],
+        @mutable workspace.out_site_used
+    )
+}
+
+machine verify_with_workspace(
+    workspace: @mutable FlowAnalysisWorkspace,
+    summary: |flow_state|::FlowSummaryMeta,
+    scope: u8
+) -> |verdict|::PrivateWaitFailure {
+    let no_handlers: [|token_wait|::PlacePath; 0] = [];
+    |flow|::verify_flow_summary(
+        summary,
+        @workspace.out_sites[..],
+        @workspace.out_live[..],
+        @workspace.projections[..],
+        scope,
+        @no_handlers[..],
+        @mutable workspace.tokens_scratch[..],
+        @mutable workspace.edges_scratch[..]
+    )
+}
+
 machine run_single_verdict(
+    workspace: @mutable FlowAnalysisWorkspace,
     machine_index: u64,
     machines: @[|flow_state|::FlowMachineRow],
     places: @[|flow_state|::FlowPlaceRow],
@@ -48,95 +275,36 @@ machine run_single_verdict(
     imported_summaries: @[|flow_state|::FlowSummaryMeta],
     scope: u8,
     pre_summaries: @[|flow_state|::FlowSummaryMeta],
-    pre_has_summary: @[bool8],
-    out_live: @mutable [|flow_state|::FlowLiveToken],
-    out_live_used: @mutable u64,
-    out_sites: @mutable [|flow_state|::FlowSite],
-    out_site_used: @mutable u64
+    pre_has_summary: @[bool8]
 ) -> |verdict|::PrivateWaitFailure
     requires machine_index < machines.length
 {
-    mutable carries: [bool8; 8];
-    let carries_ok: bool8 = |flow_classification|::compute_carries_token_table(type_rows, type_edges, @mutable carries[..]);
+    let carries_ok: bool8 = |flow_classification|::compute_carries_token_table(type_rows, type_edges, @mutable workspace.carries[..]);
     let outcome: |verdict|::PrivateWaitFailure = match carries_ok {
         false -> |verdict|::wait_failure(0u64, 0u64, |verdict|::FAIL_CAPACITY_EXHAUSTED),
         true -> {
-            mutable offsets: [u64; 8];
             mutable offsets_ok: bool8 = false;
-            let task_offset: u64 = |flow|::compute_machine_offsets(machines, places, @mutable offsets[..], @mutable offsets_ok);
-            match offsets_ok && machine_index < offsets.length {
+            let task_offset: u64 = |flow|::compute_machine_offsets(machines, places, @mutable workspace.offsets[..], @mutable offsets_ok);
+            match offsets_ok && machine_index < workspace.offsets.length {
                 false -> |verdict|::wait_failure(0u64, 0u64, |verdict|::FAIL_CAPACITY_EXHAUSTED),
                 true -> {
-                    let cleanups: [|flow_state|::FlowCleanupRow; 0] = [];
-                    let callbacks: [u64; 0] = [];
-                    let bparams: [u64; 0] = [];
-                    let pbodies: [u64; 0] = [];
-                    mutable proj_pool: [|token_wait|::Projection; 16];
-                    mutable proj_used: u64 = 0u64;
-                    mutable entry_metas: [|flow_state|::FlowBlockEntryMeta; 4];
-                    mutable entry_live: [|flow_state|::FlowLiveToken; 16];
-                    mutable entry_origins: [|flow_state|::FlowOriginEntry; 16];
-                    mutable entry_occ: [|flow_state|::FlowOccupancyEntry; 16];
-                    mutable work_live: [|flow_state|::FlowLiveToken; 8];
-                    mutable work_origins: [|flow_state|::FlowOriginEntry; 8];
-                    mutable work_fields: [|flow_state|::FlowFieldEntry; 8];
-                    mutable work_pools: [|flow_state|::FlowTaskPoolEntry; 8];
-                    mutable work_occ: [|flow_state|::FlowOccupancyEntry; 8];
-                    mutable temp_live: [|flow_state|::FlowLiveToken; 8];
-                    mutable actuals: [|token_wait|::PlacePath; 8];
-                    mutable queue: [u64; 8];
-                    let summary: |flow_state|::FlowSummaryMeta = |flow|::analyze_machine_flow(
+                    let summary: |flow_state|::FlowSummaryMeta = analyze_with_workspace(
+                        workspace,
                         machine_index,
                         machines,
                         places,
                         type_rows,
-                        @carries[..],
                         blocks,
                         operations,
                         arguments,
                         edges,
-                        @cleanups[..],
-                        @callbacks[..],
                         boundaries,
-                        @bparams[..],
-                        @pbodies[..],
                         imported_summaries,
                         pre_summaries,
                         pre_has_summary,
-                        @offsets[..],
-                        task_offset,
-                        @mutable proj_pool[..],
-                        @mutable proj_used,
-                        @mutable entry_metas[..],
-                        @mutable entry_live[..],
-                        @mutable entry_origins[..],
-                        @mutable entry_occ[..],
-                        @mutable work_live[..],
-                        @mutable work_origins[..],
-                        @mutable work_fields[..],
-                        @mutable work_pools[..],
-                        @mutable work_occ[..],
-                        @mutable temp_live[..],
-                        @mutable actuals[..],
-                        @mutable queue[..],
-                        out_live,
-                        out_live_used,
-                        out_sites,
-                        out_site_used
+                        task_offset
                     );
-                    let no_handlers: [|token_wait|::PlacePath; 0] = [];
-                    mutable tokens_scratch: [|token_wait|::LiveToken; 16];
-                    mutable edges_scratch: [|token_wait|::WaitEdge; 16];
-                    |flow|::verify_flow_summary(
-                        summary,
-                        @out_sites[..],
-                        @out_live[..],
-                        @proj_pool[..],
-                        scope,
-                        @no_handlers[..],
-                        @mutable tokens_scratch[..],
-                        @mutable edges_scratch[..]
-                    )
+                    verify_with_workspace(workspace, summary, scope)
                 }
             }
         }
@@ -144,8 +312,12 @@ machine run_single_verdict(
     outcome
 }
 
-machine run_case_crash(
-    owner_tag: u8
+machine run_single_block_case(
+    owner_tag: u8,
+    termination_guaranteed: bool8,
+    terminator_kind: u8,
+    terminator_target_id: u64,
+    edges: @[|flow_state|::FlowEdgeRow]
 ) -> |verdict|::PrivateWaitFailure {
     let type_rows: [|flow_classification|::FlowTypeRow; 2] = [
         |flow_classification|::FlowTypeRow { type_id: 1u64, owner_tag: owner_tag, is_reference: false },
@@ -160,20 +332,17 @@ machine run_case_crash(
         |flow_state|::FlowPlaceRow { place_id: 1u64, type_id: 1u64, is_parameter: true },
         |flow_state|::FlowPlaceRow { place_id: 2u64, type_id: 2u64, is_parameter: true }
     ];
-    let machines: [|flow_state|::FlowMachineRow; 1] = [|flow_state|::FlowMachineRow { machine_id: 1u64, core_op: |flow_classification|::CORE_OP_NONE, termination_guaranteed: true, has_ranked_scc: false, param_start: 0u64, param_len: 2u64, place_start: 0u64, place_len: 2u64, block_start: 0u64, block_len: 1u64, entry_block_idx: 0u64 }];
-    let blocks: [|flow_state|::FlowBlockRow; 1] = [|flow_state|::FlowBlockRow { block_id: 1u64, op_start: 0u64, op_len: 0u64, term_kind: |flow_state|::FLOW_TERM_CRASH_TRAP, term_target_id: 0u64, term_arg_start: 0u64, term_arg_len: 0u64, term_return_place: 0u64, edge_start: 0u64, edge_len: 0u64, cleanup_start: 0u64, cleanup_len: 0u64 }];
+    let machines: [|flow_state|::FlowMachineRow; 1] = [make_machine_row(1u64, |flow_classification|::CORE_OP_NONE, termination_guaranteed, 0u64, 2u64, 0u64, 2u64, 0u64, 1u64, 0u64)];
+    let blocks: [|flow_state|::FlowBlockRow; 1] = [make_block_row(1u64, 0u64, 0u64, terminator_kind, terminator_target_id, edges.length)];
     let operations: [|flow_state|::FlowOpRow; 0] = [];
     let arguments: [|flow_state|::FlowStructuralArg; 0] = [];
-    let edges: [|flow_state|::FlowEdgeRow; 0] = [];
     let boundaries: [|flow_state|::FlowBoundaryRow; 0] = [];
     let imported: [|flow_state|::FlowSummaryMeta; 0] = [];
-    let pre_sum: [|flow_state|::FlowSummaryMeta; 0] = [];
-    let pre_has: [bool8; 0] = [];
-    mutable out_live: [|flow_state|::FlowLiveToken; 16];
-    mutable out_live_used: u64 = 0u64;
-    mutable out_sites: [|flow_state|::FlowSite; 16];
-    mutable out_site_used: u64 = 0u64;
+    let pre_summaries: [|flow_state|::FlowSummaryMeta; 0] = [];
+    let pre_has_summary: [bool8; 0] = [];
+    mutable workspace: FlowAnalysisWorkspace;
     run_single_verdict(
+        @mutable workspace,
         0u64,
         @machines[..],
         @places[..],
@@ -182,16 +351,12 @@ machine run_case_crash(
         @blocks[..],
         @operations[..],
         @arguments[..],
-        @edges[..],
+        edges,
         @boundaries[..],
         @imported[..],
         |verdict|::SCOPE_EXECUTABLE,
-        @pre_sum[..],
-        @pre_has[..],
-        @mutable out_live[..],
-        @mutable out_live_used,
-        @mutable out_sites[..],
-        @mutable out_site_used
+        @pre_summaries[..],
+        @pre_has_summary[..]
     )
 }
 
@@ -200,64 +365,31 @@ public machine test_recoverable_crash_requires_core_token()
     satisfies LinearFlowTests::run
     crashes? Trap
 {
-    let other_result: |verdict|::PrivateWaitFailure = run_case_crash(|flow_classification|::OWNER_OTHER);
-    require_true(!other_result.failed);
-    let guard_result: |verdict|::PrivateWaitFailure = run_case_crash(|flow_classification|::OWNER_GUARD);
-    require_true(guard_result.failed && guard_result.cause == |verdict|::FAIL_TOKEN_CRASH);
-    let receiver_result: |verdict|::PrivateWaitFailure = run_case_crash(|flow_classification|::OWNER_CHANNEL_RECEIVER);
-    require_true(receiver_result.failed && receiver_result.cause == |verdict|::FAIL_TOKEN_CRASH);
-}
-
-machine run_case_back_edge(
-    owner_tag: u8,
-    termination_guaranteed: bool8
-) -> |verdict|::PrivateWaitFailure {
-    let type_rows: [|flow_classification|::FlowTypeRow; 2] = [
-        |flow_classification|::FlowTypeRow { type_id: 1u64, owner_tag: owner_tag, is_reference: false },
-        |flow_classification|::FlowTypeRow {
-            type_id: 2u64,
-            owner_tag: |flow_classification|::OWNER_LOCK,
-            is_reference: false
-        }
-    ];
-    let type_edges: [|flow_classification|::FlowTypeEdge; 0] = [];
-    let places: [|flow_state|::FlowPlaceRow; 2] = [
-        |flow_state|::FlowPlaceRow { place_id: 1u64, type_id: 1u64, is_parameter: true },
-        |flow_state|::FlowPlaceRow { place_id: 2u64, type_id: 2u64, is_parameter: true }
-    ];
-    let machines: [|flow_state|::FlowMachineRow; 1] = [|flow_state|::FlowMachineRow { machine_id: 1u64, core_op: |flow_classification|::CORE_OP_NONE, termination_guaranteed: termination_guaranteed, has_ranked_scc: false, param_start: 0u64, param_len: 2u64, place_start: 0u64, place_len: 2u64, block_start: 0u64, block_len: 1u64, entry_block_idx: 0u64 }];
-    let blocks: [|flow_state|::FlowBlockRow; 1] = [|flow_state|::FlowBlockRow { block_id: 1u64, op_start: 0u64, op_len: 0u64, term_kind: |flow_state|::FLOW_TERM_JUMP, term_target_id: 1u64, term_arg_start: 0u64, term_arg_len: 0u64, term_return_place: 0u64, edge_start: 0u64, edge_len: 1u64, cleanup_start: 0u64, cleanup_len: 0u64 }];
-    let operations: [|flow_state|::FlowOpRow; 0] = [];
-    let arguments: [|flow_state|::FlowStructuralArg; 0] = [];
-    let edges: [|flow_state|::FlowEdgeRow; 1] = [|flow_state|::FlowEdgeRow { target_block_idx: 0u64, is_back_edge: true, arg_start: 0u64, arg_len: 0u64, param_start: 0u64, param_len: 0u64, cleanup_start: 0u64, cleanup_len: 0u64 }];
-    let boundaries: [|flow_state|::FlowBoundaryRow; 0] = [];
-    let imported: [|flow_state|::FlowSummaryMeta; 0] = [];
-    let pre_sum: [|flow_state|::FlowSummaryMeta; 0] = [];
-    let pre_has: [bool8; 0] = [];
-    mutable out_live: [|flow_state|::FlowLiveToken; 16];
-    mutable out_live_used: u64 = 0u64;
-    mutable out_sites: [|flow_state|::FlowSite; 16];
-    mutable out_site_used: u64 = 0u64;
-    run_single_verdict(
+    let empty_edges: [|flow_state|::FlowEdgeRow; 0] = [];
+    let other_result: |verdict|::PrivateWaitFailure = run_single_block_case(
+        |flow_classification|::OWNER_OTHER,
+        true,
+        |flow_state|::FLOW_TERM_CRASH_TRAP,
         0u64,
-        @machines[..],
-        @places[..],
-        @type_rows[..],
-        @type_edges[..],
-        @blocks[..],
-        @operations[..],
-        @arguments[..],
-        @edges[..],
-        @boundaries[..],
-        @imported[..],
-        |verdict|::SCOPE_EXECUTABLE,
-        @pre_sum[..],
-        @pre_has[..],
-        @mutable out_live[..],
-        @mutable out_live_used,
-        @mutable out_sites[..],
-        @mutable out_site_used
-    )
+        @empty_edges[..]
+    );
+    require_true(!other_result.failed);
+    let guard_result: |verdict|::PrivateWaitFailure = run_single_block_case(
+        |flow_classification|::OWNER_GUARD,
+        true,
+        |flow_state|::FLOW_TERM_CRASH_TRAP,
+        0u64,
+        @empty_edges[..]
+    );
+    require_true(guard_result.failed && guard_result.cause == |verdict|::FAIL_TOKEN_CRASH);
+    let receiver_result: |verdict|::PrivateWaitFailure = run_single_block_case(
+        |flow_classification|::OWNER_CHANNEL_RECEIVER,
+        true,
+        |flow_state|::FLOW_TERM_CRASH_TRAP,
+        0u64,
+        @empty_edges[..]
+    );
+    require_true(receiver_result.failed && receiver_result.cause == |verdict|::FAIL_TOKEN_CRASH);
 }
 
 // Port of `linear/tests.rs::a_loop_cannot_keep_an_obligation_or_receiver_without_a_rank`.
@@ -265,12 +397,31 @@ public machine test_loop_requires_rank_for_obligation_and_receiver()
     satisfies LinearFlowTests::run
     crashes? Trap
 {
-    let ob_fail: |verdict|::PrivateWaitFailure = run_case_back_edge(|flow_classification|::OWNER_OBLIGATION, false);
-    require_true(ob_fail.failed && ob_fail.cause == |verdict|::FAIL_TOKEN_BACK_EDGE);
-    let recv_fail: |verdict|::PrivateWaitFailure = run_case_back_edge(|flow_classification|::OWNER_CHANNEL_RECEIVER, false);
-    require_true(recv_fail.failed && recv_fail.cause == |verdict|::FAIL_TOKEN_BACK_EDGE);
+    let back_edges: [|flow_state|::FlowEdgeRow; 1] = [|flow_state|::FlowEdgeRow { target_block_idx: 0u64, is_back_edge: true, arg_start: 0u64, arg_len: 0u64, param_start: 0u64, param_len: 0u64, cleanup_start: 0u64, cleanup_len: 0u64 }];
+    let obligation_failure: |verdict|::PrivateWaitFailure = run_single_block_case(
+        |flow_classification|::OWNER_OBLIGATION,
+        false,
+        |flow_state|::FLOW_TERM_JUMP,
+        1u64,
+        @back_edges[..]
+    );
+    require_true(obligation_failure.failed && obligation_failure.cause == |verdict|::FAIL_TOKEN_BACK_EDGE);
+    let receiver_failure: |verdict|::PrivateWaitFailure = run_single_block_case(
+        |flow_classification|::OWNER_CHANNEL_RECEIVER,
+        false,
+        |flow_state|::FLOW_TERM_JUMP,
+        1u64,
+        @back_edges[..]
+    );
+    require_true(receiver_failure.failed && receiver_failure.cause == |verdict|::FAIL_TOKEN_BACK_EDGE);
     // Ranked loop passes.
-    let ranked_ok: |verdict|::PrivateWaitFailure = run_case_back_edge(|flow_classification|::OWNER_OBLIGATION, true);
+    let ranked_ok: |verdict|::PrivateWaitFailure = run_single_block_case(
+        |flow_classification|::OWNER_OBLIGATION,
+        true,
+        |flow_state|::FLOW_TERM_JUMP,
+        1u64,
+        @back_edges[..]
+    );
     require_true(!ranked_ok.failed);
 }
 
@@ -308,354 +459,99 @@ public machine test_imported_wait_and_ambiguous_import()
         |flow_state|::FlowPlaceRow { place_id: 1u64, type_id: 1u64, is_parameter: true }
     ];
     let machines: [|flow_state|::FlowMachineRow; 3] = [
-        |flow_state|::FlowMachineRow {
-            machine_id: 1u64,
-            core_op: |flow_classification|::CORE_OP_NONE,
-            termination_guaranteed: true,
-            has_ranked_scc: false,
-            param_start: 0u64,
-            param_len: 2u64,
-            place_start: 0u64,
-            place_len: 3u64,
-            block_start: 0u64,
-            block_len: 1u64,
-            entry_block_idx: 0u64
-        },
-        |flow_state|::FlowMachineRow {
-            machine_id: 2u64,
-            core_op: |flow_classification|::CORE_OP_ACQUIRE,
-            termination_guaranteed: true,
-            has_ranked_scc: false,
-            param_start: 5u64,
-            param_len: 1u64,
-            place_start: 5u64,
-            place_len: 1u64,
-            block_start: 1u64,
-            block_len: 1u64,
-            entry_block_idx: 0u64
-        },
-        |flow_state|::FlowMachineRow {
-            machine_id: 10u64,
-            core_op: |flow_classification|::CORE_OP_NONE,
-            termination_guaranteed: true,
-            has_ranked_scc: false,
-            param_start: 3u64,
-            param_len: 2u64,
-            place_start: 3u64,
-            place_len: 2u64,
-            block_start: 2u64,
-            block_len: 2u64,
-            entry_block_idx: 1u64
-        }
+        make_machine_row(1u64, |flow_classification|::CORE_OP_NONE, true, 0u64, 2u64, 0u64, 3u64, 0u64, 1u64, 0u64),
+        make_machine_row(2u64, |flow_classification|::CORE_OP_ACQUIRE, true, 5u64, 1u64, 5u64, 1u64, 1u64, 1u64, 0u64),
+        make_machine_row(10u64, |flow_classification|::CORE_OP_NONE, true, 3u64, 2u64, 3u64, 2u64, 2u64, 2u64, 1u64)
     ];
     let blocks: [|flow_state|::FlowBlockRow; 4] = [
-        |flow_state|::FlowBlockRow {
-            block_id: 1u64,
-            op_start: 0u64,
-            op_len: 1u64,
-            term_kind: |flow_state|::FLOW_TERM_RETURN,
-            term_target_id: 0u64,
-            term_arg_start: 0u64,
-            term_arg_len: 0u64,
-            term_return_place: 0u64,
-            edge_start: 0u64,
-            edge_len: 0u64,
-            cleanup_start: 0u64,
-            cleanup_len: 0u64
-        },
-        |flow_state|::FlowBlockRow {
-            block_id: 1u64,
-            op_start: 0u64,
-            op_len: 0u64,
-            term_kind: |flow_state|::FLOW_TERM_RETURN,
-            term_target_id: 0u64,
-            term_arg_start: 0u64,
-            term_arg_len: 0u64,
-            term_return_place: 0u64,
-            edge_start: 0u64,
-            edge_len: 0u64,
-            cleanup_start: 0u64,
-            cleanup_len: 0u64
-        },
-        |flow_state|::FlowBlockRow {
-            block_id: 1u64,
-            op_start: 1u64,
-            op_len: 1u64,
-            term_kind: |flow_state|::FLOW_TERM_RETURN,
-            term_target_id: 0u64,
-            term_arg_start: 0u64,
-            term_arg_len: 0u64,
-            term_return_place: 0u64,
-            edge_start: 0u64,
-            edge_len: 0u64,
-            cleanup_start: 0u64,
-            cleanup_len: 0u64
-        },
+        make_block_row(1u64, 0u64, 1u64, |flow_state|::FLOW_TERM_RETURN, 0u64, 0u64),
+        make_block_row(1u64, 0u64, 0u64, |flow_state|::FLOW_TERM_RETURN, 0u64, 0u64),
+        make_block_row(1u64, 1u64, 1u64, |flow_state|::FLOW_TERM_RETURN, 0u64, 0u64),
         // Reuse the provider's block-zero slot as a successor of block one.
         // The receiver must reach the call with its own guard in that slot.
-        |flow_state|::FlowBlockRow {
-            block_id: 2u64,
-            op_start: 1u64,
-            op_len: 0u64,
-            term_kind: |flow_state|::FLOW_TERM_JUMP,
-            term_target_id: 1u64,
-            term_arg_start: 0u64,
-            term_arg_len: 0u64,
-            term_return_place: 0u64,
-            edge_start: 0u64,
-            edge_len: 1u64,
-            cleanup_start: 0u64,
-            cleanup_len: 0u64
-        }
+        make_block_row(2u64, 1u64, 0u64, |flow_state|::FLOW_TERM_JUMP, 1u64, 1u64)
     ];
     let operations: [|flow_state|::FlowOpRow; 2] = [
-        |flow_state|::FlowOpRow {
-            operation_id: 1u64,
-            op_kind: |flow_state|::FLOW_OP_CALL_MACHINE,
-            target_id: 2u64,
-            result_place_id: 3u64,
-            result_type_id: 1u64,
-            arg_start: 0u64,
-            arg_len: 1u64,
-            dest_place_id: 0u64,
-            dest_path_empty: true,
-            dest_has_referent: false,
-            has_field: false,
-            suspension_crossing: false,
-            field_start: 0u64,
-            field_len: 0u64,
-            callback_start: 0u64,
-            callback_len: 0u64,
-            pure_callback_ok: false,
-            pure_callback_holds_tokens_ok: false
-        },
-        |flow_state|::FlowOpRow {
-            operation_id: 7u64,
-            op_kind: |flow_state|::FLOW_OP_CALL_BOUNDARY,
-            target_id: 1u64,
-            result_place_id: 0u64,
-            result_type_id: 0u64,
-            arg_start: 0u64,
-            arg_len: 0u64,
-            dest_place_id: 0u64,
-            dest_path_empty: true,
-            dest_has_referent: false,
-            has_field: false,
-            suspension_crossing: false,
-            field_start: 0u64,
-            field_len: 0u64,
-            callback_start: 0u64,
-            callback_len: 0u64,
-            pure_callback_ok: false,
-            pure_callback_holds_tokens_ok: false
-        }
+        make_call_operation(1u64, |flow_state|::FLOW_OP_CALL_MACHINE, 2u64, 3u64, 1u64, 1u64),
+        make_call_operation(7u64, |flow_state|::FLOW_OP_CALL_BOUNDARY, 1u64, 0u64, 0u64, 0u64)
     ];
     let arguments: [|flow_state|::FlowStructuralArg; 1] = [|flow_state|::FlowStructuralArg { place_id: 2u64, access_kind: |flow_state|::ACCESS_SHARED_BORROW, path_start: 0u64, path_len: 0u64, tip_owner_tag: |flow_classification|::OWNER_LOCK, tip_type_id: 2u64, has_referent: false }];
     let edges: [|flow_state|::FlowEdgeRow; 1] = [|flow_state|::FlowEdgeRow { target_block_idx: 0u64, is_back_edge: false, arg_start: 0u64, arg_len: 0u64, param_start: 0u64, param_len: 0u64, cleanup_start: 0u64, cleanup_len: 0u64 }];
     let empty_boundaries: [|flow_state|::FlowBoundaryRow; 0] = [];
     let empty_imported: [|flow_state|::FlowSummaryMeta; 0] = [];
-    let empty_pre: [|flow_state|::FlowSummaryMeta; 0] = [];
-    let empty_has: [bool8; 0] = [];
-    mutable out_live: [|flow_state|::FlowLiveToken; 32];
-    mutable out_live_used: u64 = 0u64;
-    mutable out_sites: [|flow_state|::FlowSite; 32];
-    mutable out_site_used: u64 = 0u64;
-    mutable carries: [bool8; 4];
-    require_true(|flow_classification|::compute_carries_token_table(@type_rows[..], @type_edges[..], @mutable carries[..]));
-    mutable offsets: [u64; 3];
+    let empty_pre_summaries: [|flow_state|::FlowSummaryMeta; 0] = [];
+    let empty_pre_has: [bool8; 0] = [];
+
+    mutable workspace: FlowAnalysisWorkspace;
+    require_true(|flow_classification|::compute_carries_token_table(@type_rows[..], @type_edges[..], @mutable workspace.carries[..]));
     mutable offsets_ok: bool8 = false;
-    let task_offset: u64 = |flow|::compute_machine_offsets(@machines[..], @places[..], @mutable offsets[..], @mutable offsets_ok);
+    let task_offset: u64 = |flow|::compute_machine_offsets(@machines[..], @places[..], @mutable workspace.offsets[..], @mutable offsets_ok);
     require_true(offsets_ok);
-    let cleanups: [|flow_state|::FlowCleanupRow; 0] = [];
-    let callbacks: [u64; 0] = [];
-    let bparams: [u64; 0] = [];
-    let pbodies: [u64; 0] = [];
-    mutable proj_pool: [|token_wait|::Projection; 16];
-    mutable proj_used: u64 = 0u64;
-    mutable entry_metas: [|flow_state|::FlowBlockEntryMeta; 4];
-    mutable entry_live: [|flow_state|::FlowLiveToken; 16];
-    mutable entry_origins: [|flow_state|::FlowOriginEntry; 16];
-    mutable entry_occ: [|flow_state|::FlowOccupancyEntry; 16];
-    mutable work_live: [|flow_state|::FlowLiveToken; 8];
-    mutable work_origins: [|flow_state|::FlowOriginEntry; 8];
-    mutable work_fields: [|flow_state|::FlowFieldEntry; 8];
-    mutable work_pools: [|flow_state|::FlowTaskPoolEntry; 8];
-    mutable work_occ: [|flow_state|::FlowOccupancyEntry; 8];
-    mutable temp_live: [|flow_state|::FlowLiveToken; 8];
-    mutable actuals: [|token_wait|::PlacePath; 8];
-    mutable queue: [u64; 8];
-    let provider_sum: |flow_state|::FlowSummaryMeta = |flow|::analyze_machine_flow(
+
+    let provider_summary: |flow_state|::FlowSummaryMeta = analyze_with_workspace(
+        @mutable workspace,
         0u64,
         @machines[..],
         @places[..],
         @type_rows[..],
-        @carries[..],
         @blocks[..],
         @operations[..],
         @arguments[..],
         @edges[..],
-        @cleanups[..],
-        @callbacks[..],
         @empty_boundaries[..],
-        @bparams[..],
-        @pbodies[..],
         @empty_imported[..],
-        @empty_pre[..],
-        @empty_has[..],
-        @offsets[..],
-        task_offset,
-        @mutable proj_pool[..],
-        @mutable proj_used,
-        @mutable entry_metas[..],
-        @mutable entry_live[..],
-        @mutable entry_origins[..],
-        @mutable entry_occ[..],
-        @mutable work_live[..],
-        @mutable work_origins[..],
-        @mutable work_fields[..],
-        @mutable work_pools[..],
-        @mutable work_occ[..],
-        @mutable temp_live[..],
-        @mutable actuals[..],
-        @mutable queue[..],
-        @mutable out_live[..],
-        @mutable out_live_used,
-        @mutable out_sites[..],
-        @mutable out_site_used
+        @empty_pre_summaries[..],
+        @empty_pre_has[..],
+        task_offset
     );
-    let no_handlers: [|token_wait|::PlacePath; 0] = [];
-    mutable tokens_scratch: [|token_wait|::LiveToken; 16];
-    mutable edges_scratch: [|token_wait|::WaitEdge; 16];
     // Open interface scope passes; executable scope masks input root to UNKNOWN_ROOT -> TokenAlias.
-    require_true(|flow|::flow_invocation_scope(@out_sites[..], provider_sum.site_start, provider_sum.site_len) == |verdict|::SCOPE_OPEN_INTERFACE);
-    require_true(!|flow|::verify_flow_summary(
-        provider_sum,
-        @out_sites[..],
-        @out_live[..],
-        @proj_pool[..],
-        |verdict|::SCOPE_OPEN_INTERFACE,
-        @no_handlers[..],
-        @mutable tokens_scratch[..],
-        @mutable edges_scratch[..]
-    ).failed);
-    let exec_alias: |verdict|::PrivateWaitFailure = |flow|::verify_flow_summary(
-        provider_sum,
-        @out_sites[..],
-        @out_live[..],
-        @proj_pool[..],
-        |verdict|::SCOPE_EXECUTABLE,
-        @no_handlers[..],
-        @mutable tokens_scratch[..],
-        @mutable edges_scratch[..]
-    );
-    require_true(exec_alias.failed && exec_alias.cause == |verdict|::FAIL_TOKEN_ALIAS);
+    require_true(|flow|::flow_invocation_scope(@workspace.out_sites[..], provider_summary.site_start, provider_summary.site_len) == |verdict|::SCOPE_OPEN_INTERFACE);
+    require_true(!verify_with_workspace(@mutable workspace, provider_summary, |verdict|::SCOPE_OPEN_INTERFACE).failed);
+    let executable_alias: |verdict|::PrivateWaitFailure = verify_with_workspace(@mutable workspace, provider_summary, |verdict|::SCOPE_EXECUTABLE);
+    require_true(executable_alias.failed && executable_alias.cause == |verdict|::FAIL_TOKEN_ALIAS);
 
     // Imported wait under InterruptMaskGuard fails with FAIL_MASKED_WAIT at operation 7.
-    let imported_list: [|flow_state|::FlowSummaryMeta; 1] = [provider_sum];
-    let imp_boundary: [|flow_state|::FlowBoundaryRow; 1] = [|flow_state|::FlowBoundaryRow { boundary_id: 1u64, task_boundary_kind: |flow_classification|::TASK_BOUNDARY_NONE, worker_machine_id: 0u64, resolve_kind: |flow_state|::RESOLVE_IMPORTED, resolved_machine_id: 0u64, imported_summary_idx: 0u64, may_block: false, reaches_wait_wake: false, may_suspend: false, is_internal_park: false, is_step_worker: false, is_provider: false, is_prepare_activation: false, prepare_ready_case: 0u64, prepare_owner_field: 0u64, has_trap_crash: false, has_sync_entries: false, param_start: 0u64, param_len: 0u64, pending_body_start: 0u64, pending_body_len: 0u64 }];
-    let recv_sum: |flow_state|::FlowSummaryMeta = |flow|::analyze_machine_flow(
+    let imported_list: [|flow_state|::FlowSummaryMeta; 1] = [provider_summary];
+    let imported_boundary: [|flow_state|::FlowBoundaryRow; 1] = [make_boundary_row(1u64, |flow_state|::RESOLVE_IMPORTED)];
+    let receiver_summary: |flow_state|::FlowSummaryMeta = analyze_with_workspace(
+        @mutable workspace,
         2u64,
         @machines[..],
         @places[..],
         @type_rows[..],
-        @carries[..],
         @blocks[..],
         @operations[..],
         @arguments[..],
         @edges[..],
-        @cleanups[..],
-        @callbacks[..],
-        @imp_boundary[..],
-        @bparams[..],
-        @pbodies[..],
+        @imported_boundary[..],
         @imported_list[..],
-        @empty_pre[..],
-        @empty_has[..],
-        @offsets[..],
-        task_offset,
-        @mutable proj_pool[..],
-        @mutable proj_used,
-        @mutable entry_metas[..],
-        @mutable entry_live[..],
-        @mutable entry_origins[..],
-        @mutable entry_occ[..],
-        @mutable work_live[..],
-        @mutable work_origins[..],
-        @mutable work_fields[..],
-        @mutable work_pools[..],
-        @mutable work_occ[..],
-        @mutable temp_live[..],
-        @mutable actuals[..],
-        @mutable queue[..],
-        @mutable out_live[..],
-        @mutable out_live_used,
-        @mutable out_sites[..],
-        @mutable out_site_used
+        @empty_pre_summaries[..],
+        @empty_pre_has[..],
+        task_offset
     );
-    let masked: |verdict|::PrivateWaitFailure = |flow|::verify_flow_summary(
-        recv_sum,
-        @out_sites[..],
-        @out_live[..],
-        @proj_pool[..],
-        |verdict|::SCOPE_EXECUTABLE,
-        @no_handlers[..],
-        @mutable tokens_scratch[..],
-        @mutable edges_scratch[..]
-    );
-    require_true(masked.failed && masked.operation_id == 7u64 && masked.cause == |verdict|::FAIL_MASKED_WAIT);
+    let masked_failure: |verdict|::PrivateWaitFailure = verify_with_workspace(@mutable workspace, receiver_summary, |verdict|::SCOPE_EXECUTABLE);
+    require_true(masked_failure.failed && masked_failure.operation_id == 7u64 && masked_failure.cause == |verdict|::FAIL_MASKED_WAIT);
 
     // Unresolved import fails with FAIL_UNPROVED_IMPORT at operation 7.
-    let unres_boundary: [|flow_state|::FlowBoundaryRow; 1] = [|flow_state|::FlowBoundaryRow { boundary_id: 1u64, task_boundary_kind: |flow_classification|::TASK_BOUNDARY_NONE, worker_machine_id: 0u64, resolve_kind: |flow_state|::RESOLVE_UNRESOLVED_IMPORT, resolved_machine_id: 0u64, imported_summary_idx: 0u64, may_block: false, reaches_wait_wake: false, may_suspend: false, is_internal_park: false, is_step_worker: false, is_provider: false, is_prepare_activation: false, prepare_ready_case: 0u64, prepare_owner_field: 0u64, has_trap_crash: false, has_sync_entries: false, param_start: 0u64, param_len: 0u64, pending_body_start: 0u64, pending_body_len: 0u64 }];
-    let unres_sum: |flow_state|::FlowSummaryMeta = |flow|::analyze_machine_flow(
+    let unresolved_boundary: [|flow_state|::FlowBoundaryRow; 1] = [make_boundary_row(1u64, |flow_state|::RESOLVE_UNRESOLVED_IMPORT)];
+    let unresolved_summary: |flow_state|::FlowSummaryMeta = analyze_with_workspace(
+        @mutable workspace,
         2u64,
         @machines[..],
         @places[..],
         @type_rows[..],
-        @carries[..],
         @blocks[..],
         @operations[..],
         @arguments[..],
         @edges[..],
-        @cleanups[..],
-        @callbacks[..],
-        @unres_boundary[..],
-        @bparams[..],
-        @pbodies[..],
+        @unresolved_boundary[..],
         @imported_list[..],
-        @empty_pre[..],
-        @empty_has[..],
-        @offsets[..],
-        task_offset,
-        @mutable proj_pool[..],
-        @mutable proj_used,
-        @mutable entry_metas[..],
-        @mutable entry_live[..],
-        @mutable entry_origins[..],
-        @mutable entry_occ[..],
-        @mutable work_live[..],
-        @mutable work_origins[..],
-        @mutable work_fields[..],
-        @mutable work_pools[..],
-        @mutable work_occ[..],
-        @mutable temp_live[..],
-        @mutable actuals[..],
-        @mutable queue[..],
-        @mutable out_live[..],
-        @mutable out_live_used,
-        @mutable out_sites[..],
-        @mutable out_site_used
+        @empty_pre_summaries[..],
+        @empty_pre_has[..],
+        task_offset
     );
-    let imp_err: |verdict|::PrivateWaitFailure = |flow|::verify_flow_summary(
-        unres_sum,
-        @out_sites[..],
-        @out_live[..],
-        @proj_pool[..],
-        |verdict|::SCOPE_EXECUTABLE,
-        @no_handlers[..],
-        @mutable tokens_scratch[..],
-        @mutable edges_scratch[..]
-    );
-    require_true(imp_err.failed && imp_err.operation_id == 7u64 && imp_err.cause == |verdict|::FAIL_UNPROVED_IMPORT);
+    let unresolved_failure: |verdict|::PrivateWaitFailure = verify_with_workspace(@mutable workspace, unresolved_summary, |verdict|::SCOPE_EXECUTABLE);
+    require_true(unresolved_failure.failed && unresolved_failure.operation_id == 7u64 && unresolved_failure.cause == |verdict|::FAIL_UNPROVED_IMPORT);
 }
 
 // Port of `linear/tests.rs::a_sparse_callee_retains_the_callers_guard_until_consumption`
@@ -665,7 +561,7 @@ public machine test_guard_retention_carries_token_and_overflow()
     crashes? Trap
 {
     // 1. Aggregate token carriage propagates through container edges and unknown types fail closed.
-    let agg_types: [|flow_classification|::FlowTypeRow; 3] = [
+    let aggregate_types: [|flow_classification|::FlowTypeRow; 3] = [
         |flow_classification|::FlowTypeRow {
             type_id: 1u64,
             owner_tag: |flow_classification|::OWNER_OTHER,
@@ -682,32 +578,22 @@ public machine test_guard_retention_carries_token_and_overflow()
             is_reference: false
         }
     ];
-    let agg_edges: [|flow_classification|::FlowTypeEdge; 2] = [
+    let aggregate_edges: [|flow_classification|::FlowTypeEdge; 2] = [
         |flow_classification|::FlowTypeEdge { parent_type_id: 1u64, child_type_id: 2u64 },
         |flow_classification|::FlowTypeEdge { parent_type_id: 2u64, child_type_id: 3u64 }
     ];
     mutable carries: [bool8; 3];
-    require_true(|flow_classification|::compute_carries_token_table(@agg_types[..], @agg_edges[..], @mutable carries[..]));
-    require_true(|flow_classification|::carries_token_lookup(@agg_types[..], @carries[..], 1u64));
-    require_true(|flow_classification|::carries_token_lookup(@agg_types[..], @carries[..], 2u64));
-    require_true(|flow_classification|::carries_token_lookup(@agg_types[..], @carries[..], 3u64));
-    require_true(|flow_classification|::carries_token_lookup(@agg_types[..], @carries[..], 999u64));
+    require_true(|flow_classification|::compute_carries_token_table(@aggregate_types[..], @aggregate_edges[..], @mutable carries[..]));
+    require_true(|flow_classification|::carries_token_lookup(@aggregate_types[..], @carries[..], 1u64));
+    require_true(|flow_classification|::carries_token_lookup(@aggregate_types[..], @carries[..], 2u64));
+    require_true(|flow_classification|::carries_token_lookup(@aggregate_types[..], @carries[..], 3u64));
+    require_true(|flow_classification|::carries_token_lookup(@aggregate_types[..], @carries[..], 999u64));
 
     // 2. Unknown action tag fails closed in verify_flow_summary.
     let bad_sites: [|flow_state|::FlowSite; 1] = [|flow_state|::FlowSite { machine_id: 1u64, operation_id: 42u64, action: 250u8, wait_role: |token_wait|::TARGET_ROLE_ANY, wait_target: |flow_state|::unknown_path(), live_start: 0u64, live_len: 0u64, spawned: false }];
-    let bad_summary: |flow_state|::FlowSummaryMeta = |flow_state|::FlowSummaryMeta {
-        status: |flow_state|::FLOW_STATUS_OK,
-        input_count: 0u64,
-        site_start: 0u64,
-        site_len: 1u64,
-        has_handlers: false,
-        has_returned_origin: false,
-        returned_origin: |flow_state|::unknown_path(),
-        has_returned_task_pool: false,
-        returned_task_pool: |flow_state|::unknown_path()
-    };
+    let bad_summary: |flow_state|::FlowSummaryMeta = make_summary_meta(0u64, 1u64);
     let no_live: [|flow_state|::FlowLiveToken; 0] = [];
-    let no_proj: [|token_wait|::Projection; 0] = [];
+    let no_projections: [|token_wait|::Projection; 0] = [];
     let no_handlers: [|token_wait|::PlacePath; 0] = [];
     mutable tokens_scratch: [|token_wait|::LiveToken; 4];
     mutable edges_scratch: [|token_wait|::WaitEdge; 4];
@@ -715,7 +601,7 @@ public machine test_guard_retention_carries_token_and_overflow()
         bad_summary,
         @bad_sites[..],
         @no_live[..],
-        @no_proj[..],
+        @no_projections[..],
         |verdict|::SCOPE_EXECUTABLE,
         @no_handlers[..],
         @mutable tokens_scratch[..],
@@ -742,142 +628,26 @@ public machine test_guard_retention_carries_token_and_overflow()
         |flow_state|::FlowPlaceRow { place_id: 2u64, type_id: 2u64, is_parameter: true }
     ];
     let machines: [|flow_state|::FlowMachineRow; 3] = [
-        |flow_state|::FlowMachineRow {
-            machine_id: 1u64,
-            core_op: |flow_classification|::CORE_OP_NONE,
-            termination_guaranteed: true,
-            has_ranked_scc: false,
-            param_start: 0u64,
-            param_len: 2u64,
-            place_start: 0u64,
-            place_len: 2u64,
-            block_start: 0u64,
-            block_len: 1u64,
-            entry_block_idx: 0u64
-        },
-        |flow_state|::FlowMachineRow {
-            machine_id: 2u64,
-            core_op: |flow_classification|::CORE_OP_NONE,
-            termination_guaranteed: true,
-            has_ranked_scc: false,
-            param_start: 0u64,
-            param_len: 0u64,
-            place_start: 0u64,
-            place_len: 0u64,
-            block_start: 1u64,
-            block_len: 1u64,
-            entry_block_idx: 0u64
-        },
-        |flow_state|::FlowMachineRow {
-            machine_id: 29u64,
-            core_op: |flow_classification|::CORE_OP_NONE,
-            termination_guaranteed: true,
-            has_ranked_scc: false,
-            param_start: 0u64,
-            param_len: 0u64,
-            place_start: 0u64,
-            place_len: 0u64,
-            block_start: 2u64,
-            block_len: 1u64,
-            entry_block_idx: 0u64
-        }
+        make_machine_row(1u64, |flow_classification|::CORE_OP_NONE, true, 0u64, 2u64, 0u64, 2u64, 0u64, 1u64, 0u64),
+        make_machine_row(2u64, |flow_classification|::CORE_OP_NONE, true, 0u64, 0u64, 0u64, 0u64, 1u64, 1u64, 0u64),
+        make_machine_row(29u64, |flow_classification|::CORE_OP_NONE, true, 0u64, 0u64, 0u64, 0u64, 2u64, 1u64, 0u64)
     ];
     let blocks_no_consume: [|flow_state|::FlowBlockRow; 3] = [
-        |flow_state|::FlowBlockRow {
-            block_id: 1u64,
-            op_start: 1u64,
-            op_len: 1u64,
-            term_kind: |flow_state|::FLOW_TERM_RETURN,
-            term_target_id: 0u64,
-            term_arg_start: 0u64,
-            term_arg_len: 0u64,
-            term_return_place: 0u64,
-            edge_start: 0u64,
-            edge_len: 0u64,
-            cleanup_start: 0u64,
-            cleanup_len: 0u64
-        },
-        |flow_state|::FlowBlockRow {
-            block_id: 1u64,
-            op_start: 0u64,
-            op_len: 0u64,
-            term_kind: |flow_state|::FLOW_TERM_RETURN,
-            term_target_id: 0u64,
-            term_arg_start: 0u64,
-            term_arg_len: 0u64,
-            term_return_place: 0u64,
-            edge_start: 0u64,
-            edge_len: 0u64,
-            cleanup_start: 0u64,
-            cleanup_len: 0u64
-        },
-        |flow_state|::FlowBlockRow {
-            block_id: 1u64,
-            op_start: 0u64,
-            op_len: 0u64,
-            term_kind: |flow_state|::FLOW_TERM_CRASH_TRAP,
-            term_target_id: 0u64,
-            term_arg_start: 0u64,
-            term_arg_len: 0u64,
-            term_return_place: 0u64,
-            edge_start: 0u64,
-            edge_len: 0u64,
-            cleanup_start: 0u64,
-            cleanup_len: 0u64
-        }
+        make_block_row(1u64, 1u64, 1u64, |flow_state|::FLOW_TERM_RETURN, 0u64, 0u64),
+        make_block_row(1u64, 0u64, 0u64, |flow_state|::FLOW_TERM_RETURN, 0u64, 0u64),
+        make_block_row(1u64, 0u64, 0u64, |flow_state|::FLOW_TERM_CRASH_TRAP, 0u64, 0u64)
     ];
     let operations: [|flow_state|::FlowOpRow; 2] = [
-        |flow_state|::FlowOpRow {
-            operation_id: 1u64,
-            op_kind: |flow_state|::FLOW_OP_CALL_MACHINE,
-            target_id: 2u64,
-            result_place_id: 0u64,
-            result_type_id: 0u64,
-            arg_start: 0u64,
-            arg_len: 1u64,
-            dest_place_id: 0u64,
-            dest_path_empty: true,
-            dest_has_referent: false,
-            has_field: false,
-            suspension_crossing: false,
-            field_start: 0u64,
-            field_len: 0u64,
-            callback_start: 0u64,
-            callback_len: 0u64,
-            pure_callback_ok: false,
-            pure_callback_holds_tokens_ok: false
-        },
-        |flow_state|::FlowOpRow {
-            operation_id: 2u64,
-            op_kind: |flow_state|::FLOW_OP_CALL_MACHINE,
-            target_id: 29u64,
-            result_place_id: 0u64,
-            result_type_id: 0u64,
-            arg_start: 0u64,
-            arg_len: 0u64,
-            dest_place_id: 0u64,
-            dest_path_empty: true,
-            dest_has_referent: false,
-            has_field: false,
-            suspension_crossing: false,
-            field_start: 0u64,
-            field_len: 0u64,
-            callback_start: 0u64,
-            callback_len: 0u64,
-            pure_callback_ok: false,
-            pure_callback_holds_tokens_ok: false
-        }
+        make_call_operation(1u64, |flow_state|::FLOW_OP_CALL_MACHINE, 2u64, 0u64, 0u64, 1u64),
+        make_call_operation(2u64, |flow_state|::FLOW_OP_CALL_MACHINE, 29u64, 0u64, 0u64, 0u64)
     ];
     let arguments: [|flow_state|::FlowStructuralArg; 1] = [|flow_state|::FlowStructuralArg { place_id: 1u64, access_kind: |flow_state|::ACCESS_OWNED, path_start: 0u64, path_len: 0u64, tip_owner_tag: |flow_classification|::OWNER_GUARD, tip_type_id: 1u64, has_referent: false }];
     let no_edges: [|flow_state|::FlowEdgeRow; 0] = [];
-    let no_bounds: [|flow_state|::FlowBoundaryRow; 0] = [];
-    let no_imp: [|flow_state|::FlowSummaryMeta; 0] = [];
-    mutable out_live: [|flow_state|::FlowLiveToken; 32];
-    mutable out_live_used: u64 = 0u64;
-    mutable out_sites: [|flow_state|::FlowSite; 32];
-    mutable out_site_used: u64 = 0u64;
+    let no_boundaries: [|flow_state|::FlowBoundaryRow; 0] = [];
+    let no_imported: [|flow_state|::FlowSummaryMeta; 0] = [];
+    mutable workspace: FlowAnalysisWorkspace;
     // Record crashing callee summary (machine 29 -> slot 2).
-    out_sites[0u64] = |flow_state|::FlowSite {
+    workspace.out_sites[0u64] = |flow_state|::FlowSite {
         machine_id: 29u64,
         operation_id: 2u64,
         action: |flow_state|::ACTION_CRASH,
@@ -887,44 +657,15 @@ public machine test_guard_retention_carries_token_and_overflow()
         live_len: 0u64,
         spawned: false
     };
-    out_site_used = 1u64;
+    workspace.out_site_used = 1u64;
     let pre_summaries: [|flow_state|::FlowSummaryMeta; 3] = [
-        |flow_state|::FlowSummaryMeta {
-            status: |flow_state|::FLOW_STATUS_OK,
-            input_count: 2u64,
-            site_start: 0u64,
-            site_len: 0u64,
-            has_handlers: false,
-            has_returned_origin: false,
-            returned_origin: |flow_state|::unknown_path(),
-            has_returned_task_pool: false,
-            returned_task_pool: |flow_state|::unknown_path()
-        },
-        |flow_state|::FlowSummaryMeta {
-            status: |flow_state|::FLOW_STATUS_OK,
-            input_count: 0u64,
-            site_start: 0u64,
-            site_len: 0u64,
-            has_handlers: false,
-            has_returned_origin: false,
-            returned_origin: |flow_state|::unknown_path(),
-            has_returned_task_pool: false,
-            returned_task_pool: |flow_state|::unknown_path()
-        },
-        |flow_state|::FlowSummaryMeta {
-            status: |flow_state|::FLOW_STATUS_OK,
-            input_count: 0u64,
-            site_start: 0u64,
-            site_len: 1u64,
-            has_handlers: false,
-            has_returned_origin: false,
-            returned_origin: |flow_state|::unknown_path(),
-            has_returned_task_pool: false,
-            returned_task_pool: |flow_state|::unknown_path()
-        }
+        make_summary_meta(2u64, 0u64),
+        make_summary_meta(0u64, 0u64),
+        make_summary_meta(0u64, 1u64)
     ];
-    let pre_has: [bool8; 3] = [false, true, true];
-    let retained_fail: |verdict|::PrivateWaitFailure = run_single_verdict(
+    let pre_has_summary: [bool8; 3] = [false, true, true];
+    let retained_failure: |verdict|::PrivateWaitFailure = run_single_verdict(
+        @mutable workspace,
         0u64,
         @machines[..],
         @places[..],
@@ -934,38 +675,22 @@ public machine test_guard_retention_carries_token_and_overflow()
         @operations[..],
         @arguments[..],
         @no_edges[..],
-        @no_bounds[..],
-        @no_imp[..],
+        @no_boundaries[..],
+        @no_imported[..],
         |verdict|::SCOPE_EXECUTABLE,
         @pre_summaries[..],
-        @pre_has[..],
-        @mutable out_live[..],
-        @mutable out_live_used,
-        @mutable out_sites[..],
-        @mutable out_site_used
+        @pre_has_summary[..]
     );
-    require_true(retained_fail.failed && retained_fail.cause == |verdict|::FAIL_TOKEN_CRASH);
+    require_true(retained_failure.failed && retained_failure.cause == |verdict|::FAIL_TOKEN_CRASH);
 
     // Consuming the guard via op 1 before calling machine 29 clears the crash violation.
     let blocks_consumed: [|flow_state|::FlowBlockRow; 3] = [
-        |flow_state|::FlowBlockRow {
-            block_id: 1u64,
-            op_start: 0u64,
-            op_len: 2u64,
-            term_kind: |flow_state|::FLOW_TERM_RETURN,
-            term_target_id: 0u64,
-            term_arg_start: 0u64,
-            term_arg_len: 0u64,
-            term_return_place: 0u64,
-            edge_start: 0u64,
-            edge_len: 0u64,
-            cleanup_start: 0u64,
-            cleanup_len: 0u64
-        },
+        make_block_row(1u64, 0u64, 2u64, |flow_state|::FLOW_TERM_RETURN, 0u64, 0u64),
         blocks_no_consume[1u64],
         blocks_no_consume[2u64]
     ];
     let consumed_ok: |verdict|::PrivateWaitFailure = run_single_verdict(
+        @mutable workspace,
         0u64,
         @machines[..],
         @places[..],
@@ -975,15 +700,11 @@ public machine test_guard_retention_carries_token_and_overflow()
         @operations[..],
         @arguments[..],
         @no_edges[..],
-        @no_bounds[..],
-        @no_imp[..],
+        @no_boundaries[..],
+        @no_imported[..],
         |verdict|::SCOPE_EXECUTABLE,
         @pre_summaries[..],
-        @pre_has[..],
-        @mutable out_live[..],
-        @mutable out_live_used,
-        @mutable out_sites[..],
-        @mutable out_site_used
+        @pre_has_summary[..]
     );
     require_true(!consumed_ok.failed);
 }

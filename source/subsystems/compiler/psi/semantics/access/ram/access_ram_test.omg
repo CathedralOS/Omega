@@ -2,7 +2,7 @@ use {psi_machine_calls}/call_contexts.omg as calls;
 use access_ram_correspondence.omg;
 use access_ram_origins.omg;
 use flat_origin_index.omg;
-use ram.omg as entry;
+use ram.omg as ram_facade;
 
 public trait PsiSemanticsAccessRamTests {
     machine run()
@@ -10,11 +10,11 @@ public trait PsiSemanticsAccessRamTests {
 }
 
 machine expect(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -22,109 +22,200 @@ machine expect(
     }
 }
 
+machine plan_correspondence(
+    schema_type: u64,
+    plan_type: u64,
+    types: @[|access_ram_correspondence|::AccessTypeRow],
+    schema_fields: @[|access_ram_correspondence|::SchemaFieldRow],
+    plan_fields: @[|access_ram_correspondence|::PlanFieldRow],
+    output: @mutable [|access_ram_correspondence|::FieldCorrRow]
+) -> |access_ram_correspondence|::PlanCorrResult {
+    |access_ram_correspondence|::access_ram_plan_correspondence(schema_type, plan_type, false, types, schema_fields, plan_fields, output)
+}
+
+machine make_access_type(
+    type_id: u64,
+    shape: u8,
+    access: u8,
+    child_type: u64,
+    array_length: u64,
+    byte_length: u64
+) -> |access_ram_correspondence|::AccessTypeRow {
+    |access_ram_correspondence|::AccessTypeRow {
+        type_id: type_id,
+        shape: shape,
+        access: access,
+        child_type: child_type,
+        array_len: array_length,
+        byte_length: byte_length
+    }
+}
+
+machine make_flat_origin(
+    kind: u8,
+    machine_id: u64,
+    operation_id: u64,
+    place_id: u64,
+    carrier: u64
+) -> |flat_origin_index|::FlatAccessOrigin {
+    |flat_origin_index|::FlatAccessOrigin {
+        kind: kind,
+        machine_id: machine_id,
+        operation_id: operation_id,
+        place_id: place_id,
+        carrier: carrier
+    }
+}
+
+machine make_operation_caller_edge(
+    callee_id: u64,
+    caller_id: u64,
+    position_block: u64,
+    position_step: u32,
+    owner_id: u64
+) -> |flat_origin_index|::CalleeCallerEdge {
+    |flat_origin_index|::CalleeCallerEdge {
+        callee_id: callee_id,
+        caller_id: caller_id,
+        position_block: position_block,
+        position_step: position_step,
+        owner: |calls|::InvocationOwner { kind: |calls|::OWNER_OPERATION, id: owner_id, .. }
+    }
+}
+
+machine make_incoming_origin_node(
+    machine_id: u64,
+    caller_node_index: u64,
+    is_callback: bool8
+) -> |access_ram_origins|::OriginNode {
+    |access_ram_origins|::OriginNode {
+        machine_id: machine_id,
+        kind: |access_ram_origins|::SRC_KIND_INCOMING,
+        is_callback: is_callback,
+        has_caller: true,
+        caller_node_idx: caller_node_index,
+        ..
+    }
+}
+
+machine make_private_entry_node(
+    machine_id: u64,
+    carrier: u64
+) -> |access_ram_origins|::OriginNode {
+    |access_ram_origins|::OriginNode {
+        machine_id: machine_id,
+        kind: |access_ram_origins|::SRC_KIND_INCOMING,
+        has_private_entry: true,
+        private_entry_carrier: carrier,
+        ..
+    }
+}
+
+machine prefix_is(
+    prefix: |access_ram_origins|::PrefixMatch,
+    expected: u64
+) -> bool8 {
+    transition prefix {
+        |access_ram_origins|::PrefixMatch::Invalid -> false,
+        |access_ram_origins|::PrefixMatch::Selected { length } -> length == expected
+    }
+}
+
+machine invalid_prefix(
+    prefix: |access_ram_origins|::PrefixMatch
+) -> bool8 {
+    transition prefix {
+        |access_ram_origins|::PrefixMatch::Invalid -> true,
+        |access_ram_origins|::PrefixMatch::Selected { .. } -> false
+    }
+}
+
 public machine access_reference_and_scalar_correspondence_test()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
 {
-    let shared_ref: |access_ram_correspondence|::AccessTypeRow = |access_ram_correspondence|::AccessTypeRow {
-        type_id: 1u64,
-        shape: |access_ram_correspondence|::AR_SHAPE_REFERENCE,
-        access: |access_ram_correspondence|::AR_ACCESS_SHARED,
-        child_type: 2u64,
-        array_len: 0u64,
-        byte_length: 8u64
-    };
-    let mut_ref: |access_ram_correspondence|::AccessTypeRow = |access_ram_correspondence|::AccessTypeRow {
-        type_id: 2u64,
-        shape: |access_ram_correspondence|::AR_SHAPE_REFERENCE,
-        access: |access_ram_correspondence|::AR_ACCESS_MUTABLE,
-        child_type: 2u64,
-        array_len: 0u64,
-        byte_length: 8u64
-    };
+    let shared_reference: |access_ram_correspondence|::AccessTypeRow = make_access_type(
+        1u64,
+        |access_ram_correspondence|::AR_SHAPE_REFERENCE,
+        |access_ram_correspondence|::AR_ACCESS_SHARED,
+        2u64,
+        0u64,
+        8u64
+    );
+    let mutable_reference: |access_ram_correspondence|::AccessTypeRow = make_access_type(
+        2u64,
+        |access_ram_correspondence|::AR_SHAPE_REFERENCE,
+        |access_ram_correspondence|::AR_ACCESS_MUTABLE,
+        2u64,
+        0u64,
+        8u64
+    );
 
     // Shared result accepts shared or mutable source; mutable result requires mutable source.
-    expect(|access_ram_correspondence|::check_access_reference_gate(shared_ref, |access_ram_correspondence|::AR_ACCESS_SHARED) == |access_ram_correspondence|::CORR_OK);
-    expect(|access_ram_correspondence|::check_access_reference_gate(shared_ref, |access_ram_correspondence|::AR_ACCESS_MUTABLE) == |access_ram_correspondence|::CORR_OK);
-    expect(|access_ram_correspondence|::check_access_reference_gate(mut_ref, |access_ram_correspondence|::AR_ACCESS_MUTABLE) == |access_ram_correspondence|::CORR_OK);
-    expect(|access_ram_correspondence|::check_access_reference_gate(mut_ref, |access_ram_correspondence|::AR_ACCESS_SHARED) == |access_ram_correspondence|::CORR_BAD_REF_ACCESS);
-    expect(|access_ram_correspondence|::check_access_reference_gate(shared_ref, |access_ram_correspondence|::AR_ACCESS_WRITE_ONLY) == |access_ram_correspondence|::CORR_BAD_REF_ACCESS);
+    expect(|access_ram_correspondence|::check_access_reference_gate(shared_reference, |access_ram_correspondence|::AR_ACCESS_SHARED) == |access_ram_correspondence|::CORR_OK);
+    expect(|access_ram_correspondence|::check_access_reference_gate(shared_reference, |access_ram_correspondence|::AR_ACCESS_MUTABLE) == |access_ram_correspondence|::CORR_OK);
+    expect(|access_ram_correspondence|::check_access_reference_gate(mutable_reference, |access_ram_correspondence|::AR_ACCESS_MUTABLE) == |access_ram_correspondence|::CORR_OK);
+    expect(|access_ram_correspondence|::check_access_reference_gate(mutable_reference, |access_ram_correspondence|::AR_ACCESS_SHARED) == |access_ram_correspondence|::CORR_BAD_REF_ACCESS);
+    expect(|access_ram_correspondence|::check_access_reference_gate(shared_reference, |access_ram_correspondence|::AR_ACCESS_WRITE_ONLY) == |access_ram_correspondence|::CORR_BAD_REF_ACCESS);
 
-    mutable types: [|access_ram_correspondence|::AccessTypeRow; 1];
-    types[0u64] = shared_ref;
-
-    mutable schema_fields: [|access_ram_correspondence|::SchemaFieldRow; 2];
-    schema_fields[0u64] = |access_ram_correspondence|::SchemaFieldRow {
-        field_id: 10u64,
-        identity: 100u32,
-        erased: false,
-        is_structural: false,
-        structural_child: |access_ram_correspondence|::NO_TYPE_ID,
-        byte_offset: 4u64,
-        byte_length: 4u64,
-        scalar_byte_width: 4u16
-    };
-    schema_fields[1u64] = |access_ram_correspondence|::SchemaFieldRow {
-        field_id: 11u64,
-        identity: 101u32,
-        erased: true,
-        is_structural: false,
-        structural_child: |access_ram_correspondence|::NO_TYPE_ID,
-        byte_offset: 8u64,
-        byte_length: 4u64,
-        scalar_byte_width: 4u16
-    };
-
-    mutable plan_fields: [|access_ram_correspondence|::PlanFieldRow; 2];
-    plan_fields[0u64] = |access_ram_correspondence|::PlanFieldRow {
-        access_slot: 0u32,
-        schema_field_identity: 100u32,
-        inaccessible: false,
-        has_region: false,
-        region_byte_offset: 0u64,
-        region_byte_length: 0u64,
-        region_observation: |access_ram_correspondence|::OBS_STABLE,
-        region_transfer_width_bits: 0u16,
-        has_descriptor: true,
-        desc_fragment_count: 1u8,
-        desc_container_byte_offset: 4u64,
-        desc_transfer_width_bits: 32u16,
-        desc_layout_bit_offset: 32u64,
-        desc_source_bit_offset: 0u64,
-        desc_width_bits: 32u64
-    };
-    plan_fields[1u64] = |access_ram_correspondence|::PlanFieldRow {
-        access_slot: 1u32,
-        schema_field_identity: 101u32,
-        inaccessible: true,
-        has_region: false,
-        region_byte_offset: 0u64,
-        region_byte_length: 0u64,
-        region_observation: |access_ram_correspondence|::OBS_STABLE,
-        region_transfer_width_bits: 0u16,
-        has_descriptor: false,
-        desc_fragment_count: 0u8,
-        desc_container_byte_offset: 0u64,
-        desc_transfer_width_bits: 0u16,
-        desc_layout_bit_offset: 0u64,
-        desc_source_bit_offset: 0u64,
-        desc_width_bits: 0u64
-    };
+    let types: [|access_ram_correspondence|::AccessTypeRow; 1] = [shared_reference];
+    mutable schema_fields: [|access_ram_correspondence|::SchemaFieldRow; 2] = [
+        |access_ram_correspondence|::SchemaFieldRow {
+            field_id: 10u64,
+            identity: 100u32,
+            erased: false,
+            is_structural: false,
+            structural_child: |access_ram_correspondence|::NO_TYPE_ID,
+            byte_offset: 4u64,
+            byte_length: 4u64,
+            scalar_byte_width: 4u16
+        },
+        |access_ram_correspondence|::SchemaFieldRow {
+            field_id: 11u64,
+            identity: 101u32,
+            erased: true,
+            is_structural: false,
+            structural_child: |access_ram_correspondence|::NO_TYPE_ID,
+            byte_offset: 8u64,
+            byte_length: 4u64,
+            scalar_byte_width: 4u16
+        }
+    ];
+    mutable plan_fields: [|access_ram_correspondence|::PlanFieldRow; 2] = [
+        |access_ram_correspondence|::PlanFieldRow {
+            access_slot: 0u32,
+            schema_field_identity: 100u32,
+            region_observation: |access_ram_correspondence|::OBS_STABLE,
+            has_descriptor: true,
+            desc_fragment_count: 1u8,
+            desc_container_byte_offset: 4u64,
+            desc_transfer_width_bits: 32u16,
+            desc_layout_bit_offset: 32u64,
+            desc_width_bits: 32u64,
+            ..
+        },
+        |access_ram_correspondence|::PlanFieldRow {
+            access_slot: 1u32,
+            schema_field_identity: 101u32,
+            inaccessible: true,
+            region_observation: |access_ram_correspondence|::OBS_STABLE,
+            ..
+        }
+    ];
 
     mutable output: [|access_ram_correspondence|::FieldCorrRow; 2] = zero_value::<[|access_ram_correspondence|::FieldCorrRow; 2]>();
 
     // Valid scalar descriptor encoding + inaccessible slot skipped.
-    let ok: |access_ram_correspondence|::PlanCorrResult = |access_ram_correspondence|::access_ram_plan_correspondence(
+    let valid_result: |access_ram_correspondence|::PlanCorrResult = plan_correspondence(
         5u64,
         5u64,
-        false,
         @types[..],
         @schema_fields[..],
         @plan_fields[..2u64],
         @mutable output[..]
     );
-    expect(ok.status == |access_ram_correspondence|::CORR_OK && ok.field_count == 1u64);
-    expect(|access_ram_correspondence|::validate_access_ram_plan_correspondence(5u64, 5u64, false, @types[..], @schema_fields[..], @plan_fields[..]) == ok.status);
+    expect(valid_result.status == |access_ram_correspondence|::CORR_OK && valid_result.field_count == 1u64);
+    expect(|access_ram_correspondence|::validate_access_ram_plan_correspondence(5u64, 5u64, false, @types[..], @schema_fields[..], @plan_fields[..]) == valid_result.status);
     expect(|access_ram_correspondence|::validate_access_ram_plan_correspondence(5u64, 5u64, true, @types[..], @schema_fields[..], @plan_fields[..]) == |access_ram_correspondence|::CORR_SCHEMA_MISMATCH);
     // A valid first field must not hide a missing later field.
     plan_fields[1].inaccessible = false;
@@ -134,40 +225,21 @@ public machine access_reference_and_scalar_correspondence_test()
 
     // Mismatched layout bit offset is refused.
     plan_fields[0].desc_layout_bit_offset = 40u64;
-    let bad: |access_ram_correspondence|::PlanCorrResult = |access_ram_correspondence|::access_ram_plan_correspondence(
+    let bad_offset: |access_ram_correspondence|::PlanCorrResult = plan_correspondence(
         5u64,
         5u64,
-        false,
         @types[..],
         @schema_fields[..],
         @plan_fields[..1u64],
         @mutable output[..]
     );
-    expect(bad.status == |access_ram_correspondence|::CORR_BAD_SCALAR_ENCODING);
-    expect(|access_ram_correspondence|::validate_access_ram_plan_correspondence(5u64, 5u64, false, @types[..], @schema_fields[..], @plan_fields[..]) == bad.status);
+    expect(bad_offset.status == |access_ram_correspondence|::CORR_BAD_SCALAR_ENCODING);
+    expect(|access_ram_correspondence|::validate_access_ram_plan_correspondence(5u64, 5u64, false, @types[..], @schema_fields[..], @plan_fields[..]) == bad_offset.status);
     plan_fields[0].desc_layout_bit_offset = 32u64;
     schema_fields[1] = schema_fields[0];
-    let duplicate: |access_ram_correspondence|::PlanCorrResult = |access_ram_correspondence|::access_ram_plan_correspondence(
-        5u64,
-        5u64,
-        false,
-        @types[..],
-        @schema_fields[..],
-        @plan_fields[..],
-        @mutable output[..]
-    );
-    expect(duplicate.status == |access_ram_correspondence|::CORR_MISSING_UNIQUE_FIELD);
+    expect(plan_correspondence(5u64, 5u64, @types[..], @schema_fields[..], @plan_fields[..], @mutable output[..]).status == |access_ram_correspondence|::CORR_MISSING_UNIQUE_FIELD);
     schema_fields[0].field_id = 0u64;
-    let missing: |access_ram_correspondence|::PlanCorrResult = |access_ram_correspondence|::access_ram_plan_correspondence(
-        5u64,
-        5u64,
-        false,
-        @types[..],
-        @schema_fields[..1u64],
-        @plan_fields[..],
-        @mutable output[..]
-    );
-    expect(missing.status == |access_ram_correspondence|::CORR_MISSING_UNIQUE_FIELD);
+    expect(plan_correspondence(5u64, 5u64, @types[..], @schema_fields[..1u64], @plan_fields[..], @mutable output[..]).status == |access_ram_correspondence|::CORR_MISSING_UNIQUE_FIELD);
 }
 
 public machine access_ram_region_resident_correspondence_test()
@@ -175,104 +247,48 @@ public machine access_ram_region_resident_correspondence_test()
     crashes? Trap
 {
     // FixedArray[4] of Record (type_id 20, byte_length 16)
-    mutable types: [|access_ram_correspondence|::AccessTypeRow; 2];
-    types[0u64] = |access_ram_correspondence|::AccessTypeRow {
-        type_id: 10u64,
-        shape: |access_ram_correspondence|::AR_SHAPE_FIXED_ARRAY,
-        access: |access_ram_correspondence|::AR_ACCESS_OWNED,
-        child_type: 20u64,
-        array_len: 4u64,
-        byte_length: 64u64
-    };
-    types[1u64] = |access_ram_correspondence|::AccessTypeRow {
-        type_id: 20u64,
-        shape: |access_ram_correspondence|::AR_SHAPE_RECORD,
-        access: |access_ram_correspondence|::AR_ACCESS_OWNED,
-        child_type: |access_ram_correspondence|::NO_TYPE_ID,
-        array_len: 0u64,
-        byte_length: 16u64
-    };
-
-    mutable schema_fields: [|access_ram_correspondence|::SchemaFieldRow; 1];
-    schema_fields[0u64] = |access_ram_correspondence|::SchemaFieldRow {
-        field_id: 7u64,
-        identity: 200u32,
-        erased: false,
-        is_structural: true,
-        structural_child: 10u64,
-        byte_offset: 16u64,
-        byte_length: 64u64,
-        scalar_byte_width: 0u16
-    };
-
-    mutable plan_fields: [|access_ram_correspondence|::PlanFieldRow; 1];
-    plan_fields[0u64] = |access_ram_correspondence|::PlanFieldRow {
-        access_slot: 3u32,
-        schema_field_identity: 200u32,
-        inaccessible: false,
-        has_region: true,
-        region_byte_offset: 16u64,
-        region_byte_length: 64u64,
-        region_observation: |access_ram_correspondence|::OBS_STABLE,
-        region_transfer_width_bits: 64u16,
-        has_descriptor: false,
-        desc_fragment_count: 0u8,
-        desc_container_byte_offset: 0u64,
-        desc_transfer_width_bits: 0u16,
-        desc_layout_bit_offset: 0u64,
-        desc_source_bit_offset: 0u64,
-        desc_width_bits: 0u64
-    };
-
+    mutable types: [|access_ram_correspondence|::AccessTypeRow; 2] = [
+        make_access_type(10u64, |access_ram_correspondence|::AR_SHAPE_FIXED_ARRAY, |access_ram_correspondence|::AR_ACCESS_OWNED, 20u64, 4u64, 64u64),
+        make_access_type(
+            20u64,
+            |access_ram_correspondence|::AR_SHAPE_RECORD,
+            |access_ram_correspondence|::AR_ACCESS_OWNED,
+            |access_ram_correspondence|::NO_TYPE_ID,
+            0u64,
+            16u64
+        )
+    ];
+    mutable schema_fields: [|access_ram_correspondence|::SchemaFieldRow; 1] = [|access_ram_correspondence|::SchemaFieldRow { field_id: 7u64, identity: 200u32, erased: false, is_structural: true, structural_child: 10u64, byte_offset: 16u64, byte_length: 64u64, scalar_byte_width: 0u16 }];
+    mutable plan_fields: [|access_ram_correspondence|::PlanFieldRow; 1] = [|access_ram_correspondence|::PlanFieldRow { access_slot: 3u32, schema_field_identity: 200u32, has_region: true, region_byte_offset: 16u64, region_byte_length: 64u64, region_observation: |access_ram_correspondence|::OBS_STABLE, region_transfer_width_bits: 64u16,.. }];
     mutable output: [|access_ram_correspondence|::FieldCorrRow; 1] = zero_value::<[|access_ram_correspondence|::FieldCorrRow; 1]>();
 
     // Stable observation admits structural Record resident inside FixedArray[4].
-    let ok: |access_ram_correspondence|::PlanCorrResult = |access_ram_correspondence|::access_ram_plan_correspondence(
+    let stable_result: |access_ram_correspondence|::PlanCorrResult = plan_correspondence(
         1u64,
         1u64,
-        false,
         @types[..],
         @schema_fields[..],
         @plan_fields[..1u64],
         @mutable output[..]
     );
-    expect(ok.status == |access_ram_correspondence|::CORR_OK && ok.field_count == 1u64);
+    expect(stable_result.status == |access_ram_correspondence|::CORR_OK && stable_result.field_count == 1u64);
     expect(output[0u64].codec_kind == |access_ram_correspondence|::CODEC_STRUCTURAL && output[0u64].codec_type == 20u64);
 
     expect(|access_ram_correspondence|::OBS_STABLE == 0u8 && |access_ram_correspondence|::OBS_EXTERNAL == 1u8 && |access_ram_correspondence|::OBS_ATOMIC == 2u8);
     plan_fields[0].region_observation = |access_ram_correspondence|::OBS_ATOMIC;
-    let atomic: |access_ram_correspondence|::PlanCorrResult = |access_ram_correspondence|::access_ram_plan_correspondence(
-        1u64,
-        1u64,
-        false,
-        @types[..],
-        @schema_fields[..],
-        @plan_fields[..],
-        @mutable output[..]
-    );
-    expect(atomic.status == |access_ram_correspondence|::CORR_UNSUPPORTED_RESIDENT);
+    expect(plan_correspondence(1u64, 1u64, @types[..], @schema_fields[..], @plan_fields[..], @mutable output[..]).status == |access_ram_correspondence|::CORR_UNSUPPORTED_RESIDENT);
 
     // External observation refuses structural Record resident.
     plan_fields[0].region_observation = |access_ram_correspondence|::OBS_EXTERNAL;
-    let external: |access_ram_correspondence|::PlanCorrResult = |access_ram_correspondence|::access_ram_plan_correspondence(
-        1u64,
-        1u64,
-        false,
-        @types[..],
-        @schema_fields[..],
-        @plan_fields[..1u64],
-        @mutable output[..]
-    );
-    expect(external.status == |access_ram_correspondence|::CORR_UNSUPPORTED_RESIDENT);
+    expect(plan_correspondence(1u64, 1u64, @types[..], @schema_fields[..], @plan_fields[..1u64], @mutable output[..]).status == |access_ram_correspondence|::CORR_UNSUPPORTED_RESIDENT);
 
     // A scalar resident uses the same encoding checks as a direct field.
     types[0].array_len = 16u64;
     types[1].shape = |access_ram_correspondence|::AR_SHAPE_PRIMITIVE_SCALAR;
     types[1].byte_length = 4u64;
-    let zero_width: |access_ram_correspondence|::PlanCorrResult = |access_ram_correspondence|::access_ram_plan_correspondence(
+    let zero_width: |access_ram_correspondence|::PlanCorrResult = plan_correspondence(
         1u64,
         1u64,
-        false,
         @types[..],
         @schema_fields[..],
         @plan_fields[..],
@@ -280,10 +296,9 @@ public machine access_ram_region_resident_correspondence_test()
     );
     expect(zero_width.status == |access_ram_correspondence|::CORR_BAD_SCALAR_ENCODING && zero_width.field_count == 0u64);
     schema_fields[0].scalar_byte_width = 4u16;
-    let scalar: |access_ram_correspondence|::PlanCorrResult = |access_ram_correspondence|::access_ram_plan_correspondence(
+    let scalar: |access_ram_correspondence|::PlanCorrResult = plan_correspondence(
         1u64,
         1u64,
-        false,
         @types[..],
         @schema_fields[..],
         @plan_fields[..],
@@ -291,10 +306,9 @@ public machine access_ram_region_resident_correspondence_test()
     );
     expect(scalar.status == |access_ram_correspondence|::CORR_OK && output[0].transfer_width_bits == 32u16);
     expect(output[0].codec_kind == |access_ram_correspondence|::CODEC_SCALAR && output[0].codec_type == 0u64);
-    let short_output: |access_ram_correspondence|::PlanCorrResult = |access_ram_correspondence|::access_ram_plan_correspondence(
+    let short_output: |access_ram_correspondence|::PlanCorrResult = plan_correspondence(
         1u64,
         1u64,
-        false,
         @types[..],
         @schema_fields[..],
         @plan_fields[..],
@@ -303,10 +317,9 @@ public machine access_ram_region_resident_correspondence_test()
     expect(short_output.status == |access_ram_correspondence|::CORR_BAD_SCALAR_ENCODING && short_output.field_count == 0u64);
     expect(|access_ram_correspondence|::validate_access_ram_plan_correspondence(1u64, 1u64, false, @types[..], @schema_fields[..], @plan_fields[..]) == scalar.status);
     types[0].child_type = 0u64;
-    let invalid: |access_ram_correspondence|::PlanCorrResult = |access_ram_correspondence|::access_ram_plan_correspondence(
+    let invalid: |access_ram_correspondence|::PlanCorrResult = plan_correspondence(
         1u64,
         1u64,
-        false,
         @types[..],
         @schema_fields[..],
         @plan_fields[..],
@@ -332,50 +345,17 @@ public machine nested_ram_resident_test()
     let fields: [|access_ram_correspondence|::SchemaFieldRow; 1] = [|access_ram_correspondence|::SchemaFieldRow { field_id: 4294967303u64, identity: 0u32, is_structural: true, structural_child: 1u64, byte_offset: 16u64, byte_length: 8u64,.. }];
     let plan: [|access_ram_correspondence|::PlanFieldRow; 1] = [|access_ram_correspondence|::PlanFieldRow { has_region: true, region_byte_offset: 16u64, region_byte_length: 8u64, region_observation: |access_ram_correspondence|::OBS_STABLE, region_transfer_width_bits: 64u16,.. }];
     mutable output: [|access_ram_correspondence|::FieldCorrRow; 1] = zero_value::<[|access_ram_correspondence|::FieldCorrRow; 1]>();
-    let resolved: |access_ram_correspondence|::PlanCorrResult = |access_ram_correspondence|::access_ram_plan_correspondence(
-        40u64,
-        40u64,
-        false,
-        @types[..],
-        @fields[..],
-        @plan[..],
-        @mutable output[..]
-    );
+    let resolved: |access_ram_correspondence|::PlanCorrResult = plan_correspondence(40u64, 40u64, @types[..], @fields[..], @plan[..], @mutable output[..]);
     expect(resolved.status == |access_ram_correspondence|::CORR_OK && resolved.field_count == 1u64);
     expect(output[0].codec_type == 33u64 && output[0].byte_offset == 16u64);
     let high: u64 = 4294967297u64;
     types[31].child_type = high;
     types[32].type_id = high;
-    let sparse: |access_ram_correspondence|::PlanCorrResult = |access_ram_correspondence|::access_ram_plan_correspondence(
-        high,
-        high,
-        false,
-        @types[..],
-        @fields[..],
-        @plan[..],
-        @mutable output[..]
-    );
+    let sparse: |access_ram_correspondence|::PlanCorrResult = plan_correspondence(high, high, @types[..], @fields[..], @plan[..], @mutable output[..]);
     expect(sparse.status == |access_ram_correspondence|::CORR_OK && output[0].codec_type == high && output[0].source_field == 4294967303u64);
-    let mismatch: |access_ram_correspondence|::PlanCorrResult = |access_ram_correspondence|::access_ram_plan_correspondence(
-        high,
-        1u64,
-        false,
-        @types[..],
-        @fields[..],
-        @plan[..],
-        @mutable output[..]
-    );
-    expect(mismatch.status == |access_ram_correspondence|::CORR_SCHEMA_MISMATCH);
+    expect(plan_correspondence(high, 1u64, @types[..], @fields[..], @plan[..], @mutable output[..]).status == |access_ram_correspondence|::CORR_SCHEMA_MISMATCH);
     types[31].child_type = 33u64;
-    let missing: |access_ram_correspondence|::PlanCorrResult = |access_ram_correspondence|::access_ram_plan_correspondence(
-        40u64,
-        40u64,
-        false,
-        @types[..32u64],
-        @fields[..],
-        @plan[..],
-        @mutable output[..]
-    );
+    let missing: |access_ram_correspondence|::PlanCorrResult = plan_correspondence(40u64, 40u64, @types[..32u64], @fields[..], @plan[..], @mutable output[..]);
     expect(missing.status == |access_ram_correspondence|::CORR_UNSUPPORTED_RESIDENT && missing.field_count == 0u64);
     types[32] = |access_ram_correspondence|::AccessTypeRow {
         type_id: 33u64,
@@ -384,15 +364,7 @@ public machine nested_ram_resident_test()
         array_len: 1u64,
         ..
     };
-    let cycle: |access_ram_correspondence|::PlanCorrResult = |access_ram_correspondence|::access_ram_plan_correspondence(
-        40u64,
-        40u64,
-        false,
-        @types[..],
-        @fields[..],
-        @plan[..],
-        @mutable output[..]
-    );
+    let cycle: |access_ram_correspondence|::PlanCorrResult = plan_correspondence(40u64, 40u64, @types[..], @fields[..], @plan[..], @mutable output[..]);
     expect(cycle.status == |access_ram_correspondence|::CORR_UNSUPPORTED_RESIDENT && cycle.field_count == 0u64);
     types[32] = leaf;
     types[0] = |access_ram_correspondence|::AccessTypeRow {
@@ -402,15 +374,7 @@ public machine nested_ram_resident_test()
         array_len: 0u64,
         ..
     };
-    let empty: |access_ram_correspondence|::PlanCorrResult = |access_ram_correspondence|::access_ram_plan_correspondence(
-        40u64,
-        40u64,
-        false,
-        @types[..],
-        @fields[..],
-        @plan[..],
-        @mutable output[..]
-    );
+    let empty: |access_ram_correspondence|::PlanCorrResult = plan_correspondence(40u64, 40u64, @types[..], @fields[..], @plan[..], @mutable output[..]);
     expect(empty.status == |access_ram_correspondence|::CORR_UNSUPPORTED_RESIDENT && empty.field_count == 0u64);
 
     machine fill_arrays(
@@ -434,25 +398,6 @@ public machine nested_ram_resident_test()
                 fill_arrays(types, index + 1u64)
             }
         };
-    }
-}
-
-machine prefix_is(
-    prefix: |access_ram_origins|::PrefixMatch,
-    expected: u64
-) -> bool8 {
-    transition prefix {
-        |access_ram_origins|::PrefixMatch::Selected { length } -> length == expected,
-        _ -> false
-    }
-}
-
-machine invalid_prefix(
-    prefix: |access_ram_origins|::PrefixMatch
-) -> bool8 {
-    transition prefix {
-        |access_ram_origins|::PrefixMatch::Invalid -> true,
-        _ -> false
     }
 }
 
@@ -490,46 +435,15 @@ public machine access_ram_origins_prefix_and_cycle_test()
     // The first pair leads to a private entry. The second pair cycles.
     // A callback cannot inherit the private entry through its caller.
     let nodes: [|access_ram_origins|::OriginNode; 5] = [
-        |access_ram_origins|::OriginNode {
-            machine_id: 2,
-            kind: |access_ram_origins|::SRC_KIND_INCOMING,
-            has_caller: true,
-            caller_node_idx: 1,
-            ..
-        },
-        |access_ram_origins|::OriginNode {
-            machine_id: 1,
-            kind: |access_ram_origins|::SRC_KIND_INCOMING,
-            has_private_entry: true,
-            private_entry_carrier: 42,
-            ..
-        },
-        |access_ram_origins|::OriginNode {
-            machine_id: 3,
-            kind: |access_ram_origins|::SRC_KIND_INCOMING,
-            has_caller: true,
-            caller_node_idx: 3,
-            ..
-        },
-        |access_ram_origins|::OriginNode {
-            machine_id: 4,
-            kind: |access_ram_origins|::SRC_KIND_INCOMING,
-            has_caller: true,
-            caller_node_idx: 2,
-            ..
-        },
-        |access_ram_origins|::OriginNode {
-            machine_id: 5,
-            kind: |access_ram_origins|::SRC_KIND_INCOMING,
-            is_callback: true,
-            has_caller: true,
-            caller_node_idx: 1,
-            ..
-        }
+        make_incoming_origin_node(2, 1, false),
+        make_private_entry_node(1, 42),
+        make_incoming_origin_node(3, 3, false),
+        make_incoming_origin_node(4, 2, false),
+        make_incoming_origin_node(5, 1, true)
     ];
 
-    let entry: |access_ram_origins|::OriginResolveResult = |access_ram_origins|::resolve_origin_chain(@nodes[..], 0, 1, 42);
-    expect(entry.status == |access_ram_origins|::ORIGIN_OK && entry.origin_kind == |access_ram_origins|::ORIGIN_PRIVATE_ENTRY && entry.carrier == 42);
+    let entry_origin: |access_ram_origins|::OriginResolveResult = |access_ram_origins|::resolve_origin_chain(@nodes[..], 0, 1, 42);
+    expect(entry_origin.status == |access_ram_origins|::ORIGIN_OK && entry_origin.origin_kind == |access_ram_origins|::ORIGIN_PRIVATE_ENTRY && entry_origin.carrier == 42);
     expect(|access_ram_origins|::resolve_origin_chain(@nodes[..], 0, 1, 99).status == |access_ram_origins|::ORIGIN_CARRIER_MISMATCH);
     expect(|access_ram_origins|::resolve_origin_chain(@nodes[..], 2, 1, 42).status == |access_ram_origins|::ORIGIN_CYCLE);
     expect(|access_ram_origins|::resolve_origin_chain(@nodes[..], 4, 1, 42).status == |access_ram_origins|::ORIGIN_CALLBACK_REJECTED);
@@ -542,22 +456,10 @@ public machine access_ram_origins_preserve_full_identities_and_reject_invalid_no
     let entry_machine: u64 = 4294967297u64;
     let carrier: u64 = 4294967338u64;
     mutable nodes: [|access_ram_origins|::OriginNode; 3] = zero_value::<[|access_ram_origins|::OriginNode; 3]>();
-    nodes[0] = |access_ram_origins|::OriginNode {
-        machine_id: 1,
-        kind: |access_ram_origins|::SRC_KIND_INCOMING,
-        has_caller: true,
-        caller_node_idx: 1,
-        ..
-    };
-    nodes[1] = |access_ram_origins|::OriginNode {
-        machine_id: entry_machine,
-        kind: |access_ram_origins|::SRC_KIND_INCOMING,
-        has_private_entry: true,
-        private_entry_carrier: carrier,
-        ..
-    };
-    let entry: |access_ram_origins|::OriginResolveResult = |access_ram_origins|::resolve_origin_chain(@nodes[..], 0, entry_machine, carrier);
-    expect(entry.status == |access_ram_origins|::ORIGIN_OK && entry.origin_kind == |access_ram_origins|::ORIGIN_PRIVATE_ENTRY && entry.carrier == carrier);
+    nodes[0] = make_incoming_origin_node(1, 1, false);
+    nodes[1] = make_private_entry_node(entry_machine, carrier);
+    let entry_origin: |access_ram_origins|::OriginResolveResult = |access_ram_origins|::resolve_origin_chain(@nodes[..], 0, entry_machine, carrier);
+    expect(entry_origin.status == |access_ram_origins|::ORIGIN_OK && entry_origin.origin_kind == |access_ram_origins|::ORIGIN_PRIVATE_ENTRY && entry_origin.carrier == carrier);
     let mismatch: |access_ram_origins|::OriginResolveResult = |access_ram_origins|::resolve_origin_chain(@nodes[..], 0, entry_machine, 42);
     expect(mismatch.status == |access_ram_origins|::ORIGIN_CARRIER_MISMATCH && mismatch.carrier == carrier);
     expect(|access_ram_origins|::resolve_origin_chain(@nodes[..], 2, entry_machine, carrier).status == |access_ram_origins|::ORIGIN_EMPTY);
@@ -573,13 +475,7 @@ public machine access_ram_origins_preserve_full_identities_and_reject_invalid_no
     };
     let formation: |access_ram_origins|::OriginResolveResult = |access_ram_origins|::resolve_origin_chain(@nodes[..], 0, entry_machine, carrier);
     expect(formation.status == |access_ram_origins|::ORIGIN_OK && formation.origin_kind == |access_ram_origins|::ORIGIN_FORMATION);
-    nodes[1] = |access_ram_origins|::OriginNode {
-        machine_id: 7,
-        kind: |access_ram_origins|::SRC_KIND_INCOMING,
-        has_caller: true,
-        caller_node_idx: 1,
-        ..
-    };
+    nodes[1] = make_incoming_origin_node(7, 1, false);
     expect(|access_ram_origins|::resolve_origin_chain(@nodes[..], 0, entry_machine, carrier).status == |access_ram_origins|::ORIGIN_CYCLE);
     nodes[1] = |access_ram_origins|::OriginNode {
         machine_id: entry_machine,
@@ -609,17 +505,9 @@ public machine access_ram_origins_follow_long_chains_and_detect_back_edges()
     let long_chain: |access_ram_origins|::OriginResolveResult = |access_ram_origins|::resolve_origin_chain(@nodes[..], 0, 1, 42);
     expect(long_chain.status == |access_ram_origins|::ORIGIN_OK && long_chain.carrier == 42);
 
-    nodes[65] = |access_ram_origins|::OriginNode {
-        machine_id: 2,
-        kind: |access_ram_origins|::SRC_KIND_INCOMING,
-        has_caller: true,
-        caller_node_idx: 64,
-        ..
-    };
-    let back_edge: |access_ram_origins|::OriginResolveResult = |access_ram_origins|::resolve_origin_chain(@nodes[..], 0, 1, 42);
-    expect(back_edge.status == |access_ram_origins|::ORIGIN_CYCLE);
-    let missing_caller: |access_ram_origins|::OriginResolveResult = |access_ram_origins|::resolve_origin_chain(@nodes[0..65], 0, 1, 42);
-    expect(missing_caller.status == |access_ram_origins|::ORIGIN_NO_CALLER);
+    nodes[65] = make_incoming_origin_node(2, 64, false);
+    expect(|access_ram_origins|::resolve_origin_chain(@nodes[..], 0, 1, 42).status == |access_ram_origins|::ORIGIN_CYCLE);
+    expect(|access_ram_origins|::resolve_origin_chain(@nodes[0..65], 0, 1, 42).status == |access_ram_origins|::ORIGIN_NO_CALLER);
 
     machine link_callers(
         nodes: @mutable [|access_ram_origins|::OriginNode],
@@ -631,13 +519,7 @@ public machine access_ram_origins_follow_long_chains_and_detect_back_edges()
         match node_index < nodes.length {
             false -> {},
             true -> {
-                nodes[node_index] = |access_ram_origins|::OriginNode {
-                    machine_id: 2,
-                    kind: |access_ram_origins|::SRC_KIND_INCOMING,
-                    has_caller: true,
-                    caller_node_idx: node_index + 1,
-                    ..
-                };
+                nodes[node_index] = make_incoming_origin_node(2, node_index + 1, false);
                 link_callers(nodes, node_index + 1)
             }
         };
@@ -648,27 +530,9 @@ public machine flat_access_origins_sort_and_validate_carriers()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
 {
-    let formation: |flat_origin_index|::FlatAccessOrigin = |flat_origin_index|::FlatAccessOrigin {
-        kind: |access_ram_origins|::ORIGIN_FORMATION,
-        machine_id: 1u64,
-        operation_id: 10u64,
-        place_id: 3u64,
-        carrier: 42u64
-    };
-    let provider: |flat_origin_index|::FlatAccessOrigin = |flat_origin_index|::FlatAccessOrigin {
-        kind: |access_ram_origins|::ORIGIN_PROVIDER_FORMATION,
-        machine_id: 2u64,
-        operation_id: 20u64,
-        place_id: 4u64,
-        carrier: 42u64
-    };
-    let mismatched: |flat_origin_index|::FlatAccessOrigin = |flat_origin_index|::FlatAccessOrigin {
-        kind: |access_ram_origins|::ORIGIN_FORMATION,
-        machine_id: 3u64,
-        operation_id: 30u64,
-        place_id: 5u64,
-        carrier: 99u64
-    };
+    let formation: |flat_origin_index|::FlatAccessOrigin = make_flat_origin(|access_ram_origins|::ORIGIN_FORMATION, 1u64, 10u64, 3u64, 42u64);
+    let provider: |flat_origin_index|::FlatAccessOrigin = make_flat_origin(|access_ram_origins|::ORIGIN_PROVIDER_FORMATION, 2u64, 20u64, 4u64, 42u64);
+    let mismatched: |flat_origin_index|::FlatAccessOrigin = make_flat_origin(|access_ram_origins|::ORIGIN_FORMATION, 3u64, 30u64, 5u64, 99u64);
 
     // Unsorted formations require plan correspondence after deduplication.
     mutable origins: [|flat_origin_index|::FlatAccessOrigin; 4] = [provider, formation, provider, formation];
@@ -703,34 +567,10 @@ public machine callee_caller_ranges_handle_empty_and_singleton_spans()
     crashes? Trap
 {
     let edges: [|flat_origin_index|::CalleeCallerEdge; 4] = [
-        |flat_origin_index|::CalleeCallerEdge {
-            callee_id: 1u64,
-            caller_id: 3u64,
-            position_block: 1u64,
-            position_step: 0u32,
-            owner: |calls|::InvocationOwner { kind: |calls|::OWNER_OPERATION, id: 1u64, .. }
-        },
-        |flat_origin_index|::CalleeCallerEdge {
-            callee_id: 2u64,
-            caller_id: 1u64,
-            position_block: 1u64,
-            position_step: 1u32,
-            owner: |calls|::InvocationOwner { kind: |calls|::OWNER_OPERATION, id: 2u64, .. }
-        },
-        |flat_origin_index|::CalleeCallerEdge {
-            callee_id: 2u64,
-            caller_id: 3u64,
-            position_block: 2u64,
-            position_step: 0u32,
-            owner: |calls|::InvocationOwner { kind: |calls|::OWNER_OPERATION, id: 3u64, .. }
-        },
-        |flat_origin_index|::CalleeCallerEdge {
-            callee_id: 5u64,
-            caller_id: 1u64,
-            position_block: 1u64,
-            position_step: 2u32,
-            owner: |calls|::InvocationOwner { kind: |calls|::OWNER_OPERATION, id: 4u64, .. }
-        }
+        make_operation_caller_edge(1u64, 3u64, 1u64, 0u32, 1u64),
+        make_operation_caller_edge(2u64, 1u64, 1u64, 1u32, 2u64),
+        make_operation_caller_edge(2u64, 3u64, 2u64, 0u32, 3u64),
+        make_operation_caller_edge(5u64, 1u64, 1u64, 2u32, 4u64)
     ];
     let first: |flat_origin_index|::CallerRange = |flat_origin_index|::lookup_callee_caller_range(@edges[..], 4u64, 1u64);
     expect(first.start == 0u64 && first.count == 1u64);
@@ -738,8 +578,7 @@ public machine callee_caller_ranges_handle_empty_and_singleton_spans()
     expect(middle.start == 1u64 && middle.count == 2u64);
     let last: |flat_origin_index|::CallerRange = |flat_origin_index|::lookup_callee_caller_range(@edges[..], 4u64, 5u64);
     expect(last.start == 3u64 && last.count == 1u64);
-    let missing: |flat_origin_index|::CallerRange = |flat_origin_index|::lookup_callee_caller_range(@edges[..], 4u64, 4u64);
-    expect(missing.count == 0u64);
+    expect(|flat_origin_index|::lookup_callee_caller_range(@edges[..], 4u64, 4u64).count == 0u64);
     let empty: |flat_origin_index|::CallerRange = |flat_origin_index|::lookup_callee_caller_range(@edges[..], 0u64, 1u64);
     expect(empty.start == 0u64 && empty.count == 0u64);
     let singleton: |flat_origin_index|::CallerRange = |flat_origin_index|::lookup_callee_caller_range(@edges[..], 1u64, 1u64);
@@ -755,48 +594,12 @@ public machine flat_origins_keep_full_width_formation_ids()
     crashes? Trap
 {
     let high: u64 = 4294967297u64;
-    let first: |flat_origin_index|::FlatAccessOrigin = |flat_origin_index|::FlatAccessOrigin {
-        kind: |access_ram_origins|::ORIGIN_FORMATION,
-        machine_id: 1,
-        operation_id: 1,
-        place_id: 1,
-        carrier: 1
-    };
-    let other_machine: |flat_origin_index|::FlatAccessOrigin = |flat_origin_index|::FlatAccessOrigin {
-        kind: |access_ram_origins|::ORIGIN_FORMATION,
-        machine_id: high,
-        operation_id: 1,
-        place_id: 1,
-        carrier: 1
-    };
-    let other_operation: |flat_origin_index|::FlatAccessOrigin = |flat_origin_index|::FlatAccessOrigin {
-        kind: |access_ram_origins|::ORIGIN_FORMATION,
-        machine_id: 1,
-        operation_id: high,
-        place_id: 1,
-        carrier: 1
-    };
-    let other_place: |flat_origin_index|::FlatAccessOrigin = |flat_origin_index|::FlatAccessOrigin {
-        kind: |access_ram_origins|::ORIGIN_FORMATION,
-        machine_id: 1,
-        operation_id: 1,
-        place_id: high,
-        carrier: 1
-    };
-    let other_carrier: |flat_origin_index|::FlatAccessOrigin = |flat_origin_index|::FlatAccessOrigin {
-        kind: |access_ram_origins|::ORIGIN_FORMATION,
-        machine_id: 1,
-        operation_id: 1,
-        place_id: 1,
-        carrier: high
-    };
-    let largest: |flat_origin_index|::FlatAccessOrigin = |flat_origin_index|::FlatAccessOrigin {
-        kind: |access_ram_origins|::ORIGIN_FORMATION,
-        machine_id: 18446744073709551615u64,
-        operation_id: 1,
-        place_id: 1,
-        carrier: 1
-    };
+    let first: |flat_origin_index|::FlatAccessOrigin = make_flat_origin(|access_ram_origins|::ORIGIN_FORMATION, 1, 1, 1, 1);
+    let other_machine: |flat_origin_index|::FlatAccessOrigin = make_flat_origin(|access_ram_origins|::ORIGIN_FORMATION, high, 1, 1, 1);
+    let other_operation: |flat_origin_index|::FlatAccessOrigin = make_flat_origin(|access_ram_origins|::ORIGIN_FORMATION, 1, high, 1, 1);
+    let other_place: |flat_origin_index|::FlatAccessOrigin = make_flat_origin(|access_ram_origins|::ORIGIN_FORMATION, 1, 1, high, 1);
+    let other_carrier: |flat_origin_index|::FlatAccessOrigin = make_flat_origin(|access_ram_origins|::ORIGIN_FORMATION, 1, 1, 1, high);
+    let largest: |flat_origin_index|::FlatAccessOrigin = make_flat_origin(|access_ram_origins|::ORIGIN_FORMATION, 18446744073709551615u64, 1, 1, 1);
     mutable rows: [|flat_origin_index|::FlatAccessOrigin; 8] = [
         largest,
         other_machine,
@@ -817,13 +620,7 @@ public machine flat_origins_keep_full_width_formation_ids()
     mutable sorted: [|flat_origin_index|::FlatAccessOrigin; 4] = [first, first, other_operation, other_operation];
     let unique: |flat_origin_index|::CanonicalOriginsResult = |flat_origin_index|::canonicalize_access_origins(@mutable sorted[..], 4, 1);
     expect(unique.valid && unique.unique_count == 2 && sorted[1].operation_id == high);
-    sorted[0] = |flat_origin_index|::FlatAccessOrigin {
-        kind: |access_ram_origins|::ORIGIN_FORMATION,
-        machine_id: 1,
-        operation_id: 0,
-        place_id: 1,
-        carrier: 1
-    };
+    sorted[0] = make_flat_origin(|access_ram_origins|::ORIGIN_FORMATION, 1, 0, 1, 1);
     expect(!|flat_origin_index|::canonicalize_access_origins(@mutable sorted[..], 1, 1).valid);
     sorted[0] = |flat_origin_index|::FlatAccessOrigin { .. };
     expect(!|flat_origin_index|::canonicalize_access_origins(@mutable sorted[..], 1, 0).valid);
@@ -871,27 +668,9 @@ public machine caller_ranges_keep_full_width_ids_and_insertion_points()
 {
     let high: u64 = 4294967297u64;
     let maximum: u64 = 18446744073709551615u64;
-    let first: |flat_origin_index|::CalleeCallerEdge = |flat_origin_index|::CalleeCallerEdge {
-        callee_id: 1,
-        caller_id: high,
-        position_block: high,
-        position_step: 0,
-        owner: |calls|::InvocationOwner { kind: |calls|::OWNER_OPERATION, id: high, .. }
-    };
-    let middle: |flat_origin_index|::CalleeCallerEdge = |flat_origin_index|::CalleeCallerEdge {
-        callee_id: high,
-        caller_id: maximum,
-        position_block: high,
-        position_step: 4294967295u32,
-        owner: |calls|::InvocationOwner { kind: |calls|::OWNER_OPERATION, id: high, .. }
-    };
-    let last: |flat_origin_index|::CalleeCallerEdge = |flat_origin_index|::CalleeCallerEdge {
-        callee_id: maximum,
-        caller_id: 1,
-        position_block: 1,
-        position_step: 1,
-        owner: |calls|::InvocationOwner { kind: |calls|::OWNER_OPERATION, id: 1, .. }
-    };
+    let first: |flat_origin_index|::CalleeCallerEdge = make_operation_caller_edge(1, high, high, 0, high);
+    let middle: |flat_origin_index|::CalleeCallerEdge = make_operation_caller_edge(high, maximum, high, 4294967295u32, high);
+    let last: |flat_origin_index|::CalleeCallerEdge = make_operation_caller_edge(maximum, 1, 1, 1, 1);
     let edges: [|flat_origin_index|::CalleeCallerEdge; 9] = [
         first,
         first,
@@ -931,18 +710,13 @@ public machine test_wired_all_access_ram_entrypoints()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
 {
-    expect(|entry|::access_ram_admits_borrow(|access_ram_correspondence|::AR_ACCESS_SHARED, |access_ram_correspondence|::AR_ACCESS_MUTABLE));
-    expect(!|entry|::access_ram_admits_borrow(|access_ram_correspondence|::AR_ACCESS_MUTABLE, |access_ram_correspondence|::AR_ACCESS_SHARED));
+    expect(|ram_facade|::access_ram_admits_borrow(|access_ram_correspondence|::AR_ACCESS_SHARED, |access_ram_correspondence|::AR_ACCESS_MUTABLE));
+    expect(!|ram_facade|::access_ram_admits_borrow(|access_ram_correspondence|::AR_ACCESS_MUTABLE, |access_ram_correspondence|::AR_ACCESS_SHARED));
 
     let no_steps: [|access_ram_origins|::PrefixStep; 0] = [];
-    let pm: |access_ram_origins|::PrefixMatch = |entry|::access_ram_select_descriptor_prefix(@no_steps[..], 0u64, 0u64);
-    let is_invalid: bool8 = match pm {
-        |access_ram_origins|::PrefixMatch::Invalid -> true,
-        _ -> false
-    };
-    expect(is_invalid);
+    expect(invalid_prefix(|ram_facade|::access_ram_select_descriptor_prefix(@no_steps[..], 0u64, 0u64)));
 
     let no_edges: [|flat_origin_index|::CalleeCallerEdge; 0] = [];
-    let cr: |flat_origin_index|::CallerRange = |entry|::access_ram_lookup_callee_caller_range(@no_edges[..], 0u64, 1u64);
-    expect(cr.start == 0u64 && cr.count == 0u64);
+    let caller_range: |flat_origin_index|::CallerRange = |ram_facade|::access_ram_lookup_callee_caller_range(@no_edges[..], 0u64, 1u64);
+    expect(caller_range.start == 0u64 && caller_range.count == 0u64);
 }
