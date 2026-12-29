@@ -117,6 +117,145 @@ machine operand_has_static_domain(
     outcome
 }
 
+machine is_conformance_symbol(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool8 {
+    let symbol_id: u64 = symbol as u64;
+    symbol_id > 0u64 && symbol_id <= (resolved.symbol_count as u64) && symbol_id <= resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
+        resolved,
+        symbol_id - 1u64
+    ) == |resolved_syntax_side_table|::KIND_CONFORMANCE
+}
+
+machine find_recorded_domain_policy_sym(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    domain_sym: u32,
+    cursor: u64,
+    limit: u64
+) -> u32
+    requires cursor <= limit
+    terminates by limit - cursor
+{
+    let outcome: u32 = match cursor == limit || domain_sym == 0u32 {
+        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        false -> {
+            let row: |prepared_syntax_side_table|::DomainIssuerRoute = |prepared_syntax_side_table|::domain_issuer_route_get(prepared, cursor);
+            match row.owner_sym == domain_sym && is_conformance_symbol(resolved, row.route_sym) {
+                true -> row.route_sym,
+                false -> find_recorded_domain_policy_sym(resolved, prepared, domain_sym, cursor + 1u64, limit)
+            }
+        }
+    };
+    outcome
+}
+
+// Resolve a domain's AccessPolicy conformance symbol without depending on the
+// currently loaded page's `resolved.static_syms` in multi-file batches.
+machine resolve_domain_policy_sym(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    domain_sym: u32,
+    app_index: u64
+) -> u32 {
+    let recorded: u32 = find_recorded_domain_policy_sym(resolved, prepared, domain_sym, 0u64, |prepared_syntax_side_table|::domain_issuer_route_count(prepared));
+    let outcome: u32 = match recorded != |resolved_syntax_side_table|::SYMBOL_NONE {
+        true -> recorded,
+        false ->
+            match app_index > 0u64 && app_index <= resolved.static_syms.length {
+                true -> {
+                    let candidate: u32 = |resolved_syntax_side_table|::static_syms_get(resolved, app_index - 1u64);
+                    match is_conformance_symbol(resolved, candidate) {
+                        true -> candidate,
+                        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                    }
+                },
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+            }
+    };
+    outcome
+}
+
+machine effective_domain_issuance_state(
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    domain_sym: u32,
+    policy_sym: u32
+) -> u8 {
+    let policy_state: u8 = |prepared_syntax_side_table|::get_const_eval_state(prepared, policy_sym);
+    let outcome: u8 = match policy_state != POLICY_ISSUANCE_UNKNOWN {
+        true -> policy_state,
+        false -> |prepared_syntax_side_table|::get_const_eval_state(prepared, domain_sym)
+    };
+    outcome
+}
+
+machine lookup_file_alias_scope_by_name_id(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    source_id: u64,
+    alias_name_id: u32
+) -> u32 {
+    let outcome: u32 = match alias_name_id == 0u32 {
+        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        false -> {
+            let indexed: bool8 = resolved.file_alias_count == resolved.indexed_file_alias_count && resolved.file_alias_count <= resolved.file_aliases.length
+                && resolved.first_file_alias.length > 0u64;
+            let first: u64 = match indexed && resolved.file_alias_count != 0u64 {
+                true -> |resolved_syntax_side_table|::first_file_alias_get(resolved, source_id % resolved.first_file_alias.length) as u64,
+                false ->
+                    match resolved.file_alias_count != 0u64 {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+            };
+            let aliases: @[|resolved_syntax_side_table|::FileAlias] = |resolved_syntax_side_table|::file_aliases_slice(resolved);
+            let next_aliases: @[u32] = |resolved_syntax_side_table|::next_file_alias_slice(resolved);
+            walk_file_aliases(aliases, next_aliases, resolved.file_alias_count, source_id, alias_name_id, first, indexed, aliases.length)
+        }
+    };
+    outcome
+
+    machine walk_file_aliases(
+        aliases: @[|resolved_syntax_side_table|::FileAlias],
+        next_aliases: @[u32],
+        alias_count: u64,
+        source_id: u64,
+        alias_name_id: u32,
+        cursor: u64,
+        indexed: bool8,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let outcome: u32 = match {
+            cursor == 0u64 || cursor > alias_count || cursor > aliases.length || remaining == 0u64 -> |resolved_syntax_side_table|::SYMBOL_NONE,
+            _ -> {
+                let slot: u64 = cursor - 1u64;
+                let entry: |resolved_syntax_side_table|::FileAlias = aliases[slot];
+                match entry.importer == source_id && entry.name == alias_name_id {
+                    true -> entry.scope,
+                    false -> {
+                        let next: u64 = match indexed {
+                            true ->
+                                match slot < next_aliases.length {
+                                    true -> next_aliases[slot] as u64,
+                                    false -> 0u64
+                                },
+                            false ->
+                                match cursor < 18446744073709551615u64 {
+                                    true -> cursor + 1u64,
+                                    false -> 0u64
+                                }
+                        };
+                        walk_file_aliases(aliases, next_aliases, alias_count, source_id, alias_name_id, next, indexed, remaining - 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 // An executable membership test (`value in Domain`) on a domain governed by an
 // `AccessPolicy` whose issuance is restricted (`Issuance::Only`, or unproved)
 // requires retained authorized provenance; fail closed otherwise.
@@ -136,11 +275,8 @@ public machine executable_membership_allowed(
             match app_index == 0u64 {
                 true -> true,
                 false -> {
-                    let policy_sym: u32 = match app_index <= resolved.static_syms.length {
-                        true -> |resolved_syntax_side_table|::static_syms_get(resolved, app_index - 1u64),
-                        false -> |resolved_syntax_side_table|::SYMBOL_NONE
-                    };
-                    let state: u8 = |prepared_syntax_side_table|::get_const_eval_state(prepared, policy_sym);
+                    let policy_sym: u32 = resolve_domain_policy_sym(resolved, prepared, target_domain, app_index);
+                    let state: u8 = effective_domain_issuance_state(prepared, target_domain, policy_sym);
                     match {
                         state == POLICY_ISSUANCE_UNRESTRICTED -> true,
                         state == POLICY_ISSUANCE_UNKNOWN && is_deferred_unrestricted_core_policy(resolved, policy_sym) -> true,
@@ -165,7 +301,20 @@ public machine resolve_conformance_trait(
             let head: |resolved_syntax_side_table|::ImplementationHead = |resolved_syntax_side_table|::implementation_heads_get(resolved, symbol_id - 1u64);
             match {
                 head.selected_trait != 0u32 -> head.selected_trait,
-                head.qualifier != 0u32 || head.name == 0u32 -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                head.name == 0u32 -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                head.qualifier != 0u32 -> {
+                    let module_scope: u32 = lookup_file_alias_scope_by_name_id(resolved, head.source_id, head.qualifier);
+                    match module_scope == |resolved_syntax_side_table|::SYMBOL_NONE {
+                        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                        false ->
+                            |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                resolved,
+                                module_scope,
+                                head.name,
+                                |resolved_syntax_side_table|::KIND_TRAIT
+                            )
+                    }
+                },
                 _ -> |resolved_syntax_side_table|::lookup_lexical(resolved, conformance_sym, head.name, |resolved_syntax_side_table|::NS_TYPE)
             }
         }
@@ -266,11 +415,12 @@ public machine freeze_domain_access_states(
                         match app_index == 0u64 {
                             true -> true,
                             false -> {
-                                let policy_sym: u32 = match app_index <= resolved.static_syms.length {
-                                    true -> |resolved_syntax_side_table|::static_syms_get(resolved, app_index - 1u64),
-                                    false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                                let domain_sym: u32 = match slot < 4294967295u64 {
+                                    true -> (slot + 1u64) as u32,
+                                    false -> 0u32
                                 };
-                                let state: u8 = |prepared_syntax_side_table|::get_const_eval_state(prepared, policy_sym);
+                                let policy_sym: u32 = resolve_domain_policy_sym(resolved, prepared, domain_sym, app_index);
+                                let state: u8 = effective_domain_issuance_state(prepared, domain_sym, policy_sym);
                                 let classified: u32 = match {
                                     state == POLICY_ISSUANCE_RESTRICTED -> |frozen_types|::DOMAIN_ACCESS_RESTRICTED,
                                     state == POLICY_ISSUANCE_UNKNOWN && is_deferred_restricted_core_policy(resolved, policy_sym) ->
@@ -366,7 +516,7 @@ machine enclosing_authorized_for_routes(
         false -> {
             let row: |prepared_syntax_side_table|::DomainIssuerRoute = |prepared_syntax_side_table|::domain_issuer_route_get(prepared, cursor);
             let owner_matches: bool8 = (row.owner_sym == domain_sym && domain_sym != 0u32) || (row.owner_sym == policy_sym && policy_sym != 0u32);
-            match owner_matches && machine_matches_issuer_route(resolved, enclosing_sym, row.route_sym, 8u64) {
+            match owner_matches && !is_conformance_symbol(resolved, row.route_sym) && machine_matches_issuer_route(resolved, enclosing_sym, row.route_sym, 8u64) {
                 true -> true,
                 false -> enclosing_authorized_for_routes(resolved, prepared, domain_sym, policy_sym, enclosing_sym, cursor + 1u64, limit)
             }
@@ -395,11 +545,8 @@ public machine domain_addition_allowed(
             match app_index == 0u64 {
                 true -> true,
                 false -> {
-                    let policy_sym: u32 = match app_index <= resolved.static_syms.length {
-                        true -> |resolved_syntax_side_table|::static_syms_get(resolved, app_index - 1u64),
-                        false -> |resolved_syntax_side_table|::SYMBOL_NONE
-                    };
-                    let state: u8 = |prepared_syntax_side_table|::get_const_eval_state(prepared, policy_sym);
+                    let policy_sym: u32 = resolve_domain_policy_sym(resolved, prepared, target_domain, app_index);
+                    let state: u8 = effective_domain_issuance_state(prepared, target_domain, policy_sym);
                     match {
                         state == POLICY_ISSUANCE_UNRESTRICTED -> true,
                         state == POLICY_ISSUANCE_UNKNOWN && is_deferred_unrestricted_core_policy(resolved, policy_sym) -> true,
