@@ -1,0 +1,547 @@
+use lowering/call_arguments.omg;
+use lowering/call_lowering.omg;
+use lowering/aggregate_abi_lowering.omg;
+
+data CallLoweringContext [copy] {
+    state: |call_lowering|::CallBuilderState;
+    instructions: [|call_lowering|::CallInst; 24];
+    virtual_registers: [|call_lowering|::CallVreg; 32];
+    contracts: [|call_lowering|::CallContractRecord; 8];
+    local_slots: [|call_lowering|::CallLocalSlot; 8];
+    outgoing_slots: [|call_lowering|::CallOutgoingSlot; 8];
+    normalized: [|call_lowering|::CallNormalizedRecord; 4];
+    fragments: [|call_lowering|::CallFragment; 8];
+    pointers: [|call_lowering|::CallPointer; 8];
+    memory_accesses: [|call_lowering|::CallMemAccess; 12];
+    live_floats: [|call_lowering|::CallLiveFloat; 4];
+    f64_definitions: [|call_lowering|::CallFloat64Def; 4];
+    scalar_definitions: [|call_lowering|::CallScalarDef; 4];
+    operand_buffer: [u64; 6];
+    result_registers: [u64; 4];
+    locations: [|call_lowering|::ResultLocDesc; 4];
+}
+
+data AggregateAbiContext [copy] {
+    state: |aggregate_abi_lowering|::AggState;
+    instructions: [|aggregate_abi_lowering|::AggInst; 96];
+    registers: [|aggregate_abi_lowering|::AggRegRecord; 96];
+    memory_accesses: [|aggregate_abi_lowering|::AggMemAccess; 48];
+    outgoing_slots: [|aggregate_abi_lowering|::AggOutgoingSlot; 24];
+    scalar_definitions: [|aggregate_abi_lowering|::AggScalarDef; 16];
+    local_slots: [|aggregate_abi_lowering|::AggLocalSlot; 8];
+    pointers: [|aggregate_abi_lowering|::AggPlacePointer; 8];
+    fragments: [|aggregate_abi_lowering|::AggFragment; 8];
+    locations: [|aggregate_abi_lowering|::AggLocationSpec; 4];
+    output_registers: [u64; 4];
+    planned_scratch: [|aggregate_abi_lowering|::PlannedArgFragment; 16];
+}
+
+machine vec128_scalar_argument_request(
+    has_scalar_float_plan: bool8,
+    has_live_float_register: bool8,
+    has_live_float64_register: bool8
+) -> |call_arguments|::ScalarArgumentRequest {
+    |call_arguments|::ScalarArgumentRequest {
+        use_vector128_bank: true,
+        is_aarch64: true,
+        is_register_float_placement: true,
+        has_packed_copy_128_key: true,
+        has_float64_to_vector128_key: true,
+        has_scalar_float_plan: has_scalar_float_plan,
+        has_copy_float64_key: has_scalar_float_plan,
+        has_live_float_register: has_live_float_register,
+        has_live_float64_register: has_live_float64_register,
+        has_resolved_scalar: true,
+        shape_matches_placement: true,
+        has_outgoing_float_transfer: true,
+        ..
+    }
+}
+
+machine scalar_float_argument_request(
+    has_live_float_register: bool8,
+    has_live_float64_register: bool8
+) -> |call_arguments|::ScalarArgumentRequest {
+    |call_arguments|::ScalarArgumentRequest {
+        is_aarch64: true,
+        is_register_float_placement: true,
+        has_scalar_float_plan: true,
+        has_copy_float64_key: true,
+        has_live_float_register: has_live_float_register,
+        has_live_float64_register: has_live_float64_register,
+        has_resolved_scalar: true,
+        shape_matches_placement: true,
+        ..
+    }
+}
+
+machine gpr_scalar_argument_request(
+    spills_to_stack: bool8
+) -> |call_arguments|::ScalarArgumentRequest {
+    |call_arguments|::ScalarArgumentRequest {
+        is_aarch64: true,
+        has_resolved_scalar: true,
+        shape_matches_placement: true,
+        spills_to_stack: spills_to_stack,
+        ..
+    }
+}
+
+machine structural_argument_request(
+    path_matches: bool8,
+    is_owned_access: bool8,
+    destination_is_borrowed_reference: bool8,
+    is_borrowed_byte_carrier: bool8,
+    byte_size: u64
+) -> |call_arguments|::StructuralArgumentRequest {
+    |call_arguments|::StructuralArgumentRequest {
+        place_matches: true,
+        path_matches: path_matches,
+        access_matches: true,
+        is_owned_access: is_owned_access,
+        destination_is_borrowed_reference: destination_is_borrowed_reference,
+        is_borrowed_byte_carrier: is_borrowed_byte_carrier,
+        shape_byte_size: byte_size,
+        shape_alignment: 8u64,
+        destination_byte_size: byte_size,
+        destination_alignment: 8u64
+    }
+}
+
+machine default_call_keys(
+) -> |call_lowering|::CallKeys {
+    |call_lowering|::CallKeys {
+        copy_i64: 10u32,
+        has_copy_float64: true,
+        copy_float64: 11u32,
+        has_packed_copy_128: true,
+        packed_copy_128: 12u32,
+        has_float64_to_vec128: true,
+        float64_to_vec128: 13u32,
+        has_vec128_to_float64: true,
+        vec128_to_float64: 14u32,
+        has_float32_to_bits: true,
+        float32_to_bits: 15u32,
+        has_float64_to_bits: true,
+        float64_to_bits: 16u32,
+        incoming_float_key: 17u32,
+        outgoing_float_key: 18u32,
+        integer_carrier_key: 19u32,
+        frame_address: 20u32,
+        load_bytes: 21u32,
+        store_bytes: 22u32,
+        has_packed_store_128: true,
+        packed_store_128: 23u32,
+        materialize_i64: 24u32,
+        has_trapping_sub: true,
+        trapping_sub: 25u32,
+        has_save_fp_ctrl: true,
+        save_fp_ctrl: 26u32,
+        has_restore_fp_ctrl: true,
+        restore_fp_ctrl: 27u32
+    }
+}
+
+machine empty_call_builder_state(
+) -> |call_lowering|::CallBuilderState {
+    |call_lowering|::CallBuilderState { keys: default_call_keys(), .. }
+}
+
+machine cleanup_call_request(
+    has_nonzero_claim_arg: bool8
+) -> |call_lowering|::CleanupCallRequest {
+    |call_lowering|::CleanupCallRequest {
+        owner_is_cleanup: true,
+        edge_id: 9u64,
+        arg_count: 1u64,
+        arg_is_owned_structural: true,
+        origin_is_authored: true,
+        has_nonzero_claim_arg: has_nonzero_claim_arg,
+        matches_site_call: true,
+        callee_id: 42u64,
+        target_kind: |call_lowering|::CallTargetKind::Machine,
+        call_key: 100u32,
+        effect_id: 1u64,
+        claim_count: 1u64,
+        marshaled_len: 1u64,
+        ..
+    }
+}
+
+machine emit_cleanup_call_in_context(
+    request: |call_lowering|::CleanupCallRequest,
+    context: @mutable CallLoweringContext
+) -> |call_lowering|::CallStatus {
+    |call_lowering|::emit_cleanup_call(
+        request,
+        @mutable context.operand_buffer[..],
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.virtual_registers[..],
+        @mutable context.contracts[..]
+    )
+}
+
+machine emit_scalar_call_in_context(
+    request: |call_lowering|::ScalarCallRequest,
+    context: @mutable CallLoweringContext
+) -> |call_lowering|::CallVregRes {
+    |call_lowering|::emit_scalar_call(
+        request,
+        @mutable context.operand_buffer[..],
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.virtual_registers[..],
+        @mutable context.contracts[..],
+        @mutable context.live_floats[..],
+        @mutable context.f64_definitions[..]
+    )
+}
+
+machine emit_unit_or_aggregate_call_in_context(
+    request: |call_lowering|::UnitCallRequest,
+    context: @mutable CallLoweringContext
+) -> |call_lowering|::CallStatus {
+    |call_lowering|::emit_unit_or_aggregate_call(
+        request,
+        @mutable context.operand_buffer[..],
+        @mutable context.locations[..],
+        @mutable context.result_registers[..],
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.virtual_registers[..],
+        @mutable context.contracts[..],
+        @mutable context.local_slots[..],
+        @mutable context.fragments[..],
+        @mutable context.pointers[..],
+        @mutable context.memory_accesses[..]
+    )
+}
+
+machine emit_normalized_foreign_call_in_context(
+    request: |call_lowering|::NormalizedForeignCallRequest,
+    callbacks: @mutable [|call_lowering|::ForeignCallbackDesc],
+    sorted_operands: @mutable [|call_lowering|::ForeignSortedOperand],
+    context: @mutable CallLoweringContext
+) -> |call_lowering|::CallStatus {
+    |call_lowering|::emit_normalized_foreign_call(
+        request,
+        callbacks,
+        sorted_operands,
+        @mutable context.operand_buffer[..],
+        @mutable context.locations[..],
+        @mutable context.result_registers[..],
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.virtual_registers[..],
+        @mutable context.local_slots[..],
+        @mutable context.outgoing_slots[..],
+        @mutable context.normalized[..],
+        @mutable context.fragments[..],
+        @mutable context.pointers[..],
+        @mutable context.memory_accesses[..],
+        @mutable context.scalar_definitions[..]
+    )
+}
+
+machine unit_work_settlement(
+    site_kind: |call_lowering|::CallWorkSiteKind,
+    site_id: u64
+) -> |call_lowering|::CallWorkSettlement {
+    |call_lowering|::CallWorkSettlement { site_kind: site_kind, site_id: site_id, units: 1u32 }
+}
+
+machine gpr64_operand(
+    virtual_register: u64,
+    access: |call_lowering|::CallOperandAccess
+) -> |call_lowering|::CallOperand {
+    |call_lowering|::CallOperand {
+        vreg: virtual_register,
+        access: access,
+        reg_class: |call_lowering|::CallVregClass::Gpr64,
+        fixed_view: 0u32
+    }
+}
+
+machine tail_promote_config(
+    boundary_settlement_count: u64
+) -> |call_lowering|::TailPromoteConfig {
+    |call_lowering|::TailPromoteConfig {
+        is_native_policy: true,
+        caller_params_regs_only: true,
+        block_count: 1u64,
+        vreg_count: 4u64,
+        contract_count: 1u64,
+        boundary_settlement_count: boundary_settlement_count,
+        ..
+    }
+}
+
+machine aggregate_kind_tag(
+    instruction_kind: |aggregate_abi_lowering|::AggInstKind
+) -> u64 {
+    transition instruction_kind {
+        |aggregate_abi_lowering|::AggInstKind::FrameAddrLocal -> 1u64,
+        |aggregate_abi_lowering|::AggInstKind::FrameAddrIncoming -> 2u64,
+        |aggregate_abi_lowering|::AggInstKind::FrameAddrOutgoing -> 3u64,
+        |aggregate_abi_lowering|::AggInstKind::AddressOffset -> 4u64,
+        |aggregate_abi_lowering|::AggInstKind::MaterializeI64 -> 5u64,
+        |aggregate_abi_lowering|::AggInstKind::CopyI64 -> 6u64,
+        |aggregate_abi_lowering|::AggInstKind::PackedCopy128Reg -> 7u64,
+        |aggregate_abi_lowering|::AggInstKind::LoadScalar -> 8u64,
+        |aggregate_abi_lowering|::AggInstKind::LoadPacked -> 9u64,
+        |aggregate_abi_lowering|::AggInstKind::PackedLoad128 -> 10u64,
+        |aggregate_abi_lowering|::AggInstKind::PackedLoad256 -> 11u64,
+        |aggregate_abi_lowering|::AggInstKind::StoreScalar -> 12u64,
+        |aggregate_abi_lowering|::AggInstKind::StorePacked -> 13u64,
+        |aggregate_abi_lowering|::AggInstKind::Store64Slot -> 14u64,
+        |aggregate_abi_lowering|::AggInstKind::PackedStore128 -> 15u64,
+        |aggregate_abi_lowering|::AggInstKind::PackedStore256 -> 16u64,
+        |aggregate_abi_lowering|::AggInstKind::CopyBytes -> 17u64,
+        |aggregate_abi_lowering|::AggInstKind::WrappingShiftRightU64 -> 18u64,
+        |aggregate_abi_lowering|::AggInstKind::BitwiseAndI64 -> 19u64,
+        |aggregate_abi_lowering|::AggInstKind::IntegerCarrierTransfer -> 20u64,
+        |aggregate_abi_lowering|::AggInstKind::OutgoingFloatTransfer -> 21u64,
+        |aggregate_abi_lowering|::AggInstKind::CleanupCall -> 22u64,
+        |aggregate_abi_lowering|::AggInstKind::IndirectReturnCopy -> 23u64,
+        |aggregate_abi_lowering|::AggInstKind::ReturnUnit -> 24u64,
+        |aggregate_abi_lowering|::AggInstKind::ReturnScalar -> 25u64,
+        |aggregate_abi_lowering|::AggInstKind::ReturnAggregate -> 26u64
+    }
+}
+
+machine count_aggregate_kind_loop(
+    instructions: @[|aggregate_abi_lowering|::AggInst],
+    index: u64,
+    end: u64,
+    target_tag: u64,
+    accumulator: u64
+) -> u64
+    requires index <= end
+    requires end <= instructions.length
+    terminates by end - index
+{
+    let outcome: u64 = match index >= end {
+        true -> accumulator,
+        false -> {
+            let instruction: |aggregate_abi_lowering|::AggInst = instructions[index];
+            let next_accumulator: u64 = match aggregate_kind_tag(instruction.kind) == target_tag && accumulator < 1000000u64 {
+                true -> accumulator + 1u64,
+                false -> accumulator
+            };
+            count_aggregate_kind_loop(instructions, index + 1u64, end, target_tag, next_accumulator)
+        }
+    };
+    outcome
+}
+
+machine count_aggregate_kind_since(
+    context: @AggregateAbiContext,
+    start: u64,
+    target: |aggregate_abi_lowering|::AggInstKind
+) -> u64 {
+    let end: u64 = context.state.inst_len;
+    let outcome: u64 = match start <= end && end <= context.instructions.length {
+        true -> count_aggregate_kind_loop(@context.instructions[..], start, end, aggregate_kind_tag(target), 0u64),
+        false -> 0u64
+    };
+    outcome
+}
+
+machine default_aggregate_capabilities(
+    architecture: |aggregate_abi_lowering|::AggArch,
+    calling_policy: |aggregate_abi_lowering|::AggCallingPolicy
+) -> |aggregate_abi_lowering|::AggCapabilities {
+    |aggregate_abi_lowering|::AggCapabilities {
+        arch: architecture,
+        policy: calling_policy,
+        allow_vector128_copy: true,
+        has_copy_bytes: true,
+        has_packed_load_128: true,
+        has_packed_store_128: true,
+        has_packed_copy_128: true,
+        has_packed_load_256: true,
+        has_packed_store_256: true,
+        has_load_packed: true,
+        has_store_packed: true,
+        has_return_aggregate_keys: true,
+        accepts_stack_parameters: true
+    }
+}
+
+machine scalar_stack_entry_spec(
+    parameter_index: u64,
+    value_id: u64,
+    shape_matches: bool8,
+    abi_stack_byte_offset: u64,
+    byte_size: u64,
+    integer_bits: u64,
+    integer_signed: bool8
+) -> |aggregate_abi_lowering|::ScalarStackEntrySpec {
+    |aggregate_abi_lowering|::ScalarStackEntrySpec {
+        parameter_index: parameter_index,
+        value_id: value_id,
+        is_required: true,
+        is_stack_placed: true,
+        shape_matches: shape_matches,
+        call_plan_matches: true,
+        abi_stack_byte_offset: abi_stack_byte_offset,
+        byte_size: byte_size,
+        is_integer: true,
+        int_bits: integer_bits,
+        int_signed: integer_signed
+    }
+}
+
+machine register_location_spec(
+    register_bank: |aggregate_abi_lowering|::AggRegBank,
+    value_byte_offset: u64,
+    byte_size: u64,
+    alignment: u64
+) -> |aggregate_abi_lowering|::AggLocationSpec {
+    |aggregate_abi_lowering|::AggLocationSpec {
+        kind: |aggregate_abi_lowering|::AggLocKind::Register,
+        reg_bank: register_bank,
+        value_byte_offset: value_byte_offset,
+        byte_size: byte_size,
+        stack_byte_offset: 0u64,
+        alignment: alignment,
+        copy_stack_byte_offset: 0u64
+    }
+}
+
+machine stack_location_spec(
+    location_kind: |aggregate_abi_lowering|::AggLocKind,
+    byte_size: u64,
+    stack_byte_offset: u64,
+    alignment: u64,
+    copy_stack_byte_offset: u64
+) -> |aggregate_abi_lowering|::AggLocationSpec {
+    |aggregate_abi_lowering|::AggLocationSpec {
+        kind: location_kind,
+        reg_bank: |aggregate_abi_lowering|::AggRegBank::Gpr,
+        value_byte_offset: 0u64,
+        byte_size: byte_size,
+        stack_byte_offset: stack_byte_offset,
+        alignment: alignment,
+        copy_stack_byte_offset: copy_stack_byte_offset
+    }
+}
+
+machine emit_aggregate_return_in_context(
+    context: @mutable AggregateAbiContext,
+    local_slot_count: u64,
+    pointer_count: u64,
+    fragment_count: u64,
+    return_spec: |aggregate_abi_lowering|::AggregateReturnSpec,
+    location_count: u64
+) -> |aggregate_abi_lowering|::AggregateReturnResult
+    requires local_slot_count <= 8u64 && pointer_count <= 8u64 && fragment_count <= 8u64 && location_count <= 4u64
+{
+    |aggregate_abi_lowering|::emit_aggregate_return(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.registers[..],
+        @mutable context.memory_accesses[..],
+        @context.local_slots[0u64..local_slot_count],
+        @context.pointers[0u64..pointer_count],
+        @context.fragments[0u64..fragment_count],
+        return_spec,
+        @context.locations[0u64..location_count],
+        @mutable context.output_registers[..]
+    )
+}
+
+machine emit_aggregate_argument_in_context(
+    context: @mutable AggregateAbiContext,
+    pointer_count: u64,
+    fragment_count: u64,
+    argument_spec: |aggregate_abi_lowering|::AggregateArgSpec,
+    locations: @[|aggregate_abi_lowering|::AggLocationSpec]
+) -> |aggregate_abi_lowering|::AggregateArgResult
+    requires pointer_count <= 8u64 && fragment_count <= 8u64
+{
+    |aggregate_abi_lowering|::emit_aggregate_argument_into(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.registers[..],
+        @mutable context.memory_accesses[..],
+        @mutable context.outgoing_slots[..],
+        @context.local_slots[0u64..0u64],
+        @context.pointers[0u64..pointer_count],
+        @context.fragments[0u64..fragment_count],
+        argument_spec,
+        locations,
+        @mutable context.output_registers[..],
+        @mutable context.planned_scratch[..]
+    )
+}
+
+machine fill_reverse_stable_foreign_operands(
+    operands: @mutable [|call_lowering|::ForeignSortedOperand],
+    count: u64,
+    index: u64
+)
+    requires count <= 128u64
+    requires count <= operands.length
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> {},
+        true -> {
+            let reverse_slot: u64 = (count - 1u64) - index;
+            // Alternate float/non-float and repeat each position twice across halves
+            // to verify both reverse sorting and tie-breaking stability.
+            let is_float: bool8 = (index % 2u64) == 0u64;
+            let key_position: u32 = ((reverse_slot / 2u64) % 16u64) as u32;
+            operands[index] = |call_lowering|::ForeignSortedOperand {
+                is_float_class: is_float,
+                position: key_position,
+                vreg: 1000u64 + index
+            };
+            fill_reverse_stable_foreign_operands(operands, count, index + 1u64)
+        }
+    };
+}
+
+machine foreign_operands_sorted_and_stable(
+    operands: @[|call_lowering|::ForeignSortedOperand],
+    registers: @[u64],
+    count: u64,
+    index: u64
+) -> bool8
+    requires count <= 128u64
+    requires count <= operands.length && count <=
+    registers.length
+    requires index <= count
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
+        false -> true,
+        true ->
+            match operands[index].vreg == registers[index] {
+                false -> false,
+                true -> {
+                    let order_valid: bool8 = match index > 0u64 {
+                        false -> true,
+                        true -> {
+                            let previous_operand: |call_lowering|::ForeignSortedOperand = operands[index - 1u64];
+                            let current_operand: |call_lowering|::ForeignSortedOperand = operands[index];
+                            match previous_operand.is_float_class == current_operand.is_float_class {
+                                true ->
+                                    previous_operand.position < current_operand.position || (previous_operand.position == current_operand.position
+                                        && previous_operand.vreg < current_operand.vreg),
+                                false -> !previous_operand.is_float_class && current_operand.is_float_class
+                            }
+                        }
+                    };
+                    match order_valid {
+                        false -> false,
+                        true -> foreign_operands_sorted_and_stable(operands, registers, count, index + 1u64)
+                    }
+                }
+            }
+    };
+    outcome
+}

@@ -2,7 +2,8 @@ use model/call_dispatch_model.omg;
 use lowering/call_arguments.omg;
 use lowering/call_lowering.omg;
 use lowering/aggregate_abi_lowering.omg;
-use call_marshaling_and_dispatch.omg as cmde;
+use call_marshaling_and_dispatch.omg as dispatch_facade;
+use call_marshaling_and_dispatch_support_test.omg as support;
 
 public trait CallMarshalingAndDispatchTests {
     machine run()
@@ -39,16 +40,16 @@ public machine test_argument_slots_and_register_ordering()
     assert_true(|call_dispatch_model|::classify_invocation_argument_slot(|call_dispatch_model|::SITE_CLEANUP) == |call_dispatch_model|::SLOT_NONE);
 
     // ABI order [2, 0] collects arg2's regs first (v20, v21), then arg0's reg (v10).
-    let order: [u64; 2] = [2u64, 0u64];
-    let ops: [|call_dispatch_model|::ArgRegPair; 3] = [
+    let argument_order: [u64; 2] = [2u64, 0u64];
+    let argument_registers: [|call_dispatch_model|::ArgRegPair; 3] = [
         |call_dispatch_model|::ArgRegPair { arg_index: 0u64, vreg: 10u64 },
         |call_dispatch_model|::ArgRegPair { arg_index: 2u64, vreg: 20u64 },
         |call_dispatch_model|::ArgRegPair { arg_index: 2u64, vreg: 21u64 }
     ];
     mutable output_registers: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let outcome: |call_dispatch_model|::OrderedOperandsResult = |call_dispatch_model|::register_ordered_operands(
-        @order[..],
-        @ops[..],
+        @argument_order[..],
+        @argument_registers[..],
         @mutable output_registers[..]
     );
     assert_true(outcome.ok && outcome.count == 3u64);
@@ -56,7 +57,7 @@ public machine test_argument_slots_and_register_ordering()
 
     // Operand whose arg_index is not in ABI order is rejected.
     let invalid_argument_registers: [|call_dispatch_model|::ArgRegPair; 1] = [|call_dispatch_model|::ArgRegPair { arg_index: 5u64, vreg: 99u64 }];
-    assert_true(!|call_dispatch_model|::register_ordered_operands(@order[..], @invalid_argument_registers[..], @mutable output_registers[..]).ok);
+    assert_true(!|call_dispatch_model|::register_ordered_operands(@argument_order[..], @invalid_argument_registers[..], @mutable output_registers[..]).ok);
 
     // Borrowed byte-carrier transport: 16-byte align-8 allowed; 24-byte rejected.
     assert_true(|call_dispatch_model|::valid_borrowed_byte_carrier_transport(false, true, 16u64, 8u64, 16u64, 8u64));
@@ -87,10 +88,10 @@ public machine test_cleanup_scalar_and_unit_call_policies()
     assert_true(!|call_dispatch_model|::can_retain_direct_fragments(false, 2u64, 2u64, false, true, false, false, true, true, true));
 
     // Callable dispatch inserted right before trailing 2 result registers: [a0, a1, r0, r1] -> [a0, a1, disp, r0, r1].
-    mutable ops: [u64; 5] = [10u64, 11u64, 20u64, 21u64, 0u64];
-    let new_length: u64 = |call_dispatch_model|::insert_dispatch_before_results(@mutable ops[..], 4u64, 2u64, 99u64);
+    mutable operands: [u64; 5] = [10u64, 11u64, 20u64, 21u64, 0u64];
+    let new_length: u64 = |call_dispatch_model|::insert_dispatch_before_results(@mutable operands[..], 4u64, 2u64, 99u64);
     assert_true(new_length == 5u64);
-    assert_true(ops[0u64] == 10u64 && ops[1u64] == 11u64 && ops[2u64] == 99u64 && ops[3u64] == 20u64 && ops[4u64] == 21u64);
+    assert_true(operands[0u64] == 10u64 && operands[1u64] == 11u64 && operands[2u64] == 99u64 && operands[3u64] == 20u64 && operands[4u64] == 21u64);
 }
 
 public machine test_scalar_and_structural_call_arguments()
@@ -103,201 +104,38 @@ public machine test_scalar_and_structural_call_arguments()
     assert_true(|call_arguments|::classify_invocation_provenance(|call_dispatch_model|::SITE_CLEANUP) == |call_arguments|::PROVENANCE_EDGE);
 
     // Scalar float->vec128 bridge paths on AArch64.
-    let vec_live_req: |call_arguments|::ScalarArgumentRequest = |call_arguments|::ScalarArgumentRequest {
-        use_vector128_bank: true,
-        is_aarch64: true,
-        is_register_float_placement: true,
-        has_packed_copy_128_key: true,
-        has_float64_to_vector128_key: true,
-        has_scalar_float_plan: true,
-        has_copy_float64_key: true,
-        has_live_float_register: true,
-        has_live_float64_register: false,
-        has_resolved_scalar: true,
-        shape_matches_placement: true,
-        spills_to_stack: false,
-        has_outgoing_float_transfer: true
-    };
-    assert_true(|call_arguments|::plan_scalar_argument_transfer(vec_live_req) == |call_arguments|::SCALAR_ARG_VEC128_COPY);
-
-    let f64_to_vec_req: |call_arguments|::ScalarArgumentRequest = |call_arguments|::ScalarArgumentRequest {
-        use_vector128_bank: true,
-        is_aarch64: true,
-        is_register_float_placement: true,
-        has_packed_copy_128_key: true,
-        has_float64_to_vector128_key: true,
-        has_scalar_float_plan: true,
-        has_copy_float64_key: true,
-        has_live_float_register: false,
-        has_live_float64_register: true,
-        has_resolved_scalar: true,
-        shape_matches_placement: true,
-        spills_to_stack: false,
-        has_outgoing_float_transfer: true
-    };
-    assert_true(|call_arguments|::plan_scalar_argument_transfer(f64_to_vec_req) == |call_arguments|::SCALAR_ARG_F64_TO_VEC128);
-
-    let gpr_to_vec_req: |call_arguments|::ScalarArgumentRequest = |call_arguments|::ScalarArgumentRequest {
-        use_vector128_bank: true,
-        is_aarch64: true,
-        is_register_float_placement: true,
-        has_packed_copy_128_key: true,
-        has_float64_to_vector128_key: true,
-        has_scalar_float_plan: false,
-        has_copy_float64_key: false,
-        has_live_float_register: false,
-        has_live_float64_register: false,
-        has_resolved_scalar: true,
-        shape_matches_placement: true,
-        spills_to_stack: false,
-        has_outgoing_float_transfer: true
-    };
-    assert_true(|call_arguments|::plan_scalar_argument_transfer(gpr_to_vec_req) == |call_arguments|::SCALAR_ARG_GPR_TO_F64_TO_VEC128);
+    assert_true(|call_arguments|::plan_scalar_argument_transfer(|support|::vec128_scalar_argument_request(true, true, false)) == |call_arguments|::SCALAR_ARG_VEC128_COPY);
+    assert_true(|call_arguments|::plan_scalar_argument_transfer(|support|::vec128_scalar_argument_request(true, false, true)) == |call_arguments|::SCALAR_ARG_F64_TO_VEC128);
+    assert_true(|call_arguments|::plan_scalar_argument_transfer(|support|::vec128_scalar_argument_request(false, false, false)) == |call_arguments|::SCALAR_ARG_GPR_TO_F64_TO_VEC128);
 
     // Non-vec128 scalar float plan paths + stack spill + GPR copy.
-    let vec_bridge_req: |call_arguments|::ScalarArgumentRequest = |call_arguments|::ScalarArgumentRequest {
-        use_vector128_bank: false,
-        is_aarch64: true,
-        is_register_float_placement: true,
-        has_packed_copy_128_key: false,
-        has_float64_to_vector128_key: false,
-        has_scalar_float_plan: true,
-        has_copy_float64_key: true,
-        has_live_float_register: true,
-        has_live_float64_register: false,
-        has_resolved_scalar: true,
-        shape_matches_placement: true,
-        spills_to_stack: false,
-        has_outgoing_float_transfer: false
-    };
-    assert_true(|call_arguments|::plan_scalar_argument_transfer(vec_bridge_req) == |call_arguments|::SCALAR_ARG_VEC_BRIDGE_TO_F64);
-
-    let copy_f64_req: |call_arguments|::ScalarArgumentRequest = |call_arguments|::ScalarArgumentRequest {
-        use_vector128_bank: false,
-        is_aarch64: true,
-        is_register_float_placement: true,
-        has_packed_copy_128_key: false,
-        has_float64_to_vector128_key: false,
-        has_scalar_float_plan: true,
-        has_copy_float64_key: true,
-        has_live_float_register: false,
-        has_live_float64_register: true,
-        has_resolved_scalar: true,
-        shape_matches_placement: true,
-        spills_to_stack: false,
-        has_outgoing_float_transfer: false
-    };
-    assert_true(|call_arguments|::plan_scalar_argument_transfer(copy_f64_req) == |call_arguments|::SCALAR_ARG_COPY_F64);
-
-    let stack_req: |call_arguments|::ScalarArgumentRequest = |call_arguments|::ScalarArgumentRequest {
-        use_vector128_bank: false,
-        is_aarch64: true,
-        is_register_float_placement: false,
-        has_packed_copy_128_key: false,
-        has_float64_to_vector128_key: false,
-        has_scalar_float_plan: false,
-        has_copy_float64_key: false,
-        has_live_float_register: false,
-        has_live_float64_register: false,
-        has_resolved_scalar: true,
-        shape_matches_placement: true,
-        spills_to_stack: true,
-        has_outgoing_float_transfer: false
-    };
-    assert_true(|call_arguments|::plan_scalar_argument_transfer(stack_req) == |call_arguments|::SCALAR_ARG_STACK_SPILL);
-
-    let gpr_copy_req: |call_arguments|::ScalarArgumentRequest = |call_arguments|::ScalarArgumentRequest {
-        use_vector128_bank: false,
-        is_aarch64: true,
-        is_register_float_placement: false,
-        has_packed_copy_128_key: false,
-        has_float64_to_vector128_key: false,
-        has_scalar_float_plan: false,
-        has_copy_float64_key: false,
-        has_live_float_register: false,
-        has_live_float64_register: false,
-        has_resolved_scalar: true,
-        shape_matches_placement: true,
-        spills_to_stack: false,
-        has_outgoing_float_transfer: false
-    };
-    assert_true(|call_arguments|::plan_scalar_argument_transfer(gpr_copy_req) == |call_arguments|::SCALAR_ARG_COPY_GPR);
+    assert_true(|call_arguments|::plan_scalar_argument_transfer(|support|::scalar_float_argument_request(true, false)) == |call_arguments|::SCALAR_ARG_VEC_BRIDGE_TO_F64);
+    assert_true(|call_arguments|::plan_scalar_argument_transfer(|support|::scalar_float_argument_request(false, true)) == |call_arguments|::SCALAR_ARG_COPY_F64);
+    assert_true(|call_arguments|::plan_scalar_argument_transfer(|support|::gpr_scalar_argument_request(true)) == |call_arguments|::SCALAR_ARG_STACK_SPILL);
+    assert_true(|call_arguments|::plan_scalar_argument_transfer(|support|::gpr_scalar_argument_request(false)) == |call_arguments|::SCALAR_ARG_COPY_GPR);
 
     // Structural argument routing.
-    assert_true(|call_arguments|::plan_structural_argument_route(|call_arguments|::StructuralArgumentRequest {
-        place_matches: true,
-        path_matches: true,
-        access_matches: true,
-        is_owned_access: true,
-        destination_is_borrowed_reference: false,
-        is_borrowed_byte_carrier: false,
-        shape_byte_size: 16u64,
-        shape_alignment: 8u64,
-        destination_byte_size: 16u64,
-        destination_alignment: 8u64
-    }) == |call_arguments|::STRUCTURAL_ARG_OWNED_AGGREGATE);
-
-    assert_true(|call_arguments|::plan_structural_argument_route(|call_arguments|::StructuralArgumentRequest {
-        place_matches: true,
-        path_matches: true,
-        access_matches: true,
-        is_owned_access: false,
-        destination_is_borrowed_reference: false,
-        is_borrowed_byte_carrier: true,
-        shape_byte_size: 16u64,
-        shape_alignment: 8u64,
-        destination_byte_size: 16u64,
-        destination_alignment: 8u64
-    }) == |call_arguments|::STRUCTURAL_ARG_BORROWED_BYTE_CARRIER);
-
-    assert_true(|call_arguments|::plan_structural_argument_route(|call_arguments|::StructuralArgumentRequest {
-        place_matches: true,
-        path_matches: false,
-        access_matches: true,
-        is_owned_access: false,
-        destination_is_borrowed_reference: true,
-        is_borrowed_byte_carrier: false,
-        shape_byte_size: 8u64,
-        shape_alignment: 8u64,
-        destination_byte_size: 8u64,
-        destination_alignment: 8u64
-    }) == |call_arguments|::STRUCTURAL_ARG_REJECT);
+    assert_true(|call_arguments|::plan_structural_argument_route(|support|::structural_argument_request(true, true, false, false, 16u64)) == |call_arguments|::STRUCTURAL_ARG_OWNED_AGGREGATE);
+    assert_true(|call_arguments|::plan_structural_argument_route(|support|::structural_argument_request(true, false, false, true, 16u64)) == |call_arguments|::STRUCTURAL_ARG_BORROWED_BYTE_CARRIER);
+    assert_true(|call_arguments|::plan_structural_argument_route(|support|::structural_argument_request(false, false, true, false, 8u64)) == |call_arguments|::STRUCTURAL_ARG_REJECT);
 
     // Referent pointer planning: explicit referent without reference rejected.
     let bad_reference: |call_arguments|::ReferentPointerPlan = |call_arguments|::plan_referent_pointer_steps(|call_arguments|::ReferentPointerRequest {
-        has_reference: false,
         has_explicit_referent_segment: true,
-        reference_has_scalar_descriptor: false,
-        path_is_empty: false,
-        has_borrowed_scalar_source: false,
-        has_scalar_storage_type: false,
         shape_is_borrowed_reference: true,
-        shape_is_borrowed_scalar_reference: false,
-        has_fixed_array_length: false,
-        place_is_established_view: false,
-        has_runtime_indices: false,
-        has_byte_field: false,
-        byte_field_offset: 0u64,
-        target_source_byte_offset: 0u64
+        ..
     });
     assert_true(!bad_reference.valid);
 
     // Borrowed scalar reference staging codec on non-empty path from established view with runtime indices.
     let stage_reference: |call_arguments|::ReferentPointerPlan = |call_arguments|::plan_referent_pointer_steps(|call_arguments|::ReferentPointerRequest {
-        has_reference: false,
-        has_explicit_referent_segment: false,
-        reference_has_scalar_descriptor: false,
-        path_is_empty: false,
-        has_borrowed_scalar_source: false,
-        has_scalar_storage_type: false,
-        shape_is_borrowed_reference: false,
         shape_is_borrowed_scalar_reference: true,
-        has_fixed_array_length: false,
         place_is_established_view: true,
         has_runtime_indices: true,
         has_byte_field: true,
         byte_field_offset: 99u64,
-        target_source_byte_offset: 8u64
+        target_source_byte_offset: 8u64,
+        ..
     });
     assert_true(stage_reference.valid && !stage_reference.needs_thin_scalar_load);
     assert_true(stage_reference.base_pointer_source == |call_arguments|::BASE_POINTER_VIEW_ELEMENT);
@@ -306,20 +144,11 @@ public machine test_scalar_and_structural_call_arguments()
 
     // Byte-field offset mismatch fails closed when neither scalar ref nor fixed array.
     let bad_byte_field: |call_arguments|::ReferentPointerPlan = |call_arguments|::plan_referent_pointer_steps(|call_arguments|::ReferentPointerRequest {
-        has_reference: false,
-        has_explicit_referent_segment: false,
-        reference_has_scalar_descriptor: false,
         path_is_empty: true,
-        has_borrowed_scalar_source: false,
-        has_scalar_storage_type: false,
-        shape_is_borrowed_reference: false,
-        shape_is_borrowed_scalar_reference: false,
-        has_fixed_array_length: false,
-        place_is_established_view: false,
-        has_runtime_indices: false,
         has_byte_field: true,
         byte_field_offset: 16u64,
-        target_source_byte_offset: 8u64
+        target_source_byte_offset: 8u64,
+        ..
     });
     assert_true(!bad_byte_field.valid);
 
@@ -374,389 +203,163 @@ public machine test_aggregate_return_routing_and_slot_validation()
     assert_true(|call_dispatch_model|::classify_aggregate_return_kind(false, false, true, true) == |call_dispatch_model|::AGGREGATE_RETURN_AGGREGATE);
 }
 
-machine default_call_keys(
-) -> |call_lowering|::CallKeys {
-    |call_lowering|::CallKeys {
-        copy_i64: 10u32,
-        has_copy_float64: true,
-        copy_float64: 11u32,
-        has_packed_copy_128: true,
-        packed_copy_128: 12u32,
-        has_float64_to_vec128: true,
-        float64_to_vec128: 13u32,
-        has_vec128_to_float64: true,
-        vec128_to_float64: 14u32,
-        has_float32_to_bits: true,
-        float32_to_bits: 15u32,
-        has_float64_to_bits: true,
-        float64_to_bits: 16u32,
-        incoming_float_key: 17u32,
-        outgoing_float_key: 18u32,
-        integer_carrier_key: 19u32,
-        frame_address: 20u32,
-        load_bytes: 21u32,
-        store_bytes: 22u32,
-        has_packed_store_128: true,
-        packed_store_128: 23u32,
-        materialize_i64: 24u32,
-        has_trapping_sub: true,
-        trapping_sub: 25u32,
-        has_save_fp_ctrl: true,
-        save_fp_ctrl: 26u32,
-        has_restore_fp_ctrl: true,
-        restore_fp_ctrl: 27u32
-    }
-}
-
-machine empty_call_builder_state(
-) -> |call_lowering|::CallBuilderState {
-    |call_lowering|::CallBuilderState {
-        keys: default_call_keys(),
-        inst_len: 0u64,
-        vreg_len: 0u64,
-        local_slot_len: 0u64,
-        outgoing_slot_len: 0u64,
-        fragment_len: 0u64,
-        pointer_len: 0u64,
-        mem_access_len: 0u64,
-        live_float_len: 0u64,
-        f64_def_len: 0u64,
-        scalar_def_len: 0u64,
-        contract_len: 0u64,
-        normalized_len: 0u64,
-        hidden_finished_count: 0u64
-    }
-}
-
-machine inst_kind_eq(
-    left: |call_lowering|::CallInstKind,
-    right: |call_lowering|::CallInstKind
-) -> bool8 {
-    let ta: u64 = match left {
-        |call_lowering|::CallInstKind::CallUnit -> 1u64,
-        |call_lowering|::CallInstKind::CallScalar -> 2u64,
-        |call_lowering|::CallInstKind::CallAggregate -> 3u64,
-        |call_lowering|::CallInstKind::NormalizedForeignCall -> 4u64,
-        |call_lowering|::CallInstKind::TailCall -> 5u64,
-        |call_lowering|::CallInstKind::CopyI64 -> 6u64,
-        |call_lowering|::CallInstKind::CopyFloat64 -> 7u64,
-        |call_lowering|::CallInstKind::PackedCopy128Reg -> 8u64,
-        |call_lowering|::CallInstKind::Float64ToVector128 -> 9u64,
-        |call_lowering|::CallInstKind::Vector128ToFloat64 -> 10u64,
-        |call_lowering|::CallInstKind::Float32ToBits -> 11u64,
-        |call_lowering|::CallInstKind::Float64ToBits -> 12u64,
-        |call_lowering|::CallInstKind::IncomingFloatTransfer -> 13u64,
-        |call_lowering|::CallInstKind::OutgoingFloatTransfer -> 14u64,
-        |call_lowering|::CallInstKind::IntegerCarrierTransfer -> 15u64,
-        |call_lowering|::CallInstKind::FrameAddress -> 16u64,
-        |call_lowering|::CallInstKind::LoadBytes -> 17u64,
-        |call_lowering|::CallInstKind::StoreBytes -> 18u64,
-        |call_lowering|::CallInstKind::PackedStore128 -> 19u64,
-        |call_lowering|::CallInstKind::MaterializeI64 -> 20u64,
-        |call_lowering|::CallInstKind::TrappingSub -> 21u64,
-        |call_lowering|::CallInstKind::SaveFloatingControl -> 22u64,
-        |call_lowering|::CallInstKind::RestoreFloatingControl -> 23u64,
-        |call_lowering|::CallInstKind::ReturnUnit -> 24u64,
-        |call_lowering|::CallInstKind::ReturnScalar -> 25u64,
-        |call_lowering|::CallInstKind::Other -> 26u64
-    };
-    let tb: u64 = match right {
-        |call_lowering|::CallInstKind::CallUnit -> 1u64,
-        |call_lowering|::CallInstKind::CallScalar -> 2u64,
-        |call_lowering|::CallInstKind::CallAggregate -> 3u64,
-        |call_lowering|::CallInstKind::NormalizedForeignCall -> 4u64,
-        |call_lowering|::CallInstKind::TailCall -> 5u64,
-        |call_lowering|::CallInstKind::CopyI64 -> 6u64,
-        |call_lowering|::CallInstKind::CopyFloat64 -> 7u64,
-        |call_lowering|::CallInstKind::PackedCopy128Reg -> 8u64,
-        |call_lowering|::CallInstKind::Float64ToVector128 -> 9u64,
-        |call_lowering|::CallInstKind::Vector128ToFloat64 -> 10u64,
-        |call_lowering|::CallInstKind::Float32ToBits -> 11u64,
-        |call_lowering|::CallInstKind::Float64ToBits -> 12u64,
-        |call_lowering|::CallInstKind::IncomingFloatTransfer -> 13u64,
-        |call_lowering|::CallInstKind::OutgoingFloatTransfer -> 14u64,
-        |call_lowering|::CallInstKind::IntegerCarrierTransfer -> 15u64,
-        |call_lowering|::CallInstKind::FrameAddress -> 16u64,
-        |call_lowering|::CallInstKind::LoadBytes -> 17u64,
-        |call_lowering|::CallInstKind::StoreBytes -> 18u64,
-        |call_lowering|::CallInstKind::PackedStore128 -> 19u64,
-        |call_lowering|::CallInstKind::MaterializeI64 -> 20u64,
-        |call_lowering|::CallInstKind::TrappingSub -> 21u64,
-        |call_lowering|::CallInstKind::SaveFloatingControl -> 22u64,
-        |call_lowering|::CallInstKind::RestoreFloatingControl -> 23u64,
-        |call_lowering|::CallInstKind::ReturnUnit -> 24u64,
-        |call_lowering|::CallInstKind::ReturnScalar -> 25u64,
-        |call_lowering|::CallInstKind::Other -> 26u64
-    };
-    ta == tb
-}
-
 public machine test_cleanup_scalar_unit_and_foreign_call_lowering()
     satisfies CallMarshalingAndDispatchTests::run
     crashes? Trap
 {
-    mutable builder_state: |call_lowering|::CallBuilderState = empty_call_builder_state();
-    mutable instructions: [|call_lowering|::CallInst; 24];
-    mutable virtual_registers: [|call_lowering|::CallVreg; 32];
-    mutable contracts: [|call_lowering|::CallContractRecord; 8];
-    mutable local_slots: [|call_lowering|::CallLocalSlot; 8];
-    mutable outgoing_slots: [|call_lowering|::CallOutgoingSlot; 8];
-    mutable normalized: [|call_lowering|::CallNormalizedRecord; 4];
-    mutable fragments: [|call_lowering|::CallFragment; 8];
-    mutable pointers: [|call_lowering|::CallPointer; 8];
-    mutable memory_accesses: [|call_lowering|::CallMemAccess; 12];
-    mutable live_floats: [|call_lowering|::CallLiveFloat; 4];
-    mutable f64_definitions: [|call_lowering|::CallFloat64Def; 4];
-    mutable scalar_definitions: [|call_lowering|::CallScalarDef; 4];
-    mutable operand_buffer: [u64; 6];
-    mutable result_registers: [u64; 4];
-    mutable locations: [|call_lowering|::ResultLocDesc; 4];
+    mutable context: |support|::CallLoweringContext;
+    context.state = |support|::empty_call_builder_state();
 
     // 1. Cleanup call emission & fail-closed rejection.
-    operand_buffer[0u64] = 0u64;
-    let bad_cleanup: |call_lowering|::CallStatus = |call_lowering|::emit_cleanup_call(
-        |call_lowering|::CleanupCallRequest {
-            owner_is_cleanup: true,
-            edge_id: 9u64,
-            arg_count: 1u64,
-            arg_is_owned_structural: true,
-            origin_is_authored: true,
-            has_result_placement: false,
-            has_structural_result: false,
-            has_nonzero_claim_arg: true,
-            has_crash_continuations: false,
-            matches_site_call: true,
-            callee_id: 42u64,
-            target_kind: |call_lowering|::CallTargetKind::Machine,
-            call_key: 100u32,
-            effect_id: 1u64,
-            claim_count: 1u64,
-            marshaled_len: 1u64
-        },
-        @mutable operand_buffer[..],
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        @mutable contracts[..]
-    );
+    context.operand_buffer[0u64] = 0u64;
+    let bad_cleanup: |call_lowering|::CallStatus = |support|::emit_cleanup_call_in_context(|support|::cleanup_call_request(true), @mutable context);
     assert_true(!|call_lowering|::call_status_is_ok(bad_cleanup));
-    assert_true(builder_state.inst_len == 0u64);
+    assert_true(context.state.inst_len == 0u64);
 
-    let ok_cleanup: |call_lowering|::CallStatus = |call_lowering|::emit_cleanup_call(
-        |call_lowering|::CleanupCallRequest {
-            owner_is_cleanup: true,
-            edge_id: 9u64,
-            arg_count: 1u64,
-            arg_is_owned_structural: true,
-            origin_is_authored: true,
-            has_result_placement: false,
-            has_structural_result: false,
-            has_nonzero_claim_arg: false,
-            has_crash_continuations: false,
-            matches_site_call: true,
-            callee_id: 42u64,
-            target_kind: |call_lowering|::CallTargetKind::Machine,
-            call_key: 100u32,
-            effect_id: 1u64,
-            claim_count: 1u64,
-            marshaled_len: 1u64
-        },
-        @mutable operand_buffer[..],
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        @mutable contracts[..]
-    );
+    let ok_cleanup: |call_lowering|::CallStatus = |support|::emit_cleanup_call_in_context(|support|::cleanup_call_request(false), @mutable context);
     assert_true(|call_lowering|::call_status_is_ok(ok_cleanup));
-    assert_true(builder_state.inst_len == 1u64 && builder_state.contract_len == 1u64);
-    assert_true(inst_kind_eq(instructions[0u64].kind, |call_lowering|::CallInstKind::CallUnit));
-    assert_true(instructions[0u64].prov.edge_count == 1u8 && instructions[0u64].prov.edges[0u64] == 9u64);
+    assert_true(context.state.inst_len == 1u64 && context.state.contract_len == 1u64);
+    assert_true(context.instructions[0u64].kind in |call_lowering|::CallInstKind::CallUnit);
+    assert_true(context.instructions[0u64].prov.edge_count == 1u8 && context.instructions[0u64].prov.edges[0u64] == 9u64);
 
     // 2. Scalar call: Vec128 bridge route -> Float64ToVector128 + live_floats, returns None.
-    operand_buffer[0u64] = 0u64;
-    let sc_vec: |call_lowering|::CallVregRes = |call_lowering|::emit_scalar_call(
+    context.operand_buffer[0u64] = 0u64;
+    let scalar_vec_result: |call_lowering|::CallVregRes = |support|::emit_scalar_call_in_context(
         |call_lowering|::ScalarCallRequest {
             operation_id: 10u64,
             has_result: true,
             result_value_id: 50u64,
             result_scalar_type_tag: 1u32,
             result_shape_matches: true,
-            has_structural_result: false,
             call_key: 101u32,
             callee_id: 7u64,
             target_kind: |call_lowering|::CallTargetKind::Machine,
-            has_selector: false,
-            selector_resolved: false,
-            selector_type_matches: false,
-            selector_input_vreg: 0u64,
-            selector_value_id: 0u64,
             short_result_class: |call_lowering|::CallVregClass::Float64,
             has_float_plan: true,
             is_vec_only: true,
-            is_float64_plan: false,
             has_incoming_float_transfer: true,
             effect_id: 2u64,
-            ownership_count: 0u64,
-            marshaled_len: 1u64
+            marshaled_len: 1u64,
+            ..
         },
-        @mutable operand_buffer[..],
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        @mutable contracts[..],
-        @mutable live_floats[..],
-        @mutable f64_definitions[..]
+        @mutable context
     );
-    assert_true(|call_lowering|::call_status_is_ok(sc_vec.status) && !sc_vec.has_vreg);
-    assert_true(builder_state.live_float_len == 1u64 && live_floats[0u64].value_id == 50u64 && live_floats[0u64].is_vec128);
-    assert_true(inst_kind_eq(instructions[1u64].kind, |call_lowering|::CallInstKind::CallScalar));
-    assert_true(inst_kind_eq(instructions[2u64].kind, |call_lowering|::CallInstKind::Float64ToVector128));
+    assert_true(|call_lowering|::call_status_is_ok(scalar_vec_result.status) && !scalar_vec_result.has_vreg);
+    assert_true(context.state.live_float_len == 1u64 && context.live_floats[0u64].value_id == 50u64 && context.live_floats[0u64].is_vec128);
+    assert_true(context.instructions[1u64].kind in |call_lowering|::CallInstKind::CallScalar);
+    assert_true(context.instructions[2u64].kind in |call_lowering|::CallInstKind::Float64ToVector128);
 
     // Scalar call: direct machine GPR with selector -> CopyI64(sel) + CallScalar + CopyI64(res).
-    operand_buffer[0u64] = 0u64;
-    let sc_gpr: |call_lowering|::CallVregRes = |call_lowering|::emit_scalar_call(
+    context.operand_buffer[0u64] = 0u64;
+    let scalar_gpr_result: |call_lowering|::CallVregRes = |support|::emit_scalar_call_in_context(
         |call_lowering|::ScalarCallRequest {
             operation_id: 11u64,
             has_result: true,
             result_value_id: 51u64,
             result_scalar_type_tag: 2u32,
             result_shape_matches: true,
-            has_structural_result: false,
             call_key: 102u32,
             callee_id: 8u64,
             target_kind: |call_lowering|::CallTargetKind::Machine,
             has_selector: true,
             selector_resolved: true,
             selector_type_matches: true,
-            selector_input_vreg: 0u64,
             selector_value_id: 99u64,
             short_result_class: |call_lowering|::CallVregClass::Gpr64,
-            has_float_plan: false,
-            is_vec_only: false,
-            is_float64_plan: false,
-            has_incoming_float_transfer: false,
             effect_id: 3u64,
-            ownership_count: 0u64,
-            marshaled_len: 1u64
+            marshaled_len: 1u64,
+            ..
         },
-        @mutable operand_buffer[..],
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        @mutable contracts[..],
-        @mutable live_floats[..],
-        @mutable f64_definitions[..]
+        @mutable context
     );
-    assert_true(|call_lowering|::call_status_is_ok(sc_gpr.status) && sc_gpr.has_vreg);
-    assert_true(inst_kind_eq(instructions[3u64].kind, |call_lowering|::CallInstKind::CopyI64));
-    assert_true(inst_kind_eq(instructions[4u64].kind, |call_lowering|::CallInstKind::CallScalar) && instructions[4u64].operand_count == 3u8);
-    assert_true(inst_kind_eq(instructions[5u64].kind, |call_lowering|::CallInstKind::CopyI64));
+    assert_true(|call_lowering|::call_status_is_ok(scalar_gpr_result.status) && scalar_gpr_result.has_vreg);
+    assert_true(context.instructions[3u64].kind in |call_lowering|::CallInstKind::CopyI64);
+    assert_true((context.instructions[4u64].kind in |call_lowering|::CallInstKind::CallScalar) && context.instructions[4u64].operand_count == 3u8);
+    assert_true(context.instructions[5u64].kind in |call_lowering|::CallInstKind::CopyI64);
 
     // 3. Unit/aggregate call: selector inserted before 2 result regs + direct fragment retention (Float64ToBits + CopyI64).
-    operand_buffer[0u64] = 0u64;
-    locations[0u64] = |call_lowering|::ResultLocDesc {
+    context.operand_buffer[0u64] = 0u64;
+    context.locations[0u64] = |call_lowering|::ResultLocDesc {
         is_register: true,
         value_byte_offset: 0u64,
         byte_size: 8u64,
         reg_class: |call_lowering|::CallVregClass::Float64
     };
-    locations[1u64] = |call_lowering|::ResultLocDesc {
+    context.locations[1u64] = |call_lowering|::ResultLocDesc {
         is_register: true,
         value_byte_offset: 8u64,
         byte_size: 8u64,
         reg_class: |call_lowering|::CallVregClass::Gpr64
     };
-    let agg_status: |call_lowering|::CallStatus = |call_lowering|::emit_unit_or_aggregate_call(
+    let aggregate_status: |call_lowering|::CallStatus = |support|::emit_unit_or_aggregate_call_in_context(
         |call_lowering|::UnitCallRequest {
             operation_id: 12u64,
             block_id: 1u64,
-            has_scalar_result: false,
             has_result_placement: true,
             has_structural_result: true,
-            empty_aggregate_placement: false,
             source_valid: true,
-            crypto_round_handled: false,
             call_key: 103u32,
             callee_id: 9u64,
             target_kind: |call_lowering|::CallTargetKind::Indirect,
-            has_hidden_pointer: false,
-            hidden_pointer_vreg: 0u64,
             has_selector: true,
             selector_resolved: true,
             selector_type_matches: true,
-            selector_input_vreg: 0u64,
             selector_value_id: 77u64,
             effect_id: 4u64,
-            ownership_count: 0u64,
             marshaled_len: 1u64,
             retain: |call_lowering|::RetainResultRequest {
                 has_completion: true,
                 operation_id: 12u64,
                 block_id: 1u64,
                 place_id: 300u64,
-                is_normalized_foreign: false,
-                has_scalar_reference: false,
-                codec_value: 0u64,
-                codec_byte_offset: 0u64,
-                codec_byte_size: 0u64,
                 storage_byte_size: 16u64,
                 storage_alignment: 8u64,
-                is_vector128: false,
                 direct_fragments: true,
-                has_claims: false,
-                has_qualifications: false,
                 is_unrestricted_or_affine: true,
-                is_view_descriptor: false,
                 is_fragment_eligible: true,
                 location_count: 2u64,
-                result_reg_count: 2u64
-            }
+                result_reg_count: 2u64,
+                ..
+            },
+            ..
         },
-        @mutable operand_buffer[..],
-        @mutable locations[..],
-        @mutable result_registers[..],
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        @mutable contracts[..],
-        @mutable local_slots[..],
-        @mutable fragments[..],
-        @mutable pointers[..],
-        @mutable memory_accesses[..]
+        @mutable context
     );
-    assert_true(|call_lowering|::call_status_is_ok(agg_status));
-    assert_true(builder_state.fragment_len == 2u64 && fragments[0u64].place_id == 300u64 && fragments[1u64].byte_offset == 8u64);
-    assert_true(inst_kind_eq(instructions[6u64].kind, |call_lowering|::CallInstKind::CopyI64));
-    assert_true(inst_kind_eq(instructions[7u64].kind, |call_lowering|::CallInstKind::CallAggregate) && instructions[7u64].operand_count == 4u8);
-    assert_true(inst_kind_eq(instructions[8u64].kind, |call_lowering|::CallInstKind::Float64ToBits));
-    assert_true(inst_kind_eq(instructions[9u64].kind, |call_lowering|::CallInstKind::CopyI64));
+    assert_true(|call_lowering|::call_status_is_ok(aggregate_status));
+    assert_true(context.state.fragment_len == 2u64 && context.fragments[0u64].place_id == 300u64 && context.fragments[1u64].byte_offset == 8u64);
+    assert_true(context.instructions[6u64].kind in |call_lowering|::CallInstKind::CopyI64);
+    assert_true((context.instructions[7u64].kind in |call_lowering|::CallInstKind::CallAggregate) && context.instructions[7u64].operand_count == 4u8);
+    assert_true(context.instructions[8u64].kind in |call_lowering|::CallInstKind::Float64ToBits);
+    assert_true(context.instructions[9u64].kind in |call_lowering|::CallInstKind::CopyI64);
 
     // 4. Normalized foreign call: descriptor input guard + callback stack slot + float-sorted operands
     //    + indirect scalar result buffer + Save/RestoreFloatingControl + NormalizedForeignCall + LoadBytes + IntegerCarrierTransfer.
-    builder_state.inst_len = 0u64;
-    mutable cbs: [|call_lowering|::ForeignCallbackDesc; 2];
-    cbs[0u64] = |call_lowering|::ForeignCallbackDesc {
-        is_parameter_dest: true,
-        is_single_stack_loc: true,
-        native_ordinal: 3u32,
-        byte_size: 8u64,
-        alignment: 8u64,
-        stack_byte_offset: 16u64
-    };
-    cbs[1u64] = |call_lowering|::ForeignCallbackDesc {
-        is_parameter_dest: false,
-        is_single_stack_loc: true,
-        native_ordinal: 4u32,
-        byte_size: 8u64,
-        alignment: 8u64,
-        stack_byte_offset: 24u64
-    };
-    mutable sops: [|call_lowering|::ForeignSortedOperand; 3];
-    sops[0u64] = |call_lowering|::ForeignSortedOperand { is_float_class: true, position: 0u32, vreg: 1u64 };
-    sops[1u64] = |call_lowering|::ForeignSortedOperand { is_float_class: false, position: 2u32, vreg: 2u64 };
-    sops[2u64] = |call_lowering|::ForeignSortedOperand { is_float_class: false, position: 1u32, vreg: 0u64 };
+    context.state.inst_len = 0u64;
+    mutable callbacks: [|call_lowering|::ForeignCallbackDesc; 2] = [
+        |call_lowering|::ForeignCallbackDesc {
+            is_parameter_dest: true,
+            is_single_stack_loc: true,
+            native_ordinal: 3u32,
+            byte_size: 8u64,
+            alignment: 8u64,
+            stack_byte_offset: 16u64
+        },
+        |call_lowering|::ForeignCallbackDesc {
+            is_parameter_dest: false,
+            is_single_stack_loc: true,
+            native_ordinal: 4u32,
+            byte_size: 8u64,
+            alignment: 8u64,
+            stack_byte_offset: 24u64
+        }
+    ];
+    mutable sorted_operands: [|call_lowering|::ForeignSortedOperand; 3] = [
+        |call_lowering|::ForeignSortedOperand { is_float_class: true, position: 0u32, vreg: 1u64 },
+        |call_lowering|::ForeignSortedOperand { is_float_class: false, position: 2u32, vreg: 2u64 },
+        |call_lowering|::ForeignSortedOperand { is_float_class: false, position: 1u32, vreg: 0u64 }
+    ];
 
-    let nf_status: |call_lowering|::CallStatus = |call_lowering|::emit_normalized_foreign_call(
+    let normalized_status: |call_lowering|::CallStatus = |support|::emit_normalized_foreign_call_in_context(
         |call_lowering|::NormalizedForeignCallRequest {
             site_kind: |call_dispatch_model|::SITE_OPERATION,
             site_id: 20u64,
@@ -774,8 +377,6 @@ public machine test_cleanup_scalar_unit_and_foreign_call_lowering()
             short_result_class: |call_lowering|::CallVregClass::Gpr64,
             has_incoming_float: true,
             requires_fp_control_preservation: true,
-            has_hidden_pointer: false,
-            hidden_pointer_vreg: 0u64,
             effect_id: 5u64,
             ownership_count: 1u64,
             callback_count: 2u64,
@@ -783,74 +384,48 @@ public machine test_cleanup_scalar_unit_and_foreign_call_lowering()
             descriptor_guard: |call_lowering|::DescriptorInputGuardRequest {
                 has_guard: true,
                 operation_id: 20u64,
-                count_scalar_arg_index: 0u64,
                 scalar_arg_count: 1u64,
                 count_value_id: 61u64,
-                count_vreg: 0u64,
                 count_resolved: true,
                 count_type_matches: true,
                 count_scalar_type_tag: 4u32,
                 has_saturating_carrier: true,
-                max_bytes: 1024u64
+                max_bytes: 1024u64,
+                ..
             },
             retain: |call_lowering|::RetainResultRequest {
-                has_completion: false,
                 operation_id: 20u64,
                 block_id: 1u64,
-                place_id: 0u64,
                 is_normalized_foreign: true,
-                has_scalar_reference: false,
-                codec_value: 0u64,
-                codec_byte_offset: 0u64,
-                codec_byte_size: 0u64,
-                storage_byte_size: 0u64,
                 storage_alignment: 1u64,
-                is_vector128: false,
-                direct_fragments: false,
-                has_claims: false,
-                has_qualifications: false,
                 is_unrestricted_or_affine: true,
-                is_view_descriptor: false,
-                is_fragment_eligible: false,
-                location_count: 0u64,
-                result_reg_count: 0u64
-            }
+                ..
+            },
+            ..
         },
-        @mutable cbs[..],
-        @mutable sops[..],
-        @mutable operand_buffer[..],
-        @mutable locations[..],
-        @mutable result_registers[..],
-        @mutable builder_state,
-        @mutable instructions[..],
-        @mutable virtual_registers[..],
-        @mutable local_slots[..],
-        @mutable outgoing_slots[..],
-        @mutable normalized[..],
-        @mutable fragments[..],
-        @mutable pointers[..],
-        @mutable memory_accesses[..],
-        @mutable scalar_definitions[..]
+        @mutable callbacks[..],
+        @mutable sorted_operands[..],
+        @mutable context
     );
-    assert_true(|call_lowering|::call_status_is_ok(nf_status));
-    assert_true(builder_state.outgoing_slot_len == 1u64 && outgoing_slots[0u64].argument_index == 3u32);
-    assert_true(builder_state.local_slot_len == 2u64);
-    assert_true(builder_state.normalized_len == 1u64 && normalized[0u64].boundary_id == 88u64);
-    assert_true(builder_state.scalar_def_len == 1u64 && scalar_definitions[0u64].value_id == 60u64);
+    assert_true(|call_lowering|::call_status_is_ok(normalized_status));
+    assert_true(context.state.outgoing_slot_len == 1u64 && context.outgoing_slots[0u64].argument_index == 3u32);
+    assert_true(context.state.local_slot_len == 2u64);
+    assert_true(context.state.normalized_len == 1u64 && context.normalized[0u64].boundary_id == 88u64);
+    assert_true(context.state.scalar_def_len == 1u64 && context.scalar_definitions[0u64].value_id == 60u64);
     // Exact instruction sequence: MaterializeI64, TrappingSub, FrameAddress(prepare), SaveFloatingControl,
     // NormalizedForeignCall (with GPR pos1, GPR pos2, Float pos0, scalar_ptr), RestoreFloatingControl,
     // FrameAddress(load), LoadBytes, IntegerCarrierTransfer (NOT IncomingFloatTransfer because indirect_scalar).
-    assert_true(builder_state.inst_len == 9u64);
-    assert_true(inst_kind_eq(instructions[0u64].kind, |call_lowering|::CallInstKind::MaterializeI64) && instructions[0u64].aux_u64 == 1024u64);
-    assert_true(inst_kind_eq(instructions[1u64].kind, |call_lowering|::CallInstKind::TrappingSub));
-    assert_true(inst_kind_eq(instructions[2u64].kind, |call_lowering|::CallInstKind::FrameAddress));
-    assert_true(inst_kind_eq(instructions[3u64].kind, |call_lowering|::CallInstKind::SaveFloatingControl));
-    assert_true(inst_kind_eq(instructions[4u64].kind, |call_lowering|::CallInstKind::NormalizedForeignCall) && instructions[4u64].operand_count == 4u8);
-    assert_true(instructions[4u64].operands[0u64].vreg == 0u64 && instructions[4u64].operands[1u64].vreg == 2u64 && instructions[4u64].operands[2u64].vreg == 1u64);
-    assert_true(inst_kind_eq(instructions[5u64].kind, |call_lowering|::CallInstKind::RestoreFloatingControl));
-    assert_true(inst_kind_eq(instructions[6u64].kind, |call_lowering|::CallInstKind::FrameAddress));
-    assert_true(inst_kind_eq(instructions[7u64].kind, |call_lowering|::CallInstKind::LoadBytes) && instructions[7u64].aux_u64 == 8u64);
-    assert_true(inst_kind_eq(instructions[8u64].kind, |call_lowering|::CallInstKind::IntegerCarrierTransfer));
+    assert_true(context.state.inst_len == 9u64);
+    assert_true((context.instructions[0u64].kind in |call_lowering|::CallInstKind::MaterializeI64) && context.instructions[0u64].aux_u64 == 1024u64);
+    assert_true(context.instructions[1u64].kind in |call_lowering|::CallInstKind::TrappingSub);
+    assert_true(context.instructions[2u64].kind in |call_lowering|::CallInstKind::FrameAddress);
+    assert_true(context.instructions[3u64].kind in |call_lowering|::CallInstKind::SaveFloatingControl);
+    assert_true((context.instructions[4u64].kind in |call_lowering|::CallInstKind::NormalizedForeignCall) && context.instructions[4u64].operand_count == 4u8);
+    assert_true(context.instructions[4u64].operands[0u64].vreg == 0u64 && context.instructions[4u64].operands[1u64].vreg == 2u64 && context.instructions[4u64].operands[2u64].vreg == 1u64);
+    assert_true(context.instructions[5u64].kind in |call_lowering|::CallInstKind::RestoreFloatingControl);
+    assert_true(context.instructions[6u64].kind in |call_lowering|::CallInstKind::FrameAddress);
+    assert_true((context.instructions[7u64].kind in |call_lowering|::CallInstKind::LoadBytes) && context.instructions[7u64].aux_u64 == 8u64);
+    assert_true(context.instructions[8u64].kind in |call_lowering|::CallInstKind::IntegerCarrierTransfer);
 }
 
 public machine test_tail_call_provenance_and_promotion()
@@ -858,82 +433,68 @@ public machine test_tail_call_provenance_and_promotion()
     crashes? Trap
 {
     // 1. Exact Rust test: relocated_operation_work_moves_with_operation_to_preceding_instruction.
-    mutable call_prov: |call_lowering|::CallProv = |call_lowering|::empty_call_prov();
-    call_prov.op_count = 1u8;
-    call_prov.ops[0u64] = 1u64;
-    call_prov.work_count = 1u8;
-    call_prov.work[0u64] = |call_lowering|::CallWorkSettlement {
-        site_kind: |call_lowering|::CallWorkSiteKind::Operation,
-        site_id: 1u64,
-        units: 1u32
-    };
+    mutable call_provenance: |call_lowering|::CallProv = |call_lowering|::empty_call_prov();
+    call_provenance.op_count = 1u8;
+    call_provenance.ops[0u64] = 1u64;
+    call_provenance.work_count = 1u8;
+    call_provenance.work[0u64] = |support|::unit_work_settlement(|call_lowering|::CallWorkSiteKind::Operation, 1u64);
 
-    mutable ret_prov: |call_lowering|::CallProv = |call_lowering|::empty_call_prov();
-    ret_prov.op_count = 1u8;
-    ret_prov.ops[0u64] = 2u64;
-    ret_prov.edge_count = 1u8;
-    ret_prov.edges[0u64] = 7u64;
-    ret_prov.work_count = 2u8;
-    ret_prov.work[0u64] = |call_lowering|::CallWorkSettlement {
-        site_kind: |call_lowering|::CallWorkSiteKind::Operation,
-        site_id: 2u64,
-        units: 1u32
-    };
-    ret_prov.work[1u64] = |call_lowering|::CallWorkSettlement {
-        site_kind: |call_lowering|::CallWorkSiteKind::Edge,
-        site_id: 7u64,
-        units: 1u32
-    };
+    mutable return_provenance: |call_lowering|::CallProv = |call_lowering|::empty_call_prov();
+    return_provenance.op_count = 1u8;
+    return_provenance.ops[0u64] = 2u64;
+    return_provenance.edge_count = 1u8;
+    return_provenance.edges[0u64] = 7u64;
+    return_provenance.work_count = 2u8;
+    return_provenance.work[0u64] = |support|::unit_work_settlement(|call_lowering|::CallWorkSiteKind::Operation, 2u64);
+    return_provenance.work[1u64] = |support|::unit_work_settlement(|call_lowering|::CallWorkSiteKind::Edge, 7u64);
 
-    mutable previous_prov: |call_lowering|::CallProv = |call_lowering|::empty_call_prov();
-    previous_prov.op_count = 1u8;
-    previous_prov.ops[0u64] = 3u64;
-    previous_prov.work_count = 1u8;
-    previous_prov.work[0u64] = |call_lowering|::CallWorkSettlement {
-        site_kind: |call_lowering|::CallWorkSiteKind::Operation,
-        site_id: 3u64,
-        units: 1u32
-    };
+    mutable previous_provenance: |call_lowering|::CallProv = |call_lowering|::empty_call_prov();
+    previous_provenance.op_count = 1u8;
+    previous_provenance.ops[0u64] = 3u64;
+    previous_provenance.work_count = 1u8;
+    previous_provenance.work[0u64] = |support|::unit_work_settlement(|call_lowering|::CallWorkSiteKind::Operation, 3u64);
 
-    mutable extras: [|call_lowering|::CallProv; 2] = [ret_prov, |call_lowering|::empty_call_prov()];
-    let part: |call_lowering|::PartitionedTailProv = |call_lowering|::partition_tail_provenance(call_prov, 1u64, @mutable extras[..], 1u64);
-    assert_true(part.ok);
-    assert_true(part.tail.op_count == 1u8 && part.tail.ops[0u64] == 1u64);
-    assert_true(part.tail.edge_count == 1u8 && part.tail.edges[0u64] == 7u64);
-    assert_true(|call_lowering|::work_settles_only_claimed_sites(part.tail));
-    assert_true(part.relocated_op_count == 1u8 && part.relocated_ops[0u64] == 2u64);
-    assert_true(part.relocated_work_count == 1u8 && part.relocated_work[0u64].site_id == 2u64);
+    mutable extra_provenance: [|call_lowering|::CallProv; 2] = [return_provenance, |call_lowering|::empty_call_prov()];
+    let partitioned: |call_lowering|::PartitionedTailProv = |call_lowering|::partition_tail_provenance(
+        call_provenance,
+        1u64,
+        @mutable extra_provenance[..],
+        1u64
+    );
+    assert_true(partitioned.ok);
+    assert_true(partitioned.tail.op_count == 1u8 && partitioned.tail.ops[0u64] == 1u64);
+    assert_true(partitioned.tail.edge_count == 1u8 && partitioned.tail.edges[0u64] == 7u64);
+    assert_true(|call_lowering|::work_settles_only_claimed_sites(partitioned.tail));
+    assert_true(partitioned.relocated_op_count == 1u8 && partitioned.relocated_ops[0u64] == 2u64);
+    assert_true(partitioned.relocated_work_count == 1u8 && partitioned.relocated_work[0u64].site_id == 2u64);
 
-    let attached: |call_lowering|::AttachProvResult = |call_lowering|::attach_relocated_provenance(previous_prov, part);
+    let attached: |call_lowering|::AttachProvResult = |call_lowering|::attach_relocated_provenance(previous_provenance, partitioned);
     assert_true(attached.ok);
     assert_true(attached.prov.op_count == 2u8 && attached.prov.ops[0u64] == 3u64 && attached.prov.ops[1u64] == 2u64);
     assert_true(|call_lowering|::work_settles_only_claimed_sites(attached.prov));
 
     // 2. Exact Rust test: duplicate_edge_work_settlement_is_rejected.
-    mutable dup_call: |call_lowering|::CallProv = |call_lowering|::empty_call_prov();
-    dup_call.op_count = 1u8;
-    dup_call.ops[0u64] = 1u64;
-    dup_call.edge_count = 1u8;
-    dup_call.edges[0u64] = 5u64;
-    dup_call.work_count = 1u8;
-    dup_call.work[0u64] = |call_lowering|::CallWorkSettlement {
-        site_kind: |call_lowering|::CallWorkSiteKind::Edge,
-        site_id: 5u64,
-        units: 1u32
-    };
+    mutable duplicate_call_provenance: |call_lowering|::CallProv = |call_lowering|::empty_call_prov();
+    duplicate_call_provenance.op_count = 1u8;
+    duplicate_call_provenance.ops[0u64] = 1u64;
+    duplicate_call_provenance.edge_count = 1u8;
+    duplicate_call_provenance.edges[0u64] = 5u64;
+    duplicate_call_provenance.work_count = 1u8;
+    duplicate_call_provenance.work[0u64] = |support|::unit_work_settlement(|call_lowering|::CallWorkSiteKind::Edge, 5u64);
 
-    mutable dup_ret: |call_lowering|::CallProv = |call_lowering|::empty_call_prov();
-    dup_ret.edge_count = 1u8;
-    dup_ret.edges[0u64] = 5u64;
-    dup_ret.work_count = 1u8;
-    dup_ret.work[0u64] = |call_lowering|::CallWorkSettlement {
-        site_kind: |call_lowering|::CallWorkSiteKind::Edge,
-        site_id: 5u64,
-        units: 1u32
-    };
-    extras[0u64] = dup_ret;
-    let bad_part: |call_lowering|::PartitionedTailProv = |call_lowering|::partition_tail_provenance(dup_call, 1u64, @mutable extras[..], 1u64);
-    assert_true(!bad_part.ok);
+    mutable duplicate_return_provenance: |call_lowering|::CallProv = |call_lowering|::empty_call_prov();
+    duplicate_return_provenance.edge_count = 1u8;
+    duplicate_return_provenance.edges[0u64] = 5u64;
+    duplicate_return_provenance.work_count = 1u8;
+    duplicate_return_provenance.work[0u64] = |support|::unit_work_settlement(|call_lowering|::CallWorkSiteKind::Edge, 5u64);
+    extra_provenance[0u64] = duplicate_return_provenance;
+    let rejected_partition: |call_lowering|::PartitionedTailProv = |call_lowering|::partition_tail_provenance(
+        duplicate_call_provenance,
+        1u64,
+        @mutable extra_provenance[..],
+        1u64
+    );
+    assert_true(!rejected_partition.ok);
 
     // 3. End-to-end promote_tail_calls:
     //    Block 0: [0: Other(op 3), 1: CallScalar(v0 -> v1, op 1), 2: CopyI64(v1 -> v2)] + ReturnScalar(v2, op 2 + edge 7)
@@ -942,7 +503,7 @@ public machine test_tail_call_provenance_and_promotion()
     instructions[0u64] = |call_lowering|::empty_call_inst();
     instructions[0u64].id = 0u64;
     instructions[0u64].kind = |call_lowering|::CallInstKind::Other;
-    instructions[0u64].prov = previous_prov;
+    instructions[0u64].prov = previous_provenance;
 
     instructions[1u64] = |call_lowering|::empty_call_inst();
     instructions[1u64].id = 1u64;
@@ -951,103 +512,34 @@ public machine test_tail_call_provenance_and_promotion()
     instructions[1u64].callee_id = 55u64;
     instructions[1u64].key = 100u32;
     instructions[1u64].operand_count = 2u8;
-    instructions[1u64].operands[0u64] = |call_lowering|::CallOperand {
-        vreg: 0u64,
-        access: |call_lowering|::CallOperandAccess::Use,
-        reg_class: |call_lowering|::CallVregClass::Gpr64,
-        fixed_view: 0u32
-    };
-    instructions[1u64].operands[1u64] = |call_lowering|::CallOperand {
-        vreg: 1u64,
-        access: |call_lowering|::CallOperandAccess::Def,
-        reg_class: |call_lowering|::CallVregClass::Gpr64,
-        fixed_view: 0u32
-    };
-    instructions[1u64].prov = call_prov;
+    instructions[1u64].operands[0u64] = |support|::gpr64_operand(0u64, |call_lowering|::CallOperandAccess::Use);
+    instructions[1u64].operands[1u64] = |support|::gpr64_operand(1u64, |call_lowering|::CallOperandAccess::Def);
+    instructions[1u64].prov = call_provenance;
 
     instructions[2u64] = |call_lowering|::empty_call_inst();
     instructions[2u64].id = 2u64;
     instructions[2u64].kind = |call_lowering|::CallInstKind::CopyI64;
     instructions[2u64].operand_count = 2u8;
-    instructions[2u64].operands[0u64] = |call_lowering|::CallOperand {
-        vreg: 1u64,
-        access: |call_lowering|::CallOperandAccess::Use,
-        reg_class: |call_lowering|::CallVregClass::Gpr64,
-        fixed_view: 0u32
-    };
-    instructions[2u64].operands[1u64] = |call_lowering|::CallOperand {
-        vreg: 2u64,
-        access: |call_lowering|::CallOperandAccess::Def,
-        reg_class: |call_lowering|::CallVregClass::Gpr64,
-        fixed_view: 0u32
-    };
+    instructions[2u64].operands[0u64] = |support|::gpr64_operand(1u64, |call_lowering|::CallOperandAccess::Use);
+    instructions[2u64].operands[1u64] = |support|::gpr64_operand(2u64, |call_lowering|::CallOperandAccess::Def);
     instructions[2u64].prov = |call_lowering|::empty_call_prov();
 
-    mutable ret_instruction: |call_lowering|::CallInst = |call_lowering|::empty_call_inst();
-    ret_instruction.id = 3u64;
-    ret_instruction.kind = |call_lowering|::CallInstKind::ReturnScalar;
-    ret_instruction.operand_count = 1u8;
-    ret_instruction.operands[0u64] = |call_lowering|::CallOperand {
-        vreg: 2u64,
-        access: |call_lowering|::CallOperandAccess::Use,
-        reg_class: |call_lowering|::CallVregClass::Gpr64,
-        fixed_view: 0u32
-    };
-    ret_instruction.prov = ret_prov;
+    mutable return_instruction: |call_lowering|::CallInst = |call_lowering|::empty_call_inst();
+    return_instruction.id = 3u64;
+    return_instruction.kind = |call_lowering|::CallInstKind::ReturnScalar;
+    return_instruction.operand_count = 1u8;
+    return_instruction.operands[0u64] = |support|::gpr64_operand(2u64, |call_lowering|::CallOperandAccess::Use);
+    return_instruction.prov = return_provenance;
 
-    mutable blocks: [|call_lowering|::TailBlockDesc; 1];
-    blocks[0u64] = |call_lowering|::TailBlockDesc {
-        block_id: 0u64,
-        inst_start: 0u64,
-        inst_len: 3u64,
-        term_kind: |call_lowering|::CallTermKind::Return,
-        term_inst: ret_instruction,
-        psi_return_edge: 7u64
-    };
-
-    mutable contracts: [|call_lowering|::CallContractRecord; 1];
-    contracts[0u64] = |call_lowering|::CallContractRecord {
-        inst_id: 1u64,
-        owner_site_kind: |call_dispatch_model|::SITE_OPERATION,
-        owner_op: 1u64,
-        callee_id: 55u64,
-        target_kind: |call_lowering|::CallTargetKind::Machine,
-        origin_authored: true,
-        is_native_policy: true,
-        has_suspension: false,
-        has_crash_conts: false,
-        has_structural_result: false,
-        params_regs_only: true,
-        has_result_placement: true,
-        result_matches_caller: true,
-        result_single_reg_at_zero: true,
-        tail_key: 777u32,
-        has_tail_key: true,
-        tail_expected_inputs: 1u8,
-        tail_operands_match: true,
-        effect_id: 1u64,
-        ownership_count: 0u64
-    };
-
+    mutable blocks: [|call_lowering|::TailBlockDesc; 1] = [|call_lowering|::TailBlockDesc { block_id: 0u64, inst_start: 0u64, inst_len: 3u64, term_kind: |call_lowering|::CallTermKind::Return, term_inst: return_instruction, psi_return_edge: 7u64 }];
+    mutable contracts: [|call_lowering|::CallContractRecord; 1] = [|call_lowering|::CallContractRecord { inst_id: 1u64, owner_site_kind: |call_dispatch_model|::SITE_OPERATION, owner_op: 1u64, callee_id: 55u64, target_kind: |call_lowering|::CallTargetKind::Machine, origin_authored: true, is_native_policy: true, params_regs_only: true, has_result_placement: true, result_matches_caller: true, result_single_reg_at_zero: true, tail_key: 777u32, has_tail_key: true, tail_expected_inputs: 1u8, tail_operands_match: true, effect_id: 1u64,.. }];
     mutable memory_accesses: [|call_lowering|::CallMemAccess; 1];
-    mutable settlements: [|call_lowering|::TailBoundarySettlement; 1];
-    settlements[0u64] = |call_lowering|::TailBoundarySettlement { block_id: 0u64, instruction_index: 1u64 };
+    mutable settlements: [|call_lowering|::TailBoundarySettlement; 1] = [|call_lowering|::TailBoundarySettlement { block_id: 0u64, instruction_index: 1u64 }];
     mutable use_counts: [u32; 4];
 
     // Blocked when a boundary settlement exists at call_idx.
     let blocked: u64 = |call_lowering|::promote_tail_calls(
-        |call_lowering|::TailPromoteConfig {
-            has_hardware_entry: false,
-            local_slot_count: 0u64,
-            has_structural_result: false,
-            is_native_policy: true,
-            caller_params_regs_only: true,
-            block_count: 1u64,
-            vreg_count: 4u64,
-            contract_count: 1u64,
-            mem_access_count: 0u64,
-            boundary_settlement_count: 1u64
-        },
+        |support|::tail_promote_config(1u64),
         @mutable blocks[..],
         @mutable instructions[..],
         3u64,
@@ -1060,18 +552,7 @@ public machine test_tail_call_provenance_and_promotion()
 
     // Without blocking settlement, tail call promotes cleanly!
     let promoted: u64 = |call_lowering|::promote_tail_calls(
-        |call_lowering|::TailPromoteConfig {
-            has_hardware_entry: false,
-            local_slot_count: 0u64,
-            has_structural_result: false,
-            is_native_policy: true,
-            caller_params_regs_only: true,
-            block_count: 1u64,
-            vreg_count: 4u64,
-            contract_count: 1u64,
-            mem_access_count: 0u64,
-            boundary_settlement_count: 0u64
-        },
+        |support|::tail_promote_config(0u64),
         @mutable blocks[..],
         @mutable instructions[..],
         3u64,
@@ -1082,209 +563,126 @@ public machine test_tail_call_provenance_and_promotion()
     );
     assert_true(promoted == 1u64);
     assert_true(blocks[0u64].inst_len == 1u64);
-    assert_true(inst_kind_eq(blocks[0u64].term_inst.kind, |call_lowering|::CallInstKind::TailCall));
+    assert_true(blocks[0u64].term_inst.kind in |call_lowering|::CallInstKind::TailCall);
     assert_true(blocks[0u64].term_inst.key == 777u32 && blocks[0u64].term_inst.operand_count == 1u8);
     assert_true(instructions[0u64].prov.op_count == 2u8 && instructions[0u64].prov.ops[1u64] == 2u64);
-}
-
-machine agg_kind_tag(
-    key: |aggregate_abi_lowering|::AggInstKind
-) -> u64 {
-    transition key {
-        |aggregate_abi_lowering|::AggInstKind::FrameAddrLocal -> 1u64,
-        |aggregate_abi_lowering|::AggInstKind::FrameAddrIncoming -> 2u64,
-        |aggregate_abi_lowering|::AggInstKind::FrameAddrOutgoing -> 3u64,
-        |aggregate_abi_lowering|::AggInstKind::AddressOffset -> 4u64,
-        |aggregate_abi_lowering|::AggInstKind::MaterializeI64 -> 5u64,
-        |aggregate_abi_lowering|::AggInstKind::CopyI64 -> 6u64,
-        |aggregate_abi_lowering|::AggInstKind::PackedCopy128Reg -> 7u64,
-        |aggregate_abi_lowering|::AggInstKind::LoadScalar -> 8u64,
-        |aggregate_abi_lowering|::AggInstKind::LoadPacked -> 9u64,
-        |aggregate_abi_lowering|::AggInstKind::PackedLoad128 -> 10u64,
-        |aggregate_abi_lowering|::AggInstKind::PackedLoad256 -> 11u64,
-        |aggregate_abi_lowering|::AggInstKind::StoreScalar -> 12u64,
-        |aggregate_abi_lowering|::AggInstKind::StorePacked -> 13u64,
-        |aggregate_abi_lowering|::AggInstKind::Store64Slot -> 14u64,
-        |aggregate_abi_lowering|::AggInstKind::PackedStore128 -> 15u64,
-        |aggregate_abi_lowering|::AggInstKind::PackedStore256 -> 16u64,
-        |aggregate_abi_lowering|::AggInstKind::CopyBytes -> 17u64,
-        |aggregate_abi_lowering|::AggInstKind::WrappingShiftRightU64 -> 18u64,
-        |aggregate_abi_lowering|::AggInstKind::BitwiseAndI64 -> 19u64,
-        |aggregate_abi_lowering|::AggInstKind::IntegerCarrierTransfer -> 20u64,
-        |aggregate_abi_lowering|::AggInstKind::OutgoingFloatTransfer -> 21u64,
-        |aggregate_abi_lowering|::AggInstKind::CleanupCall -> 22u64,
-        |aggregate_abi_lowering|::AggInstKind::IndirectReturnCopy -> 23u64,
-        |aggregate_abi_lowering|::AggInstKind::ReturnUnit -> 24u64,
-        |aggregate_abi_lowering|::AggInstKind::ReturnScalar -> 25u64,
-        |aggregate_abi_lowering|::AggInstKind::ReturnAggregate -> 26u64
-    }
-}
-
-machine count_agg_kind_loop(
-    instructions: @[|aggregate_abi_lowering|::AggInst],
-    index: u64,
-    end: u64,
-    target_tag: u64,
-    accumulator: u64
-) -> u64
-    requires index <= end
-    requires end <= instructions.length
-    terminates by end - index
-{
-    let outcome: u64 = match index >= end {
-        true -> accumulator,
-        false -> {
-            let instruction: |aggregate_abi_lowering|::AggInst = instructions[index];
-            let next_acc: u64 = match agg_kind_tag(instruction.kind) == target_tag && accumulator < 1000000u64 {
-                true -> accumulator + 1u64,
-                false -> accumulator
-            };
-            count_agg_kind_loop(instructions, index + 1u64, end, target_tag, next_acc)
-        }
-    };
-    outcome
-}
-
-machine count_agg_kind(
-    instructions: @[|aggregate_abi_lowering|::AggInst],
-    start: u64,
-    end: u64,
-    target: |aggregate_abi_lowering|::AggInstKind
-) -> u64 {
-    let outcome: u64 = match start <= end && end <= instructions.length {
-        true -> count_agg_kind_loop(instructions, start, end, agg_kind_tag(target), 0u64),
-        false -> 0u64
-    };
-    outcome
-}
-
-machine default_agg_caps(
-    arch: |aggregate_abi_lowering|::AggArch,
-    policy: |aggregate_abi_lowering|::AggCallingPolicy
-) -> |aggregate_abi_lowering|::AggCapabilities {
-    |aggregate_abi_lowering|::AggCapabilities {
-        arch: arch,
-        policy: policy,
-        allow_vector128_copy: true,
-        has_copy_bytes: true,
-        has_packed_load_128: true,
-        has_packed_store_128: true,
-        has_packed_copy_128: true,
-        has_packed_load_256: true,
-        has_packed_store_256: true,
-        has_load_packed: true,
-        has_store_packed: true,
-        has_return_aggregate_keys: true,
-        accepts_stack_parameters: true
-    }
 }
 
 public machine test_aggregate_memory_scalar_stack_and_return_lowering()
     satisfies CallMarshalingAndDispatchTests::run
     crashes? Trap
 {
-    mutable st: |aggregate_abi_lowering|::AggState = |aggregate_abi_lowering|::init_agg_state(default_agg_caps(
+    let system_v_caps: |aggregate_abi_lowering|::AggCapabilities = |support|::default_aggregate_capabilities(
         |aggregate_abi_lowering|::AggArch::X86_64,
         |aggregate_abi_lowering|::AggCallingPolicy::SystemV
-    ));
-    mutable insts: [|aggregate_abi_lowering|::AggInst; 64];
-    mutable registers: [|aggregate_abi_lowering|::AggRegRecord; 64];
-    mutable mems: [|aggregate_abi_lowering|::AggMemAccess; 32];
-    mutable out_slots: [|aggregate_abi_lowering|::AggOutgoingSlot; 16];
-    mutable scalar_defs: [|aggregate_abi_lowering|::AggScalarDef; 16];
-    mutable local_slots: [|aggregate_abi_lowering|::AggLocalSlot; 8];
-    mutable pointers: [|aggregate_abi_lowering|::AggPlacePointer; 8];
-    mutable fragments: [|aggregate_abi_lowering|::AggFragment; 8];
-    mutable locs: [|aggregate_abi_lowering|::AggLocationSpec; 4];
-    mutable out_regs: [u64; 4];
+    );
+    mutable context: |support|::AggregateAbiContext;
+    context.state = |aggregate_abi_lowering|::init_agg_state(system_v_caps);
 
     // 1. aggregate_memory: 1/2/4/8 scalar, 3/5/6/7 packed (allocates PackedScratch), 16B Packed128.
-    assert_true(|aggregate_abi_lowering|::emit_aggregate_load(@mutable st, @mutable insts[..], @mutable registers[..], 10u64, 11u64, 0u64, 4u64));
-    assert_true(|aggregate_abi_lowering|::emit_aggregate_load(@mutable st, @mutable insts[..], @mutable registers[..], 10u64, 12u64, 4u64, 3u64));
-    assert_true(|aggregate_abi_lowering|::emit_aggregate_load(@mutable st, @mutable insts[..], @mutable registers[..], 10u64, 13u64, 8u64, 16u64));
-    assert_true(|aggregate_abi_lowering|::emit_aggregate_store(@mutable st, @mutable insts[..], @mutable registers[..], 20u64, 11u64, 0u64, 8u64));
-    assert_true(|aggregate_abi_lowering|::emit_aggregate_store(@mutable st, @mutable insts[..], @mutable registers[..], 20u64, 12u64, 8u64, 5u64));
-    assert_true(|aggregate_abi_lowering|::emit_aggregate_store(@mutable st, @mutable insts[..], @mutable registers[..], 20u64, 13u64, 16u64, 16u64));
-    assert_true(st.inst_len == 6u64 && st.reg_len == 2u64);
-    assert_true(count_agg_kind(@insts[..], 0u64, st.inst_len, |aggregate_abi_lowering|::AggInstKind::LoadScalar) == 1u64);
-    assert_true(count_agg_kind(@insts[..], 0u64, st.inst_len, |aggregate_abi_lowering|::AggInstKind::LoadPacked) == 1u64);
-    assert_true(count_agg_kind(@insts[..], 0u64, st.inst_len, |aggregate_abi_lowering|::AggInstKind::PackedLoad128) == 1u64);
-    assert_true(count_agg_kind(@insts[..], 0u64, st.inst_len, |aggregate_abi_lowering|::AggInstKind::StoreScalar) == 1u64);
-    assert_true(count_agg_kind(@insts[..], 0u64, st.inst_len, |aggregate_abi_lowering|::AggInstKind::StorePacked) == 1u64);
-    assert_true(count_agg_kind(@insts[..], 0u64, st.inst_len, |aggregate_abi_lowering|::AggInstKind::PackedStore128) == 1u64);
+    assert_true(|aggregate_abi_lowering|::emit_aggregate_load(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.registers[..],
+        10u64,
+        11u64,
+        0u64,
+        4u64
+    ));
+    assert_true(|aggregate_abi_lowering|::emit_aggregate_load(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.registers[..],
+        10u64,
+        12u64,
+        4u64,
+        3u64
+    ));
+    assert_true(|aggregate_abi_lowering|::emit_aggregate_load(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.registers[..],
+        10u64,
+        13u64,
+        8u64,
+        16u64
+    ));
+    assert_true(|aggregate_abi_lowering|::emit_aggregate_store(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.registers[..],
+        20u64,
+        11u64,
+        0u64,
+        8u64
+    ));
+    assert_true(|aggregate_abi_lowering|::emit_aggregate_store(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.registers[..],
+        20u64,
+        12u64,
+        8u64,
+        5u64
+    ));
+    assert_true(|aggregate_abi_lowering|::emit_aggregate_store(
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.registers[..],
+        20u64,
+        13u64,
+        16u64,
+        16u64
+    ));
+    assert_true(context.state.inst_len == 6u64 && context.state.reg_len == 2u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, 0u64, |aggregate_abi_lowering|::AggInstKind::LoadScalar) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, 0u64, |aggregate_abi_lowering|::AggInstKind::LoadPacked) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, 0u64, |aggregate_abi_lowering|::AggInstKind::PackedLoad128) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, 0u64, |aggregate_abi_lowering|::AggInstKind::StoreScalar) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, 0u64, |aggregate_abi_lowering|::AggInstKind::StorePacked) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, 0u64, |aggregate_abi_lowering|::AggInstKind::PackedStore128) == 1u64);
 
     // Unsupported 9-byte width fails closed.
-    mutable bad_st: |aggregate_abi_lowering|::AggState = |aggregate_abi_lowering|::init_agg_state(default_agg_caps(
-        |aggregate_abi_lowering|::AggArch::X86_64,
-        |aggregate_abi_lowering|::AggCallingPolicy::SystemV
+    mutable rejected_state: |aggregate_abi_lowering|::AggState = |aggregate_abi_lowering|::init_agg_state(system_v_caps);
+    assert_true(!|aggregate_abi_lowering|::emit_aggregate_load(
+        @mutable rejected_state,
+        @mutable context.instructions[..],
+        @mutable context.registers[..],
+        10u64,
+        11u64,
+        0u64,
+        9u64
     ));
-    assert_true(!|aggregate_abi_lowering|::emit_aggregate_load(@mutable bad_st, @mutable insts[..], @mutable registers[..], 10u64, 11u64, 0u64, 9u64));
-    assert_true(bad_st.error_code == |aggregate_abi_lowering|::AGG_ERR_CUSTODY);
+    assert_true(rejected_state.error_code == |aggregate_abi_lowering|::AGG_ERR_CUSTODY);
 
     // 2. scalar_stack: entry for signed i16 (normalizes), sub-carrier u12 (normalizes), u64 (no transfer),
     //    followed by outgoing scalar stack invocation argument.
-    let stack_base: u64 = st.inst_len;
-    let params: [|aggregate_abi_lowering|::ScalarStackEntrySpec; 3] = [
-        |aggregate_abi_lowering|::ScalarStackEntrySpec {
-            parameter_index: 6u64,
-            value_id: 100u64,
-            is_required: true,
-            is_stack_placed: true,
-            shape_matches: true,
-            call_plan_matches: true,
-            abi_stack_byte_offset: 0u64,
-            byte_size: 2u64,
-            is_integer: true,
-            int_bits: 16u64,
-            int_signed: true
-        },
-        |aggregate_abi_lowering|::ScalarStackEntrySpec {
-            parameter_index: 7u64,
-            value_id: 101u64,
-            is_required: true,
-            is_stack_placed: true,
-            shape_matches: true,
-            call_plan_matches: true,
-            abi_stack_byte_offset: 8u64,
-            byte_size: 2u64,
-            is_integer: true,
-            int_bits: 12u64,
-            int_signed: false
-        },
-        |aggregate_abi_lowering|::ScalarStackEntrySpec {
-            parameter_index: 8u64,
-            value_id: 102u64,
-            is_required: true,
-            is_stack_placed: true,
-            shape_matches: true,
-            call_plan_matches: true,
-            abi_stack_byte_offset: 16u64,
-            byte_size: 8u64,
-            is_integer: true,
-            int_bits: 64u64,
-            int_signed: false
-        }
+    let stack_base: u64 = context.state.inst_len;
+    let stack_parameters: [|aggregate_abi_lowering|::ScalarStackEntrySpec; 3] = [
+        |support|::scalar_stack_entry_spec(6u64, 100u64, true, 0u64, 2u64, 16u64, true),
+        |support|::scalar_stack_entry_spec(7u64, 101u64, true, 8u64, 2u64, 12u64, false),
+        |support|::scalar_stack_entry_spec(8u64, 102u64, true, 16u64, 8u64, 64u64, false)
     ];
     assert_true(|aggregate_abi_lowering|::emit_scalar_stack_entry(
-        @mutable st,
-        @mutable insts[..],
-        @mutable registers[..],
-        @mutable scalar_defs[..],
-        @params[..]
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.registers[..],
+        @mutable context.scalar_definitions[..],
+        @stack_parameters[..]
     ));
-    assert_true(st.scalar_def_len == 3u64);
-    assert_true(count_agg_kind(@insts[..], stack_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::FrameAddrIncoming) == 3u64);
-    assert_true(count_agg_kind(@insts[..], stack_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::LoadScalar) == 3u64);
-    assert_true(count_agg_kind(@insts[..], stack_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::IntegerCarrierTransfer) == 2u64);
+    assert_true(context.state.scalar_def_len == 3u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, stack_base, |aggregate_abi_lowering|::AggInstKind::FrameAddrIncoming) == 3u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, stack_base, |aggregate_abi_lowering|::AggInstKind::LoadScalar) == 3u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, stack_base, |aggregate_abi_lowering|::AggInstKind::IntegerCarrierTransfer) == 2u64);
 
     // Outgoing scalar stack invocation argument for value 102 (8B align 8).
-    let out_base: u64 = st.inst_len;
+    let outgoing_base: u64 = context.state.inst_len;
     assert_true(|aggregate_abi_lowering|::emit_scalar_stack_invocation_argument(
-        @mutable st,
-        @mutable insts[..],
-        @mutable registers[..],
-        @mutable out_slots[..],
-        @scalar_defs[..],
+        @mutable context.state,
+        @mutable context.instructions[..],
+        @mutable context.registers[..],
+        @mutable context.outgoing_slots[..],
+        @context.scalar_definitions[..],
         77u64,
         6u64,
         102u64,
@@ -1293,547 +691,331 @@ public machine test_aggregate_memory_scalar_stack_and_return_lowering()
         8u64,
         8u64
     ));
-    assert_true(st.out_slot_len == 1u64);
-    assert_true(count_agg_kind(@insts[..], out_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::FrameAddrOutgoing) == 1u64);
-    assert_true(count_agg_kind(@insts[..], out_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::StoreScalar) == 1u64);
+    assert_true(context.state.out_slot_len == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, outgoing_base, |aggregate_abi_lowering|::AggInstKind::FrameAddrOutgoing) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, outgoing_base, |aggregate_abi_lowering|::AggInstKind::StoreScalar) == 1u64);
 
     // Shape mismatch on scalar stack entry fails closed.
-    let bad_param: [|aggregate_abi_lowering|::ScalarStackEntrySpec; 1] = [|aggregate_abi_lowering|::ScalarStackEntrySpec { parameter_index: 6u64, value_id: 109u64, is_required: true, is_stack_placed: true, shape_matches: false, call_plan_matches: true, abi_stack_byte_offset: 0u64, byte_size: 8u64, is_integer: true, int_bits: 64u64, int_signed: false }];
-    bad_st = |aggregate_abi_lowering|::init_agg_state(default_agg_caps(
-        |aggregate_abi_lowering|::AggArch::X86_64,
-        |aggregate_abi_lowering|::AggCallingPolicy::SystemV
-    ));
+    let mismatched_parameter: [|aggregate_abi_lowering|::ScalarStackEntrySpec; 1] = [|support|::scalar_stack_entry_spec(6u64, 109u64, false, 0u64, 8u64, 64u64, false)];
+    rejected_state = |aggregate_abi_lowering|::init_agg_state(system_v_caps);
     assert_true(!|aggregate_abi_lowering|::emit_scalar_stack_entry(
-        @mutable bad_st,
-        @mutable insts[..],
-        @mutable registers[..],
-        @mutable scalar_defs[..],
-        @bad_param[..]
+        @mutable rejected_state,
+        @mutable context.instructions[..],
+        @mutable context.registers[..],
+        @mutable context.scalar_definitions[..],
+        @mismatched_parameter[..]
     ));
 
     // 3. aggregate_return:
     // (a) Empty unit return with 1 cleanup call -> CleanupCall + ReturnUnit.
-    let r0_base: u64 = st.inst_len;
-    let first_register: |aggregate_abi_lowering|::AggregateReturnResult = |aggregate_abi_lowering|::emit_aggregate_return(
-        @mutable st,
-        @mutable insts[..],
-        @mutable registers[..],
-        @mutable mems[..],
-        @local_slots[0u64..0u64],
-        @pointers[0u64..0u64],
-        @fragments[0u64..0u64],
+    let unit_return_base: u64 = context.state.inst_len;
+    let unit_return: |aggregate_abi_lowering|::AggregateReturnResult = |support|::emit_aggregate_return_in_context(
+        @mutable context,
+        0u64,
+        0u64,
+        0u64,
         |aggregate_abi_lowering|::AggregateReturnSpec {
             place_id: 1u64,
             empty_return: true,
-            is_indirect: false,
-            is_vector128: false,
-            is_single_i64_register_shape: false,
-            shape_byte_size: 0u64,
             shape_alignment: 1u64,
-            has_candidate_slot: false,
-            candidate_slot_id: 0u64,
-            require_backing_when_missing: false,
-            cleanup_call_count: 1u64
+            cleanup_call_count: 1u64,
+            ..
         },
-        @locs[0u64..0u64],
-        @mutable out_regs[..]
+        0u64
     );
-    assert_true(first_register.ok && first_register.return_kind == |call_dispatch_model|::AGGREGATE_RETURN_UNIT && first_register.register_count == 0u64);
-    assert_true(count_agg_kind(@insts[..], r0_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::CleanupCall) == 1u64);
-    assert_true(count_agg_kind(@insts[..], r0_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::ReturnUnit) == 1u64);
+    assert_true(unit_return.ok && unit_return.return_kind == |call_dispatch_model|::AGGREGATE_RETURN_UNIT && unit_return.register_count == 0u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, unit_return_base, |aggregate_abi_lowering|::AggInstKind::CleanupCall) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, unit_return_base, |aggregate_abi_lowering|::AggInstKind::ReturnUnit) == 1u64);
 
     // (b) Indirect return backed by local slot -> FrameAddrLocal + IndirectReturnCopy + ReturnUnit.
-    local_slots[0u64] = |aggregate_abi_lowering|::AggLocalSlot { slot_id: 5u64, byte_size: 32u64, alignment: 8u64 };
-    let r1_base: u64 = st.inst_len;
-    let second_register: |aggregate_abi_lowering|::AggregateReturnResult = |aggregate_abi_lowering|::emit_aggregate_return(
-        @mutable st,
-        @mutable insts[..],
-        @mutable registers[..],
-        @mutable mems[..],
-        @local_slots[0u64..1u64],
-        @pointers[0u64..0u64],
-        @fragments[0u64..0u64],
+    context.local_slots[0u64] = |aggregate_abi_lowering|::AggLocalSlot { slot_id: 5u64, byte_size: 32u64, alignment: 8u64 };
+    let indirect_return_base: u64 = context.state.inst_len;
+    let indirect_return: |aggregate_abi_lowering|::AggregateReturnResult = |support|::emit_aggregate_return_in_context(
+        @mutable context,
+        1u64,
+        0u64,
+        0u64,
         |aggregate_abi_lowering|::AggregateReturnSpec {
             place_id: 2u64,
-            empty_return: false,
             is_indirect: true,
-            is_vector128: false,
-            is_single_i64_register_shape: false,
             shape_byte_size: 32u64,
             shape_alignment: 8u64,
             has_candidate_slot: true,
             candidate_slot_id: 5u64,
             require_backing_when_missing: true,
-            cleanup_call_count: 0u64
+            ..
         },
-        @locs[0u64..0u64],
-        @mutable out_regs[..]
+        0u64
     );
-    assert_true(second_register.ok && second_register.return_kind == |call_dispatch_model|::AGGREGATE_RETURN_INDIRECT);
-    assert_true(count_agg_kind(@insts[..], r1_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::FrameAddrLocal) == 1u64);
-    assert_true(count_agg_kind(@insts[..], r1_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::IndirectReturnCopy) == 1u64);
-    assert_true(count_agg_kind(@insts[..], r1_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::ReturnUnit) == 1u64);
+    assert_true(indirect_return.ok && indirect_return.return_kind == |call_dispatch_model|::AGGREGATE_RETURN_INDIRECT);
+    assert_true(|support|::count_aggregate_kind_since(@context, indirect_return_base, |aggregate_abi_lowering|::AggInstKind::FrameAddrLocal) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, indirect_return_base, |aggregate_abi_lowering|::AggInstKind::IndirectReturnCopy) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, indirect_return_base, |aggregate_abi_lowering|::AggInstKind::ReturnUnit) == 1u64);
 
     // (c) Pointer-backed 16B Vector128 return with 1 cleanup call -> PackedLoad128 + CleanupCall + PackedCopy128Reg + ReturnAggregate.
-    pointers[0u64] = |aggregate_abi_lowering|::AggPlacePointer { place_id: 3u64, pointer_reg: 90u64 };
-    locs[0u64] = |aggregate_abi_lowering|::AggLocationSpec {
-        kind: |aggregate_abi_lowering|::AggLocKind::Register,
-        reg_bank: |aggregate_abi_lowering|::AggRegBank::FloatOrVec,
-        value_byte_offset: 0u64,
-        byte_size: 16u64,
-        stack_byte_offset: 0u64,
-        alignment: 16u64,
-        copy_stack_byte_offset: 0u64
-    };
-    let r2_base: u64 = st.inst_len;
-    let r2: |aggregate_abi_lowering|::AggregateReturnResult = |aggregate_abi_lowering|::emit_aggregate_return(
-        @mutable st,
-        @mutable insts[..],
-        @mutable registers[..],
-        @mutable mems[..],
-        @local_slots[0u64..0u64],
-        @pointers[0u64..1u64],
-        @fragments[0u64..0u64],
+    context.pointers[0u64] = |aggregate_abi_lowering|::AggPlacePointer { place_id: 3u64, pointer_reg: 90u64 };
+    context.locations[0u64] = |support|::register_location_spec(|aggregate_abi_lowering|::AggRegBank::FloatOrVec, 0u64, 16u64, 16u64);
+    let vector_return_base: u64 = context.state.inst_len;
+    let vector_return: |aggregate_abi_lowering|::AggregateReturnResult = |support|::emit_aggregate_return_in_context(
+        @mutable context,
+        0u64,
+        1u64,
+        0u64,
         |aggregate_abi_lowering|::AggregateReturnSpec {
             place_id: 3u64,
-            empty_return: false,
-            is_indirect: false,
             is_vector128: true,
-            is_single_i64_register_shape: false,
             shape_byte_size: 16u64,
             shape_alignment: 16u64,
-            has_candidate_slot: false,
-            candidate_slot_id: 0u64,
             require_backing_when_missing: true,
-            cleanup_call_count: 1u64
+            cleanup_call_count: 1u64,
+            ..
         },
-        @locs[0u64..1u64],
-        @mutable out_regs[..]
+        1u64
     );
-    assert_true(r2.ok && r2.return_kind == |call_dispatch_model|::AGGREGATE_RETURN_AGGREGATE && r2.register_count == 1u64);
-    assert_true(count_agg_kind(@insts[..], r2_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::PackedLoad128) == 1u64);
-    assert_true(count_agg_kind(@insts[..], r2_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::CleanupCall) == 1u64);
-    assert_true(count_agg_kind(@insts[..], r2_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::PackedCopy128Reg) == 1u64);
-    assert_true(count_agg_kind(@insts[..], r2_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::ReturnAggregate) == 1u64);
+    assert_true(vector_return.ok && vector_return.return_kind == |call_dispatch_model|::AGGREGATE_RETURN_AGGREGATE && vector_return.register_count == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, vector_return_base, |aggregate_abi_lowering|::AggInstKind::PackedLoad128) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, vector_return_base, |aggregate_abi_lowering|::AggInstKind::CleanupCall) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, vector_return_base, |aggregate_abi_lowering|::AggInstKind::PackedCopy128Reg) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, vector_return_base, |aggregate_abi_lowering|::AggInstKind::ReturnAggregate) == 1u64);
 
     // (d) Fragment-backed 1-register scalar return fallback (has_return_aggregate_keys=false) -> CopyI64 + ReturnScalar.
-    st.caps.has_return_aggregate_keys = false;
-    fragments[0u64] = |aggregate_abi_lowering|::AggFragment {
+    context.state.caps.has_return_aggregate_keys = false;
+    context.fragments[0u64] = |aggregate_abi_lowering|::AggFragment {
         place_id: 4u64,
         byte_offset: 0u64,
         byte_size: 8u64,
         register_id: 91u64,
         is_vector128: false
     };
-    locs[0u64] = |aggregate_abi_lowering|::AggLocationSpec {
-        kind: |aggregate_abi_lowering|::AggLocKind::Register,
-        reg_bank: |aggregate_abi_lowering|::AggRegBank::Gpr,
-        value_byte_offset: 0u64,
-        byte_size: 8u64,
-        stack_byte_offset: 0u64,
-        alignment: 8u64,
-        copy_stack_byte_offset: 0u64
-    };
-    let r3_base: u64 = st.inst_len;
-    let r3: |aggregate_abi_lowering|::AggregateReturnResult = |aggregate_abi_lowering|::emit_aggregate_return(
-        @mutable st,
-        @mutable insts[..],
-        @mutable registers[..],
-        @mutable mems[..],
-        @local_slots[0u64..0u64],
-        @pointers[0u64..0u64],
-        @fragments[0u64..1u64],
+    context.locations[0u64] = |support|::register_location_spec(|aggregate_abi_lowering|::AggRegBank::Gpr, 0u64, 8u64, 8u64);
+    let scalar_return_base: u64 = context.state.inst_len;
+    let scalar_return: |aggregate_abi_lowering|::AggregateReturnResult = |support|::emit_aggregate_return_in_context(
+        @mutable context,
+        0u64,
+        0u64,
+        1u64,
         |aggregate_abi_lowering|::AggregateReturnSpec {
             place_id: 4u64,
-            empty_return: false,
-            is_indirect: false,
-            is_vector128: false,
             is_single_i64_register_shape: true,
             shape_byte_size: 8u64,
             shape_alignment: 8u64,
-            has_candidate_slot: false,
-            candidate_slot_id: 0u64,
             require_backing_when_missing: true,
-            cleanup_call_count: 0u64
+            ..
         },
-        @locs[0u64..1u64],
-        @mutable out_regs[..]
+        1u64
     );
-    assert_true(r3.ok && r3.return_kind == |call_dispatch_model|::AGGREGATE_RETURN_SCALAR && r3.register_count == 1u64);
-    assert_true(count_agg_kind(@insts[..], r3_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::CopyI64) == 1u64);
-    assert_true(count_agg_kind(@insts[..], r3_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::ReturnScalar) == 1u64);
+    assert_true(scalar_return.ok && scalar_return.return_kind == |call_dispatch_model|::AGGREGATE_RETURN_SCALAR && scalar_return.register_count == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, scalar_return_base, |aggregate_abi_lowering|::AggInstKind::CopyI64) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, scalar_return_base, |aggregate_abi_lowering|::AggInstKind::ReturnScalar) == 1u64);
 }
 
 public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_lowering()
     satisfies CallMarshalingAndDispatchTests::run
     crashes? Trap
 {
-    mutable st: |aggregate_abi_lowering|::AggState = |aggregate_abi_lowering|::init_agg_state(default_agg_caps(
+    mutable context: |support|::AggregateAbiContext;
+    context.state = |aggregate_abi_lowering|::init_agg_state(|support|::default_aggregate_capabilities(
         |aggregate_abi_lowering|::AggArch::X86_64,
         |aggregate_abi_lowering|::AggCallingPolicy::MicrosoftX64
     ));
-    mutable insts: [|aggregate_abi_lowering|::AggInst; 96];
-    mutable registers: [|aggregate_abi_lowering|::AggRegRecord; 96];
-    mutable mems: [|aggregate_abi_lowering|::AggMemAccess; 48];
-    mutable out_slots: [|aggregate_abi_lowering|::AggOutgoingSlot; 24];
-    mutable local_slots: [|aggregate_abi_lowering|::AggLocalSlot; 8];
-    mutable pointers: [|aggregate_abi_lowering|::AggPlacePointer; 8];
-    mutable fragments: [|aggregate_abi_lowering|::AggFragment; 8];
-    mutable locs: [|aggregate_abi_lowering|::AggLocationSpec; 4];
-    mutable out_regs: [u64; 4];
-    mutable planned_scratch: [|aggregate_abi_lowering|::PlannedArgFragment; 16];
 
     // 1. Empty aggregate fast exit -> 0 instructions, 0 regs.
-    let e0: |aggregate_abi_lowering|::AggregateArgResult = |aggregate_abi_lowering|::emit_aggregate_argument_into(
-        @mutable st,
-        @mutable insts[..],
-        @mutable registers[..],
-        @mutable mems[..],
-        @mutable out_slots[..],
-        @local_slots[0u64..0u64],
-        @pointers[0u64..0u64],
-        @fragments[0u64..0u64],
+    let empty_locations: [|aggregate_abi_lowering|::AggLocationSpec; 0] = [];
+    let empty_result: |aggregate_abi_lowering|::AggregateArgResult = |support|::emit_aggregate_argument_in_context(
+        @mutable context,
+        0u64,
+        0u64,
         |aggregate_abi_lowering|::AggregateArgSpec {
             invocation_site: 1u64,
-            argument_index: 0u64,
             place_id: 1u64,
             empty_aggregate: true,
             shape_matches_dest: true,
             owned_placement_valid: true,
-            shape_byte_size: 0u64,
             shape_alignment: 1u64,
-            source_byte_offset: 0u64,
-            is_vector128_dest: false,
-            has_candidate_slot: false,
-            candidate_slot_id: 0u64,
-            storage_shape_byte_size: 0u64,
             storage_shape_alignment: 1u64,
-            has_runtime_indices: false,
-            pointer_byte_offset: 0u64,
-            has_descriptor_words: false,
-            desc_word0: 0u64,
-            desc_word1: 0u64
+            ..
         },
-        @locs[0u64..0u64],
-        @mutable out_regs[..],
-        @mutable planned_scratch[..]
+        @empty_locations[..]
     );
-    assert_true(e0.ok && e0.reg_count == 0u64 && st.inst_len == 0u64);
+    assert_true(empty_result.ok && empty_result.reg_count == 0u64 && context.state.inst_len == 0u64);
 
     // 2. Bulk >64B stack copy (80B) -> single CopyBytes instruction + 1 Argument outgoing slot.
-    pointers[0u64] = |aggregate_abi_lowering|::AggPlacePointer { place_id: 10u64, pointer_reg: 500u64 };
-    locs[0u64] = |aggregate_abi_lowering|::AggLocationSpec {
-        kind: |aggregate_abi_lowering|::AggLocKind::Stack,
-        reg_bank: |aggregate_abi_lowering|::AggRegBank::Gpr,
-        value_byte_offset: 0u64,
-        byte_size: 80u64,
-        stack_byte_offset: 0u64,
-        alignment: 8u64,
-        copy_stack_byte_offset: 0u64
-    };
-    let a1_base: u64 = st.inst_len;
-    let second_arg: |aggregate_abi_lowering|::AggregateArgResult = |aggregate_abi_lowering|::emit_aggregate_argument_into(
-        @mutable st,
-        @mutable insts[..],
-        @mutable registers[..],
-        @mutable mems[..],
-        @mutable out_slots[..],
-        @local_slots[0u64..0u64],
-        @pointers[0u64..1u64],
-        @fragments[0u64..0u64],
+    context.pointers[0u64] = |aggregate_abi_lowering|::AggPlacePointer { place_id: 10u64, pointer_reg: 500u64 };
+    let bulk_stack_location: [|aggregate_abi_lowering|::AggLocationSpec; 1] = [|support|::stack_location_spec(|aggregate_abi_lowering|::AggLocKind::Stack, 80u64, 0u64, 8u64, 0u64)];
+    let bulk_base: u64 = context.state.inst_len;
+    let bulk_result: |aggregate_abi_lowering|::AggregateArgResult = |support|::emit_aggregate_argument_in_context(
+        @mutable context,
+        1u64,
+        0u64,
         |aggregate_abi_lowering|::AggregateArgSpec {
             invocation_site: 1u64,
             argument_index: 1u64,
             place_id: 10u64,
-            empty_aggregate: false,
             shape_matches_dest: true,
             owned_placement_valid: true,
             shape_byte_size: 80u64,
             shape_alignment: 8u64,
-            source_byte_offset: 0u64,
-            is_vector128_dest: false,
-            has_candidate_slot: false,
-            candidate_slot_id: 0u64,
             storage_shape_byte_size: 80u64,
             storage_shape_alignment: 8u64,
-            has_runtime_indices: false,
-            pointer_byte_offset: 0u64,
-            has_descriptor_words: false,
-            desc_word0: 0u64,
-            desc_word1: 0u64
+            ..
         },
-        @locs[0u64..1u64],
-        @mutable out_regs[..],
-        @mutable planned_scratch[..]
+        @bulk_stack_location[..]
     );
-    assert_true(second_arg.ok && second_arg.reg_count == 0u64 && st.out_slot_len == 1u64);
-    assert_true(count_agg_kind(@insts[..], a1_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::CopyBytes) == 1u64);
+    assert_true(bulk_result.ok && bulk_result.reg_count == 0u64 && context.state.out_slot_len == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, bulk_base, |aggregate_abi_lowering|::AggInstKind::CopyBytes) == 1u64);
 
     // 3. Microsoft x64 indirect copy of 48B (align 8 -> bumped to 16!) delivered via IndirectStack:
     //    48B splits into PackedLoad256/Store256 (32B) + PackedLoad128/Store128 (16B) + Store64Slot (8B pointer).
-    locs[0u64] = |aggregate_abi_lowering|::AggLocationSpec {
-        kind: |aggregate_abi_lowering|::AggLocKind::IndirectStack,
-        reg_bank: |aggregate_abi_lowering|::AggRegBank::Gpr,
-        value_byte_offset: 0u64,
-        byte_size: 48u64,
-        stack_byte_offset: 32u64,
-        alignment: 8u64,
-        copy_stack_byte_offset: 64u64
-    };
-    let a2_base: u64 = st.inst_len;
-    let a2: |aggregate_abi_lowering|::AggregateArgResult = |aggregate_abi_lowering|::emit_aggregate_argument_into(
-        @mutable st,
-        @mutable insts[..],
-        @mutable registers[..],
-        @mutable mems[..],
-        @mutable out_slots[..],
-        @local_slots[0u64..0u64],
-        @pointers[0u64..1u64],
-        @fragments[0u64..0u64],
+    let indirect_stack_location: [|aggregate_abi_lowering|::AggLocationSpec; 1] = [|support|::stack_location_spec(|aggregate_abi_lowering|::AggLocKind::IndirectStack, 48u64, 32u64, 8u64, 64u64)];
+    let indirect_base: u64 = context.state.inst_len;
+    let indirect_result: |aggregate_abi_lowering|::AggregateArgResult = |support|::emit_aggregate_argument_in_context(
+        @mutable context,
+        1u64,
+        0u64,
         |aggregate_abi_lowering|::AggregateArgSpec {
             invocation_site: 1u64,
             argument_index: 2u64,
             place_id: 10u64,
-            empty_aggregate: false,
             shape_matches_dest: true,
             owned_placement_valid: true,
             shape_byte_size: 48u64,
             shape_alignment: 8u64,
-            source_byte_offset: 0u64,
-            is_vector128_dest: false,
-            has_candidate_slot: false,
-            candidate_slot_id: 0u64,
             storage_shape_byte_size: 48u64,
             storage_shape_alignment: 8u64,
-            has_runtime_indices: false,
-            pointer_byte_offset: 0u64,
-            has_descriptor_words: false,
-            desc_word0: 0u64,
-            desc_word1: 0u64
+            ..
         },
-        @locs[0u64..1u64],
-        @mutable out_regs[..],
-        @mutable planned_scratch[..]
+        @indirect_stack_location[..]
     );
-    assert_true(a2.ok && a2.reg_count == 0u64 && st.out_slot_len == 3u64);
-    assert_true(out_slots[1u64].alignment == 16u64 && out_slots[1u64].byte_size == 48u64);
-    assert_true(out_slots[2u64].byte_size == 8u64 && out_slots[2u64].abi_stack_byte_offset == 32u64);
-    assert_true(count_agg_kind(@insts[..], a2_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::PackedLoad256) == 1u64);
-    assert_true(count_agg_kind(@insts[..], a2_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::PackedStore256) == 1u64);
-    assert_true(count_agg_kind(@insts[..], a2_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::PackedLoad128) == 1u64);
-    assert_true(count_agg_kind(@insts[..], a2_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::PackedStore128) == 1u64);
-    assert_true(count_agg_kind(@insts[..], a2_base, st.inst_len, |aggregate_abi_lowering|::AggInstKind::Store64Slot) == 1u64);
+    assert_true(indirect_result.ok && indirect_result.reg_count == 0u64 && context.state.out_slot_len == 3u64);
+    assert_true(context.outgoing_slots[1u64].alignment == 16u64 && context.outgoing_slots[1u64].byte_size == 48u64);
+    assert_true(context.outgoing_slots[2u64].byte_size == 8u64 && context.outgoing_slots[2u64].abi_stack_byte_offset == 32u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, indirect_base, |aggregate_abi_lowering|::AggInstKind::PackedLoad256) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, indirect_base, |aggregate_abi_lowering|::AggInstKind::PackedStore256) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, indirect_base, |aggregate_abi_lowering|::AggInstKind::PackedLoad128) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, indirect_base, |aggregate_abi_lowering|::AggInstKind::PackedStore128) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, indirect_base, |aggregate_abi_lowering|::AggInstKind::Store64Slot) == 1u64);
 
     // 4. Duplicate outgoing (site=1, arg=1) slot is rejected fail-closed.
-    let dup_loc: [|aggregate_abi_lowering|::AggLocationSpec; 1] = [|aggregate_abi_lowering|::AggLocationSpec { kind: |aggregate_abi_lowering|::AggLocKind::Stack, reg_bank: |aggregate_abi_lowering|::AggRegBank::Gpr, value_byte_offset: 0u64, byte_size: 8u64, stack_byte_offset: 0u64, alignment: 8u64, copy_stack_byte_offset: 0u64 }];
-    let dup_res: |aggregate_abi_lowering|::AggregateArgResult = |aggregate_abi_lowering|::emit_aggregate_argument_into(
-        @mutable st,
-        @mutable insts[..],
-        @mutable registers[..],
-        @mutable mems[..],
-        @mutable out_slots[..],
-        @local_slots[0u64..0u64],
-        @pointers[0u64..1u64],
-        @fragments[0u64..0u64],
+    let duplicate_location: [|aggregate_abi_lowering|::AggLocationSpec; 1] = [|support|::stack_location_spec(|aggregate_abi_lowering|::AggLocKind::Stack, 8u64, 0u64, 8u64, 0u64)];
+    let duplicate_result: |aggregate_abi_lowering|::AggregateArgResult = |support|::emit_aggregate_argument_in_context(
+        @mutable context,
+        1u64,
+        0u64,
         |aggregate_abi_lowering|::AggregateArgSpec {
             invocation_site: 1u64,
             argument_index: 1u64,
             place_id: 10u64,
-            empty_aggregate: false,
             shape_matches_dest: true,
             owned_placement_valid: true,
             shape_byte_size: 8u64,
             shape_alignment: 8u64,
-            source_byte_offset: 0u64,
-            is_vector128_dest: false,
-            has_candidate_slot: false,
-            candidate_slot_id: 0u64,
             storage_shape_byte_size: 8u64,
             storage_shape_alignment: 8u64,
-            has_runtime_indices: false,
-            pointer_byte_offset: 0u64,
-            has_descriptor_words: false,
-            desc_word0: 0u64,
-            desc_word1: 0u64
+            ..
         },
-        @dup_loc[..],
-        @mutable out_regs[..],
-        @mutable planned_scratch[..]
+        @duplicate_location[..]
     );
-    assert_true(!dup_res.ok && dup_res.error_code == |aggregate_abi_lowering|::AGG_ERR_CUSTODY);
+    assert_true(!duplicate_result.ok && duplicate_result.error_code == |aggregate_abi_lowering|::AGG_ERR_CUSTODY);
 
     // 5. Fresh state: fragment shift+mask extraction (offset 2, size 4 inside 8B fragment)
     //    + FloatOrVec OutgoingFloatTransfer + descriptor_words (2 GPR regs) + Vector128 register arg.
-    mutable st2: |aggregate_abi_lowering|::AggState = |aggregate_abi_lowering|::init_agg_state(default_agg_caps(
+    context.state = |aggregate_abi_lowering|::init_agg_state(|support|::default_aggregate_capabilities(
         |aggregate_abi_lowering|::AggArch::X86_64,
         |aggregate_abi_lowering|::AggCallingPolicy::SystemV
     ));
-    fragments[0u64] = |aggregate_abi_lowering|::AggFragment {
+    context.fragments[0u64] = |aggregate_abi_lowering|::AggFragment {
         place_id: 20u64,
         byte_offset: 0u64,
         byte_size: 8u64,
         register_id: 700u64,
         is_vector128: false
     };
-    locs[0u64] = |aggregate_abi_lowering|::AggLocationSpec {
-        kind: |aggregate_abi_lowering|::AggLocKind::Register,
-        reg_bank: |aggregate_abi_lowering|::AggRegBank::FloatOrVec,
-        value_byte_offset: 0u64,
-        byte_size: 4u64,
-        stack_byte_offset: 0u64,
-        alignment: 4u64,
-        copy_stack_byte_offset: 0u64
-    };
-    let f1: |aggregate_abi_lowering|::AggregateArgResult = |aggregate_abi_lowering|::emit_aggregate_argument_into(
-        @mutable st2,
-        @mutable insts[..],
-        @mutable registers[..],
-        @mutable mems[..],
-        @mutable out_slots[..],
-        @local_slots[0u64..0u64],
-        @pointers[0u64..0u64],
-        @fragments[0u64..1u64],
+    let float_fragment_location: [|aggregate_abi_lowering|::AggLocationSpec; 1] = [|support|::register_location_spec(|aggregate_abi_lowering|::AggRegBank::FloatOrVec, 0u64, 4u64, 4u64)];
+    let fragment_result: |aggregate_abi_lowering|::AggregateArgResult = |support|::emit_aggregate_argument_in_context(
+        @mutable context,
+        0u64,
+        1u64,
         |aggregate_abi_lowering|::AggregateArgSpec {
             invocation_site: 2u64,
             argument_index: 0u64,
             place_id: 20u64,
-            empty_aggregate: false,
             shape_matches_dest: true,
             owned_placement_valid: true,
             shape_byte_size: 4u64,
             shape_alignment: 4u64,
             source_byte_offset: 2u64,
-            is_vector128_dest: false,
-            has_candidate_slot: false,
-            candidate_slot_id: 0u64,
             storage_shape_byte_size: 8u64,
             storage_shape_alignment: 8u64,
-            has_runtime_indices: false,
-            pointer_byte_offset: 0u64,
-            has_descriptor_words: false,
-            desc_word0: 0u64,
-            desc_word1: 0u64
+            ..
         },
-        @locs[0u64..1u64],
-        @mutable out_regs[..],
-        @mutable planned_scratch[..]
+        @float_fragment_location[..]
     );
-    assert_true(f1.ok && f1.reg_count == 1u64);
-    assert_true(count_agg_kind(@insts[..], 0u64, st2.inst_len, |aggregate_abi_lowering|::AggInstKind::WrappingShiftRightU64) == 1u64);
-    assert_true(count_agg_kind(@insts[..], 0u64, st2.inst_len, |aggregate_abi_lowering|::AggInstKind::BitwiseAndI64) == 1u64);
-    assert_true(count_agg_kind(@insts[..], 0u64, st2.inst_len, |aggregate_abi_lowering|::AggInstKind::OutgoingFloatTransfer) == 1u64);
+    assert_true(fragment_result.ok && fragment_result.reg_count == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, 0u64, |aggregate_abi_lowering|::AggInstKind::WrappingShiftRightU64) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, 0u64, |aggregate_abi_lowering|::AggInstKind::BitwiseAndI64) == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, 0u64, |aggregate_abi_lowering|::AggInstKind::OutgoingFloatTransfer) == 1u64);
 
     // Descriptor words (2 GPRs): CopyI64 for desc_word0 + CopyI64 for desc_word1.
-    locs[0u64] = |aggregate_abi_lowering|::AggLocationSpec {
-        kind: |aggregate_abi_lowering|::AggLocKind::Register,
-        reg_bank: |aggregate_abi_lowering|::AggRegBank::Gpr,
-        value_byte_offset: 0u64,
-        byte_size: 8u64,
-        stack_byte_offset: 0u64,
-        alignment: 8u64,
-        copy_stack_byte_offset: 0u64
-    };
-    locs[1u64] = |aggregate_abi_lowering|::AggLocationSpec {
-        kind: |aggregate_abi_lowering|::AggLocKind::Register,
-        reg_bank: |aggregate_abi_lowering|::AggRegBank::Gpr,
-        value_byte_offset: 8u64,
-        byte_size: 8u64,
-        stack_byte_offset: 0u64,
-        alignment: 8u64,
-        copy_stack_byte_offset: 0u64
-    };
-    let d_base: u64 = st2.inst_len;
-    let d1: |aggregate_abi_lowering|::AggregateArgResult = |aggregate_abi_lowering|::emit_aggregate_argument_into(
-        @mutable st2,
-        @mutable insts[..],
-        @mutable registers[..],
-        @mutable mems[..],
-        @mutable out_slots[..],
-        @local_slots[0u64..0u64],
-        @pointers[0u64..0u64],
-        @fragments[0u64..0u64],
+    let descriptor_locations: [|aggregate_abi_lowering|::AggLocationSpec; 2] = [
+        |support|::register_location_spec(|aggregate_abi_lowering|::AggRegBank::Gpr, 0u64, 8u64, 8u64),
+        |support|::register_location_spec(|aggregate_abi_lowering|::AggRegBank::Gpr, 8u64, 8u64, 8u64)
+    ];
+    let descriptor_base: u64 = context.state.inst_len;
+    let descriptor_result: |aggregate_abi_lowering|::AggregateArgResult = |support|::emit_aggregate_argument_in_context(
+        @mutable context,
+        0u64,
+        0u64,
         |aggregate_abi_lowering|::AggregateArgSpec {
             invocation_site: 2u64,
             argument_index: 1u64,
             place_id: 21u64,
-            empty_aggregate: false,
             shape_matches_dest: true,
             owned_placement_valid: true,
             shape_byte_size: 16u64,
             shape_alignment: 8u64,
-            source_byte_offset: 0u64,
-            is_vector128_dest: false,
-            has_candidate_slot: false,
-            candidate_slot_id: 0u64,
             storage_shape_byte_size: 16u64,
             storage_shape_alignment: 8u64,
-            has_runtime_indices: false,
-            pointer_byte_offset: 0u64,
             has_descriptor_words: true,
             desc_word0: 801u64,
-            desc_word1: 802u64
+            desc_word1: 802u64,
+            ..
         },
-        @locs[0u64..2u64],
-        @mutable out_regs[..],
-        @mutable planned_scratch[..]
+        @descriptor_locations[..]
     );
-    assert_true(d1.ok && d1.reg_count == 2u64);
-    assert_true(count_agg_kind(@insts[..], d_base, st2.inst_len, |aggregate_abi_lowering|::AggInstKind::CopyI64) == 2u64);
+    assert_true(descriptor_result.ok && descriptor_result.reg_count == 2u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, descriptor_base, |aggregate_abi_lowering|::AggInstKind::CopyI64) == 2u64);
 
     // Vector128 16B register argument from vector128 fragment -> PackedCopy128Reg.
-    fragments[1u64] = |aggregate_abi_lowering|::AggFragment {
+    context.fragments[1u64] = |aggregate_abi_lowering|::AggFragment {
         place_id: 22u64,
         byte_offset: 0u64,
         byte_size: 16u64,
         register_id: 901u64,
         is_vector128: true
     };
-    locs[0u64] = |aggregate_abi_lowering|::AggLocationSpec {
-        kind: |aggregate_abi_lowering|::AggLocKind::Register,
-        reg_bank: |aggregate_abi_lowering|::AggRegBank::FloatOrVec,
-        value_byte_offset: 0u64,
-        byte_size: 16u64,
-        stack_byte_offset: 0u64,
-        alignment: 16u64,
-        copy_stack_byte_offset: 0u64
-    };
-    let v_base: u64 = st2.inst_len;
-    let second_value: |aggregate_abi_lowering|::AggregateArgResult = |aggregate_abi_lowering|::emit_aggregate_argument_into(
-        @mutable st2,
-        @mutable insts[..],
-        @mutable registers[..],
-        @mutable mems[..],
-        @mutable out_slots[..],
-        @local_slots[0u64..0u64],
-        @pointers[0u64..0u64],
-        @fragments[0u64..2u64],
+    let vector_location: [|aggregate_abi_lowering|::AggLocationSpec; 1] = [|support|::register_location_spec(|aggregate_abi_lowering|::AggRegBank::FloatOrVec, 0u64, 16u64, 16u64)];
+    let vector_base: u64 = context.state.inst_len;
+    let vector_result: |aggregate_abi_lowering|::AggregateArgResult = |support|::emit_aggregate_argument_in_context(
+        @mutable context,
+        0u64,
+        2u64,
         |aggregate_abi_lowering|::AggregateArgSpec {
             invocation_site: 2u64,
             argument_index: 2u64,
             place_id: 22u64,
-            empty_aggregate: false,
             shape_matches_dest: true,
             owned_placement_valid: true,
             shape_byte_size: 16u64,
             shape_alignment: 16u64,
-            source_byte_offset: 0u64,
             is_vector128_dest: true,
-            has_candidate_slot: false,
-            candidate_slot_id: 0u64,
             storage_shape_byte_size: 16u64,
             storage_shape_alignment: 16u64,
-            has_runtime_indices: false,
-            pointer_byte_offset: 0u64,
-            has_descriptor_words: false,
-            desc_word0: 0u64,
-            desc_word1: 0u64
+            ..
         },
-        @locs[0u64..1u64],
-        @mutable out_regs[..],
-        @mutable planned_scratch[..]
+        @vector_location[..]
     );
-    assert_true(second_value.ok && second_value.reg_count == 1u64);
-    assert_true(count_agg_kind(@insts[..], v_base, st2.inst_len, |aggregate_abi_lowering|::AggInstKind::PackedCopy128Reg) == 1u64);
+    assert_true(vector_result.ok && vector_result.reg_count == 1u64);
+    assert_true(|support|::count_aggregate_kind_since(@context, vector_base, |aggregate_abi_lowering|::AggInstKind::PackedCopy128Reg) == 1u64);
 }
 
 public machine test_wired_all_call_marshaling_and_dispatch_entrypoints()
@@ -1841,21 +1023,21 @@ public machine test_wired_all_call_marshaling_and_dispatch_entrypoints()
     crashes? Trap
 {
     // 1. call_marshaling_and_dispatch.omg
-    assert_true(|cmde|::cmd_classify_invocation_argument_slot(|call_dispatch_model|::SITE_OPERATION) == |call_dispatch_model|::SLOT_STRUCTURAL_CALL_ARG);
-    assert_true(|cmde|::cmd_classify_invocation_argument_slot(99u64) == |call_dispatch_model|::SLOT_NONE);
+    assert_true(|dispatch_facade|::cmd_classify_invocation_argument_slot(|call_dispatch_model|::SITE_OPERATION) == |call_dispatch_model|::SLOT_STRUCTURAL_CALL_ARG);
+    assert_true(|dispatch_facade|::cmd_classify_invocation_argument_slot(99u64) == |call_dispatch_model|::SLOT_NONE);
 
     // 2. call_arguments.omg
-    assert_true(|cmde|::cmd_classify_invocation_provenance(|call_dispatch_model|::SITE_OPERATION) == |call_arguments|::PROVENANCE_OPERATION);
-    assert_true(|cmde|::cmd_classify_invocation_provenance(|call_dispatch_model|::SITE_CLEANUP) == |call_arguments|::PROVENANCE_EDGE);
+    assert_true(|dispatch_facade|::cmd_classify_invocation_provenance(|call_dispatch_model|::SITE_OPERATION) == |call_arguments|::PROVENANCE_OPERATION);
+    assert_true(|dispatch_facade|::cmd_classify_invocation_provenance(|call_dispatch_model|::SITE_CLEANUP) == |call_arguments|::PROVENANCE_EDGE);
 
     // 3. call_lowering.omg
-    assert_true(|cmde|::cmd_call_status_is_ok(|call_lowering|::CallStatus::Ok));
-    assert_true(!|cmde|::cmd_call_status_is_ok(|call_lowering|::CallStatus::ErrCustody));
-    assert_true(|cmde|::cmd_call_target_kind_is_machine(|call_lowering|::CallTargetKind::Machine));
-    assert_true(!|cmde|::cmd_call_target_kind_is_machine(|call_lowering|::CallTargetKind::Foreign));
+    assert_true(|dispatch_facade|::cmd_call_status_is_ok(|call_lowering|::CallStatus::Ok));
+    assert_true(!|dispatch_facade|::cmd_call_status_is_ok(|call_lowering|::CallStatus::ErrCustody));
+    assert_true(|dispatch_facade|::cmd_call_target_kind_is_machine(|call_lowering|::CallTargetKind::Machine));
+    assert_true(!|dispatch_facade|::cmd_call_target_kind_is_machine(|call_lowering|::CallTargetKind::Foreign));
 
     // 4. aggregate_abi_lowering.omg
-    let caps: |aggregate_abi_lowering|::AggCapabilities = |aggregate_abi_lowering|::AggCapabilities {
+    let capabilities: |aggregate_abi_lowering|::AggCapabilities = |aggregate_abi_lowering|::AggCapabilities {
         arch: |aggregate_abi_lowering|::AggArch::X86_64,
         policy: |aggregate_abi_lowering|::AggCallingPolicy::SystemV,
         allow_vector128_copy: true,
@@ -1863,14 +1045,11 @@ public machine test_wired_all_call_marshaling_and_dispatch_entrypoints()
         has_packed_load_128: true,
         has_packed_store_128: true,
         has_packed_copy_128: true,
-        has_packed_load_256: false,
-        has_packed_store_256: false,
-        has_load_packed: false,
-        has_store_packed: false,
         has_return_aggregate_keys: true,
-        accepts_stack_parameters: true
+        accepts_stack_parameters: true,
+        ..
     };
-    let lowering_state: |aggregate_abi_lowering|::AggState = |cmde|::cmd_init_agg_state(caps);
+    let lowering_state: |aggregate_abi_lowering|::AggState = |dispatch_facade|::cmd_init_agg_state(capabilities);
     assert_true(lowering_state.inst_len == 0u64 && lowering_state.scalar_def_len == 0u64);
 }
 
@@ -1880,88 +1059,70 @@ public machine test_unbounded_aggregate_argument_planned_scratch_into()
 {
     // Scalar-only capabilities without CopyBytes or vector128/256 force 8-byte stack copy chunks:
     // a 640-byte indirect aggregate plans 80 PlannedArgFragments (> legacy 64 cap).
-    let caps: |aggregate_abi_lowering|::AggCapabilities = |aggregate_abi_lowering|::AggCapabilities {
+    let scalar_only_capabilities: |aggregate_abi_lowering|::AggCapabilities = |aggregate_abi_lowering|::AggCapabilities {
         arch: |aggregate_abi_lowering|::AggArch::X86_64,
         policy: |aggregate_abi_lowering|::AggCallingPolicy::SystemV,
-        allow_vector128_copy: false,
-        has_copy_bytes: false,
-        has_packed_load_128: false,
-        has_packed_store_128: false,
-        has_packed_copy_128: false,
-        has_packed_load_256: false,
-        has_packed_store_256: false,
-        has_load_packed: false,
-        has_store_packed: false,
         has_return_aggregate_keys: true,
-        accepts_stack_parameters: true
+        accepts_stack_parameters: true,
+        ..
     };
     let local_slots: [|aggregate_abi_lowering|::AggLocalSlot; 0] = [];
     let pointers: [|aggregate_abi_lowering|::AggPlacePointer; 1] = [|aggregate_abi_lowering|::AggPlacePointer { place_id: 30u64, pointer_reg: 500u64 }];
     let fragments: [|aggregate_abi_lowering|::AggFragment; 0] = [];
-    let locations: [|aggregate_abi_lowering|::AggLocationSpec; 1] = [|aggregate_abi_lowering|::AggLocationSpec { kind: |aggregate_abi_lowering|::AggLocKind::IndirectReg, reg_bank: |aggregate_abi_lowering|::AggRegBank::Gpr, value_byte_offset: 0u64, byte_size: 640u64, stack_byte_offset: 0u64, alignment: 8u64, copy_stack_byte_offset: 16u64 }];
-    let spec640: |aggregate_abi_lowering|::AggregateArgSpec = |aggregate_abi_lowering|::AggregateArgSpec {
+    let locations: [|aggregate_abi_lowering|::AggLocationSpec; 1] = [|support|::stack_location_spec(|aggregate_abi_lowering|::AggLocKind::IndirectReg, 640u64, 0u64, 8u64, 16u64)];
+    let spec_640_bytes: |aggregate_abi_lowering|::AggregateArgSpec = |aggregate_abi_lowering|::AggregateArgSpec {
         invocation_site: 5u64,
-        argument_index: 0u64,
         place_id: 30u64,
-        empty_aggregate: false,
         shape_matches_dest: true,
         owned_placement_valid: true,
         shape_byte_size: 640u64,
         shape_alignment: 8u64,
-        source_byte_offset: 0u64,
-        is_vector128_dest: false,
-        has_candidate_slot: false,
-        candidate_slot_id: 0u64,
         storage_shape_byte_size: 640u64,
         storage_shape_alignment: 8u64,
-        has_runtime_indices: false,
-        pointer_byte_offset: 0u64,
-        has_descriptor_words: false,
-        desc_word0: 0u64,
-        desc_word1: 0u64
+        ..
     };
 
-    mutable st_ok: |aggregate_abi_lowering|::AggState = |cmde|::cmd_init_agg_state(caps);
-    mutable insts200: [|aggregate_abi_lowering|::AggInst; 200];
-    mutable regs128: [|aggregate_abi_lowering|::AggRegRecord; 128];
-    mutable mems200: [|aggregate_abi_lowering|::AggMemAccess; 200];
-    mutable output_slots4: [|aggregate_abi_lowering|::AggOutgoingSlot; 4];
-    mutable output_regs4: [u64; 4];
-    mutable planned80: [|aggregate_abi_lowering|::PlannedArgFragment; 80];
+    mutable ok_state: |aggregate_abi_lowering|::AggState = |dispatch_facade|::cmd_init_agg_state(scalar_only_capabilities);
+    mutable instructions: [|aggregate_abi_lowering|::AggInst; 200];
+    mutable registers: [|aggregate_abi_lowering|::AggRegRecord; 128];
+    mutable memory_accesses: [|aggregate_abi_lowering|::AggMemAccess; 200];
+    mutable outgoing_slots: [|aggregate_abi_lowering|::AggOutgoingSlot; 4];
+    mutable output_registers: [u64; 4];
+    mutable planned_scratch: [|aggregate_abi_lowering|::PlannedArgFragment; 80];
 
-    let r_ok: |aggregate_abi_lowering|::AggregateArgResult = |cmde|::cmd_emit_aggregate_argument_into(
-        @mutable st_ok,
-        @mutable insts200[..],
-        @mutable regs128[..],
-        @mutable mems200[..],
-        @mutable output_slots4[..],
+    let ok_result: |aggregate_abi_lowering|::AggregateArgResult = |dispatch_facade|::cmd_emit_aggregate_argument_into(
+        @mutable ok_state,
+        @mutable instructions[..],
+        @mutable registers[..],
+        @mutable memory_accesses[..],
+        @mutable outgoing_slots[..],
         @local_slots[..],
         @pointers[..],
         @fragments[..],
-        spec640,
+        spec_640_bytes,
         @locations[..],
-        @mutable output_regs4[..],
-        @mutable planned80[..]
+        @mutable output_registers[..],
+        @mutable planned_scratch[..]
     );
-    assert_true(r_ok.ok && r_ok.reg_count == 1u64 && r_ok.error_code == |aggregate_abi_lowering|::AGG_ERR_NONE);
+    assert_true(ok_result.ok && ok_result.reg_count == 1u64 && ok_result.error_code == |aggregate_abi_lowering|::AGG_ERR_NONE);
 
     // Negative twin: undersized 64-entry planned_scratch fails closed with AGG_ERR_CAPACITY.
-    mutable st_short: |aggregate_abi_lowering|::AggState = |cmde|::cmd_init_agg_state(caps);
-    let r_short: |aggregate_abi_lowering|::AggregateArgResult = |cmde|::cmd_emit_aggregate_argument_into(
-        @mutable st_short,
-        @mutable insts200[..],
-        @mutable regs128[..],
-        @mutable mems200[..],
-        @mutable output_slots4[..],
+    mutable short_state: |aggregate_abi_lowering|::AggState = |dispatch_facade|::cmd_init_agg_state(scalar_only_capabilities);
+    let short_result: |aggregate_abi_lowering|::AggregateArgResult = |dispatch_facade|::cmd_emit_aggregate_argument_into(
+        @mutable short_state,
+        @mutable instructions[..],
+        @mutable registers[..],
+        @mutable memory_accesses[..],
+        @mutable outgoing_slots[..],
         @local_slots[..],
         @pointers[..],
         @fragments[..],
-        spec640,
+        spec_640_bytes,
         @locations[..],
-        @mutable output_regs4[..],
-        @mutable planned80[0u64..64u64]
+        @mutable output_registers[..],
+        @mutable planned_scratch[0u64..64u64]
     );
-    assert_true(!r_short.ok && r_short.error_code == |aggregate_abi_lowering|::AGG_ERR_CAPACITY);
+    assert_true(!short_result.ok && short_result.error_code == |aggregate_abi_lowering|::AGG_ERR_CAPACITY);
 }
 
 public machine test_sort_normalized_foreign_operands_stable_and_fail_closed()
@@ -1982,85 +1143,16 @@ public machine test_sort_normalized_foreign_operands_stable_and_fail_closed()
     mutable output_registers: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     // Negative twin: undersized out_regs fails closed.
-    let too_small: bool8 = |call_lowering|::sort_normalized_foreign_operands(@mutable operands[..], 8u64, @mutable small_output_registers[..]);
-    assert_true(!too_small);
+    assert_true(!|call_lowering|::sort_normalized_foreign_operands(@mutable operands[..], 8u64, @mutable small_output_registers[..]));
 
     // Positive: non-float precedes float, sorted by position, preserving input order on equal keys.
-    let ok: bool8 = |call_lowering|::sort_normalized_foreign_operands(@mutable operands[..], 8u64, @mutable output_registers[..]);
-    assert_true(ok);
+    assert_true(|call_lowering|::sort_normalized_foreign_operands(@mutable operands[..], 8u64, @mutable output_registers[..]));
     assert_true(output_registers[0u64] == 104u64 && output_registers[1u64] == 204u64 && output_registers[2u64] == 107u64 && output_registers[3u64] == 102u64);
     assert_true(output_registers[4u64] == 103u64 && output_registers[5u64] == 203u64 && output_registers[6u64] == 101u64 && output_registers[7u64] == 201u64);
 
     // Already-sorted fast path preserves order.
-    let presorted_ok: bool8 = |call_lowering|::sort_normalized_foreign_operands(@mutable operands[..], 8u64, @mutable output_registers[..]);
-    assert_true(presorted_ok && output_registers[0u64] == 104u64 && output_registers[7u64] == 201u64);
-}
-
-machine fill_reverse_stable_foreign_ops(
-    operands: @mutable [|call_lowering|::ForeignSortedOperand],
-    count: u64,
-    index: u64
-)
-    requires count <= 128u64
-    requires count <= operands.length
-    requires index <= count
-    terminates by count - index
-{
-    match index < count {
-        false -> {},
-        true -> {
-            let reverse_slot: u64 = (count - 1u64) - index;
-            // Alternate float/non-float and repeat each position twice across halves
-            // to verify both reverse sorting and tie-breaking stability.
-            let is_float: bool8 = (index % 2u64) == 0u64;
-            let key_position: u32 = ((reverse_slot / 2u64) % 16u64) as u32;
-            operands[index] = |call_lowering|::ForeignSortedOperand {
-                is_float_class: is_float,
-                position: key_position,
-                vreg: 1000u64 + index
-            };
-            fill_reverse_stable_foreign_ops(operands, count, index + 1u64)
-        }
-    };
-}
-
-machine verify_foreign_ops_sorted_and_stable(
-    ops: @[|call_lowering|::ForeignSortedOperand],
-    registers: @[u64],
-    count: u64,
-    index: u64
-)
-    requires count <= 128u64
-    requires count <= ops.length && count <=
-    registers.length
-    requires index <= count
-    terminates by count - index
-    crashes? Trap
-{
-    match index < count {
-        false -> {},
-        true -> {
-            assert_true(ops[index].vreg == registers[index]);
-            match index > 0u64 {
-                true -> {
-                    let prev: |call_lowering|::ForeignSortedOperand = ops[index - 1u64];
-                    let curr: |call_lowering|::ForeignSortedOperand = ops[index];
-                    match prev.is_float_class == curr.is_float_class {
-                        true -> {
-                            assert_true(prev.position <= curr.position);
-                            match prev.position == curr.position {
-                                true -> assert_true(prev.vreg < curr.vreg),
-                                false -> {}
-                            };
-                        },
-                        false -> assert_true(!prev.is_float_class && curr.is_float_class)
-                    };
-                },
-                false -> {}
-            };
-            verify_foreign_ops_sorted_and_stable(ops, registers, count, index + 1u64)
-        }
-    };
+    assert_true(|call_lowering|::sort_normalized_foreign_operands(@mutable operands[..], 8u64, @mutable output_registers[..]));
+    assert_true(output_registers[0u64] == 104u64 && output_registers[7u64] == 201u64);
 }
 
 public machine test_sort_normalized_foreign_operands_large_stable_parity()
@@ -2070,10 +1162,10 @@ public machine test_sort_normalized_foreign_operands_large_stable_parity()
     mutable operands_in_place: [|call_lowering|::ForeignSortedOperand; 64];
     mutable registers_in_place: [u64; 64];
 
-    fill_reverse_stable_foreign_ops(@mutable operands_in_place[..], 64u64, 0u64);
+    |support|::fill_reverse_stable_foreign_operands(@mutable operands_in_place[..], 64u64, 0u64);
 
     assert_true(|call_lowering|::sort_normalized_foreign_operands(@mutable operands_in_place[..], 64u64, @mutable registers_in_place[..]));
-    verify_foreign_ops_sorted_and_stable(@operands_in_place[..], @registers_in_place[..], 64u64, 0u64);
+    assert_true(|support|::foreign_operands_sorted_and_stable(@operands_in_place[..], @registers_in_place[..], 64u64, 0u64));
 
     // Negative twin: undersized out_regs fails closed.
     mutable short_registers: [u64; 32];
