@@ -1,5 +1,5 @@
 EpsilonSourceClosureV2
-# packed 3097250 74133e8776430a1a70e874ff6f3754e85afd8d3ffc2befc07adf8ed2f43c2042
+# packed 3105835 6e41568b52fddc0de19724a130b90d76cb467d02eb8d4dddc63ca30c7d8aa640
 member 64956 representations.epsilon
 member 41336 request/request_and_utf8.epsilon
 member 1308 source-to-tokens/byte_classes.epsilon
@@ -8,11 +8,11 @@ member 34931 parser/unit_set.epsilon
 member 737049 parser/parser.epsilon
 member 39706 parser/ast_helpers.epsilon
 member 36302 alpha/tape.epsilon
-member 28915 scalar_compilation.epsilon
+member 32523 scalar_compilation.epsilon
 member 44513 checking/arithmetic/scalar_types.epsilon
 member 115545 checking/expressions/check_value.epsilon
 member 38535 alpha/values/emit_value.epsilon
-member 111860 compilation/compile_units.epsilon
+member 116837 compilation/compile_units.epsilon
 member 68751 checking/layouts/types_and_arrays.epsilon
 member 45933 checking/layouts/records_and_sums.epsilon
 member 87367 checking/storage/places_and_indexes.epsilon

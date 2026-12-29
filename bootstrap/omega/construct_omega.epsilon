@@ -255,6 +255,11 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
     self.compiler.build.pending_test_group = -1;
     self.compiler.dependency_reach.formation_count = 0;
     self.compiler.dependency_reach.invalid_formation = -1;
+    self.compiler.audit_mode = 0;
+    self.compiler.audit_phase = 0;
+    self.compiler.audit_cursor = 0;
+    self.compiler.audit_count = 0;
+    self.compiler.audit_overflow = 0;
     self.has_builds = 0;
     self.build_count = 0;
     transition purpose {
@@ -310,11 +315,16 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
         transition number {
             1 -> header(bound, self.word())
             2 -> build_header(bound)
+            3 -> audit_header(bound)
             _ -> self.console.exit_process(3)
         }
     }
     machine build_header(bound: @[u8]) {
         self.has_builds = 1;
+        transition true { true -> header(bound, self.word()) }
+    }
+    machine audit_header(bound: @[u8]) {
+        self.compiler.audit_mode = 1;
         transition true { true -> header(bound, self.word()) }
     }
     machine header(bound: @[u8], packages: i32) {
@@ -574,6 +584,65 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
         transition true { true -> result() }
     }
     machine result() {
+        transition self.compiler.audit_mode {
+            1 -> audit_flush()
+            _ -> result_standard()
+        }
+    }
+    machine audit_flush() {
+        self.compiler.record_audit_current();
+        transition true { true -> audit_emit_count(self.compiler.audit_count, 0) }
+    }
+    machine audit_emit_count(value: i32, byte_index: i32) {
+        transition byte_index < 4 {
+            true -> audit_emit_count_byte(value, byte_index)
+            _ -> audit_emit_overflow(self.compiler.audit_overflow, 0)
+        }
+    }
+    machine audit_emit_count_byte(value: i32, byte_index: i32) {
+        self.console.write_byte(value & 255);
+        transition true { true -> audit_emit_count(value >> 8, byte_index + 1) }
+    }
+    machine audit_emit_overflow(value: i32, byte_index: i32) {
+        transition byte_index < 4 {
+            true -> audit_emit_overflow_byte(value, byte_index)
+            _ -> audit_emit_entry(0)
+        }
+    }
+    machine audit_emit_overflow_byte(value: i32, byte_index: i32) {
+        self.console.write_byte(value & 255);
+        transition true { true -> audit_emit_overflow(value >> 8, byte_index + 1) }
+    }
+    machine audit_emit_entry(entry_index: i32) {
+        transition entry_index < self.compiler.audit_count {
+            true -> audit_emit_word(entry_index, 0, self.compiler.audit_phases[entry_index], 0)
+            _ -> audit_exit()
+        }
+    }
+    machine audit_emit_word(entry_index: i32, field_index: i32, value: i32, byte_index: i32) {
+        transition byte_index < 4 {
+            true -> audit_emit_word_byte(entry_index, field_index, value, byte_index)
+            _ -> audit_next_field(entry_index, field_index)
+        }
+    }
+    machine audit_emit_word_byte(entry_index: i32, field_index: i32, value: i32, byte_index: i32) {
+        self.console.write_byte(value & 255);
+        transition true { true -> audit_emit_word(entry_index, field_index, value >> 8, byte_index + 1) }
+    }
+    machine audit_next_field(entry_index: i32, field_index: i32) {
+        transition field_index {
+            0 -> audit_emit_word(entry_index, 1, self.compiler.audit_codes[entry_index], 0)
+            1 -> audit_emit_word(entry_index, 2, self.compiler.audit_coords[entry_index], 0)
+            _ -> audit_emit_entry(entry_index + 1)
+        }
+    }
+    machine audit_exit() {
+        transition self.compiler.audit_count == 0 {
+            true -> self.console.exit_process(0)
+            _ -> self.console.exit_process(2)
+        }
+    }
+    machine result_standard() {
         transition self.compiler.status {
             OmegaScalarCompilationStatus::Complete -> complete()
             OmegaScalarCompilationStatus::Reject -> refusal(1, self.compiler.outcome_coordinate, 0)

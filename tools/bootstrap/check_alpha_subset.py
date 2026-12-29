@@ -146,7 +146,7 @@ def discover_alpha_closure(repo_root: Path) -> list[Path]:
             "system": system_dir,
             "hardware": hardware_dir,
         }
-        manifest = pkg_dir / "product.omg" if (pkg_dir / "product.omg").is_file() else pkg_dir / "build.omg"
+        manifest = pkg_dir / "product.omg" if (pkg_dir == app_dir and (pkg_dir / "product.omg").is_file()) else pkg_dir / "build.omg"
         if manifest.is_file():
             _, parsed = parse_package_manifest(manifest, repo_root)
             deps.update(parsed)

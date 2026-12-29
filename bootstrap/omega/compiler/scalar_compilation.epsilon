@@ -614,6 +614,16 @@ data OmegaScalarCompiler {
     slab_hetero_count: i32;
     vm_expr_plans: [OmegaVmCallPlan; 65536];
     vm_stmt_plans: [OmegaVmCallPlan; 16384];
+    // Opt-in v3 multi-error audit collector (unused by v1/v2 construction).
+    audit_mode: i32;
+    audit_phase: i32;
+    audit_cursor: i32;
+    audit_unit: i32;
+    audit_count: i32;
+    audit_overflow: i32;
+    audit_phases: [i32; 1024];
+    audit_codes: [i32; 1024];
+    audit_coords: [i32; 1024];
 }
 
 machine OmegaScalarCompiler::span_equals(
@@ -718,6 +728,91 @@ machine OmegaScalarCompiler::record_internal(@mutable self) {
     self.outcome_limit = 0;
     self.outcome_requested = 0;
     return;
+}
+
+// Record the current refusal into the v3 audit buffer and reset transient
+// per-item state so compilation can continue auditing later units/declarations.
+machine OmegaScalarCompiler::record_audit_current(@mutable self) {
+    transition self.status {
+        OmegaScalarCompilationStatus::Reject -> capture(1, self.outcome_coordinate)
+        OmegaScalarCompilationStatus::Incomplete -> capture(2, self.outcome_coordinate)
+        OmegaScalarCompilationStatus::ResourceFailure -> capture(3, self.outcome_coordinate)
+        OmegaScalarCompilationStatus::InternalFailure -> capture(4, self.outcome_coordinate)
+        _ -> reset_state()
+    }
+    machine capture(code: i32, coord: i32) {
+        transition true { true -> dedup(0, code, coord) }
+    }
+    machine dedup(index: i32, code: i32, coord: i32) {
+        transition index < self.audit_count {
+            true -> check_entry(index, code, coord)
+            _ -> append_entry(code, coord)
+        }
+    }
+    machine check_entry(index: i32, code: i32, coord: i32) {
+        transition (self.audit_phases[index] == self.audit_phase) && (self.audit_coords[index] == coord) {
+            true -> reset_state()
+            _ -> dedup(index + 1, code, coord)
+        }
+    }
+    machine append_entry(code: i32, coord: i32) {
+        transition self.audit_count < 1024 {
+            true -> store_entry(self.audit_count, code, coord)
+            _ -> bump_overflow()
+        }
+    }
+    machine store_entry(slot: i32, code: i32, coord: i32) {
+        self.audit_phases[slot] = self.audit_phase;
+        self.audit_codes[slot] = code;
+        self.audit_coords[slot] = coord;
+        self.audit_count = slot + 1;
+        transition true { true -> reset_state() }
+    }
+    machine bump_overflow() {
+        self.audit_overflow = self.audit_overflow + 1;
+        transition true { true -> reset_state() }
+    }
+    machine reset_state() {
+        self.status = OmegaScalarCompilationStatus::Pending;
+        self.outcome_tag = 0;
+        self.outcome_space = 0;
+        self.outcome_code = -1;
+        self.outcome_coordinate = 0;
+        self.outcome_limit = 0;
+        self.outcome_requested = 0;
+        self.active_stmt_state = -1;
+        self.active_stmt_before = -1;
+        self.value_tail_expr = -1;
+        self.value_transition_type = -1;
+        self.value_transition_done = -1;
+        self.mono_eval_depth = 0;
+        self.active_mono_count = 0;
+        transition (self.audit_phase == 4) || (self.layout_depth > 0) {
+            true -> clear_layouts(0)
+            _ -> done()
+        }
+    }
+    machine clear_layouts(index: i32) {
+        transition index < self.parser.data_count + self.application_count {
+            true -> clear_layout_slot(index)
+            _ -> done()
+        }
+    }
+    machine clear_layout_slot(index: i32) {
+        transition self.data_layouts[index] {
+            OmegaDataLayoutStatus::Visiting -> mark_unbound(index)
+            OmegaDataLayoutStatus::VisitingBorrowOnly -> mark_unbound(index)
+            _ -> clear_layouts(index + 1)
+        }
+    }
+    machine mark_unbound(index: i32) {
+        self.data_layouts[index] = OmegaDataLayoutStatus::Unbound;
+        transition true { true -> clear_layouts(index + 1) }
+    }
+    machine done() {
+        self.layout_depth = 0;
+        return;
+    }
 }
 
 // The anonymous folder and integer guards use the same radix and range rules
