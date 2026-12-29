@@ -138,14 +138,21 @@ public machine dom_contains_slices(
                         true -> t_res,
                         false -> find_block_pos(blocks, count, candidate_dom)
                     };
-                    match c_res.found {
+                    let target_position: u64 = t_res.position;
+                    let candidate_position: u64 = c_res.position;
+                    match c_res.found && target_position < count && target_position < 1000000u64 && candidate_position < count {
                         true -> {
-                            let word_index: u64 = c_res.position / 64u64;
-                            let bit_index: u64 = c_res.position % 64u64;
-                            let row_base: u64 = t_res.position * word_count;
-                            let flat_index: u64 = row_base + word_index;
-                            match word_index < word_count && flat_index < rows.length {
-                                true -> (rows[flat_index] & word_bit(bit_index)) != 0u64,
+                            let word_index: u64 = candidate_position / 64u64;
+                            let bit_index: u64 = candidate_position % 64u64;
+                            match word_index < word_count {
+                                true -> {
+                                    let row_base: u64 = target_position * word_count;
+                                    let flat_index: u64 = row_base + word_index;
+                                    match flat_index < rows.length {
+                                        true -> (rows[flat_index] & word_bit(bit_index)) != 0u64,
+                                        false -> false
+                                    }
+                                },
                                 false -> false
                             }
                         },

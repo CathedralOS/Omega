@@ -15,7 +15,7 @@ public data Layout [copy] {
     case Reuse;
 }
 
-public const MAX_PAGE_ID: u64 = 4294967295u64;
+public const PAGE_ID_U32_LIMIT: u64 = 4294967295u64;
 
 public data PageErrorKind [copy] {
     case Lexical;
@@ -173,12 +173,12 @@ public machine page_directory_fits(
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = match first_page == 0u64 || first_page > MAX_PAGE_ID {
+    let outcome: bool8 = match first_page == 0u64 || first_page > PAGE_ID_U32_LIMIT {
         true -> false,
         false ->
             match page_count == 0u64 {
                 true -> true,
-                false -> (page_count - 1u64) <= (MAX_PAGE_ID - first_page)
+                false -> (page_count - 1u64) <= (PAGE_ID_U32_LIMIT - first_page)
             }
     };
     outcome

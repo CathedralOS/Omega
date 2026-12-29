@@ -8,9 +8,6 @@ public const ENTRY_SCHEMA_HOSTED: u8 = 0u8;
 public const ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE: u8 = 1u8;
 public const ENTRY_SCHEMA_LINUX_CLI_APPLICATION: u8 = 2u8;
 
-public const MAX_ALTERNATE_SLOTS: u64 = 4u64;
-public const MAX_VISIBLE_PARAMETERS: u64 = 8u64;
-
 public data SourceEntrySlotDescriptor [copy] {
     owner_id: u64;
     slot_name_id: u64;
@@ -156,9 +153,9 @@ public machine target_entry_slot_named(
 ) -> SlotLookupResult
     reaches none
 {
-    let bounded_count: u64 = match profile.alternate_slot_count <= MAX_ALTERNATE_SLOTS {
+    let bounded_count: u64 = match profile.alternate_slot_count <= profile.alternate_slots.length {
         true -> profile.alternate_slot_count,
-        false -> MAX_ALTERNATE_SLOTS
+        false -> profile.alternate_slots.length
     };
     target_entry_slot_named_in_slice(profile.primary_slot, profile.alternate_slots[0u64..bounded_count], slot_name_id)
 }

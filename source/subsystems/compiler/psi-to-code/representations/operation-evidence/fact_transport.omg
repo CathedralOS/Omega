@@ -8,7 +8,7 @@ use {wire}/hashes/digest_encoder.omg;
 use {compiler_foundation}/semantic-records/proofs/fact_transport.omg;
 use value_ranges.omg;
 
-public const MAX_CARRIER_HANDLE: u32 = 1073741823u32;
+public const CARRIER_HANDLE_30BIT_LIMIT: u32 = 1073741823u32;
 
 public const VIRTUAL_REGISTER_TAG_BITS: u32 = 0u32;
 
@@ -580,7 +580,7 @@ public machine compare_physical_carrier(
 public machine physical_carrier_encoded_id(
     carrier: PhysicalCarrier
 ) -> u32 {
-    let outcome: u32 = match carrier.handle <= MAX_CARRIER_HANDLE {
+    let outcome: u32 = match carrier.handle <= CARRIER_HANDLE_30BIT_LIMIT {
         false -> |fact_transport|::UNASSIGNED_CARRIER_ID,
         true ->
             match carrier.kind {

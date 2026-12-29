@@ -2,7 +2,7 @@ use source_bytes.omg;
 
 // Per-build parsed_unit_table.rs. The capture owner supplies the hash of
 // the full key and one canonical ID per path. Hashes only choose a probe.
-public const MAX_RETAINED_UNITS: u64 = 16384;
+public const RETAINED_UNIT_SOFT_WATERMARK: u64 = 16384;
 public const INITIAL_UNIT_BUCKETS: u64 = 32;
 public const SHARED_PARSE_PRIVATE_SOURCE_ID_BASE: u64 = 18446744073709551615u64;
 
@@ -166,7 +166,7 @@ public machine reset_for_batch(
 ) -> bool8
     reaches none
 {
-    misses > 0 && (entry_count > MAX_RETAINED_UNITS || misses > MAX_RETAINED_UNITS - entry_count)
+    misses > 0 && (entry_count > RETAINED_UNIT_SOFT_WATERMARK || misses > RETAINED_UNIT_SOFT_WATERMARK - entry_count)
 }
 
 // Supply the active power-of-two directory, growing it before a batch if

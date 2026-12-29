@@ -9192,9 +9192,9 @@ public machine test_alpha_large_spill_slot_frame_above_32kib()
     |support|::emit_assert_register_equal(@mutable target, @mutable code[..], 1u8, |tape|::FRAME_STACK_ORIGIN);
     |support|::halt_zero_and_assert_full_tape_ok(@mutable target, @mutable code[..]);
 
-    // Negative twin: spill_slot_count above MAX_ALPHA_FRAME_SLOTS fails closed in enter.
-    fixture.functions[0].frame_size_bytes = |bound|::MAX_ALPHA_FRAME_BYTES;
-    fixture.functions[0].spill_slot_count = |bound|::MAX_ALPHA_FRAME_SLOTS +| 1u64;
+    // Negative twin: spill_slot_count above ALPHA_FRAME_SLOTS_LIMIT fails closed in enter.
+    fixture.functions[0].frame_size_bytes = |bound|::ALPHA_FRAME_BYTES_LIMIT;
+    fixture.functions[0].spill_slot_count = |bound|::ALPHA_FRAME_SLOTS_LIMIT +| 1u64;
     mutable bad_target: |tape|::Tape;
     mutable bad_code: [u8; 64];
     |support|::require_true(!|frame|::enter(

@@ -42,7 +42,7 @@ public const BASE_PTR_DIRECT: u8 = 1u8;
 public const BASE_PTR_FIELD: u8 = 2u8;
 
 // Max byte_offset leaving disp32 room for a four-YMM group (`i32::MAX as u32 - 3 * 32`).
-public const MAX_SIB_BASE_OFFSET: u32 = 2147483551u32;
+public const SIB_BASE_OFFSET_DISP32_LIMIT: u32 = 2147483551u32;
 
 // NarrowConversion tags.
 public const NARROW_CONV_WRAPPING: u8 = 0u8;
@@ -202,7 +202,7 @@ public machine base_ptr_indexed_field(
 public machine base_ptr_sib_displacement(
     base: BasePointerSourceSpec
 ) -> i32 {
-    transition base.kind == BASE_PTR_FIELD && base.byte_offset <= MAX_SIB_BASE_OFFSET {
+    transition base.kind == BASE_PTR_FIELD && base.byte_offset <= SIB_BASE_OFFSET_DISP32_LIMIT {
         true -> base.byte_offset as i32,
         false -> 0i32
     }

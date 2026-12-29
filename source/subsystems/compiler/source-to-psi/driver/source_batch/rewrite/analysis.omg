@@ -18,10 +18,6 @@ use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 
-// Legacy test fixture baseline; candidate collection sizes dynamically to
-// the caller's edit slice (`edits.length + 1`) with no fixed internal cap.
-public const MAX_REWRITE_CANDIDATES: u64 = 64u64;
-
 // Retained as a zero-overhead marker for non-linear caller workspaces while
 // `plan` allocates growable `DynamicBuffer`s on demand.
 public data Workspace [copy] {
@@ -682,10 +678,9 @@ machine scan_block_instructions(
     reaches |virtual_memory|::OsPageMemory
     terminates by inst_count - inst_offset
 {
-    let outcome: EdgeScanResult = match
-    state.incomplete || inst_offset == inst_count {
-        true ->
-        state, false -> {
+    let outcome: EdgeScanResult = match state.incomplete || inst_offset == inst_count {
+        true -> state,
+        false -> {
             let instruction_index: u64 = inst_start +| inst_offset;
             match instruction_index >= program.inst_count as u64 || instruction_index >= program.insts.length {
                 true -> incomplete_scan(state.edge_count),
@@ -724,8 +719,7 @@ machine scan_block_instructions(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -742,10 +736,9 @@ machine scan_machine_blocks(
     reaches |virtual_memory|::OsPageMemory
     terminates by block_count - block_offset
 {
-    let outcome: EdgeScanResult = match
-    state.incomplete || block_offset == block_count {
-        true ->
-        state, false -> {
+    let outcome: EdgeScanResult = match state.incomplete || block_offset == block_count {
+        true -> state,
+        false -> {
             let block_index: u64 = block_start +| block_offset;
             match block_index >= program.block_count as u64 || block_index >= program.blocks.length {
                 true -> incomplete_scan(state.edge_count),
@@ -776,8 +769,7 @@ machine scan_machine_blocks(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
