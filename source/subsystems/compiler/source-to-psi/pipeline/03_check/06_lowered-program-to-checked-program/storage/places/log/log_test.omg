@@ -566,6 +566,59 @@ public machine test_core_resident_core_each_and_backed_range_preservation()
     assert_true(!|ep|::log_is_borrowed_descriptor_root(3u64, @desc_nodes[..]));
     assert_true(!|ep|::log_is_borrowed_descriptor_root(99u64, @desc_nodes[..]));
 
+    // Nine references reach the same BackedRange. Redirecting the last edge
+    // into the chain must exhaust the walk without authenticating a root.
+    mutable chain: [|transfers_and_packages|::DescriptorRootNode; 10];
+    chain[0] = desc_nodes[0];
+    chain[1] = |transfers_and_packages|::DescriptorRootNode {
+        shape_kind: |transfers_and_packages|::SHAPE_REF,
+        referent_type: 0u64,
+        ..
+    };
+    chain[2] = |transfers_and_packages|::DescriptorRootNode {
+        shape_kind: |transfers_and_packages|::SHAPE_REF,
+        referent_type: 1u64,
+        ..
+    };
+    chain[3] = |transfers_and_packages|::DescriptorRootNode {
+        shape_kind: |transfers_and_packages|::SHAPE_REF,
+        referent_type: 2u64,
+        ..
+    };
+    chain[4] = |transfers_and_packages|::DescriptorRootNode {
+        shape_kind: |transfers_and_packages|::SHAPE_REF,
+        referent_type: 3u64,
+        ..
+    };
+    chain[5] = |transfers_and_packages|::DescriptorRootNode {
+        shape_kind: |transfers_and_packages|::SHAPE_REF,
+        referent_type: 4u64,
+        ..
+    };
+    chain[6] = |transfers_and_packages|::DescriptorRootNode {
+        shape_kind: |transfers_and_packages|::SHAPE_REF,
+        referent_type: 5u64,
+        ..
+    };
+    chain[7] = |transfers_and_packages|::DescriptorRootNode {
+        shape_kind: |transfers_and_packages|::SHAPE_REF,
+        referent_type: 6u64,
+        ..
+    };
+    chain[8] = |transfers_and_packages|::DescriptorRootNode {
+        shape_kind: |transfers_and_packages|::SHAPE_REF,
+        referent_type: 7u64,
+        ..
+    };
+    chain[9] = |transfers_and_packages|::DescriptorRootNode {
+        shape_kind: |transfers_and_packages|::SHAPE_REF,
+        referent_type: 8u64,
+        ..
+    };
+    assert_true(|ep|::log_is_borrowed_descriptor_root(9u64, @chain[..]));
+    chain[1].referent_type = 9u64;
+    assert_true(!|ep|::log_is_borrowed_descriptor_root(9u64, @chain[..]));
+
     // 4. operation_preserves_borrowed_extent_descriptor positive + negative twins.
     let backed_roots: [u64; 1] = [1u64];
     let other_roots: [u64; 1] = [2u64];

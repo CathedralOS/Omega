@@ -9,7 +9,6 @@ keep-first (`flat_symbol_map_insert_if_absent`) semantics.
 */
 
 public const EMPTY_BUCKET_SLOT: u32 = 4294967295u32;
-public const MAX_FLAT_SYMBOL_ENTRIES: u64 = 4294967294u64;
 
 public data SymbolHandle [copy] {
     arena_index: u32;
@@ -175,7 +174,7 @@ machine probe_insert_loop(
             let entry_slot: u32 = buckets[bucket_index];
             match entry_slot == EMPTY_BUCKET_SLOT {
                 true -> {
-                    match entry_count < entries.length && entry_count < MAX_FLAT_SYMBOL_ENTRIES {
+                    match entry_count < entries.length && entry_count < (EMPTY_BUCKET_SLOT as u64) - 1u64 {
                         true -> {
                             entries[entry_count] = FlatSymbolEntry { symbol_handle: target_symbol, mapped_value: mapped_value };
                             buckets[bucket_index] = entry_count as u32;

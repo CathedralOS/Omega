@@ -1278,7 +1278,7 @@ public machine test_stored_applications_share_only_closed_children_and_keep_firs
 
                     // A reconstructed pool can contain a duplicate at a different argument offset.
                     let slot: u64 = pool.count as u64;
-                    match slot < |typed_table|::MAX_TYPES {
+                    match slot < |typed_table|::MAX_U32_AS_U64 {
                         false -> {
                             crash Trap;
                         },
@@ -2471,10 +2471,10 @@ public machine test_expression_results_use_original_slots()
 {
     mutable typed: |typed_table|::TypedSyntaxSideTable = create_typed_raw();
     |typed_table|::init_typed_side_table(@mutable typed);
-    |typed_table|::begin_page(@mutable typed, |typed_table|::MAX_EXPR_TYPES, |resolved_table|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+    |typed_table|::begin_page(@mutable typed, 131072u64, |resolved_table|::syntax_extent(64u64, 256u64, 256u64, 64u64));
     _ = |typed_table|::ensure_symbol_len(@mutable typed, 256u64);
     _ = |typed_table|::ensure_type_args(@mutable typed.pool, 64u64);
-    let last: u64 = |typed_table|::MAX_EXPR_TYPES - 1;
+    let last: u64 = 131072u64 - 1;
     let literal: |expressions|::ExpressionNode = |expressions|::ExpressionNode::Boolean { value: true };
     let borrow: |expressions|::ExpressionNode = |expressions|::ExpressionNode::Borrow {
         expression: |expressions|::TableBorrowExpression { target: make_handle(0), access: |semantics|::REF_SHARED, .. }

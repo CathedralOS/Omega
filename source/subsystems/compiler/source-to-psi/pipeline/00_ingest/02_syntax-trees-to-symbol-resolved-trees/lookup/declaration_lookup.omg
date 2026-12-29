@@ -406,7 +406,7 @@ public machine resolve_ranking_view(
         _ -> {
             let members: @[|identifiers|::Identifier] = @|exprs|::expr_path_members_slice(@tables.expressions)[first - 1..end - 1];
             let name: u32 = declaration_path_name(source, tables, members, resolved);
-            match name > 0 && (name as u64) <= |resolved_syntax_side_table|::MAX_NAMES {
+            match name > 0 && (name as u64) <= |resolved_syntax_side_table|::MAX_U32_AS_U64 {
                 true -> {
                     let selected: |resolved_syntax_side_table|::RankingViewSelection = select_view(
                         resolved,
@@ -429,7 +429,7 @@ machine select_view(
     source_id: u64,
     name: u32
 ) -> |resolved_syntax_side_table|::RankingViewSelection
-    requires name > 0 && (name as u64) <= |resolved_syntax_side_table|::MAX_NAMES
+    requires name > 0 && (name as u64) <= |resolved_syntax_side_table|::MAX_U32_AS_U64
 {
     let slot: u64 = (name - 1) as u64;
     let start: u64 = |resolved_syntax_side_table|::name_starts_get(@resolved.names, slot) as u64;
@@ -1805,8 +1805,8 @@ public machine attached_scoped_domain(
         seg0: @[u8],
         seg1: @[u8]
     ) -> bool8 {
-        let outcome: bool8 = match candidate_id == 0u32 || candidate_id > resolved.names.count || (candidate_id as u64) > |resolved_syntax_side_table|::MAX_NAMES
-                || owner_id == 0u32 || owner_id > resolved.names.count || (owner_id as u64) > |resolved_syntax_side_table|::MAX_NAMES {
+        let outcome: bool8 = match candidate_id == 0u32 || candidate_id > resolved.names.count || (candidate_id as u64) > |resolved_syntax_side_table|::MAX_U32_AS_U64
+                || owner_id == 0u32 || owner_id > resolved.names.count || (owner_id as u64) > |resolved_syntax_side_table|::MAX_U32_AS_U64 {
             true -> false,
             false -> {
                 let c_slot: u64 = (candidate_id - 1u32) as u64;
@@ -2549,7 +2549,7 @@ public machine resolve_named_path(
         false -> |resolved_syntax_side_table|::lookup_lexical(resolved, scope, name, path_namespace(role))
     };
     let outcome: u32 = match {
-        direct != |resolved_syntax_side_table|::SYMBOL_NONE || name == 0 || name > resolved.names.count || (name as u64) > |resolved_syntax_side_table|::MAX_NAMES ->
+        direct != |resolved_syntax_side_table|::SYMBOL_NONE || name == 0 || name > resolved.names.count || (name as u64) > |resolved_syntax_side_table|::MAX_U32_AS_U64 ->
             direct,
         _ -> {
             let slot: u64 = (name - 1) as u64;

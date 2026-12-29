@@ -101,7 +101,7 @@ public machine test_closed_dependencies_and_duplicate_receivers()
                 require_true(!|side|::closed_stored_application(resolved, pool, invalid, @mutable closure));
                 require_true(|side|::closed_stored_application(resolved, pool, valid, @mutable closure));
                 let slot: u64 = pool.count as u64;
-                require_true(slot < |side|::MAX_TYPES && |side|::ensure_pool_rows(pool, slot + 1));
+                require_true(slot < |side|::MAX_U32_AS_U64 && |side|::ensure_pool_rows(pool, slot + 1));
                 |side|::pool_kind_set(pool, slot, |side|::TY_KIND_GENERIC_INSTANCE);
                 |side|::pool_data_a_set(pool, slot, 1);
                 |side|::pool_data_b_set(pool, slot, 0);

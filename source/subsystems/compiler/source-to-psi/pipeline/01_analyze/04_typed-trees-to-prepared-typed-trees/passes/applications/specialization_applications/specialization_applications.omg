@@ -58,7 +58,7 @@ public machine spec_app_plan_value_projection_fold_rounds(
     nodes: @[|argument_and_overload_substitution|::ProjectionNodeSpec],
     worklist_scratch: @mutable [u32]
 ) -> |argument_and_overload_substitution|::ProjectionFoldSummary
-    requires nodes.length <= |argument_and_overload_substitution|::MAX_PROJECTION_NODES
+    requires nodes.length < 4294967295u64
     requires nodes.length <= worklist_scratch.length
 {
     |argument_and_overload_substitution|::plan_value_projection_fold_rounds(nodes, worklist_scratch)

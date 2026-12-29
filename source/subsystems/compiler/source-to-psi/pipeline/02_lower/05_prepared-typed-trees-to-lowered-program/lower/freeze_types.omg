@@ -1128,7 +1128,7 @@ machine offsets(
 {
     let outcome: bool8 = match {
         remaining == 0 -> true,
-        remaining > dest_starts.length || remaining > dest_lengths.length || remaining > |declarations|::MAX_NAMES -> false,
+        remaining > dest_starts.length || remaining > dest_lengths.length || remaining > |declarations|::MAX_U32_AS_U64 -> false,
         _ -> {
             dest_starts[remaining - 1] = |declarations|::name_starts_get(source, remaining - 1);
             dest_lengths[remaining - 1] = |declarations|::name_lengths_get(source, remaining - 1);

@@ -11,7 +11,6 @@ use view_cells.omg;
 use alignment_and_arrivals.omg;
 
 public const ABSENT_INDEX: u64 = 18446744073709551615u64;
-public const MAX_EXPANDED_FIXED_ARRAY_ELEMENTS: u64 = 64u64;
 
 // Lineage path segment kinds (`backing.rs`).
 public const SEGMENT_FIELD: u64 = 0u64;
@@ -2367,11 +2366,13 @@ machine collect_fixed_array_element_mask_step(
     parent_offset: u64,
     parent_count: u64,
     child_region: CapturedStorageRegion,
-    array_length: u64,
+    window_start: u64,
+    window_length: u64,
     parent_index: u64,
     covered_mask: u64
 ) -> u64
-    requires array_length <= MAX_EXPANDED_FIXED_ARRAY_ELEMENTS
+    requires window_length <= 64u64
+    reaches none
     requires parent_offset <= regions.length && parent_count <= regions.length - parent_offset
     requires parent_index <= parent_count
     terminates by parent_count - parent_index
@@ -2395,8 +2396,14 @@ machine collect_fixed_array_element_mask_step(
                         false -> covered_mask,
                         true -> {
                             let element_segment: BackingSegment = segment_pool[parent_region.segment_offset + child_region.segment_count];
-                            match element_segment.segment_kind == SEGMENT_FIXED_INDEX && element_segment.payload < array_length {
-                                true -> covered_mask | (1u64 << element_segment.payload),
+                            match element_segment.segment_kind == SEGMENT_FIXED_INDEX && element_segment.payload >= window_start && element_segment.payload - window_start < window_length {
+                                true -> {
+                                    let bit: u64 = element_segment.payload - window_start;
+                                    match bit < 64u64 {
+                                        true -> covered_mask | (1u64 << bit),
+                                        false -> covered_mask
+                                    }
+                                },
                                 false -> covered_mask
                             }
                         }
@@ -2408,13 +2415,56 @@ machine collect_fixed_array_element_mask_step(
                 parent_offset,
                 parent_count,
                 child_region,
-                array_length,
+                window_start,
+                window_length,
                 parent_index + 1u64,
                 next_mask
             )
         }
     };
     outcome
+}
+
+// Each pass checks one word of element indices. Duplicate parents cannot
+// substitute for a missing element, including in the final partial word.
+machine covers_element_windows(
+    segment_pool: @[BackingSegment],
+    regions: @[CapturedStorageRegion],
+    parent_offset: u64,
+    parent_count: u64,
+    child_region: CapturedStorageRegion,
+    array_length: u64,
+    start: u64
+) -> bool8
+    requires parent_offset <= regions.length && parent_count <= regions.length - parent_offset
+    requires start <= array_length
+    reaches none
+    terminates by array_length - start
+{
+    let remaining: u64 = array_length - start;
+    let complete: bool8 = match {
+        remaining == 0u64 -> true,
+        remaining >= 64u64 ->
+            match collect_fixed_array_element_mask_step(segment_pool, regions, parent_offset, parent_count, child_region, start, 64u64, 0u64, 0u64) == ABSENT_INDEX {
+                false -> false,
+                true -> covers_element_windows(segment_pool, regions, parent_offset, parent_count, child_region, array_length, start + 64u64)
+            },
+        _ -> {
+            let end_bit: u64 = 1u64 << remaining;
+            end_bit > 0u64 && collect_fixed_array_element_mask_step(
+                segment_pool,
+                regions,
+                parent_offset,
+                parent_count,
+                child_region,
+                start,
+                remaining,
+                0u64,
+                0u64
+            ) == end_bit - 1u64
+        }
+    };
+    complete
 }
 
 machine covers_complete_fixed_array_children_step(
@@ -2451,33 +2501,17 @@ machine covers_complete_fixed_array_children_step(
                     ),
                 false -> {
                     let array_length: u64 = child_fixed_array_lengths[child_index];
-                    let eligible_array: bool8 = array_length > 0u64 && array_length <= MAX_EXPANDED_FIXED_ARRAY_ELEMENTS && parent_count >= array_length
-                        && child_region.segment_offset <= segment_pool.length && child_region.segment_count <= segment_pool.length - child_region.segment_offset
-                        && !segments_contains_kind(segment_pool, child_region.segment_offset, child_region.segment_count, SEGMENT_RUNTIME_INDEX);
+                    let eligible_array: bool8 = array_length > 0u64 && parent_count >= array_length && child_region.segment_offset <= segment_pool.length
+                        && child_region.segment_count <= segment_pool.length - child_region.segment_offset && !segments_contains_kind(
+                        segment_pool,
+                        child_region.segment_offset,
+                        child_region.segment_count,
+                        SEGMENT_RUNTIME_INDEX
+                    );
                     match eligible_array {
                         false -> false,
                         true -> {
-                            let covered_mask: u64 = collect_fixed_array_element_mask_step(
-                                segment_pool,
-                                regions,
-                                parent_offset,
-                                parent_count,
-                                child_region,
-                                array_length,
-                                0u64,
-                                0u64
-                            );
-                            let full_mask: u64 = match array_length == MAX_EXPANDED_FIXED_ARRAY_ELEMENTS {
-                                true -> ABSENT_INDEX,
-                                false -> {
-                                    let shifted_bit: u64 = 1u64 << array_length;
-                                    match shifted_bit > 0u64 {
-                                        true -> shifted_bit - 1u64,
-                                        false -> 0u64
-                                    }
-                                }
-                            };
-                            match covered_mask == full_mask {
+                            match covers_element_windows(segment_pool, regions, parent_offset, parent_count, child_region, array_length, 0u64) {
                                 false -> false,
                                 true ->
                                     covers_complete_fixed_array_children_step(
@@ -2500,7 +2534,7 @@ machine covers_complete_fixed_array_children_step(
     outcome
 }
 
-// 1:1 port of `backing.rs::Backing::covers_complete_fixed_array_reborrow` (for arrays up to 64 elements).
+// Each child array requires exact coverage of every element.
 // `child_fixed_array_lengths[i]` holds the literal fixed-array length of `child_backing`'s i-th region, or 0 if not a fixed array.
 public machine covers_complete_fixed_array_reborrow(
     segment_pool: @[BackingSegment],
@@ -2838,21 +2872,16 @@ public machine fixed_array_cell_admitted(
     !is_native_enclosing_storage && has_fixed_storage_path && tail_is_fixed_index && prefix_is_static_inline && array_is_literal_fixed_array && element_position < array_length
 }
 
-// 1:1 port of `backing.rs::Storage::selected_reference_elements` and `descriptor_locations` expansion cap.
-public machine fixed_array_expansion_within_cap(
+// The worklist must represent all pending and newly expanded elements.
+public machine fixed_array_expansion_fits(
     existing_expanded_count: u64,
     pending_count: u64,
     array_length: u64
-) -> bool8 {
-    let valid_array: bool8 = array_length > 0u64 && array_length <= MAX_EXPANDED_FIXED_ARRAY_ELEMENTS;
-    let outcome: bool8 = match valid_array {
-        false -> false,
-        true -> {
-            let total_after_expansion: u64 = saturating_add_u64(saturating_add_u64(existing_expanded_count, pending_count), array_length);
-            total_after_expansion <= MAX_EXPANDED_FIXED_ARRAY_ELEMENTS
-        }
-    };
-    outcome
+) -> bool8
+    reaches none
+{
+    let available: u64 = 18446744073709551615u64 - existing_expanded_count;
+    array_length > 0u64 && pending_count <= available && array_length <= available - pending_count
 }
 
 // ---------------------------------------------------------------------------

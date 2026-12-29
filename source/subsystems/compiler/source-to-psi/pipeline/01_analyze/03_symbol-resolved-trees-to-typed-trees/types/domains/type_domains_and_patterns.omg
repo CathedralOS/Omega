@@ -414,7 +414,7 @@ public machine validate_domain_cast_run(
         entry_kinds: @[u8]
     ) {
         let need: u64 = entry_kinds.length;
-        match need <= |cast_step|::MAX_CAST_STEP_ENTRIES {
+        match need < 4294967295u64 {
             false -> {},
             true -> {
                 match need <= CAST_ATOM_FAST {
@@ -440,7 +440,7 @@ public machine validate_domain_cast_run(
         entry_kinds: @[u8],
         step_plans: @mutable [|cast_step|::CastStepTypePlan]
     )
-        requires entry_kinds.length <= |cast_step|::MAX_CAST_STEP_ENTRIES && entry_kinds.length <= step_plans.length
+        requires entry_kinds.length < 4294967295u64 && entry_kinds.length <= step_plans.length
     {
         let summary: |cast_step|::CastStepSummary = |cast_step|::plan_domain_cast_step_types(entry_kinds, step_plans);
         let reuses_before: bool8 = |cast_view|::entry_reuses_before_type(

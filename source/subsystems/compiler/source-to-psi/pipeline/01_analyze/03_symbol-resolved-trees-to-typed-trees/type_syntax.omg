@@ -45,7 +45,7 @@ public machine complete_stored_fields(
     let limit: u64 = typed.pool.count as u64;
     match {
         !|typed_syntax_side_table|::is_ok(typed) || (typed.symbol_dirty & |typed_syntax_side_table|::COLD_DATA_PARAMETERS) == 0u32 -> {},
-        count > |resolved_syntax_side_table|::MAX_SYMBOLS || limit > |typed_syntax_side_table|::MAX_TYPES ->
+        count > |resolved_syntax_side_table|::MAX_SYMBOLS || limit > |typed_syntax_side_table|::MAX_U32_AS_U64 ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
         _ -> apply_with_closure(resolved, typed, limit)
     };
@@ -57,7 +57,7 @@ public machine complete_stored_fields(
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
         limit: u64
     )
-        requires limit <= |typed_syntax_side_table|::MAX_TYPES
+        requires limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
         reaches |virtual_memory|::OsPageMemory
     {
         match |typed_syntax_side_table|::storedargumentclosure_create() {
@@ -79,14 +79,14 @@ public machine complete_stored_fields(
         limit: u64,
         wave: u64
     )
-        requires slot <= |typed_syntax_side_table|::MAX_TYPES && limit <= |typed_syntax_side_table|::MAX_TYPES
-        terminates by |typed_syntax_side_table|::MAX_TYPES - slot
+        requires slot <= |typed_syntax_side_table|::MAX_U32_AS_U64 && limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
+        terminates by |typed_syntax_side_table|::MAX_U32_AS_U64 - slot
     {
-        match slot < (typed.pool.count as u64) && slot < |typed_syntax_side_table|::MAX_TYPES && |typed_syntax_side_table|::is_ok(typed) {
+        match slot < (typed.pool.count as u64) && slot < |typed_syntax_side_table|::MAX_U32_AS_U64 && |typed_syntax_side_table|::is_ok(typed) {
             false -> {},
             true -> {
                 let current_count: u64 = typed.pool.count as u64;
-                let next_wave: bool8 = slot == limit && wave < 2u64 && current_count > limit && current_count <= |typed_syntax_side_table|::MAX_TYPES;
+                let next_wave: bool8 = slot == limit && wave < 2u64 && current_count > limit && current_count <= |typed_syntax_side_table|::MAX_U32_AS_U64;
                 let active_limit: u64 = match next_wave {
                     true -> current_count,
                     false -> limit

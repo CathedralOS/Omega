@@ -14,11 +14,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 // Each one-based lowered instruction ID has a verdict row. The Stage 06
 // capacity tests check the final ID across both representation packages;
 // verdict tables grow dynamically without fixed inline caps.
-// All verdict value, call-edge, and sparse-fact tables grow dynamically via
-// DynamicBuffer<T> without static ceilings; the three public `MAX_*` constants
-// remain solely as nominal compatibility symbols for Stage 06 consumers.
-public const MAX_CHECKED_VALUES: u64 = 6291456u64;
-public const MAX_CHECKED_MACHINES: u64 = 262144u64;
+public const MAX_CHECKED_VALUES: u64 = 4294967294u64;
 
 // Compact bitmask constants matching `core_vocabulary::UnsafeAtomSet` bit layout.
 public const UNSAFE_ATOM_BIT_RAW_MEMORY_READ: u8 = 1u8;
@@ -124,7 +120,6 @@ public data BoundedSum [copy] {
     right: u32;
 }
 
-public const MAX_CALL_EDGES: u64 = 262144u64;
 public data CheckedCall [copy] {
     caller_slot: u32;
     callee_slot: u32;
@@ -155,7 +150,8 @@ const RANGE_I32_MIN: i128 = -2147483648i128;
 const RANGE_I32_MAX: i128 = 2147483647i128;
 const RANGE_U32_MAX: i128 = 4294967295i128;
 const SPARSE_INITIAL_BUCKETS: u64 = 64u64;
-const MAX_SPARSE_SLOT: u64 = 1152921504606846975u64;
+// Four low bits distinguish the fact family in a packed key.
+const SPARSE_SLOT_MASK: u64 = 18446744073709551615u64 >> 4u64;
 
 // Fact-family tags in the unified `sparse_facts` hash table (key = (slot << 4) | kind).
 const FACT_KIND_INDEX_MIN_LEN: u64 = 1u64;
@@ -1052,7 +1048,7 @@ public machine advance_value_wave(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    match has_sparse_overflow(verdict) || count > 4294967294u64 || base > MAX_SPARSE_SLOT || count > MAX_SPARSE_SLOT - base {
+    match has_sparse_overflow(verdict) || count > 4294967294u64 || base > SPARSE_SLOT_MASK || count > SPARSE_SLOT_MASK - base {
         true -> record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
         false -> {
             verdict.wave_instruction_base = base;
@@ -1194,7 +1190,7 @@ machine fact_key(
     slot: u64,
     kind: u64
 ) -> u64
-    requires slot <= MAX_SPARSE_SLOT
+    requires slot <= SPARSE_SLOT_MASK
     reaches none
 {
     (slot << 4u64) | kind
@@ -1360,7 +1356,7 @@ machine sparse_fact_set(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match slot > MAX_SPARSE_SLOT || table.count >= 4294967294u64 {
+    let outcome: bool8 = match slot > SPARSE_SLOT_MASK || table.count >= 4294967294u64 {
         true -> false,
         false -> {
             let key: u64 = fact_key(slot, kind);
@@ -1445,7 +1441,7 @@ machine sparse_u32_find(
 {
     let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
     let entries: @[SparseU32Entry] = |dynamic_buffer|::as_slice::<SparseU32Entry>(@table.entries);
-    let outcome: u64 = match slot > MAX_SPARSE_SLOT || table.count == 0u64 || table.count > entries.length || buckets.length == 0u64 {
+    let outcome: u64 = match slot > SPARSE_SLOT_MASK || table.count == 0u64 || table.count > entries.length || buckets.length == 0u64 {
         true -> 0u64,
         false -> {
             let key: u64 = slot + 1u64;
@@ -1547,7 +1543,7 @@ machine sparse_u32_insert_new(
     value: u32
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
-    requires slot <= MAX_SPARSE_SLOT && table.count < 4294967294u64
+    requires slot <= SPARSE_SLOT_MASK && table.count < 4294967294u64
 {
     let bucket_length: u64 = |dynamic_buffer|::len::<u32>(@table.buckets);
     let grown: bool8 = match bucket_length == 0u64 || (table.count + 1u64) * 2u64 > bucket_length {
@@ -1598,7 +1594,7 @@ machine sparse_u32_set(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match slot > MAX_SPARSE_SLOT || table.count >= 4294967294u64 {
+    let outcome: bool8 = match slot > SPARSE_SLOT_MASK || table.count >= 4294967294u64 {
         true -> false,
         false -> {
             let existing: u64 = sparse_u32_find(@($table), slot);
@@ -1681,7 +1677,7 @@ machine sparse_wide_find(
 {
     let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
     let entries: @[SparseWideRangeEntry] = |dynamic_buffer|::as_slice::<SparseWideRangeEntry>(@table.entries);
-    let outcome: u64 = match slot > MAX_SPARSE_SLOT || table.count == 0u64 || table.count > entries.length || buckets.length == 0u64 {
+    let outcome: u64 = match slot > SPARSE_SLOT_MASK || table.count == 0u64 || table.count > entries.length || buckets.length == 0u64 {
         true -> 0u64,
         false -> {
             let key: u64 = slot + 1u64;
@@ -1783,7 +1779,7 @@ machine sparse_wide_insert_new(
     value: Interval
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
-    requires slot <= MAX_SPARSE_SLOT && table.count < 4294967294u64
+    requires slot <= SPARSE_SLOT_MASK && table.count < 4294967294u64
 {
     let bucket_length: u64 = |dynamic_buffer|::len::<u32>(@table.buckets);
     let grown: bool8 = match bucket_length == 0u64 || (table.count + 1u64) * 2u64 > bucket_length {
@@ -1834,7 +1830,7 @@ machine sparse_wide_set(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match slot > MAX_SPARSE_SLOT || table.count >= 4294967294u64 {
+    let outcome: bool8 = match slot > SPARSE_SLOT_MASK || table.count >= 4294967294u64 {
         true -> false,
         false -> {
             let existing: u64 = sparse_wide_find(@($table), slot);
@@ -1913,7 +1909,7 @@ machine sparse_progress_find(
 {
     let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
     let entries: @[SparseProgressEntry] = |dynamic_buffer|::as_slice::<SparseProgressEntry>(@table.entries);
-    let outcome: u64 = match slot > MAX_SPARSE_SLOT || table.count == 0u64 || table.count > entries.length || buckets.length == 0u64 {
+    let outcome: u64 = match slot > SPARSE_SLOT_MASK || table.count == 0u64 || table.count > entries.length || buckets.length == 0u64 {
         true -> 0u64,
         false -> {
             let key: u64 = slot + 1u64;
@@ -2093,7 +2089,7 @@ public machine index_minimum_length_at(
 ) -> u64
     reaches none
 {
-    let outcome: u64 = match slot > MAX_SPARSE_SLOT {
+    let outcome: u64 = match slot > SPARSE_SLOT_MASK {
         true -> 0u64,
         false -> {
             let raw: u64 = sparse_fact_find(@verdict.sparse_facts, fact_key(slot, FACT_KIND_INDEX_MIN_LEN));
@@ -2131,7 +2127,7 @@ public machine guarded_index_at(
 ) -> GuardedIndex
     reaches none
 {
-    let outcome: GuardedIndex = match slot > MAX_SPARSE_SLOT {
+    let outcome: GuardedIndex = match slot > SPARSE_SLOT_MASK {
         true -> GuardedIndex { collection: 0u32, index: 0u32 },
         false -> {
             let raw: u64 = sparse_fact_find(@verdict.sparse_facts, fact_key(slot, FACT_KIND_GUARDED_INDEX));
@@ -2170,7 +2166,7 @@ public machine window_origin_at(
 ) -> WindowOrigin
     reaches none
 {
-    let outcome: WindowOrigin = match slot > MAX_SPARSE_SLOT {
+    let outcome: WindowOrigin = match slot > SPARSE_SLOT_MASK {
         true -> WindowOrigin { collection: 0u32, start: 0u32 },
         false -> {
             let raw: u64 = sparse_fact_find(@verdict.sparse_facts, fact_key(slot, FACT_KIND_WINDOW_ORIGIN));
@@ -2209,7 +2205,7 @@ public machine window_end_at(
 ) -> u32
     reaches none
 {
-    let outcome: u32 = match slot > MAX_SPARSE_SLOT {
+    let outcome: u32 = match slot > SPARSE_SLOT_MASK {
         true -> 0u32,
         false -> {
             let raw: u64 = sparse_fact_find(@verdict.sparse_facts, fact_key(slot, FACT_KIND_WINDOW_END));
@@ -2245,7 +2241,7 @@ public machine operand_order_at(
 ) -> ValueOrder
     reaches none
 {
-    let outcome: ValueOrder = match slot > MAX_SPARSE_SLOT {
+    let outcome: ValueOrder = match slot > SPARSE_SLOT_MASK {
         true -> ValueOrder { lower: 0u32, upper: 0u32 },
         false -> {
             let raw: u64 = sparse_fact_find(@verdict.sparse_facts, fact_key(slot, FACT_KIND_OPERAND_ORDER));
@@ -2281,7 +2277,7 @@ public machine bounded_sum_at(
 ) -> BoundedSum
     reaches none
 {
-    let outcome: BoundedSum = match slot > MAX_SPARSE_SLOT {
+    let outcome: BoundedSum = match slot > SPARSE_SLOT_MASK {
         true -> BoundedSum { left: 0u32, right: 0u32 },
         false -> {
             let raw: u64 = sparse_fact_find(@verdict.sparse_facts, fact_key(slot, FACT_KIND_BOUNDED_SUM));
@@ -2356,7 +2352,7 @@ public machine moved_into_local_at(
 ) -> u32
     reaches none
 {
-    let outcome: u32 = match slot > MAX_SPARSE_SLOT {
+    let outcome: u32 = match slot > SPARSE_SLOT_MASK {
         true -> 0u32,
         false -> {
             let raw: u64 = sparse_fact_find(@verdict.sparse_facts, fact_key(slot, FACT_KIND_MOVED_LOCAL));
@@ -2417,7 +2413,7 @@ public machine literal_domain_at(
 ) -> u32
     reaches none
 {
-    let outcome: u32 = match slot > MAX_SPARSE_SLOT {
+    let outcome: u32 = match slot > SPARSE_SLOT_MASK {
         true -> 0u32,
         false -> {
             let raw: u64 = sparse_fact_find(@verdict.sparse_facts, fact_key(slot, FACT_KIND_LITERAL_DOMAIN));
@@ -2476,7 +2472,7 @@ machine set_progress_call_insert_new(
     value: ProgressCall
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
-    requires slot <= MAX_SPARSE_SLOT && verdict.progress_calls.count < 4294967294u64
+    requires slot <= SPARSE_SLOT_MASK && verdict.progress_calls.count < 4294967294u64
 {
     let bucket_length: u64 = |dynamic_buffer|::len::<u32>(@verdict.progress_calls.buckets);
     let grown: bool8 = match bucket_length == 0u64 || (verdict.progress_calls.count + 1u64) * 2u64 > bucket_length {
@@ -2542,7 +2538,7 @@ public machine set_progress_call(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match slot > MAX_SPARSE_SLOT || verdict.progress_calls.count >= 4294967294u64 {
+    let outcome: bool8 = match slot > SPARSE_SLOT_MASK || verdict.progress_calls.count >= 4294967294u64 {
         true -> {
             verdict.progress_calls.overflowed = true;
             false

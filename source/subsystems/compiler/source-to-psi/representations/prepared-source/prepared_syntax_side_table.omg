@@ -12,9 +12,6 @@ use {system}/virtual_memory/virtual_memory.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 
-// Keep symbol and expression IDs aligned through resolution, typing and preparation.
-public const MAX_PREPARED_SYMS: u64 = |symbols|::MAX_SYMBOLS;
-public const MAX_PREPARED_EXPRS: u64 = |symbols|::MAX_EXPR_SYMS;
 // One-based specialization IDs and argument spans have u32 carriers.
 public const MAX_SPECS: u64 = 4294967295u64;
 public const MAX_SPEC_ARGS: u64 = 4294967295u64;
@@ -200,7 +197,7 @@ public machine valid_operand_extents(
     symbol_count: u64,
     specializations: u64
 ) -> bool8 {
-    symbol_count <= MAX_PREPARED_SYMS && specializations <= MAX_SPECS - symbol_count
+    symbol_count <= |symbols|::MAX_SYMBOLS && specializations <= MAX_SPECS - symbol_count
 }
 
 public machine callback_argument(
@@ -1478,12 +1475,14 @@ public machine begin_page(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    prepared.expression_extent = match expressions <= MAX_PREPARED_EXPRS {
+    prepared.expression_extent = match expressions <= |symbols|::EXPRESSION_SLOT_LIMIT && ensure_expr_len(prepared, expressions) {
         true -> {
-            _ = ensure_expr_len(prepared, expressions);
             PreparedExtent::Rows { count: expressions }
         },
-        false -> PreparedExtent::Unknown
+        false -> {
+            record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0, 0, 0);
+            PreparedExtent::Unknown
+        }
     };
 }
 
@@ -1909,7 +1908,7 @@ public machine needs_call(
     symbol: u32
 ) -> bool8 {
     let symbol_id: u64 = symbol as u64;
-    |symbols|::uses_body_demand(resolved) && symbol_id > 0 && symbol_id <= MAX_PREPARED_SYMS && |symbols|::call_demanded_get(resolved, symbol_id - 1)
+    |symbols|::uses_body_demand(resolved) && symbol_id > 0 && symbol_id <= |symbols|::MAX_SYMBOLS && |symbols|::call_demanded_get(resolved, symbol_id - 1)
 }
 
 public machine body_prepared(
@@ -2946,7 +2945,7 @@ public machine closed_call_target(
     let buckets: @[u64] = |dynamic_buffer|::as_slice::<u64>(@prepared.closed_call_buckets);
     let rows: @[ClosedCall] = |dynamic_buffer|::as_slice::<ClosedCall>(@prepared.closed_calls);
     let outcome: CallTarget = match {
-        expr_slot >= MAX_PREPARED_EXPRS -> CallTarget::Missing,
+        expr_slot >= |symbols|::EXPRESSION_SLOT_LIMIT -> CallTarget::Missing,
         owner_spec == SPEC_NONE || owner_spec > prepared.specs.count -> CallTarget::Missing,
         closed_call_index_fresh(prepared) && buckets.length > 0u64 ->
             probe(
@@ -3056,7 +3055,7 @@ machine link_open_call_entry(
         true -> {
             column_set::<u32>(@mutable prepared.open_call_next, slot, 0u32);
             let caller_u64: u64 = caller as u64;
-            match caller_u64 > 0u64 && caller_u64 <= MAX_PREPARED_SYMS {
+            match caller_u64 > 0u64 && caller_u64 <= |symbols|::MAX_SYMBOLS {
                 false -> {},
                 true -> {
                     let caller_slot: u64 = caller_u64 - 1u64;
@@ -3162,7 +3161,7 @@ public machine first_open_call_for_caller(
 ) -> u32 {
     let caller_u64: u64 = caller as u64;
     let index_ready: bool8 = open_call_index_ready(prepared);
-    transition index_ready && caller_u64 > 0u64 && caller_u64 <= MAX_PREPARED_SYMS {
+    transition index_ready && caller_u64 > 0u64 && caller_u64 <= |symbols|::MAX_SYMBOLS {
         false -> 0u32,
         true -> epoch_stamped_entry(@prepared.open_call_first, prepared.open_call_epoch, caller_u64 - 1u64)
     }

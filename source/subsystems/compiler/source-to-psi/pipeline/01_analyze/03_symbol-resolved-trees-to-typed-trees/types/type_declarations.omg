@@ -210,7 +210,7 @@ machine builtin_type_id_for_name(
     name_id: u32,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> u32 {
-    let outcome: u32 = match name_id == 0u32 || name_id > names.count || (name_id as u64) > |resolved_syntax_side_table|::MAX_NAMES {
+    let outcome: u32 = match name_id == 0u32 || name_id > names.count || (name_id as u64) > |resolved_syntax_side_table|::MAX_U32_AS_U64 {
         true -> |typed_syntax_side_table|::TYPE_NONE,
         false -> {
             let slot: u64 = (name_id - 1u32) as u64;
@@ -1801,7 +1801,7 @@ public machine check_array_extents(
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
     let limit: u64 = typed.pool.length_count as u64;
-    transition limit <= typed.pool.lengths.length && limit <= |typed_syntax_side_table|::MAX_TYPES {
+    transition limit <= typed.pool.lengths.length && limit <= |typed_syntax_side_table|::MAX_U32_AS_U64 {
         true -> check_extent(typed, 0, limit),
         false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
     }
@@ -1811,7 +1811,7 @@ public machine check_array_extents(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= |typed_syntax_side_table|::MAX_TYPES
+        requires slot <= limit && limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
         terminates by limit - slot
     {
         match slot < limit && |typed_syntax_side_table|::is_ok(typed) {
@@ -4995,7 +4995,7 @@ machine lower_state_parameters(
         match destination {
             ParameterDestination::Symbols -> {},
             ParameterDestination::MachineArguments { first } -> {
-                match first < |typed_syntax_side_table|::MAX_TYPE_ARGS && offset < |typed_syntax_side_table|::MAX_TYPE_ARGS - first {
+                match first < |typed_syntax_side_table|::MAX_U32_AS_U64 && offset < |typed_syntax_side_table|::MAX_U32_AS_U64 - first {
                     true -> {
                         let slot: u64 = first + offset;
                         |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, slot, ty);
@@ -5048,7 +5048,7 @@ public machine type_machine_header(
         || (first - 1) + count >(parameters.used as u64));
     match {
         invalid_span -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-        start > |typed_syntax_side_table|::MAX_TYPE_ARGS || count > |typed_syntax_side_table|::MAX_TYPE_ARGS - start ->
+        start > |typed_syntax_side_table|::MAX_U32_AS_U64 || count > |typed_syntax_side_table|::MAX_U32_AS_U64 - start ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
         count > 0 && !|typed_syntax_side_table|::ensure_type_args(@mutable typed.pool, start + count) ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),

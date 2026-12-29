@@ -11,8 +11,6 @@ use backing_and_writes.omg;
 public const MAX_U64: u64 = 18446744073709551615u64;
 public const MAX_U32: u64 = 4294967295u64;
 public const ABSENT_VALUE: u64 = 18446744073709551615u64;
-public const MAX_REFERENCE_DEREF_HOPS: u64 = 8u64;
-public const MAX_SAVED_PREDICATE_ALIAS_HOPS: u64 = 8u64;
 
 // Refusal and evaluation verdict status codes (`Checked` / `RefusalReason` / `Unbound`).
 public const VIEW_STATUS_OK: u64 = 0u64;
@@ -2497,7 +2495,7 @@ machine authenticate_backing_path_step(
     outcome
 }
 
-// 1:1 port of `byte_views.rs::authenticated_view_backing::authenticate_backing_path` (8-hop deref bound).
+// 1:1 port of `byte_views.rs::authenticated_view_backing::authenticate_backing_path` (one visit per path node).
 public machine authenticate_backing_path_hops(
     path_nodes: @[BackingPathHopNode],
     start_index: u64,
@@ -2516,7 +2514,7 @@ public machine authenticate_backing_path_hops(
         requested_access,
         current_machine_id,
         0u64,
-        MAX_REFERENCE_DEREF_HOPS
+        path_nodes.length
     )
 }
 
@@ -2558,7 +2556,7 @@ machine authenticate_projected_backing(
                 requested_access,
                 current_machine_id,
                 converted_source,
-                MAX_REFERENCE_DEREF_HOPS
+                path_nodes.length
             )
     };
     outcome
@@ -4043,13 +4041,7 @@ machine classify_saved_predicate_candidate(
     let outcome: SavedCandidateDecision = match candidate.predicate_kind == predicate_kind && candidate.operand_argument_valid {
         false -> SavedCandidateDecision { action: 0u64, status: VIEW_STATUS_OK },
         true -> {
-            let trace: AliasTraceOutcome = trace_saved_predicate_alias_step(
-                alias_hops,
-                candidate.start_alias_hop,
-                target_lineage_id,
-                false,
-                MAX_SAVED_PREDICATE_ALIAS_HOPS
-            );
+            let trace: AliasTraceOutcome = trace_saved_predicate_alias_step(alias_hops, candidate.start_alias_hop, target_lineage_id, false, alias_hops.length);
             let ignorable_backing_err: bool8 = candidate.payload_backings_status == VIEW_STATUS_UNSUPPORTED || candidate.payload_backings_status == VIEW_STATUS_UNESTABLISHED;
             let unchanged: bool8 = match trace.used_reborrow_origin {
                 true -> candidate.payloads_unchanged_since_reborrow,

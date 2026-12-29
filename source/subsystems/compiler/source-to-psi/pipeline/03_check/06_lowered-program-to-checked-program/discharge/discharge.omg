@@ -43,6 +43,7 @@ public machine discharge_core_each_is_sparse(
 }
 
 public machine discharge_check_core_each_operation(
+    fields: @mutable [|each_custody|::FieldLink],
     input: |each_custody|::CoreEachOpInput,
     domains: @mutable [|each_custody|::SparseDomainEntry],
     intervals: @mutable [|each_custody|::SparseInterval],
@@ -58,7 +59,7 @@ public machine discharge_check_core_each_operation(
     ensures result.counts.interval_count <= intervals.length
     ensures result.counts.loan_count <= loans.length
 {
-    |each_custody|::check_core_each_operation(input, domains, intervals, loans, scratch, counts, facts)
+    |each_custody|::check_core_each_operation(fields, input, domains, intervals, loans, scratch, counts, facts)
 }
 
 public machine discharge_merge_custody_use_verdict(

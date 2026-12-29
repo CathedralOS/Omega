@@ -58,6 +58,7 @@ public machine test_core_each_25_op_classifications_and_unknown_fail_closed()
     satisfies EachCustodyTests::run
     crashes? Trap
 {
+    mutable fields: [|each_custody|::FieldLink; 8];
     // All 6 quantity ops (0..=5).
     assert_true(|each_custody|::core_each_operation_family(|each_custody|::CORE_EACH_EMPTY_QUANTITY) == |each_custody|::FAMILY_QUANTITY);
     assert_true(|each_custody|::core_each_operation_family(|each_custody|::CORE_EACH_RETIRE_EMPTY_QUANTITY) == |each_custody|::FAMILY_QUANTITY);
@@ -124,6 +125,7 @@ public machine test_core_each_25_op_classifications_and_unknown_fail_closed()
     ];
     let empty_facts: [|each_custody|::TermRelationFact; 1] = [|each_custody|::TermRelationFact { left: |each_custody|::term_literal(0u64), right: |each_custody|::term_literal(0u64), relation: |each_custody|::TERM_REL_EQUAL }];
     let bad_outcome: |each_custody|::CustodyCheckOutcome = |entry|::discharge_check_core_each_operation(
+        @mutable fields[..],
         base_op_input(25u8, 99u64),
         @mutable domains[..],
         @mutable intervals[..],
@@ -139,6 +141,7 @@ public machine test_sparse_split_merge_coalesce_and_negative_twins()
     satisfies EachCustodyTests::run
     crashes? Trap
 {
+    mutable fields: [|each_custody|::FieldLink; 8];
     mutable domains: [|each_custody|::SparseDomainEntry; 8] = [
         |each_custody|::empty_domain_entry(),
         |each_custody|::empty_domain_entry(),
@@ -204,6 +207,7 @@ public machine test_sparse_split_merge_coalesce_and_negative_twins()
     operation_range.end_is_integer = true;
     operation_range.end_term = |each_custody|::term_literal(5u64);
     let second_value: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         operation_range,
         @mutable domains[..],
         @mutable intervals[..],
@@ -226,6 +230,7 @@ public machine test_sparse_split_merge_coalesce_and_negative_twins()
     operation_split.has_rest_field = true;
     operation_split.rest_field_identity = 7u64;
     let r2: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         operation_split,
         @mutable domains[..],
         @mutable intervals[..],
@@ -244,6 +249,7 @@ public machine test_sparse_split_merge_coalesce_and_negative_twins()
     operation_one.index_is_integer = true;
     operation_one.index_term = |each_custody|::term_literal(2u64);
     let third_custody_check_outcome: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         operation_one,
         @mutable domains[..],
         @mutable intervals[..],
@@ -255,7 +261,7 @@ public machine test_sparse_split_merge_coalesce_and_negative_twins()
     assert_true(third_custody_check_outcome.status == |each_custody|::CUSTODY_OK);
 
     // 4. Negative twin: SparseBorrowOne at missing index 2 on rest (place 11.field(7)) refuses.
-    let rest_key_result: |each_custody|::SparseKeyResolution = |each_custody|::key_with_field(|each_custody|::key_root(11u64), 7u64);
+    let rest_key_result: |each_custody|::SparseKeyResolution = |each_custody|::key_with_field(@mutable fields[..], |each_custody|::key_root(11u64), 7u64);
     assert_true(rest_key_result.resolved);
     mutable operation_invalid_borrow: |each_custody|::CoreEachOpInput = base_op_input(|each_custody|::CORE_EACH_SPARSE_BORROW_ONE, 4u64);
     operation_invalid_borrow.has_left_operand = true;
@@ -265,6 +271,7 @@ public machine test_sparse_split_merge_coalesce_and_negative_twins()
     operation_invalid_borrow.index_term = |each_custody|::term_literal(2u64);
     operation_invalid_borrow.loan_id = 100u64;
     let r_bad_borrow: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         operation_invalid_borrow,
         @mutable domains[..],
         @mutable intervals[..],
@@ -284,6 +291,7 @@ public machine test_sparse_split_merge_coalesce_and_negative_twins()
     operation_merge.has_dest = true;
     operation_merge.dest_place_id = 13u64;
     let fifth_custody_check_outcome: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         operation_merge,
         @mutable domains[..],
         @mutable intervals[..],
@@ -305,6 +313,7 @@ public machine test_sparse_split_merge_coalesce_and_negative_twins()
     operation_into.end_is_integer = true;
     operation_into.end_term = |each_custody|::term_literal(5u64);
     let sixth_custody_check_outcome: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         operation_into,
         @mutable domains[..],
         @mutable intervals[..],
@@ -326,6 +335,7 @@ public machine test_sparse_split_merge_coalesce_and_negative_twins()
     operation_left.end_is_integer = true;
     operation_left.end_term = |each_custody|::term_literal(4u64);
     let seventh_custody_check_outcome: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         operation_left,
         @mutable domains[..],
         @mutable intervals[..],
@@ -344,6 +354,7 @@ public machine test_sparse_split_merge_coalesce_and_negative_twins()
     operation_right.end_is_integer = true;
     operation_right.end_term = |each_custody|::term_literal(6u64);
     let eighth_custody_check_outcome: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         operation_right,
         @mutable domains[..],
         @mutable intervals[..],
@@ -360,6 +371,7 @@ public machine test_sparse_split_merge_coalesce_and_negative_twins()
     operation_invalid_merge.has_dest = true;
     operation_invalid_merge.dest_place_id = 22u64;
     let r_bad_merge: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         operation_invalid_merge,
         @mutable domains[..],
         @mutable intervals[..],
@@ -375,6 +387,7 @@ public machine test_loans_retire_conservation_and_loop_join()
     satisfies EachCustodyTests::run
     crashes? Trap
 {
+    mutable fields: [|each_custody|::FieldLink; 8];
     mutable domains: [|each_custody|::SparseDomainEntry; 6] = [
         |each_custody|::empty_domain_entry(),
         |each_custody|::empty_domain_entry(),
@@ -423,6 +436,7 @@ public machine test_loans_retire_conservation_and_loop_join()
     operation_mut1.index_term = |each_custody|::term_literal(1u64);
     operation_mut1.loan_id = 1u64;
     let first_custody_check_outcome: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         operation_mut1,
         @mutable domains[..],
         @mutable intervals[..],
@@ -438,6 +452,7 @@ public machine test_loans_retire_conservation_and_loop_join()
     operation_mut3.index_term = |each_custody|::term_literal(3u64);
     operation_mut3.loan_id = 2u64;
     let second_custody_check_outcome: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         operation_mut3,
         @mutable domains[..],
         @mutable intervals[..],
@@ -453,6 +468,7 @@ public machine test_loans_retire_conservation_and_loop_join()
     operation_overlap.operation_tag = |each_custody|::CORE_EACH_BORROW_ONE;
     operation_overlap.loan_id = 3u64;
     let l_bad: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         operation_overlap,
         @mutable domains[..],
         @mutable intervals[..],
@@ -472,6 +488,7 @@ public machine test_loans_retire_conservation_and_loop_join()
     operation_retire.has_end_arg = true;
     operation_retire.end_term = |each_custody|::term_literal(0u64);
     let r_unret: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         operation_retire,
         @mutable domains[..],
         @mutable intervals[..],
@@ -486,6 +503,7 @@ public machine test_loans_retire_conservation_and_loop_join()
     assert_true(|each_custody|::release_position_loan(@mutable loans[..], second_custody_check_outcome.counts.loan_count, 1u64));
     assert_true(|each_custody|::release_position_loan(@mutable loans[..], second_custody_check_outcome.counts.loan_count, 2u64));
     let r_ok: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         operation_retire,
         @mutable domains[..],
         @mutable intervals[..],
@@ -498,6 +516,7 @@ public machine test_loans_retire_conservation_and_loop_join()
 
     operation_retire.end_term = |each_custody|::term_literal(1u64);
     let r_nonempty: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         operation_retire,
         @mutable domains[..],
         @mutable intervals[..],
@@ -517,6 +536,7 @@ public machine test_loans_retire_conservation_and_loop_join()
     op_c_split.has_end_arg = true;
     op_c_split.end_term = |each_custody|::term_literal(5u64);
     let cs_ok: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         op_c_split,
         @mutable domains[..],
         @mutable intervals[..],
@@ -529,6 +549,7 @@ public machine test_loans_retire_conservation_and_loop_join()
 
     op_c_split.mid_term = |each_custody|::term_literal(7u64);
     let cs_bad: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         op_c_split,
         @mutable domains[..],
         @mutable intervals[..],
@@ -579,6 +600,7 @@ public machine test_loans_retire_conservation_and_loop_join()
     assert_true(joined.status == |each_custody|::CUSTODY_OK && joined.counts.loan_count == 1u64);
     assert_true(out_loans[0u64].is_conservative_join);
     let loop_conflict: |each_custody|::CustodyCheckOutcome = |each_custody|::check_core_each_operation(
+        @mutable fields[..],
         operation_mut3,
         @mutable out_domains[..],
         @mutable out_intervals[..],
@@ -642,4 +664,30 @@ public machine test_use_verdict_merge_and_facade()
     );
     assert_true(third_use_merge_result.status == |each_custody|::CUSTODY_OK && third_use_merge_result.use_count == 3u64);
     assert_true(uses[2u64].operation_id == 30u64 && uses[2u64].detail_code == |each_custody|::CUSTODY_REFUSE_OVERLAPPING_LOAN);
+}
+
+public machine test_deep_field_identity_and_exhaustion()
+    satisfies EachCustodyTests::run
+    crashes? Trap
+{
+    mutable paths: [|each_custody|::FieldLink; 6];
+    let root: |each_custody|::SparseKey = |each_custody|::key_root(11u64);
+    let level1: |each_custody|::SparseKeyResolution = |each_custody|::key_with_field(@mutable paths[..], root, 1u64);
+    assert_true(level1.resolved);
+    let level2: |each_custody|::SparseKeyResolution = |each_custody|::key_with_field(@mutable paths[..], level1.key, 2u64);
+    assert_true(level2.resolved);
+    let level3: |each_custody|::SparseKeyResolution = |each_custody|::key_with_field(@mutable paths[..], level2.key, 3u64);
+    assert_true(level3.resolved);
+    let level4: |each_custody|::SparseKeyResolution = |each_custody|::key_with_field(@mutable paths[..], level3.key, 4u64);
+    assert_true(level4.resolved);
+    let level5: |each_custody|::SparseKeyResolution = |each_custody|::key_with_field(@mutable paths[..], level4.key, 5u64);
+    assert_true(level5.resolved);
+    let sibling: |each_custody|::SparseKeyResolution = |each_custody|::key_with_field(@mutable paths[..], level4.key, 17u64);
+    assert_true(sibling.resolved && !|each_custody|::key_eq(level5.key, sibling.key));
+    assert_true(|each_custody|::key_starts_with(@paths[..], level5.key, level4.key));
+    assert_true(!|each_custody|::key_starts_with(@paths[..], level5.key, sibling.key));
+    let again: |each_custody|::SparseKeyResolution = |each_custody|::key_with_field(@mutable paths[..], level4.key, 5u64);
+    assert_true(again.resolved && |each_custody|::key_eq(again.key, level5.key));
+    let missing: |each_custody|::SparseKeyResolution = |each_custody|::key_with_field(@mutable paths[..], level5.key, 42u64);
+    assert_true(!missing.resolved);
 }

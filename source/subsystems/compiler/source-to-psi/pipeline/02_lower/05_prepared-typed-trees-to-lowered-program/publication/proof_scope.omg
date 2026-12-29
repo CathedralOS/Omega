@@ -594,8 +594,6 @@ public const HEADER_ORDER_ERR_NON_CANONICAL: u8 = 1u8;
 public const HEADER_ORDER_ERR_CAPACITY: u8 = 2u8;
 public const HEADER_ORDER_ERR_ZERO_DECLARATION: u8 = 3u8;
 
-const MAX_DECL_ID_U32: u32 = 4294967295u32;
-
 public data ProofCallableHeaderSpec [copy] {
     declaration_id: u32;
     callable_id: u64;
@@ -729,7 +727,7 @@ public machine emit_proof_callable_headers_in_declaration_order(
                             boundary_decls_out
                         ),
                     false -> {
-                        match header_count >= headers_out.length || machine_count >= machine_decls_out.length || next_id == MAX_DECL_ID_U32 {
+                        match header_count >= headers_out.length || machine_count >= machine_decls_out.length || next_id == 4294967295u32 {
                             true ->
                                 EmitHeadersOutcome {
                                     status: HEADER_ORDER_ERR_CAPACITY,
@@ -797,7 +795,7 @@ public machine emit_proof_callable_headers_in_declaration_order(
                 match !row.has_declaration {
                     true -> emit_boundaries(boundaries, index + 1u64, next_id, header_count, machine_count, boundary_count, headers_out, boundary_decls_out),
                     false -> {
-                        match header_count >= headers_out.length || boundary_count >= boundary_decls_out.length || next_id == MAX_DECL_ID_U32 {
+                        match header_count >= headers_out.length || boundary_count >= boundary_decls_out.length || next_id == 4294967295u32 {
                             true ->
                                 EmitHeadersOutcome {
                                     status: HEADER_ORDER_ERR_CAPACITY,

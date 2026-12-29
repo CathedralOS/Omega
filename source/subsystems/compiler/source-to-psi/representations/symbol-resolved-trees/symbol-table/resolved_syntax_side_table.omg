@@ -18,23 +18,15 @@ use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
-use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/statements/control_flow.omg as flow;
 
 // Representation bounds only. Zero denotes absence and the final symbol
 // handle is reserved. Spelling lengths use the publication format's u16.
 public const MAX_SYMBOLS: u64 = 4294967294u64;
-public const MAX_FILE_ALIASES: u64 = 4294967295u64;
-public const MAX_DOMAINS: u64 = MAX_SYMBOLS;
-public const MAX_NAMES: u64 = 4294967295u64;
-public const MAX_NAME_BYTES: u64 = 4294967295u64;
-public const MAX_TYPE_SYMS: u64 = |types|::TYPE_NODE_CAPACITY;
-public const MAX_LOCAL_SYMS: u64 = |flow|::STATEMENT_CAPACITY;
-// Initial bulk page size used by packed-page clients. Live resolution
-// follows the handle domain, including pages that grew during parsing.
-public const MAX_EXPR_SYMS: u64 = |values|::EXPRESSION_CAPACITY;
+// Name IDs, byte offsets and file aliases are encoded as u32.
+public const MAX_U32_AS_U64: u64 = 4294967295u64;
+// Resolution follows the handle domain even when parsing grows the page.
 public const EXPRESSION_SLOT_LIMIT: u64 = |values|::EXPRESSION_SLOT_LIMIT;
 public const RETAINED_EXPRESSIONS: u64 = 4194304u64;
 
@@ -2636,7 +2628,7 @@ public machine file_aliases_set(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    match slot < MAX_FILE_ALIASES && ensure_file_alias_len(resolved, slot + 1u64) {
+    match slot < MAX_U32_AS_U64 && ensure_file_alias_len(resolved, slot + 1u64) {
         true -> {
             let rows: @mutable [FileAlias] = |dynamic_buffer|::as_mut_slice::<FileAlias>(@mutable resolved.file_aliases);
             match slot < rows.length {
@@ -5428,7 +5420,7 @@ public machine ensure_file_alias_len(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match needed <= MAX_FILE_ALIASES && |dynamic_buffer|::ensure_len_zeroed_in_place::<FileAlias>(@mutable resolved.file_aliases, needed) {
+    let outcome: bool8 = match needed <= MAX_U32_AS_U64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<FileAlias>(@mutable resolved.file_aliases, needed) {
         false -> {
             record_capacity(resolved, CapacityTable::FileAliases, resolved.file_alias_count, needed, 0, 0, 0, 0);
             false
@@ -6589,7 +6581,7 @@ public machine installed_intrinsic(
         let slot: u64 = (name as u64) -| 1;
         let outcome: |sealed|::SealedIntrinsicResult = match {
             module >= MAX_SYMBOLS || !file_scope(resolved, owner) || module_intrinsic_file_get(resolved, module) == 0 -> missing,
-            name == 0 || name > resolved.names.count || slot >= MAX_NAMES -> missing,
+            name == 0 || name > resolved.names.count || slot >= MAX_U32_AS_U64 -> missing,
             _ -> {
                 let start: u64 = name_starts_get(@resolved.names, slot) as u64;
                 let end: u64 = start + (name_lengths_get(@resolved.names, slot) as u64);
@@ -6654,7 +6646,7 @@ public machine name_equals(
         true -> false,
         false -> {
             let slot: u64 = (name_id - 1u32) as u64;
-            match slot < (pool.count as u64) && slot < MAX_NAMES {
+            match slot < (pool.count as u64) && slot < MAX_U32_AS_U64 {
                 true -> {
                     let start: u64 = name_starts_get(pool, slot) as u64;
                     let length: u64 = name_lengths_get(pool, slot) as u64;
@@ -6772,7 +6764,7 @@ machine name_slot_matches(
     slot: u64,
     text: @[u8]
 ) -> bool8
-    requires slot < MAX_NAMES
+    requires slot < MAX_U32_AS_U64
 {
     let start: u64 = name_starts_get(pool, slot) as u64;
     let length: u64 = name_lengths_get(pool, slot) as u64;
@@ -6909,7 +6901,7 @@ machine probe_name_text(
     hash: u32,
     limit: u64
 ) -> NameProbeResult
-    requires limit <= MAX_NAMES
+    requires limit <= MAX_U32_AS_U64
 {
     let want_tag: u64 = pack_name_tag(pool.epoch, hash, text.length);
     let epoch_u64: u64 = pool.epoch as u64;
@@ -6929,7 +6921,11 @@ machine probe_name_text(
         bucket: u64,
         steps: u64
     ) -> NameProbeResult
-        requires limit <= MAX_NAMES && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
+        requires limit <= MAX_U32_AS_U64
+            && mask <= NAME_HASH_MASK
+            && bucket_cap <= NAME_HASH_BUCKETS
+            && bucket < NAME_HASH_BUCKETS
+            && steps <= NAME_HASH_BUCKETS
         terminates by NAME_HASH_BUCKETS - steps
     {
         let outcome: NameProbeResult = match steps >= bucket_cap {
@@ -6996,7 +6992,7 @@ public machine rebuild_name_index(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_NAMES && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS
+        requires slot <= limit && limit <= MAX_U32_AS_U64 && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS
         terminates by limit - slot
     {
         match slot < limit {
@@ -7033,7 +7029,7 @@ public machine rebuild_name_index(
         bucket: u64,
         steps: u64
     )
-        requires slot < MAX_NAMES && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
+        requires slot < MAX_U32_AS_U64 && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
         terminates by NAME_HASH_BUCKETS - steps
     {
         match steps >= bucket_cap {
@@ -7050,20 +7046,20 @@ public machine rebuild_name_index(
                     },
                     false -> {
                         let existing_slot: u64 = (entry as u64) - 1u64;
-                        let duplicate: bool8 = match existing_slot < MAX_NAMES && name_hashes_get(pool, existing_slot) == hash && (name_lengths_get(
+                        let duplicate: bool8 = match existing_slot < MAX_U32_AS_U64 && name_hashes_get(pool, existing_slot) == hash && (name_lengths_get(
                                 pool,
                                 existing_slot
                             ) as u64) == length {
                             true -> {
                                 let existing_start: u64 = name_starts_get(pool, existing_slot) as u64;
-                                match existing_start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - existing_start {
+                                match existing_start <= MAX_U32_AS_U64 && length <= MAX_U32_AS_U64 && length <= MAX_U32_AS_U64 - existing_start {
                                     true -> {
-                                        match start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - start {
+                                        match start <= MAX_U32_AS_U64 && length <= MAX_U32_AS_U64 - start {
                                             false -> false,
                                             true -> {
                                                 let existing_end: u64 = existing_start + length;
                                                 let end: u64 = start + length;
-                                                match existing_start <= existing_end && existing_end <= MAX_NAME_BYTES && start <= end && end <= MAX_NAME_BYTES {
+                                                match existing_start <= existing_end && existing_end <= MAX_U32_AS_U64 && start <= end && end <= MAX_U32_AS_U64 {
                                                     true -> {
                                                         let bytes_view: @[u8] = name_bytes_slice(pool);
                                                         match existing_end <= bytes_view.length && end <= bytes_view.length {
@@ -7122,7 +7118,7 @@ public machine lookup_name_id(
 ) -> u32 {
     let limit: u64 = pool.count as u64;
     let outcome: u32 = match {
-        limit == 0u64 || limit > MAX_NAMES -> 0u32,
+        limit == 0u64 || limit > MAX_U32_AS_U64 -> 0u32,
         name_index_fresh(pool) -> probe_name_text(pool, text, hash_name_bytes(text), limit).name_id,
         _ -> scan(pool, text, 0u64, limit)
     };
@@ -7134,7 +7130,7 @@ public machine lookup_name_id(
         slot: u64,
         limit: u64
     ) -> u32
-        requires slot <= limit && limit <= MAX_NAMES
+        requires slot <= limit && limit <= MAX_U32_AS_U64
         terminates by limit - slot
     {
         let outcome: u32 = match slot < limit {
@@ -7170,9 +7166,9 @@ public machine intern_name(
             let grow: bool8 = slot >= buckets / 2u64;
             match {
                 probe.found -> probe.name_id,
-                slot >= MAX_NAMES -> name_failure(pool, CapacityTable::Names, slot, slot + 1),
+                slot >= MAX_U32_AS_U64 -> name_failure(pool, CapacityTable::Names, slot, slot + 1),
                 text.length > 65535u64 -> name_failure(pool, CapacityTable::NameLengths, 65535, text.length),
-                needed > MAX_NAME_BYTES || !ensure_name_bytes_len(pool, needed) -> name_failure(pool, CapacityTable::NameBytes, base, needed),
+                needed > MAX_U32_AS_U64 || !ensure_name_bytes_len(pool, needed) -> name_failure(pool, CapacityTable::NameBytes, base, needed),
                 !ensure_name_slots_len(pool, slot + 1) -> name_failure(pool, CapacityTable::Names, slot, slot + 1),
                 probe.bucket >= buckets || (grow && !ensure_name_buckets_len(pool, buckets * 2)) ->
                     name_failure(pool, CapacityTable::NameBuckets, buckets, buckets * 2),
@@ -7320,7 +7316,7 @@ machine resolve_source_in_kind_fast(
         source[start] == 124u8 -> SYMBOL_NONE,
         resolved.symbol_index_wide || resolved.non_inheritable_data_value_param_count != 0u64 -> SYMBOL_NONE,
         resolved.indexed_symbol_count != resolved.symbol_count || resolved.symbol_count == 0u32 || (resolved.symbol_count as u64) > MAX_SYMBOLS -> SYMBOL_NONE,
-        resolved.names.indexed_count != resolved.names.count || resolved.names.indexed_byte_len != resolved.names.byte_len || (resolved.names.count as u64) > MAX_NAMES ->
+        resolved.names.indexed_count != resolved.names.count || resolved.names.indexed_byte_len != resolved.names.byte_len || (resolved.names.count as u64) > MAX_U32_AS_U64 ->
             SYMBOL_NONE,
         _ -> resolve_text_fast(@source[start..end], scope_symbol, kind_bits, allow_runtime, check_overload, resolved)
     }
@@ -7333,7 +7329,7 @@ machine resolve_source_in_kind_fast(
         check_overload: bool8,
         resolved: @mutable ResolvedSyntaxSideTable
     ) -> u32
-        requires !resolved.symbol_index_wide && (resolved.symbol_count as u64) <= MAX_SYMBOLS && (resolved.names.count as u64) <= MAX_NAMES
+        requires !resolved.symbol_index_wide && (resolved.symbol_count as u64) <= MAX_SYMBOLS && (resolved.names.count as u64) <= MAX_U32_AS_U64
     {
         let size: u64 = text.length;
         let outcome: u32 = match size == 0u64 || size > 65535u64 {
@@ -7420,7 +7416,11 @@ machine resolve_source_in_kind_fast(
         bucket: u64,
         steps: u64
     ) -> u32
-        requires limit <= MAX_NAMES && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
+        requires limit <= MAX_U32_AS_U64
+            && mask <= NAME_HASH_MASK
+            && bucket_cap <= NAME_HASH_BUCKETS
+            && bucket < NAME_HASH_BUCKETS
+            && steps <= NAME_HASH_BUCKETS
         terminates by NAME_HASH_BUCKETS - steps
     {
         let outcome: u32 = match steps >= bucket_cap {
@@ -7432,7 +7432,7 @@ machine resolve_source_in_kind_fast(
                     false -> {
                         let entry: u32 = (word & NAME_BUCKET_ID_MASK) as u32;
                         let slot: u64 = (entry as u64) - 1u64;
-                        let match_found: bool8 = match (word & NAME_BUCKET_TAG_MASK) == want_tag && slot < limit && slot < MAX_NAMES {
+                        let match_found: bool8 = match (word & NAME_BUCKET_TAG_MASK) == want_tag && slot < limit && slot < MAX_U32_AS_U64 {
                             false -> false,
                             true -> name_slot_fast_matches(pool, slot, hash, text)
                         };
@@ -7465,7 +7465,7 @@ machine resolve_source_in_kind_fast(
         hash: u32,
         text: @[u8]
     ) -> bool8
-        requires slot < MAX_NAMES
+        requires slot < MAX_U32_AS_U64
     {
         let outcome: bool8 = match name_hashes_get(pool, slot) != hash {
             true -> false,
@@ -8233,7 +8233,7 @@ machine index_file_aliases(
     remaining: u64,
     buckets: u64
 )
-    requires remaining <= MAX_FILE_ALIASES && buckets > 0
+    requires remaining <= MAX_U32_AS_U64 && buckets > 0
     terminates by remaining
 {
     match remaining > 0 {
@@ -8259,7 +8259,7 @@ public machine sync_symbol_index(
         true -> {
             let needed: u64 = hash_capacity(count, 4u64);
             match {
-                count > MAX_FILE_ALIASES || count > resolved.file_aliases.length ->
+                count > MAX_U32_AS_U64 || count > resolved.file_aliases.length ->
                     record_capacity(resolved, CapacityTable::FileAliases, resolved.file_aliases.length, count, 0, 0, 0, 0),
                 count > resolved.next_file_alias.length ->
                     record_capacity(resolved, CapacityTable::NextFileAlias, resolved.next_file_alias.length, count, 0, 0, 0, 0),
@@ -9725,7 +9725,7 @@ public machine has_intact_builtin_seed(
     resolved: @ResolvedSyntaxSideTable
 ) -> bool8 {
     resolved.seeded_intact && resolved.seeded_symbol_count > 0u32 && (resolved.seeded_symbol_count as u64) <= MAX_SYMBOLS && resolved.seeded_name_count > 0u32
-        && (resolved.seeded_name_count as u64) <= MAX_NAMES && (resolved.seeded_name_byte_len as u64) <= MAX_NAME_BYTES
+        && (resolved.seeded_name_count as u64) <= MAX_U32_AS_U64 && (resolved.seeded_name_byte_len as u64) <= MAX_U32_AS_U64
 }
 
 public machine record_builtin_seed(
@@ -9734,8 +9734,8 @@ public machine record_builtin_seed(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    match is_ok(resolved) && resolved.symbol_count > 0u32 && (resolved.symbol_count as u64) <= MAX_SYMBOLS && resolved.names.count > 0u32 && (resolved.names.count as u64) <= MAX_NAMES
-            && (resolved.names.byte_len as u64) <= MAX_NAME_BYTES {
+    match is_ok(resolved) && resolved.symbol_count > 0u32 && (resolved.symbol_count as u64) <= MAX_SYMBOLS && resolved.names.count > 0u32 && (resolved.names.count as u64) <= MAX_U32_AS_U64
+            && (resolved.names.byte_len as u64) <= MAX_U32_AS_U64 {
         true -> {
             resolved.seeded_symbol_count = resolved.symbol_count;
             resolved.seeded_name_count = resolved.names.count;
@@ -9761,8 +9761,8 @@ public machine record_builtin_seed(
         let name_buckets: u64 = active_name_buckets(@resolved.names);
         let symbol_buckets: u64 = active_symbol_buckets(resolved);
         resolved.seeded_snap_valid = false;
-        match !name_index_fresh(@resolved.names) || !symbol_index_fresh(resolved) || symbol_limit > MAX_SYMBOLS || name_limit > MAX_NAMES || name_buckets > 4294967295u64
-                || symbol_buckets > 4294967295u64 || name_buckets > resolved.names.buckets.length || symbol_buckets > resolved.parent_name_first.length
+        match !name_index_fresh(@resolved.names) || !symbol_index_fresh(resolved) || symbol_limit > MAX_SYMBOLS || name_limit > MAX_U32_AS_U64
+                || name_buckets > 4294967295u64 || symbol_buckets > 4294967295u64 || name_buckets > resolved.names.buckets.length || symbol_buckets > resolved.parent_name_first.length
                 || symbol_buckets > resolved.parent_name_last.length || symbol_buckets > resolved.parent_decl_kind_first.length {
             true -> {},
             false -> {
@@ -10004,7 +10004,7 @@ machine restore_seeded_name_index(
     pool: @mutable NamePool,
     limit: u64
 )
-    requires limit <= MAX_NAMES
+    requires limit <= MAX_U32_AS_U64
 {
     bump_name_epoch(pool);
     pool.index_wide = limit > SMALL_NAME_LIMIT;
@@ -10025,7 +10025,7 @@ machine restore_seeded_name_index(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_NAMES && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS
+        requires slot <= limit && limit <= MAX_U32_AS_U64 && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS
         terminates by limit - slot
     {
         match slot < limit {
@@ -10051,7 +10051,7 @@ machine restore_seeded_name_index(
         bucket: u64,
         steps: u64
     )
-        requires slot < MAX_NAMES && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
+        requires slot < MAX_U32_AS_U64 && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
         terminates by NAME_HASH_BUCKETS - steps
     {
         match steps >= bucket_cap {
@@ -10136,7 +10136,7 @@ public machine reset_preserving_builtins(
     let name_bytes: u32 = resolved.seeded_name_byte_len;
     let fixed_core: u32 = resolved.seeded_first_fixed_core;
     let boundary_slot: u64 = resolved.seeded_boundary_trait_slot as u64;
-    match symbol_limit > 0u64 && symbol_limit <= MAX_SYMBOLS && name_limit > 0u64 && name_limit <= MAX_NAMES && (name_bytes as u64) <= MAX_NAME_BYTES {
+    match symbol_limit > 0u64 && symbol_limit <= MAX_SYMBOLS && name_limit > 0u64 && name_limit <= MAX_U32_AS_U64 && (name_bytes as u64) <= MAX_U32_AS_U64 {
         false -> init_side_table(resolved),
         true -> {
             reset_common_state(resolved);
@@ -10171,7 +10171,7 @@ public machine reset_preserving_builtins(
         name_limit: u64,
         sym_limit: u64
     )
-        requires sym_limit <= MAX_SYMBOLS && name_limit <= MAX_NAMES
+        requires sym_limit <= MAX_SYMBOLS && name_limit <= MAX_U32_AS_U64
     {
         bump_name_epoch(@mutable resolved.names);
         resolved.names.index_wide = resolved.seeded_name_index_wide;

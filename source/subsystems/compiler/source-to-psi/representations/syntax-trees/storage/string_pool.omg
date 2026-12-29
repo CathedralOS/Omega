@@ -10,7 +10,6 @@ public const BYTE_CAPACITY: u64 = 4194304;
 // (10x smaller than the previous split 256 KiB + 1 MiB tables).
 const BUCKETS: u64 = 8192;
 const BUCKET_SHIFT: u64 = 51u64;
-public const MAX_BUCKET_EPOCH: u32 = 16383u32;
 public const DIRECT_FULL_SOURCE_EPOCH: u32 = 16384u32;
 
 // Fused `BucketSlot` packs `(epoch14 << 50) | (head18 << 32) | (offset22 << 10) | len_m1_10`
@@ -300,7 +299,7 @@ public machine clear(
                 saved_epoch == 0u32 -> {
                     pool.epoch = 1u32;
                 },
-                saved_epoch < MAX_BUCKET_EPOCH -> {
+                saved_epoch < DIRECT_FULL_SOURCE_EPOCH - 1u32 -> {
                     pool.epoch = saved_epoch + 1u32;
                 },
                 _ -> {
@@ -309,7 +308,7 @@ public machine clear(
                 }
             }
         },
-        pool.epoch < MAX_BUCKET_EPOCH -> {
+        pool.epoch < DIRECT_FULL_SOURCE_EPOCH - 1u32 -> {
             pool.epoch = pool.epoch + 1u32;
         },
         _ -> {
@@ -572,7 +571,7 @@ public machine intern_fixed(
 {
     let slot: u64 = pool.count;
     let raw_epoch: u32 = pool.epoch;
-    let outcome: bool8 = match (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || text.length == 0u64
+    let outcome: bool8 = match (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || raw_epoch >= DIRECT_FULL_SOURCE_EPOCH || slot >= CAPACITY || text.length == 0u64
             || text.length > BYTE_CAPACITY || (slot > 0u64 && pool.last_start >= start) {
         true -> false,
         false -> {
@@ -698,7 +697,8 @@ public machine intern_short(
     let slot: u64 = pool.count;
     let raw_epoch: u32 = pool.epoch;
     let size: u64 = text.length;
-    let outcome: bool8 = match (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || (slot > 0u64 && pool.last_start >= start) {
+    let outcome: bool8 = match (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || raw_epoch >= DIRECT_FULL_SOURCE_EPOCH || slot >= CAPACITY || (slot > 0u64
+            && pool.last_start >= start) {
         true -> false,
         false -> {
             match ensure_buckets(pool) && |dynamic_buffer|::ensure_len_zeroed_in_place::<Occurrence>(@mutable pool.entries, slot + 1u64) {
@@ -807,7 +807,8 @@ public machine intern_long(
     let slot: u64 = pool.count;
     let raw_epoch: u32 = pool.epoch;
     let size: u64 = text.length;
-    let outcome: bool8 = match (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || (slot > 0u64 && pool.last_start >= start) {
+    let outcome: bool8 = match (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || raw_epoch >= DIRECT_FULL_SOURCE_EPOCH || slot >= CAPACITY || (slot > 0u64
+            && pool.last_start >= start) {
         true -> false,
         false -> {
             match ensure_buckets(pool) && |dynamic_buffer|::ensure_len_zeroed_in_place::<Occurrence>(@mutable pool.entries, slot + 1u64) {

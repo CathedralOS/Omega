@@ -296,11 +296,11 @@ public machine test_string_pool_epoch_clear_and_wraparound(
             require_true(alpha_again.length == 5u64 && alpha_again[0] == 97u8 && alpha_again[4] == 97u8);
 
             // Out-of-range epoch fails closed on intern and recovers on clear.
-            pool.epoch = |strings|::MAX_BUCKET_EPOCH + 1u32;
+            pool.epoch = |strings|::DIRECT_FULL_SOURCE_EPOCH;
             require_true(!|strings|::intern(@mutable pool, 30u32, "gamma"));
 
             // Epoch wraparound clears the bucket array and restarts at epoch 1.
-            pool.epoch = |strings|::MAX_BUCKET_EPOCH;
+            pool.epoch = |strings|::DIRECT_FULL_SOURCE_EPOCH - 1u32;
             require_true(|strings|::string_pool_set_bucket_meta(@mutable pool, 7u64, (1u64 << 50u64) | (99u64 << 32u64)));
             |strings|::clear(@mutable pool);
             require_true(pool.epoch == 1u32 && |strings|::string_pool_bucket_meta(@pool, 7u64) == 0u64);

@@ -56,7 +56,7 @@ machine init_test_resolved(
     |resolved_table|::init_side_table(resolved);
     require_ok(|resolved_table|::ensure_expr_len(resolved, |expressions|::EXPRESSION_CAPACITY));
     require_ok(|resolved_table|::ensure_static_sym_len(resolved, |expressions|::STATIC_ARGUMENT_CAPACITY));
-    require_ok(|resolved_table|::ensure_type_sym_len(resolved, |resolved_table|::MAX_TYPE_SYMS));
+    require_ok(|resolved_table|::ensure_type_sym_len(resolved, 7168u64));
     require_ok(|resolved_table|::ensure_fact_len(resolved, 256u64));
 }
 
@@ -68,7 +68,7 @@ machine init_test_typed(
     |typed_table|::init_typed_side_table(typed);
     require_ok(|typed_table|::ensure_expr_len(typed, |expressions|::EXPRESSION_CAPACITY));
     require_ok(|typed_table|::ensure_static_len(typed, |expressions|::STATIC_ARGUMENT_CAPACITY));
-    require_ok(|typed_table|::ensure_type_ref_len(typed, |typed_table|::MAX_TYPE_REF_TYPES));
+    require_ok(|typed_table|::ensure_type_ref_len(typed, 7168u64));
     require_ok(|typed_table|::ensure_fact_len(typed, 256u64));
     require_ok(|typed_table|::ensure_type_args(@mutable typed.pool, 256u64));
 }

@@ -42,8 +42,7 @@ machine calls(
     mutable workspace: |envelope|::Stage04Workspace = |envelope_test_helpers|::open_stage04_workspace();
     |envelope_test_helpers|::expect_stage04_ok(@mutable workspace, source);
     let count: u64 = workspace.parsed.roots.tables.expressions.count;
-    |test_helpers|::require_true(count <= |prepared|::MAX_PREPARED_EXPRS);
-    |test_helpers|::require_true(count <= |types|::MAX_EXPR_TYPES);
+    |test_helpers|::require_true(count <= |types|::PAGE_ROW_LIMIT);
     |test_helpers|::require_true(scan(@workspace, 0, count, 0, byte_index, bool_index) == expected);
 
     |envelope|::stage04_workspace_release(move workspace);
@@ -57,7 +56,7 @@ machine calls(
         bool_index: u32
     ) -> u64
         crashes? Trap
-        requires found <= slot && slot <= count && count <= |prepared|::MAX_PREPARED_EXPRS && count <= |types|::MAX_EXPR_TYPES
+        requires found <= slot && slot <= count && count <= |types|::PAGE_ROW_LIMIT
         terminates by count - slot
     {
         let outcome: u64 = match slot < count {
@@ -1020,7 +1019,7 @@ public machine test_boundary_receiver_in_a_closed_caller()
         match target {
             |prepared|::CallTarget::Boundary { application } -> {
                 let entry_id: u64 = application as u64;
-                let receiver: u32 = match entry_id > 0 && entry_id <= |types|::MAX_TYPES {
+                let receiver: u32 = match entry_id > 0 && entry_id <= |types|::MAX_U32_AS_U64 {
                     true -> |types|::boundary_applications_get(@workspace.typed, entry_id - 1).receiver,
                     false -> {
                         crash Trap;
@@ -1047,7 +1046,7 @@ public machine test_boundary_receiver_in_a_closed_caller()
         crashes? Trap
     {
         let first: u64 = |types|::type_data_b(pool, receiver) as u64;
-        let outcome: u32 = match |types|::type_data_c(pool, receiver) == 1 && first < |types|::MAX_TYPE_ARGS && first < (pool.args_count as u64) {
+        let outcome: u32 = match |types|::type_data_c(pool, receiver) == 1 && first < |types|::MAX_U32_AS_U64 && first < (pool.args_count as u64) {
             true -> |types|::pool_args_get(pool, first),
             false -> {
                 crash Trap;

@@ -8,7 +8,6 @@
 
 public const EMPTY_BUCKET: u32 = 4294967295u32;
 public const INVALID_HANDLE: u32 = 0u32;
-public const MAX_INDEX_CAPACITY: u64 = 4294967294u64;
 
 public const ORIGIN_SLOT_CLOSED_INSTANCE: u32 = 0u32;
 public const ORIGIN_SLOT_NESTED_DATA: u32 = 1u32;
@@ -200,7 +199,7 @@ public machine flat_set_insert(
                 false -> entry_count,
                 true -> {
                     let lookup: FlatLookupResult = find_set_slot_loop(entries, buckets, entry_count, target_handle, start_slot, bucket_capacity);
-                    match !lookup.found && entry_count < entries.length && entry_count < MAX_INDEX_CAPACITY && lookup.slot_index < buckets.length
+                    match !lookup.found && entry_count < entries.length && entry_count < (EMPTY_BUCKET as u64) - 1u64 && lookup.slot_index < buckets.length
                             && buckets[lookup.slot_index] == EMPTY_BUCKET {
                         false -> entry_count,
                         true -> {
@@ -601,7 +600,8 @@ public machine increment_target_count(
                             entry_count
                         },
                         false ->
-                            match entry_count < entries.length && entry_count < MAX_INDEX_CAPACITY && lookup.slot_index < buckets.length && buckets[lookup.slot_index] == EMPTY_BUCKET {
+                            match entry_count < entries.length && entry_count < (EMPTY_BUCKET as u64) - 1u64 && lookup.slot_index < buckets.length
+                                    && buckets[lookup.slot_index] == EMPTY_BUCKET {
                                 false -> entry_count,
                                 true -> {
                                     entries[entry_count] = TargetCountEntry { target_handle: target_handle, reference_count: delta };
@@ -662,7 +662,7 @@ public machine decrement_target_count(
                                                 }
                                             };
                                             let last_entry_position: u64 = entry_count - 1u64;
-                                            match entry_position < last_entry_position && last_entry_position <= MAX_INDEX_CAPACITY {
+                                            match entry_position < last_entry_position && last_entry_position < (EMPTY_BUCKET as u64) {
                                                 true -> {
                                                     let moved_entry: TargetCountEntry = entries[last_entry_position];
                                                     entries[entry_position] = moved_entry;
@@ -675,7 +675,7 @@ public machine decrement_target_count(
                                                                 moved_start,
                                                                 bucket_capacity
                                                             );
-                                                            match moved_slot < bucket_capacity && entry_position <= MAX_INDEX_CAPACITY {
+                                                            match moved_slot < bucket_capacity && entry_position < (EMPTY_BUCKET as u64) {
                                                                 true -> {
                                                                     buckets[moved_slot] = entry_position as u32;
                                                                 },
@@ -850,7 +850,8 @@ public machine record_origin_slot(
                             entry_count
                         },
                         false ->
-                            match entry_count < entries.length && entry_count < MAX_INDEX_CAPACITY && lookup.slot_index < buckets.length && buckets[lookup.slot_index] == EMPTY_BUCKET {
+                            match entry_count < entries.length && entry_count < (EMPTY_BUCKET as u64) - 1u64 && lookup.slot_index < buckets.length
+                                    && buckets[lookup.slot_index] == EMPTY_BUCKET {
                                 false -> entry_count,
                                 true -> {
                                     entries[entry_count] = match origin_slot_kind == ORIGIN_SLOT_CLOSED_INSTANCE {

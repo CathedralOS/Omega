@@ -16,7 +16,6 @@
 
 public const ABSENT_SLOT: u64 = 18446744073709551615u64;
 public const MAX_U64_VALUE: u64 = 18446744073709551615u64;
-public const MAX_KEY_FIELD_DEPTH: u64 = 4u64;
 
 // All 25 `CoreEachOperation` tags (`0u8..=24u8`, matching `sealed_intrinsics.omg`).
 public const CORE_EACH_EMPTY_QUANTITY: u8 = 0u8;
@@ -112,10 +111,13 @@ public data TermRelationFact [copy] {
 public data SparseKey [copy] {
     place_id: u64;
     field_depth: u64;
-    field0: u64;
-    field1: u64;
-    field2: u64;
-    field3: u64;
+    tail: u64;
+}
+
+public data FieldLink [copy] {
+    parent: u64;
+    identity: u64;
+    depth: u64;
 }
 
 public data SparseKeyResolution [copy] {
@@ -323,154 +325,137 @@ public machine interval_eq(
 public machine key_root(
     place_id: u64
 ) -> SparseKey {
-    SparseKey {
-        place_id: place_id,
-        field_depth: 0u64,
-        field0: 0u64,
-        field1: 0u64,
-        field2: 0u64,
-        field3: 0u64
-    }
+    SparseKey { place_id: place_id, field_depth: 0u64, tail: 0u64 }
 }
 
+// All keys in a custody analysis share one initially zeroed slice. Intern
+// (parent, field) so identical paths have the same tail across control-flow joins.
 public machine key_with_field(
+    fields: @mutable [FieldLink],
     base_key: SparseKey,
     field_identity: u64
-) -> SparseKeyResolution {
-    let outcome: SparseKeyResolution = match base_key.field_depth {
-        0u64 ->
-            SparseKeyResolution {
-                resolved: true,
-                key: SparseKey {
-                    place_id: base_key.place_id,
-                    field_depth: 1u64,
-                    field0: field_identity,
-                    field1: 0u64,
-                    field2: 0u64,
-                    field3: 0u64
-                }
-            },
-        1u64 ->
-            SparseKeyResolution {
-                resolved: true,
-                key: SparseKey {
-                    place_id: base_key.place_id,
-                    field_depth: 2u64,
-                    field0: base_key.field0,
-                    field1: field_identity,
-                    field2: 0u64,
-                    field3: 0u64
-                }
-            },
-        2u64 ->
-            SparseKeyResolution {
-                resolved: true,
-                key: SparseKey {
-                    place_id: base_key.place_id,
-                    field_depth: 3u64,
-                    field0: base_key.field0,
-                    field1: base_key.field1,
-                    field2: field_identity,
-                    field3: 0u64
-                }
-            },
-        3u64 ->
-            SparseKeyResolution {
-                resolved: true,
-                key: SparseKey {
-                    place_id: base_key.place_id,
-                    field_depth: 4u64,
-                    field0: base_key.field0,
-                    field1: base_key.field1,
-                    field2: base_key.field2,
-                    field3: field_identity
-                }
-            },
-        _ -> SparseKeyResolution { resolved: false, key: key_root(0u64) }
+) -> SparseKeyResolution
+    reaches none
+{
+    let valid: bool8 = match base_key.tail == 0u64 {
+        true -> base_key.field_depth == 0u64,
+        false -> base_key.tail <= fields.length && base_key.field_depth > 0u64 && fields[base_key.tail - 1u64].depth == base_key.field_depth
     };
-    outcome
+    transition valid && base_key.field_depth < fields.length {
+        false -> SparseKeyResolution { resolved: false, key: SparseKey { .. } },
+        true -> intern_field(fields, base_key, field_identity, 0u64)
+    }
 }
 
-public machine key_field_at(
-    key: SparseKey,
-    position: u64
-) -> u64 {
-    transition position {
-        0u64 -> key.field0,
-        1u64 -> key.field1,
-        2u64 -> key.field2,
-        3u64 -> key.field3,
-        _ -> 0u64
-    }
+machine intern_field(
+    fields: @mutable [FieldLink],
+    base_key: SparseKey,
+    field_identity: u64,
+    slot: u64
+) -> SparseKeyResolution
+    requires slot <= fields.length && base_key.field_depth < fields.length
+    reaches none
+    terminates by fields.length - slot
+{
+    let outcome: SparseKeyResolution = match slot < fields.length {
+        false -> SparseKeyResolution { resolved: false, key: key_root(0u64) },
+        true -> {
+            let link: FieldLink = fields[slot];
+            let depth: u64 = base_key.field_depth + 1u64;
+            match link.depth == 0u64 || (link.parent == base_key.tail && link.identity == field_identity && link.depth == depth) {
+                false -> intern_field(fields, base_key, field_identity, slot + 1u64),
+                true -> {
+                    fields[slot] = FieldLink {
+                        parent: base_key.tail,
+                        identity: field_identity,
+                        depth: depth
+                    };
+                    SparseKeyResolution {
+                        resolved: true,
+                        key: SparseKey {
+                            place_id: base_key.place_id,
+                            field_depth: depth,
+                            tail: slot + 1u64
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 public machine key_eq(
     left: SparseKey,
     right: SparseKey
 ) -> bool8 {
-    let same_head: bool8 = left.place_id == right.place_id && left.field_depth == right.field_depth;
-    let outcome: bool8 = match same_head {
-        false -> false,
-        true ->
-            match left.field_depth {
-                0u64 -> true,
-                1u64 -> left.field0 == right.field0,
-                2u64 -> left.field0 == right.field0 && left.field1 == right.field1,
-                3u64 -> left.field0 == right.field0 && left.field1 == right.field1 && left.field2 == right.field2,
-                4u64 -> left.field0 == right.field0 && left.field1 == right.field1 && left.field2 == right.field2 && left.field3 == right.field3,
-                _ -> false
+    left.place_id == right.place_id && left.field_depth == right.field_depth && left.tail == right.tail
+}
+
+machine ancestor(
+    fields: @[FieldLink],
+    candidate: SparseKey,
+    depth: u64
+) -> SparseKeyResolution
+    reaches none
+    terminates by candidate.field_depth
+{
+    let outcome: SparseKeyResolution = match {
+        candidate.field_depth < depth -> SparseKeyResolution { resolved: false, key: key_root(0u64) },
+        candidate.field_depth == 0u64 -> SparseKeyResolution { resolved: candidate.tail == 0u64, key: candidate },
+        candidate.tail == 0u64 || candidate.tail > fields.length -> SparseKeyResolution { resolved: false, key: key_root(0u64) },
+        _ -> {
+            let link: FieldLink = fields[candidate.tail - 1u64];
+            match {
+                link.depth != candidate.field_depth || link.parent >= candidate.tail -> SparseKeyResolution { resolved: false, key: key_root(0u64) },
+                depth == candidate.field_depth -> SparseKeyResolution { resolved: true, key: candidate },
+                _ -> ancestor(fields, SparseKey { place_id: candidate.place_id, field_depth: candidate.field_depth - 1u64, tail: link.parent }, depth)
             }
+        }
     };
     outcome
 }
 
 public machine key_starts_with(
+    fields: @[FieldLink],
     candidate: SparseKey,
     prefix: SparseKey
 ) -> bool8 {
-    let valid_head: bool8 = candidate.place_id == prefix.place_id && prefix.field_depth <= candidate.field_depth && candidate.field_depth <= MAX_KEY_FIELD_DEPTH;
-    let outcome: bool8 = match valid_head {
-        false -> false,
-        true ->
-            match prefix.field_depth {
-                0u64 -> true,
-                1u64 -> candidate.field0 == prefix.field0,
-                2u64 -> candidate.field0 == prefix.field0 && candidate.field1 == prefix.field1,
-                3u64 -> candidate.field0 == prefix.field0 && candidate.field1 == prefix.field1 && candidate.field2 == prefix.field2,
-                _ ->
-                    candidate.field0 == prefix.field0 && candidate.field1 == prefix.field1 && candidate.field2 == prefix.field2 && candidate.field3 == prefix.field3
-            }
-    };
-    outcome
+    let found: SparseKeyResolution = ancestor(fields, candidate, prefix.field_depth);
+    found.resolved && key_eq(found.key, prefix)
 }
 
 public machine key_reparent(
+    fields: @mutable [FieldLink],
     candidate: SparseKey,
     old_prefix: SparseKey,
     new_prefix: SparseKey
-) -> SparseKeyResolution {
-    let outcome: SparseKeyResolution = match key_starts_with(candidate, old_prefix) && old_prefix.field_depth <= candidate.field_depth {
-        false -> SparseKeyResolution { resolved: false, key: key_root(0u64) },
-        true -> append_key_suffix_step(candidate, old_prefix.field_depth, new_prefix)
-    };
-    outcome
-}
-
-machine append_key_suffix_step(
-    candidate: SparseKey,
-    cursor_depth: u64,
-    accumulated: SparseKey
 ) -> SparseKeyResolution
-    requires cursor_depth <= candidate.field_depth
-    terminates by candidate.field_depth - cursor_depth
+    reaches none
+    terminates by candidate.field_depth
 {
-    let outcome: SparseKeyResolution = match cursor_depth < candidate.field_depth {
-        false -> SparseKeyResolution { resolved: true, key: accumulated },
-        true -> {
-            let pushed: SparseKeyResolution = key_with_field(accumulated, key_field_at(candidate, cursor_depth));
-            match pushed.resolved {
-                false -> pushed,
-                true -> append_key_suffix_step(candidate, cursor_depth + 1u64, pushed.key)
+    let outcome: SparseKeyResolution = match {
+        candidate.place_id != old_prefix.place_id || candidate.field_depth < old_prefix.field_depth ->
+            SparseKeyResolution { resolved: false, key: key_root(0u64) },
+        candidate.field_depth == old_prefix.field_depth -> SparseKeyResolution { resolved: key_eq(candidate, old_prefix), key: new_prefix },
+        candidate.tail == 0u64 || candidate.tail > fields.length || candidate.field_depth == 0u64 ->
+            SparseKeyResolution { resolved: false, key: key_root(0u64) },
+        _ -> {
+            let link: FieldLink = fields[candidate.tail - 1u64];
+            match link.depth == candidate.field_depth && link.parent < candidate.tail {
+                false -> SparseKeyResolution { resolved: false, key: key_root(0u64) },
+                true -> {
+                    let parent: SparseKey = SparseKey {
+                        place_id: candidate.place_id,
+                        tail: link.parent,
+                        field_depth: candidate.field_depth - 1u64
+                    };
+                    let moved: SparseKeyResolution = key_reparent(fields, parent, old_prefix, new_prefix);
+                    match moved.resolved {
+                        false -> moved,
+                        true -> key_with_field(fields, moved.key, link.identity)
+                    }
+                }
             }
         }
     };
@@ -698,6 +683,7 @@ machine find_alias_slot_step(
 
 // Mirrors `each_custody.rs::SparseState::resolve_argument`.
 public machine resolve_argument_key(
+    fields: @mutable [FieldLink],
     aliases: @[ReferenceAliasEntry],
     alias_count: u64,
     root_place_id: u64,
@@ -705,10 +691,11 @@ public machine resolve_argument_key(
 ) -> SparseKeyResolution
     requires alias_count <= aliases.length
 {
-    resolve_argument_step(aliases, alias_count, path, 0u64, key_root(root_place_id))
+    resolve_argument_step(fields, aliases, alias_count, path, 0u64, key_root(root_place_id))
 }
 
 machine resolve_argument_step(
+    fields: @mutable [FieldLink],
     aliases: @[ReferenceAliasEntry],
     alias_count: u64,
     path: @[PathSegmentInput],
@@ -725,10 +712,10 @@ machine resolve_argument_step(
             let segment: PathSegmentInput = path[step_index];
             match segment.segment_kind == PATH_SEG_FIELD {
                 true -> {
-                    let pushed: SparseKeyResolution = key_with_field(current_key, segment.field_identity);
+                    let pushed: SparseKeyResolution = key_with_field(fields, current_key, segment.field_identity);
                     match pushed.resolved {
                         false -> pushed,
-                        true -> resolve_argument_step(aliases, alias_count, path, step_index + 1u64, pushed.key)
+                        true -> resolve_argument_step(fields, aliases, alias_count, path, step_index + 1u64, pushed.key)
                     }
                 },
                 false ->
@@ -738,7 +725,7 @@ machine resolve_argument_step(
                             let alias_slot: u64 = find_alias_slot_step(aliases, alias_count, current_key.place_id, 0u64);
                             match alias_slot < alias_count {
                                 false -> SparseKeyResolution { resolved: false, key: key_root(0u64) },
-                                true -> resolve_argument_step(aliases, alias_count, path, step_index + 1u64, aliases[alias_slot].target_key)
+                                true -> resolve_argument_step(fields, aliases, alias_count, path, step_index + 1u64, aliases[alias_slot].target_key)
                             }
                         }
                     }
@@ -816,6 +803,7 @@ machine find_domain_slot_step(
 }
 
 machine remove_domain_subtree_step(
+    fields: @[FieldLink],
     domains: @mutable [SparseDomainEntry],
     domain_count: u64,
     root_key: SparseKey,
@@ -828,25 +816,26 @@ machine remove_domain_subtree_step(
         false -> {},
         true -> {
             let entry: SparseDomainEntry = domains[slot_index];
-            match entry.occupied && key_starts_with(entry.key, root_key) {
+            match entry.occupied && key_starts_with(fields, entry.key, root_key) {
                 true -> {
                     domains[slot_index] = empty_domain_entry();
                 },
                 false -> {}
             };
-            remove_domain_subtree_step(domains, domain_count, root_key, slot_index + 1u64)
+            remove_domain_subtree_step(fields, domains, domain_count, root_key, slot_index + 1u64)
         }
     };
 }
 
 public machine remove_domain_subtree(
+    fields: @mutable [FieldLink],
     domains: @mutable [SparseDomainEntry],
     domain_count: u64,
     root_key: SparseKey
 )
     requires domain_count <= domains.length
 {
-    remove_domain_subtree_step(domains, domain_count, root_key, 0u64);
+    remove_domain_subtree_step(@fields[..], domains, domain_count, root_key, 0u64);
 }
 
 machine find_free_domain_slot_step(
@@ -922,6 +911,7 @@ public machine set_domain_slice(
 
 // Mirrors `each_custody.rs::SparseState::move_subtree`.
 public machine move_domain_subtree(
+    fields: @mutable [FieldLink],
     domains: @mutable [SparseDomainEntry],
     domain_count: u64,
     source_key: SparseKey,
@@ -932,14 +922,15 @@ public machine move_domain_subtree(
     let outcome: u8 = match key_eq(source_key, destination_key) {
         true -> CUSTODY_OK,
         false -> {
-            remove_domain_subtree(domains, domain_count, destination_key);
-            reparent_domain_subtree_step(domains, domain_count, source_key, destination_key, 0u64)
+            remove_domain_subtree(fields, domains, domain_count, destination_key);
+            reparent_domain_subtree_step(fields, domains, domain_count, source_key, destination_key, 0u64)
         }
     };
     outcome
 }
 
 machine reparent_domain_subtree_step(
+    fields: @mutable [FieldLink],
     domains: @mutable [SparseDomainEntry],
     domain_count: u64,
     source_key: SparseKey,
@@ -953,10 +944,10 @@ machine reparent_domain_subtree_step(
         false -> CUSTODY_OK,
         true -> {
             let entry: SparseDomainEntry = domains[slot_index];
-            match entry.occupied && key_starts_with(entry.key, source_key) {
-                false -> reparent_domain_subtree_step(domains, domain_count, source_key, destination_key, slot_index + 1u64),
+            match entry.occupied && key_starts_with(@fields[..], entry.key, source_key) {
+                false -> reparent_domain_subtree_step(fields, domains, domain_count, source_key, destination_key, slot_index + 1u64),
                 true -> {
-                    let moved_key: SparseKeyResolution = key_reparent(entry.key, source_key, destination_key);
+                    let moved_key: SparseKeyResolution = key_reparent(fields, entry.key, source_key, destination_key);
                     match moved_key.resolved {
                         false -> {
                             domains[slot_index] = empty_domain_entry();
@@ -969,7 +960,7 @@ machine reparent_domain_subtree_step(
                                 interval_offset: entry.interval_offset,
                                 interval_count: entry.interval_count
                             };
-                            reparent_domain_subtree_step(domains, domain_count, source_key, destination_key, slot_index + 1u64)
+                            reparent_domain_subtree_step(fields, domains, domain_count, source_key, destination_key, slot_index + 1u64)
                         }
                     }
                 }
@@ -984,10 +975,11 @@ machine reparent_domain_subtree_step(
 // ---------------------------------------------------------------------------
 
 machine loans_overlap_carrier(
+    fields: @[FieldLink],
     first_key: SparseKey,
     second_key: SparseKey
 ) -> bool8 {
-    key_starts_with(first_key, second_key) || key_starts_with(second_key, first_key)
+    key_starts_with(fields, first_key, second_key) || key_starts_with(fields, second_key, first_key)
 }
 
 machine terms_proved_distinct(
@@ -999,6 +991,7 @@ machine terms_proved_distinct(
 }
 
 machine has_active_loan_for_carrier_step(
+    fields: @[FieldLink],
     loans: @[ActiveLoanEntry],
     loan_count: u64,
     carrier_key: SparseKey,
@@ -1011,9 +1004,9 @@ machine has_active_loan_for_carrier_step(
         false -> false,
         true -> {
             let entry: ActiveLoanEntry = loans[slot_index];
-            match entry.occupied && loans_overlap_carrier(entry.carrier_key, carrier_key) {
+            match entry.occupied && loans_overlap_carrier(fields, entry.carrier_key, carrier_key) {
                 true -> true,
-                false -> has_active_loan_for_carrier_step(loans, loan_count, carrier_key, slot_index + 1u64)
+                false -> has_active_loan_for_carrier_step(fields, loans, loan_count, carrier_key, slot_index + 1u64)
             }
         }
     };
@@ -1021,16 +1014,18 @@ machine has_active_loan_for_carrier_step(
 }
 
 public machine has_active_loan_for_carrier(
+    fields: @[FieldLink],
     loans: @[ActiveLoanEntry],
     loan_count: u64,
     carrier_key: SparseKey
 ) -> bool8
     requires loan_count <= loans.length
 {
-    has_active_loan_for_carrier_step(loans, loan_count, carrier_key, 0u64)
+    has_active_loan_for_carrier_step(fields, loans, loan_count, carrier_key, 0u64)
 }
 
 machine loan_conflicts_with_borrow_step(
+    fields: @[FieldLink],
     loans: @[ActiveLoanEntry],
     loan_count: u64,
     carrier_key: SparseKey,
@@ -1046,7 +1041,7 @@ machine loan_conflicts_with_borrow_step(
         false -> false,
         true -> {
             let entry: ActiveLoanEntry = loans[slot_index];
-            let carrier_hits: bool8 = entry.occupied && loans_overlap_carrier(entry.carrier_key, carrier_key);
+            let carrier_hits: bool8 = entry.occupied && loans_overlap_carrier(fields, entry.carrier_key, carrier_key);
             let mode_conflicts: bool8 = request_mutable || entry.is_mutable;
             let same_or_unknown_position: bool8 = entry.is_conservative_join || !entry.has_exact_index || !terms_proved_distinct(
                 entry.index_term,
@@ -1055,7 +1050,7 @@ machine loan_conflicts_with_borrow_step(
             );
             match carrier_hits && mode_conflicts && same_or_unknown_position {
                 true -> true,
-                false -> loan_conflicts_with_borrow_step(loans, loan_count, carrier_key, index_term, request_mutable, facts, slot_index + 1u64)
+                false -> loan_conflicts_with_borrow_step(fields, loans, loan_count, carrier_key, index_term, request_mutable, facts, slot_index + 1u64)
             }
         }
     };
@@ -1063,6 +1058,7 @@ machine loan_conflicts_with_borrow_step(
 }
 
 public machine record_position_loan(
+    fields: @[FieldLink],
     loans: @mutable [ActiveLoanEntry],
     loan_count: u64,
     loan_id: u64,
@@ -1080,7 +1076,7 @@ public machine record_position_loan(
         alias_count: 0u64,
         loan_count: loan_count
     };
-    let outcome: CustodyCheckOutcome = match loan_conflicts_with_borrow_step(@loans[..], loan_count, carrier_key, index_term, is_mutable, facts, 0u64) {
+    let outcome: CustodyCheckOutcome = match loan_conflicts_with_borrow_step(fields, @loans[..], loan_count, carrier_key, index_term, is_mutable, facts, 0u64) {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_OVERLAPPING_LOAN, counts: base_counts },
         false -> {
             let free_slot: u64 = find_free_loan_slot_step(@loans[..], loan_count, 0u64);
@@ -1553,6 +1549,7 @@ machine copy_non_empty_to_scratch_step(
 // ---------------------------------------------------------------------------
 
 machine check_quantity_operation(
+    fields: @[FieldLink],
     input: CoreEachOpInput,
     loans: @[ActiveLoanEntry],
     counts: CustodyStateCounts,
@@ -1566,7 +1563,7 @@ machine check_quantity_operation(
     let outcome: CustodyCheckOutcome = match input.operation_tag {
         0u8 -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
         1u8 -> {
-            let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.left_key);
+            let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(fields, loans, counts.loan_count, input.left_key);
             match has_loan {
                 true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
                 false ->
@@ -1578,7 +1575,7 @@ machine check_quantity_operation(
         },
         2u8 -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
         3u8 -> {
-            let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.left_key);
+            let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(fields, loans, counts.loan_count, input.left_key);
             match has_loan {
                 true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
                 false ->
@@ -1589,7 +1586,7 @@ machine check_quantity_operation(
             }
         },
         4u8 -> {
-            let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.left_key);
+            let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(fields, loans, counts.loan_count, input.left_key);
             match has_loan {
                 true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
                 false ->
@@ -1600,8 +1597,8 @@ machine check_quantity_operation(
             }
         },
         5u8 -> {
-            let left_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.left_key);
-            let right_loan: bool8 = input.has_right_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.right_key);
+            let left_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(fields, loans, counts.loan_count, input.left_key);
+            let right_loan: bool8 = input.has_right_operand && has_active_loan_for_carrier(fields, loans, counts.loan_count, input.right_key);
             match left_loan || right_loan {
                 true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
                 false ->
@@ -1617,6 +1614,7 @@ machine check_quantity_operation(
 }
 
 machine check_contiguous_operation(
+    fields: @[FieldLink],
     input: CoreEachOpInput,
     loans: @mutable [ActiveLoanEntry],
     counts: CustodyStateCounts,
@@ -1629,20 +1627,21 @@ machine check_contiguous_operation(
 {
     transition input.operation_tag {
         6u8 -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
-        7u8 -> check_contiguous_retire(input, @loans[..], counts, facts),
+        7u8 -> check_contiguous_retire(fields, input, @loans[..], counts, facts),
         8u8 -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
-        9u8 -> check_contiguous_into_one(input, @loans[..], counts, facts),
-        10u8 -> check_contiguous_split(input, @loans[..], counts, facts),
-        11u8 -> check_contiguous_merge(input, @loans[..], counts, facts),
-        12u8 -> check_contiguous_shift(input, @loans[..], counts, facts),
-        13u8 -> check_contiguous_shift(input, @loans[..], counts, facts),
-        14u8 -> check_contiguous_borrow(input, loans, counts, facts, false),
-        15u8 -> check_contiguous_borrow(input, loans, counts, facts, true),
+        9u8 -> check_contiguous_into_one(fields, input, @loans[..], counts, facts),
+        10u8 -> check_contiguous_split(fields, input, @loans[..], counts, facts),
+        11u8 -> check_contiguous_merge(fields, input, @loans[..], counts, facts),
+        12u8 -> check_contiguous_shift(fields, input, @loans[..], counts, facts),
+        13u8 -> check_contiguous_shift(fields, input, @loans[..], counts, facts),
+        14u8 -> check_contiguous_borrow(fields, input, loans, counts, facts, false),
+        15u8 -> check_contiguous_borrow(fields, input, loans, counts, facts, true),
         _ -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNKNOWN_OP, counts: counts }
     }
 }
 
 machine check_contiguous_retire(
+    fields: @[FieldLink],
     input: CoreEachOpInput,
     loans: @[ActiveLoanEntry],
     counts: CustodyStateCounts,
@@ -1653,7 +1652,7 @@ machine check_contiguous_retire(
     ensures result.counts.interval_count == counts.interval_count
     ensures result.counts.loan_count == counts.loan_count
 {
-    let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.left_key);
+    let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(fields, loans, counts.loan_count, input.left_key);
     let outcome: CustodyCheckOutcome = match has_loan {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
         false ->
@@ -1666,6 +1665,7 @@ machine check_contiguous_retire(
 }
 
 machine check_contiguous_into_one(
+    fields: @[FieldLink],
     input: CoreEachOpInput,
     loans: @[ActiveLoanEntry],
     counts: CustodyStateCounts,
@@ -1676,7 +1676,7 @@ machine check_contiguous_into_one(
     ensures result.counts.interval_count == counts.interval_count
     ensures result.counts.loan_count == counts.loan_count
 {
-    let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.left_key);
+    let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(fields, loans, counts.loan_count, input.left_key);
     let outcome: CustodyCheckOutcome = match has_loan {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
         false ->
@@ -1693,6 +1693,7 @@ machine check_contiguous_into_one(
 }
 
 machine check_contiguous_split(
+    fields: @[FieldLink],
     input: CoreEachOpInput,
     loans: @[ActiveLoanEntry],
     counts: CustodyStateCounts,
@@ -1703,7 +1704,7 @@ machine check_contiguous_split(
     ensures result.counts.interval_count == counts.interval_count
     ensures result.counts.loan_count == counts.loan_count
 {
-    let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.left_key);
+    let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(fields, loans, counts.loan_count, input.left_key);
     let outcome: CustodyCheckOutcome = match has_loan {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
         false ->
@@ -1720,6 +1721,7 @@ machine check_contiguous_split(
 }
 
 machine check_contiguous_merge(
+    fields: @[FieldLink],
     input: CoreEachOpInput,
     loans: @[ActiveLoanEntry],
     counts: CustodyStateCounts,
@@ -1730,8 +1732,8 @@ machine check_contiguous_merge(
     ensures result.counts.interval_count == counts.interval_count
     ensures result.counts.loan_count == counts.loan_count
 {
-    let left_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.left_key);
-    let right_loan: bool8 = input.has_right_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.right_key);
+    let left_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(fields, loans, counts.loan_count, input.left_key);
+    let right_loan: bool8 = input.has_right_operand && has_active_loan_for_carrier(fields, loans, counts.loan_count, input.right_key);
     let outcome: CustodyCheckOutcome = match left_loan || right_loan {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
         false ->
@@ -1748,6 +1750,7 @@ machine check_contiguous_merge(
 }
 
 machine check_contiguous_shift(
+    fields: @[FieldLink],
     input: CoreEachOpInput,
     loans: @[ActiveLoanEntry],
     counts: CustodyStateCounts,
@@ -1758,7 +1761,7 @@ machine check_contiguous_shift(
     ensures result.counts.interval_count == counts.interval_count
     ensures result.counts.loan_count == counts.loan_count
 {
-    let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.left_key);
+    let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(fields, loans, counts.loan_count, input.left_key);
     let outcome: CustodyCheckOutcome = match has_loan {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
         false ->
@@ -1771,6 +1774,7 @@ machine check_contiguous_shift(
 }
 
 machine check_contiguous_borrow(
+    fields: @[FieldLink],
     input: CoreEachOpInput,
     loans: @mutable [ActiveLoanEntry],
     counts: CustodyStateCounts,
@@ -1793,6 +1797,7 @@ machine check_contiguous_borrow(
                         false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_INDEX_NOT_CONTAINED, counts: counts },
                         true -> {
                             let recorded: CustodyCheckOutcome = record_position_loan(
+                                fields,
                                 loans,
                                 counts.loan_count,
                                 input.loan_id,
@@ -1959,6 +1964,7 @@ machine check_sparse_from_range(
 }
 
 machine check_sparse_merge(
+    fields: @mutable [FieldLink],
     input: CoreEachOpInput,
     domains: @mutable [SparseDomainEntry],
     intervals: @mutable [SparseInterval],
@@ -1976,11 +1982,11 @@ machine check_sparse_merge(
     let outcome: CustodyCheckOutcome = match !input.has_left_operand || !input.has_right_operand {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_MISSING_ARGUMENT, counts: counts },
         false -> {
-            let left_loan: bool8 = has_active_loan_for_carrier(loans, counts.loan_count, input.left_key);
-            let right_loan: bool8 = has_active_loan_for_carrier(loans, counts.loan_count, input.right_key);
+            let left_loan: bool8 = has_active_loan_for_carrier(@fields[..], loans, counts.loan_count, input.left_key);
+            let right_loan: bool8 = has_active_loan_for_carrier(@fields[..], loans, counts.loan_count, input.right_key);
             match left_loan || right_loan {
                 true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
-                false -> check_sparse_merge_domains(input, domains, intervals, counts, facts)
+                false -> check_sparse_merge_domains(fields, input, domains, intervals, counts, facts)
             }
         }
     };
@@ -1988,6 +1994,7 @@ machine check_sparse_merge(
 }
 
 machine check_sparse_merge_domains(
+    fields: @mutable [FieldLink],
     input: CoreEachOpInput,
     domains: @mutable [SparseDomainEntry],
     intervals: @mutable [SparseInterval],
@@ -2020,8 +2027,8 @@ machine check_sparse_merge_domains(
                         0u64,
                         facts
                     );
-                    remove_domain_subtree(domains, counts.domain_count, input.left_key);
-                    remove_domain_subtree(domains, counts.domain_count, input.right_key);
+                    remove_domain_subtree(fields, domains, counts.domain_count, input.left_key);
+                    remove_domain_subtree(fields, domains, counts.domain_count, input.right_key);
                     match disjoint {
                         false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_NOT_DISJOINT, counts: counts },
                         true -> install_sparse_merged_domain(input, domains, intervals, counts, left_dom, right_dom, facts)
@@ -2086,6 +2093,7 @@ machine install_sparse_merged_domain(
 }
 
 machine check_sparse_split_one(
+    fields: @mutable [FieldLink],
     input: CoreEachOpInput,
     domains: @mutable [SparseDomainEntry],
     intervals: @mutable [SparseInterval],
@@ -2106,9 +2114,9 @@ machine check_sparse_split_one(
             match !input.index_is_integer || input.index_term.offset == MAX_U64_VALUE {
                 true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_NON_INTEGER_INDEX, counts: counts },
                 false ->
-                    match has_active_loan_for_carrier(loans, counts.loan_count, input.left_key) {
+                    match has_active_loan_for_carrier(@fields[..], loans, counts.loan_count, input.left_key) {
                         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
-                        false -> check_sparse_split_one_domain(input, domains, intervals, counts, facts)
+                        false -> check_sparse_split_one_domain(fields, input, domains, intervals, counts, facts)
                     }
             }
     };
@@ -2116,6 +2124,7 @@ machine check_sparse_split_one(
 }
 
 machine check_sparse_split_one_domain(
+    fields: @mutable [FieldLink],
     input: CoreEachOpInput,
     domains: @mutable [SparseDomainEntry],
     intervals: @mutable [SparseInterval],
@@ -2144,10 +2153,10 @@ machine check_sparse_split_one_domain(
                         facts,
                         0u64
                     );
-                    remove_domain_subtree(domains, counts.domain_count, input.left_key);
+                    remove_domain_subtree(fields, domains, counts.domain_count, input.left_key);
                     match matched_slot < each_dom.interval_count {
                         false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_INDEX_NOT_CONTAINED, counts: counts },
-                        true -> install_sparse_split_remainder(input, domains, intervals, counts, each_dom, matched_slot, facts)
+                        true -> install_sparse_split_remainder(fields, input, domains, intervals, counts, each_dom, matched_slot, facts)
                     }
                 }
             }
@@ -2157,6 +2166,7 @@ machine check_sparse_split_one_domain(
 }
 
 machine install_sparse_split_remainder(
+    fields: @mutable [FieldLink],
     input: CoreEachOpInput,
     domains: @mutable [SparseDomainEntry],
     intervals: @mutable [SparseInterval],
@@ -2190,7 +2200,7 @@ machine install_sparse_split_remainder(
             match !input.has_dest || !input.has_rest_field {
                 true -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
                 false -> {
-                    let rest_key_result: SparseKeyResolution = key_with_field(key_root(input.dest_place_id), input.rest_field_identity);
+                    let rest_key_result: SparseKeyResolution = key_with_field(fields, key_root(input.dest_place_id), input.rest_field_identity);
                     match rest_key_result.resolved {
                         false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRESOLVED_OPERAND, counts: counts },
                         true -> {
@@ -2217,6 +2227,7 @@ machine install_sparse_split_remainder(
 }
 
 machine check_sparse_borrow_in_domain(
+    fields: @[FieldLink],
     input: CoreEachOpInput,
     each_dom: SparseDomainEntry,
     intervals: @[SparseInterval],
@@ -2238,6 +2249,7 @@ machine check_sparse_borrow_in_domain(
                 false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_INDEX_NOT_CONTAINED, counts: counts },
                 true -> {
                     let recorded: CustodyCheckOutcome = record_position_loan(
+                        fields,
                         loans,
                         counts.loan_count,
                         input.loan_id,
@@ -2263,6 +2275,7 @@ machine check_sparse_borrow_in_domain(
 }
 
 machine check_sparse_borrow(
+    fields: @[FieldLink],
     input: CoreEachOpInput,
     domains: @[SparseDomainEntry],
     intervals: @[SparseInterval],
@@ -2287,7 +2300,7 @@ machine check_sparse_borrow(
                     let dom_slot: u64 = find_domain_slot(domains, counts.domain_count, input.left_key);
                     match dom_slot < counts.domain_count {
                         false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNTRACKED_DOMAIN, counts: counts },
-                        true -> check_sparse_borrow_in_domain(input, domains[dom_slot], intervals, loans, counts, facts, is_mutable)
+                        true -> check_sparse_borrow_in_domain(fields, input, domains[dom_slot], intervals, loans, counts, facts, is_mutable)
                     }
                 }
             }
@@ -2317,6 +2330,7 @@ machine check_sparse_retire_empty_span(
 }
 
 machine check_sparse_retire_empty(
+    fields: @mutable [FieldLink],
     input: CoreEachOpInput,
     domains: @mutable [SparseDomainEntry],
     intervals: @[SparseInterval],
@@ -2334,7 +2348,7 @@ machine check_sparse_retire_empty(
     let outcome: CustodyCheckOutcome = match !input.has_left_operand {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_MISSING_ARGUMENT, counts: counts },
         false ->
-            match has_active_loan_for_carrier(loans, counts.loan_count, input.left_key) {
+            match has_active_loan_for_carrier(@fields[..], loans, counts.loan_count, input.left_key) {
                 true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
                 false -> {
                     let dom_slot: u64 = find_domain_slot(@domains[..], counts.domain_count, input.left_key);
@@ -2342,7 +2356,7 @@ machine check_sparse_retire_empty(
                         false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNTRACKED_DOMAIN, counts: counts },
                         true -> {
                             let each_dom: SparseDomainEntry = domains[dom_slot];
-                            remove_domain_subtree(domains, counts.domain_count, input.left_key);
+                            remove_domain_subtree(fields, domains, counts.domain_count, input.left_key);
                             check_sparse_retire_empty_span(each_dom, intervals, counts, facts)
                         }
                     }
@@ -2353,6 +2367,7 @@ machine check_sparse_retire_empty(
 }
 
 machine check_sparse_into_range(
+    fields: @mutable [FieldLink],
     input: CoreEachOpInput,
     domains: @mutable [SparseDomainEntry],
     intervals: @[SparseInterval],
@@ -2374,9 +2389,9 @@ machine check_sparse_into_range(
             match !input.start_is_integer || !input.end_is_integer {
                 true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_NON_INTEGER_INDEX, counts: counts },
                 false ->
-                    match has_active_loan_for_carrier(loans, counts.loan_count, input.left_key) {
+                    match has_active_loan_for_carrier(@fields[..], loans, counts.loan_count, input.left_key) {
                         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
-                        false -> check_sparse_into_range_domain(input, domains, intervals, scratch, counts, facts)
+                        false -> check_sparse_into_range_domain(fields, input, domains, intervals, scratch, counts, facts)
                     }
             }
     };
@@ -2433,6 +2448,7 @@ machine verify_coalesced_range(
 }
 
 machine check_sparse_into_range_domain(
+    fields: @mutable [FieldLink],
     input: CoreEachOpInput,
     domains: @mutable [SparseDomainEntry],
     intervals: @[SparseInterval],
@@ -2451,7 +2467,7 @@ machine check_sparse_into_range_domain(
         false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNTRACKED_DOMAIN, counts: counts },
         true -> {
             let each_dom: SparseDomainEntry = domains[dom_slot];
-            remove_domain_subtree(domains, counts.domain_count, input.left_key);
+            remove_domain_subtree(fields, domains, counts.domain_count, input.left_key);
             match each_dom.interval_offset <= intervals.length && each_dom.interval_count <= intervals.length - each_dom.interval_offset {
                 false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNTRACKED_DOMAIN, counts: counts },
                 true -> {
@@ -2478,6 +2494,7 @@ machine check_sparse_into_range_domain(
 // Unified entrypoint checking any of the 25 `CoreEach` operations (`0u8..=24u8`)
 // and failing closed on any unknown operation tag.
 public machine check_core_each_operation(
+    fields: @mutable [FieldLink],
     input: CoreEachOpInput,
     domains: @mutable [SparseDomainEntry],
     intervals: @mutable [SparseInterval],
@@ -2494,31 +2511,31 @@ public machine check_core_each_operation(
     ensures result.counts.loan_count <= loans.length
 {
     transition input.operation_tag {
-        0u8 -> check_quantity_operation(input, @loans[..], counts, facts),
-        1u8 -> check_quantity_operation(input, @loans[..], counts, facts),
-        2u8 -> check_quantity_operation(input, @loans[..], counts, facts),
-        3u8 -> check_quantity_operation(input, @loans[..], counts, facts),
-        4u8 -> check_quantity_operation(input, @loans[..], counts, facts),
-        5u8 -> check_quantity_operation(input, @loans[..], counts, facts),
-        6u8 -> check_contiguous_operation(input, loans, counts, facts),
-        7u8 -> check_contiguous_operation(input, loans, counts, facts),
-        8u8 -> check_contiguous_operation(input, loans, counts, facts),
-        9u8 -> check_contiguous_operation(input, loans, counts, facts),
-        10u8 -> check_contiguous_operation(input, loans, counts, facts),
-        11u8 -> check_contiguous_operation(input, loans, counts, facts),
-        12u8 -> check_contiguous_operation(input, loans, counts, facts),
-        13u8 -> check_contiguous_operation(input, loans, counts, facts),
-        14u8 -> check_contiguous_operation(input, loans, counts, facts),
-        15u8 -> check_contiguous_operation(input, loans, counts, facts),
+        0u8 -> check_quantity_operation(@fields[..], input, @loans[..], counts, facts),
+        1u8 -> check_quantity_operation(@fields[..], input, @loans[..], counts, facts),
+        2u8 -> check_quantity_operation(@fields[..], input, @loans[..], counts, facts),
+        3u8 -> check_quantity_operation(@fields[..], input, @loans[..], counts, facts),
+        4u8 -> check_quantity_operation(@fields[..], input, @loans[..], counts, facts),
+        5u8 -> check_quantity_operation(@fields[..], input, @loans[..], counts, facts),
+        6u8 -> check_contiguous_operation(@fields[..], input, loans, counts, facts),
+        7u8 -> check_contiguous_operation(@fields[..], input, loans, counts, facts),
+        8u8 -> check_contiguous_operation(@fields[..], input, loans, counts, facts),
+        9u8 -> check_contiguous_operation(@fields[..], input, loans, counts, facts),
+        10u8 -> check_contiguous_operation(@fields[..], input, loans, counts, facts),
+        11u8 -> check_contiguous_operation(@fields[..], input, loans, counts, facts),
+        12u8 -> check_contiguous_operation(@fields[..], input, loans, counts, facts),
+        13u8 -> check_contiguous_operation(@fields[..], input, loans, counts, facts),
+        14u8 -> check_contiguous_operation(@fields[..], input, loans, counts, facts),
+        15u8 -> check_contiguous_operation(@fields[..], input, loans, counts, facts),
         16u8 -> check_sparse_empty(input, domains, counts),
-        17u8 -> check_sparse_retire_empty(input, domains, @intervals[..], @loans[..], counts, facts),
+        17u8 -> check_sparse_retire_empty(fields, input, domains, @intervals[..], @loans[..], counts, facts),
         18u8 -> check_sparse_from_one(input, domains, intervals, counts),
         19u8 -> check_sparse_from_range(input, domains, intervals, counts),
-        20u8 -> check_sparse_into_range(input, domains, @intervals[..], @loans[..], scratch, counts, facts),
-        21u8 -> check_sparse_merge(input, domains, intervals, @loans[..], counts, facts),
-        22u8 -> check_sparse_split_one(input, domains, intervals, @loans[..], counts, facts),
-        23u8 -> check_sparse_borrow(input, @domains[..], @intervals[..], loans, counts, facts, false),
-        24u8 -> check_sparse_borrow(input, @domains[..], @intervals[..], loans, counts, facts, true),
+        20u8 -> check_sparse_into_range(fields, input, domains, @intervals[..], @loans[..], scratch, counts, facts),
+        21u8 -> check_sparse_merge(fields, input, domains, intervals, @loans[..], counts, facts),
+        22u8 -> check_sparse_split_one(fields, input, domains, intervals, @loans[..], counts, facts),
+        23u8 -> check_sparse_borrow(@fields[..], input, @domains[..], @intervals[..], loans, counts, facts, false),
+        24u8 -> check_sparse_borrow(@fields[..], input, @domains[..], @intervals[..], loans, counts, facts, true),
         _ -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNKNOWN_OP, counts: counts }
     }
 }
@@ -2903,6 +2920,7 @@ public machine join_custody_states(
 // ---------------------------------------------------------------------------
 
 public machine apply_edge_binding_step(
+    fields: @mutable [FieldLink],
     bindings: @[EdgeBindingInput],
     domains: @mutable [SparseDomainEntry],
     aliases: @mutable [ReferenceAliasEntry],
@@ -2913,10 +2931,11 @@ public machine apply_edge_binding_step(
     ensures result.counts.domain_count <= domains.length
     ensures result.counts.alias_count <= aliases.length
 {
-    apply_edge_bindings_loop(bindings, domains, aliases, counts, 0u64)
+    apply_edge_bindings_loop(fields, bindings, domains, aliases, counts, 0u64)
 }
 
 machine apply_edge_bindings_loop(
+    fields: @mutable [FieldLink],
     bindings: @[EdgeBindingInput],
     domains: @mutable [SparseDomainEntry],
     aliases: @mutable [ReferenceAliasEntry],
@@ -2938,27 +2957,28 @@ machine apply_edge_bindings_loop(
             match binding.access_mode == ARG_ACCESS_OWNED {
                 true -> {
                     let move_status: u8 = match binding.source_resolved {
-                        true -> move_domain_subtree(domains, counts.domain_count, binding.source_key, destination_key),
+                        true -> move_domain_subtree(fields, domains, counts.domain_count, binding.source_key, destination_key),
                         false -> {
-                            remove_domain_subtree(domains, counts.domain_count, destination_key);
+                            remove_domain_subtree(fields, domains, counts.domain_count, destination_key);
                             CUSTODY_OK
                         }
                     };
                     match move_status != CUSTODY_OK {
                         true -> CustodyCheckOutcome { status: move_status, counts: counts },
-                        false -> apply_edge_bindings_loop(bindings, domains, aliases, counts, binding_index + 1u64)
+                        false -> apply_edge_bindings_loop(fields, bindings, domains, aliases, counts, binding_index + 1u64)
                     }
                 },
                 false -> {
-                    remove_domain_subtree(domains, counts.domain_count, destination_key);
+                    remove_domain_subtree(fields, domains, counts.domain_count, destination_key);
                     match !binding.source_resolved {
-                        true -> apply_edge_bindings_loop(bindings, domains, aliases, counts, binding_index + 1u64),
+                        true -> apply_edge_bindings_loop(fields, bindings, domains, aliases, counts, binding_index + 1u64),
                         false -> {
                             let next_aliases: u64 = set_reference_alias(aliases, counts.alias_count, binding.parameter_place_id, binding.source_key);
                             match next_aliases <= aliases.length {
                                 false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_CAPACITY_EXHAUSTED, counts: counts },
                                 true ->
                                     apply_edge_bindings_loop(
+                                        fields,
                                         bindings,
                                         domains,
                                         aliases,

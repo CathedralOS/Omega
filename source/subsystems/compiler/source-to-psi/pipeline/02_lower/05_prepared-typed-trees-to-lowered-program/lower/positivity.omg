@@ -294,9 +294,9 @@ machine inspect(
     ) -> Occurrences
         reaches |virtual_memory|::OsPageMemory
     {
-        let pool_entries: u64 = match pool_count <= |types|::MAX_TYPES {
+        let pool_entries: u64 = match pool_count <= |types|::MAX_U32_AS_U64 {
             true -> pool_count,
-            false -> |types|::MAX_TYPES
+            false -> |types|::MAX_U32_AS_U64
         };
         let row_count: u64 = match pool_entries == 0u64 {
             true -> 2u64,

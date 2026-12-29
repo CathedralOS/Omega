@@ -14,7 +14,7 @@ public machine is_record(
     let kind: u8 = |types|::type_kind(@typed.pool, ty);
     let owner: u64 = |types|::type_data_a(@typed.pool, ty) as u64;
     let outcome: bool8 = match {
-        owner == 0 || owner >(resolved.symbol_count as u64) || owner > |symbols|::MAX_SYMBOLS || owner > |symbols|::MAX_SYMBOLS -> false,
+        owner == 0 || owner >(resolved.symbol_count as u64) -> false,
         |symbols|::parameter_count_at(resolved, owner - 1) != 0 -> valid_application(resolved, typed, ty),
         |symbols|::data_lifetime_count_at(resolved, owner - 1) == 0 -> kind == |types|::TY_KIND_DATA,
         _ -> {
@@ -70,7 +70,7 @@ public machine is_integer_parameter(
     offset: u64
 ) -> bool8 {
     let owner_slot: u64 = (owner as u64) -| 1u64;
-    let outcome: bool8 = match owner == 0u32 || owner > resolved.symbol_count || owner_slot >= |symbols|::MAX_SYMBOLS {
+    let outcome: bool8 = match owner == 0u32 || owner > resolved.symbol_count {
         true -> false,
         false -> {
             let parameter_start: u32 = |symbols|::parameter_start_at(resolved, owner_slot);
@@ -93,8 +93,7 @@ machine valid_nominal_data_argument(
     argument: u32
 ) -> bool8 {
     let symbol: u64 = |types|::type_data_a(@typed.pool, argument) as u64;
-    let outcome: bool8 = match |types|::type_kind(@typed.pool, argument) != |types|::TY_KIND_DATA || symbol == 0u64 || symbol >(resolved.symbol_count as u64)
-            || symbol > |symbols|::MAX_SYMBOLS {
+    let outcome: bool8 = match |types|::type_kind(@typed.pool, argument) != |types|::TY_KIND_DATA || symbol == 0u64 || symbol >(resolved.symbol_count as u64) {
         true -> false,
         false ->
             |symbols|::symbol_kind_at(resolved, symbol - 1u64) == |symbols|::KIND_DATA && |symbols|::parameter_count_at(resolved, symbol - 1u64) == 0u32
@@ -117,9 +116,8 @@ public machine valid_unit_variant_argument(
     let owner_slot: u64 = (owner as u64) -| 1u64;
     let variant_symbol: u64 = |types|::type_data_a(@typed.pool, argument) as u64;
     let outcome: bool8 = match {
-        owner == 0u32 || owner > resolved.symbol_count || owner_slot >= |symbols|::MAX_SYMBOLS -> false,
-        |types|::type_kind(@typed.pool, argument) != |types|::TY_KIND_DATA || variant_symbol == 0u64 || variant_symbol >(resolved.symbol_count as u64) || variant_symbol > |symbols|::MAX_SYMBOLS ->
-            false,
+        owner == 0u32 || owner > resolved.symbol_count -> false,
+        |types|::type_kind(@typed.pool, argument) != |types|::TY_KIND_DATA || variant_symbol == 0u64 || variant_symbol >(resolved.symbol_count as u64) -> false,
         _ -> {
             let parameter_start: u32 = |symbols|::parameter_start_at(resolved, owner_slot);
             let declaration_index: u64 = ((parameter_start as u64) -| 1u64) +| offset;
@@ -135,14 +133,13 @@ public machine valid_unit_variant_argument(
                             let carrier_slot: u64 = (carrier_owner as u64) -| 1u64;
                             let variant_slot: u64 = variant_symbol - 1u64;
                             |types|::type_kind(@typed.pool, formal_type) == |types|::TY_KIND_DATA && carrier_owner != 0u32 && carrier_owner <= resolved.symbol_count
-                                && carrier_slot < |symbols|::MAX_SYMBOLS && |symbols|::symbol_kind_at(resolved, carrier_slot) == |symbols|::KIND_DATA
-                                && |symbols|::symbol_kind_at(resolved, variant_slot) == |symbols|::KIND_VARIANT && |symbols|::symbol_parent_at(
+                                && |symbols|::symbol_kind_at(resolved, carrier_slot) == |symbols|::KIND_DATA && |symbols|::symbol_kind_at(
                                 resolved,
                                 variant_slot
-                            ) == carrier_owner && |types|::variant_owner_at(typed, variant_slot) == carrier_owner && |types|::variant_arity_at(
+                            ) == |symbols|::KIND_VARIANT && |symbols|::symbol_parent_at(resolved, variant_slot) == carrier_owner && |types|::variant_owner_at(
                                 typed,
                                 variant_slot
-                            ) == 0u32
+                            ) == carrier_owner && |types|::variant_arity_at(typed, variant_slot) == 0u32
                         }
                     }
                 }
@@ -211,7 +208,7 @@ public machine valid_application(
     let count: u32 = |types|::type_data_c(@typed.pool, receiver);
     let outcome: bool8 = match {
         !|types|::valid_data_application(typed, receiver) || count == 0u32 -> false,
-        owner == 0u32 || owner > resolved.symbol_count || owner_slot >= |symbols|::MAX_SYMBOLS || owner_slot >= |symbols|::MAX_SYMBOLS -> false,
+        owner == 0u32 || owner > resolved.symbol_count -> false,
         |symbols|::symbol_kind_at(resolved, owner_slot) != |symbols|::KIND_DATA || |symbols|::parameter_count_at(resolved, owner_slot) != count -> false,
         |symbols|::data_lifetime_count_at(resolved, owner_slot) != 0u32 || |types|::data_parameters_at(typed, owner_slot).lifetimes != 0u32 -> false,
         _ -> check_application_args(resolved, typed, owner, receiver, 0u64, count as u64)
@@ -257,7 +254,7 @@ public machine installed_record(
     let description: bool8 = selected.vocab.tag == |vocabulary|::CV_REFLECTION && (kind == |vocabulary|::REFL_PARAMETER_INFO || kind == |vocabulary|::REFL_FIELD_INFO
         || kind == |vocabulary|::REFL_CASE_INFO);
     let outcome: bool8 = match {
-        !selected.found || slot >= |symbols|::MAX_SYMBOLS -> false,
+        !selected.found || owner == 0 || owner > resolved.symbol_count -> false,
         !description && selected.vocab.tag != |vocabulary|::CV_EXTERNAL_BINDING -> false,
         |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_DATA -> false,
         _ -> |symbols|::installed_core_at(resolved, slot)
@@ -270,7 +267,7 @@ public machine known_owner(
     owner: u32
 ) -> bool8 {
     let slot: u64 = (owner as u64) -| 1;
-    let outcome: bool8 = match owner > 0 && owner <= resolved.symbol_count && slot < |symbols|::MAX_SYMBOLS {
+    let outcome: bool8 = match owner > 0 && owner <= resolved.symbol_count {
         false -> false,
         true -> {
             let parent: u32 = |symbols|::symbol_parent_at(resolved, slot);
@@ -288,7 +285,7 @@ machine package_module(
 ) -> bool8 {
     let slot: u64 = (parent as u64) -| 1;
     let outcome: bool8 = match {
-        slot >= |symbols|::MAX_SYMBOLS || parent <= |symbols|::ROOT_SYMBOL || parent > resolved.symbol_count -> false,
+        parent <= |symbols|::ROOT_SYMBOL || parent > resolved.symbol_count -> false,
         |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_MODULE -> false,
         |symbols|::module_filename_at(resolved, slot) != 0 -> true,
         _ -> {

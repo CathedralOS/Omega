@@ -73,7 +73,7 @@ machine advance_completed_product_frames_step(
             match frame.record_index < record_count {
                 false -> 0u64,
                 true -> {
-                    let next_offset: u64 = match frame.field_offset < |declarations|::MAX_SAFE_U64 {
+                    let next_offset: u64 = match frame.field_offset < (|declarations|::NO_INDEX / 4u64) {
                         true -> frame.field_offset + 1u64,
                         false -> frame.field_offset
                     };
@@ -192,7 +192,7 @@ machine prove_product_field_fallback(
             match sum_result.status == |declarations|::SEARCH_STATUS_PROVED {
                 true -> {
                     let next_stack_count: u64 = advance_completed_product_frames_step(stack, stack_count, records, record_count);
-                    let next_proof_steps: u64 = match proof_steps_total < |declarations|::MAX_SAFE_U64 {
+                    let next_proof_steps: u64 = match proof_steps_total < (|declarations|::NO_INDEX / 4u64) {
                         true -> proof_steps_total + 1u64,
                         false -> proof_steps_total
                     };
@@ -375,7 +375,7 @@ machine prove_product_field_step(
                                     match {
                                         direct.status == |declarations|::SEARCH_STATUS_PROVED -> {
                                             let next_stack_count: u64 = advance_completed_product_frames_step(stack, stack_count, records, record_count);
-                                            let next_proof_steps: u64 = match proof_steps_total < |declarations|::MAX_SAFE_U64 {
+                                            let next_proof_steps: u64 = match proof_steps_total < (|declarations|::NO_INDEX / 4u64) {
                                                 true -> proof_steps_total + 1u64,
                                                 false -> proof_steps_total
                                             };

@@ -474,8 +474,8 @@ public machine test_reused_typed_workspace_clears_selections_and_types()
             |side|::init_typed_side_table(@mutable typed);
             let symbol: u32 = 1310721;
             let row: u64 = (symbol - 1) as u64;
-            let expression: u64 = |side|::MAX_EXPR_TYPES - 1;
-            let reference: u64 = |side|::MAX_TYPE_REF_TYPES - 1;
+            let expression: u64 = 131072u64 - 1;
+            let reference: u64 = 7168u64 - 1;
             require_true(|side|::ensure_symbol_len(@mutable typed, row + 1u64));
             require_true(|side|::ensure_expr_len(@mutable typed, expression + 1u64));
             require_true(|side|::ensure_type_ref_len(@mutable typed, reference + 1u64));
@@ -778,7 +778,7 @@ public machine test_type_pool_find_type_and_generic_instance_o1_and_fallback()
             let raw_slot: u64 = typed.pool.count as u64;
             let raw_argument_start: u32 = typed.pool.args_count;
             require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_I64));
-            match raw_slot < |side|::MAX_TYPES {
+            match raw_slot < |side|::MAX_U32_AS_U64 {
                 false -> require_true(false),
                 true -> {
                     let expected_raw: u32 = (raw_slot + 1u64) as u32;
@@ -962,16 +962,16 @@ public machine test_only_public_parameters_consume_field_arguments()
                     require_true(|side|::append_type_arg(@mutable typed.pool, public_type));
                     let needs_arguments: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, open_parameters, 2, hidden);
                     let used: u32 = typed.pool.args_count;
-                    typed.pool.args_count = |side|::MAX_TYPE_ARGS as u32;
+                    typed.pool.args_count = |side|::MAX_U32_AS_U64 as u32;
                     require_true(|type_system_indices|::instantiate(@resolved, receiver, receiver, @mutable typed) == receiver);
                     let applied: u32 = |type_system_indices|::instantiate(@resolved, receiver, signature, @mutable typed);
                     require_true(|side|::type_kind(@typed.pool, applied) == |side|::TY_KIND_MACHINE);
                     require_true(|side|::type_data_a(@typed.pool, applied) == parameters);
                     require_true(|side|::type_data_c(@typed.pool, applied) == |side|::TYPE_U32);
                     // A changed pair cannot fit in a single free slot. Leave no partial span.
-                    typed.pool.args_count = (|side|::MAX_TYPE_ARGS - 1) as u32;
+                    typed.pool.args_count = (|side|::MAX_U32_AS_U64 - 1) as u32;
                     require_true(|type_system_indices|::instantiate(@resolved, receiver, needs_arguments, @mutable typed) == |side|::TYPE_NONE);
-                    require_true(typed.pool.args_count == ((|side|::MAX_TYPE_ARGS - 1) as u32));
+                    require_true(typed.pool.args_count == ((|side|::MAX_U32_AS_U64 - 1) as u32));
                     typed.pool.args_count = used;
                     let rebuilt: u32 = |type_system_indices|::instantiate(@resolved, receiver, needs_arguments, @mutable typed);
                     require_true(rebuilt != |side|::TYPE_NONE && |side|::type_data_a(@typed.pool, rebuilt) == used);
@@ -1519,7 +1519,7 @@ public machine test_typed_reset_clears_the_active_page()
         },
         |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
             mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
-            let last: u64 = |side|::MAX_EXPR_TYPES - 1;
+            let last: u64 = 131072u64 - 1;
             let rows: |symbols|::SyntaxRows = |symbols|::SyntaxRows {
                 static_arguments: 2,
                 type_references: 3,
@@ -1555,21 +1555,15 @@ public machine test_typed_reset_clears_the_active_page()
             require_true(is_empty(@typed, last) && syntax_is_empty(@typed, 2, 3, 4));
 
             // Page columns grow past the original parser allocation sizes.
-            |side|::begin_page(
-                @mutable typed,
-                |side|::MAX_EXPR_TYPES + 1,
-                |symbols|::SyntaxExtent::Rows {
-                    rows: |symbols|::SyntaxRows { type_references: |side|::MAX_TYPE_REF_TYPES + 1, .. }
-                }
-            );
+            |side|::begin_page(@mutable typed, 131072u64 + 1, |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { type_references: 7168u64 + 1,.. } });
             require_true(|side|::is_ok(@typed));
-            |side|::expr_types_set(@mutable typed, |side|::MAX_EXPR_TYPES, |side|::TYPE_BOOL);
-            |side|::type_ref_types_set(@mutable typed, |side|::MAX_TYPE_REF_TYPES, |side|::TYPE_U32);
-            require_true(|side|::expr_types_get(@typed, |side|::MAX_EXPR_TYPES) == |side|::TYPE_BOOL);
-            require_true(|side|::type_ref_types_get(@typed, |side|::MAX_TYPE_REF_TYPES) == |side|::TYPE_U32);
+            |side|::expr_types_set(@mutable typed, 131072u64, |side|::TYPE_BOOL);
+            |side|::type_ref_types_set(@mutable typed, 7168u64, |side|::TYPE_U32);
+            require_true(|side|::expr_types_get(@typed, 131072u64) == |side|::TYPE_BOOL);
+            require_true(|side|::type_ref_types_get(@typed, 7168u64) == |side|::TYPE_U32);
             |side|::init_typed_side_table(@mutable typed);
-            require_true(|side|::expr_types_get(@typed, |side|::MAX_EXPR_TYPES) == 0);
-            require_true(|side|::type_ref_types_get(@typed, |side|::MAX_TYPE_REF_TYPES) == 0);
+            require_true(|side|::expr_types_get(@typed, 131072u64) == 0);
+            require_true(|side|::type_ref_types_get(@typed, 7168u64) == 0);
 
             // Counts the page handles cannot represent also clear every row.
             |side|::begin_page(
@@ -1598,7 +1592,7 @@ public machine test_typed_reset_clears_the_active_page()
         typed: @mutable |side|::TypedSyntaxSideTable,
         slot: u64
     )
-        requires slot < |side|::MAX_EXPR_TYPES
+        requires slot < |side|::PAGE_ROW_LIMIT
     {
         |side|::expr_types_set(typed, slot, 1);
         |side|::member_fields_set(typed, slot, 1);
@@ -1618,7 +1612,7 @@ public machine test_typed_reset_clears_the_active_page()
         typed: @|side|::TypedSyntaxSideTable,
         slot: u64
     ) -> bool8
-        requires slot < |side|::MAX_EXPR_TYPES
+        requires slot < |side|::PAGE_ROW_LIMIT
         crashes? Trap
     {
         let planted: u64 = (|side|::expr_types_get(typed, slot) as u64) +| (|side|::member_fields_get(typed, slot) as u64) +| (|side|::initializer_fields_get(

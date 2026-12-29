@@ -61,9 +61,11 @@ public machine verify_cycle_invariant_const_csr(
     selected: @mutable [u32],
     worklist: @mutable [PendingSlot]
 ) -> bool8
-    requires count <= |graph|::MAX_COMPONENT_NODES && edge_count <= |graph|::MAX_COMPONENT_EDGES
+    requires count < (|graph|::INVALID_COMPONENT as u64) && edge_count < (|graph|::INVALID_COMPONENT as u64)
     requires first_member < count && candidate_slot != UNSELECTED_SLOT
-    requires member_start <= |graph|::MAX_COMPONENT_NODES && member_len <= |graph|::MAX_COMPONENT_NODES && member_start + member_len <= members.length
+    requires member_start < (|graph|::INVALID_COMPONENT as u64)
+        && member_len < (|graph|::INVALID_COMPONENT as u64)
+        && member_start + member_len <= members.length
     requires machine_components.length >= count
     requires caller_offsets.length >= count + 1u64 && callers.length >= edge_count
     requires site_arg_offsets.length >= edge_count + 1u64
@@ -185,7 +187,7 @@ public machine verify_cycle_invariant_const_csr(
         caller: u64,
         slot: u32
     ) -> bool8
-        requires caller <= |graph|::MAX_COMPONENT_NODES && caller + 1u64 < static_slot_offsets.length
+        requires caller < (|graph|::INVALID_COMPONENT as u64) && caller + 1u64 < static_slot_offsets.length
         requires static_slot_pool.length <= 1000000u64
     {
         let start: u64 = static_slot_offsets[caller] as u64;
@@ -213,7 +215,7 @@ public machine verify_cycle_invariant_const_csr(
         end_edge: u64,
         stack_len: u64
     ) -> u64
-        requires count <= |graph|::MAX_COMPONENT_NODES && edge_count <= |graph|::MAX_COMPONENT_EDGES && callee_slot <= 4294967295u64
+        requires count < (|graph|::INVALID_COMPONENT as u64) && edge_count < (|graph|::INVALID_COMPONENT as u64) && callee_slot <= 4294967295u64
         requires machine_components.length >= count && callers.length >= edge_count
         requires site_arg_offsets.length >= edge_count + 1u64
         requires static_slot_offsets.length >= count + 1u64
@@ -352,7 +354,7 @@ public machine verify_cycle_invariant_const_csr(
         stack_len: u64,
         budget: u64
     ) -> bool8
-        requires count <= |graph|::MAX_COMPONENT_NODES && edge_count <= |graph|::MAX_COMPONENT_EDGES
+        requires count < (|graph|::INVALID_COMPONENT as u64) && edge_count < (|graph|::INVALID_COMPONENT as u64)
         requires machine_components.length >= count && caller_offsets.length >= count + 1u64
         requires callers.length >= edge_count && site_arg_offsets.length >= edge_count + 1u64
         requires static_slot_offsets.length >= count + 1u64

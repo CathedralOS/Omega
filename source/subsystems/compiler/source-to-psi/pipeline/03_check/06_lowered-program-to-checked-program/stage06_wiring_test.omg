@@ -460,7 +460,6 @@ public machine test_checker_proof_and_refusal_results()
     require_ok(byte.hi == 255);
 
     // proofs/equality
-    require_ok(|s6_eq_entry|::equality_preorder_weight(0u64) >= 1u64);
     require_ok(|s6_eq_entry|::equality_classify_declaration_refusal(0) == |declarations|::REFUSAL_REASON_UNSUPPORTED);
     require_ok(|s6_eq_entry|::equality_classify_declaration_refusal(|declarations|::DECL_ERR_MODULE_NO_MACHINE) == |declarations|::REFUSAL_REASON_FOREIGN_IDENTITY);
 

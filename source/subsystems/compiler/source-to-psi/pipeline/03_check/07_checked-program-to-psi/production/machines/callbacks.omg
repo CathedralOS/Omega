@@ -213,8 +213,6 @@ machine accepts_target(
     }
 }
 
-const MAX_COLLECT_PASSES: u64 = 16u64;
-
 data SourceResolution [copy] {
     case Resolved(target: u32);
     case Deferred;
@@ -272,7 +270,8 @@ public machine collect(
 ) -> bool8
     requires slot <= program.insts.length
 {
-    collect_passes(typed, program, bindings, slot, MAX_COLLECT_PASSES)
+    // Each productive pass binds a new local. Allow one final scan to confirm convergence.
+    collect_passes(typed, program, bindings, slot, (program.local_count as u64) + 1u64)
 
     machine collect_passes(
         typed: @|types|::LoweredTypes,

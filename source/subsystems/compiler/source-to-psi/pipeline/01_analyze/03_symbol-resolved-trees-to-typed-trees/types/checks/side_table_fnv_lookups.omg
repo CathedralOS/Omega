@@ -112,7 +112,7 @@ public machine index_resolved_data_symbols_by_name(
                 scan(resolved, header, entries, buckets, symbol_index + 1u64, limit),
             _ -> {
                 let name_id: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, symbol_index);
-                match name_id == 0u32 || name_id > resolved.names.count || (name_id as u64) > |resolved_syntax_side_table|::MAX_NAMES {
+                match name_id == 0u32 || name_id > resolved.names.count || (name_id as u64) > |resolved_syntax_side_table|::MAX_U32_AS_U64 {
                     true -> scan(resolved, header, entries, buckets, symbol_index + 1u64, limit),
                     false -> {
                         let name_slot: u64 = (name_id - 1u32) as u64;
