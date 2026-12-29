@@ -39,9 +39,10 @@ use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
+use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
 use {system}/virtual_memory/virtual_memory.omg;
 
-const ARTIFACT_BUF_INITIAL_BYTES: u64 = 8388608u64;
+const ARTIFACT_BUF_INITIAL_BYTES: u64 = |canonical|::CANONICAL_MAX_ARTIFACT_BYTES;
 const ORIGINAL_BUF_INITIAL_BYTES: u64 = 8388608u64;
 const UPDATED_BUF_INITIAL_BYTES: u64 = 4194304u64;
 const REWRITE_EDITS_INITIAL_CAPACITY: u64 = 256u64;
@@ -764,6 +765,7 @@ machine run_rewrite_with_art_buf(
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
             mutable active: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            _ = |dynamic_buffer|::advise_no_huge_pages::<u8>(@active);
             let code: i32 = blocks? run_rewrite_with_orig_buf(inventory, request, slots, |dynamic_buffer|::as_mut_slice::<u8>(@mutable active));
             |dynamic_buffer|::release::<u8>(move active);
             code
