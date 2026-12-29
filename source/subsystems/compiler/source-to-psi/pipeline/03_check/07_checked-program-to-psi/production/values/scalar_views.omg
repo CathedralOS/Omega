@@ -9,6 +9,7 @@ use production/publication/values/value_bindings.omg;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 
 machine shared(
@@ -91,6 +92,97 @@ public machine retain(
                     source != 0 && from.width != 0 && from.width == scalar_type.width
                 },
                 _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+public data CastResult [copy] {
+    ok: bool8;
+    established: bool8;
+    next_op: u64;
+    next_value: u64;
+}
+
+// Reinterpret an already materialized shared scalar cell (for example,
+// `@value as @u64` after `OP_BORROW` materialized `value` into a home cell).
+// Same-carrier casts preserve the place; width-preserving cross-carrier casts
+// establish a block-scoped shared scalar view closed by `finish_pending_views`.
+public machine materialize_cast(
+    typed: @|types|::LoweredTypes,
+    program: @|lowered_program|::LoweredProgram,
+    slot: u64,
+    block: u64,
+    values: @mutable [|projection|::Place],
+    op: u64,
+    value: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> CastResult {
+    let refused: CastResult = CastResult { .. };
+    let outcome: CastResult = match {
+        slot >= program.insts.length || slot >= values.length || slot >= 4294967295u64 -> refused,
+        _ -> {
+            let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+            let target: u32 = shared(typed, instruction.type_id as u32);
+            let first_operand: u64 = instruction.arg_a as u64;
+            match {
+                instruction.op != |lowered_program|::OP_CAST || target == 0 || instruction.arg_b != 0 || instruction.imm_u64 != 0 || instruction.selection != 0 ->
+                    refused,
+                first_operand == 0 || first_operand > slot || first_operand <= block || first_operand > values.length || first_operand > program.insts.length ->
+                    refused,
+                _ -> {
+                    let source_place: |projection|::Place = values[first_operand - 1];
+                    let source: u32 = shared(typed, |lowered_program|::insts_at(program, first_operand - 1).type_id as u32);
+                    let from: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, source);
+                    let to: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, target);
+                    let stored: u64 = match source != 0 {
+                        true -> |codec|::scalar_storage_type(input, from, false, 0),
+                        false -> 0u64
+                    };
+                    match {
+                        source == 0 || from.width == 0 || from.width != to.width || stored == 0u64 -> refused,
+                        source_place.scalar_source != 0u32 || source_place.id == 0u64 || source_place.seg_count != 0u32 || source_place.access != |tags|::ACCESS_SHARED_BORROW || source_place.storage != stored ->
+                            refused,
+                        |scalar|::same_type(from, to) -> {
+                            values[slot] = source_place;
+                            CastResult { ok: true, established: false, next_op: op, next_value: value }
+                        },
+                        _ -> {
+                            let target_storage: u64 = |codec|::scalar_storage_type(input, to, false, 0);
+                            let reference: u64 = |codec|::shared_scalar_reference_type(input, target_storage);
+                            let offset: u64 = input.op_count;
+                            match target_storage == 0u64 || reference == 0u64 || offset >= input.ops.length {
+                                true -> refused,
+                                false -> {
+                                    let zero: |scalar|::ScalarValue = |scalar|::ScalarValue { id: value, scalar_type: |scalar|::unsigned_type(64) };
+                                    input.ops[offset] = |scalar|::integer_constant(op, zero, 0, 0);
+                                    input.op_count = offset + 1;
+                                    let loan: u64 = |codec|::establish_scalar_view(input, op +| 1, reference, source_place.id, source_place.storage, value);
+                                    mutable projected: |projection|::Place = |returned_borrow|::project(
+                                        input,
+                                        loan,
+                                        target_storage,
+                                        |tags|::ACCESS_SHARED_BORROW
+                                    );
+                                    match loan == 0u64 || projected.id == 0u64 {
+                                        true -> refused,
+                                        false -> {
+                                            projected.resident_source = (slot +| 1u64) as u32;
+                                            values[slot] = projected;
+                                            CastResult {
+                                                ok: true,
+                                                established: true,
+                                                next_op: op +| 2,
+                                                next_value: value +| 1
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     };

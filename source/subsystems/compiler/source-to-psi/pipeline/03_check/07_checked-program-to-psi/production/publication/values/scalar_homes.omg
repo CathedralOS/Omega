@@ -117,14 +117,14 @@ machine scalar_home(
             invalid,
         access != |declaration|::ACCESS_SHARED_BORROW && access != |declaration|::ACCESS_OWNED && !|lowered_ir|::locals_at(program, local).is_mutable -> invalid,
         _ -> {
+            let local_row: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, local);
             let home: |projection|::Place = |arenas_mod|::local_places_at(arenas, local);
             let storage: u64 = |canonical_publish|::scalar_storage_type(@mutable workspace.input, carrier, false, 0);
             let fresh: bool8 = home.id == 0;
             match {
                 storage == 0 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                 !fresh && (home.storage != storage || home.access != |declaration|::ACCESS_OWNED) -> invalid,
-                fresh && (|arenas_mod|::local_val_at(arenas, local) != value || (|lowered_ir|::locals_at(program, local).is_mutable && !state.entry_block)) ->
-                    invalid,
+                fresh && (|arenas_mod|::local_val_at(arenas, local) != value || (local_row.is_mutable && local_row.is_param && !state.entry_block)) -> invalid,
                 _ -> {
                     let cell: u64 = match fresh {
                         true -> |canonical_publish|::push_primitive_local(@mutable workspace.input, state.next_op_id, storage, value),
@@ -134,9 +134,10 @@ machine scalar_home(
                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                         false -> {
                             |arenas_mod|::set_value_places(arenas, slot, |projection|::Place { id: cell, storage: storage, access: access,.. });
-                            // Entry storage dominates every subsequent use. An
-                            // immutable local can also keep its reaching scalar.
-                            match fresh && state.entry_block {
+                            // Entry storage and non-parameter mutable locals dominate
+                            // every subsequent read in their lexical scope; immutable
+                            // locals keep their reaching SSA scalar value.
+                            match fresh && (state.entry_block || (!local_row.is_param && local_row.is_mutable)) {
                                 true -> {
                                     |arenas_mod|::set_local_places(
                                         arenas,
@@ -148,7 +149,7 @@ machine scalar_home(
                                             ..
                                         }
                                     );
-                                    match |lowered_ir|::locals_at(program, local).is_mutable {
+                                    match local_row.is_mutable {
                                         true -> {
                                             |arenas_mod|::set_local_val(arenas, local, 0);
                                         },

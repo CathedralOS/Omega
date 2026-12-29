@@ -2100,13 +2100,16 @@ machine byte_predicate(
 ) -> u8 {
     let slot: u64 = (domain as u64) -| 1;
     let record: u64 = (owner as u64) -| 1;
+    let parent: u32 = match domain != 0 && domain <= resolved.symbol_count && slot < resolved.symbol_kind.length {
+        true -> |resolved_table|::symbol_parent_at(resolved, slot),
+        false -> 0u32
+    };
+    let root_domain: bool8 = parent == |resolved_table|::ROOT_SYMBOL && |resolved_table|::symbol_kind_at(resolved, 0) == |resolved_table|::KIND_ROOT;
     let outcome: u8 = match {
         domain == 0 || domain > resolved.symbol_count || slot >= resolved.symbol_kind.length -> 0,
         owner == 0 || owner > resolved.symbol_count || record >= resolved.symbol_kind.length -> 0,
-        |resolved_table|::symbol_kind_at(resolved, slot) != |resolved_table|::KIND_DOMAIN || |resolved_table|::symbol_parent_at(resolved, slot) != |resolved_table|::symbol_parent_at(resolved, record) ->
-            0,
-        !|resolved_table|::contract_module(resolved, |resolved_table|::symbol_parent_at(resolved, slot)) && !|applications|::package_module(resolved, |resolved_table|::symbol_parent_at(resolved, slot)) ->
-            0,
+        |resolved_table|::symbol_kind_at(resolved, slot) != |resolved_table|::KIND_DOMAIN || parent != |resolved_table|::symbol_parent_at(resolved, record) -> 0,
+        !root_domain && !|resolved_table|::contract_module(resolved, parent) && !|applications|::package_module(resolved, parent) -> 0,
         _ -> |typed_table|::domain_predicate_mask_at(typed, slot)
     };
     outcome
@@ -2203,11 +2206,18 @@ machine members(
                     let child: u64 = id_at(map, type_index - 1);
                     let domain: u32 = |typed_table|::byte_field_domain_at(typed, index);
                     let bits: u8 = byte_predicate(resolved, typed, owner, domain);
+                    let qualified_byte_slice: bool8 = |views|::shared_bytes(@typed.pool, applied) && child != 0 && child <= input.structural_type_count
+                        && child <= input.structural_types.length && input.structural_types[child - 1].shape_tag == |type_wire|::TAG_BYTE_SEQUENCE;
+                    let qualified_byte_array: bool8 = |typed_table|::type_kind(@typed.pool, applied) == |typed_table|::TY_KIND_ARRAY && |typed_table|::type_data_a(
+                        @typed.pool,
+                        applied
+                    ) == |typed_table|::TYPE_U8 && child != 0 && child <= input.structural_type_count && child <= input.structural_types.length
+                        && input.structural_types[child - 1].shape_tag == |type_wire|::TAG_FIXED_ARRAY;
                     match {
                         name.full -> Declaration::Full,
                         name.len == 0 || child > input.structural_type_count || child > input.structural_types.length -> Declaration::Unsupported,
                         child == 0 && !scalar_field(typed, applied) -> Declaration::Unsupported,
-                        domain != 0 && (!|field_wire|::is_valid_nonempty_predicate_bits(bits) || !|views|::shared_bytes(@typed.pool, applied) || child == 0 || input.structural_types[child - 1].shape_tag != |type_wire|::TAG_BYTE_SEQUENCE) ->
+                        domain != 0 && (!|field_wire|::is_valid_nonempty_predicate_bits(bits) || (!qualified_byte_slice && !qualified_byte_array)) ->
                             Declaration::Unsupported,
                         _ -> {
                             let is_scalar_field: bool8 = scalar_field(typed, applied);

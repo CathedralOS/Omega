@@ -889,11 +889,15 @@ machine emit_place(
                         false -> 0u8
                     }
             };
+            let domain_symbol: u64 = instruction.arg_b as u64;
+            let valid_domain_cast: bool8 = domain_symbol != 0u64 && domain_symbol <= (resolved.symbol_count as u64) && domain_symbol <= resolved.symbol_kind.length
+                && domain_symbol <= typed.sym_types.length && |resolved_table|::symbol_kind_at(resolved, domain_symbol - 1u64) == |resolved_table|::KIND_DOMAIN
+                && |typed_table|::sym_type_at(typed, domain_symbol - 1u64) == |typed_table|::reference_carrier(@typed.pool, dest_type_id);
             match {
                 left == 0 || left > slot || !compatible_qualification_cast(typed, source_type_id, dest_type_id) -> invalid,
                 source_place.id == 0u64 || expected_access == 0u8 || source_place.access != expected_access -> invalid,
                 instruction.imm_u64 == 0 ->
-                    match instruction.arg_b == 0 {
+                    match instruction.arg_b == 0 || valid_domain_cast {
                         false -> invalid,
                         true -> {
                             |arenas_mod|::set_value_places(arenas, slot, source_place);

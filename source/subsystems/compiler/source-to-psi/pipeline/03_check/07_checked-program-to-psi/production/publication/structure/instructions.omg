@@ -878,7 +878,35 @@ machine emit_scalar_view_op(
             match |scalar_views|::retain(typed, program, inst_slot, inst_base, local_start, local_count, |arenas_mod|::value_places_mut_slice(arenas)) {
                 true -> {},
                 false -> {
-                    state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
+                    let cast_result: |scalar_views|::CastResult = match instruction.op == |lowered_ir|::OP_CAST {
+                        true ->
+                            |scalar_views|::materialize_cast(
+                                typed,
+                                program,
+                                inst_slot,
+                                inst_base,
+                                |arenas_mod|::value_places_mut_slice(arenas),
+                                state.next_op_id,
+                                state.next_value_id,
+                                @mutable workspace.input
+                            ),
+                        false -> |scalar_views|::CastResult { .. }
+                    };
+                    match cast_result.ok {
+                        false -> {
+                            state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
+                        },
+                        true -> {
+                            state.next_op_id = cast_result.next_op;
+                            state.next_value_id = cast_result.next_value;
+                            match cast_result.established {
+                                true -> {
+                                    state.pending_views = state.pending_views +| 1u64;
+                                },
+                                false -> {}
+                            };
+                        }
+                    }
                 }
             };
         }
@@ -1417,7 +1445,11 @@ machine emit_store_scalar_local_with_count(
 ) {
     let stored_value: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_b);
     let stored_code: u16 = |value_bindings|::lookup_remapped_code(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
-    let needs_home_cell: bool8 = state.entry_block && (|arenas_mod|::last_storage_use_at(arenas, local_slot) as u64) > inst_base +| inst_count;
+    let local_for_home: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, local_slot);
+    let needs_home_cell: bool8 = (state.entry_block || (!local_for_home.is_param && local_for_home.is_mutable)) && (|arenas_mod|::last_storage_use_at(
+        arenas,
+        local_slot
+    ) as u64) > inst_base +| inst_count;
     let cell_place: |projection|::Place = |arenas_mod|::local_places_at(arenas, local_slot);
     match cell_place.id == 0u64 && stored_value != 0u64 && !needs_home_cell && |value_bindings|::is_single_word_value_scalar_code(stored_code) {
         true -> {
@@ -1621,11 +1653,12 @@ machine emit_indirect_call(
     let owner: u64 = |machine_order|::original(state.numbering, state.machine_id);
     let effects: |crash_routes|::DeclaredCrashes = |crash_routes|::effective_declared_crashes(program, callee);
     let allowed: |crash_routes|::DeclaredCrashes = |crash_routes|::effective_declared_crashes(program, owner);
-    match target != |lowered_ir|::MACHINE_NONE && callee > 0u64 && callee <= program.machines.length && callee != owner && !effects.invalid && !allowed.invalid
-            && (effects.mask & allowed.mask) == effects.mask && |lowered_ir|::service_row_count(@program.reach, callee - 1u64) == 0u64 && !|lowered_ir|::progress_at(
-            program,
-            callee - 1u64
-        ).may_diverge && !|lowered_ir|::residual_requires_at(program, callee - 1u64) {
+    match target != |lowered_ir|::MACHINE_NONE && callee > 0u64 && callee <= program.machines.length && callee != owner && owner > 0u64 && owner <= program.machines.length
+            && !effects.invalid && !allowed.invalid && (effects.mask & allowed.mask) == effects.mask && service_reach_subset(
+            @program.reach,
+            callee - 1u64,
+            owner - 1u64
+        ) && !|lowered_ir|::progress_at(program, callee - 1u64).may_diverge && !|lowered_ir|::residual_requires_at(program, callee - 1u64) {
         true -> {
             call.op = |lowered_ir|::OP_CALL;
             call.arg_a = target;
@@ -1650,6 +1683,60 @@ machine emit_indirect_call(
             apply_next_state(state, next);
         }
     };
+
+    machine service_reach_subset(
+        rows: @|lowered_ir|::ServiceRows,
+        callee_slot: u64,
+        owner_slot: u64
+    ) -> bool8 {
+        let callee_count: u64 = |lowered_ir|::service_row_count(rows, callee_slot);
+        let owner_count: u64 = |lowered_ir|::service_row_count(rows, owner_slot);
+        let symbols: @[u64] = |lowered_ir|::service_row_symbols_slice(rows);
+        let callee_base: u64 = |lowered_ir|::service_row_base(rows, callee_slot);
+        let owner_base: u64 = |lowered_ir|::service_row_base(rows, owner_slot);
+        let outcome: bool8 = match {
+            callee_count == 0u64 -> true,
+            owner_count == 0u64 -> false,
+            callee_base > symbols.length || callee_count > symbols.length - callee_base -> false,
+            owner_base > symbols.length || owner_count > symbols.length - owner_base -> false,
+            _ -> all_present(@symbols[callee_base..callee_base + callee_count], @symbols[owner_base..owner_base + owner_count], 0u64)
+        };
+        outcome
+
+        machine contains_symbol(
+            allowed: @[u64],
+            wanted: u64,
+            index: u64
+        ) -> bool8
+            requires index <= allowed.length
+            terminates by allowed.length - index
+        {
+            transition {
+                index == allowed.length -> false,
+                allowed[index] == wanted -> true,
+                _ -> contains_symbol(allowed, wanted, index + 1u64)
+            }
+        }
+
+        machine all_present(
+            required: @[u64],
+            allowed: @[u64],
+            index: u64
+        ) -> bool8
+            requires index <= required.length
+            terminates by required.length - index
+        {
+            let outcome: bool8 = match index == required.length {
+                true -> true,
+                false ->
+                    match contains_symbol(allowed, required[index], 0u64) {
+                        false -> false,
+                        true -> all_present(required, allowed, index + 1u64)
+                    }
+            };
+            outcome
+        }
+    }
 }
 
 machine emit_call_or_boundary(

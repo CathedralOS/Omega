@@ -619,14 +619,19 @@ public machine declare_process_exit(
     let signature: u32 = |types|::applied_boundary_signature(typed, instruction.arg_a);
     let table: u64 = input.boundary_machine_count;
     let old: u64 = find(@catalog.applications[..], instruction.arg_a, table);
+    let signature_return: u32 = match signature != |types|::TYPE_NONE {
+        true -> |types|::type_data_c(@typed.pool, signature),
+        false -> |types|::TYPE_NONE
+    };
+    let return_matches: bool8 = (instruction.type_id as u32) == signature_return || (|storage|::is_uninhabited(typed, program, instruction.type_id as u32)
+        && |storage|::is_uninhabited(typed, program, signature_return));
     let outcome: u64 = match {
         application == 0 || application > typed.boundary_applications.length || signature == |types|::TYPE_NONE -> 0,
-        (instruction.type_id as u32) != |types|::type_data_c(@typed.pool, signature) || instruction.imm_u64 != 1u64 || |types|::type_data_b(@typed.pool, signature) != 1u32 ->
-            0,
+        !return_matches || instruction.imm_u64 != 1u64 || |types|::type_data_b(@typed.pool, signature) != 1u32 -> 0,
         instruction.selection != 0 -> 0,
         _ -> {
             let row: |types|::BoundaryApplication = |types|::boundary_application_at(typed, application - 1);
-            let shape: |machine_results|::Shape = |machine_results|::describe(resolved, typed, program, instruction.type_id as u32, map, input);
+            let shape: |machine_results|::Shape = |machine_results|::describe(resolved, typed, program, signature_return, map, input);
             let owner: u32 = owner_of(resolved, typed, program, row, false, caller_may_block, shape, input);
             let parameter_slot: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
             let parameter_type: u32 = match parameter_slot < typed.pool.args.length && parameter_slot < (typed.pool.args_count as u64) {
@@ -638,10 +643,16 @@ public machine declare_process_exit(
             let scalars: u64 = input.boundary_scalar_param_count;
             let structural: u64 = input.boundary_struct_param_count;
             let may_block: bool8 = row.symbol > 0 && |semantics|::modality_is_possible(|types|::waiting_at(typed, (row.symbol - 1) as u64).block_modality);
+            let is_primitive: bool8 = row.symbol != 0 && owner != 0 && owner == |primitives|::owner(@resolved.primitives, row.symbol);
+            let existing_exit: u64 = match is_primitive {
+                true -> catalog.exit_primitive,
+                false -> catalog.exit_requirement
+            };
             match {
                 !shape.uninhabited -> 0,
                 owner == 0 || owner == resolved.selection_protocol || !|scalar|::same_type(carrier, |scalar|::signed_type(32u16)) -> 0,
                 old != 0 -> old,
+                existing_exit != 0 -> existing_exit,
                 !|codec|::has_room(input, order, input.boundary_param_order.length) -> 0,
                 order >= input.boundary_param_order.length || |codec|::scalar_storage_type(input, carrier, false, 0) == 0 -> 0,
                 !|codec|::push_boundary_scalar_param(input, carrier) -> 0,
