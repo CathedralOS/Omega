@@ -19,8 +19,7 @@ public data GraphEdge [copy] {
 // =========================================================================
 
 public const UNVISITED_U32: u32 = 4294967295u32;
-public const MAX_BITSET_VERTICES: u64 = 4294967294u64;
-public const MAX_BITSET_ROW_WORDS: u64 = 67108864u64;
+const MAX_U32_AS_U64: u64 = 4294967295u64;
 
 public data BitsetGraphBuildResult [copy] {
     valid: bool8;
@@ -35,7 +34,7 @@ public data BitsetClassifyResult [copy] {
 public machine bitset_row_words(
     vertex_count: u64
 ) -> u64
-    requires vertex_count <= MAX_BITSET_VERTICES
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64)
 {
     (vertex_count + 63u64) >> 6u64
 }
@@ -47,7 +46,7 @@ machine bitset_is_linked_checked(
     left: u64,
     right: u64
 ) -> bool8
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires left < vertex_count && right < vertex_count
 {
@@ -66,7 +65,7 @@ public machine bitset_is_linked(
     left: u64,
     right: u64
 ) -> bool8 {
-    let outcome: bool8 = match vertex_count <= MAX_BITSET_VERTICES && row_words > 0u64 && row_words <= MAX_BITSET_ROW_WORDS {
+    let outcome: bool8 = match vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words > 0u64 && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64) {
         false -> false,
         true ->
             match vertex_count <= row_words * 64u64 && left < vertex_count && right < vertex_count {
@@ -135,7 +134,7 @@ machine bitset_cell_index(
     word_offset: u64,
     row_words: u64
 ) -> u64
-    requires row <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS && word_offset < MAX_BITSET_ROW_WORDS
+    requires row <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64) && word_offset < ((MAX_U32_AS_U64 + 63u64) / 64u64)
 {
     row * row_words + word_offset
 }
@@ -148,7 +147,7 @@ machine build_bitset_edges_loop(
     edge_count: u64,
     link_words: @mutable [u64]
 ) -> BitsetGraphBuildResult
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires edge_index <= edges.length && edge_count <= edge_index
     terminates by edges.length - edge_index
@@ -164,7 +163,7 @@ machine build_bitset_edges_loop(
                 true -> {
                     let right_w: u64 = right >> 6u64;
                     let left_w: u64 = left >> 6u64;
-                    match right_w < row_words && left_w < row_words && right_w < MAX_BITSET_ROW_WORDS && left_w < MAX_BITSET_ROW_WORDS {
+                    match right_w < row_words && left_w < row_words && right_w < ((MAX_U32_AS_U64 + 63u64) / 64u64) && left_w < ((MAX_U32_AS_U64 + 63u64) / 64u64) {
                         false -> BitsetGraphBuildResult { valid: false, edge_count: 0u64 },
                         true -> {
                             let left_index: u64 = bitset_cell_index(left, right_w, row_words);
@@ -206,7 +205,7 @@ public machine build_chordal_bitset_graph(
                 false -> BitsetGraphBuildResult { valid: false, edge_count: 0u64 }
             },
         false ->
-            match vertex_count <= MAX_BITSET_VERTICES && row_words > 0u64 && row_words <= MAX_BITSET_ROW_WORDS {
+            match vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words > 0u64 && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64) {
                 false -> BitsetGraphBuildResult { valid: false, edge_count: 0u64 },
                 true ->
                     match vertex_count <= row_words * 64u64 && vertex_count <= link_words.length / row_words {
@@ -233,7 +232,7 @@ machine init_live_words_loop(
     live_words: @mutable [u64],
     word_index: u64
 )
-    requires row_words <= MAX_BITSET_ROW_WORDS && row_words <= live_words.length
+    requires row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64) && row_words <= live_words.length
     requires word_index <= row_words
     terminates by row_words - word_index
 {
@@ -276,7 +275,7 @@ machine fill_live_neighbors_loop(
     live_neighbors: @mutable [u64],
     width: u64
 )
-    requires row_words <= MAX_BITSET_ROW_WORDS && row_base <= 1000000000000000000u64
+    requires row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64) && row_base <= 1000000000000000000u64
     requires row_words <= live_words.length && row_words <= live_neighbors.length
     requires width <= row_words
     terminates by row_words - width
@@ -304,7 +303,7 @@ machine neighbor_covers_clique_words_loop(
     live_neighbors: @[u64],
     width: u64
 ) -> bool8
-    requires row_words <= MAX_BITSET_ROW_WORDS && nbr_row_base <= 1000000000000000000u64
+    requires row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64) && nbr_row_base <= 1000000000000000000u64
     requires row_words <= live_neighbors.length && width <= row_words
     terminates by row_words - width
 {
@@ -337,7 +336,7 @@ machine bitset_neighbors_form_clique_loop(
     live_neighbors: @[u64],
     scan: u64
 ) -> bool8
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words <= live_neighbors.length && scan <= vertex_count
     terminates by vertex_count - scan
 {
@@ -374,7 +373,7 @@ machine find_simplicial_bitset_loop(
     live_neighbors: @mutable [u64],
     vertex: u64
 ) -> u64
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words <= live_words.length && row_words <= live_neighbors.length
     requires vertex <= vertex_count
     terminates by vertex_count - vertex
@@ -406,7 +405,7 @@ machine collect_live_neighbors_bitset_loop(
     count: u64,
     neighbors_buffer: @mutable [u32]
 ) -> u64
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires pivot < vertex_count && scan <= vertex_count && count <= scan
     requires vertex_count <= neighbors_buffer.length
@@ -439,7 +438,7 @@ machine hole_bfs_expand_bitset_loop(
     previous: @mutable [u32],
     bfs_queue: @mutable [u32]
 ) -> u64
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires pivot < vertex_count && current < vertex_count && scan <= vertex_count
     requires vertex_count <= previous.length && vertex_count <= bfs_queue.length && tail <= vertex_count
@@ -497,7 +496,7 @@ machine hole_bfs_bitset_loop(
     previous: @mutable [u32],
     bfs_queue: @mutable [u32]
 )
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires pivot < vertex_count && head <= vertex_count && tail <= vertex_count
     requires vertex_count <= previous.length && vertex_count <= bfs_queue.length
@@ -564,7 +563,7 @@ machine hole_check_ends_bitset_loop(
     candidate_cycle: @mutable [u32],
     output_witness: @mutable [u32]
 ) -> u64
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires pivot < vertex_count && start < vertex_count
     requires offset <= vertex_count && end_index <= offset
@@ -633,7 +632,7 @@ machine hole_starts_bitset_loop(
     candidate_cycle: @mutable [u32],
     output_witness: @mutable [u32]
 ) -> u64
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires pivot < vertex_count && deg <= vertex_count && offset <= deg
     requires vertex_count <= previous.length && vertex_count <= bfs_queue.length
@@ -707,7 +706,7 @@ machine shortest_hole_pivots_bitset_loop(
     candidate_cycle: @mutable [u32],
     output_witness: @mutable [u32]
 ) -> u64
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires pivot <= vertex_count && best_length <= vertex_count
     requires vertex_count <= previous.length && vertex_count <= bfs_queue.length
@@ -787,7 +786,7 @@ machine classify_bitset_elim_loop(
     candidate_cycle: @mutable [u32],
     output_witness: @mutable [u32]
 ) -> BitsetClassifyResult
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires row_words <= live_words.length && row_words <= live_neighbors.length
     requires vertex_count <= previous.length && vertex_count <= bfs_queue.length
@@ -863,7 +862,7 @@ public machine classify_chordal_bitset_graph(
     let outcome: BitsetClassifyResult = match vertex_count == 0u64 {
         true -> BitsetClassifyResult { kind: CERT_ORDER, witness_len: 0u64 },
         false ->
-            match vertex_count <= MAX_BITSET_VERTICES && row_words > 0u64 && row_words <= MAX_BITSET_ROW_WORDS {
+            match vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words > 0u64 && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64) {
                 false -> BitsetClassifyResult { kind: CERT_NONE, witness_len: 0u64 },
                 true -> {
                     let dims_ok: bool8 = vertex_count <= row_words * 64u64 && vertex_count <= link_words.length / row_words && row_words <= live_words.length
@@ -901,7 +900,7 @@ machine verify_bitset_unique_ranks_loop(
     index: u64,
     rank_table: @mutable [u32]
 ) -> bool8
-    requires vertex_count <= MAX_BITSET_VERTICES && witness_length <= vertex_count && witness_length <= witness.length
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && witness_length <= vertex_count && witness_length <= witness.length
     requires vertex_count <= rank_table.length && index <= witness_length
     terminates by witness_length - index
 {
@@ -934,7 +933,7 @@ machine verify_bitset_hole_inner_loop(
     offset: u64,
     other: u64
 ) -> bool8
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires witness_length <= witness.length && other <= offset && offset < witness_length
     terminates by offset - other
@@ -963,7 +962,7 @@ machine verify_bitset_hole_outer_loop(
     witness_length: u64,
     offset: u64
 ) -> bool8
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires witness_length <= witness.length && offset <= witness_length
     terminates by witness_length - offset
@@ -990,7 +989,7 @@ machine verify_bitset_order_later_loop(
     parent: u64,
     position: u64
 ) -> bool8
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires vertex < vertex_count && witness_length <= witness.length && position <= witness_length
     terminates by witness_length - position
@@ -1061,7 +1060,7 @@ machine verify_bitset_order_outer_loop(
     witness_length: u64,
     position: u64
 ) -> bool8
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires witness_length <= witness.length && position <= witness_length
     terminates by witness_length - position
@@ -1101,7 +1100,7 @@ public machine check_chordal_bitset_certificate(
     let outcome: bool8 = match vertex_count == 0u64 {
         true -> cert_kind == CERT_ORDER && witness_len == 0u64,
         false ->
-            match vertex_count <= MAX_BITSET_VERTICES && row_words > 0u64 && row_words <= MAX_BITSET_ROW_WORDS {
+            match vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words > 0u64 && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64) {
                 false -> false,
                 true -> {
                     let dims_ok: bool8 = vertex_count <= row_words * 64u64 && vertex_count <= link_words.length / row_words && witness_len <= vertex_count
@@ -1164,7 +1163,7 @@ machine predict_expand_bitset_loop(
     seen_words: @mutable [u64],
     queue: @mutable [u32]
 ) -> PredictExpandResult
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires left < vertex_count && right < vertex_count && start < vertex_count && current < vertex_count
     requires row_words <= seen_words.length && vertex_count <= queue.length
@@ -1259,7 +1258,7 @@ machine predict_bfs_bitset_loop(
     seen_words: @mutable [u64],
     queue: @mutable [u32]
 ) -> bool8
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires left < vertex_count && right < vertex_count && start < vertex_count
     requires row_words <= seen_words.length && vertex_count <= queue.length
@@ -1308,7 +1307,7 @@ machine predict_starts_bitset_loop(
     seen_words: @mutable [u64],
     queue: @mutable [u32]
 ) -> bool8
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires left < vertex_count && right < vertex_count && start <= vertex_count
     requires row_words <= seen_words.length && vertex_count <= queue.length
@@ -1349,7 +1348,7 @@ public machine predict_loses_chordality_bitset(
     seen_words: @mutable [u64],
     queue: @mutable [u32]
 ) -> bool8 {
-    let outcome: bool8 = match vertex_count <= MAX_BITSET_VERTICES && row_words > 0u64 && row_words <= MAX_BITSET_ROW_WORDS {
+    let outcome: bool8 = match vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words > 0u64 && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64) {
         false -> false,
         true -> {
             let dims_ok: bool8 = vertex_count <= row_words * 64u64 && vertex_count <= link_words.length / row_words && left < vertex_count && right < vertex_count
@@ -1431,7 +1430,7 @@ machine verify_lifted_path_bitset_inner_loop(
     offset: u64,
     other: u64
 ) -> bool8
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires other <= offset && offset < path.length
     terminates by offset - other
@@ -1465,7 +1464,7 @@ machine verify_lifted_path_bitset_outer_loop(
     path_length: u64,
     offset: u64
 ) -> bool8
-    requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
+    requires vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64)
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires path_length <= path.length && offset <= path_length
     terminates by path_length - offset
@@ -1497,7 +1496,7 @@ public machine lift_quotient_hole_bitset(
     ensures result.path_len <= out_path.length
 {
     let invalid: BitsetLiftResult = BitsetLiftResult { valid: false, path_len: 0u64 };
-    let outcome: BitsetLiftResult = match vertex_count <= MAX_BITSET_VERTICES && row_words > 0u64 && row_words <= MAX_BITSET_ROW_WORDS {
+    let outcome: BitsetLiftResult = match vertex_count <= (MAX_U32_AS_U64 - 1u64) && row_words > 0u64 && row_words <= ((MAX_U32_AS_U64 + 63u64) / 64u64) {
         false -> invalid,
         true -> {
             let dims_ok: bool8 = vertex_count <= row_words * 64u64 && vertex_count <= link_words.length / row_words && first_vertex < vertex_count

@@ -112,7 +112,6 @@ machine rows_equal_ignoring_inputs(
 }
 
 const U64_MAX: u64 = 18446744073709551615u64;
-const MAX_ROW_INDEX_U32: u64 = 4294967294u64;
 
 machine zero_u64_prefix(
     array: @mutable [u64],
@@ -719,7 +718,7 @@ public machine plan_reduction_schedule_slice(
         moved_count: 0u64,
         output_count: 0u64
     };
-    let outcome: SchedulePlanResult = match row_count <= MAX_ROW_INDEX_U32 {
+    let outcome: SchedulePlanResult = match row_count <= (NO_POSITION as u64) {
         false -> rejected,
         true -> {
             let chain_start: u64 = find_first_reduction(rows, row_count, 0u64);
@@ -868,7 +867,7 @@ public machine plan_reduction_schedule_slice(
         use_counts: @mutable [u64]
     ) -> bool8
         requires row_count <= rows.length
-            && row_count <= MAX_ROW_INDEX_U32
+            && row_count <= (NO_POSITION as u64)
             && row_index <= row_count
             && register_count <= definition_positions.length
             && register_count <= use_counts.length

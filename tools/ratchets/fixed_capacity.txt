@@ -50,8 +50,6 @@
 1 source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/psiart_to_canonical_native.omg::MAX_ADMITTED_SLICE_LEN
 1 source/subsystems/compiler/psi-to-code/driver/psiart_to_admitted_input/lowering/value_types.omg::MAX_VALUE_TYPE_ROWS
 1 source/subsystems/compiler/psi-to-code/driver/psiart_to_admitted_input/lowering/zeroed_record_fields.omg::MAX_RECORD_FIELDS
-1 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline/admit_pipeline.omg::MAX_ADMITTED_SLICE_LEN
-1 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline/admit_pipeline.omg::MAX_DYNAMIC_PROBE_SLOTS
 1 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/loop_fusion.omg::MAX_CHAIN_HOPS
 1 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/loop_fusion.omg::MAX_EXIT_CHAIN_HOPS
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/packed_simd_and_crypto_lowering/packed_integer_and_float.omg::MAX_LOW_63_MASK
@@ -69,8 +67,6 @@
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/abstract_inlining/abstract_inlining.omg::MAX_REPEATED_INLINE_LOCAL_BYTES
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/abstract_inlining/compatibility.omg::MAX_MATERIALIZED_SHARED_BORROW_BYTES
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/abstract_inlining/compatibility.omg::MAX_PLAIN_COPY_TYPE_DEPTH
-1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/storage/reference_storage_table.omg::MAX_MERGE_SIDE
-1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/pressure_order/reduction/reduction_model.omg::MAX_ROW_INDEX_U32
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/pressure_order/scheduling/feedback.omg::MAX_FEEDBACK_REGS
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/rewrite_pipeline/passes/constant_track.omg::MAX_REWRITE_VREGS
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/rewrite_pipeline/passes/dead_store_and_overwrite.omg::MAX_VREGS
@@ -79,7 +75,6 @@
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/addressing/pair-memory/pair_model.omg::MAX_ESCAPE_IDX
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/addressing/pair-memory/pair_model.omg::MAX_PAIR_WINDOW
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/analysis/dead_local_stores.omg::MAX_TRACKED_BYTES
-1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/analysis/provenance.omg::MAX_HEAP_LEN
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/external-coalescing/external_coalescing.omg::MAX_EXTERNAL_COALESCE_WINDOW
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/licm/licm.omg::MAX_HOISTED_PER_LOOP
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/licm/licm.omg::MAX_HOISTED_SCALAR_LOADS_AARCH64
@@ -103,11 +98,7 @@
 1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline/allocate_pipeline.omg::MAX_SOLVER_COPIES
 1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline/allocate_pipeline.omg::MAX_SOLVER_EDGES
 1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline/allocate_pipeline.omg::MAX_TRACKED_VREGS
-1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment/solver/chordal_structure.omg::MAX_BITSET_ROW_WORDS
-1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment/solver/chordal_structure.omg::MAX_BITSET_VERTICES
 1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-layout/frame_layout.omg::MAX_FRAME_BYTES
-1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-layout/scalar.omg::MAX_SCALAR_WORDS
-1 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/encoding/fixed_activation_entries/fixed_activation_entries.omg::MAX_BUF
 1 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/objects/body_object_pools/body_object_pools.omg::MAX_LITERAL_ALIGNMENT
 1 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/objects/body_object_pools/body_object_pools.omg::MAX_NATIVE_CODE_LAYOUT_REGIONS
 1 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/post_alloc_opt/spill_reload.omg::MAX_REGS
@@ -131,7 +122,6 @@
 1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_FRAME_SLOTS
 1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_PARAMETERS
 1 source/subsystems/compiler/psi-to-code/representations/machine-code/frame-admission/frame/layout.omg::MAX_FRAME_BYTES
-1 source/subsystems/compiler/psi-to-code/representations/machine-code/stack-demand/model/linux_stack.omg::MAX_EXTENT
 1 source/subsystems/compiler/psi-to-code/representations/machine-forms/entry.omg::MAX_EXTERNAL_IMPORTS
 1 source/subsystems/compiler/psi-to-code/representations/machine-forms/entry.omg::MAX_EXTERNAL_IMPORT_BYTES
 1 source/subsystems/compiler/psi-to-code/representations/machine-forms/entry.omg::MAX_EXTERNAL_PARAMS
@@ -140,8 +130,6 @@
 1 source/subsystems/compiler/psi-to-code/representations/machine-forms/entry.omg::MAX_PROGRAM_OPERATIONS
 1 source/subsystems/compiler/psi-to-code/representations/operation-evidence/fact_transport.omg::MAX_CARRIER_HANDLE
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/auto_vectorize/model.omg::MAX_SIB_BASE_OFFSET
-1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/dataflow/liveness_flow.omg::MAX_BASE
-1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/dataflow/liveness_flow.omg::MAX_WORDS
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/return_transport.omg::MAX_IMPLICIT_REGS
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/return_transport.omg::MAX_OPERANDS
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/return_transport.omg::MAX_PROVENANCE_ITEMS

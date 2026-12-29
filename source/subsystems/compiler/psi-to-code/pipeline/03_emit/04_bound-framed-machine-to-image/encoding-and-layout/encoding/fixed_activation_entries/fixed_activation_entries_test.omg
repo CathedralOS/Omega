@@ -33,54 +33,76 @@ public machine test_x86_64_and_aarch64_fixed_activation_encoders()
     crashes? Trap
 {
     // 1. x86-64 SysV & Win64 phase guards, forward patch, and volatile Win64 copy.
-    mutable xbuf: |fixed_activation_entries|::CodeBuf = |fixed_activation_entries|::empty_code_buf();
-    |fixed_activation_entries|::emit_x86_expect_phase(@mutable xbuf, false, 0x10u32, |control|::PHASE_READY);
-    assert_true(xbuf.ok && xbuf.len == 11u64);
-    assert_true(xbuf.bytes[0u64] == 0x80u8 && xbuf.bytes[1u64] == 0xbfu8 && xbuf.bytes[2u64] == 0x10u8);
-    assert_true(xbuf.bytes[7u64] == 0x74u8 && xbuf.bytes[8u64] == 2u8 && xbuf.bytes[9u64] == 0x0fu8 && xbuf.bytes[10u64] == 0x0bu8);
+    mutable x86_bytes: [u8; 256];
+    mutable x86_cursor: |fixed_activation_entries|::CodeCursor = |fixed_activation_entries|::empty_code_cursor();
+    |fixed_activation_entries|::emit_x86_expect_phase(@mutable x86_bytes[..], @mutable x86_cursor, false, 0x10u32, |control|::PHASE_READY);
+    assert_true(x86_cursor.ok && x86_cursor.len == 11u64);
+    assert_true(x86_bytes[0u64] == 0x80u8 && x86_bytes[1u64] == 0xbfu8 && x86_bytes[2u64] == 0x10u8);
+    assert_true(x86_bytes[7u64] == 0x74u8 && x86_bytes[8u64] == 2u8 && x86_bytes[9u64] == 0x0fu8 && x86_bytes[10u64] == 0x0bu8);
 
-    |fixed_activation_entries|::emit_x86_set_phase(@mutable xbuf, true, 0x18u32, |control|::PHASE_RUNNING);
-    assert_true(xbuf.ok && xbuf.len == 18u64);
-    assert_true(xbuf.bytes[11u64] == 0xc6u8 && xbuf.bytes[12u64] == 0x81u8 && xbuf.bytes[17u64] == |control|::PHASE_RUNNING);
+    |fixed_activation_entries|::emit_x86_set_phase(@mutable x86_bytes[..], @mutable x86_cursor, true, 0x18u32, |control|::PHASE_RUNNING);
+    assert_true(x86_cursor.ok && x86_cursor.len == 18u64);
+    assert_true(x86_bytes[11u64] == 0xc6u8 && x86_bytes[12u64] == 0x81u8 && x86_bytes[17u64] == |control|::PHASE_RUNNING);
 
-    let patch_site: u64 = xbuf.len;
-    |fixed_activation_entries|::push_u32_le(@mutable xbuf, 0u32);
-    |fixed_activation_entries|::emit_win64_copy_bytes(@mutable xbuf);
-    let target_site: u64 = xbuf.len;
+    let patch_site: u64 = x86_cursor.len;
+    |fixed_activation_entries|::push_u32_le(@mutable x86_bytes[..], @mutable x86_cursor, 0u32);
+    |fixed_activation_entries|::emit_win64_copy_bytes(@mutable x86_bytes[..], @mutable x86_cursor);
+    let target_site: u64 = x86_cursor.len;
     assert_true(target_site == 44u64);
-    assert_true(|fixed_activation_entries|::patch_x86_forward(@mutable xbuf, patch_site, target_site));
-    assert_true(|fixed_activation_entries|::read_u32_le(xbuf, patch_site) == 22u32);
-    assert_true(!|fixed_activation_entries|::patch_x86_forward(@mutable xbuf, patch_site, patch_site));
+    assert_true(|fixed_activation_entries|::patch_x86_forward(@mutable x86_bytes[..], @mutable x86_cursor, patch_site, target_site));
+    assert_true(|fixed_activation_entries|::read_u32_le(@x86_bytes[..], x86_cursor.len, patch_site) == 22u32);
+    assert_true(!|fixed_activation_entries|::patch_x86_forward(@mutable x86_bytes[..], @mutable x86_cursor, patch_site, patch_site));
+
+    // Positive twin past legacy 128-byte cap: emit 176 bytes (> 128) and patch across boundary.
+    |fixed_activation_entries|::emit_win64_copy_bytes(@mutable x86_bytes[..], @mutable x86_cursor);
+    |fixed_activation_entries|::emit_win64_copy_bytes(@mutable x86_bytes[..], @mutable x86_cursor);
+    |fixed_activation_entries|::emit_win64_copy_bytes(@mutable x86_bytes[..], @mutable x86_cursor);
+    |fixed_activation_entries|::emit_win64_copy_bytes(@mutable x86_bytes[..], @mutable x86_cursor);
+    |fixed_activation_entries|::emit_win64_copy_bytes(@mutable x86_bytes[..], @mutable x86_cursor);
+    let wide_patch_site: u64 = x86_cursor.len;
+    |fixed_activation_entries|::push_u32_le(@mutable x86_bytes[..], @mutable x86_cursor, 0u32);
+    |fixed_activation_entries|::emit_win64_copy_bytes(@mutable x86_bytes[..], @mutable x86_cursor);
+    assert_true(x86_cursor.ok && x86_cursor.len == 180u64);
+    assert_true(|fixed_activation_entries|::patch_x86_forward(@mutable x86_bytes[..], @mutable x86_cursor, wide_patch_site, x86_cursor.len));
+    assert_true(|fixed_activation_entries|::read_u32_le(@x86_bytes[..], x86_cursor.len, wide_patch_site) == 22u32);
+
+    // Negative twin: undersized caller slice fails closed with `ok == false`.
+    mutable tiny_bytes: [u8; 2];
+    mutable tiny_cursor: |fixed_activation_entries|::CodeCursor = |fixed_activation_entries|::empty_code_cursor();
+    |fixed_activation_entries|::push_u32_le(@mutable tiny_bytes[..], @mutable tiny_cursor, 0x12345678u32);
+    assert_true(!tiny_cursor.ok && tiny_cursor.len == 2u64);
 
     // 2. AArch64 mov_imm64, mem_u64, expect_phase, and branch19/branch26 patching.
-    mutable abuf: |fixed_activation_entries|::CodeBuf = |fixed_activation_entries|::empty_code_buf();
-    |fixed_activation_entries|::emit_aarch64_mov_imm64(@mutable abuf, 11u32, 0x0001000000020003u64);
-    assert_true(abuf.ok && abuf.len == 12u64);
-    assert_true(|fixed_activation_entries|::read_u32_le(abuf, 0u64) == (0xd2800000u32 | (0x0003u32 << 5u32) | 11u32));
-    assert_true(|fixed_activation_entries|::read_u32_le(abuf, 4u64) == (0xf2800000u32 | (1u32 << 21u32) | (0x0002u32 << 5u32) | 11u32));
-    assert_true(|fixed_activation_entries|::read_u32_le(abuf, 8u64) == (0xf2800000u32 | (3u32 << 21u32) | (0x0001u32 << 5u32) | 11u32));
+    mutable arm_bytes: [u8; 256];
+    mutable arm_cursor: |fixed_activation_entries|::CodeCursor = |fixed_activation_entries|::empty_code_cursor();
+    |fixed_activation_entries|::emit_aarch64_mov_imm64(@mutable arm_bytes[..], @mutable arm_cursor, 11u32, 0x0001000000020003u64);
+    assert_true(arm_cursor.ok && arm_cursor.len == 12u64);
+    assert_true(|fixed_activation_entries|::read_u32_le(@arm_bytes[..], arm_cursor.len, 0u64) == (0xd2800000u32 | (0x0003u32 << 5u32) | 11u32));
+    assert_true(|fixed_activation_entries|::read_u32_le(@arm_bytes[..], arm_cursor.len, 4u64) == (0xf2800000u32 | (1u32 << 21u32) | (0x0002u32 << 5u32) | 11u32));
+    assert_true(|fixed_activation_entries|::read_u32_le(@arm_bytes[..], arm_cursor.len, 8u64) == (0xf2800000u32 | (3u32 << 21u32) | (0x0001u32 << 5u32) | 11u32));
 
     // Zero immediate emits single movz at hw=3.
-    mutable zbuf: |fixed_activation_entries|::CodeBuf = |fixed_activation_entries|::empty_code_buf();
-    |fixed_activation_entries|::emit_aarch64_mov_imm64(@mutable zbuf, 0u32, 0u64);
-    assert_true(zbuf.ok && zbuf.len == 4u64 && |fixed_activation_entries|::read_u32_le(zbuf, 0u64) == 0xd2e00000u32);
+    mutable zero_bytes: [u8; 16];
+    mutable zero_cursor: |fixed_activation_entries|::CodeCursor = |fixed_activation_entries|::empty_code_cursor();
+    |fixed_activation_entries|::emit_aarch64_mov_imm64(@mutable zero_bytes[..], @mutable zero_cursor, 0u32, 0u64);
+    assert_true(zero_cursor.ok && zero_cursor.len == 4u64 && |fixed_activation_entries|::read_u32_le(@zero_bytes[..], zero_cursor.len, 0u64) == 0xd2e00000u32);
 
     // Aligned ldr/str succeed; unaligned or out-of-range offsets fail closed.
-    assert_true(|fixed_activation_entries|::emit_aarch64_mem_u64(@mutable abuf, 9u32, 0u32, 24u32, true, false));
-    assert_true(!|fixed_activation_entries|::emit_aarch64_mem_u64(@mutable abuf, 9u32, 0u32, 20u32, true, false));
-    assert_true(|fixed_activation_entries|::emit_aarch64_mem_u64(@mutable abuf, 8u32, 0u32, 64u32, false, true));
-    assert_true(|fixed_activation_entries|::emit_aarch64_expect_phase(@mutable abuf, 0u32, 16u32, |control|::PHASE_PARKED));
+    assert_true(|fixed_activation_entries|::emit_aarch64_mem_u64(@mutable arm_bytes[..], @mutable arm_cursor, 9u32, 0u32, 24u32, true, false));
+    assert_true(!|fixed_activation_entries|::emit_aarch64_mem_u64(@mutable arm_bytes[..], @mutable arm_cursor, 9u32, 0u32, 20u32, true, false));
+    assert_true(|fixed_activation_entries|::emit_aarch64_mem_u64(@mutable arm_bytes[..], @mutable arm_cursor, 8u32, 0u32, 64u32, false, true));
+    assert_true(|fixed_activation_entries|::emit_aarch64_expect_phase(@mutable arm_bytes[..], @mutable arm_cursor, 0u32, 16u32, |control|::PHASE_PARKED));
 
     // Forward and backward branch19 / branch26 patching.
-    let b19_site: u64 = abuf.len;
-    |fixed_activation_entries|::push_u32_le(@mutable abuf, 0x54000000u32 | |fixed_activation_entries|::AARCH64_COND_NE);
-    let b26_site: u64 = abuf.len;
-    |fixed_activation_entries|::push_u32_le(@mutable abuf, 0x94000000u32);
-    let destination: u64 = abuf.len;
-    assert_true(|fixed_activation_entries|::patch_aarch64_branch19(@mutable abuf, b19_site, destination));
-    assert_true(|fixed_activation_entries|::read_u32_le(abuf, b19_site) == (0x54000001u32 | (2u32 << 5u32)));
-    assert_true(|fixed_activation_entries|::patch_aarch64_branch26(@mutable abuf, b26_site, b19_site));
-    assert_true(|fixed_activation_entries|::read_u32_le(abuf, b26_site) == 0x97ffffffu32);
+    let b19_site: u64 = arm_cursor.len;
+    |fixed_activation_entries|::push_u32_le(@mutable arm_bytes[..], @mutable arm_cursor, 0x54000000u32 | |fixed_activation_entries|::AARCH64_COND_NE);
+    let b26_site: u64 = arm_cursor.len;
+    |fixed_activation_entries|::push_u32_le(@mutable arm_bytes[..], @mutable arm_cursor, 0x94000000u32);
+    let destination: u64 = arm_cursor.len;
+    assert_true(|fixed_activation_entries|::patch_aarch64_branch19(@mutable arm_bytes[..], @mutable arm_cursor, b19_site, destination));
+    assert_true(|fixed_activation_entries|::read_u32_le(@arm_bytes[..], arm_cursor.len, b19_site) == (0x54000001u32 | (2u32 << 5u32)));
+    assert_true(|fixed_activation_entries|::patch_aarch64_branch26(@mutable arm_bytes[..], @mutable arm_cursor, b26_site, b19_site));
+    assert_true(|fixed_activation_entries|::read_u32_le(@arm_bytes[..], arm_cursor.len, b26_site) == 0x97ffffffu32);
 }
 
 public machine test_split_switch_prepare_and_lease_lifecycle()
@@ -110,15 +132,16 @@ public machine test_split_switch_prepare_and_lease_lifecycle()
     let bad_arch: |fixed_activation_entries|::SplitSwitchPlan = |fixed_activation_entries|::plan_split_switch_frame(99u64, 20u64);
     assert_true(!bad_arch.ok && bad_arch.frame_bytes == 0u64);
 
-    // read_u32_le respects buf.len even if underlying backing bytes are populated.
-    mutable short_buffer: |fixed_activation_entries|::CodeBuf = |fixed_activation_entries|::empty_code_buf();
-    short_buffer.bytes[4u64] = 0x78u8;
-    short_buffer.bytes[5u64] = 0x56u8;
-    short_buffer.bytes[6u64] = 0x34u8;
-    short_buffer.bytes[7u64] = 0x12u8;
-    |fixed_activation_entries|::push_u32_le(@mutable short_buffer, 0xdeadbeefu32);
-    assert_true(|fixed_activation_entries|::read_u32_le(short_buffer, 0u64) == 0xdeadbeefu32);
-    assert_true(|fixed_activation_entries|::read_u32_le(short_buffer, 4u64) == 0u32);
+    // read_u32_le respects cursor.len even if underlying backing bytes are populated.
+    mutable short_bytes: [u8; 16];
+    mutable short_cursor: |fixed_activation_entries|::CodeCursor = |fixed_activation_entries|::empty_code_cursor();
+    short_bytes[4u64] = 0x78u8;
+    short_bytes[5u64] = 0x56u8;
+    short_bytes[6u64] = 0x34u8;
+    short_bytes[7u64] = 0x12u8;
+    |fixed_activation_entries|::push_u32_le(@mutable short_bytes[..], @mutable short_cursor, 0xdeadbeefu32);
+    assert_true(|fixed_activation_entries|::read_u32_le(@short_bytes[..], short_cursor.len, 0u64) == 0xdeadbeefu32);
+    assert_true(|fixed_activation_entries|::read_u32_le(@short_bytes[..], short_cursor.len, 4u64) == 0u32);
 
     // 2. Prepare backing-buffer validation.
     let null_result: |fixed_activation_entries|::PrepareCheckResult = |fixed_activation_entries|::check_prepare_backing(0u64, 65536u64, 16u64, 4096u64);
