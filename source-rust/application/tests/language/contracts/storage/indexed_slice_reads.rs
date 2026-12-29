@@ -11,10 +11,11 @@ requires i < view.length
 { view[i] = 0u8; }
 machine guarded(view: @mutable [u8], i: u64) -> u8
 requires i < view.length {
-    transition view[i] == 47u8 {
+    let result: u8 = match view[i] == 47u8 {
         true -> take(view, i),
         false -> 0u8,
-    }
+    };
+    result
 }
 machine main() crashes? Trap {
     mutable data: [u8; 3] = [23u8, 47u8, 0u8];

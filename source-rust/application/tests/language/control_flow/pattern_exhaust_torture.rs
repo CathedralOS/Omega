@@ -752,7 +752,7 @@ fn negative_missing_variant_match_and_transition() {
         (
             "neg-missing-variant-match",
             r#"data Tri [copy] { case A; case B(v: u64); case C; }
-machine pick(t: Tri) -> u64 { transition t { Tri::A -> 1u64, Tri::B { v } -> v, } }
+machine pick(t: Tri) -> u64 { let value: u64 = match t { Tri::A -> 1u64, Tri::B { v } -> v, }; value }
 machine main() { let _: u64 = pick(Tri::A); }"#,
             &["this dispatch does not cover case `C`"],
         ),

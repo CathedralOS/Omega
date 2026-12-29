@@ -108,7 +108,7 @@ fn an_erased_formal_cannot_supply_storage_return_or_control_flow() {
     for expression in [
         "proof",
         "Pair { low: proof, high: pair.high }.high",
-        "match proof == 0 { true -> 1, false -> 2 }",
+        "transition proof == 0 { true -> 1, false -> 2 }",
     ] {
         refuse_change(
             PAIR,

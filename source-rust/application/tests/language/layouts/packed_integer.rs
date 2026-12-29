@@ -7470,7 +7470,7 @@ fn x86_crypto_deployments_select_only_the_declared_instructions() {
         let hardware = support::repository_root().join("source/library/hardware");
         let local = unrecognized.path().join("hardware");
         fs::create_dir_all(local.join("simd")).unwrap();
-        for relative in ["build.omg", "simd/simd.omg"] {
+        for relative in ["build.omg", "simd/simd.omg", "simd/lane_helpers.omg"] {
             fs::copy(hardware.join(relative), local.join(relative)).unwrap();
         }
         for relative in ["simd/aes.omg", "simd/sha256.omg"] {
