@@ -572,11 +572,24 @@ machine translate_machines(
                         true -> |publisher|::CANONICAL_PUB_INVALID_CFG,
                         false -> {
                             let first_output_block: u64 = workspace.input.blocks.count;
-                            let emitted_blocks: u64 = |boolean_edges|::plan(program, block_start, block_count, @mutable arenas.layout);
-                            match emitted_blocks == 0 || first_output_block > |scalar_body|::MAX_BLOCKS || emitted_blocks > |scalar_body|::MAX_BLOCKS - first_output_block
-                                    || emitted_blocks < block_count || !|cleanup|::reset(
+                            let emitted_blocks: u64 = |boolean_edges|::plan_reachable(
+                                resolved,
+                                typed,
+                                program,
+                                block_start,
+                                block_count,
+                                local_entry_block,
+                                @mutable arenas.layout
+                            );
+                            let reachable_blocks: u64 = |boolean_edges|::reachable_count(@arenas.layout);
+                            let ownership_blocks: u64 = match emitted_blocks >= block_count {
+                                true -> emitted_blocks,
+                                false -> block_count
+                            };
+                            match emitted_blocks == 0 || reachable_blocks == 0 || first_output_block > |scalar_body|::MAX_BLOCKS || emitted_blocks > |scalar_body|::MAX_BLOCKS - first_output_block
+                                    || emitted_blocks < reachable_blocks || !|cleanup|::reset(
                                     @mutable arenas.ownership,
-                                    emitted_blocks,
+                                    ownership_blocks,
                                     workspace.input.block_ext_count
                                 ) {
                                 true -> |publisher|::CANONICAL_PUB_CAPACITY,
@@ -675,7 +688,7 @@ machine translate_machines(
                                             |publisher|::CANONICAL_PUB_CAPACITY,
                                         workspace.input.structural_place_count < first_place || workspace.input.structural_place_count > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES ->
                                             |publisher|::CANONICAL_PUB_CAPACITY,
-                                        (final_state.crash_mask & declared_mask) != final_state.crash_mask && !|canonical_publish|::guarded_crash_sites(@workspace.input, |scalar_body|::ScalarBodyResult { first_block: first_output_block, block_count: block_count, entry_block: local_entry_block, crash_mask: declared_mask,.. }, block_count) ->
+                                        (final_state.crash_mask & declared_mask) != final_state.crash_mask && !|canonical_publish|::guarded_crash_sites(@workspace.input, |scalar_body|::ScalarBodyResult { first_block: first_output_block, block_count: emitted_blocks, entry_block: |boolean_edges|::block_id(@arenas.layout, local_entry_block), crash_mask: declared_mask,.. }, emitted_blocks) ->
                                             |publisher|::CANONICAL_PUB_INVALID_CFG,
                                         _ -> {
                                             workspace.input.machines[destination].first_structural_place = first_place as u32;

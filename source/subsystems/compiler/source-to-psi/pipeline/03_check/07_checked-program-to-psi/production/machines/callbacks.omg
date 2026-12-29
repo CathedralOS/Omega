@@ -573,11 +573,7 @@ public machine private_owner(
             false,
         _ -> {
             let symbol: u64 = |lowered_program|::machines_at(program, machine_slot).sym_id as u64;
-            symbol > 0 && symbol <= resolved.symbol_flags.length && !|symbols|::symbol_flag_at(resolved, symbol - 1, |symbols|::PUB_FLAG_IS_PUBLIC)
-                && |lowered_program|::service_row_count(@program.entries, machine_slot) == 0 && |lowered_program|::service_row_count(
-                @program.reach,
-                machine_slot
-            ) == 0
+            symbol > 0 && symbol <= resolved.symbol_flags.length && |lowered_program|::service_row_count(@program.entries, machine_slot) == 0
         }
     };
     outcome

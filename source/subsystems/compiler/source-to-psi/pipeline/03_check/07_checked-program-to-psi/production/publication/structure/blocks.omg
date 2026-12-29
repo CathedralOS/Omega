@@ -40,6 +40,15 @@ machine translate_machine_blocks(
 {
     let blocks: @[|lowered_ir|::LoweredBlock] = |lowered_ir|::blocks_slice(program);
     let insts: @[|lowered_ir|::LoweredInst] = |lowered_ir|::insts_slice(program);
+    let planned_reachable: u64 = |boolean_edges|::reachable_count(@arenas.layout);
+    let active_blocks: u64 = match planned_reachable > 0u64 && planned_reachable <= block_count {
+        true -> planned_reachable,
+        false -> block_count
+    };
+    let start_offset: u64 = match block_offset <= active_blocks {
+        true -> block_offset,
+        false -> active_blocks
+    };
     step_blocks(
         resolved,
         typed,
@@ -48,7 +57,8 @@ machine translate_machine_blocks(
         blocks,
         insts,
         block_start,
-        block_offset,
+        start_offset,
+        active_blocks,
         block_count,
         local_start,
         local_count,
@@ -69,6 +79,7 @@ machine step_blocks(
     insts: @[|lowered_ir|::LoweredInst],
     block_start: u64,
     block_offset: u64,
+    active_blocks: u64,
     block_count: u64,
     local_start: u64,
     local_count: u64,
@@ -78,10 +89,10 @@ machine step_blocks(
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
     companion_names: @mutable |build_requests|::CompanionNamePools
 ) -> |block_state|::MachineBlockState
-    requires block_offset <= block_count && block_start <= 2147483647u64 && block_count <= 2147483647u64 - block_start
-    terminates by block_count - block_offset
+    requires block_offset <= active_blocks && active_blocks <= block_count && block_start <= 2147483647u64 && block_count <= 2147483647u64 - block_start
+    terminates by active_blocks - block_offset
 {
-    let outcome: |block_state|::MachineBlockState = match block_offset < block_count {
+    let outcome: |block_state|::MachineBlockState = match block_offset < active_blocks {
         false -> {
             match state.has_structural_join && !|joins|::finish(
                     typed,
@@ -142,6 +153,7 @@ machine step_blocks(
                                 insts,
                                 block_start,
                                 block_offset + 1u64,
+                                active_blocks,
                                 block_count,
                                 local_start,
                                 local_count,

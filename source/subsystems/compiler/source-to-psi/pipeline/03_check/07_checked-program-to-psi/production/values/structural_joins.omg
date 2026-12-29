@@ -372,9 +372,13 @@ public machine finish(
     input: @mutable |codec|::CanonicalPublishInput,
     flow: @mutable |cleanup|::ParameterFlow
 ) -> bool8 {
+    let emitted_count: u64 = match |boolean_edges|::emitted_count(layout) != 0u64 {
+        true -> |boolean_edges|::emitted_count(layout),
+        false -> count
+    };
     let outcome: bool8 = match {
         first > program.blocks.length || count > program.blocks.length - first -> false,
-        output > input.blocks.rows.length || count > input.blocks.rows.length - output -> false,
+        output > input.blocks.rows.length || emitted_count > input.blocks.rows.length - output -> false,
         !index_extensions(input, output, flow) -> false,
         !arrivals(typed, program, places, |dynamic_buffer|::as_mut_slice::<|cleanup|::BlockState>(@mutable flow.blocks), first, count, count) -> false,
         _ -> visit(program, first, count, output, layout, places, input, |dynamic_buffer|::as_slice::<|cleanup|::BlockState>(@flow.blocks), 0)
@@ -400,6 +404,7 @@ public machine finish(
         let outcome: bool8 = match {
             offset >= count -> true,
             current >= program.blocks.length -> false,
+            emitted == 0 -> visit(program, first, count, output, layout, places, input, blocks, offset + 1),
             _ -> {
                 let row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, current);
                 let instruction_start_index: u64 = row.inst_start as u64;

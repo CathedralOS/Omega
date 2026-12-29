@@ -2,7 +2,10 @@
 // selects one on a conditional edge and binds it at the continuation.
 // Account for those continuations before resolving forward branch targets.
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/publication_facts.omg as symbols;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use production/boundary_calls.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -10,6 +13,8 @@ public data Layout [linear] {
     // Source offset by emission position, and emitted id by source offset.
     order: |dynamic_buffer|::DynamicBuffer<u64>;
     starts: |dynamic_buffer|::DynamicBuffer<u64>;
+    reachable_count: u64;
+    emitted_count: u64;
 }
 
 public data LayoutCreateOutcome {
@@ -35,7 +40,14 @@ public machine create(
                     LayoutCreateOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as starts } ->
-                    LayoutCreateOutcome::Ok { layout: Layout { order: move order, starts: move starts } }
+                    LayoutCreateOutcome::Ok {
+                        layout: Layout {
+                            order: move order,
+                            starts: move starts,
+                            reachable_count: 0u64,
+                            emitted_count: 0u64
+                        }
+                    }
             }
     };
     outcome
@@ -46,7 +58,7 @@ public machine release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { order, starts } = move layout;
+    let { order, starts, .. } = move layout;
     |dynamic_buffer|::release::<u64>(move starts);
     |dynamic_buffer|::release::<u64>(move order);
 }
@@ -72,6 +84,18 @@ public machine block_id(
         local == 0u64 || local > starts.length -> 0u64,
         _ -> starts[local - 1u64]
     }
+}
+
+public machine reachable_count(
+    layout: @Layout
+) -> u64 {
+    layout.reachable_count
+}
+
+public machine emitted_count(
+    layout: @Layout
+) -> u64 {
+    layout.emitted_count
 }
 
 public machine logical(
@@ -105,7 +129,7 @@ public machine plan(
                     // `layout.starts[0..count]` is written only by `plan_blocks` below;
                     // reuse it as the incoming-edge counter so planning allocates zero
                     // stack array and touches only O(count) words per machine.
-                    clear_incoming(mutable_starts, 0u64, count);
+                    clear_slice(mutable_starts, 0u64, count);
                     // Short-circuit lowering can allocate continuations before
                     // their predecessors. Emit acyclic bodies in stable dependency
                     // order so all incoming ownership facts precede their uses.
@@ -115,214 +139,656 @@ public machine plan(
                         true -> original(mutable_order, count),
                         false -> {}
                     };
-                    plan_blocks(blocks, insts, total_insts, first, count, 0, 0, |dynamic_buffer|::as_slice::<u64>(@layout.order), mutable_starts)
+                    let emitted: u64 = plan_blocks(
+                        blocks,
+                        insts,
+                        total_insts,
+                        first,
+                        count,
+                        count,
+                        0,
+                        0,
+                        |dynamic_buffer|::as_slice::<u64>(@layout.order),
+                        mutable_starts
+                    );
+                    layout.reachable_count = match emitted != 0u64 {
+                        true -> count,
+                        false -> 0u64
+                    };
+                    layout.emitted_count = emitted;
+                    emitted
                 }
             }
         }
     };
     outcome
+}
 
-    machine clear_incoming(
-        incoming: @mutable [u64],
-        slot_index: u64,
-        count: u64
-    )
-        requires slot_index <= count && count <= incoming.length
-        terminates by count - slot_index
-    {
-        match slot_index < count {
-            true -> {
-                incoming[slot_index] = 0u64;
-                clear_incoming(incoming, slot_index + 1u64, count)
-            },
-            false -> {}
-        };
-    }
-
-    machine original(
-        order: @mutable [u64],
-        count: u64
-    )
-        requires count <= order.length
-        terminates by count
-    {
-        match count == 0 {
-            true -> {},
-            false -> {
-                order[count - 1] = count - 1;
-                original(order, count - 1)
-            }
-        };
-    }
-
-    machine dependencies(
-        machine_blocks: @[|lowered_program|::LoweredBlock],
-        first: u64,
-        count: u64,
-        left: u64,
-        incoming: @mutable [u64],
-        order: @mutable [u64],
-        forward: bool8
-    ) -> bool8
-        requires left <= order.length, left <= machine_blocks.length
-        terminates by left
-    {
-        let outcome: bool8 = match left == 0 {
-            true -> forward,
-            false -> {
-                let offset: u64 = left - 1u64;
-                let source: u64 = first +| offset;
-                order[offset] = offset;
-                let block: |lowered_program|::LoweredBlock = machine_blocks[offset];
-                let ordered: bool8 = successors(block, first, count, source, incoming, true);
-                dependencies(machine_blocks, first, count, offset, incoming, order, forward && ordered)
-            }
-        };
-        outcome
-    }
-
-    machine schedule(
-        blocks: @[|lowered_program|::LoweredBlock],
-        first: u64,
-        count: u64,
-        offset: u64,
-        incoming: @mutable [u64],
-        order: @mutable [u64]
-    ) -> bool8
-        requires offset <= count
-        terminates by count - offset
-    {
-        let outcome: bool8 = match {
-            offset == count -> true,
-            offset >= order.length -> false,
-            _ -> {
-                let next: u64 = ready(@incoming[..], count, 0);
-                match {
-                    next >= count || next >= incoming.length || first >= blocks.length || next >= blocks.length - first -> false,
-                    _ -> {
-                        order[offset] = next;
-                        incoming[next] = |scalar|::MAX_BLOCKS + 1;
-                        let block: |lowered_program|::LoweredBlock = blocks[first + next];
-                        let _ordered: bool8 = successors(block, first, count, first + next, incoming, false);
-                        schedule(blocks, first, count, offset + 1, incoming, order)
+// Plan only blocks reachable from `entry_local` (1-based local block id) when
+// blocks containing a `ProcessExit` call terminate externally without taking
+// their lowered jump/branch successors. Unreachable join blocks after
+// all-exit matches are excluded so Psi CFG validation and linear cleanup only
+// observe live paths.
+public machine plan_reachable(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    program: @|lowered_program|::LoweredProgram,
+    first: u64,
+    count: u64,
+    entry_local: u64,
+    layout: @mutable Layout
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let blocks: @[|lowered_program|::LoweredBlock] = |lowered_program|::blocks_slice(program);
+    let insts: @[|lowered_program|::LoweredInst] = |lowered_program|::insts_slice(program);
+    let total_insts: u64 = program.inst_count as u64;
+    let bounds_ok: bool8 = count > 0u64 && entry_local > 0u64 && entry_local <= count && first <= blocks.length && count <= blocks.length - first;
+    let grown_order: bool8 = bounds_ok && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable layout.order, count);
+    let grown_starts: bool8 = grown_order && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable layout.starts, count);
+    let outcome: u64 = match {
+        !grown_starts || count > layout.order.length || count > layout.starts.length -> 0u64,
+        _ -> {
+            let mutable_starts: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable layout.starts);
+            let mutable_order: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable layout.order);
+            match count > mutable_starts.length || count > mutable_order.length {
+                true -> 0u64,
+                false -> {
+                    clear_slice(mutable_starts, 0u64, count);
+                    let entry_offset: u64 = entry_local - 1u64;
+                    mutable_starts[entry_offset] = 1u64;
+                    mutable_order[0u64] = entry_offset;
+                    let reachable: u64 = bfs_reachable(resolved, typed, blocks, insts, total_insts, first, count, 0u64, 1u64, mutable_starts, mutable_order);
+                    match reachable == 0u64 || reachable > count {
+                        true -> 0u64,
+                        false -> {
+                            // `starts[i] == 0` marks unreachable; `starts[i] >= 1`
+                            // encodes `in_degree + 1` over reachable blocks only.
+                            let forward: bool8 = reachable_dependencies(resolved, typed, blocks, insts, total_insts, first, count, count, mutable_starts, true);
+                            let scheduled: bool8 = match forward {
+                                true -> compact_reachable(mutable_starts, mutable_order, count, 0u64, 0u64) == reachable,
+                                false ->
+                                    schedule_reachable(
+                                        resolved,
+                                        typed,
+                                        blocks,
+                                        insts,
+                                        total_insts,
+                                        first,
+                                        count,
+                                        0u64,
+                                        reachable,
+                                        mutable_starts,
+                                        mutable_order
+                                    )
+                            };
+                            match !scheduled {
+                                true -> {
+                                    _ = compact_reachable(mutable_starts, mutable_order, count, 0u64, 0u64);
+                                },
+                                false -> {}
+                            };
+                            clear_slice(mutable_starts, 0u64, count);
+                            let emitted: u64 = plan_reachable_blocks(
+                                resolved,
+                                typed,
+                                blocks,
+                                insts,
+                                total_insts,
+                                first,
+                                count,
+                                reachable,
+                                0u64,
+                                0u64,
+                                |dynamic_buffer|::as_slice::<u64>(@layout.order),
+                                mutable_starts
+                            );
+                            layout.reachable_count = match emitted != 0u64 {
+                                true -> reachable,
+                                false -> 0u64
+                            };
+                            layout.emitted_count = emitted;
+                            emitted
+                        }
                     }
                 }
             }
-        };
-        outcome
-    }
-
-    machine ready(
-        incoming: @[u64],
-        count: u64,
-        index: u64
-    ) -> u64
-        requires index <= count
-        terminates by count - index
-    {
-        transition {
-            index == count || index >= incoming.length || incoming[index] == 0 -> index,
-            _ -> ready(incoming, count, index + 1)
         }
-    }
+    };
+    outcome
+}
 
-    machine successors(
-        block: |lowered_program|::LoweredBlock,
-        first: u64,
-        count: u64,
-        source: u64,
-        incoming: @mutable [u64],
-        add: bool8
-    ) -> bool8 {
-        let branch: bool8 = block.terminator_kind == |lowered_program|::TERM_BRANCH;
-        let true_branch_matches: bool8 = !(branch || block.terminator_kind == |lowered_program|::TERM_JUMP) || adjust(
-            incoming,
-            first,
-            count,
-            source,
-            block.term_target_true as u64,
-            add
-        );
-        let false_branch_matches: bool8 = !branch || adjust(incoming, first, count, source, block.term_target_false as u64, add);
-        true_branch_matches && false_branch_matches
-    }
+machine clear_slice(
+    values: @mutable [u64],
+    slot_index: u64,
+    count: u64
+)
+    requires slot_index <= count && count <= values.length
+    terminates by count - slot_index
+{
+    match slot_index < count {
+        true -> {
+            values[slot_index] = 0u64;
+            clear_slice(values, slot_index + 1u64, count)
+        },
+        false -> {}
+    };
+}
 
-    machine adjust(
-        incoming: @mutable [u64],
-        first: u64,
-        count: u64,
-        source: u64,
-        target: u64,
-        add: bool8
-    ) -> bool8 {
-        let index: u64 = target -| first -| 1;
-        let outcome: bool8 = match {
-            target <= first || index >= count || index >= incoming.length -> false,
-            _ -> {
-                let current: u64 = incoming[index];
-                incoming[index] = match add {
-                    true -> current +| 1,
-                    false -> current -| 1
-                };
-                target -1 > source
+machine block_exit_inst_end(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    insts: @[|lowered_program|::LoweredInst],
+    start: u64,
+    end: u64,
+    cursor: u64
+) -> u64
+    requires start <= cursor && cursor <= end && end <= insts.length
+    ensures result <= end
+    terminates by end - cursor
+{
+    let outcome: u64 = match cursor == end {
+        true -> end,
+        false ->
+            match |boundary_calls|::is_process_exit_call(resolved, typed, insts[cursor]) {
+                true -> cursor,
+                false -> block_exit_inst_end(resolved, typed, insts, start, end, cursor + 1u64)
             }
-        };
-        outcome
-    }
+    };
+    outcome
+}
 
-    machine plan_blocks(
-        blocks: @[|lowered_program|::LoweredBlock],
-        insts: @[|lowered_program|::LoweredInst],
-        total_insts: u64,
-        first: u64,
-        count: u64,
-        offset: u64,
-        emitted: u64,
-        order: @[u64],
-        starts: @mutable [u64]
-    ) -> u64
-        requires offset <= count
-        terminates by count - offset
-    {
-        let source: u64 = match offset < order.length {
-            true -> order[offset],
-            false -> count
-        };
-        let slot: u64 = first +| source;
-        let outcome: u64 = match {
-            offset == count -> emitted,
-            slot >= blocks.length || source >= starts.length || emitted >= |scalar|::MAX_BLOCKS -> 0,
-            _ -> {
-                let block: |lowered_program|::LoweredBlock = blocks[slot];
-                let start: u64 = block.inst_start as u64;
-                let end: u64 = start + block.inst_count as u64;
-                match end > insts.length || end > total_insts {
-                    true -> 0,
-                    false -> {
-                        starts[source] = emitted + 1;
-                        let extra: u64 = continuations(insts, start, end, 0);
-                        plan_blocks(blocks, insts, total_insts, first, count, offset + 1, emitted +| 1 +| extra, order, starts)
+machine block_exits_externally(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    insts: @[|lowered_program|::LoweredInst],
+    total_insts: u64,
+    block: |lowered_program|::LoweredBlock
+) -> bool8 {
+    let start: u64 = block.inst_start as u64;
+    let end: u64 = start + (block.inst_count as u64);
+    let outcome: bool8 = match start <= end && end <= insts.length && end <= total_insts {
+        false -> false,
+        true -> block_exit_inst_end(resolved, typed, insts, start, end, start) < end
+    };
+    outcome
+}
+
+machine enqueue_target(
+    first: u64,
+    count: u64,
+    target: u64,
+    tail: u64,
+    visited: @mutable [u64],
+    queue: @mutable [u64]
+) -> u64
+    requires count <= visited.length && count <= queue.length && tail <= count
+    ensures result >= tail && result <= count
+{
+    let index: u64 = target -| first -| 1u64;
+    let outcome: u64 = match target > first && index < count && visited[index] == 0u64 && tail < count {
+        true -> {
+            visited[index] = 1u64;
+            queue[tail] = index;
+            tail + 1u64
+        },
+        false -> tail
+    };
+    outcome
+}
+
+machine bfs_reachable(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    blocks: @[|lowered_program|::LoweredBlock],
+    insts: @[|lowered_program|::LoweredInst],
+    total_insts: u64,
+    first: u64,
+    count: u64,
+    head: u64,
+    tail: u64,
+    visited: @mutable [u64],
+    queue: @mutable [u64]
+) -> u64
+    requires head <= tail && tail <= count && count <= visited.length && count <= queue.length && first <=
+    blocks.length && count <=
+    blocks.length - first
+    terminates by count - head
+{
+    let outcome: u64 = match head == tail {
+        true -> tail,
+        false -> {
+            let source_offset: u64 = queue[head];
+            match source_offset >= count {
+                true -> 0u64,
+                false -> {
+                    let block: |lowered_program|::LoweredBlock = blocks[first + source_offset];
+                    let next_tail: u64 = match block_exits_externally(resolved, typed, insts, total_insts, block) {
+                        true -> tail,
+                        false -> {
+                            let branch: bool8 = block.terminator_kind == |lowered_program|::TERM_BRANCH;
+                            let after_true: u64 = match branch || block.terminator_kind == |lowered_program|::TERM_JUMP {
+                                true -> enqueue_target(first, count, block.term_target_true as u64, tail, visited, queue),
+                                false -> tail
+                            };
+                            match branch {
+                                true -> enqueue_target(first, count, block.term_target_false as u64, after_true, visited, queue),
+                                false -> after_true
+                            }
+                        }
+                    };
+                    match head + 1u64 <= next_tail && next_tail <= count {
+                        true -> bfs_reachable(resolved, typed, blocks, insts, total_insts, first, count, head + 1u64, next_tail, visited, queue),
+                        false -> 0u64
                     }
                 }
             }
-        };
-        outcome
-    }
+        }
+    };
+    outcome
+}
 
-    machine continuations(
-        insts: @[|lowered_program|::LoweredInst],
-        start: u64,
-        end: u64,
-        count: u64
-    ) -> u64
-        requires end <= insts.length
-        terminates by end
-    {
-        let outcome: u64 = match {
-            end <= start -> count,
-            logical(insts[end - 1].op) -> continuations(insts, start, end - 1, count +| 1),
-            _ -> continuations(insts, start, end - 1, count)
-        };
-        outcome
+machine adjust_reachable(
+    incoming: @mutable [u64],
+    first: u64,
+    count: u64,
+    source: u64,
+    target: u64,
+    add: bool8
+) -> bool8 {
+    let index: u64 = target -| first -| 1u64;
+    let outcome: bool8 = match {
+        target <= first || index >= count || index >= incoming.length -> false,
+        incoming[index] == 0u64 -> false,
+        _ -> {
+            let current: u64 = incoming[index];
+            incoming[index] = match add {
+                true -> current +| 1u64,
+                false -> current -| 1u64
+            };
+            target -1u64 > source
+        }
+    };
+    outcome
+}
+
+machine reachable_successors(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    insts: @[|lowered_program|::LoweredInst],
+    total_insts: u64,
+    block: |lowered_program|::LoweredBlock,
+    first: u64,
+    count: u64,
+    source: u64,
+    incoming: @mutable [u64],
+    add: bool8
+) -> bool8 {
+    let outcome: bool8 = match block_exits_externally(resolved, typed, insts, total_insts, block) {
+        true -> true,
+        false -> {
+            let branch: bool8 = block.terminator_kind == |lowered_program|::TERM_BRANCH;
+            let true_ok: bool8 = !(branch || block.terminator_kind == |lowered_program|::TERM_JUMP) || adjust_reachable(
+                incoming,
+                first,
+                count,
+                source,
+                block.term_target_true as u64,
+                add
+            );
+            let false_ok: bool8 = !branch || adjust_reachable(incoming, first, count, source, block.term_target_false as u64, add);
+            true_ok && false_ok
+        }
+    };
+    outcome
+}
+
+machine reachable_dependencies(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    blocks: @[|lowered_program|::LoweredBlock],
+    insts: @[|lowered_program|::LoweredInst],
+    total_insts: u64,
+    first: u64,
+    count: u64,
+    left: u64,
+    incoming: @mutable [u64],
+    forward: bool8
+) -> bool8
+    requires left <= count && count <= incoming.length && first <=
+    blocks.length && count <=
+    blocks.length - first
+    terminates by left
+{
+    let outcome: bool8 = match left == 0u64 {
+        true -> forward,
+        false -> {
+            let offset: u64 = left - 1u64;
+            let slot: u64 = first + offset;
+            let ordered: bool8 = match incoming[offset] == 0u64 || slot >= blocks.length {
+                true -> true,
+                false -> reachable_successors(resolved, typed, insts, total_insts, blocks[slot], first, count, slot, incoming, true)
+            };
+            reachable_dependencies(resolved, typed, blocks, insts, total_insts, first, count, offset, incoming, forward && ordered)
+        }
+    };
+    outcome
+}
+
+machine compact_reachable(
+    markers: @[u64],
+    order: @mutable [u64],
+    count: u64,
+    cursor: u64,
+    written: u64
+) -> u64
+    requires cursor <= count && written <= cursor && count <= markers.length && count <= order.length
+    terminates by count - cursor
+{
+    let outcome: u64 = match cursor == count {
+        true -> written,
+        false ->
+            match markers[cursor] != 0u64 {
+                true -> {
+                    order[written] = cursor;
+                    compact_reachable(markers, order, count, cursor + 1u64, written + 1u64)
+                },
+                false -> compact_reachable(markers, order, count, cursor + 1u64, written)
+            }
+    };
+    outcome
+}
+
+machine ready_reachable(
+    incoming: @[u64],
+    count: u64,
+    index: u64
+) -> u64
+    requires index <= count
+    terminates by count - index
+{
+    transition {
+        index == count || index >= incoming.length || incoming[index] == 1u64 -> index,
+        _ -> ready_reachable(incoming, count, index + 1u64)
     }
+}
+
+machine schedule_reachable(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    blocks: @[|lowered_program|::LoweredBlock],
+    insts: @[|lowered_program|::LoweredInst],
+    total_insts: u64,
+    first: u64,
+    count: u64,
+    offset: u64,
+    reachable: u64,
+    incoming: @mutable [u64],
+    order: @mutable [u64]
+) -> bool8
+    requires offset <= reachable && reachable <= count
+    terminates by reachable - offset
+{
+    let outcome: bool8 = match {
+        offset == reachable -> true,
+        offset >= order.length -> false,
+        _ -> {
+            let next: u64 = ready_reachable(@incoming[..], count, 0u64);
+            match {
+                next >= count || next >= incoming.length || first >= blocks.length || next >= blocks.length - first -> false,
+                _ -> {
+                    order[offset] = next;
+                    incoming[next] = |scalar|::MAX_BLOCKS + 2u64;
+                    let block: |lowered_program|::LoweredBlock = blocks[first + next];
+                    let _ordered: bool8 = reachable_successors(resolved, typed, insts, total_insts, block, first, count, first + next, incoming, false);
+                    schedule_reachable(resolved, typed, blocks, insts, total_insts, first, count, offset + 1u64, reachable, incoming, order)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine original(
+    order: @mutable [u64],
+    count: u64
+)
+    requires count <= order.length
+    terminates by count
+{
+    match count == 0 {
+        true -> {},
+        false -> {
+            order[count - 1] = count - 1;
+            original(order, count - 1)
+        }
+    };
+}
+
+machine dependencies(
+    machine_blocks: @[|lowered_program|::LoweredBlock],
+    first: u64,
+    count: u64,
+    left: u64,
+    incoming: @mutable [u64],
+    order: @mutable [u64],
+    forward: bool8
+) -> bool8
+    requires left <= order.length, left <= machine_blocks.length
+    terminates by left
+{
+    let outcome: bool8 = match left == 0 {
+        true -> forward,
+        false -> {
+            let offset: u64 = left - 1u64;
+            let source: u64 = first +| offset;
+            order[offset] = offset;
+            let block: |lowered_program|::LoweredBlock = machine_blocks[offset];
+            let ordered: bool8 = successors(block, first, count, source, incoming, true);
+            dependencies(machine_blocks, first, count, offset, incoming, order, forward && ordered)
+        }
+    };
+    outcome
+}
+
+machine schedule(
+    blocks: @[|lowered_program|::LoweredBlock],
+    first: u64,
+    count: u64,
+    offset: u64,
+    incoming: @mutable [u64],
+    order: @mutable [u64]
+) -> bool8
+    requires offset <= count
+    terminates by count - offset
+{
+    let outcome: bool8 = match {
+        offset == count -> true,
+        offset >= order.length -> false,
+        _ -> {
+            let next: u64 = ready(@incoming[..], count, 0);
+            match {
+                next >= count || next >= incoming.length || first >= blocks.length || next >= blocks.length - first -> false,
+                _ -> {
+                    order[offset] = next;
+                    incoming[next] = |scalar|::MAX_BLOCKS + 1;
+                    let block: |lowered_program|::LoweredBlock = blocks[first + next];
+                    let _ordered: bool8 = successors(block, first, count, first + next, incoming, false);
+                    schedule(blocks, first, count, offset + 1, incoming, order)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine ready(
+    incoming: @[u64],
+    count: u64,
+    index: u64
+) -> u64
+    requires index <= count
+    terminates by count - index
+{
+    transition {
+        index == count || index >= incoming.length || incoming[index] == 0 -> index,
+        _ -> ready(incoming, count, index + 1)
+    }
+}
+
+machine successors(
+    block: |lowered_program|::LoweredBlock,
+    first: u64,
+    count: u64,
+    source: u64,
+    incoming: @mutable [u64],
+    add: bool8
+) -> bool8 {
+    let branch: bool8 = block.terminator_kind == |lowered_program|::TERM_BRANCH;
+    let true_branch_matches: bool8 = !(branch || block.terminator_kind == |lowered_program|::TERM_JUMP) || adjust(
+        incoming,
+        first,
+        count,
+        source,
+        block.term_target_true as u64,
+        add
+    );
+    let false_branch_matches: bool8 = !branch || adjust(incoming, first, count, source, block.term_target_false as u64, add);
+    true_branch_matches && false_branch_matches
+}
+
+machine adjust(
+    incoming: @mutable [u64],
+    first: u64,
+    count: u64,
+    source: u64,
+    target: u64,
+    add: bool8
+) -> bool8 {
+    let index: u64 = target -| first -| 1;
+    let outcome: bool8 = match {
+        target <= first || index >= count || index >= incoming.length -> false,
+        _ -> {
+            let current: u64 = incoming[index];
+            incoming[index] = match add {
+                true -> current +| 1,
+                false -> current -| 1
+            };
+            target -1 > source
+        }
+    };
+    outcome
+}
+
+machine plan_blocks(
+    blocks: @[|lowered_program|::LoweredBlock],
+    insts: @[|lowered_program|::LoweredInst],
+    total_insts: u64,
+    first: u64,
+    count: u64,
+    active: u64,
+    offset: u64,
+    emitted: u64,
+    order: @[u64],
+    starts: @mutable [u64]
+) -> u64
+    requires offset <= active
+    terminates by active - offset
+{
+    let source: u64 = match offset < order.length {
+        true -> order[offset],
+        false -> count
+    };
+    let slot: u64 = first +| source;
+    let outcome: u64 = match {
+        offset == active -> emitted,
+        slot >= blocks.length || source >= starts.length || emitted >= |scalar|::MAX_BLOCKS -> 0,
+        _ -> {
+            let block: |lowered_program|::LoweredBlock = blocks[slot];
+            let start: u64 = block.inst_start as u64;
+            let end: u64 = start + block.inst_count as u64;
+            match end > insts.length || end > total_insts {
+                true -> 0,
+                false -> {
+                    starts[source] = emitted + 1;
+                    let extra: u64 = continuations(insts, start, end, 0);
+                    plan_blocks(blocks, insts, total_insts, first, count, active, offset + 1, emitted +| 1 +| extra, order, starts)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine plan_reachable_blocks(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    blocks: @[|lowered_program|::LoweredBlock],
+    insts: @[|lowered_program|::LoweredInst],
+    total_insts: u64,
+    first: u64,
+    count: u64,
+    active: u64,
+    offset: u64,
+    emitted: u64,
+    order: @[u64],
+    starts: @mutable [u64]
+) -> u64
+    requires offset <= active
+    terminates by active - offset
+{
+    let source: u64 = match offset < order.length {
+        true -> order[offset],
+        false -> count
+    };
+    let slot: u64 = first +| source;
+    let outcome: u64 = match {
+        offset == active -> emitted,
+        slot >= blocks.length || source >= starts.length || emitted >= |scalar|::MAX_BLOCKS -> 0u64,
+        _ -> {
+            let block: |lowered_program|::LoweredBlock = blocks[slot];
+            let start: u64 = block.inst_start as u64;
+            let end: u64 = start + (block.inst_count as u64);
+            match start > end || end > insts.length || end > total_insts {
+                true -> 0u64,
+                false -> {
+                    starts[source] = emitted + 1u64;
+                    let effective_end: u64 = block_exit_inst_end(resolved, typed, insts, start, end, start);
+                    let extra: u64 = continuations(insts, start, effective_end, 0u64);
+                    plan_reachable_blocks(
+                        resolved,
+                        typed,
+                        blocks,
+                        insts,
+                        total_insts,
+                        first,
+                        count,
+                        active,
+                        offset + 1u64,
+                        emitted +| 1u64 +| extra,
+                        order,
+                        starts
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine continuations(
+    insts: @[|lowered_program|::LoweredInst],
+    start: u64,
+    end: u64,
+    count: u64
+) -> u64
+    requires end <= insts.length
+    terminates by end
+{
+    let outcome: u64 = match {
+        end <= start -> count,
+        logical(insts[end - 1].op) -> continuations(insts, start, end - 1, count +| 1),
+        _ -> continuations(insts, start, end - 1, count)
+    };
+    outcome
 }
