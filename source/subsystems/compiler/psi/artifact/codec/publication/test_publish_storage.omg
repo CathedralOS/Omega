@@ -202,6 +202,8 @@ public data TestPublishInputStorage {
     evidence_payload_bytes: [u8; TEST_EVIDENCE_PAYLOAD];
     contract_requires: [|evidence|::ScalarContractProp; TEST_CONTRACT_PROPS];
     contract_ensures: [|evidence|::ScalarContractProp; TEST_CONTRACT_PROPS];
+    machine_require_bytes: [u8; TEST_STRUCTURAL_REQ_BYTES];
+    machine_require_spans: [|entry_wire|::ByteSpan; TEST_CONTRACT_PROPS];
     callable_contracts: [|canon|::PublishedCallableContract; TEST_CALLABLE_CONTRACTS];
     callable_contract_params: [|scalar|::ScalarValue; TEST_CALLABLE_CONTRACT_PARAMS];
     callable_descriptors: [|canon|::PublishedMachineDescriptor; TEST_CALLABLE_DESCRIPTORS];
@@ -413,6 +415,8 @@ public machine bind_test_input<'storage>(
     ensures result.evidence_payload_bytes.length == TEST_EVIDENCE_PAYLOAD
     ensures result.contract_requires.length == TEST_CONTRACT_PROPS
     ensures result.contract_ensures.length == TEST_CONTRACT_PROPS
+    ensures result.machine_require_bytes.length == TEST_STRUCTURAL_REQ_BYTES
+    ensures result.machine_require_spans.length == TEST_CONTRACT_PROPS
     ensures result.callable_contracts.length == TEST_CALLABLE_CONTRACTS
     ensures result.callable_contract_params.length == TEST_CALLABLE_CONTRACT_PARAMS
     ensures result.callable_descriptors.length == TEST_CALLABLE_DESCRIPTORS
@@ -520,6 +524,8 @@ public machine bind_test_input<'storage>(
         evidence_payload_bytes: @mutable storage.evidence_payload_bytes[..],
         contract_requires: @mutable storage.contract_requires[..],
         contract_ensures: @mutable storage.contract_ensures[..],
+        machine_require_bytes: @mutable storage.machine_require_bytes[..],
+        machine_require_spans: @mutable storage.machine_require_spans[..],
         callable_contracts: @mutable storage.callable_contracts[..],
         callable_contract_params: @mutable storage.callable_contract_params[..],
         callable_descriptors: @mutable storage.callable_descriptors[..],
@@ -818,6 +824,8 @@ public machine require_test_input(
     ensures input.evidence_payload_bytes.length == TEST_EVIDENCE_PAYLOAD
     ensures input.contract_requires.length == TEST_CONTRACT_PROPS
     ensures input.contract_ensures.length == TEST_CONTRACT_PROPS
+    ensures input.machine_require_bytes.length == TEST_STRUCTURAL_REQ_BYTES
+    ensures input.machine_require_spans.length == TEST_CONTRACT_PROPS
     ensures input.callable_contracts.length == TEST_CALLABLE_CONTRACTS
     ensures input.callable_contract_params.length == TEST_CALLABLE_CONTRACT_PARAMS
     ensures input.callable_descriptors.length == TEST_CALLABLE_DESCRIPTORS
@@ -852,7 +860,8 @@ public machine require_test_input(
             && input.record_field_inits.length == TEST_RECORD_FIELD_INITS && input.cleanup_actions.length == TEST_CLEANUP_ACTIONS && input.struct_op_results.length == TEST_STRUCT_OP_RESULTS
             && input.struct_ops.length == TEST_STRUCT_OPS && input.block_exts.length == TEST_BLOCK_EXTS && input.case_succs.length == TEST_CASE_SUCCS
             && input.evidence_seals.length == TEST_SEAL_RECORDS && input.evidence_payload_bytes.length == TEST_EVIDENCE_PAYLOAD && input.contract_requires.length == TEST_CONTRACT_PROPS
-            && input.contract_ensures.length == TEST_CONTRACT_PROPS && input.callable_contracts.length == TEST_CALLABLE_CONTRACTS && input.callable_contract_params.length == TEST_CALLABLE_CONTRACT_PARAMS
+            && input.contract_ensures.length == TEST_CONTRACT_PROPS && input.machine_require_bytes.length == TEST_STRUCTURAL_REQ_BYTES && input.machine_require_spans.length == TEST_CONTRACT_PROPS
+            && input.callable_contracts.length == TEST_CALLABLE_CONTRACTS && input.callable_contract_params.length == TEST_CALLABLE_CONTRACT_PARAMS
             && input.callable_descriptors.length == TEST_CALLABLE_DESCRIPTORS {
         true -> {},
         false -> {

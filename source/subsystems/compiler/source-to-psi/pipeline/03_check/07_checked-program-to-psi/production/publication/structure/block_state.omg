@@ -27,6 +27,12 @@ public data MachineBlockState [copy] {
     crash_mask: u8;
     exit_boundary_id: u64;
     exit_arg_val: u64;
+    invoke_callee: u64;
+    invoke_arg_start: u32;
+    invoke_arg_count: u32;
+    invoke_struct_arg_start: u32;
+    invoke_struct_arg_count: u32;
+    invoke_crash_mask: u8;
 }
 
 machine record_progress(
@@ -85,6 +91,12 @@ machine block_state_after_exit(
     next.crash_mask = crash_mask;
     next.exit_boundary_id = 0u64;
     next.exit_arg_val = 0u64;
+    next.invoke_callee = 0u64;
+    next.invoke_arg_start = 0u32;
+    next.invoke_arg_count = 0u32;
+    next.invoke_struct_arg_start = 0u32;
+    next.invoke_struct_arg_count = 0u32;
+    next.invoke_crash_mask = 0u8;
     next
 }
 

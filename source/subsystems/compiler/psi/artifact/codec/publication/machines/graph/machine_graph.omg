@@ -239,6 +239,7 @@ public machine has_block_obligations(
                     match {
                         |scalar|::passes_arguments(row.exit) -> true,
                         block_ext_has_indexed_transfer(input, spec, row_slot) -> true,
+                        block_ext_has_invoke_obligations(input, spec, row_slot) -> true,
                         row.first_op <= input.ops.length && row.op_count <= input.ops.length - row.first_op && block_requirements(input, row.first_op, row.op_count, 0, false).obligations ->
                             true,
                         _ -> has_block_obligations(input, spec, remaining - 1)
@@ -774,7 +775,7 @@ machine classify_machine_cfg(
                                     false -> false
                                 }
                             },
-                            ext.term_kind == |twire|::TAG_RETURN_STRUCTURAL -> true,
+                            ext.term_kind == |twire|::TAG_RETURN_STRUCTURAL || ext.term_kind == |twire|::TAG_INVOKE_NO_NORMAL -> true,
                             _ -> false
                         }
                     },
@@ -949,16 +950,41 @@ machine count_crashes_in_machine(
         index == spec.block_count -> accumulator,
         spec.first_block >= input.blocks.rows.length || index >= input.blocks.rows.length - spec.first_block -> 4294967296u64,
         _ -> {
-            let row: |scalar|::ScalarBlock = input.blocks.rows[spec.first_block + index];
-            let next_accumulator: u64 = match row.exit {
-                |scalar|::ScalarExit::Crash { edge as _, cause as _ } ->
-                    match accumulator < input.ops.length && accumulator < 4294967295u64 {
-                        true -> accumulator + 1u64,
-                        false -> 4294967296u64
-                    },
-                _ -> accumulator
+            let block_slot: u64 = spec.first_block + index;
+            let row: |scalar|::ScalarBlock = input.blocks.rows[block_slot];
+            let bext_idx: u64 = match input.block_ext_count <= input.block_exts.length {
+                true -> find_block_ext_for_slot(input, spec, block_slot),
+                false -> input.block_ext_count
+            };
+            let is_invoke_no_normal: bool8 = bext_idx < input.block_ext_count && bext_idx < input.block_exts.length && input.block_exts[bext_idx].term_kind == |twire|::TAG_INVOKE_NO_NORMAL;
+            let next_accumulator: u64 = match is_invoke_no_normal {
+                true -> accumulator,
+                false ->
+                    match row.exit {
+                        |scalar|::ScalarExit::Crash { edge as _, cause as _ } ->
+                            match accumulator < input.ops.length && accumulator < 4294967295u64 {
+                                true -> accumulator + 1u64,
+                                false -> 4294967296u64
+                            },
+                        _ -> accumulator
+                    }
             };
             count_crashes_in_machine(input, spec, index + 1, next_accumulator)
+        }
+    };
+    outcome
+}
+
+machine block_ext_has_invoke_obligations(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedMachineSpec,
+    block_slot: u64
+) -> bool8 {
+    let outcome: bool8 = match input.block_ext_count <= input.block_exts.length {
+        false -> false,
+        true -> {
+            let idx: u64 = find_block_ext_for_slot(input, spec, block_slot);
+            idx < input.block_ext_count && idx < input.block_exts.length && input.block_exts[idx].term_kind == |twire|::TAG_INVOKE_NO_NORMAL && input.block_exts[idx].invoke_obligation_count != 0u32
         }
     };
     outcome

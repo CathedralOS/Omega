@@ -1519,7 +1519,8 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
         },
         service_reach_is_installation_bound: false,
         has_owning_service: false,
-        owning_service: 0u64
+        owning_service: 0u64,
+        crash_mask: 0u8
     };
 
     // Row 1: Trait boundary, installation-bound, owning service, service ceiling, scalar result.
@@ -1541,7 +1542,8 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
         },
         service_reach_is_installation_bound: true,
         has_owning_service: true,
-        owning_service: 5u64
+        owning_service: 5u64,
+        crash_mask: 0u8
     };
 
     // Row 2: Operator boundary with unit result and ContractEvidence role.
@@ -1563,7 +1565,8 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
         },
         service_reach_is_installation_bound: false,
         has_owning_service: false,
-        owning_service: 0u64
+        owning_service: 0u64,
+        crash_mask: 0u8
     };
 
     mutable no_source: |catalog|::BoundarySource;
@@ -1945,4 +1948,119 @@ public machine test_numeric_callable_round_trip()
             @reach[..]
         )
     }
+}
+
+public machine test_boundary_crash_mask_encode_roundtrip_and_refusal()
+    satisfies AccessAndCallingCatalogTests::run
+    crashes? Trap
+{
+    let scalar_bool: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_BOOLEAN,
+        sub_tag: 0u8,
+        width_bits: 0u16,
+        contract_id: 0u64
+    };
+    let empty_u32: [u32; 0] = [];
+    let empty_u8: [u8; 0] = [];
+    let empty_scalars: [|places|::ScalarTypeWire; 0] = [];
+    let empty_structs: [|catalog|::BoundaryStructuralParamWire; 0] = [];
+    let empty_reqs: [|catalog|::BoundaryDomainReqWire; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let no_source: |catalog|::BoundarySource = |catalog|::BoundarySource { .. };
+
+    mutable header: |catalog|::BoundaryMachineMinimalWire = |catalog|::BoundaryMachineMinimalWire {
+        boundary_id: 10u64,
+        identity: 15u32,
+        owner: 16u32,
+        role: |catalog|::BOUNDARY_ROLE_CALLABLE,
+        requirement_kind: |catalog|::BOUNDARY_REQUIREMENT_TRAIT,
+        completion: |catalog|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        unconditional_termination: true,
+        result: |catalog|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, scalar_type: scalar_bool, .. },
+        crash_mask: 0u8,
+        ..
+    };
+
+    mutable buffer: [u8; 1024];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 3u32);
+
+    // Row 0: crash_mask = 0 (no crash routes)
+    |support|::require_true(|catalog|::encode_boundary_machine_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        @header,
+        @no_source,
+        @empty_u32[..],
+        @empty_u8[..],
+        @empty_scalars[..],
+        @empty_structs[..],
+        @empty_reqs[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..]
+    ) == |codec|::CODEC_OK);
+
+    // Row 1: crash_mask = 2 (Abort)
+    header.boundary_id = 20u64;
+    header.crash_mask = 2u8;
+    |support|::require_true(|catalog|::encode_boundary_machine_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        @header,
+        @no_source,
+        @empty_u32[..],
+        @empty_u8[..],
+        @empty_scalars[..],
+        @empty_structs[..],
+        @empty_reqs[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..]
+    ) == |codec|::CODEC_OK);
+
+    // Row 2: crash_mask = 3 (Trap | Abort)
+    header.boundary_id = 30u64;
+    header.crash_mask = 3u8;
+    |support|::require_true(|catalog|::encode_boundary_machine_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        @header,
+        @no_source,
+        @empty_u32[..],
+        @empty_u8[..],
+        @empty_scalars[..],
+        @empty_structs[..],
+        @empty_reqs[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..]
+    ) == |codec|::CODEC_OK);
+
+    let total_bytes: u64 = writer.offset;
+    |support|::require_true(total_bytes > 4u64 && total_bytes <= buffer.length);
+
+    mutable rows: [|catalog|::BoundaryMachineRow; 3];
+    let decoded: |catalog|::SectionCatalogResult = |catalog|::decode_boundary_machines_catalog(@buffer[0u64..total_bytes], 0u64, @mutable rows[..]);
+    |support|::require_true(decoded.status == |codec|::CODEC_OK && decoded.row_count == 3u64 && decoded.next == total_bytes);
+    |support|::require_true(!rows[0].has_crash_routes && rows[1].has_crash_routes && rows[2].has_crash_routes);
+
+    // Negative twin: invalid crash_mask bit (4u8) fails closed and rolls back writer.offset.
+    header.boundary_id = 40u64;
+    header.crash_mask = 4u8;
+    let bad_status: u8 = |catalog|::encode_boundary_machine_minimal(
+        @mutable writer,
+        @mutable buffer[..],
+        @header,
+        @no_source,
+        @empty_u32[..],
+        @empty_u8[..],
+        @empty_scalars[..],
+        @empty_structs[..],
+        @empty_reqs[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..]
+    );
+    |support|::require_true(bad_status == |codec|::CODEC_ERR_INVALID_TAG && writer.offset == total_bytes);
 }

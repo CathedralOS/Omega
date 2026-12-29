@@ -13,6 +13,7 @@ use {psi_semantics_structural_projections}/primitive_place.omg as projections;
 use {psi_semantics_proof_bearing_scalar}/canonical_goal.omg as goal;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
 
 public data OperandFact [copy] {
     is_const: bool8;
@@ -2719,6 +2720,24 @@ public machine encode_scalar_contract_prop(
                 }
             }
         },
+        |scalar|::is_boolean(prop.carrier) && prop.relation_tag == SCALAR_PROP_EQUAL -> {
+            match prop.left_value_id == 0u64 || prop.right_value_id != 0u64 || prop.right_literal < 0i128 || prop.right_literal > 1i128 {
+                true -> false,
+                false -> {
+                    writer.carrier = prop.carrier;
+                    count(writer, 1u32);
+                    tag(writer, SCALAR_PROP_EQUAL);
+                    count(writer, 1u32);
+                    tag(writer, 1u8);
+                    word(writer, prop.left_value_id);
+                    tag(writer, |places|::SCALAR_BOOLEAN);
+                    count(writer, 1u32);
+                    tag(writer, 2u8);
+                    tag(writer, prop.right_literal as u8);
+                    writer.cursor.ok
+                }
+            }
+        },
         prop.relation_tag < SCALAR_PROP_EQUAL || prop.relation_tag > SCALAR_PROP_LESS_OR_EQUAL -> false,
         prop.carrier.tag != |places|::SCALAR_INTEGER || !bounds.valid -> false,
         prop.left_value_id == 0u64 && prop.right_value_id == 0u64 -> false,
@@ -3198,4 +3217,620 @@ public machine write_contract_ensures_list(
     props: @[ScalarContractProp]
 ) -> |bytes|::WriteResult {
     write_contract_ensures_list_unbounded(output_writer, offset, props)
+}
+
+// Unbounded canonical contract-requires writer merging `ScalarContractProp`
+// clauses with pre-encoded raw proposition spans in strictly ascending
+// lexicographical byte order (zero heap allocs, zero fixed-cap ceilings).
+machine encode_scalar_prop_to_buffer(
+    prop: ScalarContractProp,
+    buffer: @mutable [u8]
+) -> u64
+    ensures result <= buffer.length
+{
+    mutable scratch: Payload;
+    scratch.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
+    let ok: bool8 = encode_scalar_contract_prop(@mutable scratch, prop);
+    let len: u64 = scratch.cursor.next_pos;
+    let outcome: u64 = match ok && len > 0u64 && len <= scratch.bytes.length && len <= buffer.length {
+        false -> 0u64,
+        true -> {
+            copy_prop_bytes(@mutable buffer[..len], @scratch.bytes[..len], 0u64);
+            len
+        }
+    };
+    outcome
+
+    machine copy_prop_bytes(
+        destination: @mutable [u8],
+        source: @[u8],
+        offset: u64
+    )
+        requires destination.length == source.length && offset <= source.length
+        terminates by source.length - offset
+    {
+        match offset == source.length {
+            true -> {},
+            false -> {
+                destination[offset] = source[offset];
+                copy_prop_bytes(destination, source, offset + 1u64)
+            }
+        };
+    }
+}
+
+machine raw_span_valid(
+    raw_bytes: @[u8],
+    span: |entry_wire|::ByteSpan
+) -> bool8 {
+    span.len > 0u64 && span.start <= raw_bytes.length && span.len <= raw_bytes.length - span.start
+}
+
+machine validate_all_raw_spans(
+    raw_bytes: @[u8],
+    raw_spans: @[|entry_wire|::ByteSpan],
+    index: u64
+) -> bool8
+    requires index <= raw_spans.length
+    terminates by raw_spans.length - index
+{
+    let outcome: bool8 = match {
+        index == raw_spans.length -> true,
+        !raw_span_valid(raw_bytes, raw_spans[index]) -> false,
+        _ -> validate_all_raw_spans(raw_bytes, raw_spans, index + 1u64)
+    };
+    outcome
+}
+
+machine compare_merged_require_items(
+    props: @[ScalarContractProp],
+    raw_bytes: @[u8],
+    raw_spans: @[|entry_wire|::ByteSpan],
+    first_index: u64,
+    second_index: u64
+) -> i8 {
+    let scalar_count: u64 = props.length;
+    mutable first_buf: [u8; 128];
+    mutable second_buf: [u8; 128];
+    let first_is_raw: bool8 = first_index >= scalar_count;
+    let second_is_raw: bool8 = second_index >= scalar_count;
+    let outcome: i8 = match {
+        !first_is_raw && !second_is_raw -> {
+            let len_a: u64 = encode_scalar_prop_to_buffer(props[first_index], @mutable first_buf[..]);
+            let len_b: u64 = encode_scalar_prop_to_buffer(props[second_index], @mutable second_buf[..]);
+            match len_a == 0u64 || len_b == 0u64 {
+                true -> 2i8,
+                false -> lex_compare_slices_at(@first_buf[..len_a], @second_buf[..len_b], 0u64)
+            }
+        },
+        !first_is_raw && second_is_raw -> {
+            let raw_b: u64 = second_index -| scalar_count;
+            let len_a: u64 = encode_scalar_prop_to_buffer(props[first_index], @mutable first_buf[..]);
+            match len_a == 0u64 || raw_b >= raw_spans.length {
+                true -> 2i8,
+                false -> {
+                    let span_b: |entry_wire|::ByteSpan = raw_spans[raw_b];
+                    match span_b.len > 0u64 && span_b.start <= raw_bytes.length && span_b.len <= raw_bytes.length - span_b.start {
+                        false -> 2i8,
+                        true -> lex_compare_slices_at(@first_buf[..len_a], @raw_bytes[span_b.start..span_b.start + span_b.len], 0u64)
+                    }
+                }
+            }
+        },
+        first_is_raw && !second_is_raw -> {
+            let raw_a: u64 = first_index -| scalar_count;
+            let len_b: u64 = encode_scalar_prop_to_buffer(props[second_index], @mutable second_buf[..]);
+            match len_b == 0u64 || raw_a >= raw_spans.length {
+                true -> 2i8,
+                false -> {
+                    let span_a: |entry_wire|::ByteSpan = raw_spans[raw_a];
+                    match span_a.len > 0u64 && span_a.start <= raw_bytes.length && span_a.len <= raw_bytes.length - span_a.start {
+                        false -> 2i8,
+                        true -> lex_compare_slices_at(@raw_bytes[span_a.start..span_a.start + span_a.len], @second_buf[..len_b], 0u64)
+                    }
+                }
+            }
+        },
+        _ -> {
+            let raw_a: u64 = first_index -| scalar_count;
+            let raw_b: u64 = second_index -| scalar_count;
+            match raw_a >= raw_spans.length || raw_b >= raw_spans.length {
+                true -> 2i8,
+                false -> {
+                    let span_a: |entry_wire|::ByteSpan = raw_spans[raw_a];
+                    let span_b: |entry_wire|::ByteSpan = raw_spans[raw_b];
+                    match span_a.len > 0u64 && span_a.start <= raw_bytes.length && span_a.len <= raw_bytes.length - span_a.start && span_b.len > 0u64
+                            && span_b.start <= raw_bytes.length && span_b.len <= raw_bytes.length - span_b.start {
+                        false -> 2i8,
+                        true ->
+                            lex_compare_slices_at(
+                                @raw_bytes[span_a.start..span_a.start + span_a.len],
+                                @raw_bytes[span_b.start..span_b.start + span_b.len],
+                                0u64
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data MergedRequirePick [copy] {
+    ok: bool8;
+    found: bool8;
+    index: u64;
+}
+
+machine pick_next_merged_require(
+    props: @[ScalarContractProp],
+    raw_bytes: @[u8],
+    raw_spans: @[|entry_wire|::ByteSpan],
+    total: u64,
+    has_prev: bool8,
+    prev_index: u64,
+    candidate: u64,
+    best: MergedRequirePick
+) -> MergedRequirePick
+    requires candidate <= total
+    terminates by total - candidate
+{
+    let outcome: MergedRequirePick = match {
+        !best.ok || candidate == total -> best,
+        _ -> {
+            let after_prev: i8 = match has_prev {
+                false -> 1i8,
+                true ->
+                    match candidate == prev_index {
+                        true -> -1i8,
+                        false -> compare_merged_require_items(props, raw_bytes, raw_spans, candidate, prev_index)
+                    }
+            };
+            match {
+                after_prev == 2i8 || (has_prev && candidate != prev_index && after_prev == 0i8) -> MergedRequirePick { ok: false, .. },
+                after_prev < 0i8 -> pick_next_merged_require(props, raw_bytes, raw_spans, total, has_prev, prev_index, candidate + 1u64, best),
+                !best.found ->
+                    pick_next_merged_require(
+                        props,
+                        raw_bytes,
+                        raw_spans,
+                        total,
+                        has_prev,
+                        prev_index,
+                        candidate + 1u64,
+                        MergedRequirePick { ok: true, found: true, index: candidate }
+                    ),
+                _ -> {
+                    let cmp_best: i8 = compare_merged_require_items(props, raw_bytes, raw_spans, candidate, best.index);
+                    match {
+                        cmp_best == 2i8 || cmp_best == 0i8 -> MergedRequirePick { ok: false, .. },
+                        cmp_best < 0i8 ->
+                            pick_next_merged_require(
+                                props,
+                                raw_bytes,
+                                raw_spans,
+                                total,
+                                has_prev,
+                                prev_index,
+                                candidate + 1u64,
+                                MergedRequirePick { ok: true, found: true, index: candidate }
+                            ),
+                        _ -> pick_next_merged_require(props, raw_bytes, raw_spans, total, has_prev, prev_index, candidate + 1u64, best)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine emit_merged_require_item(
+    output_writer: @mutable [u8],
+    offset: u64,
+    props: @[ScalarContractProp],
+    raw_bytes: @[u8],
+    raw_spans: @[|entry_wire|::ByteSpan],
+    item_index: u64
+) -> |bytes|::WriteResult {
+    let scalar_count: u64 = props.length;
+    let outcome: |bytes|::WriteResult = match item_index < scalar_count {
+        true -> {
+            mutable scratch_buf: [u8; 128];
+            let len: u64 = encode_scalar_prop_to_buffer(props[item_index], @mutable scratch_buf[..]);
+            match len == 0u64 {
+                true -> |bytes|::WriteResult { ok: false, next_pos: offset },
+                false -> |bytes|::write_bytes(output_writer, offset, @scratch_buf[..len])
+            }
+        },
+        false -> {
+            let raw_idx: u64 = item_index -| scalar_count;
+            match raw_idx < raw_spans.length {
+                false -> |bytes|::WriteResult { ok: false, next_pos: offset },
+                true -> {
+                    let span: |entry_wire|::ByteSpan = raw_spans[raw_idx];
+                    match span.len > 0u64 && span.start <= raw_bytes.length && span.len <= raw_bytes.length - span.start {
+                        false -> |bytes|::WriteResult { ok: false, next_pos: offset },
+                        true -> |bytes|::write_bytes(output_writer, offset, @raw_bytes[span.start..span.start + span.len])
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine write_merged_requires_loop(
+    output_writer: @mutable [u8],
+    offset: u64,
+    props: @[ScalarContractProp],
+    raw_bytes: @[u8],
+    raw_spans: @[|entry_wire|::ByteSpan],
+    total: u64,
+    step: u64,
+    has_prev: bool8,
+    prev_index: u64
+) -> |bytes|::WriteResult
+    requires step <= total
+    terminates by total - step
+{
+    let outcome: |bytes|::WriteResult = match step == total {
+        true -> |bytes|::WriteResult { ok: true, next_pos: offset },
+        false -> {
+            let pick: MergedRequirePick = pick_next_merged_require(
+                props,
+                raw_bytes,
+                raw_spans,
+                total,
+                has_prev,
+                prev_index,
+                0u64,
+                MergedRequirePick { ok: true, found: false, index: 0u64 }
+            );
+            match !pick.ok || !pick.found {
+                true -> |bytes|::WriteResult { ok: false, next_pos: offset },
+                false -> {
+                    let written: |bytes|::WriteResult = emit_merged_require_item(output_writer, offset, props, raw_bytes, raw_spans, pick.index);
+                    match written.ok {
+                        true -> write_merged_requires_loop(output_writer, written.next_pos, props, raw_bytes, raw_spans, total, step + 1u64, true, pick.index),
+                        false -> written
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine write_contract_requires_and_raw_list(
+    output_writer: @mutable [u8],
+    offset: u64,
+    props: @[ScalarContractProp],
+    raw_bytes: @[u8],
+    raw_spans: @[|entry_wire|::ByteSpan]
+) -> |bytes|::WriteResult {
+    let scalar_count: u64 = props.length;
+    let raw_count: u64 = raw_spans.length;
+    let outcome: |bytes|::WriteResult = match {
+        scalar_count == 0u64 && raw_count == 0u64 -> |bytes|::write_u32(output_writer, offset, 0u32),
+        raw_count > 4294967295u64 || scalar_count > 4294967295u64 - raw_count -> |bytes|::WriteResult { ok: false, next_pos: offset },
+        !validate_all_raw_spans(raw_bytes, raw_spans, 0u64) -> |bytes|::WriteResult { ok: false, next_pos: offset },
+        _ -> {
+            let total: u64 = scalar_count + raw_count;
+            let header: |bytes|::WriteResult = |bytes|::write_u32(output_writer, offset, total as u32);
+            match header.ok {
+                true -> write_merged_requires_loop(output_writer, header.next_pos, props, raw_bytes, raw_spans, total, 0u64, false, 0u64),
+                false -> header
+            }
+        }
+    };
+    outcome
+}
+
+public data RawEncodedProp [copy] {
+    ok: bool8;
+    len: u64;
+}
+
+machine write_int_carrier_raw(
+    out: @mutable [u8],
+    pos: u64,
+    scalar_type: |scalar|::ScalarType
+) -> |bytes|::WriteResult {
+    let sign: u8 = match {
+        scalar_type.is_address -> |places|::INT_WIRE_ADDRESS,
+        scalar_type.signed -> |places|::INT_WIRE_SIGNED,
+        _ -> |places|::INT_WIRE_UNSIGNED
+    };
+    let w0: |bytes|::WriteResult = |bytes|::write_byte(out, pos, sign);
+    let outcome: |bytes|::WriteResult = match w0.ok {
+        true -> |bytes|::write_u16(out, w0.next_pos, scalar_type.width),
+        false -> w0
+    };
+    outcome
+}
+
+machine write_int_value_raw(
+    out: @mutable [u8],
+    pos: u64,
+    signed: bool8,
+    value: u64
+) -> |bytes|::WriteResult {
+    let sign_tag: u8 = match signed {
+        true -> 1u8,
+        false -> 2u8
+    };
+    let w0: |bytes|::WriteResult = |bytes|::write_byte(out, pos, sign_tag);
+    let w1: |bytes|::WriteResult = match w0.ok {
+        true -> |bytes|::write_u64(out, w0.next_pos, value),
+        false -> w0
+    };
+    let outcome: |bytes|::WriteResult = match w1.ok {
+        true -> |bytes|::write_u64(out, w1.next_pos, 0u64),
+        false -> w1
+    };
+    outcome
+}
+
+machine write_const_term_raw(
+    out: @mutable [u8],
+    pos: u64,
+    carrier: |scalar|::ScalarType,
+    value: u64
+) -> |bytes|::WriteResult {
+    let w0: |bytes|::WriteResult = |bytes|::write_u32(out, pos, 1u32);
+    let w1: |bytes|::WriteResult = match w0.ok {
+        true -> |bytes|::write_byte(out, w0.next_pos, 3u8),
+        false -> w0
+    };
+    let w2: |bytes|::WriteResult = match w1.ok {
+        true -> write_int_carrier_raw(out, w1.next_pos, carrier),
+        false -> w1
+    };
+    let outcome: |bytes|::WriteResult = match w2.ok {
+        true -> write_int_value_raw(out, w2.next_pos, carrier.signed, value),
+        false -> w2
+    };
+    outcome
+}
+
+machine write_le_value_const_atom_raw(
+    out: @mutable [u8],
+    pos: u64,
+    value_id: u64,
+    carrier: |scalar|::ScalarType,
+    upper_bound: u64
+) -> |bytes|::WriteResult {
+    let w0: |bytes|::WriteResult = |bytes|::write_byte(out, pos, SCALAR_PROP_LESS_OR_EQUAL);
+    let w1: |bytes|::WriteResult = match w0.ok {
+        true -> |bytes|::write_u32(out, w0.next_pos, 1u32),
+        false -> w0
+    };
+    let w2: |bytes|::WriteResult = match w1.ok {
+        true -> |bytes|::write_byte(out, w1.next_pos, 1u8),
+        false -> w1
+    };
+    let w3: |bytes|::WriteResult = match w2.ok {
+        true -> |bytes|::write_u64(out, w2.next_pos, value_id),
+        false -> w2
+    };
+    let w4: |bytes|::WriteResult = match w3.ok {
+        true -> |bytes|::write_byte(out, w3.next_pos, |places|::SCALAR_INTEGER),
+        false -> w3
+    };
+    let w5: |bytes|::WriteResult = match w4.ok {
+        true -> write_int_carrier_raw(out, w4.next_pos, carrier),
+        false -> w4
+    };
+    let outcome: |bytes|::WriteResult = match w5.ok {
+        true -> write_const_term_raw(out, w5.next_pos, carrier, upper_bound),
+        false -> w5
+    };
+    outcome
+}
+
+machine copy_raw_slice(
+    dst: @mutable [u8],
+    dst_pos: u64,
+    src: @[u8],
+    offset: u64
+) -> |bytes|::WriteResult
+    requires offset <= src.length
+    terminates by src.length - offset
+{
+    let target: u64 = dst_pos +| offset;
+    let outcome: |bytes|::WriteResult = match {
+        offset == src.length -> |bytes|::WriteResult { ok: true, next_pos: target },
+        target >= dst.length -> |bytes|::WriteResult { ok: false, next_pos: dst_pos },
+        _ -> {
+            dst[target] = src[offset];
+            copy_raw_slice(dst, dst_pos, src, offset + 1u64)
+        }
+    };
+    outcome
+}
+
+machine compare_raw_bytes(
+    left: @[u8],
+    right: @[u8],
+    offset: u64
+) -> i32
+    requires offset <= left.length
+    terminates by left.length - offset
+{
+    transition {
+        offset == left.length && offset == right.length -> 0i32,
+        offset == left.length -> -1i32,
+        offset >= right.length -> 1i32,
+        left[offset] < right[offset] -> -1i32,
+        left[offset] > right[offset] -> 1i32,
+        _ -> compare_raw_bytes(left, right, offset + 1u64)
+    }
+}
+
+public machine encode_raw_alternative_disjunction(
+    first_value_id: u64,
+    first_carrier: |scalar|::ScalarType,
+    first_max: u64,
+    second_value_id: u64,
+    second_carrier: |scalar|::ScalarType,
+    second_max: u64,
+    out: @mutable [u8]
+) -> RawEncodedProp {
+    mutable atom_a: [u8; 64];
+    mutable atom_b: [u8; 64];
+    let wa: |bytes|::WriteResult = write_le_value_const_atom_raw(@mutable atom_a[..], 0u64, first_value_id, first_carrier, first_max);
+    let wb: |bytes|::WriteResult = write_le_value_const_atom_raw(@mutable atom_b[..], 0u64, second_value_id, second_carrier, second_max);
+    let outcome: RawEncodedProp = match !wa.ok || !wb.ok || wa.next_pos > atom_a.length || wb.next_pos > atom_b.length {
+        true -> RawEncodedProp { .. },
+        false -> {
+            let cmp: i32 = compare_raw_bytes(@atom_a[..wa.next_pos], @atom_b[..wb.next_pos], 0u64);
+            match {
+                cmp == 0i32 -> {
+                    let w0: |bytes|::WriteResult = |bytes|::write_u32(out, 0u64, 1u32);
+                    let w1: |bytes|::WriteResult = match w0.ok {
+                        true -> copy_raw_slice(out, w0.next_pos, @atom_a[..wa.next_pos], 0u64),
+                        false -> w0
+                    };
+                    RawEncodedProp { ok: w1.ok, len: w1.next_pos }
+                },
+                _ -> {
+                    let w0: |bytes|::WriteResult = |bytes|::write_u32(out, 0u64, 3u32);
+                    let w1: |bytes|::WriteResult = match w0.ok {
+                        true ->
+                            match cmp < 0i32 {
+                                true -> copy_raw_slice(out, w0.next_pos, @atom_a[..wa.next_pos], 0u64),
+                                false -> copy_raw_slice(out, w0.next_pos, @atom_b[..wb.next_pos], 0u64)
+                            },
+                        false -> w0
+                    };
+                    let w2: |bytes|::WriteResult = match w1.ok {
+                        true ->
+                            match cmp < 0i32 {
+                                true -> copy_raw_slice(out, w1.next_pos, @atom_b[..wb.next_pos], 0u64),
+                                false -> copy_raw_slice(out, w1.next_pos, @atom_a[..wa.next_pos], 0u64)
+                            },
+                        false -> w1
+                    };
+                    let w3: |bytes|::WriteResult = match w2.ok {
+                        true -> |bytes|::write_byte(out, w2.next_pos, 10u8),
+                        false -> w2
+                    };
+                    let w4: |bytes|::WriteResult = match w3.ok {
+                        true -> |bytes|::write_u32(out, w3.next_pos, 2u32),
+                        false -> w3
+                    };
+                    let w5: |bytes|::WriteResult = match w4.ok {
+                        true -> |bytes|::write_u32(out, w4.next_pos, 0u32),
+                        false -> w4
+                    };
+                    let w6: |bytes|::WriteResult = match w5.ok {
+                        true -> |bytes|::write_u32(out, w5.next_pos, 1u32),
+                        false -> w5
+                    };
+                    RawEncodedProp { ok: w6.ok, len: w6.next_pos }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine write_field_segments_raw(
+    out: @mutable [u8],
+    pos: u64,
+    field_ids: @[u64],
+    offset: u64
+) -> |bytes|::WriteResult
+    requires offset <= field_ids.length
+    terminates by field_ids.length - offset
+{
+    let outcome: |bytes|::WriteResult = match offset == field_ids.length {
+        true -> |bytes|::WriteResult { ok: true, next_pos: pos },
+        false -> {
+            let w0: |bytes|::WriteResult = |bytes|::write_byte(out, pos, 1u8);
+            let w1: |bytes|::WriteResult = match w0.ok {
+                true -> |bytes|::write_u64(out, w0.next_pos, field_ids[offset]),
+                false -> w0
+            };
+            match w1.ok {
+                true -> write_field_segments_raw(out, w1.next_pos, field_ids, offset + 1u64),
+                false -> w1
+            }
+        }
+    };
+    outcome
+}
+
+machine write_place_field_term_raw(
+    out: @mutable [u8],
+    pos: u64,
+    term_tag: u8,
+    place_id: u64,
+    field_ids: @[u64],
+    carrier: |scalar|::ScalarType
+) -> |bytes|::WriteResult {
+    let w0: |bytes|::WriteResult = |bytes|::write_u32(out, pos, 1u32);
+    let w1: |bytes|::WriteResult = match w0.ok {
+        true -> |bytes|::write_byte(out, w0.next_pos, term_tag),
+        false -> w0
+    };
+    let w2: |bytes|::WriteResult = match w1.ok {
+        true -> |bytes|::write_u64(out, w1.next_pos, place_id),
+        false -> w1
+    };
+    let w3: |bytes|::WriteResult = match w2.ok && field_ids.length <= 4294967295u64 {
+        true -> |bytes|::write_u32(out, w2.next_pos, field_ids.length as u32),
+        false -> |bytes|::WriteResult { ok: false, next_pos: pos }
+    };
+    let w4: |bytes|::WriteResult = match w3.ok {
+        true -> write_field_segments_raw(out, w3.next_pos, field_ids, 0u64),
+        false -> w3
+    };
+    let outcome: |bytes|::WriteResult = match w4.ok {
+        true -> write_int_carrier_raw(out, w4.next_pos, carrier),
+        false -> w4
+    };
+    outcome
+}
+
+public machine encode_raw_place_field_bound(
+    term_tag: u8,
+    place_id: u64,
+    field_ids: @[u64],
+    carrier: |scalar|::ScalarType,
+    relation_tag: u8,
+    place_on_left: bool8,
+    endpoint: u64,
+    out: @mutable [u8]
+) -> RawEncodedProp {
+    let valid_tag: bool8 = term_tag == 35u8 || term_tag == 36u8;
+    let valid_rel: bool8 = relation_tag == SCALAR_PROP_EQUAL || relation_tag == SCALAR_PROP_LESS_THAN || relation_tag == SCALAR_PROP_LESS_OR_EQUAL;
+    let outcome: RawEncodedProp = match !valid_tag || !valid_rel || place_id == 0u64 {
+        true -> RawEncodedProp { .. },
+        false -> {
+            let w0: |bytes|::WriteResult = |bytes|::write_u32(out, 0u64, 1u32);
+            let w1: |bytes|::WriteResult = match w0.ok {
+                true -> |bytes|::write_byte(out, w0.next_pos, relation_tag),
+                false -> w0
+            };
+            let w2: |bytes|::WriteResult = match w1.ok {
+                true ->
+                    match place_on_left {
+                        true -> write_place_field_term_raw(out, w1.next_pos, term_tag, place_id, field_ids, carrier),
+                        false -> write_const_term_raw(out, w1.next_pos, carrier, endpoint)
+                    },
+                false -> w1
+            };
+            let w3: |bytes|::WriteResult = match w2.ok {
+                true ->
+                    match place_on_left {
+                        true -> write_const_term_raw(out, w2.next_pos, carrier, endpoint),
+                        false -> write_place_field_term_raw(out, w2.next_pos, term_tag, place_id, field_ids, carrier)
+                    },
+                false -> w2
+            };
+            RawEncodedProp { ok: w3.ok, len: w3.next_pos }
+        }
+    };
+    outcome
 }

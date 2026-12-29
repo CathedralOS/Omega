@@ -15,6 +15,11 @@ use {lowered_program_names}/publication_facts.omg as declarations;
 use applied_storage.omg as applications;
 use production/storage_types.omg;
 use production/boundary_calls.omg;
+use production/publication/structure/crash_routes.omg;
+use production/values/scalar_contracts.omg;
+use production/publication/translation_arenas.omg as arenas_mod;
+use production/publication/values/value_bindings.omg;
+use production/values/field_projection.omg as projection;
 use production/providers/provider_candidates.omg as providers;
 use production/providers/native_services.omg;
 use {compiler_foundation}/language-core/build_ops.omg as build_operations;
@@ -213,6 +218,12 @@ machine s07_set_pool_arg(
 }
 
 public trait CheckedProgramToPsiTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public trait Stage07Wave2Tests {
     machine run()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
@@ -3133,4 +3144,529 @@ public machine test_wave_grow_retry_and_boundary_exhaustion_twins()
         machine done() {
         }
     }
+}
+
+machine wave2_init_program_builtins(
+    program: @mutable |lowered|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |lowered|::init_lowered_program(program);
+    require_ok(|declarations|::ensure_publication_symbol_capacity(@mutable program.types.publication, 16u64));
+    require_ok(|facts|::ensure_sym_types_capacity(@mutable program.types, 16u64));
+    require_ok(|facts|::ensure_type_pool_capacity(@mutable program.types.pool, 17u64));
+    program.types.symbol_count = 16u64;
+    program.types.publication.symbol_count = 16u32;
+    program.types.pool.count = 17u32;
+    s07_set_pool_kind(@mutable program.types.pool, 0u64, |facts|::TY_KIND_UNIT);
+    s07_set_pool_kind(@mutable program.types.pool, 1u64, |facts|::TY_KIND_BOOL);
+    s07_set_pool_a(@mutable program.types.pool, 1u64, 0u32);
+    s07_set_pool_b(@mutable program.types.pool, 1u64, 8u32);
+    s07_set_pool_kind(@mutable program.types.pool, 7u64, |facts|::TY_KIND_INT);
+    s07_set_pool_a(@mutable program.types.pool, 7u64, 0u32);
+    s07_set_pool_b(@mutable program.types.pool, 7u64, 64u32);
+    define_provider_symbol(@mutable program.types.publication, 1u32, |declarations|::KIND_MODULE, "wave2_mod", 0u32);
+    define_provider_symbol(@mutable program.types.publication, 2u32, |declarations|::KIND_MACHINE, "choose", 1u32);
+    define_provider_symbol(@mutable program.types.publication, 3u32, |declarations|::KIND_MACHINE, "bad", 1u32);
+    define_provider_symbol(@mutable program.types.publication, 4u32, |declarations|::KIND_MACHINE, "caller", 1u32);
+    define_provider_symbol(@mutable program.types.publication, 5u32, |declarations|::KIND_MACHINE, "abort_req", 1u32);
+    define_provider_symbol(@mutable program.types.publication, 6u32, |declarations|::KIND_LOCAL, "param_x", 4u32);
+}
+
+public machine test_stage07_wave2_bool8_ensures_publish_and_verify()
+    satisfies Stage07Wave2Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    wave2_init_program_builtins(@mutable program);
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 2u32,
+                            spec_id: 1u32,
+                            return_type: |facts|::TYPE_BOOL,
+                            block_start: 0u32,
+                            entry_block: 1u32,
+                            block_count: 1u32,
+                            ..
+                        }
+                    ) == 1u32);
+                    let b_choose: u32 = |lowered|::append_block(@mutable program);
+                    let v_true: u32 = |lowered|::append_inst(@mutable program, b_choose, |lowered|::OP_CONST_BOOL, |facts|::TYPE_BOOL, 0u32, 0u32, 1u64);
+                    |lowered|::set_block_terminator(@mutable program, b_choose, |lowered|::TERM_RETURN, v_true, 0u32, 0u32, 0u32);
+                    require_ok(|lowered|::set_guarantee(@mutable program, 0u64, |lowered|::ScalarGuarantee::Other));
+                    require_ok(|lowered|::set_result_range(@mutable program, 0u64, |lowered|::EntryRange::Bounded { minimum: 1i128, maximum: 1i128 }));
+                    program.total_instructions = program.inst_count as u64;
+                    match |checked_wave|::verdict_create() {
+                        |checked_wave|::VerdictCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |checked_wave|::VerdictCreateOutcome::Ok { verdict as created_v } -> {
+                            mutable verdict: |checked_wave|::CheckedProgramVerdict = move created_v;
+                            |checked_wave|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+                            verdict.checked_machine_count = 1u32;
+                            verdict.admitted = true;
+                            mutable artifact: [u8; 32768];
+                            let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+                            let published: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(published.result.ok && published.result.written > 35u64 && published.result.written <= artifact.length
+                                && published.result.machine_count == 1u64);
+                            require_ok(|publisher|::verify_canonical_psiart_v4_bytes(@artifact[..published.result.written]) == 1u64);
+                            |checked_wave|::verdict_release(move verdict);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+public machine test_stage07_wave2_invoke_no_normal_publish_and_verify()
+    satisfies Stage07Wave2Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    wave2_init_program_builtins(@mutable program);
+
+                    // Machine 1: `bad() -> u64 crashes Trap ensures false { crash Trap; }`
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 3u32,
+                            spec_id: 1u32,
+                            return_type: |facts|::TYPE_U64,
+                            block_start: 0u32,
+                            entry_block: 1u32,
+                            block_count: 1u32,
+                            ..
+                        }
+                    ) == 1u32);
+                    let b_bad: u32 = |lowered|::append_block(@mutable program);
+                    |lowered|::set_block_terminator(@mutable program, b_bad, |lowered|::TERM_CRASH, |lowered|::CRASH_TRAP, 0u32, 0u32, 0u32);
+                    require_ok(|lowered|::set_crash_routes_at(
+                        @mutable program,
+                        0u64,
+                        |lowered|::LoweredCrashRoute {
+                            machine_id: 1u32,
+                            cause: |lowered|::CRASH_TRAP,
+                            unconditional: true,
+                            guaranteed: true
+                        }
+                    ));
+                    require_ok(|lowered|::set_crash_conditions_at(@mutable program, 0u64, |lowered|::CrashCondition::Unknown));
+                    require_ok(|lowered|::set_guarantee(@mutable program, 0u64, |lowered|::ScalarGuarantee::Pending));
+                    require_ok(|lowered|::set_impossible_return(@mutable program, 0u64, true));
+
+                    // Machine 2: `caller(x: u64) -> u64 crashes? Trap { bad() }` -> InvokeNoNormal
+                    require_ok(|lowered|::append_local(@mutable program, 6u32, |facts|::TYPE_U64, true, false) == 1u32);
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 4u32,
+                            spec_id: 2u32,
+                            return_type: |facts|::TYPE_U64,
+                            param_start: 0u32,
+                            param_count: 1u32,
+                            local_start: 0u32,
+                            local_count: 1u32,
+                            block_start: 1u32,
+                            entry_block: 2u32,
+                            block_count: 1u32,
+                            ..
+                        }
+                    ) == 2u32);
+                    let b_caller: u32 = |lowered|::append_block(@mutable program);
+                    let v_call_bad: u32 = |lowered|::append_inst(@mutable program, b_caller, |lowered|::OP_CALL, |facts|::TYPE_U64, 1u32, 0u32, 0u64);
+                    |lowered|::set_block_terminator(@mutable program, b_caller, |lowered|::TERM_RETURN, v_call_bad, 0u32, 0u32, 0u32);
+                    require_ok(|lowered|::set_crash_routes_at(
+                        @mutable program,
+                        1u64,
+                        |lowered|::LoweredCrashRoute {
+                            machine_id: 2u32,
+                            cause: |lowered|::CRASH_TRAP,
+                            unconditional: true,
+                            guaranteed: false
+                        }
+                    ));
+                    require_ok(|lowered|::set_crash_conditions_at(@mutable program, 1u64, |lowered|::CrashCondition::Unknown));
+                    program.crash_route_count = 2u64;
+                    program.total_instructions = program.inst_count as u64;
+
+                    match |checked_wave|::verdict_create() {
+                        |checked_wave|::VerdictCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |checked_wave|::VerdictCreateOutcome::Ok { verdict as created_v } -> {
+                            mutable verdict: |checked_wave|::CheckedProgramVerdict = move created_v;
+                            |checked_wave|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+                            verdict.checked_machine_count = 2u32;
+                            verdict.admitted = true;
+                            mutable artifact: [u8; 32768];
+                            let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+                            let published: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(published.result.ok && published.result.written > 35u64 && published.result.written <= artifact.length
+                                && published.result.machine_count == 2u64);
+                            require_ok(|publisher|::verify_canonical_psiart_v4_bytes(@artifact[..published.result.written]) == 2u64);
+                            |checked_wave|::verdict_release(move verdict);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+public machine test_stage07_wave2_crash_guards_and_boundary_crash_mask_twins()
+    satisfies Stage07Wave2Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    wave2_init_program_builtins(@mutable program);
+                    require_ok(|lowered|::append_local(@mutable program, 6u32, |facts|::TYPE_U64, true, false) == 1u32);
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 4u32,
+                            spec_id: 1u32,
+                            return_type: |facts|::TYPE_U64,
+                            param_start: 0u32,
+                            param_count: 1u32,
+                            local_start: 0u32,
+                            local_count: 1u32,
+                            block_start: 0u32,
+                            entry_block: 1u32,
+                            block_count: 1u32,
+                            ..
+                        }
+                    ) == 1u32);
+                    require_ok(|lowered|::set_crash_routes_at(
+                        @mutable program,
+                        0u64,
+                        |lowered|::LoweredCrashRoute {
+                            machine_id: 1u32,
+                            cause: |lowered|::CRASH_TRAP,
+                            unconditional: false,
+                            guaranteed: false
+                        }
+                    ));
+                    require_ok(|lowered|::set_crash_conditions_at(@mutable program, 0u64, |lowered|::CrashCondition::Word { parameter: 0u32, literal: 0u64 }));
+                    program.crash_route_count = 1u64;
+                    match |arenas_mod|::create(8u64, 8u64, 8u64, 4u64, 8u64, 8u64) {
+                        |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as created_tr } -> {
+                            mutable tr: |arenas_mod|::Stage07TranslationArenas = move created_tr;
+                            require_ok(|dynamic_buffer|::resize_zeroed_in_place::<|projection|::Place>(@mutable tr.local_places, 4u64));
+                            require_ok(|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable tr.local_val, 4u64));
+                            require_ok(|dynamic_buffer|::resize_zeroed_in_place::<u16>(@mutable tr.local_types, 4u64));
+                            mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+                            |codec|::reset_publish_input(@mutable ws.input);
+                            require_ok(ws.input.params.length >= 2u64);
+                            |arenas_mod|::set_local_val(@mutable tr, 0u64, 1u64);
+                            |arenas_mod|::set_local_types(@mutable tr, 0u64, |value_bindings|::pack_scalar_type(|scalar|::unsigned_type(64)));
+                            ws.input.params[0] = |codec|::PublishedParameter {
+                                value: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(64) },
+                                ..
+                            };
+                            ws.input.param_count = 1u64;
+                            let guards_pos: |crash_routes|::ResolvedCrashGuards = |crash_routes|::resolve_crash_guards(
+                                @program,
+                                0u64,
+                                0u64,
+                                1u64,
+                                0u64,
+                                1u64,
+                                @tr,
+                                @ws.input
+                            );
+                            require_ok(guards_pos.trap.present && guards_pos.trap.value_id == 1u64 && guards_pos.trap.param_index == 0u32 && guards_pos.trap.literal == 0u64
+                                && !guards_pos.abort.present);
+                            require_ok(|lowered|::set_crash_routes_at(
+                                @mutable program,
+                                1u64,
+                                |lowered|::LoweredCrashRoute {
+                                    machine_id: 1u32,
+                                    cause: |lowered|::CRASH_TRAP,
+                                    unconditional: true,
+                                    guaranteed: false
+                                }
+                            ));
+                            program.crash_route_count = 2u64;
+                            let guards_subsumed: |crash_routes|::ResolvedCrashGuards = |crash_routes|::resolve_crash_guards(
+                                @program,
+                                0u64,
+                                0u64,
+                                1u64,
+                                0u64,
+                                1u64,
+                                @tr,
+                                @ws.input
+                            );
+                            require_ok(!guards_subsumed.trap.present);
+
+                            // Boundary crash_mask propagation from LoweredTypes::boundary_crash_at
+                            require_ok(|facts|::set_boundary_crash(@mutable program.types, 4u64, |facts|::BOUNDARY_CRASH_ABORT));
+                            let req_mask: u8 = |facts|::boundary_crash_at(@program.types, 4u64) & (|facts|::BOUNDARY_CRASH_TRAP | |facts|::BOUNDARY_CRASH_ABORT);
+                            require_ok(req_mask == |scalar|::CRASH_MASK_ABORT);
+                            |arenas_mod|::release(move tr);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+public machine test_stage07_wave2_raw_requires_alternative_and_param_field_bounds_twins()
+    satisfies Stage07Wave2Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    wave2_init_program_builtins(@mutable program);
+                    require_ok(|lowered|::append_local(@mutable program, 6u32, |facts|::TYPE_U64, true, false) == 1u32);
+                    require_ok(|lowered|::append_local(@mutable program, 7u32, |facts|::TYPE_U64, true, false) == 2u32);
+                    require_ok(|lowered|::append_local(@mutable program, 8u32, |facts|::TYPE_U64, true, false) == 3u32);
+                    require_ok(|lowered|::append_local(@mutable program, 9u32, |facts|::TYPE_U64, true, false) == 4u32);
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 4u32,
+                            spec_id: 1u32,
+                            return_type: |facts|::TYPE_U64,
+                            param_start: 0u32,
+                            param_count: 4u32,
+                            local_start: 0u32,
+                            local_count: 4u32,
+                            block_start: 0u32,
+                            entry_block: 1u32,
+                            block_count: 1u32,
+                            ..
+                        }
+                    ) == 1u32);
+                    match |arenas_mod|::create(8u64, 8u64, 8u64, 4u64, 8u64, 8u64) {
+                        |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as created_tr } -> {
+                            mutable tr: |arenas_mod|::Stage07TranslationArenas = move created_tr;
+                            require_ok(|dynamic_buffer|::resize_zeroed_in_place::<|projection|::Place>(@mutable tr.local_places, 4u64));
+                            require_ok(|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable tr.local_val, 4u64));
+                            require_ok(|dynamic_buffer|::resize_zeroed_in_place::<u16>(@mutable tr.local_types, 4u64));
+                            mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+                            |codec|::reset_publish_input(@mutable ws.input);
+                            require_ok(ws.input.structural_fields.length >= 2u64 && ws.input.structural_types.length >= 2u64);
+                            |arenas_mod|::set_local_val(@mutable tr, 0u64, 1u64);
+                            |arenas_mod|::set_local_types(@mutable tr, 0u64, |value_bindings|::pack_scalar_type(|scalar|::unsigned_type(64)));
+                            |arenas_mod|::set_local_val(@mutable tr, 1u64, 2u64);
+                            |arenas_mod|::set_local_types(@mutable tr, 1u64, |value_bindings|::pack_scalar_type(|scalar|::unsigned_type(64)));
+                            |arenas_mod|::set_local_places(
+                                @mutable tr,
+                                2u64,
+                                |projection|::Place {
+                                    id: 10u64,
+                                    storage: 1u64,
+                                    access: |decl_tags|::ACCESS_SHARED_BORROW,
+                                    ..
+                                }
+                            );
+                            |arenas_mod|::set_local_places(
+                                @mutable tr,
+                                3u64,
+                                |projection|::Place {
+                                    id: 11u64,
+                                    storage: 2u64,
+                                    access: |decl_tags|::ACCESS_SHARED_BORROW,
+                                    ..
+                                }
+                            );
+                            ws.input.structural_fields[0] = |codec|::PublishedStructuralField {
+                                id: 101u64,
+                                field_type: |sfield|::FieldType::Scalar {
+                                    value: |codec|::publication_type(|scalar|::unsigned_type(64u16))
+                                },
+                                ..
+                            };
+                            ws.input.structural_fields[1] = |codec|::PublishedStructuralField {
+                                id: 201u64,
+                                field_type: |sfield|::FieldType::Structural { type_id: 1u64 },
+                                ..
+                            };
+                            ws.input.structural_field_count = 2u64;
+                            ws.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+                                id: 1u64,
+                                shape_tag: |stype|::TAG_RECORD_PACKED,
+                                first_field: 0u64,
+                                field_count: 1u64,
+                                ..
+                            };
+                            ws.input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+                                id: 2u64,
+                                shape_tag: |stype|::TAG_RECORD_PACKED,
+                                first_field: 1u64,
+                                field_count: 1u64,
+                                ..
+                            };
+                            ws.input.structural_type_count = 2u64;
+                            require_ok(|lowered|::set_guards_at(
+                                @mutable program,
+                                0u64,
+                                |lowered|::EntryGuard {
+                                    machine_id: 1u32,
+                                    predicate: |lowered|::ScalarGuard::Alternative {
+                                        first: |lowered|::GuardSubject { local: 1u32, .. },
+                                        first_max: 60u64,
+                                        second: |lowered|::GuardSubject { local: 2u32, .. },
+                                        second_max: 60u64
+                                    },
+                                    ..
+                                }
+                            ));
+                            program.guard_count = 1u64;
+                            require_ok(|lowered|::set_param_field_bounds_at(
+                                @mutable program,
+                                0u64,
+                                |lowered|::ParameterFieldBound {
+                                    is_length: true,
+                                    owner: 0u64,
+                                    param_local: 3u32,
+                                    depth: 0u64,
+                                    lower: true,
+                                    upper: true,
+                                    endpoint: 5u64,
+                                    ..
+                                }
+                            ));
+                            mutable nested_offsets: [u32; 16];
+                            nested_offsets[0] = 0u32;
+                            nested_offsets[1] = 0u32;
+                            require_ok(|lowered|::set_param_field_bounds_at(
+                                @mutable program,
+                                1u64,
+                                |lowered|::ParameterFieldBound {
+                                    is_length: false,
+                                    owner: 0u64,
+                                    param_local: 4u32,
+                                    offsets: nested_offsets,
+                                    depth: 2u64,
+                                    lower: true,
+                                    upper: true,
+                                    endpoint: 7u64,
+                                    ..
+                                }
+                            ));
+                            require_ok(|lowered|::set_param_field_bounds_at(
+                                @mutable program,
+                                2u64,
+                                |lowered|::ParameterFieldBound {
+                                    is_length: true,
+                                    owner: 0u64,
+                                    param_local: 3u32,
+                                    depth: 0u64,
+                                    lower: true,
+                                    upper: true,
+                                    endpoint: 5u64,
+                                    ..
+                                }
+                            ));
+                            program.param_field_bound_count = 3u64;
+                            let decl: |scalar_contracts|::EmittedContract = |scalar_contracts|::declare_requirements(
+                                @program,
+                                0u64,
+                                0u64,
+                                4u64,
+                                @tr,
+                                @mutable ws.input
+                            );
+                            require_ok(decl.ok && decl.raw_require_count == 3u32);
+                            |arenas_mod|::release(move tr);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
 }

@@ -563,6 +563,8 @@ public machine ensure_test_arena_capacity(
         seals: 512u64,
         seal_bytes: 16384u64,
         cprops: 256u64,
+        machine_require_bytes: 16384u64,
+        machine_require_spans: 512u64,
         callable_contracts: 256u64,
         callable_contract_params: 1024u64,
         callable_descriptors: 512u64,

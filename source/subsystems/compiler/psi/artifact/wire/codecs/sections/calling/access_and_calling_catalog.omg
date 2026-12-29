@@ -304,6 +304,7 @@ public data BoundaryMachineMinimalWire [copy] {
     service_reach_is_installation_bound: bool8;
     has_owning_service: bool8;
     owning_service: u64;
+    crash_mask: u8;
 }
 
 public data CallingSignatureRow [copy] {

@@ -378,6 +378,16 @@ machine declare_machines(
                                             |publisher|::CANONICAL_PUB_CAPACITY,
                                         _ -> {
                                             let progress: |lowered_ir|::MachineProgress = |lowered_ir|::progress_at(program, machine_slot);
+                                            let crash_guards: |crash_routes|::ResolvedCrashGuards = |crash_routes|::resolve_crash_guards(
+                                                program,
+                                                machine_slot,
+                                                parameter_start,
+                                                parameter_count,
+                                                first_parameter,
+                                                scalars,
+                                                arenas,
+                                                @workspace.input
+                                            );
                                             workspace.input.machines[destination] = |canonical_publish|::PublishedMachineSpec {
                                                 package_key: |storage|::declaration_key(name_result, custody.package_key),
                                                 nested: name_result.nested,
@@ -409,6 +419,10 @@ machine declare_machines(
                                                 result: |scalar_body|::ScalarValue { id: declared_result_id, scalar_type: return_scalar_type },
                                                 first_contract_require: emitted_contract.first_require,
                                                 contract_require_count: emitted_contract.require_count,
+                                                first_raw_require: emitted_contract.first_raw_require,
+                                                raw_require_count: emitted_contract.raw_require_count,
+                                                trap_guard: crash_guards.trap,
+                                                abort_guard: crash_guards.abort,
                                                 first_contract_ensure: emitted_contract.first_ensure,
                                                 contract_ensure_count: emitted_contract.ensure_count,
                                                 assembly_target: |lowered_ir|::assembly_target_at(program, machine_slot),
@@ -622,7 +636,8 @@ machine translate_machines(
                                             false -> declared_result_id +| 1
                                         },
                                         next_edge_id: 1u64,
-                                        crash_mask: 0u8
+                                        crash_mask: 0u8,
+                                        ..
                                     };
                                     let initial_boundary_count: u64 = workspace.input.boundary_machine_count;
                                     mutable final_state: |block_state|::MachineBlockState = |blocks|::translate_machine_blocks(
@@ -713,6 +728,8 @@ machine translate_machines(
                                                         |call_arguments|::Caller {
                                                             first: initial_state.first_op,
                                                             end: workspace.input.op_count,
+                                                            first_ext: first_extension,
+                                                            end_ext: workspace.input.block_ext_count,
                                                             next_obligation: final_state.next_obligation_id,
                                                             has_calls: final_state.direct_calls != 0u64 || workspace.input.boundary_machine_count != initial_boundary_count
                                                         }

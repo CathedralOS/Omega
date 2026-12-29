@@ -363,9 +363,69 @@ public machine direct(
 // A forward or recursive call may precede the callee's published contract.
 // Keep the caller's operation span and resume its own obligation numbering
 // once parameter bounds and comparisons have been normalized for every body.
+public data EmittedInvokeNoNormal [copy] {
+    ok: bool8;
+    callee: u64;
+    arg_start: u32;
+    arg_count: u32;
+    struct_arg_start: u32;
+    struct_arg_count: u32;
+}
+
+public machine direct_invoke_no_normal(
+    typed: @|types|::LoweredTypes,
+    program: @|lowered_program|::LoweredProgram,
+    inst: |lowered_program|::LoweredInst,
+    numbering: |machine_order|::Numbering,
+    slot: u64,
+    values: @[u64],
+    carriers: @[u16],
+    places: @[|projection|::Place],
+    moves: @|checked_verdict|::SparseU32MoveTable,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> EmittedInvokeNoNormal {
+    let machine_id: u64 = |lowered_program|::find_machine_by_spec(program, inst.arg_a) as u64;
+    let outcome: EmittedInvokeNoNormal = match {
+        inst.selection != 0 || machine_id == 0 || machine_id >(program.machine_count as u64) || machine_id > program.machines.length ->
+            EmittedInvokeNoNormal { .. },
+        inst.arg_b > program.arg_count || (program.arg_count as u64) > program.args.length -> EmittedInvokeNoNormal { .. },
+        _ -> {
+            let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_id - 1);
+            let start: u64 = input.arg_count;
+            let first_struct: u64 = input.struct_arg_count;
+            let rows: Arguments = Arguments {
+                start: inst.arg_b as u64,
+                count: inst.imm_u64,
+                instruction: slot,
+                formals: Formals::Parameters { first: callee.param_start as u64 },
+                first_struct: first_struct,
+                ..
+            };
+            match {
+                inst.imm_u64 != (callee.param_count as u64) -> EmittedInvokeNoNormal { .. },
+                !append(typed, program, values, carriers, places, moves, input, rows, 0) -> EmittedInvokeNoNormal { .. },
+                start > 4294967295u64 || input.arg_count < start || (input.arg_count - start) > 4294967295u64 || first_struct > 4294967295u64 || input.struct_arg_count < first_struct || (input.struct_arg_count - first_struct) > 4294967295u64 ->
+                    EmittedInvokeNoNormal { .. },
+                _ ->
+                    EmittedInvokeNoNormal {
+                        ok: true,
+                        callee: |machine_order|::published(numbering, machine_id),
+                        arg_start: start as u32,
+                        arg_count: (input.arg_count - start) as u32,
+                        struct_arg_start: first_struct as u32,
+                        struct_arg_count: (input.struct_arg_count - first_struct) as u32
+                    }
+            }
+        }
+    };
+    outcome
+}
+
 public data Caller [copy] {
     first: u64;
     end: u64;
+    first_ext: u64;
+    end_ext: u64;
     next_obligation: u64;
     has_calls: bool8;
 }
@@ -483,9 +543,64 @@ machine bind_requirements_inner(
                 let caller: Caller = callers[index];
                 match {
                     caller.first > caller.end || caller.end > input.op_count || caller.end > input.ops.length || caller.next_obligation == 0 -> false,
-                    caller.has_calls && !operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, caller.first, caller.end, caller.next_obligation) ->
-                        false,
+                    caller.first_ext > caller.end_ext || caller.end_ext > input.block_ext_count || caller.end_ext > input.block_exts.length -> false,
+                    caller.has_calls -> {
+                        let next_after_ops: u64 = operations(
+                            selections,
+                            boundary_apps,
+                            boundary_app_count,
+                            numbering,
+                            applications,
+                            input,
+                            caller.first,
+                            caller.end,
+                            caller.next_obligation
+                        );
+                        match next_after_ops == 0u64 || !invoke_extensions(input, caller.first_ext, caller.end_ext, next_after_ops) {
+                            true -> false,
+                            false -> bodies(selections, boundary_apps, boundary_app_count, numbering, applications, input, callers, index + 1)
+                        }
+                    },
                     _ -> bodies(selections, boundary_apps, boundary_app_count, numbering, applications, input, callers, index + 1)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine invoke_extensions(
+        input: @mutable |codec|::CanonicalPublishInput,
+        slot: u64,
+        end: u64,
+        next: u64
+    ) -> bool8
+        requires slot <= end && end <= input.block_exts.length
+        terminates by end - slot
+    {
+        let outcome: bool8 = match slot == end {
+            true -> true,
+            false -> {
+                let ext: |codec|::PublishedBlockExt = input.block_exts[slot];
+                match ext.term_kind != |codec|::TAG_INVOKE_NO_NORMAL {
+                    true -> invoke_extensions(input, slot + 1u64, end, next),
+                    false -> {
+                        let callee_id: u64 = ext.invoke_callee;
+                        match callee_id == 0u64 || callee_id > input.machine_count || callee_id > input.machines.length || input.machines[callee_id - 1].id != callee_id {
+                            true -> false,
+                            false -> {
+                                let count: u64 = (input.machines[callee_id - 1].contract_require_count as u64) +| (input.machines[callee_id - 1].raw_require_count as u64);
+                                match {
+                                    count == 0u64 -> invoke_extensions(input, slot + 1u64, end, next),
+                                    count > 18446744073709551615u64 - next || count > 4294967295u64 || next > 4294967295u64 -> false,
+                                    _ -> {
+                                        input.block_exts[slot].invoke_obligation_first = next as u32;
+                                        input.block_exts[slot].invoke_obligation_count = count as u32;
+                                        invoke_extensions(input, slot + 1u64, end, next + count)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         };
@@ -502,12 +617,12 @@ machine bind_requirements_inner(
         slot: u64,
         end: u64,
         next: u64
-    ) -> bool8
+    ) -> u64
         requires slot <= end && end <= input.ops.length
         terminates by end - slot
     {
-        let outcome: bool8 = match slot == end {
-            true -> true,
+        let outcome: u64 = match slot == end {
+            true -> next,
             false -> {
                 let operation_kind: u8 = input.ops[slot].kind;
                 match operation_kind != |scalar|::SCALAR_CALL && operation_kind != |scalar|::UNIT_CALL && operation_kind != |codec|::OP_STRUCTURAL_DISPATCH {
@@ -526,7 +641,7 @@ machine bind_requirements_inner(
                         };
                         match {
                             entry_id == 0 -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next),
-                            entry_id > input.machine_count || entry_id > input.machines.length || input.machines[entry_id - 1].id != entry_id -> false,
+                            entry_id > input.machine_count || entry_id > input.machines.length || input.machines[entry_id - 1].id != entry_id -> 0u64,
                             _ -> {
                                 // Scalar calls read the callee's crash mask at encoding time.
                                 // Structural calls store it on the call, even if the callee
@@ -539,8 +654,12 @@ machine bind_requirements_inner(
                                 };
                                 let requirement_first: u32 = input.machines[entry_id - 1].first_contract_require;
                                 let requirement_count: u32 = input.machines[entry_id - 1].contract_require_count;
-                                let count: u64 = requirement_count as u64;
-                                match boundary_id != 0u64 && count != 0u64 && boundary_id <= input.boundary_machine_count && boundary_id <= input.boundary_machines.length {
+                                let raw_requirement_count: u32 = match direct_id != 0u64 {
+                                    true -> input.machines[entry_id - 1].raw_require_count,
+                                    false -> 0u32
+                                };
+                                let count: u64 = (requirement_count as u64) +| (raw_requirement_count as u64);
+                                match boundary_id != 0u64 && requirement_count != 0u32 && boundary_id <= input.boundary_machine_count && boundary_id <= input.boundary_machines.length {
                                     true -> {
                                         input.boundary_machines[boundary_id - 1].scalar_require_first = requirement_first;
                                         input.boundary_machines[boundary_id - 1].scalar_require_count = requirement_count;
@@ -549,8 +668,8 @@ machine bind_requirements_inner(
                                 };
                                 match {
                                     count == 0 -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next),
-                                    count > 18446744073709551615u64 - next -> false,
-                                    !attach(input, slot, operation, next, count) -> false,
+                                    count > 18446744073709551615u64 - next -> 0u64,
+                                    !attach(input, slot, operation, next, count) -> 0u64,
                                     _ -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next + count)
                                 }
                             }

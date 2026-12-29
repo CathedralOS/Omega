@@ -494,7 +494,7 @@ machine validate_strict_edges_cut_all_cycles(
                                     false -> false
                                 }
                             },
-                            ext.term_kind == |twire|::TAG_RETURN_STRUCTURAL -> true,
+                            ext.term_kind == |twire|::TAG_RETURN_STRUCTURAL || ext.term_kind == |twire|::TAG_INVOKE_NO_NORMAL -> true,
                             _ -> false
                         }
                     },

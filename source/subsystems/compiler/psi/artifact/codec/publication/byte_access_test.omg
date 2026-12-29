@@ -19,6 +19,8 @@ use publication/machines/checks/rank_checks.omg as rchecks;
 use publication/machines/graph/machine_graph.omg as mgraph;
 use {psi_artifact_wire}/codecs/storage/establish_reference.omg as eref;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use integer_evidence.omg as evidence;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 
 public trait ByteAccessTests {
     machine run(
@@ -661,4 +663,467 @@ machine fill_wide_rank_ops(
             fill_wide_rank_ops(ops, rank_values, index + 1u64, width)
         }
     };
+}
+
+machine wave2_pkg_key(
+) -> [u8; 32] {
+    [
+        17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8,
+        17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8
+    ]
+}
+
+machine wave2_promises(
+    termination: bool8,
+    crash_mask: u8
+) -> |canon|::ScalarPromises {
+    |canon|::ScalarPromises { termination: termination, crash_mask: crash_mask, .. }
+}
+
+public machine test_wave2_bool8_ensures_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
+    |canon|::reset_publish_input(@mutable buffers.input);
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let n_bool: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::choose");
+    buffers.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1u64,
+        kind: |scalar|::BOOLEAN_CONSTANT,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::boolean_type() },
+        constant: 1u64,
+        ..
+    };
+    buffers.input.op_count = 1u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 2u64 },
+        ..
+    };
+    buffers.input.blocks.count = 1u64;
+    require_ok(|canon|::push_contract_ensure(
+        @mutable buffers.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_EQUAL,
+            left_value_id: 1u64,
+            right_literal: 1i128,
+            carrier: |scalar|::boolean_type(),
+            ..
+        }
+    ));
+    buffers.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        promises: wave2_promises(true, 0u8),
+        id: 1u64,
+        name_start: n_bool,
+        name_len: 12u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::boolean_type() },
+        first_contract_ensure: 0u32,
+        contract_ensure_count: 1u32,
+        ..
+    };
+    buffers.input.machine_count = 1u64;
+    let bool_ok: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]);
+    require_ok(bool_ok.ok && bool_ok.written > 35u64);
+    buffers.input.contract_ensures[0].right_literal = 0i128;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+}
+
+public machine test_wave2_disjunction_raw_requires_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
+    |canon|::reset_publish_input(@mutable buffers.input);
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let n_sel: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::select");
+    buffers.input.params[0] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(8) },
+        ..
+    };
+    buffers.input.params[1] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(8) },
+        ..
+    };
+    buffers.input.param_count = 2u64;
+    buffers.input.ops[0] = |scalar|::integer_constant(1u64, |scalar|::ScalarValue { id: 4u64, scalar_type: |scalar|::unsigned_type(8) }, 60u64, 0u64);
+    buffers.input.ops[1] = |scalar|::ScalarOperation {
+        id: 2u64,
+        kind: |scalar|::INTEGER_LESS_OR_EQUAL,
+        result: |scalar|::ScalarValue { id: 5u64, scalar_type: |scalar|::boolean_type() },
+        left: 1u64,
+        right: 4u64,
+        ..
+    };
+    buffers.input.op_count = 2u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 2u64,
+        exit: |scalar|::ScalarExit::Conditional {
+            condition: 5u64,
+            when_true: |scalar|::ScalarSuccessor { edge: 1u64, target: 2u64, .. },
+            when_false: |scalar|::ScalarSuccessor { edge: 2u64, target: 3u64, .. }
+        },
+        ..
+    };
+    buffers.input.blocks.rows[1] = |scalar|::ScalarBlock {
+        id: 2u64,
+        exit: |scalar|::ScalarExit::Return { edge: 3u64, value: 1u64 },
+        ..
+    };
+    buffers.input.blocks.rows[2] = |scalar|::ScalarBlock {
+        id: 3u64,
+        exit: |scalar|::ScalarExit::Return { edge: 4u64, value: 2u64 },
+        ..
+    };
+    buffers.input.blocks.count = 3u64;
+    mutable disj_buf: [u8; 160];
+    let disj_enc: |evidence|::RawEncodedProp = |evidence|::encode_raw_alternative_disjunction(
+        1u64,
+        |scalar|::unsigned_type(8),
+        60u64,
+        2u64,
+        |scalar|::unsigned_type(8),
+        60u64,
+        @mutable disj_buf[..]
+    );
+    require_ok(disj_enc.ok && disj_enc.len > 0u64 && disj_enc.len <= disj_buf.length);
+    require_ok(|canon|::push_unique_machine_raw_require(@mutable buffers.input, 0u64, @disj_buf[..disj_enc.len]));
+    require_ok(|canon|::push_unique_machine_raw_require(@mutable buffers.input, 0u64, @disj_buf[..disj_enc.len]));
+    require_ok(buffers.input.machine_require_span_count == 1u64);
+    require_ok(|canon|::push_contract_ensure(
+        @mutable buffers.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_value_id: 3u64,
+            right_literal: 60i128,
+            carrier: |scalar|::unsigned_type(8),
+            ..
+        }
+    ));
+    buffers.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        promises: wave2_promises(true, 0u8),
+        id: 1u64,
+        name_start: n_sel,
+        name_len: 12u64,
+        param_count: 2u64,
+        block_count: 3u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 3u64, scalar_type: |scalar|::unsigned_type(8) },
+        first_raw_require: 0u32,
+        raw_require_count: 1u32,
+        first_contract_ensure: 0u32,
+        contract_ensure_count: 1u32,
+        ..
+    };
+    buffers.input.machine_count = 1u64;
+    let disj_ok: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]);
+    require_ok(disj_ok.ok && disj_ok.written > 35u64);
+    buffers.input.contract_ensures[0].right_literal = 59i128;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    buffers.input.contract_ensures[0].right_literal = 60i128;
+    let bad_raw: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    require_ok(|canon|::push_machine_raw_require(@mutable buffers.input, @bad_raw[..]));
+    buffers.input.machines[0].raw_require_count = 2u32;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+}
+
+public machine test_wave2_guarded_crash_route_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
+    |canon|::reset_publish_input(@mutable buffers.input);
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let n_caller: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::caller");
+    let n_callee: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::callee");
+    buffers.input.params[0] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(64) },
+        ..
+    };
+    buffers.input.param_count = 1u64;
+    buffers.input.args[0] = 2u64;
+    buffers.input.arg_count = 1u64;
+    buffers.input.ops[0] = |scalar|::integer_constant(1u64, |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(64) }, 7u64, 0u64);
+    buffers.input.ops[1] = |scalar|::ScalarOperation {
+        id: 2u64,
+        kind: |scalar|::SCALAR_CALL,
+        result: |scalar|::ScalarValue { id: 3u64, scalar_type: |scalar|::unsigned_type(64) },
+        callee: 2u64,
+        argument_start: 0u64,
+        argument_count: 1u64,
+        ..
+    };
+    buffers.input.op_count = 2u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 2u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 },
+        ..
+    };
+    buffers.input.blocks.rows[1] = |scalar|::ScalarBlock {
+        id: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 1u64 },
+        ..
+    };
+    buffers.input.blocks.count = 2u64;
+    buffers.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        promises: wave2_promises(true, 0u8),
+        id: 1u64,
+        name_start: n_caller,
+        name_len: 12u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(64) },
+        ..
+    };
+    buffers.input.machines[1] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        promises: wave2_promises(true, |scalar|::CRASH_MASK_TRAP),
+        id: 2u64,
+        name_start: n_callee,
+        name_len: 12u64,
+        first_param: 0u64,
+        param_count: 1u64,
+        first_block: 1u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(64) },
+        trap_guard: |canon|::PublishedCrashGuard {
+            present: true,
+            value_id: 1u64,
+            param_index: 0u32,
+            literal: 0u64,
+            carrier: |scalar|::unsigned_type(64)
+        },
+        ..
+    };
+    buffers.input.machine_count = 2u64;
+    require_ok(|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    buffers.input.machines[1].trap_guard.param_index = 99u32;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+}
+
+public machine test_wave2_invoke_no_normal_and_terminating_ensures_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
+    |canon|::reset_publish_input(@mutable buffers.input);
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let n_chk: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::check");
+    let n_bad: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::bad");
+    buffers.input.params[0] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(64) },
+        ..
+    };
+    buffers.input.param_count = 1u64;
+    buffers.input.ops[0] = |scalar|::integer_constant(1u64, |scalar|::ScalarValue { id: 3u64, scalar_type: |scalar|::unsigned_type(64) }, 40u64, 0u64);
+    buffers.input.ops[1] = |scalar|::ScalarOperation {
+        id: 2u64,
+        kind: |scalar|::INTEGER_LESS_OR_EQUAL,
+        result: |scalar|::ScalarValue { id: 4u64, scalar_type: |scalar|::boolean_type() },
+        left: 3u64,
+        right: 1u64,
+        ..
+    };
+    buffers.input.op_count = 2u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 2u64,
+        exit: |scalar|::ScalarExit::Conditional {
+            condition: 4u64,
+            when_true: |scalar|::ScalarSuccessor { edge: 1u64, target: 2u64, .. },
+            when_false: |scalar|::ScalarSuccessor { edge: 2u64, target: 3u64, .. }
+        },
+        ..
+    };
+    buffers.input.blocks.rows[1] = |scalar|::ScalarBlock {
+        id: 2u64,
+        exit: |scalar|::ScalarExit::Return { edge: 3u64, value: 1u64 },
+        ..
+    };
+    buffers.input.blocks.rows[2] = |scalar|::ScalarBlock {
+        id: 3u64,
+        exit: |scalar|::ScalarExit::Crash { edge: 4u64, cause: 1u8 },
+        ..
+    };
+    buffers.input.blocks.rows[3] = |scalar|::ScalarBlock {
+        id: 1u64,
+        exit: |scalar|::ScalarExit::Crash { edge: 1u64, cause: 1u8 },
+        ..
+    };
+    buffers.input.blocks.count = 4u64;
+    buffers.input.block_exts[0] = |canon|::PublishedBlockExt {
+        block_slot: 2u32,
+        term_kind: |canon|::TAG_INVOKE_NO_NORMAL,
+        term_edge_id: 4u64,
+        invoke_callee: 2u64,
+        invoke_crash_mask: |scalar|::CRASH_MASK_TRAP,
+        ..
+    };
+    buffers.input.block_ext_count = 1u64;
+    require_ok(|canon|::push_contract_ensure(
+        @mutable buffers.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_literal: 40i128,
+            right_value_id: 2u64,
+            carrier: |scalar|::unsigned_type(64),
+            ..
+        }
+    ));
+    buffers.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        promises: wave2_promises(true, |scalar|::CRASH_MASK_TRAP),
+        id: 1u64,
+        name_start: n_chk,
+        name_len: 11u64,
+        first_param: 0u64,
+        param_count: 1u64,
+        first_block: 0u64,
+        block_count: 3u64,
+        entry_block: 1u64,
+        first_block_ext: 0u32,
+        block_ext_count: 1u32,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(64) },
+        first_contract_ensure: 0u32,
+        contract_ensure_count: 1u32,
+        ..
+    };
+    buffers.input.machines[1] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        declared_must_crash: true,
+        promises: wave2_promises(true, |scalar|::CRASH_MASK_TRAP),
+        id: 2u64,
+        name_start: n_bad,
+        name_len: 9u64,
+        first_block: 3u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(64) },
+        ..
+    };
+    buffers.input.machine_count = 2u64;
+    require_ok(|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    buffers.input.block_exts[0].invoke_crash_mask = 0u8;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+}
+
+public machine test_wave2_terminating_inductive_ensures_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
+    |canon|::reset_publish_input(@mutable buffers.input);
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let n_rec: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::loop_calc");
+    buffers.input.params[0] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(64) },
+        ..
+    };
+    buffers.input.param_count = 1u64;
+    buffers.input.args[0] = 1u64;
+    buffers.input.arg_count = 1u64;
+    buffers.input.ops[0] = |scalar|::integer_constant(1u64, |scalar|::ScalarValue { id: 3u64, scalar_type: |scalar|::unsigned_type(64) }, 0u64, 0u64);
+    buffers.input.ops[1] = |scalar|::ScalarOperation {
+        id: 2u64,
+        kind: |scalar|::INTEGER_EQUAL,
+        result: |scalar|::ScalarValue { id: 4u64, scalar_type: |scalar|::boolean_type() },
+        left: 1u64,
+        right: 3u64,
+        ..
+    };
+    buffers.input.ops[2] = |scalar|::integer_constant(3u64, |scalar|::ScalarValue { id: 5u64, scalar_type: |scalar|::unsigned_type(64) }, 100u64, 0u64);
+    buffers.input.ops[3] = |scalar|::ScalarOperation {
+        id: 4u64,
+        kind: |scalar|::SCALAR_CALL,
+        result: |scalar|::ScalarValue { id: 6u64, scalar_type: |scalar|::unsigned_type(64) },
+        callee: 1u64,
+        argument_start: 0u64,
+        argument_count: 1u64,
+        ..
+    };
+    buffers.input.op_count = 4u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 2u64,
+        exit: |scalar|::ScalarExit::Conditional {
+            condition: 4u64,
+            when_true: |scalar|::ScalarSuccessor { edge: 1u64, target: 2u64, .. },
+            when_false: |scalar|::ScalarSuccessor { edge: 2u64, target: 3u64, .. }
+        },
+        ..
+    };
+    buffers.input.blocks.rows[1] = |scalar|::ScalarBlock {
+        id: 2u64,
+        first_op: 2u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 3u64, value: 5u64 },
+        ..
+    };
+    buffers.input.blocks.rows[2] = |scalar|::ScalarBlock {
+        id: 3u64,
+        first_op: 3u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 4u64, value: 6u64 },
+        ..
+    };
+    buffers.input.blocks.count = 3u64;
+    require_ok(|canon|::push_contract_ensure(
+        @mutable buffers.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_EQUAL,
+            left_value_id: 2u64,
+            right_literal: 100i128,
+            carrier: |scalar|::unsigned_type(64),
+            ..
+        }
+    ));
+    buffers.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        promises: wave2_promises(true, 0u8),
+        id: 1u64,
+        name_start: n_rec,
+        name_len: 15u64,
+        first_param: 0u64,
+        param_count: 1u64,
+        block_count: 3u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(64) },
+        first_contract_ensure: 0u32,
+        contract_ensure_count: 1u32,
+        ..
+    };
+    buffers.input.machine_count = 1u64;
+    require_ok(|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    buffers.input.machines[0].promises.termination = false;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
 }

@@ -141,7 +141,7 @@ machine intern_boundary(
             let specialization_ids_ok: bool8 = !row.has_specialization || (template_nominal_id != 0u32 && template_callable_id != 0u32 && template_semantic_id != 0u32);
             let result_id: u32 = |identity_table|::intern_identity(scratch, output);
             mutable enc: |digest|::DomainDigestEncoder;
-            |boundary_contract|::begin(@mutable enc, requirement, output, spec.unconditional_termination);
+            |boundary_contract|::begin(@mutable enc, requirement, output, spec.unconditional_termination, spec.crash_mask);
             let services: bool8 = service_names(input, scratch, @input.boundary_service_ids[ceiling..ceiling + reach], false, @mutable enc, 0);
             |digest|::dde_byte(@mutable enc, 255);
             match {

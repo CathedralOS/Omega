@@ -12,6 +12,7 @@ use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
 use {psi_wire_structural_place_wire}/structural_place_wire.omg as spwire;
 use {psi_artifact_wire}/codecs/structural/structural_stores.omg as sstores;
 use publication/canonical_publish.omg as canon;
+use publication/machines/encoding/machine_signatures.omg;
 use publication/machines/encoding/operand_paths.omg;
 use publication/machines/encoding/extended_operation_encoding.omg;
 use publication/sections/tables/publication_lists.omg;
@@ -150,19 +151,34 @@ machine write_one_scalar_op(
                                     ),
                                 _ -> callee_write_result
                             };
-                            // For unconditional crashes substitution preserves each
-                            // route. The callee owns the exact continuation list.
+                            // Substitute any callee guarded crash route formal with its
+                            // call-site actual argument; unconditional routes preserve Truth.
                             let callee: |canon|::PublishedMachineSpec = input.machines[operation.callee - 1];
                             match callee.id == operation.callee {
                                 false -> fail,
                                 true ->
-                                    |scalar|::write_call_tail(
-                                        output_bytes,
-                                        arguments_write_result,
-                                        operation.kind == |scalar|::UNIT_CALL,
-                                        operation.requirements,
-                                        callee.promises.crash_mask
-                                    )
+                                    match !callee.trap_guard.present && !callee.abort_guard.present {
+                                        true ->
+                                            |scalar|::write_call_tail(
+                                                output_bytes,
+                                                arguments_write_result,
+                                                operation.kind == |scalar|::UNIT_CALL,
+                                                operation.requirements,
+                                                callee.promises.crash_mask
+                                            ),
+                                        false ->
+                                            write_guarded_scalar_call_tail(
+                                                output_bytes,
+                                                arguments_write_result,
+                                                operation.kind == |scalar|::UNIT_CALL,
+                                                @input.args[operation.argument_start..operation.argument_start + operation.argument_count],
+                                                operation.requirements.first,
+                                                operation.requirements.count,
+                                                callee.promises.crash_mask,
+                                                callee.trap_guard,
+                                                callee.abort_guard
+                                            )
+                                    }
                             }
                         }
                     },
@@ -759,4 +775,75 @@ machine write_one_struct_op(
         }
     };
     outcome
+}
+
+machine substitute_crash_guard(
+    guard: |canon|::PublishedCrashGuard,
+    actual_args: @[u64]
+) -> |canon|::PublishedCrashGuard {
+    mutable updated: |canon|::PublishedCrashGuard = guard;
+    match guard.present {
+        false -> {},
+        true -> {
+            let pos: u64 = guard.param_index as u64;
+            updated.value_id = match pos < actual_args.length && actual_args[pos] != 0u64 {
+                true -> actual_args[pos],
+                false -> 0u64
+            };
+        }
+    };
+    updated
+}
+
+machine write_guarded_scalar_call_tail(
+    output_bytes: @mutable [u8],
+    prefix: |codec_bytes|::WriteResult,
+    unit_call: bool8,
+    actual_args: @[u64],
+    obligation_first: u64,
+    obligation_count: u64,
+    crash_mask: u8,
+    trap_guard: |canon|::PublishedCrashGuard,
+    abort_guard: |canon|::PublishedCrashGuard
+) -> |codec_bytes|::WriteResult {
+    let empty: [u8; 16] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+    let outcome: |codec_bytes|::WriteResult = match {
+        !prefix.ok -> prefix,
+        obligation_count > 4294967295u64 -> |codec_bytes|::WriteResult { ok: false, next_pos: prefix.next_pos },
+        _ -> {
+            let lists: |codec_bytes|::WriteResult = match unit_call {
+                true -> |codec_bytes|::write_bytes(output_bytes, prefix.next_pos, @empty[..]),
+                false -> |codec_bytes|::write_bytes(output_bytes, prefix.next_pos, @empty[0..8])
+            };
+            match lists.ok {
+                false -> lists,
+                true -> {
+                    let size: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, lists.next_pos, obligation_count as u32);
+                    let written: |codec_bytes|::WriteResult = write_sequential_obligations(output_bytes, size, obligation_first, obligation_count);
+                    let subst_trap: |canon|::PublishedCrashGuard = substitute_crash_guard(trap_guard, actual_args);
+                    let subst_abort: |canon|::PublishedCrashGuard = substitute_crash_guard(abort_guard, actual_args);
+                    |machine_signatures|::write_guarded_crash_routes(output_bytes, written, crash_mask, subst_trap, subst_abort)
+                }
+            }
+        }
+    };
+    outcome
+
+    machine write_sequential_obligations(
+        out: @mutable [u8],
+        cursor: |codec_bytes|::WriteResult,
+        first: u64,
+        remaining: u64
+    ) -> |codec_bytes|::WriteResult
+        terminates by remaining
+    {
+        let outcome: |codec_bytes|::WriteResult = match {
+            !cursor.ok || remaining == 0u64 -> cursor,
+            first == 0u64 -> |codec_bytes|::WriteResult { ok: false, next_pos: cursor.next_pos },
+            _ -> write_sequential_obligations(out, |codec_bytes|::write_u64(out, cursor.next_pos, first), first +| 1u64, remaining - 1u64)
+        };
+        outcome
+    }
 }
