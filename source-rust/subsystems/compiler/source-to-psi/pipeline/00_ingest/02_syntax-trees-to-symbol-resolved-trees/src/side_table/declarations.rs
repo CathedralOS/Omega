@@ -6,7 +6,7 @@ use super::symbols::{
     SideTableSymbolIndex, SideTableSymbolKind, with_str_path_segments,
 };
 use crate::source_inputs::SourceMap;
-use crate::source_symbols::{SourceScopedTopLevelBinding, is_builtin_type_spelling};
+use crate::source_symbols::SourceScopedTopLevelBinding;
 use language_core::bundled_files::BundledFile;
 use language_core::sealed_intrinsics::{SealedIntrinsic, SealedIntrinsicCatalog};
 use source_text::SourceId;
@@ -2549,7 +2549,7 @@ fn refuse_builtin_type_conflict(
     name: &Identifier,
 ) -> bool {
     let spelling = name.as_str(ast);
-    if is_builtin_type_spelling(spelling) {
+    if symbols::BuiltinTypeAtom::is_builtin_type_spelling(spelling) {
         SideTableSymbolIndex::record_refusal(
             sink.side_table,
             ResolveRefusalKind::BindingNameConflict,

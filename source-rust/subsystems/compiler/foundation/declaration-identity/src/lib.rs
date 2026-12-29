@@ -2,9 +2,9 @@
 //
 // We centralize the compiler's source-free and authored declaration identity
 // vocabulary here so every stage speaks the same handles and slot ordinals:
-// - `builtin`: closed `BuiltinTypeAtom` / `BuiltinType` / `BuiltinTypeMember`
-//   rosters and fixed `core::*` mathematical declarations (`FixedCoreDeclaration`),
-//   each pinned to an exact root-child ordinal.
+// - `builtin`: closed `BuiltinTypeAtom` / `BuiltinTypeMember` rosters and
+//   fixed `core::*` mathematical declarations (`FixedCoreDeclaration`), each
+//   pinned to an exact root-child ordinal.
 // - `primitive`: scalar projection (`PrimitiveType`) shared by tree stages and
 //   the lowered reader.
 // - `symbol`: `Symbol` hierarchy records, `SymbolKind`, `SymbolPath`, and
@@ -26,9 +26,7 @@ mod builtin;
 pub mod fnv_table;
 mod primitive;
 mod symbol;
-pub use builtin::{
-    BUILTIN_TYPE_COUNT, BuiltinType, BuiltinTypeAtom, BuiltinTypeMember, FixedCoreDeclaration,
-};
+pub use builtin::{BUILTIN_TYPE_COUNT, BuiltinTypeAtom, BuiltinTypeMember, FixedCoreDeclaration};
 pub use fnv_table::{SpanDeclHashTable, SpanDeclKey};
 pub use language_core::BuiltinFunction;
 pub use primitive::PrimitiveType;

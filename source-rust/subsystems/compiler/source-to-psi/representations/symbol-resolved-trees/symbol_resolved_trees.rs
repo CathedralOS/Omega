@@ -6,9 +6,8 @@
 // use the re-exported `declaration_selection` rules from `source-declarations`.
 
 // Scope boundary: this crate holds read-only resolution results and does not
-// own cloned syntax trees or mutable symbol-table construction. Mutable source
-// catalogues and declaration interners live in `symbol-table`; AST nodes live
-// in `syntax-trees`.
+// own cloned syntax trees. Source catalogues and top-level import bindings
+// live in `symbol-table`; AST nodes live in `syntax-trees`.
 #![forbid(unsafe_code)]
 
 pub mod side_table;

@@ -1,7 +1,6 @@
 // Unit tests for `ProductDeclarationRequest` shape validation,
 // `CollectionMeasure` spellings, and `BuildOperation` call-target round-trips.
 
-use super::AuthoredDeclarationSelectionIntrinsic;
 use super::{BuildOperation, CollectionMeasure};
 use source_text::SourceSpan;
 use source_text::{SourceId, Span};
@@ -61,18 +60,6 @@ fn collection_measure_spellings_are_the_exact_authored_vocabulary() {
             "`{spelling}` names no compiler-owned measure"
         );
     }
-}
-
-#[test]
-fn collection_measures_map_onto_their_intrinsic_selection_targets() {
-    assert_eq!(
-        CollectionMeasure::Length.intrinsic(),
-        AuthoredDeclarationSelectionIntrinsic::CollectionLength
-    );
-    assert_eq!(
-        CollectionMeasure::Capacity.intrinsic(),
-        AuthoredDeclarationSelectionIntrinsic::CollectionCapacity
-    );
 }
 
 #[test]

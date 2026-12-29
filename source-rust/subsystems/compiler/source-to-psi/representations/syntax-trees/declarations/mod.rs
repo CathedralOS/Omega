@@ -9,7 +9,7 @@
 // `statement_handles` frontier after a nested block consumes its suffix so the
 // enclosing body's `HandleSpan` stays contiguous.
 
-// Scope boundary: this module owns parsed and prepared declaration syntax only.
+// Scope boundary: this module owns parsed declaration syntax only.
 // Symbol resolution and typing attach facts in downstream side-tables rather
 // than expanding these node definitions.
 
@@ -31,7 +31,6 @@ pub type MathematicalTypeHandle = Handle<MathematicalTypeNode>;
 
 pub use capabilities::*;
 pub use conformances::*;
-pub use constant_preparation::*;
 pub use constants::*;
 pub use data::*;
 pub use domains::*;
@@ -791,8 +790,6 @@ pub struct NativeCallbackParameterNode {
 }
 
 pub(crate) mod constants;
-
-pub(crate) mod constant_preparation;
 
 pub(crate) mod capabilities;
 

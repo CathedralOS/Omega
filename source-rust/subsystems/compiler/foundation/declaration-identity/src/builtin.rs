@@ -10,19 +10,18 @@ pub const BUILTIN_TYPE_COUNT: usize = 28;
 /*
     Closed semantic identity for every compiler-installed source-free type.
     Result is ordinary core-library data, not a source-free type.
-    Ordinals are the exact root-child slots installed by
-    [`builtin_type_symbols`]; names are diagnostic only.
+    Ordinals are the exact root-child slots installed by Stage 02; names are
+    diagnostic only.
 */
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum BuiltinTypeAtom {
     Bool,
     /*
-        A fixed-width integer is its sign and width, at every width. The
-        symbol table holds one `BuiltinType` symbol per carrier a compilation
-        names: eight have fixed root slots that published positions depend
-        on, the others are installed beside the program's declarations
-        (`SymbolTable::integer_type_symbol`). Either way the identity is this
-        carrier, never the slot or the spelling.
+        A fixed-width integer is its sign and width, at every width. Stage 02
+        seeds one `BuiltinType` symbol per carrier a compilation names: eight
+        have fixed root slots that published positions depend on, and other
+        widths are installed beside the program's declarations. Either way the
+        identity is this carrier, never the slot or the spelling.
     */
     Integer(FixedInteger),
     /* Pointer-width address, distinct from integer counts. */
@@ -324,41 +323,6 @@ impl BuiltinTypeAtom {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BuiltinType {
-    UInt,
-    Int,
-}
-
-impl BuiltinType {
-    pub fn from_name(name: &str) -> Option<Self> {
-        [Self::UInt, Self::Int]
-            .into_iter()
-            .find(|builtin_type| builtin_type.name() == name)
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::UInt => "UInt",
-            Self::Int => "Int",
-        }
-    }
-
-    /*
-        The atom's slot in the shared builtin type inventory. The two enums
-        must not keep separate copies of the slot number: the `usize`/`isize`
-        retirement shifted these positions once already, and the
-        builtin_type_ordinals_track_the_symbol_table unit test pins the
-        coupling to the symbol table.
-    */
-    pub fn ordinal(self) -> usize {
-        match self {
-            Self::UInt => BuiltinTypeAtom::UInt.ordinal(),
-            Self::Int => BuiltinTypeAtom::Int.ordinal(),
-        }
-    }
-}
-
 /*
     Closed semantic identity for the fixed `core::*` mathematical
     declarations (PROOF-CONTRACT-MIGRATION): the compiler-known universe and
@@ -459,15 +423,6 @@ impl FixedCoreDeclaration {
         }
     }
 }
-
-/*
-    Root-child seeds for the fixed `core::*` mathematical declarations, in
-    `FixedCoreDeclaration::ALL` order: installed immediately after the builtin
-    function slots so their positions are stable before any authored
-    declaration. `MathematicalDefinition` is their kind — they are the
-    vocabulary that surface elaborates, though no authored declaration backs
-    them.
-*/
 
 /*
     Mathematical members owned by a builtin carrier. Their child slots, not
