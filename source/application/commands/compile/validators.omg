@@ -105,6 +105,49 @@ public machine artifact_kind_for_profile(
     }
 }
 
+// Resolve the target-profile list passed into stage validator evaluation.
+// Portable `--emit-psi` without explicit `--target` flags evaluates targetless
+// (`count == 0`) so rows match `compile.rs` (`(stage ...)` without `(target ...)`).
+// Refused, unavailable, or out-of-range batch inputs fail closed (`0`).
+public machine resolve_validator_targets(
+    mode: |compile|::ProjectBuildModeKind,
+    targets: |compile|::RequestedTargets,
+    host_profile: u8,
+    out_profiles: @mutable [u8; 15]
+) -> u64
+    ensures result <= 15u64
+{
+    let outcome: u64 = match targets {
+        |compile|::RequestedTargets::Host ->
+            match mode in |compile|::ProjectBuildModeKind::EmitPsi || host_profile == |profile|::PROFILE_NONE {
+                true -> 0u64,
+                false -> {
+                    out_profiles[0u64] = host_profile;
+                    1u64
+                }
+            },
+        |compile|::RequestedTargets::Single { profile as single_profile } ->
+            match single_profile == |profile|::PROFILE_NONE {
+                true -> 0u64,
+                false -> {
+                    out_profiles[0u64] = single_profile;
+                    1u64
+                }
+            },
+        |compile|::RequestedTargets::Batch { count, profiles } ->
+            match count <= 15u64 {
+                true -> {
+                    $out_profiles = profiles;
+                    count
+                },
+                false -> 0u64
+            },
+        |compile|::RequestedTargets::Refused { .. } -> 0u64,
+        |compile|::RequestedTargets::Unavailable -> 0u64
+    };
+    outcome
+}
+
 public machine mode_reason_for_build(
     mode: |compile|::ProjectBuildModeKind,
     artifact_only: bool8,

@@ -414,6 +414,7 @@ public machine finish_build_arguments(
                     profile_arg_index: options.profile_arg_index,
                     has_psi_work_budget: options.has_psi_work_budget,
                     psi_work_budget: options.psi_work_budget,
+                    has_build_directories: options.build_dir_mapping_count > 0u64,
                     grants: options.grants,
                     verbose: options.verbose
                 }
@@ -443,8 +444,21 @@ public data ProjectBuildRequest [copy] {
     profile_arg_index: u64;
     has_psi_work_budget: bool8;
     psi_work_budget: u64;
+    has_build_directories: bool8;
     grants: BuildGrantState;
     verbose: bool8;
+}
+
+public machine validator_request_active(
+    request: ProjectBuildRequest
+) -> bool8 {
+    request.validator_mask != 0u8 || request.every_validator
+}
+
+public machine has_build_directory_grants(
+    request: ProjectBuildRequest
+) -> bool8 {
+    request.has_build_directories
 }
 
 // Caller-owned storage keeps the name bytes out of every recursive parse

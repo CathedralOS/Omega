@@ -323,7 +323,7 @@ public machine run_build(
                     blocks? report_refused_targets(names, request, errors, first, report_target, host_windows),
                 |compile|::RequestedTargets::Unavailable -> blocks? report_unavailable_targets(request, report_target, host_windows),
                 _ ->
-                    match request.validator_mask != 0u8 || request.every_validator {
+                    match |compile|::validator_request_active(request) {
                         true -> blocks? run_with_validators(request, targets, inputs, directories, argument, report_target, host_windows, start_ticks),
                         false ->
                             blocks? execute_project_for_targets(
@@ -456,21 +456,7 @@ machine run_with_validators(
     crashes? Abort
 {
     mutable target_profiles: [u8; 15];
-    let target_count: u64 = match targets {
-        |compile|::RequestedTargets::Host -> {
-            target_profiles[0u64] = |hosted|::HostTarget::profile();
-            1u64
-        },
-        |compile|::RequestedTargets::Single { profile as single_profile } -> {
-            target_profiles[0u64] = single_profile;
-            1u64
-        },
-        |compile|::RequestedTargets::Batch { count, profiles } -> {
-            target_profiles = profiles;
-            count
-        },
-        _ -> 0u64
-    };
+    let target_count: u64 = |validators|::resolve_validator_targets(request.mode, targets, |hosted|::HostTarget::profile(), @mutable target_profiles);
     let req: |sv|::StageValidatorRequest = |validators|::request_from_build(request);
     let mode: u8 = |validators|::mode_reason_for_build(request.mode, false, false);
     mutable rows: [|sv|::StageValidationRow; 45];
@@ -1442,10 +1428,11 @@ machine compile_batch_in_storage(
         },
         |build|::BatchAllocation::Ready { storage as owned } -> {
             mutable slabs: |build|::BatchStorage = move owned;
-            let built: |request_outcome|::CompilerRequestOutcome = match slabs.pages in |build|::BatchPages::Build && !blocks? |build|::install_directories(
-                    @mutable slabs.pages.buffers.directories,
-                    directories
-                ) {
+            let directories_failed: bool8 = match slabs.pages in |build|::BatchPages::Build {
+                true -> !(blocks? |build|::install_directories(@mutable slabs.pages.buffers.directories, directories)),
+                false -> false
+            };
+            let built: |request_outcome|::CompilerRequestOutcome = match directories_failed {
                 true -> {
                     |stderr|::ErrorConsole::write_line("omega: could not open the requested Build directories");
                     |request_outcome|::outcome_incomplete(|request_outcome|::exceeded_provision_none())

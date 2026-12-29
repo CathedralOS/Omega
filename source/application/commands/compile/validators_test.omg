@@ -568,3 +568,92 @@ public machine test_validator_report_file_formatting()
         @mutable msg_buf[..16u64]
     ).ok);
 }
+
+public machine test_resolve_validator_targets_emit_psi_and_host_twins()
+    satisfies CompileValidatorsTests::run
+    crashes? Trap
+{
+    mutable profiles: [u8; 15];
+    mutable rows: [|sv|::StageValidationRow; 6];
+    let every_only: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 0u8, every: true };
+
+    // Positive twin: portable --emit-psi with host default resolves targetless (count == 0)
+    // and produces 3 targetless inapplicable rows.
+    let psi_default_count: u64 = |validators|::resolve_validator_targets(
+        |compile|::ProjectBuildModeKind::EmitPsi,
+        |compile|::RequestedTargets::Host,
+        |profile|::PROFILE_LINUX_X64,
+        @mutable profiles
+    );
+    require_true(psi_default_count == 0u64);
+    let psi_out: |validators|::BridgeOutcome = |validators|::evaluate_build(
+        every_only,
+        @profiles[..],
+        psi_default_count,
+        |validators|::MODE_REASON_EMIT_PSI,
+        @mutable rows[..]
+    );
+    require_true(psi_out.status == |validators|::BRIDGE_OK && psi_out.row_count == 3u64 && !rows[0].has_target);
+
+    // Positive twin: explicit --target on --emit-psi preserves the named target.
+    let psi_explicit_count: u64 = |validators|::resolve_validator_targets(
+        |compile|::ProjectBuildModeKind::EmitPsi,
+        |compile|::RequestedTargets::Single { profile: |profile|::PROFILE_MACOS_ARM64 },
+        |profile|::PROFILE_LINUX_X64,
+        @mutable profiles
+    );
+    require_true(psi_explicit_count == 1u64 && profiles[0] == |profile|::PROFILE_MACOS_ARM64);
+
+    // Positive twin: --check with host default selects the hosted profile.
+    let check_host_count: u64 = |validators|::resolve_validator_targets(
+        |compile|::ProjectBuildModeKind::Check,
+        |compile|::RequestedTargets::Host,
+        |profile|::PROFILE_WINDOWS_X64,
+        @mutable profiles
+    );
+    require_true(check_host_count == 1u64 && profiles[0] == |profile|::PROFILE_WINDOWS_X64);
+
+    // Positive twin: batch targets preserve explicit count and sorted profiles.
+    mutable batch_in: [u8; 15];
+    batch_in[0] = |profile|::PROFILE_LINUX_ARM64;
+    batch_in[1] = |profile|::PROFILE_WINDOWS_X64;
+    let batch_count: u64 = |validators|::resolve_validator_targets(
+        |compile|::ProjectBuildModeKind::Build,
+        |compile|::RequestedTargets::Batch { count: 2u64, profiles: batch_in },
+        |profile|::PROFILE_LINUX_X64,
+        @mutable profiles
+    );
+    require_true(batch_count == 2u64 && profiles[0] == |profile|::PROFILE_LINUX_ARM64 && profiles[1] == |profile|::PROFILE_WINDOWS_X64);
+
+    // Fail-closed negative twins: PROFILE_NONE, Refused, Unavailable, and oversized batch return 0.
+    require_true(|validators|::resolve_validator_targets(
+        |compile|::ProjectBuildModeKind::Check,
+        |compile|::RequestedTargets::Host,
+        |profile|::PROFILE_NONE,
+        @mutable profiles
+    ) == 0u64);
+    require_true(|validators|::resolve_validator_targets(
+        |compile|::ProjectBuildModeKind::Build,
+        |compile|::RequestedTargets::Single { profile: |profile|::PROFILE_NONE },
+        |profile|::PROFILE_LINUX_X64,
+        @mutable profiles
+    ) == 0u64);
+    require_true(|validators|::resolve_validator_targets(
+        |compile|::ProjectBuildModeKind::Build,
+        |compile|::RequestedTargets::Refused { errors: 1u64, first: 1u8 },
+        |profile|::PROFILE_LINUX_X64,
+        @mutable profiles
+    ) == 0u64);
+    require_true(|validators|::resolve_validator_targets(
+        |compile|::ProjectBuildModeKind::Build,
+        |compile|::RequestedTargets::Unavailable,
+        |profile|::PROFILE_LINUX_X64,
+        @mutable profiles
+    ) == 0u64);
+    require_true(|validators|::resolve_validator_targets(
+        |compile|::ProjectBuildModeKind::Build,
+        |compile|::RequestedTargets::Batch { count: 16u64, profiles: batch_in },
+        |profile|::PROFILE_LINUX_X64,
+        @mutable profiles
+    ) == 0u64);
+}
