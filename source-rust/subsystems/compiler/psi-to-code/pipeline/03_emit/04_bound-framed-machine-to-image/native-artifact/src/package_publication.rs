@@ -1,5 +1,5 @@
 // We stage, validate, install, and replay macOS `.app` application bundles
-// (`publish_macos_application_package`) and issue self-verifying
+// (`publish_apple_application_package`) and issue self-verifying
 // `NativePackagePublicationReceipt` records. Before touching the destination
 // bundle, we verify the executable's container digest and Mach-O `CodeDirectory`
 // identifier, stage the exact two-file tree (`Contents/Info.plist` and
@@ -350,23 +350,6 @@ pub fn apple_executable_leaf(platform: target::MachoPlatform, name: &str) -> Pat
     } else {
         Path::new("Contents").join("MacOS").join(name)
     }
-}
-
-pub fn publish_macos_application_package(
-    build_dir: &Path,
-    application_name: &str,
-    application_identifier: &target::ApplicationIdentifier,
-    executable_bytes: image::ImageBytes,
-    executable_container_digest: ExecutableContainerDigest,
-) -> Result<NativePackagePublicationReceipt, String> {
-    publish_apple_application_package(
-        target::MachoPlatform::Macos,
-        build_dir,
-        application_name,
-        application_identifier,
-        executable_bytes,
-        executable_container_digest,
-    )
 }
 
 pub fn publish_apple_application_package(

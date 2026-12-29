@@ -1,26 +1,5 @@
-// We drive selected-instruction optimization (`optimize_selected_instructions`)
-// and publish the resulting `SelectedBody` (plus an optional `RetainedSelection`
-// snapshot when the caller requests replay inputs). Execution runs in three
-// ordered phases:
-// 1. Baseline normalization (`normalize_baseline_simd`,
-//    `normalize_baseline_addressing`) followed by structural rewrites
-//    (`run_structural_rewrites`, including `aegraph` region optimization and
-//    inlining), after which `verify_selected_plan_invariants` checks the whole
-//    plan once.
-// 2. Mandatory liveness (`stage_optimized_liveness`) and live-range
-//    (`stage_optimized_live_ranges`) analysis. If no catalog slice is selected,
-//    we publish immediately with zero extra passes.
-// 3. Single-phase catalog fixed point (`SelectedLowering` or `PreAllocation`),
-//    which stages allocation legality, runs the selected rewrite slice, restages
-//    the run's validated analyses without recomputing them (`RewrittenProgram::restage`),
-//    and checks only the delta invariants against the pre-slice plan.
-
-// We allow at most one executable catalog phase per invocation and leave
-// compatible runtime recovery to register allocation. Specialized recovery
-// requires its own staging. Whenever a rewrite mutates a function
-// body, the rewrite invalidates that machine's
-// `VirtualRegisterId`-keyed `selected_value_ranges` while leaving untouched
-// machines' ranges intact so stale register IDs can never be misread downstream.
+// PreparedSelectedOptimization coordinates per-function normalization,
+// rewrites, liveness and legality analysis for streamed allocation.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
@@ -46,38 +25,29 @@ pub use optimization_output::SelectedInstructionOptimizationError;
 pub use selected_rewrites::StructuralRewriteError;
 pub use selected_rewrites::vector_promotion::simd_lowering_verifier;
 
+use crate::selected_rewrites::structural_rewrites::is_structural;
 #[cfg(test)]
 use crate::selected_rewrites::structural_rewrites::run_structural_rewrites;
-use crate::selected_rewrites::structural_rewrites::{
-    is_structural, run_structural_rewrites_in_place,
-};
 use crate::selected_rewrites::{
-    CompactLiveRangeStageError, SELECTED_STAGE_RULE_CATALOG, SelectedOptimizationInput,
-    SelectedProgramView, SelectedStageRuleRows, run_pre_allocation_optimizations,
-    run_selected_lowering_optimizations, stage_optimized_live_ranges,
-    stage_optimized_live_ranges_compact, stage_optimized_liveness,
+    SELECTED_STAGE_RULE_CATALOG, SelectedOptimizationInput, SelectedProgramView,
+    SelectedStageRuleRows,
+};
+#[cfg(test)]
+use crate::selected_rewrites::{
+    run_pre_allocation_optimizations, run_selected_lowering_optimizations,
+    stage_optimized_live_ranges, stage_optimized_liveness,
 };
 use optimization_core::{OptimizationExecutionPhase, OptimizationSelections};
 pub use selected_instruction_analyses::loop_optimization::probe_diagnostics::LoopFeatureProbeDiagnostic;
 use selected_instruction_analyses::loop_optimization::probe_diagnostics::diagnose_loop_feature_probes;
 use selected_instruction_analyses::{
-    AllocatorAvailabilityRequirement, PreparedAllocationLegality, SelectedOptimizationRecord,
-    SelectedProgramRef, StagedOptimizedAllocationLegality, ValidatedAllocationLegality,
-    ValidatedLiveRanges, ValidatedLiveness, admit_optimized_allocation_legality,
-    admit_optimized_live_ranges, admit_optimized_liveness, publish_legality, publish_live_ranges,
-    stage_optimized_allocation_legality_for_recovery,
+    AllocatorAvailabilityRequirement, SelectedOptimizationRecord, SelectedProgramRef,
+    StagedOptimizedAllocationLegality, ValidatedAllocationLegality, ValidatedLiveRanges,
+    ValidatedLiveness, admit_optimized_allocation_legality, admit_optimized_live_ranges,
+    admit_optimized_liveness,
 };
 pub use selected_instructions::RetainedSelection;
 use selected_instructions::SelectedProgram;
-
-/// The allocation handoff and, on explicit request, the inputs for independent replay.
-pub struct OptimizedSelection {
-    pub program: selected_body::SelectedBody,
-    pub replay: Option<std::sync::Arc<RetainedSelection>>, // Populated only when `body.retains_stage_inputs()` is true.
-    /// Runtime feature probes that survive optimization inside loops. Populated only on the
-    /// same explicit request as `replay` (`body.retains_stage_inputs()`); empty otherwise.
-    pub loop_feature_probe_diagnostics: Vec<LoopFeatureProbeDiagnostic>,
-}
 
 /// Report runtime `CpuFeatureProbe` instructions that remain inside reachable loops of an
 /// optimized plan, after target-policy folding. Folded probes and probes outside loops
@@ -86,215 +56,6 @@ pub fn loop_feature_probe_diagnostics(
     plan: &selected_instructions::SelectedInstructionPlan,
 ) -> Vec<LoopFeatureProbeDiagnostic> {
     diagnose_loop_feature_probes(plan)
-}
-
-/// A caller must supply the result issued by instruction selection.
-///
-/// ```compile_fail,E0308
-/// fn bypass(bare: selected_instruction_analyses::SelectedOptimizationInput) {
-///     let _ = selected_instructions_to_selected_instructions::optimize_selected_instructions(bare);
-/// }
-/// ```
-///
-/// ```compile_fail,E0308
-/// fn bypass_parts(parts: selected_instruction_body::SelectedInstructionParts) {
-///     let _ = selected_instructions_to_selected_instructions::optimize_selected_instructions(parts);
-/// }
-/// ```
-pub fn optimize_selected_instructions(
-    selected: selected_instruction_body::SelectedInstructionBody,
-) -> Result<OptimizedSelection, SelectedInstructionOptimizationError> {
-    let selected_instruction_body::SelectedInstructionParts {
-        body,
-        mut program,
-        custody,
-        register_environment,
-        selections,
-        budget_per_pass,
-    } = selected.into_parts();
-    #[cfg(feature = "dag-bytes")]
-    let census = aegraph::byte_sites::Stage::begin(&program.plan);
-    let initial_plan = body
-        .retains_stage_inputs()
-        .then(|| std::sync::Arc::clone(&program.plan));
-    let after_simd = initial_plan.map(|initial| (initial, std::sync::Arc::clone(&program.plan)));
-    crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
-        &mut program,
-        &register_environment,
-        &selections,
-    )
-    .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
-    let retained =
-        after_simd.map(|(initial, simd)| (initial, simd, std::sync::Arc::clone(&program.plan)));
-    let mut record = SelectedOptimizationRecord::default();
-    if run_structural_rewrites_in_place(
-        &mut program.plan,
-        custody,
-        &register_environment,
-        &selections,
-    )
-    .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?
-    {
-        record.selected_lowering_output = Some(
-            selected_instructions::SelectedInstructionPlanHandle::of(&program.plan),
-        );
-    }
-    selected_instructions::verify_selected_plan_invariants(&program.plan)
-        .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
-    // Only retain the pre-rewrite plan when an explicit stage replay or dag-bytes
-    // census needs it; ordinary builds verify the rewritten plan directly so
-    // pre-optimization `SelectedInstructionPlan` pages are not pinned during rewrites.
-    let retain_verified_input = retained.is_some() || cfg!(feature = "dag-bytes");
-    let verified_input_plan = retain_verified_input.then(|| std::sync::Arc::clone(&program.plan));
-    let input = SelectedOptimizationInput {
-        program,
-        custody,
-        register_environment,
-        selections,
-        budget_per_pass,
-        record,
-    };
-    let retains_inputs = retained.is_some();
-    let ranges = if retains_inputs {
-        let liveness = stage_optimized_liveness(input)
-            .map_err(SelectedInstructionOptimizationError::Liveness)?;
-        stage_optimized_live_ranges(liveness)
-            .map_err(SelectedInstructionOptimizationError::LiveRanges)?
-    } else {
-        stage_optimized_live_ranges_compact::<optimization_core::function_ranges::SingleRange>(
-            input,
-        )
-        .map_err(|error| match error {
-            CompactLiveRangeStageError::Liveness(error) => {
-                SelectedInstructionOptimizationError::Liveness(error)
-            }
-            CompactLiveRangeStageError::LiveRanges(error) => {
-                SelectedInstructionOptimizationError::LiveRanges(error)
-            }
-        })?
-    };
-    let publish = |facts: selected_body::SelectedFactsParts| {
-        let loop_feature_probe_diagnostics = if retains_inputs {
-            diagnose_loop_feature_probes(&facts.selected.plan)
-        } else {
-            Vec::new()
-        };
-        let replay = retained.map(|(initial_plan, after_simd, post_baseline_plan)| {
-            std::sync::Arc::new(RetainedSelection {
-                selected: initial_plan,
-                after_simd,
-                after_addressing: post_baseline_plan,
-                after_structural: std::sync::Arc::clone(
-                    verified_input_plan
-                        .as_ref()
-                        .expect("retained selection keeps verified input plan"),
-                ),
-                optimized: std::sync::Arc::clone(&facts.selected.plan),
-            })
-        });
-        Ok(OptimizedSelection {
-            loop_feature_probe_diagnostics,
-            program: selected_body::SelectedBody::new(
-                selected_body::issuer::SELECTED_BODY,
-                body,
-                facts,
-            ),
-            replay,
-        })
-    };
-    let selections = ranges.selections();
-    if !has_executed_selections(selections) {
-        #[cfg(feature = "dag-bytes")]
-        census.finish(
-            verified_input_plan
-                .as_ref()
-                .expect("dag-bytes keeps verified input plan"),
-        );
-        return publish(publish_live_ranges(ranges));
-    }
-    if !compatible_allocation_recovery(selections) {
-        return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
-    }
-    let mut executed = executed_slice_phases().filter(|phase| slice_selected(selections, *phase));
-    let phase = executed
-        .next()
-        .expect("executed selections exist past the identity check");
-    if executed.next().is_some() {
-        return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
-    }
-    let availability = availability_for_phase(phase)?;
-    let legality = match stage_optimized_allocation_legality_for_recovery::<
-        optimization_core::function_ranges::SingleRange,
-    >(ranges, availability)
-    .map_err(SelectedInstructionOptimizationError::Legality)?
-    {
-        PreparedAllocationLegality::Ready(legality) => legality,
-        PreparedAllocationLegality::NoCandidateViews { ranges, .. } => {
-            // These rewrites require legal views. Preserve the unmodified live ranges
-            // so allocation must split or spill the conflicting range before emission.
-            #[cfg(feature = "dag-bytes")]
-            census.finish(
-                verified_input_plan
-                    .as_ref()
-                    .expect("dag-bytes keeps verified input plan"),
-            );
-            let mut facts = publish_live_ranges(ranges);
-            // A phase with no admissible rewrite ends at its input plan. Record the
-            // exact handle without claiming a transformation or issuing legality.
-            let output =
-                selected_instructions::SelectedInstructionPlanHandle::of(&facts.selected.plan);
-            match phase {
-                OptimizationExecutionPhase::SelectedLowering => {
-                    facts.history.selected_lowering_output = Some(output)
-                }
-                OptimizationExecutionPhase::PreAllocation => {
-                    facts.history.pre_allocation_output = Some(output)
-                }
-                OptimizationExecutionPhase::Psi
-                | OptimizationExecutionPhase::TargetOperations
-                | OptimizationExecutionPhase::AllocationRecovery
-                | OptimizationExecutionPhase::PostAllocationMachine
-                | OptimizationExecutionPhase::FunctionRelativeLayout => {
-                    return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
-                }
-            }
-            return publish(facts);
-        }
-    };
-    let current = match phase {
-        OptimizationExecutionPhase::SelectedLowering => {
-            let run = run_selected_lowering_optimizations(legality)
-                .map_err(SelectedInstructionOptimizationError::Rewrite)?;
-            run.current()
-                .restage(run.source_legality_stage(), run.record())?
-        }
-        OptimizationExecutionPhase::PreAllocation => {
-            let run = run_pre_allocation_optimizations(legality)
-                .map_err(SelectedInstructionOptimizationError::PreAllocation)?;
-            run.rewritten()
-                .restage(run.source_legality_stage(), run.record())?
-        }
-        OptimizationExecutionPhase::Psi
-        | OptimizationExecutionPhase::TargetOperations
-        | OptimizationExecutionPhase::AllocationRecovery
-        | OptimizationExecutionPhase::PostAllocationMachine
-        | OptimizationExecutionPhase::FunctionRelativeLayout => {
-            return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
-        }
-    };
-    if let Some(baseline) = verified_input_plan.as_ref() {
-        selected_instructions::verify_selected_plan_invariants_delta(
-            current.selected().selected_plan(),
-            baseline,
-        )
-        .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
-    } else {
-        selected_instructions::verify_selected_plan_invariants(current.selected().selected_plan())
-            .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
-    }
-    #[cfg(feature = "dag-bytes")]
-    census.finish(current.selected().selected_plan());
-    publish(publish_legality(current))
 }
 
 /// The program a rewrite run ended with and the analyses the run validated

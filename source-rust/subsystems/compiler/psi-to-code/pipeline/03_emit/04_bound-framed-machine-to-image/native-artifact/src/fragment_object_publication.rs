@@ -177,21 +177,6 @@ pub fn publish_fragment_object(
     Ok(PublishedFragmentObject { object, runtime })
 }
 
-/// Prepare the independently issued body for image composition.
-///
-/// ```compile_fail,E0308
-/// fn substitute_view(view: published_object::ObjectPublication) {
-///     let _ = native_artifact::emit_fragment_object(view);
-/// }
-/// ```
-pub fn emit_fragment_object(
-    issued: published_object::PublishedFunctionObject,
-) -> Result<FragmentObjectProjection, Vec<Diagnostic>> {
-    let object = image_emission::prepare_object_for_image(issued)
-        .map_err(|error| native_artifact_error("fragment object publication", error))?;
-    Ok(FragmentObjectProjection { object })
-}
-
 pub fn emit_streamed_fragment_object(
     issued: published_object::PublishedFunctionObject,
     projections: Vec<image_emission::StreamedFunctionProjection>,

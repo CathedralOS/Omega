@@ -51,9 +51,14 @@ fn signed_executable_for(
         kind: native_object::SymbolKind::Function,
         ..Default::default()
     });
-    image_macho::emit_macho_executable_signed(image, identifier)
-        .expect("emit signed fixture")
-        .bytes
+    image_macho::emit_macho_program_for_platform(
+        image,
+        Some(identifier),
+        0,
+        target::MachoPlatform::Macos,
+    )
+    .expect("emit signed fixture")
+    .bytes
 }
 
 fn signed_executable(identifier: &str) -> image::ImageBytes {
@@ -79,7 +84,8 @@ fn package_publication_is_deterministic_and_binds_the_signed_identifier() {
             signed_executable_for(target, ret_instruction.clone(), identifier.as_str());
         let digest = executable_container_digest(&executable);
         let publish = || {
-            publish_macos_application_package(
+            publish_apple_application_package(
+                target::MachoPlatform::Macos,
                 &directory.0,
                 "window_test",
                 &identifier,
@@ -160,7 +166,8 @@ fn invalid_identity_paths_and_staging_leave_the_previous_package_untouched() {
     fs::write(previous.join("previous"), b"retained").unwrap();
     let wrong_identifier = target::ApplicationIdentifier::new(b"org.other").unwrap();
     assert!(
-        publish_macos_application_package(
+        publish_apple_application_package(
+            target::MachoPlatform::Macos,
             &directory.0,
             "window_test",
             &identifier,
@@ -170,7 +177,8 @@ fn invalid_identity_paths_and_staging_leave_the_previous_package_untouched() {
         .is_err()
     );
     assert!(
-        publish_macos_application_package(
+        publish_apple_application_package(
+            target::MachoPlatform::Macos,
             &directory.0,
             "window_test",
             &wrong_identifier,
@@ -187,7 +195,8 @@ fn invalid_identity_paths_and_staging_leave_the_previous_package_untouched() {
         "bad\\name",
     ] {
         assert!(
-            publish_macos_application_package(
+            publish_apple_application_package(
+                target::MachoPlatform::Macos,
                 &directory.0,
                 name,
                 &identifier,

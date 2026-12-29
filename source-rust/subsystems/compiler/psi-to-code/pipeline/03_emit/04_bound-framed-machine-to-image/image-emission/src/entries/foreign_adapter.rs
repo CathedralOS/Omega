@@ -128,8 +128,14 @@ pub fn emit_native_foreign_adapter(
     }
     .into_image();
     let entry = image.symbol_table.entry_symbol;
-    let emitted = emit_shared_function_container(image, entry, export_commitment, name)
-        .map_err(|(_, diagnostic)| diagnostic);
+    let emitted = emit_shared_function_container(
+        image,
+        entry,
+        export_commitment,
+        name,
+        Some(locator.target()),
+    )
+    .map_err(|(_, diagnostic)| diagnostic);
     match emitted {
         Ok(container) => Ok(NativeForeignAdapterImage {
             bridge,

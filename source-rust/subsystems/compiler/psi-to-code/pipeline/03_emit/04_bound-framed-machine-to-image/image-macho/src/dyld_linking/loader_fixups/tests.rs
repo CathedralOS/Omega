@@ -76,7 +76,9 @@ fn bind_stream_rejects_noncanonical_malformed_and_oob_uleb_ordinals() {
         owned_locators.push((index * 8, install_name, bind_symbol));
     }
 
-    let output = crate::emit_macho_executable(image).expect("17-dylib Mach-O image emits");
+    let output =
+        crate::emit_macho_program_for_platform(image, None, 0, target::MachoPlatform::Macos)
+            .expect("17-dylib Mach-O image emits");
     let pointers: Vec<MachoImportPointer<'_>> = owned_locators
         .iter()
         .map(|(data_offset, install_name, symbol)| MachoImportPointer {

@@ -974,8 +974,36 @@ fn batched_emission_preserves_rows_and_rejects_missing_instructions_in_order() {
     let physical = isa_x86_64::validated_x86_64_physical_register_model();
     let (functions, plan) = emission_fixture(65, 8);
     let frame = Arc::new(machine_code::test_support::placeholder_frame_plan(vec![]));
-    let encode = || super::super::encode_functions(&functions, &plan, physical, &frame).unwrap();
-    let mut encoding = Arc::new(encode());
+    let mut worker = super::super::batch_encoder::WorkerBatchState::new(8);
+    let snapshots: Vec<_> = functions
+        .iter()
+        .zip(plan.functions().iter())
+        .map(|(function, machine)| {
+            let counts = worker
+                .encode_single_function(
+                    plan.target,
+                    true,
+                    false,
+                    function,
+                    &machine,
+                    None,
+                    physical,
+                )
+                .unwrap();
+            (counts, worker.snapshot_function_encoding())
+        })
+        .collect();
+    assert_eq!(snapshots.len(), functions.len());
+    let mut encoding = Arc::new(
+        crate::streaming::assemble_audit_encoding(
+            &plan,
+            &frame,
+            snapshots
+                .iter()
+                .map(|(counts, (rows, store))| (*counts, rows.as_slice(), store)),
+        )
+        .unwrap(),
+    );
     let input = machine_code::layout_requirements::EncodedLayoutRequirements {
         machine: encoding.machine.clone(),
         selected: selected_instructions::SelectedInstructionPlanHandle::of(&plan.selected),

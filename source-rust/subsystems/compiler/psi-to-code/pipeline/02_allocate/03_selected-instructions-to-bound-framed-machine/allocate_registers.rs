@@ -1,25 +1,6 @@
-// Orchestrates register allocation, post-allocation lowering, and physical
-// frame planning for `selected-instructions-to-bound-framed-machine`.
-//
-// `stage_register_allocation` unpacks a `SelectedBody` (which carries its
-// `SelectedOptimizationRecord` as evidence of preceding rewrites), projects the
-// `AllocationRecovery` phase to look up the selected recovery catalog entry,
-// and prepares allocation legality under the register availability that entry
-// requires (reusing the preceding analysis only when its availability matches,
-// and otherwise re-deriving legality from unchanged live ranges). It then runs
-// the procedure named by the recovery rule — plain runtime-recovery assignment
-// when nothing is selected, fixed-view copies, pressure rematerialization, or
-// no-candidate-views recovery — each falling back to runtime spilling under
-// remaining register pressure. Finally, `RetainedAllocation::admit` and
-// `publish` verify the allocation, lower post-allocation machine instructions,
-// and call `plan_function_frame` -> `frame_instructions` to plan callee-save
-// storage, target frame layout, and entry/exit frame protocols.
-//
-// Scope boundary: this stage consumes already-selected instructions (including
-// identity rewrites) and stops at `FramedNativeBody` / `PhysicalFrameProgram`,
-// physical emission facts (`PhysicalEmissionFactsCapture`), and entry stack
-// projections (`EntryStackProgramPlanning`). It does not select instructions or
-// encode final object bytes; see `wiki/spec/build/optimizations.md#phase-and-product-boundaries`.
+// PreparedAllocationSession allocates and frames each optimized function.
+// After workers join, the session publishes the physical program and any
+// retained allocation and machine evidence needed for independent audits.
 
 //! Internal frame planning and physical projection modules are private:
 //! ```compile_fail,E0603
@@ -116,10 +97,7 @@ use crate::allocation::{
     OptimizedRegisterHomeCustodyError, OptimizedSelectedReanalysisError,
 };
 use allocation::AllocationAdmissionError;
-use allocation::{
-    assign_with_runtime_recovery, fixed_view_allocation, pressure_rematerialization_allocation,
-    recover_without_candidate_views,
-};
+
 use frame_admission::frame_layout::{
     NonAuthoritativeCalleeSaveStorageError, NonAuthoritativeCalleeSaveStoragePolicy,
     TargetFrameLayoutError, TargetFrameLayoutPolicy,
@@ -128,12 +106,10 @@ use frame_admission::frame_protocol::TargetFrameProtocolEncodingError;
 use frame_layout::{stage_non_authoritative_callee_save_storage, stage_target_frame_layout};
 use frame_protocol::plan_target_frame_protocols;
 use machine_code::TargetFrameProtocolEncodingPolicy;
-use optimization_core::OptimizationExecutionPhase;
+
 use post_allocation_machine::PostAllocationMachineProgram;
 use selected_instruction_analyses::{
-    AllocationRecoveryRule, AllocationRecoveryRuleCatalogError,
-    OptimizedAllocationLegalityCustodyError, PreparedAllocationLegality,
-    prepare_allocation_legality_for_recovery, selected_allocation_recovery,
+    AllocationRecoveryRuleCatalogError, OptimizedAllocationLegalityCustodyError,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -339,93 +315,6 @@ fn frame_instructions(
 pub mod test_support {
     pub use crate::image_origins::capture as capture_image_origins;
     pub use crate::physical_facts::port_writes_for_function;
-}
-
-/// Allocation consumes the completed rewrite, including an identity rewrite.
-///
-/// ```compile_fail,E0308
-/// fn bypass(bare: selected_body::SelectedFactsParts) {
-///     let _ = selected_instructions_to_bound_framed_machine::stage_register_allocation(bare);
-/// }
-/// ```
-pub fn stage_register_allocation(
-    input: selected_body::SelectedBody,
-) -> Result<AllocationResult, RegisterAllocationError> {
-    allocate::<optimization_core::function_ranges::SingleRange>(input)
-}
-
-fn allocate<Workers: optimization_core::function_ranges::FunctionRanges>(
-    input: selected_body::SelectedBody,
-) -> Result<AllocationResult, RegisterAllocationError> {
-    let (body, facts) = input.into_parts();
-    let phase = facts
-        .parts()
-        .selections
-        .project_phase(OptimizationExecutionPhase::AllocationRecovery);
-    let recovery =
-        selected_allocation_recovery(&phase).map_err(RegisterAllocationError::RecoveryCatalog)?;
-    let rule = recovery.map(|entry| entry.rule());
-    let search = match rule {
-        Some(
-            AllocationRecoveryRule::RuntimeSearch(search)
-            | AllocationRecoveryRule::PressureRematerialization { search, .. },
-        ) => search,
-        None | Some(AllocationRecoveryRule::FixedViewCopies(_)) => Default::default(),
-    };
-    // Only plain assignment goes straight to runtime recovery on pressure.
-    // Interprocedural allocation places a caller by what its callees use, so a
-    // function cannot be tested alone.
-    let recovers_on_pressure = match rule {
-        None | Some(AllocationRecoveryRule::RuntimeSearch(_)) => !search.ipra,
-        Some(
-            AllocationRecoveryRule::FixedViewCopies(_)
-            | AllocationRecoveryRule::PressureRematerialization { .. },
-        ) => false,
-    };
-    let prepared = prepare_allocation_legality_for_recovery::<Workers>(
-        facts,
-        recovery.map(|entry| entry.availability()),
-        |function| recovers_on_pressure && allocation::exceeds_registers(function),
-    )
-    .map_err(RegisterAllocationError::Legality)?;
-    let retain_liveness = body.retains_stage_inputs();
-    let staged = match prepared {
-        PreparedAllocationLegality::Ready(legality) => match rule {
-            None | Some(AllocationRecoveryRule::RuntimeSearch(_)) => {
-                assign_with_runtime_recovery(legality, search, retain_liveness)?
-            }
-            Some(AllocationRecoveryRule::FixedViewCopies(policy)) => {
-                fixed_view_allocation(legality, policy, retain_liveness)?
-            }
-            Some(AllocationRecoveryRule::PressureRematerialization {
-                search,
-                choice,
-                classification,
-                rematerialization,
-            }) => pressure_rematerialization_allocation(
-                legality,
-                search,
-                choice,
-                classification,
-                rematerialization,
-                retain_liveness,
-            )?,
-        },
-        PreparedAllocationLegality::NoCandidateViews {
-            ranges,
-            availability,
-            cached_legality,
-        } => recover_without_candidate_views(
-            ranges,
-            availability,
-            cached_legality,
-            search,
-            retain_liveness,
-        )?,
-    };
-    let retained = RetainedAllocation::admit(staged, phase.selections().as_slice().into(), body)
-        .map_err(RegisterAllocationError::Admission)?;
-    retained.publish()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

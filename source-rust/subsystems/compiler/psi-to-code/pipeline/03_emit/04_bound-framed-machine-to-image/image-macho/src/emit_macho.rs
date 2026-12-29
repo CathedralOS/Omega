@@ -1,7 +1,7 @@
 // We emit position-independent (PIE), ad-hoc code-signed, dyld-linked Mach-O
-// `MH_EXECUTE` executables (`emit_macho_executable`, `emit_macho_executable_signed`)
-// and `MH_DYLIB` shared components (`emit_macho_shared_component`,
-// `emit_macho_foreign_shared_library`) for macOS AArch64 and x86-64.
+// `MH_EXECUTE` executables (`emit_macho_program_for_platform`)
+// and `MH_DYLIB` shared components (`emit_macho_shared_component_for_platform`,
+// `emit_macho_foreign_shared_library_for_platform`) for macOS AArch64 and x86-64.
 // Executables map a 4 GiB unmapped `__PAGEZERO` segment below
 // `MACHO_EXECUTABLE_BASE = 0x1_0000_0000`, align loader segments to the ISA
 // page size (16 KiB on AArch64, 4 KiB on x86-64), bind all imported symbols
@@ -53,8 +53,7 @@ mod shared_component;
 pub use shared_component::{
     MachoComponentExport, MachoForeignSharedLibraryEmissionError, MachoForeignSharedLibraryImage,
     MachoSharedComponentEmissionError, MachoSharedComponentImage,
-    emit_macho_foreign_shared_library, emit_macho_foreign_shared_library_for_platform,
-    emit_macho_shared_component, emit_macho_shared_component_for_platform,
+    emit_macho_foreign_shared_library_for_platform, emit_macho_shared_component_for_platform,
 };
 mod code_signature;
 pub use code_signature::code_signature_identifier;
@@ -90,26 +89,6 @@ use dyld_linking::rebases::macho_rebase_info_for_segment;
 use isa::MachoIsa;
 
 const OMEGA_EXECUTABLE_LEAF: &str = "omega-program";
-
-pub fn emit_macho_executable(image: FinalImage) -> Result<ExecutableImageOutput, Diagnostic> {
-    emit_macho_executable_signed(image, OMEGA_EXECUTABLE_LEAF)
-}
-
-pub fn emit_macho_executable_signed(
-    image: FinalImage,
-    code_signature_identifier: &str,
-) -> Result<ExecutableImageOutput, Diagnostic> {
-    emit_macho_program(image, Some(code_signature_identifier), 0)
-}
-
-/// Finalize the stack request before hashing the load commands.
-pub fn emit_macho_program(
-    image: FinalImage,
-    identifier: Option<&str>,
-    stack_size: u64,
-) -> Result<ExecutableImageOutput, Diagnostic> {
-    emit_macho_program_for_platform(image, identifier, stack_size, target::MachoPlatform::Macos)
-}
 
 /// Finalize the stack request and emit a Mach-O executable for `platform`.
 pub fn emit_macho_program_for_platform(

@@ -110,8 +110,13 @@ fn emitted_bss_matches_relocated_storage_and_writable_segment() {
         (0, 24, 16),
         (0, 0x8000, 0x10000),
     ] {
-        let output = super::emit_macho_executable(storage_image(data_size, bss_size, alignment))
-            .expect("emit storage image");
+        let output = super::emit_macho_program_for_platform(
+            storage_image(data_size, bss_size, alignment),
+            None,
+            0,
+            target::MachoPlatform::Macos,
+        )
+        .expect("emit storage image");
         let text = segment(&output.bytes, b"__TEXT\0\0\0\0\0\0\0\0\0\0");
         let text_offset = word(text, 72 + 48) as usize;
         assert_eq!(
@@ -162,7 +167,13 @@ fn main_stack_rounds_once_and_validation_requires_the_planned_size() {
     assert_eq!(target.macho_stack_size(last), Some(0));
     assert_eq!(target.macho_stack_size(last + 1), Some(8_454_144));
     assert_eq!(target.macho_stack_size(u64::MAX), None);
-    let output = super::emit_macho_program(storage_image(0, 0, 16), None, 8_454_144).unwrap();
+    let output = super::emit_macho_program_for_platform(
+        storage_image(0, 0, 16),
+        None,
+        8_454_144,
+        target::MachoPlatform::Macos,
+    )
+    .unwrap();
     assert!(
         validate_mapping(&output).is_err(),
         "a nondefault reserve must match the plan"
@@ -172,8 +183,13 @@ fn main_stack_rounds_once_and_validation_requires_the_planned_size() {
 
 #[test]
 fn x86_64_emission_writes_intel_cpu_fields_and_four_kib_pages() {
-    let output =
-        super::emit_macho_executable(x86_64_storage_image(13, 24, 16)).expect("emit x86-64");
+    let output = super::emit_macho_program_for_platform(
+        x86_64_storage_image(13, 24, 16),
+        None,
+        0,
+        target::MachoPlatform::Macos,
+    )
+    .expect("emit x86-64");
     assert_eq!(output.format.as_ref(), "mach-o-x86_64-executable");
     assert_eq!(word(&output.bytes, 0), 0xfeed_facf);
     assert_eq!(word(&output.bytes, 4), 0x0100_0007, "CPU_TYPE_X86_64");
@@ -199,9 +215,13 @@ fn x86_64_loader_mapping_accepts_storage_variations() {
         (13, 0x4000, 0x4000),
         (0, 0x8000, 0x10000),
     ] {
-        let output =
-            super::emit_macho_executable(x86_64_storage_image(data_size, bss_size, alignment))
-                .expect("emit x86-64 storage variation");
+        let output = super::emit_macho_program_for_platform(
+            x86_64_storage_image(data_size, bss_size, alignment),
+            None,
+            0,
+            target::MachoPlatform::Macos,
+        )
+        .expect("emit x86-64 storage variation");
         validate_x86_64_mapping(&output).expect("exact x86-64 loader mapping");
     }
 }
@@ -230,7 +250,9 @@ fn x86_64_loader_mapping_accepts_eager_import_storage() {
         imported,
         RelocationKind::X86_64Relative32,
     );
-    let output = super::emit_macho_executable(image).expect("emit x86-64 eager import");
+    let output =
+        super::emit_macho_program_for_platform(image, None, 0, target::MachoPlatform::Macos)
+            .expect("emit x86-64 eager import");
     validate_x86_64_mapping(&output).expect("x86-64 eager import loader mapping");
     let thunk = output
         .executable_regions
@@ -253,7 +275,9 @@ fn x86_64_loader_mapping_accepts_eager_import_storage() {
 #[test]
 fn macho_emission_refuses_a_target_off_the_two_supported_diagonals() {
     let elf = storage_image_for(target::NativeTarget::linux_x64(), vec![0xc3], 0, 0, 1);
-    assert!(super::emit_macho_executable(elf).is_err());
+    assert!(
+        super::emit_macho_program_for_platform(elf, None, 0, target::MachoPlatform::Macos).is_err()
+    );
 }
 
 #[test]
@@ -267,8 +291,13 @@ fn loader_mapping_accepts_storage_variations() {
         (13, 0x4000, 0x4000),
         (0, 0x8000, 0x10000),
     ] {
-        let output = super::emit_macho_executable(storage_image(data_size, bss_size, alignment))
-            .expect("emit storage variation");
+        let output = super::emit_macho_program_for_platform(
+            storage_image(data_size, bss_size, alignment),
+            None,
+            0,
+            target::MachoPlatform::Macos,
+        )
+        .expect("emit storage variation");
         validate_mapping(&output).expect("exact loader mapping");
     }
 }
@@ -296,15 +325,22 @@ fn loader_mapping_accepts_eager_import_storage() {
             imported,
             RelocationKind::Aarch64Branch26,
         );
-        let output = super::emit_macho_executable(image).expect("emit eager import");
+        let output =
+            super::emit_macho_program_for_platform(image, None, 0, target::MachoPlatform::Macos)
+                .expect("emit eager import");
         validate_mapping(&output).expect("eager import loader mapping");
     }
 }
 
 #[test]
 fn loader_mapping_rejects_segment_and_zero_fill_corruption() {
-    let original =
-        super::emit_macho_executable(storage_image(13, 24, 16)).expect("emit storage image");
+    let original = super::emit_macho_program_for_platform(
+        storage_image(13, 24, 16),
+        None,
+        0,
+        target::MachoPlatform::Macos,
+    )
+    .expect("emit storage image");
     let data_offset = segment_offset(&original.bytes, b"__DATA\0\0\0\0\0\0\0\0\0\0");
     let text_offset = segment_offset(&original.bytes, b"__TEXT\0\0\0\0\0\0\0\0\0\0");
     let linkedit_offset = segment_offset(&original.bytes, b"__LINKEDIT\0\0\0\0\0\0");
@@ -355,12 +391,22 @@ fn authored_identifier_is_bound_into_the_code_directory() {
         (target::NativeTarget::macos_x64(), vec![0xc3]),
     ] {
         let make_image = || storage_image_for(target, ret_instruction.clone(), 13, 24, 16);
-        let fallback =
-            super::emit_macho_executable(make_image()).expect("emit leaf-fallback image");
+        let fallback = super::emit_macho_program_for_platform(
+            make_image(),
+            None,
+            0,
+            target::MachoPlatform::Macos,
+        )
+        .expect("emit leaf-fallback image");
         assert_eq!(code_signature_identifier(&fallback.bytes), "omega-program");
         assert_eq!(fallback.file_name.as_ref(), "omega-program");
-        let signed = super::emit_macho_executable_signed(make_image(), "com.omega.window-app")
-            .expect("emit authored-identifier image");
+        let signed = super::emit_macho_program_for_platform(
+            make_image(),
+            Some("com.omega.window-app"),
+            0,
+            target::MachoPlatform::Macos,
+        )
+        .expect("emit authored-identifier image");
         assert_eq!(
             code_signature_identifier(&signed.bytes),
             "com.omega.window-app"
@@ -369,14 +415,25 @@ fn authored_identifier_is_bound_into_the_code_directory() {
             fallback.bytes, signed.bytes,
             "the signing identity is part of the emitted bytes"
         );
-        let repeated = super::emit_macho_executable_signed(make_image(), "com.omega.window-app")
-            .expect("re-emit authored-identifier image");
+        let repeated = super::emit_macho_program_for_platform(
+            make_image(),
+            Some("com.omega.window-app"),
+            0,
+            target::MachoPlatform::Macos,
+        )
+        .expect("re-emit authored-identifier image");
         assert_eq!(
             signed.bytes, repeated.bytes,
             "signed emission is deterministic for one bound identifier"
         );
         assert!(
-            super::emit_macho_executable_signed(make_image(), "").is_err(),
+            super::emit_macho_program_for_platform(
+                make_image(),
+                Some(""),
+                0,
+                target::MachoPlatform::Macos
+            )
+            .is_err(),
             "an empty signing identifier rejects before image emission"
         );
     }
@@ -384,8 +441,13 @@ fn authored_identifier_is_bound_into_the_code_directory() {
 
 #[test]
 fn loader_mapping_rejects_malformed_command_envelopes() {
-    let original =
-        super::emit_macho_executable(storage_image(0, 24, 16)).expect("emit storage image");
+    let original = super::emit_macho_program_for_platform(
+        storage_image(0, 24, 16),
+        None,
+        0,
+        target::MachoPlatform::Macos,
+    )
+    .expect("emit storage image");
     for (offset, value) in [
         (0, 0),
         (12, 1),
@@ -437,7 +499,9 @@ fn loader_mapping_rejects_out_of_bounds_dyld_info_and_code_signature() {
         imported,
         RelocationKind::Aarch64Branch26,
     );
-    let original = super::emit_macho_executable(image).expect("emit import image");
+    let original =
+        super::emit_macho_program_for_platform(image, None, 0, target::MachoPlatform::Macos)
+            .expect("emit import image");
     validate_mapping(&original).expect("baseline import image passes");
 
     let dyld = find_command_offset(&original.bytes, 0x8000_0022).expect("LC_DYLD_INFO_ONLY");
@@ -463,13 +527,22 @@ fn loader_mapping_rejects_out_of_bounds_dyld_info_and_code_signature() {
 
 #[test]
 fn emit_macho_rejects_nul_code_signature_identifier_and_invalid_bss_alignment() {
-    let ok = super::emit_macho_executable_signed(storage_image(13, 24, 16), "com.omega.ok")
-        .expect("valid identifier and power-of-two BSS alignment succeed");
+    let ok = super::emit_macho_program_for_platform(
+        storage_image(13, 24, 16),
+        Some("com.omega.ok"),
+        0,
+        target::MachoPlatform::Macos,
+    )
+    .expect("valid identifier and power-of-two BSS alignment succeed");
     assert_eq!(code_signature_identifier(&ok.bytes), "com.omega.ok");
 
-    let nul_err =
-        super::emit_macho_executable_signed(storage_image(13, 24, 16), "com.omega.ok\0trailing")
-            .expect_err("interior NUL byte in code signature identifier must be refused");
+    let nul_err = super::emit_macho_program_for_platform(
+        storage_image(13, 24, 16),
+        Some("com.omega.ok\0trailing"),
+        0,
+        target::MachoPlatform::Macos,
+    )
+    .expect_err("interior NUL byte in code signature identifier must be refused");
     assert!(
         nul_err.message.contains("NUL"),
         "unexpected diagnostic: {}",
@@ -477,8 +550,13 @@ fn emit_macho_rejects_nul_code_signature_identifier_and_invalid_bss_alignment() 
     );
 
     for bad_alignment in [0usize, 3] {
-        let bss_err = super::emit_macho_executable(storage_image(13, 24, bad_alignment))
-            .expect_err("non-power-of-two Mach-O BSS alignment must be refused");
+        let bss_err = super::emit_macho_program_for_platform(
+            storage_image(13, 24, bad_alignment),
+            None,
+            0,
+            target::MachoPlatform::Macos,
+        )
+        .expect_err("non-power-of-two Mach-O BSS alignment must be refused");
         assert!(
             bss_err.message.contains("power of two"),
             "unexpected diagnostic for alignment {bad_alignment}: {}",
@@ -529,8 +607,9 @@ fn emit_macho_rejects_malformed_symtab_symbols_and_oob_entry_offset() {
     ] {
         let mut image = storage_image(data_size, 0, 8);
         add_symbol(&mut image, name, section, offset, size, kind);
-        let err = super::emit_macho_executable(image)
-            .expect_err("malformed symtab symbol must be refused");
+        let err =
+            super::emit_macho_program_for_platform(image, None, 0, target::MachoPlatform::Macos)
+                .expect_err("malformed symtab symbol must be refused");
         assert!(err.message.contains(expected_needle), "{err:?}");
     }
 
@@ -541,15 +620,16 @@ fn emit_macho_rejects_malformed_symtab_symbols_and_oob_entry_offset() {
         .symbols
         .get_mut(oob_entry.symbol_table.entry_symbol)
         .offset = 64;
-    let err = super::emit_macho_executable(oob_entry)
-        .expect_err("entry symbol offset past .text length must be refused");
+    let err =
+        super::emit_macho_program_for_platform(oob_entry, None, 0, target::MachoPlatform::Macos)
+            .expect_err("entry symbol offset past .text length must be refused");
     assert!(err.message.contains("exceeds .text length"), "{err:?}");
 }
 
 #[test]
 fn rejects_unaligned_straddling_entry_invalid_stack_size_and_truncated_thunk_region() {
     use super::{
-        emit_macho_executable, emit_macho_program, validate_macho_import_binding_pairing,
+        emit_macho_program_for_platform, validate_macho_import_binding_pairing,
         validate_macho_loader_mapping,
     };
 
@@ -560,7 +640,7 @@ fn rejects_unaligned_straddling_entry_invalid_stack_size_and_truncated_thunk_reg
         let entry_handle = image.symbol_table.entry_symbol;
         image.symbol_table.symbols.get_mut(entry_handle).offset = entry_offset;
         assert!(
-            emit_macho_executable(image).is_err(),
+            emit_macho_program_for_platform(image, None, 0, target::MachoPlatform::Macos).is_err(),
             "text_len={text_len}, entry_offset={entry_offset} must be rejected"
         );
     }
@@ -572,20 +652,30 @@ fn rejects_unaligned_straddling_entry_invalid_stack_size_and_truncated_thunk_reg
         .symbols
         .get_mut(entry_handle)
         .offset = 4;
-    assert!(emit_macho_executable(aligned_arm64).is_ok());
+    assert!(
+        emit_macho_program_for_platform(aligned_arm64, None, 0, target::MachoPlatform::Macos)
+            .is_ok()
+    );
 
     // 2. Unaligned or > i64::MAX LC_MAIN stack sizes are rejected unconditionally during emission.
     for bad_stack in [1u64, (i64::MAX as u64) + 1] {
         assert!(
-            emit_macho_program(storage_image(0, 0, 8), None, bad_stack).is_err(),
+            emit_macho_program_for_platform(
+                storage_image(0, 0, 8),
+                None,
+                bad_stack,
+                target::MachoPlatform::Macos
+            )
+            .is_err(),
             "stack_size={bad_stack} must be rejected"
         );
     }
     assert!(
-        emit_macho_program(
+        emit_macho_program_for_platform(
             storage_image(0, 0, 8),
             None,
             target::LOADER_STACK_HEADROOM_BYTES,
+            target::MachoPlatform::Macos
         )
         .is_ok()
     );
@@ -593,7 +683,9 @@ fn rejects_unaligned_straddling_entry_invalid_stack_size_and_truncated_thunk_reg
     // 3. Loader mapping verifier rejects an ARM64 entry that leaves fewer than 4 bytes in __text.
     let mut six_byte_text = storage_image(0, 0, 8);
     six_byte_text.memory.text = vec![0x1f; 6].into();
-    let emitted = emit_macho_executable(six_byte_text).expect("entry at 0 in 6-byte text emits");
+    let emitted =
+        emit_macho_program_for_platform(six_byte_text, None, 0, target::MachoPlatform::Macos)
+            .expect("entry at 0 in 6-byte text emits");
     let mut tampered = emitted.bytes.to_vec();
     let main_offset = find_command_offset(&tampered, 0x8000_0028).expect("LC_MAIN command");
     let entry = wide(&tampered, main_offset + 8);
@@ -628,7 +720,9 @@ fn rejects_unaligned_straddling_entry_invalid_stack_size_and_truncated_thunk_reg
         import_symbol,
         RelocationKind::Aarch64Branch26,
     );
-    let import_output = emit_macho_executable(import_image).expect("emit import image");
+    let import_output =
+        emit_macho_program_for_platform(import_image, None, 0, target::MachoPlatform::Macos)
+            .expect("emit import image");
     assert!(
         validate_macho_import_binding_pairing(
             &import_output.final_text_bytes,

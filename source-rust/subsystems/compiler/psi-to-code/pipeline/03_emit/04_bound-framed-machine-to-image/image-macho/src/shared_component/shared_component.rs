@@ -1,6 +1,6 @@
 // We emit separately loadable Mach-O `MH_DYLIB` shared components
-// (`emit_macho_shared_component`) and foreign shared libraries
-// (`emit_macho_foreign_shared_library`) with deterministic ULEB128 export
+// (`emit_macho_shared_component_for_platform`) and foreign shared libraries
+// (`emit_macho_foreign_shared_library_for_platform`) with deterministic ULEB128 export
 // tries (`LC_DYLD_EXPORTS_TRIE`) and `LC_ID_DYLIB` identities. For Omega
 // shared components, we derive a content-addressed `@rpath/libomega-component-<hex>.dylib`
 // install name and matching code-signature identifier from a domain-separated
@@ -262,13 +262,6 @@ pub(super) fn export_trie(
     )?)
 }
 
-pub fn emit_macho_shared_component(
-    image: FinalImage,
-    exports: Vec<MachoComponentExport>,
-) -> Result<MachoSharedComponentImage, Box<MachoSharedComponentEmissionError>> {
-    emit_macho_shared_component_for_platform(image, exports, target::MachoPlatform::Macos)
-}
-
 pub fn emit_macho_shared_component_for_platform(
     mut image: FinalImage,
     exports: Vec<MachoComponentExport>,
@@ -335,19 +328,6 @@ pub fn emit_macho_shared_component_for_platform(
             diagnostic,
         })),
     }
-}
-
-pub fn emit_macho_foreign_shared_library(
-    image: FinalImage,
-    install_name: Vec<u8>,
-    exports: Vec<SharedLibraryExport>,
-) -> Result<MachoForeignSharedLibraryImage, Box<MachoForeignSharedLibraryEmissionError>> {
-    emit_macho_foreign_shared_library_for_platform(
-        image,
-        install_name,
-        exports,
-        target::MachoPlatform::Macos,
-    )
 }
 
 pub fn emit_macho_foreign_shared_library_for_platform(

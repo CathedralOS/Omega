@@ -1,4 +1,4 @@
-// We are the crate entry point for target lowering. `lower_abstract_body`
+// We are the crate entry point for target lowering. `lower_abstract_body_in`
 // first calls `abstract_input::admit_abstract_body` to verify producer trust,
 // validate obligation evidence seals, and build the unoptimized
 // `PsiOptimizationUnit`, then hands that unit and the admitted lowering facts
@@ -12,7 +12,7 @@
 // threaded through downstream stages.
 
 //! Lower optimized abstract operations, prepare their target instructions and
-//! publish the facts needed by emission through [`lower_abstract_body`].
+//! publish the facts needed by emission through [`lower_abstract_body_in`].
 //!
 //! Callers import [`native_body_plan::NativeBodyPlan`] directly from its
 //! owning representation crate rather than through Stage 04, and Stage 04's
@@ -90,22 +90,6 @@ impl TargetLoweringOutput {
 
 /// Admit Stage 02's verified abstract program, lower it to target operations,
 /// and publish the sealed `NativeBodyPlan` for instruction selection.
-pub fn lower_abstract_body(
-    input: verified_optimization_input::VerifiedPsiOptimizationInput,
-    selections: &optimization_core::OptimizationSelections,
-    budget_per_pass: optimization_core::OptimizationWorkBudget,
-    request: OptimizedTargetLoweringRequest<'_>,
-    retain_original: bool,
-) -> Result<TargetLoweringOutput, NativeBodyPlanningError> {
-    lower_abstract_body_in::<legalized_operations::function_ranges::SingleRange>(
-        input,
-        selections,
-        budget_per_pass,
-        request,
-        retain_original,
-    )
-}
-
 pub fn lower_abstract_body_in<Workers: legalized_operations::function_ranges::FunctionRanges>(
     input: verified_optimization_input::VerifiedPsiOptimizationInput,
     selections: &optimization_core::OptimizationSelections,
