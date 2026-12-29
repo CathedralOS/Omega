@@ -108,7 +108,7 @@ machine OmegaScalarCompiler::vm_expr_call_type(
     machine alloc_zeroed_elem(elem: i32) {
         let tmpl_slot: i32 = self.mono_tmpl_of_machine[callee];
         transition (elem > 0) && (tmpl_slot > 0) {
-            true -> self.eval_mono_type_node(source, self.mono_machine_templates[tmpl_slot - 1].return_node, elem, 0, 0, 0, 1)
+            true -> self.eval_mono_type_node(source, self.mono_machine_templates[tmpl_slot - 1].return_node, omega_set_mono_arg(self.empty_mono_args, 0, elem), 1)
             _ -> -1
         }
     }
@@ -139,7 +139,7 @@ machine OmegaScalarCompiler::vm_expr_call_type(
     machine zero_elem(elem: i32) {
         let tmpl_slot: i32 = self.mono_tmpl_of_machine[callee];
         transition (elem > 0) && (tmpl_slot > 0) {
-            true -> self.eval_mono_type_node(source, self.mono_machine_templates[tmpl_slot - 1].return_node, elem, 0, 0, 0, 1)
+            true -> self.eval_mono_type_node(source, self.mono_machine_templates[tmpl_slot - 1].return_node, omega_set_mono_arg(self.empty_mono_args, 0, elem), 1)
             _ -> -1
         }
     }
@@ -191,7 +191,7 @@ machine OmegaScalarCompiler::check_vm_expr_call(
         let tmpl_slot: i32 = self.mono_tmpl_of_machine[callee];
         transition (elem > 0) && (stride > 0) && (result_ty == expected) && (tmpl_slot > 0) {
             true -> check_slice_arg(vm_kind, elem, stride, result_ty,
-                self.eval_mono_type_node(source, self.mono_machine_param_nodes[self.mono_machine_templates[tmpl_slot - 1].first_param_node], elem, 0, 0, 0, 1))
+                self.eval_mono_type_node(source, self.mono_machine_param_nodes[self.mono_machine_templates[tmpl_slot - 1].first_param_node], omega_set_mono_arg(self.empty_mono_args, 0, elem), 1))
             _ -> reject()
         }
     }
@@ -254,7 +254,7 @@ machine OmegaScalarCompiler::check_vm_stmt_call(
     }
     machine check_release_arg(tmpl_id: i32, elem: i32) {
         let arg_ty: i32 = self.eval_mono_type_node(source,
-            self.mono_machine_param_nodes[self.mono_machine_templates[tmpl_id].first_param_node], elem, 0, 0, 0, 1);
+            self.mono_machine_param_nodes[self.mono_machine_templates[tmpl_id].first_param_node], omega_set_mono_arg(self.empty_mono_args, 0, elem), 1);
         transition (elem > 0) && (arg_ty > 0) &&
             (self.check_owned_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument], arg_ty, 0) == 1) {
             true -> retain(elem)

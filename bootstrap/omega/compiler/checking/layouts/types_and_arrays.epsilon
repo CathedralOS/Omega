@@ -180,7 +180,9 @@ machine OmegaScalarCompiler::fixed_array_row(@mutable self, kind: i32) -> i32 {
     machine local_or_retained(row: i32) {
         transition ((row < 16384) && (row < self.parser.type_reference_count)) ||
             ((self.parser.build_type_pool_active == 1) && (row >= 16384) &&
-            (row - 16384 < self.parser.build_array_count)) || ((self.construction.active == 1) &&
+            (row - 16384 < self.parser.build_array_count)) ||
+            ((self.parser.build_type_pool_active == 0) && (row >= 16384) &&
+            (row - 16384 < self.construction.field_shape_count)) || ((self.construction.active == 1) &&
             (row >= 16384) && (row < 73728 + self.construction.result_shape_count)) ||
             ((row >= 49152) && (row - 49152 < self.construction.parameter_shape_count)) ||
             ((row >= 65536) && (row < 73728)) ||
@@ -278,6 +280,66 @@ machine OmegaScalarCompiler::scalar_array_shape(@mutable self, scalar: i32, leng
         self.construction.arrays[73728 + slot].count = count;
         self.construction.element_shape_count = slot + 1;
         return omega_fixed_array_type(90112 + slot, 0);
+    }
+}
+
+// Retain a unit-independent fixed-array shape for generic monomorphization.
+// Plain scalars reuse the deduplicated scalar-row pool; records and other
+// stored elements allocate in the persistent field-shape table (16384..49151).
+machine OmegaScalarCompiler::retained_array_shape(@mutable self, source: @[u8], element: i32, count: i32) -> i32 {
+    transition (element > 0) && (element != 2) && (element < 4000000) && (count >= 0) {
+        true -> dispatch()
+        _ -> 0
+    }
+    machine dispatch() {
+        transition omega_plain_zero_scalar(element) {
+            1 -> self.scalar_array_shape(element, count)
+            _ -> ensure_element()
+        }
+    }
+    machine ensure_element() {
+        transition (element >= 1000000) && (element < 1016384) && (self.has_known_layout(element - 1000000) == 0) {
+            true -> layout_element(element - 1000000)
+            _ -> check_size()
+        }
+    }
+    machine layout_element(data_index: i32) {
+        let saved_unit: i32 = self.parser.unit_index;
+        let ok: i32 = self.layout_data(source, data_index);
+        transition (self.construction.active == 1) && (saved_unit >= 0) && (self.parser.unit_index != saved_unit) {
+            true -> restore_unit(saved_unit, ok)
+            _ -> after_layout(ok)
+        }
+    }
+    machine restore_unit(saved_unit: i32, ok: i32) {
+        transition self.select_construction_unit(source, saved_unit) {
+            1 -> after_layout(ok)
+            _ -> 0
+        }
+    }
+    machine after_layout(ok: i32) {
+        transition ok {
+            1 -> check_size()
+            _ -> 0
+        }
+    }
+    machine check_size() {
+        transition omega_array_storage_size(count, self.array_element_stride(source, element)) > 0 {
+            true -> reserve(self.construction.field_shape_count)
+            _ -> 0
+        }
+    }
+    machine reserve(slot: i32) {
+        transition slot < 32768 {
+            true -> retain(slot)
+            _ -> 0
+        }
+    }
+    machine retain(slot: i32) {
+        self.construction.arrays[slot].element = element;
+        self.construction.arrays[slot].count = count;
+        self.construction.field_shape_count = slot + 1;
+        return omega_fixed_array_type(16384 + slot, 0);
     }
 }
 

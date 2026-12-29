@@ -1,5 +1,5 @@
 format 1
-packed 2951311 8d85af23d927fe7fdb6b2a9f3dd27f7eee251ac6ba2387ab433cfe634a26d821
+packed 2948667 ab7a22e228fbb7758bd9eb384ba83beca6416e079e7d88c7c568fc4ffe7a8daf
 member 64956 representations.epsilon
 member 41336 request/request_and_utf8.epsilon
 member 1308 source-to-tokens/byte_classes.epsilon
@@ -8,12 +8,12 @@ member 34931 parser/unit_set.epsilon
 member 737049 parser/parser.epsilon
 member 39706 parser/ast_helpers.epsilon
 member 36302 alpha/tape.epsilon
-member 28025 scalar_compilation.epsilon
+member 28023 scalar_compilation.epsilon
 member 44513 checking/arithmetic/scalar_types.epsilon
 member 115491 checking/expressions/check_value.epsilon
 member 38535 alpha/values/emit_value.epsilon
 member 110008 compilation/compile_units.epsilon
-member 66028 checking/layouts/types_and_arrays.epsilon
+member 68409 checking/layouts/types_and_arrays.epsilon
 member 45933 checking/layouts/records_and_sums.epsilon
 member 85420 checking/storage/places_and_indexes.epsilon
 member 71818 checking/consts/const_eval_and_io.epsilon
@@ -76,5 +76,5 @@ member 5054 resolution/services/alpha_streams.epsilon
 member 3315 resolution/services/sealed_providers.epsilon
 member 5099 checking/contracts/copy_parameters.epsilon
 member 2225 checking/calls/copy_arguments.epsilon
-member 75199 checking/generics/monomorphize.epsilon
-member 27316 alpha/values/virtual_memory.epsilon
+member 70032 checking/generics/monomorphize.epsilon
+member 27460 alpha/values/virtual_memory.epsilon
