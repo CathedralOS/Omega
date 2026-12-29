@@ -305,66 +305,152 @@ impl TerminalModule {
             return false;
         }
         let mut seen = false;
+        let mut visited = Vec::new();
+        let mut context = WaitForwardingContext {
+            root,
+            bits,
+            visited: &mut visited,
+        };
         for (machine, block, prefix, arguments, borrowed) in self.serial_call_sites(slot) {
             seen = true;
             let ([expected, _], [word]) = (arguments, borrowed) else {
                 return false;
             };
-            if word.access != StructuralAccess::SharedBorrow || !word.path.is_empty() {
-                return false;
-            }
-            if different_words(prefix, word.place, *expected, bits) {
-                continue;
-            }
-            let ([scalar], [parameter]) = (
-                machine.parameters.as_slice(),
-                machine.structural_parameters.as_slice(),
-            ) else {
-                return false;
-            };
-            if machine.id == root
-                || self.entry == Some(TargetMachineCallable::Machine(machine.id))
-                || machine.entry != block.id
-                || machine.blocks.iter().any(|other| {
-                    other
-                        .terminator
-                        .successor_target_iter()
-                        .any(|target| target == block.id)
-                })
-                || scalar.id != *expected
-                || parameter.place != word.place
-                || parameter.access != StructuralAccess::SharedBorrow
-                || prefix
-                    .iter()
-                    .any(|item| !matches!(item.kind, OperationKind::IntegerConstant { .. }))
-                || self.machines.iter().any(|body| {
-                    body.module_invocations()
-                        .any(|call| call.inputs.callee == machine.id)
-                })
-                || !self.forwarded_wait_is_immediate(machine.id, bits)
-            {
+            if !self.call_site_wait_is_immediate(
+                machine,
+                block,
+                prefix,
+                *expected,
+                word,
+                &mut context,
+            ) {
                 return false;
             }
         }
         seen
     }
 
-    fn forwarded_wait_is_immediate(&self, provider: MachineId, bits: u32) -> bool {
+    fn call_site_wait_is_immediate(
+        &self,
+        machine: &crate::TerminalMachine,
+        block: &crate::Block,
+        prefix: &[Operation],
+        expected: ValueId,
+        word: &crate::StructuralArgument,
+        context: &mut WaitForwardingContext<'_>,
+    ) -> bool {
+        if word.access != StructuralAccess::SharedBorrow || !word.path.is_empty() {
+            return false;
+        }
+        if different_words(prefix, word.place, expected, context.bits) {
+            return true;
+        }
+        let ([scalar], [parameter]) = (
+            machine.parameters.as_slice(),
+            machine.structural_parameters.as_slice(),
+        ) else {
+            return false;
+        };
+        if machine.id == context.root
+            || self.entry == Some(TargetMachineCallable::Machine(machine.id))
+            || machine.entry != block.id
+            || machine.blocks.iter().any(|other| {
+                other
+                    .terminator
+                    .successor_target_iter()
+                    .any(|target| target == block.id)
+            })
+            || scalar.id != expected
+            || parameter.place != word.place
+            || parameter.access != StructuralAccess::SharedBorrow
+            || prefix
+                .iter()
+                .any(|item| !matches!(item.kind, OperationKind::IntegerConstant { .. }))
+            || context.visited.contains(&machine.id)
+        {
+            return false;
+        }
+        context.visited.push(machine.id);
+        let immediate = self.forwarded_wait_is_immediate(machine.id, context);
+        context.visited.pop();
+        immediate
+    }
+
+    fn forwarded_wait_is_immediate(
+        &self,
+        callee: MachineId,
+        context: &mut WaitForwardingContext<'_>,
+    ) -> bool {
         let mut called = false;
+        for body in &self.machines {
+            for block in &body.blocks {
+                for (index, operation) in block.operations.iter().enumerate() {
+                    let Some(inputs) = operation.module_invocation() else {
+                        continue;
+                    };
+                    if inputs.callee != callee {
+                        continue;
+                    }
+                    let ([value], [borrow]) = (inputs.arguments, inputs.structural_arguments)
+                    else {
+                        return false;
+                    };
+                    if !self.call_site_wait_is_immediate(
+                        body,
+                        block,
+                        &block.operations[..index],
+                        *value,
+                        borrow,
+                        context,
+                    ) {
+                        return false;
+                    }
+                    called = true;
+                }
+                if let Some(inputs) = block.terminator.module_invocation()
+                    && inputs.callee == callee
+                {
+                    let ([value], [borrow]) = (inputs.arguments, inputs.structural_arguments)
+                    else {
+                        return false;
+                    };
+                    if !self.call_site_wait_is_immediate(
+                        body,
+                        block,
+                        &block.operations,
+                        *value,
+                        borrow,
+                        context,
+                    ) {
+                        return false;
+                    }
+                    called = true;
+                }
+                if block.terminator.cleanup_rosters().any(|(_, actions)| {
+                    actions.iter().any(|action| {
+                        matches!(
+                            action,
+                            crate::TerminalAffineCleanupAction::InvokeOwned(cleanup)
+                                if cleanup.cleanup_machine == callee
+                        )
+                    })
+                }) {
+                    return false;
+                }
+            }
+        }
         for offer in self
             .interfaces
             .provider_candidates
             .iter()
-            .filter(|offer| offer.candidate == provider)
+            .filter(|offer| offer.candidate == callee)
         {
-            for (_, _, prefix, arguments, borrowed) in self.serial_call_sites(offer.boundary) {
+            for (body, block, prefix, arguments, borrowed) in self.serial_call_sites(offer.boundary)
+            {
                 let ([value], [borrow]) = (arguments, borrowed) else {
                     return false;
                 };
-                if borrow.access != StructuralAccess::SharedBorrow
-                    || !borrow.path.is_empty()
-                    || !different_words(prefix, borrow.place, *value, bits)
-                {
+                if !self.call_site_wait_is_immediate(body, block, prefix, *value, borrow, context) {
                     return false;
                 }
                 called = true;
@@ -401,6 +487,12 @@ impl TerminalModule {
             })
         })
     }
+}
+
+struct WaitForwardingContext<'a> {
+    root: MachineId,
+    bits: u32,
+    visited: &'a mut Vec<MachineId>,
 }
 
 type CallSite<'module> = (
