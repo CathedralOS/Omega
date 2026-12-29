@@ -23,20 +23,10 @@ machine require_true(
     reaches none
 {
     transition condition {
-        true -> pass(),
-        _ -> fail()
-    }
-
-    machine pass()
-        reaches none
-    {
-    }
-
-    machine fail()
-        crashes? Trap
-        reaches none
-    {
-        crash Trap;
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
 }
 
@@ -65,6 +55,30 @@ data TestSourceImportsResult [copy] {
     mechanisms: [|source_imports|::AdmittedMechanismRow; 16];
     darwin_clock_count: u64;
     darwin_clock_rows: [u64; 16];
+}
+
+data SourceImportsBatchInput [copy] {
+    boundary_count: u64;
+    boundaries: [|source_imports|::BoundaryInfo; 24];
+    op_count: u64;
+    operations: [|source_imports|::PlanOp; 72];
+    target_count: u64;
+    targets: [|source_imports|::RequirementTarget; 24];
+    plan_row_count: u64;
+    plan_rows: [|source_imports|::SelectedPlanRow; 24];
+    external_count: u64;
+    externals: [|source_imports|::ExternalRow; 24];
+    callback_count: u64;
+    callbacks: [|source_imports|::CallbackProposal; 20];
+}
+
+data SourceImportsBatchOutput [copy] {
+    bounds_scratch: [|source_imports|::BoundaryInfo; 24];
+    cb_sites_scratch: [|source_imports|::CallbackSiteEntry; 24];
+    demanded_scratch: [|source_imports|::DemandedRow; 24];
+    exp_scratch: [|source_imports|::ExpectedReqKey; 24];
+    output_mechanisms: [|source_imports|::AdmittedMechanismRow; 24];
+    output_darwin: [u64; 24];
 }
 
 machine test_derive_source_evaluated_mechanisms(
@@ -107,12 +121,51 @@ machine test_derive_source_evaluated_mechanisms(
     output
 }
 
+machine derive_batch(
+    input: @SourceImportsBatchInput,
+    output: @mutable SourceImportsBatchOutput,
+    bounds_capacity: u64,
+    demanded_capacity: u64,
+    mechanisms_capacity: u64
+) -> |source_imports|::SourceImportsHeader
+    requires bounds_capacity <= 24u64 && demanded_capacity <= 24u64 && mechanisms_capacity <= 24u64
+    reaches none
+{
+    mutable empty_native_bindings: [u32; 1];
+    mutable empty_installed_calling: [|source_imports|::InstalledCallingRow; 1];
+    |source_imports|::derive_source_evaluated_mechanisms_into(
+        @input.boundaries[..],
+        input.boundary_count,
+        @input.operations[..],
+        input.op_count,
+        @input.targets[..],
+        input.target_count,
+        @input.plan_rows[..],
+        input.plan_row_count,
+        @input.externals[..],
+        input.external_count,
+        @empty_native_bindings[..],
+        0u64,
+        @empty_installed_calling[..],
+        0u64,
+        @input.callbacks[..],
+        input.callback_count,
+        @mutable output.bounds_scratch[0u64..bounds_capacity],
+        @mutable output.cb_sites_scratch[..],
+        @mutable output.demanded_scratch[0u64..demanded_capacity],
+        @mutable output.exp_scratch[..],
+        @mutable output.output_mechanisms[0u64..mechanisms_capacity],
+        @mutable output.output_darwin[..]
+    )
+}
+
 machine selected(
     requirement: u64,
     identity: u64,
     syscall: bool8
 ) -> |source_evaluated_bindings|::PlanRow
     requires requirement <= 4294967295 && identity <= 4294967295
+    reaches none
 {
     mutable commitment: [u8; 32];
     commitment[0] = 1u8;
@@ -133,7 +186,9 @@ machine selected(
 machine foreign(
     row: |source_imports|::AdmittedMechanismRow,
     expected: u64
-) -> bool8 {
+) -> bool8
+    reaches none
+{
     transition row.mechanism {
         |source_imports|::Mechanism::Foreign { boundary_entry_plan_id } -> boundary_entry_plan_id == expected,
         |source_imports|::Mechanism::SystemCall -> false
@@ -142,10 +197,121 @@ machine foreign(
 
 machine syscall(
     row: |source_imports|::AdmittedMechanismRow
-) -> bool8 {
+) -> bool8
+    reaches none
+{
     transition row.mechanism {
         |source_imports|::Mechanism::Foreign { boundary_entry_plan_id } -> false,
         |source_imports|::Mechanism::SystemCall -> true
+    }
+}
+
+machine boundary_info(
+    boundary_id: u64,
+    requirement_id: u64,
+    abi_id: u64,
+    abi_requirement_id: u64
+) -> |source_imports|::BoundaryInfo
+    reaches none
+{
+    |source_imports|::BoundaryInfo {
+        boundary_id: boundary_id,
+        has_identity: true,
+        requirement_id: requirement_id,
+        has_abi: true,
+        abi_id: abi_id,
+        abi_requirement_id: abi_requirement_id
+    }
+}
+
+machine plan_op(
+    machine_id: u64,
+    site_id: u64,
+    kind: u64,
+    boundary_id: u64
+) -> |source_imports|::PlanOp
+    reaches none
+{
+    |source_imports|::PlanOp {
+        machine_id: machine_id,
+        site_id: site_id,
+        kind: kind,
+        boundary_id: boundary_id
+    }
+}
+
+machine requirement_target(
+    source_requirement_id: u64,
+    expected_requirement_id: u64,
+    expected_fingerprint: u64
+) -> |source_imports|::RequirementTarget
+    reaches none
+{
+    |source_imports|::RequirementTarget {
+        source_requirement_id: source_requirement_id,
+        expected_requirement_id: expected_requirement_id,
+        has_expected_fingerprint: true,
+        expected_fingerprint: expected_fingerprint
+    }
+}
+
+machine selected_plan_row(
+    plan_fingerprint: u64,
+    selected_row: |source_evaluated_bindings|::PlanRow,
+    declared_requirement_id: u64,
+    has_calling_signature: bool8,
+    calling_signature: u64,
+    syscall_ok: bool8,
+    schema_calling_present: bool8,
+    schema_calling_abi_id: u64,
+    schema_calling_report_fp: u64,
+    schema_calling_commitment: u64,
+    darwin_clock_row_id: u64
+) -> |source_imports|::SelectedPlanRow
+    reaches none
+{
+    |source_imports|::SelectedPlanRow {
+        plan_fingerprint: plan_fingerprint,
+        selected: selected_row,
+        declared_requirement_id: declared_requirement_id,
+        has_calling_signature: has_calling_signature,
+        calling_signature: calling_signature,
+        syscall_ok: syscall_ok,
+        schema_method_matches: 1u64,
+        schema_calling_present: schema_calling_present,
+        schema_calling_abi_id: schema_calling_abi_id,
+        schema_calling_report_fp: schema_calling_report_fp,
+        schema_calling_commitment: schema_calling_commitment,
+        darwin_clock_row_id: darwin_clock_row_id
+    }
+}
+
+machine callback_proposal(
+    registrar_machine: u64,
+    terminal_operation: u64,
+    abi_id: u64,
+    requirement_id: u64,
+    report_fingerprint: u64,
+    commitment: u64,
+    plan_id: u64,
+    context_hash: u64
+) -> |source_imports|::CallbackProposal
+    reaches none
+{
+    |source_imports|::CallbackProposal {
+        registrar_machine: registrar_machine,
+        terminal_operation: terminal_operation,
+        app_abi_id: abi_id,
+        app_abi_requirement_id: requirement_id,
+        app_requirement_id: requirement_id,
+        app_report_fingerprint: report_fingerprint,
+        app_commitment: commitment,
+        app_plan_id: plan_id,
+        registrar_application_commitment: commitment,
+        registrar_boundary_entry_plan: plan_id,
+        registrar_context_hash: context_hash,
+        expected_geometry_commitment: commitment,
+        geometry_matches: true
     }
 }
 
@@ -153,132 +319,42 @@ machine make_valid_source_imports_input(
 ) -> TestSourceImportsInput
     reaches none
 {
-    mutable inp: TestSourceImportsInput;
+    mutable input: TestSourceImportsInput;
 
     // Unsorted boundaries: 20 (import w/ callback), 10 (syscall + darwin clock), 30 (native binding w/ callback)
-    inp.boundaries[0] = |source_imports|::BoundaryInfo {
-        boundary_id: 20,
-        has_identity: true,
-        requirement_id: 200,
-        has_abi: true,
-        abi_id: 2000,
-        abi_requirement_id: 201
-    };
-    inp.boundaries[1] = |source_imports|::BoundaryInfo {
-        boundary_id: 10,
-        has_identity: true,
-        requirement_id: 100,
-        has_abi: true,
-        abi_id: 1000,
-        abi_requirement_id: 101
-    };
-    inp.boundaries[2] = |source_imports|::BoundaryInfo {
-        boundary_id: 30,
-        has_identity: true,
-        requirement_id: 300,
-        has_abi: true,
-        abi_id: 3000,
-        abi_requirement_id: 301
-    };
-    inp.boundary_count = 3;
+    input.boundaries[0] = boundary_info(20, 200, 2000, 201);
+    input.boundaries[1] = boundary_info(10, 100, 1000, 101);
+    input.boundaries[2] = boundary_info(30, 300, 3000, 301);
+    input.boundary_count = 3;
 
     // Plan operations (mix of out-of-order and ascending boundaries + ExternalCompletion)
-    inp.ops[0] = |source_imports|::PlanOp {
-        machine_id: 1,
-        site_id: 11,
-        kind: |source_imports|::OP_BOUNDARY_CALL,
-        boundary_id: 20
-    };
-    inp.ops[1] = |source_imports|::PlanOp {
-        machine_id: 1,
-        site_id: 12,
-        kind: |source_imports|::OP_EXTERNAL_COMPLETION,
-        boundary_id: 10
-    };
-    inp.ops[2] = |source_imports|::PlanOp {
-        machine_id: 2,
-        site_id: 21,
-        kind: |source_imports|::OP_BOUNDARY_CALL,
-        boundary_id: 30
-    };
-    inp.ops[3] = |source_imports|::PlanOp {
-        machine_id: 2,
-        site_id: 22,
-        kind: |source_imports|::OP_OTHER,
-        boundary_id: 999
-    };
-    inp.op_count = 4;
+    input.ops[0] = plan_op(1, 11, |source_imports|::OP_BOUNDARY_CALL, 20);
+    input.ops[1] = plan_op(1, 12, |source_imports|::OP_EXTERNAL_COMPLETION, 10);
+    input.ops[2] = plan_op(2, 21, |source_imports|::OP_BOUNDARY_CALL, 30);
+    input.ops[3] = plan_op(2, 22, |source_imports|::OP_OTHER, 999);
+    input.op_count = 4;
 
     // Selected requirement targets (with fingerprint pinning for 100 & 200)
-    inp.targets[0] = |source_imports|::RequirementTarget {
-        source_requirement_id: 200,
-        expected_requirement_id: 2000,
-        has_expected_fingerprint: true,
-        expected_fingerprint: 77
-    };
-    inp.targets[1] = |source_imports|::RequirementTarget {
-        source_requirement_id: 100,
-        expected_requirement_id: 1000,
-        has_expected_fingerprint: true,
-        expected_fingerprint: 55
-    };
-    inp.target_count = 2;
+    input.targets[0] = requirement_target(200, 2000, 77);
+    input.targets[1] = requirement_target(100, 1000, 55);
+    input.target_count = 2;
 
     // Plan rows: row 0 = syscall (fp 55), row 1 = import (fp 77), row 2 = ignored mismatched-fp row for 2000
-    inp.plan_rows[0] = |source_imports|::SelectedPlanRow {
-        plan_fingerprint: 55,
-        selected: selected(1000, 4000, true),
-        declared_requirement_id: 101,
-        has_calling_signature: true,
-        calling_signature: 1000,
-        syscall_ok: true,
-        schema_method_matches: 1,
-        schema_calling_present: false,
-        schema_calling_abi_id: 0,
-        schema_calling_report_fp: 0,
-        schema_calling_commitment: 0,
-        darwin_clock_row_id: 901
-    };
-    inp.plan_rows[1] = |source_imports|::SelectedPlanRow {
-        plan_fingerprint: 77,
-        selected: selected(2000, 5000, false),
-        declared_requirement_id: 201,
-        has_calling_signature: true,
-        calling_signature: 2000,
-        syscall_ok: false,
-        schema_method_matches: 1,
-        schema_calling_present: true,
-        schema_calling_abi_id: 2000,
-        schema_calling_report_fp: 7700,
-        schema_calling_commitment: 8800,
-        darwin_clock_row_id: 901
-    };
-    inp.plan_rows[2] = |source_imports|::SelectedPlanRow {
-        plan_fingerprint: 999,
-        selected: selected(2000, 9999, false),
-        declared_requirement_id: 201,
-        has_calling_signature: false,
-        calling_signature: 0,
-        syscall_ok: false,
-        schema_method_matches: 1,
-        schema_calling_present: false,
-        schema_calling_abi_id: 0,
-        schema_calling_report_fp: 0,
-        schema_calling_commitment: 0,
-        darwin_clock_row_id: 0
-    };
-    inp.plan_row_count = 3;
+    input.plan_rows[0] = selected_plan_row(55, selected(1000, 4000, true), 101, true, 1000, true, false, 0, 0, 0, 901);
+    input.plan_rows[1] = selected_plan_row(77, selected(2000, 5000, false), 201, true, 2000, false, true, 2000, 7700, 8800, 901);
+    input.plan_rows[2] = selected_plan_row(999, selected(2000, 9999, false), 201, false, 0, false, false, 0, 0, 0, 0);
+    input.plan_row_count = 3;
 
     // External implementation contract for import 2000
-    inp.externals[0] = |source_imports|::ExternalRow { requirement_id: 2000, boundary_entry_plan_id: 600 };
-    inp.external_count = 1;
+    input.externals[0] = |source_imports|::ExternalRow { requirement_id: 2000, boundary_entry_plan_id: 600 };
+    input.external_count = 1;
 
     // Native binding on boundary 30
-    inp.native_bindings[0] = 30u32;
-    inp.native_binding_count = 1;
+    input.native_bindings[0] = 30u32;
+    input.native_binding_count = 1;
 
     // Installed calling for boundary 30 (abi 3000)
-    inp.installed_calling[0] = |source_imports|::InstalledCallingRow {
+    input.installed_calling[0] = |source_imports|::InstalledCallingRow {
         abi_id: 3000,
         requirement_id: 301,
         report_fingerprint: 3300,
@@ -287,41 +363,233 @@ machine make_valid_source_imports_input(
         callback_context_closed: true,
         callback_context_hash: 3600
     };
-    inp.installed_calling_count = 1;
+    input.installed_calling_count = 1;
 
     // Two callbacks: cb 0 on import boundary 20 (site (1, 11)), cb 1 on native-binding boundary 30 (site (2, 21))
-    inp.callbacks[0] = |source_imports|::CallbackProposal {
-        registrar_machine: 1,
-        terminal_operation: 11,
-        app_abi_id: 2000,
-        app_abi_requirement_id: 201,
-        app_requirement_id: 201,
-        app_report_fingerprint: 7700,
-        app_commitment: 8800,
-        app_plan_id: 600,
-        registrar_application_commitment: 8800,
-        registrar_boundary_entry_plan: 600,
-        registrar_context_hash: 42,
-        expected_geometry_commitment: 8800,
-        geometry_matches: true
+    input.callbacks[0] = callback_proposal(1, 11, 2000, 201, 7700, 8800, 600, 42);
+    input.callbacks[1] = callback_proposal(2, 21, 3000, 301, 3300, 3400, 3500, 3600);
+    input.callback_count = 2;
+    input
+}
+
+machine fill_unbounded_source_imports_fixture(
+    boundaries: @mutable [|source_imports|::BoundaryInfo],
+    operations: @mutable [|source_imports|::PlanOp],
+    targets: @mutable [|source_imports|::RequirementTarget],
+    plan_rows: @mutable [|source_imports|::SelectedPlanRow],
+    externals: @mutable [|source_imports|::ExternalRow],
+    callbacks: @mutable [|source_imports|::CallbackProposal],
+    index: u64
+)
+    requires index <= 20
+        && boundaries.length >= 20
+        && operations.length >= 36
+        && targets.length >= 20
+        && plan_rows.length >= 20
+        && externals.length >= 18
+        && callbacks.length >= 20
+    reaches none
+    terminates by 20 - index
+{
+    match index < 20 {
+        true -> {
+            let rev_index: u64 = 19 - index;
+            let boundary_id: u64 = (index + 1) * 10;
+            let req_id: u64 = (index + 1) * 100;
+            let exp_req: u64 = (index + 1) * 1000;
+            let abi_id: u64 = (index + 1) * 10000;
+            let declaration_req: u64 = req_id + 1;
+            let fingerprint: u64 = 500 + index;
+            // Store boundaries in reverse order to exercise heapsort past 16.
+            boundaries[rev_index] = boundary_info(boundary_id, req_id, abi_id, declaration_req);
+            operations[index] = plan_op(1, 100 + index, |source_imports|::OP_BOUNDARY_CALL, boundary_id);
+            targets[rev_index] = requirement_target(req_id, exp_req, fingerprint);
+            match index < 18 {
+                true -> {
+                    plan_rows[index] = selected_plan_row(
+                        fingerprint,
+                        selected(exp_req, 7000 + index, false),
+                        declaration_req,
+                        true,
+                        abi_id,
+                        false,
+                        true,
+                        abi_id,
+                        8000 + index,
+                        9000 + index,
+                        400 + index
+                    );
+                    externals[index] = |source_imports|::ExternalRow { requirement_id: exp_req, boundary_entry_plan_id: 600 + index };
+                },
+                false -> {
+                    plan_rows[index] = selected_plan_row(
+                        fingerprint,
+                        selected(exp_req, 7000 + index, true),
+                        declaration_req,
+                        true,
+                        abi_id,
+                        true,
+                        false,
+                        0,
+                        0,
+                        0,
+                        400 + index
+                    );
+                }
+            };
+            // Attach 20 callbacks: 10 on boundary index 0 (past the old 8-cap) and 10 across indices 1..10.
+            let cb_target: u64 = match index < 10 {
+                true -> 0,
+                false -> index - 9
+            };
+            let cb_declaration: u64 = (cb_target + 1) * 100 + 1;
+            let cb_abi: u64 = (cb_target + 1) * 10000;
+            callbacks[index] = callback_proposal(
+                1,
+                100 + cb_target,
+                cb_abi,
+                cb_declaration,
+                8000 + cb_target,
+                9000 + cb_target,
+                600 + cb_target,
+                42 + cb_target
+            );
+            fill_unbounded_source_imports_fixture(boundaries, operations, targets, plan_rows, externals, callbacks, index + 1)
+        },
+        false -> {}
     };
-    inp.callbacks[1] = |source_imports|::CallbackProposal {
-        registrar_machine: 2,
-        terminal_operation: 21,
-        app_abi_id: 3000,
-        app_abi_requirement_id: 301,
-        app_requirement_id: 301,
-        app_report_fingerprint: 3300,
-        app_commitment: 3400,
-        app_plan_id: 3500,
-        registrar_application_commitment: 3400,
-        registrar_boundary_entry_plan: 3500,
-        registrar_context_hash: 3600,
-        expected_geometry_commitment: 3400,
-        geometry_matches: true
+}
+
+machine fill_extra_noop_ops(
+    operations: @mutable [|source_imports|::PlanOp],
+    index: u64
+)
+    requires index >= 20 && index <= 36 && operations.length >= 36
+    reaches none
+    terminates by 36 - index
+{
+    match index < 36 {
+        true -> {
+            operations[index] = plan_op(9, index, |source_imports|::OP_OTHER, 9999);
+            fill_extra_noop_ops(operations, index + 1)
+        },
+        false -> {}
     };
-    inp.callback_count = 2;
-    inp
+}
+
+machine fill_sorted_24_fixture(
+    bounds_output: @mutable [|source_imports|::BoundaryInfo],
+    operations_output: @mutable [|source_imports|::PlanOp],
+    targets_output: @mutable [|source_imports|::RequirementTarget],
+    plans_output: @mutable [|source_imports|::SelectedPlanRow],
+    exts_output: @mutable [|source_imports|::ExternalRow],
+    index: u64
+)
+    requires index <= 24u64
+        && bounds_output.length >= 24u64
+        && operations_output.length >= 48u64
+        && targets_output.length >= 22u64
+        && plans_output.length >= 22u64
+        && exts_output.length >= 22u64
+    reaches none
+    terminates by 24u64 - index
+{
+    match index < 24u64 {
+        false -> {},
+        true -> {
+            let boundary_id: u64 = (index + 1u64) * 10u64;
+            let req_id: u64 = (index + 1u64) * 100u64;
+            let abi_id: u64 = (index + 1u64) * 10000u64;
+            let declaration_req: u64 = req_id + 1u64;
+            bounds_output[index] = boundary_info(boundary_id, req_id, abi_id, declaration_req);
+            // Emit two consecutive calls to each boundary to exercise the O(1) repeated-last-boundary fast path.
+            let operation_base: u64 = index * 2u64;
+            operations_output[operation_base] = plan_op(1u64, operation_base + 1u64, |source_imports|::OP_BOUNDARY_CALL, boundary_id);
+            operations_output[operation_base + 1u64] = plan_op(1u64, operation_base + 2u64, |source_imports|::OP_BOUNDARY_CALL, boundary_id);
+            match index >= 1u64 && index <= 22u64 {
+                true -> {
+                    let target: u64 = index - 1u64;
+                    let exp_req: u64 = (index + 1u64) * 1000u64;
+                    let fingerprint: u64 = 700u64 + index;
+                    targets_output[target] = requirement_target(req_id, exp_req, fingerprint);
+                    plans_output[target] = selected_plan_row(
+                        fingerprint,
+                        selected(exp_req, 8000u64 + index, false),
+                        declaration_req,
+                        true,
+                        abi_id,
+                        false,
+                        false,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    );
+                    exts_output[target] = |source_imports|::ExternalRow {
+                        requirement_id: exp_req,
+                        boundary_entry_plan_id: 900u64 + index
+                    };
+                },
+                false -> {}
+            };
+            fill_sorted_24_fixture(bounds_output, operations_output, targets_output, plans_output, exts_output, index + 1u64)
+        }
+    };
+}
+
+machine fill_interleaved_fixture(
+    bounds_output: @mutable [|source_imports|::BoundaryInfo],
+    operations_output: @mutable [|source_imports|::PlanOp],
+    targets_output: @mutable [|source_imports|::RequirementTarget],
+    plans_output: @mutable [|source_imports|::SelectedPlanRow],
+    exts_output: @mutable [|source_imports|::ExternalRow],
+    index: u64
+)
+    requires index <= 24u64
+        && bounds_output.length >= 24u64
+        && operations_output.length >= 72u64
+        && targets_output.length >= 24u64
+        && plans_output.length >= 24u64
+        && exts_output.length >= 24u64
+    reaches none
+    terminates by 24u64 - index
+{
+    match index < 24u64 {
+        false -> {},
+        true -> {
+            let boundary_id: u64 = (index + 1u64) * 10u64;
+            let req_id: u64 = (index + 1u64) * 100u64;
+            let abi_id: u64 = (index + 1u64) * 10000u64;
+            let declaration_req: u64 = req_id + 1u64;
+            let exp_req: u64 = (index + 1u64) * 1000u64;
+            let fingerprint: u64 = 700u64 + index;
+            bounds_output[index] = boundary_info(boundary_id, req_id, abi_id, declaration_req);
+            // Emit three reversed, non-adjacent waves so the buffer fills and compacts mid-scan.
+            let rev_boundary_id: u64 = (24u64 - index) * 10u64;
+            operations_output[index] = plan_op(1u64, index + 1u64, |source_imports|::OP_BOUNDARY_CALL, rev_boundary_id);
+            operations_output[24u64 + index] = plan_op(1u64, 25u64 + index, |source_imports|::OP_BOUNDARY_CALL, rev_boundary_id);
+            operations_output[48u64 + index] = plan_op(1u64, 49u64 + index, |source_imports|::OP_BOUNDARY_CALL, boundary_id);
+            targets_output[index] = requirement_target(req_id, exp_req, fingerprint);
+            plans_output[index] = selected_plan_row(
+                fingerprint,
+                selected(exp_req, 8000u64 + index, false),
+                declaration_req,
+                true,
+                abi_id,
+                false,
+                false,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            );
+            exts_output[index] = |source_imports|::ExternalRow {
+                requirement_id: exp_req,
+                boundary_entry_plan_id: 900u64 + index
+            };
+            fill_interleaved_fixture(bounds_output, operations_output, targets_output, plans_output, exts_output, index + 1u64)
+        }
+    };
 }
 
 public machine test_source_imports_happy_and_bindings()
@@ -330,55 +598,55 @@ public machine test_source_imports_happy_and_bindings()
     reaches none
 {
     // 1. Empty fast path
-    mutable empty_inp: TestSourceImportsInput;
-    let r_empty: TestSourceImportsResult = test_derive_source_evaluated_mechanisms(@empty_inp);
-    require_true(r_empty.status == |source_imports|::SI_OK && r_empty.mechanism_count == 0 && r_empty.darwin_clock_count == 0);
+    mutable empty_input: TestSourceImportsInput;
+    let empty_result: TestSourceImportsResult = test_derive_source_evaluated_mechanisms(@empty_input);
+    require_true(empty_result.status == |source_imports|::SI_OK && empty_result.mechanism_count == 0 && empty_result.darwin_clock_count == 0);
 
     // 2. Full valid derivation: syscall + import + native-binding callback, sorted mechanisms, deduped Darwin clock row
     let valid: TestSourceImportsInput = make_valid_source_imports_input();
-    let r_ok: TestSourceImportsResult = test_derive_source_evaluated_mechanisms(@valid);
-    require_true(r_ok.status == |source_imports|::SI_OK && r_ok.mechanism_count == 2);
-    require_true(r_ok.mechanisms[0].boundary_id == 10 && r_ok.mechanisms[0].selected_row_idx == 0 && syscall(r_ok.mechanisms[0]));
-    require_true(r_ok.mechanisms[1].boundary_id == 20 && r_ok.mechanisms[1].selected_row_idx == 1 && foreign (r_ok.mechanisms[1], 600));
-    require_true(r_ok.darwin_clock_count == 1 && r_ok.darwin_clock_rows[0] == 901);
+    let ok_result: TestSourceImportsResult = test_derive_source_evaluated_mechanisms(@valid);
+    require_true(ok_result.status == |source_imports|::SI_OK && ok_result.mechanism_count == 2);
+    require_true(ok_result.mechanisms[0].boundary_id == 10 && ok_result.mechanisms[0].selected_row_idx == 0 && syscall(ok_result.mechanisms[0]));
+    require_true(ok_result.mechanisms[1].boundary_id == 20 && ok_result.mechanisms[1].selected_row_idx == 1 && foreign (ok_result.mechanisms[1], 600));
+    require_true(ok_result.darwin_clock_count == 1 && ok_result.darwin_clock_rows[0] == 901);
 
     // 3. Missing boundary identity, duplicate boundary, absent boundary cited by op
-    mutable no_id: TestSourceImportsInput = make_valid_source_imports_input();
-    no_id.boundaries[0].has_identity = false;
-    require_true(test_derive_source_evaluated_mechanisms(@no_id).status == |source_imports|::SI_ERR_BOUNDARY_NO_IDENTITY);
+    mutable no_identity: TestSourceImportsInput = make_valid_source_imports_input();
+    no_identity.boundaries[0].has_identity = false;
+    require_true(test_derive_source_evaluated_mechanisms(@no_identity).status == |source_imports|::SI_ERR_BOUNDARY_NO_IDENTITY);
 
-    mutable dup_b: TestSourceImportsInput = make_valid_source_imports_input();
-    dup_b.boundaries[3] = dup_b.boundaries[0];
-    dup_b.boundary_count = 4;
-    require_true(test_derive_source_evaluated_mechanisms(@dup_b).status == |source_imports|::SI_ERR_DUPLICATE_BOUNDARY);
+    mutable dup_boundary: TestSourceImportsInput = make_valid_source_imports_input();
+    dup_boundary.boundaries[3] = dup_boundary.boundaries[0];
+    dup_boundary.boundary_count = 4;
+    require_true(test_derive_source_evaluated_mechanisms(@dup_boundary).status == |source_imports|::SI_ERR_DUPLICATE_BOUNDARY);
 
-    mutable absent_b: TestSourceImportsInput = make_valid_source_imports_input();
-    absent_b.ops[1].boundary_id = 777;
-    require_true(test_derive_source_evaluated_mechanisms(@absent_b).status == |source_imports|::SI_ERR_ABSENT_BOUNDARY);
+    mutable absent_boundary: TestSourceImportsInput = make_valid_source_imports_input();
+    absent_boundary.ops[1].boundary_id = 777;
+    require_true(test_derive_source_evaluated_mechanisms(@absent_boundary).status == |source_imports|::SI_ERR_ABSENT_BOUNDARY);
 
     // 4. Declaration ABI substitution (signature & declared method)
-    mutable bad_sig: TestSourceImportsInput = make_valid_source_imports_input();
-    bad_sig.plan_rows[0].calling_signature = 9999;
-    require_true(test_derive_source_evaluated_mechanisms(@bad_sig).status == |source_imports|::SI_ERR_DECL_ABI_SIGNATURE_MISMATCH);
+    mutable bad_signature: TestSourceImportsInput = make_valid_source_imports_input();
+    bad_signature.plan_rows[0].calling_signature = 9999;
+    require_true(test_derive_source_evaluated_mechanisms(@bad_signature).status == |source_imports|::SI_ERR_DECL_ABI_SIGNATURE_MISMATCH);
 
     mutable bad_method: TestSourceImportsInput = make_valid_source_imports_input();
     bad_method.plan_rows[0].declared_requirement_id = 888;
     require_true(test_derive_source_evaluated_mechanisms(@bad_method).status == |source_imports|::SI_ERR_DECL_ABI_METHOD_MISMATCH);
 
     // 5. Multiple selected rows, invalid syscall, missing external contract
-    mutable multi_sel: TestSourceImportsInput = make_valid_source_imports_input();
-    multi_sel.plan_rows[2].plan_fingerprint = 77;
-    require_true(test_derive_source_evaluated_mechanisms(@multi_sel).status == |source_imports|::SI_ERR_CALLBACK_NO_UNIQUE_REGISTRAR);
-    multi_sel.callback_count = 0;
-    require_true(test_derive_source_evaluated_mechanisms(@multi_sel).status == |source_imports|::SI_ERR_MULTIPLE_SELECTED_ROWS);
+    mutable multi_selected: TestSourceImportsInput = make_valid_source_imports_input();
+    multi_selected.plan_rows[2].plan_fingerprint = 77;
+    require_true(test_derive_source_evaluated_mechanisms(@multi_selected).status == |source_imports|::SI_ERR_CALLBACK_NO_UNIQUE_REGISTRAR);
+    multi_selected.callback_count = 0;
+    require_true(test_derive_source_evaluated_mechanisms(@multi_selected).status == |source_imports|::SI_ERR_MULTIPLE_SELECTED_ROWS);
 
-    mutable bad_sys: TestSourceImportsInput = make_valid_source_imports_input();
-    bad_sys.plan_rows[0].syscall_ok = false;
-    require_true(test_derive_source_evaluated_mechanisms(@bad_sys).status == |source_imports|::SI_ERR_SYSCALL_CONTRACT_INVALID);
+    mutable bad_syscall: TestSourceImportsInput = make_valid_source_imports_input();
+    bad_syscall.plan_rows[0].syscall_ok = false;
+    require_true(test_derive_source_evaluated_mechanisms(@bad_syscall).status == |source_imports|::SI_ERR_SYSCALL_CONTRACT_INVALID);
 
-    mutable no_ext: TestSourceImportsInput = make_valid_source_imports_input();
-    no_ext.external_count = 0;
-    require_true(test_derive_source_evaluated_mechanisms(@no_ext).status == |source_imports|::SI_ERR_EXTERNAL_COUNT_NOT_ONE);
+    mutable no_external: TestSourceImportsInput = make_valid_source_imports_input();
+    no_external.external_count = 0;
+    require_true(test_derive_source_evaluated_mechanisms(@no_external).status == |source_imports|::SI_ERR_EXTERNAL_COUNT_NOT_ONE);
 }
 
 public machine test_source_imports_callbacks()
@@ -397,42 +665,42 @@ public machine test_source_imports_callbacks()
     require_true(test_derive_source_evaluated_mechanisms(@two_sites).status == |source_imports|::SI_ERR_CALLBACK_SITE_COUNT);
 
     // 2. Provider method missing / ambiguous / contract drift / geometry drift
-    mutable no_meth: TestSourceImportsInput = make_valid_source_imports_input();
-    no_meth.plan_rows[1].schema_method_matches = 0;
-    require_true(test_derive_source_evaluated_mechanisms(@no_meth).status == |source_imports|::SI_ERR_CALLBACK_PROVIDER_METHOD_MISSING);
+    mutable no_method: TestSourceImportsInput = make_valid_source_imports_input();
+    no_method.plan_rows[1].schema_method_matches = 0;
+    require_true(test_derive_source_evaluated_mechanisms(@no_method).status == |source_imports|::SI_ERR_CALLBACK_PROVIDER_METHOD_MISSING);
 
-    mutable ambig_meth: TestSourceImportsInput = make_valid_source_imports_input();
-    ambig_meth.plan_rows[1].schema_method_matches = 2;
-    require_true(test_derive_source_evaluated_mechanisms(@ambig_meth).status == |source_imports|::SI_ERR_CALLBACK_PROVIDER_METHOD_AMBIGUOUS);
+    mutable ambig_method: TestSourceImportsInput = make_valid_source_imports_input();
+    ambig_method.plan_rows[1].schema_method_matches = 2;
+    require_true(test_derive_source_evaluated_mechanisms(@ambig_method).status == |source_imports|::SI_ERR_CALLBACK_PROVIDER_METHOD_AMBIGUOUS);
 
     mutable bad_prov_cb: TestSourceImportsInput = make_valid_source_imports_input();
     bad_prov_cb.callbacks[0].app_report_fingerprint = 1111;
     require_true(test_derive_source_evaluated_mechanisms(@bad_prov_cb).status == |source_imports|::SI_ERR_CALLBACK_REGISTRAR_CONTRACT_CHANGED);
 
-    mutable bad_geom: TestSourceImportsInput = make_valid_source_imports_input();
-    bad_geom.callbacks[0].geometry_matches = false;
-    require_true(test_derive_source_evaluated_mechanisms(@bad_geom).status == |source_imports|::SI_ERR_CALLBACK_GEOMETRY_MISMATCH);
+    mutable bad_geometry: TestSourceImportsInput = make_valid_source_imports_input();
+    bad_geometry.callbacks[0].geometry_matches = false;
+    require_true(test_derive_source_evaluated_mechanisms(@bad_geometry).status == |source_imports|::SI_ERR_CALLBACK_GEOMETRY_MISMATCH);
 
     // 3. Native-binding callback: missing calling app, unclosed context, context drift
-    mutable no_ic: TestSourceImportsInput = make_valid_source_imports_input();
-    no_ic.installed_calling_count = 0;
-    require_true(test_derive_source_evaluated_mechanisms(@no_ic).status == |source_imports|::SI_ERR_CALLBACK_NO_CALLING_APP);
+    mutable no_calling: TestSourceImportsInput = make_valid_source_imports_input();
+    no_calling.installed_calling_count = 0;
+    require_true(test_derive_source_evaluated_mechanisms(@no_calling).status == |source_imports|::SI_ERR_CALLBACK_NO_CALLING_APP);
 
-    mutable open_ctx: TestSourceImportsInput = make_valid_source_imports_input();
-    open_ctx.installed_calling[0].callback_context_closed = false;
-    require_true(test_derive_source_evaluated_mechanisms(@open_ctx).status == |source_imports|::SI_ERR_CALLBACK_NATIVE_CONTRACT_CHANGED);
+    mutable open_context: TestSourceImportsInput = make_valid_source_imports_input();
+    open_context.installed_calling[0].callback_context_closed = false;
+    require_true(test_derive_source_evaluated_mechanisms(@open_context).status == |source_imports|::SI_ERR_CALLBACK_NATIVE_CONTRACT_CHANGED);
 
-    mutable bad_ctx: TestSourceImportsInput = make_valid_source_imports_input();
-    bad_ctx.callbacks[1].registrar_context_hash = 9999;
-    require_true(test_derive_source_evaluated_mechanisms(@bad_ctx).status == |source_imports|::SI_ERR_CALLBACK_NATIVE_CONTRACT_CHANGED);
+    mutable bad_context: TestSourceImportsInput = make_valid_source_imports_input();
+    bad_context.callbacks[1].registrar_context_hash = 9999;
+    require_true(test_derive_source_evaluated_mechanisms(@bad_context).status == |source_imports|::SI_ERR_CALLBACK_NATIVE_CONTRACT_CHANGED);
 
     // 4. Import callback registrar plan / context disagreement across multiple callbacks
     mutable cb_disagree: TestSourceImportsInput = make_valid_source_imports_input();
     cb_disagree.callbacks[2] = cb_disagree.callbacks[0];
     cb_disagree.callbacks[2].registrar_context_hash = 99;
     cb_disagree.callback_count = 3;
-    let r_disagree: TestSourceImportsResult = test_derive_source_evaluated_mechanisms(@cb_disagree);
-    require_true(r_disagree.status == |source_imports|::SI_ERR_IMPORT_CALLBACK_MISMATCH && r_disagree.mechanism_count == 0 && r_disagree.darwin_clock_count == 0);
+    let disagree_result: TestSourceImportsResult = test_derive_source_evaluated_mechanisms(@cb_disagree);
+    require_true(disagree_result.status == |source_imports|::SI_ERR_IMPORT_CALLBACK_MISMATCH && disagree_result.mechanism_count == 0 && disagree_result.darwin_clock_count == 0);
 
     // 5. Over-capacity input counts and unknown op/binding kinds fail closed instead of clamping.
     mutable over_bounds: TestSourceImportsInput = make_valid_source_imports_input();
@@ -453,152 +721,20 @@ public machine test_source_imports_callbacks()
 
     // 6. More than 8 agreeing callbacks attached to one demanded boundary succeed via O(1) unanimous tracking,
     //    while a 9th disagreeing callback fails closed with SI_ERR_IMPORT_CALLBACK_MISMATCH.
-    mutable many_cbs: TestSourceImportsInput = make_valid_source_imports_input();
-    many_cbs.callbacks[1] = many_cbs.callbacks[0];
-    many_cbs.callbacks[2] = many_cbs.callbacks[0];
-    many_cbs.callbacks[3] = many_cbs.callbacks[0];
-    many_cbs.callbacks[4] = many_cbs.callbacks[0];
-    many_cbs.callbacks[5] = many_cbs.callbacks[0];
-    many_cbs.callbacks[6] = many_cbs.callbacks[0];
-    many_cbs.callbacks[7] = many_cbs.callbacks[0];
-    many_cbs.callbacks[8] = many_cbs.callbacks[0];
-    many_cbs.callback_count = 9;
-    require_true(test_derive_source_evaluated_mechanisms(@many_cbs).status == |source_imports|::SI_OK);
+    mutable many_callbacks: TestSourceImportsInput = make_valid_source_imports_input();
+    many_callbacks.callbacks[1] = many_callbacks.callbacks[0];
+    many_callbacks.callbacks[2] = many_callbacks.callbacks[0];
+    many_callbacks.callbacks[3] = many_callbacks.callbacks[0];
+    many_callbacks.callbacks[4] = many_callbacks.callbacks[0];
+    many_callbacks.callbacks[5] = many_callbacks.callbacks[0];
+    many_callbacks.callbacks[6] = many_callbacks.callbacks[0];
+    many_callbacks.callbacks[7] = many_callbacks.callbacks[0];
+    many_callbacks.callbacks[8] = many_callbacks.callbacks[0];
+    many_callbacks.callback_count = 9;
+    require_true(test_derive_source_evaluated_mechanisms(@many_callbacks).status == |source_imports|::SI_OK);
 
-    many_cbs.callbacks[8].registrar_context_hash = 999;
-    require_true(test_derive_source_evaluated_mechanisms(@many_cbs).status == |source_imports|::SI_ERR_IMPORT_CALLBACK_MISMATCH);
-}
-
-machine fill_unbounded_source_imports_fixture(
-    boundaries: @mutable [|source_imports|::BoundaryInfo],
-    operations: @mutable [|source_imports|::PlanOp],
-    targets: @mutable [|source_imports|::RequirementTarget],
-    plan_rows: @mutable [|source_imports|::SelectedPlanRow],
-    externals: @mutable [|source_imports|::ExternalRow],
-    callbacks: @mutable [|source_imports|::CallbackProposal],
-    index: u64
-)
-    requires index <= 20
-        && boundaries.length >= 20
-        && operations.length >= 36
-        && targets.length >= 20
-        && plan_rows.length >= 20
-        && externals.length >= 18
-        && callbacks.length >= 20
-    terminates by 20 - index
-{
-    match index < 20 {
-        true -> {
-            let rev_index: u64 = 19 - index;
-            let bid: u64 = (index + 1) * 10;
-            let req_id: u64 = (index + 1) * 100;
-            let exp_req: u64 = (index + 1) * 1000;
-            let abi_id: u64 = (index + 1) * 10000;
-            let declaration_req: u64 = req_id + 1;
-            let fp: u64 = 500 + index;
-            // Store boundaries in reverse order to exercise heapsort past 16.
-            boundaries[rev_index] = |source_imports|::BoundaryInfo {
-                boundary_id: bid,
-                has_identity: true,
-                requirement_id: req_id,
-                has_abi: true,
-                abi_id: abi_id,
-                abi_requirement_id: declaration_req
-            };
-            operations[index] = |source_imports|::PlanOp {
-                machine_id: 1,
-                site_id: 100 + index,
-                kind: |source_imports|::OP_BOUNDARY_CALL,
-                boundary_id: bid
-            };
-            targets[rev_index] = |source_imports|::RequirementTarget {
-                source_requirement_id: req_id,
-                expected_requirement_id: exp_req,
-                has_expected_fingerprint: true,
-                expected_fingerprint: fp
-            };
-            match index < 18 {
-                true -> {
-                    plan_rows[index] = |source_imports|::SelectedPlanRow {
-                        plan_fingerprint: fp,
-                        selected: selected(exp_req, 7000 + index, false),
-                        declared_requirement_id: declaration_req,
-                        has_calling_signature: true,
-                        calling_signature: abi_id,
-                        syscall_ok: false,
-                        schema_method_matches: 1,
-                        schema_calling_present: true,
-                        schema_calling_abi_id: abi_id,
-                        schema_calling_report_fp: 8000 + index,
-                        schema_calling_commitment: 9000 + index,
-                        darwin_clock_row_id: 400 + index
-                    };
-                    externals[index] = |source_imports|::ExternalRow { requirement_id: exp_req, boundary_entry_plan_id: 600 + index };
-                },
-                _ -> {
-                    plan_rows[index] = |source_imports|::SelectedPlanRow {
-                        plan_fingerprint: fp,
-                        selected: selected(exp_req, 7000 + index, true),
-                        declared_requirement_id: declaration_req,
-                        has_calling_signature: true,
-                        calling_signature: abi_id,
-                        syscall_ok: true,
-                        schema_method_matches: 1,
-                        schema_calling_present: false,
-                        schema_calling_abi_id: 0,
-                        schema_calling_report_fp: 0,
-                        schema_calling_commitment: 0,
-                        darwin_clock_row_id: 400 + index
-                    };
-                }
-            };
-            // Attach 20 callbacks: 10 on boundary index 0 (past the old 8-cap) and 10 across indices 1..10.
-            let cb_target: u64 = match index < 10 {
-                true -> 0,
-                _ -> index - 9
-            };
-            let cb_declaration: u64 = (cb_target + 1) * 100 + 1;
-            let cb_abi: u64 = (cb_target + 1) * 10000;
-            callbacks[index] = |source_imports|::CallbackProposal {
-                registrar_machine: 1,
-                terminal_operation: 100 + cb_target,
-                app_abi_id: cb_abi,
-                app_abi_requirement_id: cb_declaration,
-                app_requirement_id: cb_declaration,
-                app_report_fingerprint: 8000 + cb_target,
-                app_commitment: 9000 + cb_target,
-                app_plan_id: 600 + cb_target,
-                registrar_application_commitment: 9000 + cb_target,
-                registrar_boundary_entry_plan: 600 + cb_target,
-                registrar_context_hash: 42 + cb_target,
-                expected_geometry_commitment: 9000 + cb_target,
-                geometry_matches: true
-            };
-            fill_unbounded_source_imports_fixture(boundaries, operations, targets, plan_rows, externals, callbacks, index + 1)
-        },
-        _ -> {}
-    };
-}
-
-machine fill_extra_noop_ops(
-    operations: @mutable [|source_imports|::PlanOp],
-    index: u64
-)
-    requires index >= 20 && index <= 36 && operations.length >= 36
-    terminates by 36 - index
-{
-    match index < 36 {
-        true -> {
-            operations[index] = |source_imports|::PlanOp {
-                machine_id: 9,
-                site_id: index,
-                kind: |source_imports|::OP_OTHER,
-                boundary_id: 9999
-            };
-            fill_extra_noop_ops(operations, index + 1)
-        },
-        _ -> {}
-    };
+    many_callbacks.callbacks[8].registrar_context_hash = 999;
+    require_true(test_derive_source_evaluated_mechanisms(@many_callbacks).status == |source_imports|::SI_ERR_IMPORT_CALLBACK_MISMATCH);
 }
 
 public machine test_unbounded_source_imports_derivation()
@@ -606,172 +742,51 @@ public machine test_unbounded_source_imports_derivation()
     crashes? Trap
     reaches none
 {
-    mutable boundaries: [|source_imports|::BoundaryInfo; 20];
-    mutable operations: [|source_imports|::PlanOp; 36];
-    mutable targets: [|source_imports|::RequirementTarget; 20];
-    mutable plan_rows: [|source_imports|::SelectedPlanRow; 20];
-    mutable externals: [|source_imports|::ExternalRow; 18];
-    mutable native_bindings: [u32; 1];
-    mutable installed_calling: [|source_imports|::InstalledCallingRow; 1];
-    mutable callbacks: [|source_imports|::CallbackProposal; 20];
-
+    mutable input: SourceImportsBatchInput;
+    input.boundary_count = 20u64;
+    input.op_count = 36u64;
+    input.target_count = 20u64;
+    input.plan_row_count = 20u64;
+    input.external_count = 18u64;
+    input.callback_count = 20u64;
     fill_unbounded_source_imports_fixture(
-        @mutable boundaries[..],
-        @mutable operations[..],
-        @mutable targets[..],
-        @mutable plan_rows[..],
-        @mutable externals[..],
-        @mutable callbacks[..],
-        0
+        @mutable input.boundaries[..],
+        @mutable input.operations[..],
+        @mutable input.targets[..],
+        @mutable input.plan_rows[..],
+        @mutable input.externals[..],
+        @mutable input.callbacks[..],
+        0u64
     );
-    fill_extra_noop_ops(@mutable operations[..], 20);
-
-    mutable bounds_scratch: [|source_imports|::BoundaryInfo; 20];
-    mutable cb_sites_scratch: [|source_imports|::CallbackSiteEntry; 20];
-    mutable demanded_scratch: [|source_imports|::DemandedRow; 20];
-    mutable exp_scratch: [|source_imports|::ExpectedReqKey; 20];
-    mutable output_mechanisms: [|source_imports|::AdmittedMechanismRow; 20];
-    mutable output_darwin: [u64; 20];
+    fill_extra_noop_ops(@mutable input.operations[..], 20u64);
+    mutable output: SourceImportsBatchOutput;
 
     // 1. Positive unbounded run: 20 boundaries, 36 ops (>32), 20 targets/plan_rows, 18 externals, 20 callbacks (10 on one boundary)
-    let header_ok: |source_imports|::SourceImportsHeader = |source_imports|::derive_source_evaluated_mechanisms_into(
-        @boundaries[..],
-        20,
-        @operations[..],
-        36,
-        @targets[..],
-        20,
-        @plan_rows[..],
-        20,
-        @externals[..],
-        18,
-        @native_bindings[..],
-        0,
-        @installed_calling[..],
-        0,
-        @callbacks[..],
-        20,
-        @mutable bounds_scratch[..],
-        @mutable cb_sites_scratch[..],
-        @mutable demanded_scratch[..],
-        @mutable exp_scratch[..],
-        @mutable output_mechanisms[..],
-        @mutable output_darwin[..]
-    );
+    let header_ok: |source_imports|::SourceImportsHeader = derive_batch(@input, @mutable output, 20u64, 20u64, 20u64);
     require_true(header_ok.status == |source_imports|::SI_OK && header_ok.mechanism_count == 20 && header_ok.darwin_clock_count == 20);
-    require_true(output_mechanisms[0].boundary_id == 10 && output_mechanisms[0].selected_row_idx == 0 && foreign (output_mechanisms[0], 600));
-    require_true(output_mechanisms[17].boundary_id == 180 && output_mechanisms[17].selected_row_idx == 17 && foreign (output_mechanisms[17], 617));
-    require_true(output_mechanisms[19].boundary_id == 200 && output_mechanisms[19].selected_row_idx == 19 && syscall(output_mechanisms[19]));
-    require_true(output_darwin[0] == 400 && output_darwin[19] == 419);
+    require_true(output.output_mechanisms[0].boundary_id == 10 && output.output_mechanisms[0].selected_row_idx == 0 && foreign (
+        output.output_mechanisms[0],
+        600
+    ));
+    require_true(output.output_mechanisms[17].boundary_id == 180 && output.output_mechanisms[17].selected_row_idx == 17 && foreign (
+        output.output_mechanisms[17],
+        617
+    ));
+    require_true(output.output_mechanisms[19].boundary_id == 200 && output.output_mechanisms[19].selected_row_idx == 19 && syscall(output.output_mechanisms[19]));
+    require_true(output.output_darwin[0] == 400 && output.output_darwin[19] == 419);
 
     // 2. Fail-closed negative twins beyond 16
-    mutable small_bounds: [|source_imports|::BoundaryInfo; 19];
-    let header_small_bounds: |source_imports|::SourceImportsHeader = |source_imports|::derive_source_evaluated_mechanisms_into(
-        @boundaries[..],
-        20,
-        @operations[..],
-        36,
-        @targets[..],
-        20,
-        @plan_rows[..],
-        20,
-        @externals[..],
-        18,
-        @native_bindings[..],
-        0,
-        @installed_calling[..],
-        0,
-        @callbacks[..],
-        20,
-        @mutable small_bounds[..],
-        @mutable cb_sites_scratch[..],
-        @mutable demanded_scratch[..],
-        @mutable exp_scratch[..],
-        @mutable output_mechanisms[..],
-        @mutable output_darwin[..]
-    );
+    let header_small_bounds: |source_imports|::SourceImportsHeader = derive_batch(@input, @mutable output, 19u64, 20u64, 20u64);
     require_true(header_small_bounds.status == |source_imports|::SI_ERR_CAPACITY && header_small_bounds.mechanism_count == 0);
 
-    mutable small_demanded: [|source_imports|::DemandedRow; 19];
-    let header_small_demanded: |source_imports|::SourceImportsHeader = |source_imports|::derive_source_evaluated_mechanisms_into(
-        @boundaries[..],
-        20,
-        @operations[..],
-        36,
-        @targets[..],
-        20,
-        @plan_rows[..],
-        20,
-        @externals[..],
-        18,
-        @native_bindings[..],
-        0,
-        @installed_calling[..],
-        0,
-        @callbacks[..],
-        20,
-        @mutable bounds_scratch[..],
-        @mutable cb_sites_scratch[..],
-        @mutable small_demanded[..],
-        @mutable exp_scratch[..],
-        @mutable output_mechanisms[..],
-        @mutable output_darwin[..]
-    );
+    let header_small_demanded: |source_imports|::SourceImportsHeader = derive_batch(@input, @mutable output, 20u64, 19u64, 20u64);
     require_true(header_small_demanded.status == |source_imports|::SI_ERR_CAPACITY && header_small_demanded.mechanism_count == 0);
 
-    mutable small_mechs: [|source_imports|::AdmittedMechanismRow; 19];
-    let header_small_mechs: |source_imports|::SourceImportsHeader = |source_imports|::derive_source_evaluated_mechanisms_into(
-        @boundaries[..],
-        20,
-        @operations[..],
-        36,
-        @targets[..],
-        20,
-        @plan_rows[..],
-        20,
-        @externals[..],
-        18,
-        @native_bindings[..],
-        0,
-        @installed_calling[..],
-        0,
-        @callbacks[..],
-        20,
-        @mutable bounds_scratch[..],
-        @mutable cb_sites_scratch[..],
-        @mutable demanded_scratch[..],
-        @mutable exp_scratch[..],
-        @mutable small_mechs[..],
-        @mutable output_darwin[..]
-    );
+    let header_small_mechs: |source_imports|::SourceImportsHeader = derive_batch(@input, @mutable output, 20u64, 20u64, 19u64);
     require_true(header_small_mechs.status == |source_imports|::SI_ERR_CAPACITY && header_small_mechs.mechanism_count == 0);
 
-    mutable bad_cbs: [|source_imports|::CallbackProposal; 20] = callbacks;
-    bad_cbs[9].registrar_context_hash = 9999;
-    let header_cb_mismatch: |source_imports|::SourceImportsHeader = |source_imports|::derive_source_evaluated_mechanisms_into(
-        @boundaries[..],
-        20,
-        @operations[..],
-        36,
-        @targets[..],
-        20,
-        @plan_rows[..],
-        20,
-        @externals[..],
-        18,
-        @native_bindings[..],
-        0,
-        @installed_calling[..],
-        0,
-        @bad_cbs[..],
-        20,
-        @mutable bounds_scratch[..],
-        @mutable cb_sites_scratch[..],
-        @mutable demanded_scratch[..],
-        @mutable exp_scratch[..],
-        @mutable output_mechanisms[..],
-        @mutable output_darwin[..]
-    );
+    input.callbacks[9].registrar_context_hash = 9999;
+    let header_cb_mismatch: |source_imports|::SourceImportsHeader = derive_batch(@input, @mutable output, 20u64, 20u64, 20u64);
     require_true(header_cb_mismatch.status == |source_imports|::SI_ERR_IMPORT_CALLBACK_MISMATCH && header_cb_mismatch.mechanism_count == 0 && header_cb_mismatch.darwin_clock_count == 0);
 }
 
@@ -780,141 +795,32 @@ public machine test_strictly_sorted_fast_paths_and_repeated_ops()
     crashes? Trap
     reaches none
 {
-    mutable boundaries: [|source_imports|::BoundaryInfo; 24];
-    mutable operations: [|source_imports|::PlanOp; 48];
-    mutable targets: [|source_imports|::RequirementTarget; 22];
-    mutable plan_rows: [|source_imports|::SelectedPlanRow; 22];
-    mutable externals: [|source_imports|::ExternalRow; 22];
-    mutable native_bindings: [u32; 1];
-    mutable installed_calling: [|source_imports|::InstalledCallingRow; 1];
-    mutable callbacks: [|source_imports|::CallbackProposal; 1];
-
-    fill_sorted_24_fixture(@mutable boundaries[..], @mutable operations[..], @mutable targets[..], @mutable plan_rows[..], @mutable externals[..], 0u64);
-
-    mutable bounds_scratch: [|source_imports|::BoundaryInfo; 24];
-    mutable cb_sites_scratch: [|source_imports|::CallbackSiteEntry; 1];
-    mutable demanded_scratch: [|source_imports|::DemandedRow; 24];
-    mutable exp_scratch: [|source_imports|::ExpectedReqKey; 24];
-    mutable output_mechanisms: [|source_imports|::AdmittedMechanismRow; 24];
-    mutable output_darwin: [u64; 24];
-
-    // Sentinel in bounds_scratch[0] proves the strictly-sorted zero-copy fast path does not copy into bounds_scratch.
-    bounds_scratch[0].boundary_id = 999999u64;
-
-    let header: |source_imports|::SourceImportsHeader = |source_imports|::derive_source_evaluated_mechanisms_into(
-        @boundaries[..],
-        24u64,
-        @operations[..],
-        48u64,
-        @targets[..],
-        22u64,
-        @plan_rows[..],
-        22u64,
-        @externals[..],
-        22u64,
-        @native_bindings[..],
-        0u64,
-        @installed_calling[..],
-        0u64,
-        @callbacks[..],
-        0u64,
-        @mutable bounds_scratch[..],
-        @mutable cb_sites_scratch[..],
-        @mutable demanded_scratch[..],
-        @mutable exp_scratch[..],
-        @mutable output_mechanisms[..],
-        @mutable output_darwin[..]
+    mutable input: SourceImportsBatchInput;
+    input.boundary_count = 24u64;
+    input.op_count = 48u64;
+    input.target_count = 22u64;
+    input.plan_row_count = 22u64;
+    input.external_count = 22u64;
+    input.callback_count = 0u64;
+    fill_sorted_24_fixture(
+        @mutable input.boundaries[..],
+        @mutable input.operations[..],
+        @mutable input.targets[..],
+        @mutable input.plan_rows[..],
+        @mutable input.externals[..],
+        0u64
     );
+
+    mutable output: SourceImportsBatchOutput;
+    // Sentinel in bounds_scratch[0] proves the strictly-sorted zero-copy fast path does not copy into bounds_scratch.
+    output.bounds_scratch[0].boundary_id = 999999u64;
+
+    let header: |source_imports|::SourceImportsHeader = derive_batch(@input, @mutable output, 24u64, 24u64, 24u64);
     // Boundary 0 (req 100) and boundary 23 (req 2400) have no RequirementTarget (exercising left & right binary-search misses);
     // middle 22 boundaries (1..22) resolve to 22 mechanisms via sorted targets binary search + repeated-last-boundary O(1) hits.
     require_true(header.status == |source_imports|::SI_OK && header.mechanism_count == 22u64 && header.darwin_clock_count == 0u64);
-    require_true(bounds_scratch[0].boundary_id == 999999u64);
-    require_true(output_mechanisms[0].boundary_id == 20u64 && output_mechanisms[21].boundary_id == 230u64);
-
-    machine fill_sorted_24_fixture(
-        bounds_output: @mutable [|source_imports|::BoundaryInfo],
-        operations_output: @mutable [|source_imports|::PlanOp],
-        targets_output: @mutable [|source_imports|::RequirementTarget],
-        plans_output: @mutable [|source_imports|::SelectedPlanRow],
-        exts_output: @mutable [|source_imports|::ExternalRow],
-        index: u64
-    )
-        requires index <= 24u64
-            && bounds_output.length == 24u64
-            && operations_output.length == 48u64
-            && targets_output.length == 22u64
-            && plans_output.length == 22u64
-            && exts_output.length == 22u64
-        terminates by 24u64 - index
-    {
-        match index < 24u64 {
-            false -> done(),
-            true -> {
-                let bid: u64 = (index + 1u64) * 10u64;
-                let req_id: u64 = (index + 1u64) * 100u64;
-                let abi_id: u64 = (index + 1u64) * 10000u64;
-                let declaration_req: u64 = req_id + 1u64;
-                bounds_output[index] = |source_imports|::BoundaryInfo {
-                    boundary_id: bid,
-                    has_identity: true,
-                    requirement_id: req_id,
-                    has_abi: true,
-                    abi_id: abi_id,
-                    abi_requirement_id: declaration_req
-                };
-                // Emit two consecutive calls to each boundary to exercise the O(1) repeated-last-boundary fast path.
-                let operation_base: u64 = index * 2u64;
-                operations_output[operation_base] = |source_imports|::PlanOp {
-                    machine_id: 1u64,
-                    site_id: operation_base + 1u64,
-                    kind: |source_imports|::OP_BOUNDARY_CALL,
-                    boundary_id: bid
-                };
-                operations_output[operation_base + 1u64] = |source_imports|::PlanOp {
-                    machine_id: 1u64,
-                    site_id: operation_base + 2u64,
-                    kind: |source_imports|::OP_BOUNDARY_CALL,
-                    boundary_id: bid
-                };
-                match index >= 1u64 && index <= 22u64 {
-                    true -> {
-                        let target: u64 = index - 1u64;
-                        let exp_req: u64 = (index + 1u64) * 1000u64;
-                        let fp: u64 = 700u64 + index;
-                        targets_output[target] = |source_imports|::RequirementTarget {
-                            source_requirement_id: req_id,
-                            expected_requirement_id: exp_req,
-                            has_expected_fingerprint: true,
-                            expected_fingerprint: fp
-                        };
-                        plans_output[target] = |source_imports|::SelectedPlanRow {
-                            plan_fingerprint: fp,
-                            selected: selected(exp_req, 8000u64 + index, false),
-                            declared_requirement_id: declaration_req,
-                            has_calling_signature: true,
-                            calling_signature: abi_id,
-                            syscall_ok: false,
-                            schema_method_matches: 1u64,
-                            schema_calling_present: false,
-                            schema_calling_abi_id: 0u64,
-                            schema_calling_report_fp: 0u64,
-                            schema_calling_commitment: 0u64,
-                            darwin_clock_row_id: 0u64
-                        };
-                        exts_output[target] = |source_imports|::ExternalRow {
-                            requirement_id: exp_req,
-                            boundary_entry_plan_id: 900u64 + index
-                        };
-                    },
-                    false -> {}
-                };
-                fill_sorted_24_fixture(bounds_output, operations_output, targets_output, plans_output, exts_output, index + 1u64)
-            }
-        };
-
-        machine done() {
-        }
-    }
+    require_true(output.bounds_scratch[0].boundary_id == 999999u64);
+    require_true(output.output_mechanisms[0].boundary_id == 20u64 && output.output_mechanisms[21].boundary_id == 230u64);
 }
 
 public machine test_buffered_demanded_heapsort_compaction_and_capacity()
@@ -922,159 +828,29 @@ public machine test_buffered_demanded_heapsort_compaction_and_capacity()
     crashes? Trap
     reaches none
 {
-    mutable boundaries: [|source_imports|::BoundaryInfo; 24];
-    mutable operations: [|source_imports|::PlanOp; 72];
-    mutable targets: [|source_imports|::RequirementTarget; 24];
-    mutable plan_rows: [|source_imports|::SelectedPlanRow; 24];
-    mutable externals: [|source_imports|::ExternalRow; 24];
-    mutable native_bindings: [u32; 1];
-    mutable installed_calling: [|source_imports|::InstalledCallingRow; 1];
-    mutable callbacks: [|source_imports|::CallbackProposal; 1];
-
-    fill_interleaved_fixture(@mutable boundaries[..], @mutable operations[..], @mutable targets[..], @mutable plan_rows[..], @mutable externals[..], 0u64);
-
-    mutable bounds_scratch: [|source_imports|::BoundaryInfo; 24];
-    mutable cb_sites_scratch: [|source_imports|::CallbackSiteEntry; 1];
-    // 72 non-adjacent reversed/interleaved ops over 24 unique boundaries must compact cleanly inside a 24-slot demanded buffer.
-    mutable demanded_scratch: [|source_imports|::DemandedRow; 24];
-    mutable exp_scratch: [|source_imports|::ExpectedReqKey; 24];
-    mutable output_mechanisms: [|source_imports|::AdmittedMechanismRow; 24];
-    mutable output_darwin: [u64; 24];
-
-    let ok_header: |source_imports|::SourceImportsHeader = |source_imports|::derive_source_evaluated_mechanisms_into(
-        @boundaries[..],
-        24u64,
-        @operations[..],
-        72u64,
-        @targets[..],
-        24u64,
-        @plan_rows[..],
-        24u64,
-        @externals[..],
-        24u64,
-        @native_bindings[..],
-        0u64,
-        @installed_calling[..],
-        0u64,
-        @callbacks[..],
-        0u64,
-        @mutable bounds_scratch[..],
-        @mutable cb_sites_scratch[..],
-        @mutable demanded_scratch[..],
-        @mutable exp_scratch[..],
-        @mutable output_mechanisms[..],
-        @mutable output_darwin[..]
+    mutable input: SourceImportsBatchInput;
+    input.boundary_count = 24u64;
+    input.op_count = 72u64;
+    input.target_count = 24u64;
+    input.plan_row_count = 24u64;
+    input.external_count = 24u64;
+    input.callback_count = 0u64;
+    fill_interleaved_fixture(
+        @mutable input.boundaries[..],
+        @mutable input.operations[..],
+        @mutable input.targets[..],
+        @mutable input.plan_rows[..],
+        @mutable input.externals[..],
+        0u64
     );
+
+    mutable output: SourceImportsBatchOutput;
+    // 72 non-adjacent reversed/interleaved ops over 24 unique boundaries must compact cleanly inside a 24-slot demanded buffer.
+    let ok_header: |source_imports|::SourceImportsHeader = derive_batch(@input, @mutable output, 24u64, 24u64, 24u64);
     require_true(ok_header.status == |source_imports|::SI_OK && ok_header.mechanism_count == 24u64 && ok_header.darwin_clock_count == 0u64);
-    require_true(output_mechanisms[0u64].boundary_id == 10u64 && output_mechanisms[23u64].boundary_id == 240u64);
+    require_true(output.output_mechanisms[0u64].boundary_id == 10u64 && output.output_mechanisms[23u64].boundary_id == 240u64);
 
     // Fail-closed twin: 23-slot demanded buffer cannot hold 24 unique boundaries even after compaction.
-    mutable small_demanded: [|source_imports|::DemandedRow; 23];
-    let fail_header: |source_imports|::SourceImportsHeader = |source_imports|::derive_source_evaluated_mechanisms_into(
-        @boundaries[..],
-        24u64,
-        @operations[..],
-        72u64,
-        @targets[..],
-        24u64,
-        @plan_rows[..],
-        24u64,
-        @externals[..],
-        24u64,
-        @native_bindings[..],
-        0u64,
-        @installed_calling[..],
-        0u64,
-        @callbacks[..],
-        0u64,
-        @mutable bounds_scratch[..],
-        @mutable cb_sites_scratch[..],
-        @mutable small_demanded[..],
-        @mutable exp_scratch[..],
-        @mutable output_mechanisms[..],
-        @mutable output_darwin[..]
-    );
+    let fail_header: |source_imports|::SourceImportsHeader = derive_batch(@input, @mutable output, 24u64, 23u64, 24u64);
     require_true(fail_header.status == |source_imports|::SI_ERR_CAPACITY);
-
-    machine fill_interleaved_fixture(
-        bounds_output: @mutable [|source_imports|::BoundaryInfo],
-        operations_output: @mutable [|source_imports|::PlanOp],
-        targets_output: @mutable [|source_imports|::RequirementTarget],
-        plans_output: @mutable [|source_imports|::SelectedPlanRow],
-        exts_output: @mutable [|source_imports|::ExternalRow],
-        index: u64
-    )
-        requires index <= 24u64
-            && bounds_output.length == 24u64
-            && operations_output.length == 72u64
-            && targets_output.length == 24u64
-            && plans_output.length == 24u64
-            && exts_output.length == 24u64
-        terminates by 24u64 - index
-    {
-        match index < 24u64 {
-            false -> {},
-            true -> {
-                let bid: u64 = (index + 1u64) * 10u64;
-                let req_id: u64 = (index + 1u64) * 100u64;
-                let abi_id: u64 = (index + 1u64) * 10000u64;
-                let declaration_req: u64 = req_id + 1u64;
-                let exp_req: u64 = (index + 1u64) * 1000u64;
-                let fp: u64 = 700u64 + index;
-                bounds_output[index] = |source_imports|::BoundaryInfo {
-                    boundary_id: bid,
-                    has_identity: true,
-                    requirement_id: req_id,
-                    has_abi: true,
-                    abi_id: abi_id,
-                    abi_requirement_id: declaration_req
-                };
-                // Emit three reversed, non-adjacent waves so the buffer fills and compacts mid-scan.
-                let rev_bid: u64 = (24u64 - index) * 10u64;
-                operations_output[index] = |source_imports|::PlanOp {
-                    machine_id: 1u64,
-                    site_id: index + 1u64,
-                    kind: |source_imports|::OP_BOUNDARY_CALL,
-                    boundary_id: rev_bid
-                };
-                operations_output[24u64 + index] = |source_imports|::PlanOp {
-                    machine_id: 1u64,
-                    site_id: 25u64 + index,
-                    kind: |source_imports|::OP_BOUNDARY_CALL,
-                    boundary_id: rev_bid
-                };
-                operations_output[48u64 + index] = |source_imports|::PlanOp {
-                    machine_id: 1u64,
-                    site_id: 49u64 + index,
-                    kind: |source_imports|::OP_BOUNDARY_CALL,
-                    boundary_id: bid
-                };
-                targets_output[index] = |source_imports|::RequirementTarget {
-                    source_requirement_id: req_id,
-                    expected_requirement_id: exp_req,
-                    has_expected_fingerprint: true,
-                    expected_fingerprint: fp
-                };
-                plans_output[index] = |source_imports|::SelectedPlanRow {
-                    plan_fingerprint: fp,
-                    selected: selected(exp_req, 8000u64 + index, false),
-                    declared_requirement_id: declaration_req,
-                    has_calling_signature: true,
-                    calling_signature: abi_id,
-                    syscall_ok: false,
-                    schema_method_matches: 1u64,
-                    schema_calling_present: false,
-                    schema_calling_abi_id: 0u64,
-                    schema_calling_report_fp: 0u64,
-                    schema_calling_commitment: 0u64,
-                    darwin_clock_row_id: 0u64
-                };
-                exts_output[index] = |source_imports|::ExternalRow {
-                    requirement_id: exp_req,
-                    boundary_entry_plan_id: 900u64 + index
-                };
-                fill_interleaved_fixture(bounds_output, operations_output, targets_output, plans_output, exts_output, index + 1u64)
-            }
-        };
-    }
 }
