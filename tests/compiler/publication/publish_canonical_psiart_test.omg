@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
 use {lowered_program_names}/publication_facts.omg as published_names;
 use prepare.omg as handoff;
 use publication_helpers.omg as helpers;
@@ -2618,7 +2619,24 @@ public machine test_publish_local_integer128(
     {
         let result: |canonical_stage07|::CanonicalPsiPublishResult = |helpers|::publish_fixture(fixture, buffers);
         |helpers|::require_all_2(result.ok, result.written <= buffers.out_bytes.length);
-        |helpers|::require_ok(contains (@buffers.out_bytes[..result.written], rows, 0));
+        // The digest rows are split across packed columns on the wire.
+        // Rejoin them before comparing the complete Rust operation bytes.
+        |helpers|::require_semantic_round_trip(buffers, result);
+        mutable workspace: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
+        |helpers|::require_ok(workspace.reopen.length > 0);
+        check_machine_rows(@workspace.reopen[0].tables.expanded, rows);
+    }
+
+    machine check_machine_rows(
+        storage: @|expanded|::Storage,
+        rows: @[u8]
+    )
+        crashes? Trap
+    {
+        let decoded: @[u8] = |expanded|::semantic(storage);
+        let offset: u64 = storage.layout.machines;
+        |helpers|::require_ok(offset < decoded.length);
+        |helpers|::require_ok(contains (decoded, rows, offset));
     }
 
     machine contains(
@@ -2940,18 +2958,28 @@ public machine test_exact_cast_seal_uses_checked_local(
     |helpers|::require_all_2(published_operation.op_tag == |structural|::OP_INTEGER_EXACT_CAST, published_operation.id_a == 2);
     |helpers|::require_all_2(published_operation.id_b == 1, published_view_2.input.evidence_seals[0].machine_id == 1);
     |helpers|::require_ok(published_view_2.input.evidence_seals[0].obligation_id == published_operation.id_b);
-    let envelope_result: |artifact|::EnvelopeDecodeResult = |artifact|::envelope_decode_within(
-        @buffers.out_bytes[..valid_written],
-        |closed_module|::default_load_limits()
-    );
-    |helpers|::require_all_2(envelope_result.status == |artifact|::ENV_OK, envelope_result.slices.has_pub_evidence);
-    |helpers|::require_ok(envelope_result.slices.pub_evidence_len > 48);
+    require_published_evidence(buffers, valid_written);
     // The published literal has changed under the original proof and range.
     |helpers|::set_instruction_immediate(@mutable fixture.program, 0, 256);
     |helpers|::require_rejects_empty(@fixture, buffers);
     mutable published_view_3: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
     |helpers|::require_ok(published_view_3.input.evidence_seal_count == 0);
     |handoff|::release_publication_fixture(move fixture);
+}
+
+machine require_published_evidence(
+    buffers: @|helpers|::PublicationBuffers,
+    valid_written: u64
+)
+    crashes? Trap
+{
+    |helpers|::require_ok(valid_written <= buffers.out_bytes.length);
+    let envelope_result: |artifact|::EnvelopeDecodeResult = |artifact|::envelope_decode_within(
+        @buffers.out_bytes[..valid_written],
+        |closed_module|::default_load_limits()
+    );
+    |helpers|::require_all_2(envelope_result.status == |artifact|::ENV_OK, envelope_result.slices.has_pub_evidence);
+    |helpers|::require_ok(envelope_result.slices.pub_evidence_len > 48);
 }
 
 public machine test_division_seal_uses_checked_divisor()
@@ -2974,12 +3002,7 @@ public machine test_division_seal_uses_checked_divisor()
     |helpers|::require_all_2(published_view.input.evidence_seal_count == 1, published_view.input.struct_op_count == 1);
     |helpers|::require_all_2(published_view.input.struct_ops[0].id_a == 2, published_view.input.struct_ops[0].id_b == 3);
     |helpers|::require_ok(published_view.input.struct_ops[0].id_c == 1);
-    let envelope_result: |artifact|::EnvelopeDecodeResult = |artifact|::envelope_decode_within(
-        @buffers.out_bytes[..valid_written],
-        |closed_module|::default_load_limits()
-    );
-    |helpers|::require_all_2(envelope_result.status == |artifact|::ENV_OK, envelope_result.slices.has_pub_evidence);
-    |helpers|::require_ok(envelope_result.slices.pub_evidence_len > 48);
+    require_published_evidence(@buffers, valid_written);
     // Refuse a stale definition even with both the original bit and range.
     |helpers|::set_instruction_immediate(@mutable fixture.program, 1, 0);
     |helpers|::require_rejects_empty(@fixture, @mutable buffers);
