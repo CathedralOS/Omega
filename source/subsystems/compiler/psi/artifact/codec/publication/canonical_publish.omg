@@ -3745,7 +3745,7 @@ public machine parameter_multiplicity(
     access: u8,
     referent: u8
 ) -> u8 {
-    transition access == |decl_tags|::ACCESS_SHARED_BORROW || access == |decl_tags|::ACCESS_MUTABLE_BORROW {
+    transition access == |decl_tags|::ACCESS_SHARED_BORROW || access == |decl_tags|::ACCESS_MUTABLE_BORROW || access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW {
         true -> |decl_tags|::MULTIPLICITY_UNRESTRICTED,
         false -> referent
     }

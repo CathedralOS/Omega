@@ -227,13 +227,17 @@ machine write_authored_call(
     offset: u64,
     site: |mwire|::CallSiteRecord,
     suspension_position: bool8,
-    may_block: bool8
+    may_block: bool8,
+    may_suspend: bool8
 ) -> |codec_bytes|::WriteResult {
     let form: |mwire|::CallFormationRecord = |mwire|::CallFormationRecord {
         site: site,
         acknowledgement: |mwire|::CallAcknowledgementRecord {
             origin: |mwire|::TAG_CALL_ORIGIN_AUTHORED,
-            suspend_modality: |mwire|::TAG_MODALITY_NEVER,
+            suspend_modality: match may_suspend {
+                true -> |mwire|::TAG_MODALITY_MAY,
+                false -> |mwire|::TAG_MODALITY_NEVER
+            },
             block_modality: match may_block {
                 true -> |mwire|::TAG_MODALITY_MAY,
                 false -> |mwire|::TAG_MODALITY_NEVER
@@ -274,8 +278,18 @@ machine write_call_formations(
                     let may_block: bool8 = (callee_id != 0u64 && callee_id <= input.machine_count && callee_id <= input.machines.length && input.machines[callee_id - 1u64].may_block)
                         || (boundary_id != 0u64 && boundary_id <= input.boundary_machine_count && boundary_id <= input.boundary_machines.length
                         && input.boundary_machines[boundary_id - 1u64].source.may_block);
+                    let may_suspend: bool8 = (callee_id != 0u64 && callee_id <= input.machine_count && callee_id <= input.machines.length && input.machines[callee_id - 1u64].may_suspend)
+                        || (boundary_id != 0u64 && boundary_id <= input.boundary_machine_count && boundary_id <= input.boundary_machines.length
+                        && input.boundary_machines[boundary_id - 1u64].source.may_suspend);
                     let site: |mwire|::CallSiteRecord = |mwire|::CallSiteRecord { tag: |mwire|::TAG_CALL_SITE_OPERATION, id: operation.id };
-                    let written: |codec_bytes|::WriteResult = write_authored_call(output_bytes, offset, site, operation.suspension_position, may_block);
+                    let written: |codec_bytes|::WriteResult = write_authored_call(
+                        output_bytes,
+                        offset,
+                        site,
+                        operation.suspension_position,
+                        may_block,
+                        may_suspend
+                    );
                     match written.ok {
                         true -> write_call_formations(input, output_bytes, written.next_pos, first_op, count, op_offset + 1u64),
                         false -> written
@@ -320,7 +334,7 @@ machine write_call_formations_pass(
                                 true -> {
                                     let ext: |canon|::PublishedExternalExit = input.external_exits[ext_idx];
                                     let site: |mwire|::CallSiteRecord = |mwire|::CallSiteRecord { tag: |mwire|::TAG_CALL_SITE_EDGE, id: ext.edge_id };
-                                    write_authored_call(output_bytes, offset, site, false, false)
+                                    write_authored_call(output_bytes, offset, site, false, false, false)
                                 }
                             }
                         }

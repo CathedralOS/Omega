@@ -238,6 +238,7 @@ public machine has_block_obligations(
                     let row: |scalar|::ScalarBlock = input.blocks.rows[row_slot];
                     match {
                         |scalar|::passes_arguments(row.exit) -> true,
+                        block_ext_has_indexed_transfer(input, spec, row_slot) -> true,
                         row.first_op <= input.ops.length && row.op_count <= input.ops.length - row.first_op && block_requirements(input, row.first_op, row.op_count, 0, false).obligations ->
                             true,
                         _ -> has_block_obligations(input, spec, remaining - 1)
@@ -276,14 +277,15 @@ machine block_requirements(
                 true -> {
                     let row: |canon|::PublishedStructOp = input.struct_ops[operation.constant];
                     let tag: u8 = row.op_tag;
-                    measured_access(tag) || structural_data_obligation(input, row) || (runtime_indexed_path_tag(tag) && indexed(
+                    reference_formation(tag) || measured_access(tag) || structural_data_obligation(input, row) || (runtime_indexed_path_tag(tag)
+                        && indexed(input, row.first_a as u64, row.count_a as u64)) || (is_struct_direct_call_tag(tag) && (row.count_b != 0 || row.sub_tag != 0
+                        || (tag != |structural_operation_encode|::OP_CALL_SCALAR && has_loan(input, row.first_a as u64, row.count_a as u64))))
+                        || (tag == |structural_operation_encode|::OP_BOUNDARY_CALL && (row.count_b != 0 || has_loan(
                         input,
                         row.first_a as u64,
                         row.count_a as u64
-                    )) || (is_struct_direct_call_tag(tag) && (row.count_b != 0 || row.sub_tag != 0 || (tag != |structural_operation_encode|::OP_CALL_SCALAR
-                        && has_loan(input, row.first_a as u64, row.count_a as u64)))) || (tag == |structural_operation_encode|::OP_BOUNDARY_CALL
-                        && (row.count_b != 0 || has_loan(input, row.first_a as u64, row.count_a as u64))) || tag == |structural_operation_encode|::OP_TRAPPING_INTEGER
-                        || (tag >= |structural_operation_encode|::OP_INTEGER_EXACT_CAST && tag <= |structural_operation_encode|::OP_SATURATING_INTEGER_REMAINDER)
+                    ))) || tag == |structural_operation_encode|::OP_TRAPPING_INTEGER || (tag >= |structural_operation_encode|::OP_INTEGER_EXACT_CAST
+                        && tag <= |structural_operation_encode|::OP_SATURATING_INTEGER_REMAINDER)
                 },
                 false -> scalar_call_obligations(input, operation)
             };
@@ -326,7 +328,8 @@ machine block_requirements(
     ) -> bool8 {
         let tag: u8 = row.op_tag;
         let is_establish: bool8 = tag == |structural_operation_encode|::OP_ESTABLISH_RECORD || tag == |structural_operation_encode|::OP_ESTABLISH_ZEROED_STRUCTURAL
-            || tag == |structural_operation_encode|::OP_ESTABLISH_SCALAR_CASE || tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_CASE;
+            || tag == |structural_operation_encode|::OP_ESTABLISH_SCALAR_CASE || tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_CASE
+            || tag == |structural_operation_encode|::OP_ESTABLISH_SCALAR_ARRAY || tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_ARRAY;
         let result_slot: u64 = row.result_idx as u64;
         transition {
             input.requirement_list_count == 0u64 -> false,
@@ -334,6 +337,13 @@ machine block_requirements(
                 has_data_requirement(input, input.struct_op_results[result_slot].structural_type, 0u64),
             _ -> false
         }
+    }
+
+    machine reference_formation(
+        tag: u8
+    ) -> bool8 {
+        tag == |storage_ops|::OP_ESTABLISH_REFERENCE || tag == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE || tag == |structural_operation_encode|::OP_ESTABLISH_ELEMENT_VIEW
+            || tag == |structural_operation_encode|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW
     }
 
     machine measured_access(
@@ -388,13 +398,84 @@ machine has_loan(
     }
 }
 
+machine path_slice_has_runtime_index(
+    input: @|canon|::CanonicalPublishInput,
+    first: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        remaining == 0 || first >= input.path_segs.length || remaining > input.path_segs.length - first -> false,
+        input.path_segs[first].tag == |places|::SEG_RUNTIME_INDEX -> true,
+        _ -> path_slice_has_runtime_index(input, first + 1, remaining - 1)
+    }
+}
+
+machine struct_args_have_runtime_index(
+    input: @|canon|::CanonicalPublishInput,
+    first: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let index: u64 = first +| (remaining -| 1);
+    let outcome: bool8 = match {
+        remaining == 0 || index >= input.struct_arg_count || index >= input.struct_args.length -> false,
+        path_slice_has_runtime_index(input, input.struct_args[index].first_seg as u64, input.struct_args[index].seg_count as u64) -> true,
+        _ -> struct_args_have_runtime_index(input, first, remaining - 1)
+    };
+    outcome
+}
+
+machine case_succs_have_runtime_index(
+    input: @|canon|::CanonicalPublishInput,
+    first: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let index: u64 = first +| (remaining -| 1);
+    let outcome: bool8 = match {
+        remaining == 0 || index >= input.case_succ_count || index >= input.case_succs.length -> false,
+        struct_args_have_runtime_index(input, input.case_succs[index].first_struct_arg as u64, input.case_succs[index].struct_arg_count as u64) -> true,
+        _ -> case_succs_have_runtime_index(input, first, remaining - 1)
+    };
+    outcome
+}
+
+machine block_ext_has_indexed_transfer(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedMachineSpec,
+    block_slot: u64
+) -> bool8 {
+    let outcome: bool8 = match input.block_ext_count <= input.block_exts.length {
+        false -> false,
+        true -> {
+            let ext_index: u64 = find_block_ext_for_slot(input, spec, block_slot);
+            match ext_index < input.block_ext_count {
+                false -> false,
+                true -> {
+                    let ext: |canon|::PublishedBlockExt = input.block_exts[ext_index];
+                    struct_args_have_runtime_index(input, ext.first_struct_arg as u64, ext.struct_arg_count as u64) || struct_args_have_runtime_index(
+                        input,
+                        ext.first_struct_arg_false as u64,
+                        ext.struct_arg_count_false as u64
+                    ) || case_succs_have_runtime_index(input, ext.first_case_succ as u64, ext.case_succ_count as u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine scalar_call_obligations(
     input: @|canon|::CanonicalPublishInput,
     operation: |scalar|::ScalarOperation
 ) -> bool8 {
     let id: u64 = operation.callee;
-    |scalar|::direct_call(operation.kind) && id > 0 && id <= input.machine_count && id <= input.machines.length && (operation.requirements.count != 0
-        || input.machines[id - 1].promises.crash_mask != 0)
+    (operation.kind == |scalar|::CALL_MACHINE && (operation.requirements.count != 0 || operation.constant != 0)) || (|scalar|::direct_call(operation.kind)
+        && id > 0 && id <= input.machine_count && id <= input.machines.length && (operation.requirements.count != 0 || input.machines[id - 1].promises.crash_mask != 0))
 }
 
 machine count_nominal_cleanups_in_slice(
