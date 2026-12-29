@@ -5,7 +5,9 @@
 use commands/packages/packages.omg;
 use commands/packages/toolchain.omg;
 use commands/packages/toolchain_snapshot.omg as snapshot;
+use project_build/inputs/host_target.omg as hosted;
 use project_build/queries/bundled_view.omg;
+use {cli_options}/subcommands.omg as cli_subcommands;
 use {build_entry}/host/dependencies/dependency_requests.omg as requests;
 use {build_host_requests}/registrations.omg;
 use {build_entry}/host/bundled/bundled_requests.omg as bundled;
@@ -341,6 +343,13 @@ public machine collect_one(
     blocks? collect_range(host, host_bufs, slot, slot +| 1, profile, expected, workspace, buffers, library_bytes)
 }
 
+public machine resolve_bundled_host_profile(
+    requested_profile: u8,
+    host_profile: u8
+) -> u8 {
+    |cli_subcommands|::resolve_bundled_host_profile(requested_profile, host_profile)
+}
+
 machine collect_range(
     host: @|requests|::Host,
     host_buffers: @|requests|::HostBuffers,
@@ -363,18 +372,24 @@ machine collect_range(
     let count: u64 = host.registrations.count;
     let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_buffers);
     let host_dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(host_buffers);
+    let capture_profile: u8 = resolve_bundled_host_profile(profile, |hosted|::HostTarget::profile());
     let outcome: Result = match {
         count != host.registrations.product_count || count > host_issued.length || count > host_dependencies.length -> Result::InvalidRequest,
         first > end || end > count -> Result::InvalidRequest,
         count == 0 -> Result::Empty,
         !all_bundled(@host_dependencies[first..end], 0) -> Result::OtherSource,
-        profile != |targets|::PROFILE_LINUX_X64 && profile != |targets|::PROFILE_LINUX_ARM64 && profile != |targets|::PROFILE_WINDOWS_X64 && profile != |targets|::PROFILE_WINDOWS_ARM64 && profile != |targets|::PROFILE_MACOS_X64 && profile != |targets|::PROFILE_MACOS_ARM64 ->
-            Result::UnsupportedHost,
+        capture_profile == |targets|::PROFILE_NONE -> Result::UnsupportedHost,
         _ -> {
             match workspace.opened {
                 false -> {
                     let is_release: bool8 = expected.length != 0;
-                    workspace.library = blocks? |toolchain|::capture_host(profile, expected, library_bytes, @mutable workspace.audit, @mutable buffers.audit);
+                    workspace.library = blocks? |toolchain|::capture_host(
+                        capture_profile,
+                        expected,
+                        library_bytes,
+                        @mutable workspace.audit,
+                        @mutable buffers.audit
+                    );
                     workspace.release = is_release;
                     workspace.opened = true;
                 },

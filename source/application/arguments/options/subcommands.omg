@@ -1,5 +1,7 @@
-// Port of `source-rust/application/src/arguments/{packages, source, audit, inspect, run, build_grants}.rs`
-// subcommand dispatch, option-kind compatibility, and token-level grant/flag parsers.
+// Port of `source-rust/application/src/arguments/{packages, source, audit, inspect, run, compile, build_grants}.rs`
+// subcommand dispatch, option-kind compatibility, token-level CLI flag/grant parsers,
+// hosted package grant admission, and bundled-library host profile resolution.
+use {backend_target}/target_profile.omg as targets;
 
 public data PackageCommandKind [copy] {
     case Install;
@@ -379,4 +381,290 @@ public machine validate_program_modifier(
             }
     };
     outcome
+}
+
+public data CompileOptionToken [copy] {
+    case Validator;
+    case Profile;
+    case TestGroup;
+    case TestTag;
+    case TestExcludeTag;
+    case WorkBudget;
+    case BuildDirectoriesReadOnly;
+    case BuildDirectoriesReadWrite;
+    case Allow;
+    case BuildInput;
+    case OptionalBuildInput;
+    case Target;
+    case ReportFile;
+    case BuildDir;
+    case EmitPsi;
+    case TrustedArtifact;
+    case MaxPsiInputBytes;
+    case MaxPsiOutputBytes;
+    case BuildArgsSection;
+    case DoubleDashSection;
+    case UnknownOption;
+    case Positional;
+}
+
+public data RunOptionToken [copy] {
+    case BuildInput;
+    case OptionalBuildInput;
+    case BuildArgsSection;
+    case GuestArgsSeparator;
+    case Help;
+    case Tests;
+    case Offline;
+    case Profile;
+    case TestGroup;
+    case TestTag;
+    case TestExcludeTag;
+    case BuildDirectoriesReadOnly;
+    case BuildDirectoriesReadWrite;
+    case RunDirectoriesReadOnly;
+    case RunDirectoriesReadWrite;
+    case RunAllow;
+    case MaxPsiInputBytes;
+    case WorkBudget;
+    case TrustedArtifact;
+    case Target;
+    case UnknownOption;
+    case Positional;
+}
+
+public data PackageGrantPolicy [copy] {
+    case Admitted;
+    case InvalidProjectPath;
+    case ResumeAndDiscardConflict;
+    case DiscardReviewForbidsGrants;
+    case ResumeOrDiscardForbidsBuildInputs;
+    case BuildInputsRequireRootCapture;
+}
+
+public data PackageCapabilityVerdict [copy] {
+    case Permitted;
+    case NetworkNotGranted;
+    case ProgramLaunchNotGranted;
+    case ProgramLaunchRequiresMappedDirectory;
+    case BuildDirectoriesNotMapped;
+}
+
+// Mirrors `source-rust/application/src/arguments/compile.rs::parse_source`
+// (lines 85-178). Removed unspecced compile flags (`--no-opt`, `--stats`,
+// `--timings-tsv`, `--bootstrap-assumptions`, `--interrupt-delivery-assumptions`,
+// `--dump-{checked,psi,psi-opt,published}`) and removed micro-grant flags
+// (`--program*`, `--network-*`) fail closed as `UnknownOption`.
+public machine classify_compile_option(
+    bare: bool8,
+    token: @[u8]
+) -> CompileOptionToken {
+    let outcome: CompileOptionToken = match {
+        bytes_equal(token, "--validator") -> CompileOptionToken::Validator,
+        !bare && bytes_equal(token, "--profile") -> CompileOptionToken::Profile,
+        bytes_equal(token, "--group") -> CompileOptionToken::TestGroup,
+        bytes_equal(token, "--tag") -> CompileOptionToken::TestTag,
+        bytes_equal(token, "--exclude-tag") -> CompileOptionToken::TestExcludeTag,
+        bytes_equal(token, "--psi-work-budget") -> CompileOptionToken::WorkBudget,
+        bytes_equal(token, "--build-directories-readonly") -> CompileOptionToken::BuildDirectoriesReadOnly,
+        bytes_equal(token, "--build-directories-readwrite") -> CompileOptionToken::BuildDirectoriesReadWrite,
+        bytes_equal(token, "--allow") -> CompileOptionToken::Allow,
+        bytes_equal(token, "--build-input") -> CompileOptionToken::BuildInput,
+        bytes_equal(token, "--optional-build-input") -> CompileOptionToken::OptionalBuildInput,
+        bytes_equal(token, "--target") -> CompileOptionToken::Target,
+        bytes_equal(token, "--report-file") -> CompileOptionToken::ReportFile,
+        bytes_equal(token, "--build-dir") -> CompileOptionToken::BuildDir,
+        bytes_equal(token, "--emit-psi") -> CompileOptionToken::EmitPsi,
+        bytes_equal(token, "--trusted-artifact") -> CompileOptionToken::TrustedArtifact,
+        bytes_equal(token, "--max-psi-input-bytes") -> CompileOptionToken::MaxPsiInputBytes,
+        bytes_equal(token, "--max-psi-output-bytes") -> CompileOptionToken::MaxPsiOutputBytes,
+        !bare && bytes_equal(token, "--build-args") -> CompileOptionToken::BuildArgsSection,
+        !bare && bytes_equal(token, "--") -> CompileOptionToken::DoubleDashSection,
+        token.length > 0u64 && token[0u64] == 45u8 -> CompileOptionToken::UnknownOption,
+        _ -> CompileOptionToken::Positional
+    };
+    outcome
+}
+
+// Mirrors `source-rust/application/src/arguments/run.rs::parse_arguments`
+// (lines 60-122). Removed run flags (`--keep`, `--input`, `--inputs`,
+// `--outputs`, `--only` before `--`, and removed `--run-program*` micro-flags)
+// fail closed as `UnknownOption`.
+public machine classify_run_option(
+    token: @[u8]
+) -> RunOptionToken {
+    let outcome: RunOptionToken = match {
+        bytes_equal(token, "--build-input") -> RunOptionToken::BuildInput,
+        bytes_equal(token, "--optional-build-input") -> RunOptionToken::OptionalBuildInput,
+        bytes_equal(token, "--build-args") -> RunOptionToken::BuildArgsSection,
+        bytes_equal(token, "--") -> RunOptionToken::GuestArgsSeparator,
+        bytes_equal(token, "--help") -> RunOptionToken::Help,
+        bytes_equal(token, "--tests") -> RunOptionToken::Tests,
+        bytes_equal(token, "--offline") -> RunOptionToken::Offline,
+        bytes_equal(token, "--profile") -> RunOptionToken::Profile,
+        bytes_equal(token, "--group") -> RunOptionToken::TestGroup,
+        bytes_equal(token, "--tag") -> RunOptionToken::TestTag,
+        bytes_equal(token, "--exclude-tag") -> RunOptionToken::TestExcludeTag,
+        bytes_equal(token, "--build-directories-readonly") -> RunOptionToken::BuildDirectoriesReadOnly,
+        bytes_equal(token, "--build-directories-readwrite") -> RunOptionToken::BuildDirectoriesReadWrite,
+        bytes_equal(token, "--run-directories-readonly") -> RunOptionToken::RunDirectoriesReadOnly,
+        bytes_equal(token, "--run-directories-readwrite") -> RunOptionToken::RunDirectoriesReadWrite,
+        bytes_equal(token, "--run-allow") -> RunOptionToken::RunAllow,
+        bytes_equal(token, "--max-psi-input-bytes") -> RunOptionToken::MaxPsiInputBytes,
+        bytes_equal(token, "--psi-work-budget") -> RunOptionToken::WorkBudget,
+        bytes_equal(token, "--trusted-artifact") -> RunOptionToken::TrustedArtifact,
+        bytes_equal(token, "--target") -> RunOptionToken::Target,
+        token.length > 0u64 && token[0u64] == 45u8 -> RunOptionToken::UnknownOption,
+        _ -> RunOptionToken::Positional
+    };
+    outcome
+}
+
+// Mirrors `source-rust/application/src/arguments/audit.rs` project audit policy.
+// Root Build capability ceilings (`--allow Network`, `--allow ProgramLaunch`)
+// and validated `--build-directories-*` ceilings are admitted for hosted local
+// lockfile inspection; explicit `--build-input` overrides fail closed until
+// hosted root Build source capture is plumbed through `packages audit`.
+public machine admit_package_audit_grants(
+    has_project: bool8,
+    project_path_length: u64,
+    offline: bool8,
+    allow_network: bool8,
+    allow_program_launch: bool8,
+    build_dir_mapping_count: u64,
+    build_input_count: u64
+) -> PackageGrantPolicy {
+    match offline {
+        true -> {},
+        false -> {}
+    };
+    match allow_network {
+        true -> {},
+        false -> {}
+    };
+    match allow_program_launch {
+        true -> {},
+        false -> {}
+    };
+    match build_dir_mapping_count > 0u64 {
+        true -> {},
+        false -> {}
+    };
+    let outcome: PackageGrantPolicy = match has_project && project_path_length == 0u64 {
+        true -> PackageGrantPolicy::InvalidProjectPath,
+        false ->
+            match build_input_count > 0u64 {
+                true -> PackageGrantPolicy::BuildInputsRequireRootCapture,
+                false -> PackageGrantPolicy::Admitted
+            }
+    };
+    outcome
+}
+
+// Mirrors `source-rust/application/src/arguments/packages.rs` lines 138-159.
+// Refuses `--discard-review` with Build grants, refuses `--resume` /
+// `--discard-review` with `--build-input`, and fails closed when explicit
+// `--build-input` paths require hosted root Build source capture.
+public machine admit_package_command_grants(
+    resume: bool8,
+    discard_review: bool8,
+    has_project: bool8,
+    project_path_length: u64,
+    allow_network: bool8,
+    allow_program_launch: bool8,
+    build_dir_mapping_count: u64,
+    build_input_count: u64
+) -> PackageGrantPolicy {
+    let has_grants: bool8 = allow_network || allow_program_launch;
+    let has_dir_mappings: bool8 = build_dir_mapping_count > 0u64;
+    let outcome: PackageGrantPolicy = match has_project && project_path_length == 0u64 {
+        true -> PackageGrantPolicy::InvalidProjectPath,
+        false ->
+            match resume && discard_review {
+                true -> PackageGrantPolicy::ResumeAndDiscardConflict,
+                false ->
+                    match discard_review && has_grants {
+                        true -> PackageGrantPolicy::DiscardReviewForbidsGrants,
+                        false ->
+                            match (resume || discard_review) && build_input_count > 0u64 {
+                                true -> PackageGrantPolicy::ResumeOrDiscardForbidsBuildInputs,
+                                false ->
+                                    match build_input_count > 0u64 {
+                                        true -> PackageGrantPolicy::BuildInputsRequireRootCapture,
+                                        false ->
+                                            match has_dir_mappings {
+                                                true -> PackageGrantPolicy::Admitted,
+                                                false -> PackageGrantPolicy::Admitted
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+// Enforces fail-closed capability ceilings for root Build execution inside
+// package commands: network requires `--allow Network`, program launch requires
+// both `--allow ProgramLaunch` and at least one mapped Build directory, and
+// mapped directory access requires at least one `--build-directories-*` mount.
+public machine check_package_build_capabilities(
+    requires_network: bool8,
+    requires_program_launch: bool8,
+    requires_build_directories: bool8,
+    allow_network: bool8,
+    allow_program_launch: bool8,
+    build_dir_mapping_count: u64
+) -> PackageCapabilityVerdict {
+    let outcome: PackageCapabilityVerdict = match requires_network && !allow_network {
+        true -> PackageCapabilityVerdict::NetworkNotGranted,
+        false ->
+            match requires_program_launch && !allow_program_launch {
+                true -> PackageCapabilityVerdict::ProgramLaunchNotGranted,
+                false ->
+                    match requires_program_launch && build_dir_mapping_count == 0u64 {
+                        true -> PackageCapabilityVerdict::ProgramLaunchRequiresMappedDirectory,
+                        false ->
+                            match requires_build_directories && build_dir_mapping_count == 0u64 {
+                                true -> PackageCapabilityVerdict::BuildDirectoriesNotMapped,
+                                false -> PackageCapabilityVerdict::Permitted
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+// Hosted OS profiles that can locate and capture the compiler's bundled library.
+public machine is_hosted_bundle_profile(
+    profile: u8
+) -> bool8 {
+    profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_LINUX_ARM64 || profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_WINDOWS_ARM64
+        || profile == |targets|::PROFILE_MACOS_X64 || profile == |targets|::PROFILE_MACOS_ARM64
+}
+
+// Valid non-hosted compilation target profiles that cross-compile on a hosted OS.
+public machine is_cross_target_bundle_profile(
+    profile: u8
+) -> bool8 {
+    profile == |targets|::PROFILE_UEFI_X64 || profile == |targets|::PROFILE_ALPHA_BOOTSTRAP || profile == |targets|::PROFILE_WASM32_WASI || profile == |targets|::PROFILE_WASM32_FREESTANDING
+        || profile == |targets|::PROFILE_WASM32_WASI_P2 || profile == |targets|::PROFILE_WASM64_WASI || profile == |targets|::PROFILE_WASM64_FREESTANDING
+        || profile == |targets|::PROFILE_LINUX_RISCV64 || profile == |targets|::PROFILE_IOS_ARM64 || profile == |targets|::PROFILE_IOS_ARM64_SIMULATOR
+        || profile == |targets|::PROFILE_CROSS_PLATFORM_CLI || profile == |targets|::PROFILE_LOCAL_UNCHECKED
+}
+
+// Resolve the host OS profile used to locate the compiler's bundled library.
+// Cross-target callers (`wasm32`/`wasm64`/`uefi`/`alpha_bootstrap`/etc.) and
+// hosted callers on a supported hosted OS select `host_profile`; unknown
+// target profiles or non-hosted/invalid hosts fail closed to `PROFILE_NONE`.
+public machine resolve_bundled_host_profile(
+    requested_profile: u8,
+    host_profile: u8
+) -> u8 {
+    let requested_valid: bool8 = is_hosted_bundle_profile(requested_profile) || is_cross_target_bundle_profile(requested_profile);
+    let host_supported: bool8 = is_hosted_bundle_profile(host_profile);
+    transition requested_valid && host_supported {
+        true -> host_profile,
+        false -> |targets|::PROFILE_NONE
+    }
 }
