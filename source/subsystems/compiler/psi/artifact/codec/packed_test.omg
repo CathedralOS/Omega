@@ -9,6 +9,12 @@ use {psi_packed_tables}/operations.omg;
 use {psi_packed_tables}/columns.omg;
 use codec_test.omg as fixture;
 
+data PackedTestScratch {
+    dictionary: [u32; 32768];
+    model: [u32; |packed|::MODEL_SLOTS];
+    stream: [u8; 16384];
+}
+
 public trait PackedTests {
     machine run(
         buffers: @mutable |fixture|::PublishTestBufs
@@ -74,25 +80,14 @@ machine vector(
     let outcome: bool8 = match count > buffers.artifact.length {
         true -> false,
         false -> {
+            mutable pack: PackedTestScratch;
             let raw: @mutable [u8] = @mutable buffers.artifact[..count];
             let wire: @mutable [u8] = @mutable buffers.scratch.meta_bytes[..];
             fill(raw, period, count);
-            let length: u64 = |packed|::write(
-                raw,
-                wire,
-                @mutable buffers.scratch.machine_id_idx[..],
-                @mutable buffers.scratch.identity_heads[..],
-                @mutable buffers.scratch.identity_text[..]
-            );
+            let length: u64 = |packed|::write(raw, wire, @mutable pack.dictionary[..], @mutable pack.model[..], @mutable pack.stream[..]);
             let matches: bool8 = length == expected.length && same(expected, wire, length);
             fill(raw, 1, count);
-            let decoded: |packed|::Read = |packed|::read(
-                expected,
-                raw,
-                @mutable buffers.scratch.machine_id_idx[..],
-                @mutable buffers.scratch.identity_heads[..],
-                @mutable buffers.scratch.identity_text[..]
-            );
+            let decoded: |packed|::Read = |packed|::read(expected, raw, @mutable pack.dictionary[..], @mutable pack.model[..], @mutable pack.stream[..]);
             matches && decoded.ok && decoded.next == length && decoded.length == count && pattern(raw, period, count)
         }
     };
@@ -166,12 +161,13 @@ machine rejects(
     buffers: @mutable |fixture|::PublishTestBufs,
     input: @[u8]
 ) -> bool8 {
+    mutable pack: PackedTestScratch;
     let decoded: |packed|::Read = |packed|::read(
         input,
         @mutable buffers.artifact[..],
-        @mutable buffers.scratch.machine_id_idx[..],
-        @mutable buffers.scratch.identity_heads[..],
-        @mutable buffers.scratch.identity_text[..]
+        @mutable pack.dictionary[..],
+        @mutable pack.model[..],
+        @mutable pack.stream[..]
     );
     !decoded.ok
 }
@@ -259,9 +255,11 @@ machine check_columns(
                     match length > 8 {
                         false -> false,
                         true -> {
+                            out[8] = 74u8;
+                            let obsolete_330: |columns|::Columns = |columns|::read(@out[..length], arena, dictionary, model, stream);
                             out[8] = 73u8;
                             let obsolete: |columns|::Columns = |columns|::read(@out[..length], arena, dictionary, model, stream);
-                            !trailing.ok && !obsolete.ok
+                            !trailing.ok && !obsolete_330.ok && !obsolete.ok
                         }
                     }
                 }
@@ -277,14 +275,15 @@ public machine test_table_order_and_exact_end(
     satisfies PackedTests::run
     crashes? Trap
 {
-    let input: @[u8] = "PSITERM\0\x4a\x01\x8f\0\x08\x01\0\0\0\0\0\0\0\x01\0\x04\0\0\0\0\x04\0\0\0\0\0\0";
+    mutable pack: PackedTestScratch;
+    let input: @[u8] = "PSITERM\0\x4b\x01\x8f\0\x08\x01\0\0\0\0\0\0\0\x01\0\x04\0\0\0\0\x04\0\0\0\0\0\0";
     check(check_columns(
         input,
         @mutable buffers.artifact[..],
         @mutable buffers.scratch.meta_bytes[..],
-        @mutable buffers.scratch.machine_id_idx[..],
-        @mutable buffers.scratch.identity_heads[..],
-        @mutable buffers.scratch.identity_text[..]
+        @mutable pack.dictionary[..],
+        @mutable pack.model[..],
+        @mutable pack.stream[..]
     ))
 }
 
@@ -298,22 +297,11 @@ public machine test_rust_proof_column(
 {
     let raw: @[u8] = "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x0f\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x04\x01\0\0\0\x02\x01\x01\0\0\0\x27\x01\x03\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
     let wire: @[u8] = "\x85\x01\x25\x1f\0\x24\0\x53\x01\x47\x74\x7c\x53\x0b\xf9\x73\x51\x28\xd2\x71\x9f\x81\x9b\x70\x5a\xc2\xdd\x7e\xe0\x6e\x75\xfe\x7b\x74\x62\x60\x41\x73\xc8\x9c";
+    mutable pack: PackedTestScratch;
     let scratch: @mutable [u8] = @mutable buffers.artifact[..];
-    let length: u64 = |packed|::write(
-        raw,
-        scratch,
-        @mutable buffers.scratch.machine_id_idx[..],
-        @mutable buffers.scratch.identity_heads[..],
-        @mutable buffers.scratch.identity_text[..]
-    );
+    let length: u64 = |packed|::write(raw, scratch, @mutable pack.dictionary[..], @mutable pack.model[..], @mutable pack.stream[..]);
     check(length == wire.length && same(scratch, wire, length));
-    let decoded: |packed|::Read = |packed|::read(
-        wire,
-        scratch,
-        @mutable buffers.scratch.machine_id_idx[..],
-        @mutable buffers.scratch.identity_heads[..],
-        @mutable buffers.scratch.identity_text[..]
-    );
+    let decoded: |packed|::Read = |packed|::read(wire, scratch, @mutable pack.dictionary[..], @mutable pack.model[..], @mutable pack.stream[..]);
     check(decoded.ok && decoded.next == wire.length && decoded.length == raw.length && same(scratch, raw, raw.length))
 }
 
@@ -348,6 +336,7 @@ machine verify_companion(
     let outcome: bool8 = match length > buffers.artifact.length {
         true -> false,
         false -> {
+            mutable pack: PackedTestScratch;
             mutable dict_epoch: |evidence|::PackedDictEpoch;
             mutable read_core: |prop_pool|::EvidenceReadCore;
             mutable pool_handles: [u32; 128];
@@ -359,9 +348,9 @@ machine verify_companion(
                 @mutable goals[..],
                 @mutable work,
                 @mutable buffers.scratch.meta_bytes[..],
-                @mutable buffers.scratch.machine_id_idx[..],
-                @mutable buffers.scratch.identity_heads[..],
-                @mutable buffers.scratch.identity_text[..],
+                @mutable pack.dictionary[..],
+                @mutable pack.model[..],
+                @mutable pack.stream[..],
                 @mutable dict_epoch,
                 @mutable read_core,
                 @mutable pool_handles[..],
@@ -384,15 +373,16 @@ machine verify_companion(
 machine encode_companion(
     buffers: @mutable |fixture|::PublishTestBufs
 ) -> u64 {
+    mutable pack: PackedTestScratch;
     let digest: [u8; 32] = |loading|::bytes32_zero();
     |seals|::encode_packed(
         @buffers.input,
         @digest,
         @mutable buffers.artifact[..],
         @mutable buffers.scratch.evidence_bytes[..],
-        @mutable buffers.scratch.machine_id_idx[..],
-        @mutable buffers.scratch.identity_heads[..],
-        @mutable buffers.scratch.identity_text[..]
+        @mutable pack.dictionary[..],
+        @mutable pack.model[..],
+        @mutable pack.stream[..]
     )
 }
 
