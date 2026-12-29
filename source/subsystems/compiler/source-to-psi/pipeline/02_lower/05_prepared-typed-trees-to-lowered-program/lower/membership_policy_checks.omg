@@ -1,0 +1,185 @@
+// Stage 05 policy checks for executable domain membership tests and
+// order-independent conformance precondition refinement.
+
+use {syntax_trees_text}/storage/relocation.omg;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use {prepared_source}/prepared_syntax_side_table.omg;
+
+const POLICY_ISSUANCE_UNKNOWN: u8 = 0u8;
+const POLICY_ISSUANCE_UNRESTRICTED: u8 = 10u8;
+const TRAIT_REQUIRES_EXPLICIT_TRIVIAL: u8 = 20u8;
+const CONF_REQUIRES_NONTRIVIAL: u8 = 23u8;
+
+machine has_deferred_plan_child(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    child_id: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 || child_id == 0u64 || child_id > 4294967295u64 || child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length
+            || child_id > resolved.symbol_name.length || child_id > resolved.parent_child_next.length {
+        true -> false,
+        false -> {
+            let child_sym: u32 = child_id as u32;
+            let is_deferred_plan: bool8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64) == |resolved_syntax_side_table|::KIND_MACHINE
+                && |resolved_syntax_side_table|::name_equals(@resolved.names, |resolved_syntax_side_table|::symbol_name_get(resolved, child_id - 1u64), "plan")
+                && |resolved_syntax_side_table|::body_deferred(resolved, child_sym);
+            match is_deferred_plan {
+                true -> true,
+                false ->
+                    has_deferred_plan_child(resolved, |resolved_syntax_side_table|::parent_child_next_get(resolved, child_id - 1u64) as u64, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine is_deferred_unrestricted_core_policy(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    policy_sym: u32
+) -> bool8 {
+    let policy_id: u64 = policy_sym as u64;
+    let outcome: bool8 = match policy_id == 0u64 || policy_id >(resolved.symbol_count as u64) || policy_id > resolved.symbol_name.length || policy_id > resolved.parent_child_first.length {
+        true -> false,
+        false -> {
+            let name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, policy_id - 1u64);
+            let matches_name: bool8 = |resolved_syntax_side_table|::name_equals(@resolved.names, name, "ConsumedBy") || |resolved_syntax_side_table|::name_equals(
+                @resolved.names,
+                name,
+                "ConsumedByAny"
+            ) || |resolved_syntax_side_table|::name_equals(@resolved.names, name, "DroppedBy");
+            match matches_name {
+                false -> false,
+                true ->
+                    has_deferred_plan_child(
+                        resolved,
+                        |resolved_syntax_side_table|::parent_child_first_get(resolved, policy_id - 1u64),
+                        resolved.symbol_count as u64
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine operand_has_static_domain(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    target_domain: u32,
+    operand_handle: |relocation|::PageHandle
+) -> bool8 {
+    let slot: u64 = (operand_handle.arena_index as u64) -| 1u64;
+    let outcome: bool8 = match operand_handle.arena_index == 0u32 || slot >= resolved.expr_syms.length {
+        true -> false,
+        false -> {
+            let operand_sym: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
+            let sym_slot: u64 = (operand_sym as u64) -| 1u64;
+            operand_sym != |resolved_syntax_side_table|::SYMBOL_NONE && sym_slot < typed.binding_domains.length && |typed_syntax_side_table|::binding_domains_get(
+                typed,
+                sym_slot
+            ) == target_domain
+        }
+    };
+    outcome
+}
+
+// An executable membership test (`value in Domain`) on a domain governed by an
+// `AccessPolicy` whose issuance is restricted (`Issuance::Only`, or unproved)
+// requires retained authorized provenance; fail closed otherwise.
+public machine executable_membership_allowed(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target_domain: u32,
+    operand_handle: |relocation|::PageHandle
+) -> bool8 {
+    let slot: u64 = (target_domain as u64) -| 1u64;
+    let outcome: bool8 = match target_domain == 0u32 || slot >= typed.access_policies.length {
+        true -> true,
+        false -> {
+            let selection: |typed_syntax_side_table|::AccessPolicySelection = |typed_syntax_side_table|::access_policies_get(typed, slot);
+            let app_index: u64 = selection.application.arena_index as u64;
+            match app_index == 0u64 {
+                true -> true,
+                false -> {
+                    let policy_sym: u32 = match app_index <= resolved.static_syms.length {
+                        true -> |resolved_syntax_side_table|::static_syms_get(resolved, app_index - 1u64),
+                        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                    };
+                    let state: u8 = |prepared_syntax_side_table|::get_const_eval_state(prepared, policy_sym);
+                    match {
+                        state == POLICY_ISSUANCE_UNRESTRICTED -> true,
+                        state == POLICY_ISSUANCE_UNKNOWN && is_deferred_unrestricted_core_policy(resolved, policy_sym) -> true,
+                        operand_has_static_domain(resolved, typed, target_domain, operand_handle) -> true,
+                        _ -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine resolve_conformance_trait(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    conformance_sym: u32
+) -> u32 {
+    let symbol_id: u64 = conformance_sym as u64;
+    let outcome: u32 = match symbol_id > 0u64 && symbol_id <= resolved.implementation_heads.length {
+        false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        true -> {
+            let head: |resolved_syntax_side_table|::ImplementationHead = |resolved_syntax_side_table|::implementation_heads_get(resolved, symbol_id - 1u64);
+            match {
+                head.selected_trait != 0u32 -> head.selected_trait,
+                head.qualifier != 0u32 || head.name == 0u32 -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                _ -> |resolved_syntax_side_table|::lookup_lexical(resolved, conformance_sym, head.name, |resolved_syntax_side_table|::NS_TYPE)
+            }
+        }
+    };
+    outcome
+}
+
+// Order-independent backup check for conformances declared before their trait:
+// by Stage 05 every trait requirement across all files has been prepared.
+public machine conformance_requires_refinement_ok(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    machine_sym: u32
+) -> bool8 {
+    let symbol_id: u64 = machine_sym as u64;
+    let outcome: bool8 = match symbol_id == 0u64 || symbol_id >(resolved.symbol_count as u64) || symbol_id > resolved.symbol_parent.length || symbol_id > resolved.symbol_name.length
+            || |prepared_syntax_side_table|::get_const_eval_state(prepared, machine_sym) != CONF_REQUIRES_NONTRIVIAL {
+        true -> true,
+        false -> {
+            let parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, symbol_id - 1u64);
+            let parent_id: u64 = parent as u64;
+            match parent_id == 0u64 || parent_id > resolved.symbol_kind.length || |resolved_syntax_side_table|::symbol_kind_get(resolved, parent_id - 1u64) != |resolved_syntax_side_table|::KIND_CONFORMANCE {
+                true -> true,
+                false -> {
+                    let trait_sym: u32 = resolve_conformance_trait(resolved, parent);
+                    let member_name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, symbol_id - 1u64);
+                    let state_req: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                        resolved,
+                        trait_sym,
+                        member_name,
+                        |resolved_syntax_side_table|::KIND_STATE
+                    );
+                    let req_sym: u32 = match state_req != |resolved_syntax_side_table|::SYMBOL_NONE {
+                        true -> state_req,
+                        false ->
+                            |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                resolved,
+                                trait_sym,
+                                member_name,
+                                |resolved_syntax_side_table|::KIND_MACHINE
+                            )
+                    };
+                    req_sym == |resolved_syntax_side_table|::SYMBOL_NONE || |prepared_syntax_side_table|::get_const_eval_state(prepared, req_sym) != TRAIT_REQUIRES_EXPLICIT_TRIVIAL
+                }
+            }
+        }
+    };
+    outcome
+}

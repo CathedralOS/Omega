@@ -1,4 +1,6 @@
 use prepare_syntax.omg;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use conformance_policy_checks.omg;
 use prepare_syntax_const_and_calls.omg;
 use prepare_syntax_contracts_and_call_sites.omg;
 use static_arguments.omg;
@@ -7268,4 +7270,173 @@ public machine test_layout_operand_code_layout_field_callee_and_trait_owner()
         |prepare_syntax_contracts_and_call_sites|::prepare_call_expression(caller_sym, tables, resolved, 2u64, field_call_ok, typed, 0u32, 0u64, 1u64, prepared);
         require_ok(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
     }
+}
+
+// Positive + fail-closed negative twin tests for:
+// 1. AccessPolicy::plan issuance classification (Issuance::Unrestricted vs Issuance::Only)
+// 2. Conformance requires refinement against explicit `requires true` trait requirement.
+public trait ConformancePolicyTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_access_policy_issuance_and_conformance_requires_refinement()
+    satisfies ConformancePolicyTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+    mutable clauses: |machines|::ClausePage = create_test_clauses();
+    tables.text.sources[0].generation = 1u32;
+
+    // 1. AccessPolicy::plan issuance twins.
+    let policy_trait: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, "AccessPolicy", true, 0u32, 0u64, 12u64);
+    |resolved_table|::core_vocabulary_set(
+        @mutable resolved,
+        (policy_trait -| 1u32) as u64,
+        |vocabulary|::CoreVocabularyResult {
+            found: true,
+            vocab: |vocabulary|::CoreVocabulary { tag: |vocabulary|::CV_ACCESS_POLICY, .. }
+        }
+    );
+    let observe_unrestricted: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONFORMANCE, "ObserveOpen", true, 1u32, 13u64, 24u64);
+    let observe_restricted: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONFORMANCE, "ObserveClosed", true, 2u32, 25u64, 38u64);
+    |resolved_table|::implementation_heads_set(
+        @mutable resolved,
+        (observe_unrestricted -| 1u32) as u64,
+        |resolved_table|::ImplementationHead { selected_trait: policy_trait, .. }
+    );
+    |resolved_table|::implementation_heads_set(
+        @mutable resolved,
+        (observe_restricted -| 1u32) as u64,
+        |resolved_table|::ImplementationHead { selected_trait: policy_trait, .. }
+    );
+    let plan_open_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, observe_unrestricted, "plan", true, 0u32, 39u64, 43u64);
+    let plan_closed_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, observe_restricted, "plan", true, 1u32, 44u64, 48u64);
+    let new_plan_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "new_plan", true, 3u32, 49u64, 57u64);
+    let unrestricted_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_VARIANT, "Unrestricted", true, 4u32, 58u64, 70u64);
+    let only_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_VARIANT, "Only", true, 5u32, 71u64, 75u64);
+
+    // Expressions in 0-based slots 0..6 (make_handle(slot) yields 1-based arena_index = slot + 1):
+    //   slot 0: schema (Name)
+    //   slot 1: Issuance::Unrestricted (Name -> unrestricted_sym)
+    //   slot 2: Issuance::Only { routes: [] } (StructLiteral -> only_sym)
+    //   slot 3: new_plan(@schema, Issuance::Unrestricted) (Call -> new_plan_sym)
+    //   slot 4: new_plan(@schema, Issuance::Only { routes: [] }) (Call -> new_plan_sym)
+    //   slot 5: true (Boolean true)
+    //   slot 6: input <= Units (Binary)
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0u64, make_name_node());
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 1u64, make_name_node());
+    |expressions|::expr_struct_literals_set(@mutable tables.expressions, 0u64, |expressions|::TableStructLiteral { .. });
+    tables.expressions.struct_literal_count = 1u32;
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 2u64, |expressions|::ExpressionNode::StructLiteral { slot: 0u32 });
+
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 0u64, make_handle(0u64));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 1u64, make_handle(1u64));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 2u64, make_handle(0u64));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 3u64, make_handle(2u64));
+    tables.expressions.handle_count = 4u32;
+
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        3u64,
+        make_call_expr(@mutable tables.expressions, |expressions|::TableCallExpression { callee: make_handle(0u64), arguments: make_span(0u64, 2u64),.. })
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        4u64,
+        make_call_expr(@mutable tables.expressions, |expressions|::TableCallExpression { callee: make_handle(0u64), arguments: make_span(2u64, 2u64),.. })
+    );
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 5u64, |expressions|::ExpressionNode::Boolean { value: true });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 6u64, make_binary_node(0u64, |expressions|::BinaryOperator::LessOrEqual, 1u64, 0u8));
+    tables.expressions.count = 7u64;
+
+    |resolved_table|::expr_syms_set(@mutable resolved, 1u64, unrestricted_sym);
+    |resolved_table|::expr_syms_set(@mutable resolved, 2u64, only_sym);
+    |resolved_table|::expr_syms_set(@mutable resolved, 3u64, new_plan_sym);
+    |resolved_table|::expr_syms_set(@mutable resolved, 4u64, new_plan_sym);
+
+    // Statements for both plan bodies (slots 0 and 1).
+    |control_flow|::stmt_statements_set(@mutable tables.statements, 0u64, |control_flow|::StatementNode::Expression { expression: make_handle(3u64) });
+    |control_flow|::stmt_statements_set(@mutable tables.statements, 1u64, |control_flow|::StatementNode::Expression { expression: make_handle(4u64) });
+    tables.statements.count = 2u32;
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, make_handle(0u64));
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 1u64, make_handle(1u64));
+    tables.statements.handle_count = 2u32;
+
+    let open_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 1u64), .. };
+    let closed_decl: |machines|::Machine = |machines|::Machine { statements: make_span(1u64, 1u64), .. };
+
+    |conformance_policy_checks|::record_access_policy_issuance(@tables, @resolved, open_decl, plan_open_sym, @mutable prepared);
+    |conformance_policy_checks|::record_access_policy_issuance(@tables, @resolved, closed_decl, plan_closed_sym, @mutable prepared);
+
+    require_ok(|prepared_table|::get_const_eval_state(@prepared, observe_unrestricted) == |conformance_policy_checks|::POLICY_ISSUANCE_UNRESTRICTED);
+    require_ok(|prepared_table|::get_const_eval_state(@prepared, observe_restricted) == |conformance_policy_checks|::POLICY_ISSUANCE_RESTRICTED);
+
+    // 2. Conformance requires refinement twins (lexical_generic_bound positive vs negative).
+    let bounded_trait: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, "Bounded", true, 6u32, 76u64, 83u64);
+    let req_trivial: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_STATE, bounded_trait, "value", true, 0u32, 84u64, 89u64);
+    let bounded_nontrivial_trait: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, "BoundedStrict", true, 7u32, 90u64, 103u64);
+    let req_nontrivial: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_STATE, bounded_nontrivial_trait, "value", true, 0u32, 104u64, 109u64);
+
+    let conf_bad: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONFORMANCE, "SelectedBad", true, 8u32, 110u64, 121u64);
+    let conf_ok: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONFORMANCE, "SelectedOk", true, 9u32, 122u64, 132u64);
+    |resolved_table|::implementation_heads_set(
+        @mutable resolved,
+        (conf_bad -| 1u32) as u64,
+        |resolved_table|::ImplementationHead { selected_trait: bounded_trait, .. }
+    );
+    |resolved_table|::implementation_heads_set(
+        @mutable resolved,
+        (conf_ok -| 1u32) as u64,
+        |resolved_table|::ImplementationHead { selected_trait: bounded_nontrivial_trait, .. }
+    );
+    let mem_bad: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, conf_bad, "value", true, 0u32, 133u64, 138u64);
+    let mem_ok: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, conf_ok, "value", true, 0u32, 139u64, 144u64);
+
+    // Fact 0: `true` (slot 5), Fact 1: `input <= Units` (slot 6)
+    |machines|::clause_facts_set(@mutable clauses, 0u64, |machines|::ProofFact::Expression { value: make_handle(5u64) });
+    |machines|::clause_facts_set(@mutable clauses, 1u64, |machines|::ProofFact::Expression { value: make_handle(6u64) });
+    clauses.fact_count = 2u32;
+    |machines|::clause_items_set(
+        @mutable clauses,
+        0u64,
+        |machines|::OperationalClause {
+            kind: |machines|::ClauseKind::Requires,
+            facts: make_span(0u64, 1u64),
+            ..
+        }
+    );
+    |machines|::clause_items_set(
+        @mutable clauses,
+        1u64,
+        |machines|::OperationalClause {
+            kind: |machines|::ClauseKind::Requires,
+            facts: make_span(1u64, 1u64),
+            ..
+        }
+    );
+    clauses.used = 2u32;
+
+    let trivial_decl: |machines|::Machine = |machines|::Machine { clauses: make_span(0u64, 1u64), .. };
+    let nontrivial_decl: |machines|::Machine = |machines|::Machine { clauses: make_span(1u64, 1u64), .. };
+
+    // Record both trait requirements.
+    |conformance_policy_checks|::check_conformance_requires_refinement(@tables, @resolved, @clauses, trivial_decl, req_trivial, @mutable prepared);
+    |conformance_policy_checks|::check_conformance_requires_refinement(@tables, @resolved, @clauses, nontrivial_decl, req_nontrivial, @mutable prepared);
+    require_ok(|prepared_table|::is_ok(@prepared));
+
+    // Positive twin: conformance requires `input <= Units`, trait also has non-trivial requires -> OK.
+    |conformance_policy_checks|::check_conformance_requires_refinement(@tables, @resolved, @clauses, nontrivial_decl, mem_ok, @mutable prepared);
+    require_ok(|prepared_table|::is_ok(@prepared));
+
+    // Negative twin: conformance adds `requires input <= Units` while trait states `requires true` -> REFUSED.
+    |conformance_policy_checks|::check_conformance_requires_refinement(@tables, @resolved, @clauses, nontrivial_decl, mem_bad, @mutable prepared);
+    require_ok(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH);
+
+    |machines|::clause_page_release(move clauses);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+    |trees|::syntax_tree_tables_release(move tables);
 }

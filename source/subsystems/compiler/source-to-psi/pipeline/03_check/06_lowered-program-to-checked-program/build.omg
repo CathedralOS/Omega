@@ -104,6 +104,7 @@ machine build(
     _ = builder.tests.group::<|unsafe_atom_tests|::UnsafeAtomExportTests::run>();
     _ = builder.tests.group::<|result_tests|::CaseEnsuresAndCfgTests::run>();
     _ = builder.tests.group::<|shard2_tests|::Shard2BoundsAndLoansTests::run>();
+    _ = builder.tests.group::<|shard2_tests|::SoundnessBorrowLoanTests::run>();
     _ = builder.tests.group::<|shard2_tests|::BooleanArgumentGuaranteeTests::run>();
     _ = builder.tests.group::<|shard3_tests|::Shard3ArithAndResultsTests::run>();
     _ = builder.tests.group::<|shard3_tests|::MachineWaveTests::run>();

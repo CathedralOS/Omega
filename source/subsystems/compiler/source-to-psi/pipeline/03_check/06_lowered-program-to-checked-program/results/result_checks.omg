@@ -10,6 +10,7 @@ use results/result_lifetimes.omg;
 use proofs/bounds/arithmetic/integer_bounds.omg;
 use proofs/bounds/ordering/value_origins.omg;
 use {lowered_program_names}/lowered_types.omg;
+use {lowered_program_names}/reference_storage.omg as value_storage;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -31,6 +32,87 @@ machine result_satisfies_lifetime_binder(
     param_mask: u64
 ) -> bool8 {
     |result_lifetimes|::satisfies_binder(program, workspace, machine_idx, block_id, value_id, param_mask)
+}
+
+// Reject writing a borrow of callee-local stack storage into caller-owned
+// storage reachable through a mutable reference parameter or alias.
+machine check_escaping_borrow_store(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_id: u32,
+    inst_id: u32,
+    receiver_id: u32,
+    receiver_local: u32,
+    rhs_id: u32,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let rhs_slot: u64 = (rhs_id as u64) -| 1u64;
+    let machine_slot: u64 = (machine_idx as u64) -| 1u64;
+    match !|cverdict|::is_ok(verdict) || rhs_id == 0u32 || rhs_slot >= (program.inst_count as u64) || rhs_slot >= program.insts.length || machine_idx == 0u32
+            || machine_slot >= program.machines.length {
+        true -> {},
+        false -> {
+            let rhs_type: u32 = |lowered_program|::insts_at(program, rhs_slot).type_id as u32;
+            match |value_storage|::reference_free(program, facts, rhs_type) {
+                true -> {},
+                false -> {
+                    let param_count: u64 = |lowered_program|::machines_at(program, machine_slot).param_count as u64;
+                    let all_params_mask: u64 = match {
+                        param_count == 0u64 -> 0u64,
+                        param_count >= 64u64 -> 18446744073709551615u64,
+                        _ -> (1u64 << param_count) - 1u64
+                    };
+                    let destination_escapes: bool8 = match receiver_local != |lowered_program|::LOCAL_NONE {
+                        true -> {
+                            let local_slot: u64 = (receiver_local - 1u32) as u64;
+                            match local_slot < program.locals.length && local_slot < (program.local_count as u64) {
+                                false -> false,
+                                true -> {
+                                    let local_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_slot);
+                                    match |lowered_types|::type_kind(@facts.pool, local_row.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE {
+                                        false -> false,
+                                        true ->
+                                            match local_row.is_param {
+                                                true -> true,
+                                                false ->
+                                                    receiver_id != 0u32 && |result_lifetimes|::satisfies_binder(
+                                                        program,
+                                                        workspace,
+                                                        machine_idx,
+                                                        block_id,
+                                                        receiver_id,
+                                                        all_params_mask
+                                                    )
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let recv_slot: u64 = (receiver_id as u64) -| 1u64;
+                            receiver_id != 0u32 && recv_slot < (program.inst_count as u64) && recv_slot < program.insts.length && |lowered_types|::type_kind(
+                                @facts.pool,
+                                |lowered_program|::insts_at(program, recv_slot).type_id as u32
+                            ) == |lowered_types|::TY_KIND_REFERENCE && |result_lifetimes|::satisfies_binder(
+                                program,
+                                workspace,
+                                machine_idx,
+                                block_id,
+                                receiver_id,
+                                all_params_mask
+                            )
+                        }
+                    };
+                    match destination_escapes && !|result_lifetimes|::satisfies_binder(program, workspace, machine_idx, block_id, rhs_id, all_params_mask) {
+                        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_id, inst_id, rhs_id),
+                        false -> {}
+                    };
+                }
+            }
+        }
+    };
 }
 
 machine proves_deref_ensures(

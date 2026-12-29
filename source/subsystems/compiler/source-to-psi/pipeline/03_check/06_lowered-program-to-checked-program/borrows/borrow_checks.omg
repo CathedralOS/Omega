@@ -1534,15 +1534,15 @@ machine multi_block_call_loan_dead_before(
                     match next_loan_slot <= loan_b_end && loan_b_end <= program.insts.length {
                         false -> false,
                         true -> {
-                            let binding: UniqueLoanStore = find_unique_loan_call_store(
-                                program,
-                                machine_entry,
-                                loan_b_slot,
-                                loan_block,
-                                loan_id,
-                                loan_b_end,
-                                next_loan_slot
-                            );
+                            let direct_call_store: UniqueLoanStore = match |lowered_program|::insts_at(program, loan_slot).op == |lowered_program|::OP_CALL
+                                    && loan_b_end < 4294967294u64 {
+                                true -> find_unique_loan_store(program, next_loan_slot, loan_b_end, loan_id, (loan_b_end + 1u64) as u32, UniqueLoanStore { .. }),
+                                false -> UniqueLoanStore { .. }
+                            };
+                            let binding: UniqueLoanStore = match direct_call_store.ok {
+                                true -> direct_call_store,
+                                false -> find_unique_loan_call_store(program, machine_entry, loan_b_slot, loan_block, loan_id, loan_b_end, next_loan_slot)
+                            };
                             let storage_id: u32 = binding.storage_id;
                             let storage_slot: u64 = (storage_id as u64) -| 1u64;
                             let m_lstart: u64 = machine_entry.local_start as u64;
@@ -1966,8 +1966,16 @@ machine loan_dead_before(
             match block_start > block_end || loan_slot < block_start || loan_slot >= block_end || loan_slot + 1u64 > block_end || block_end > program.insts.length
                     || block_end >(program.inst_count as u64) {
                 true ->
-                    (loan_instruction.op == |lowered_program|::OP_BORROW || loan_instruction.op == |lowered_program|::OP_COLLECTION_WINDOW || loan_instruction.op == |lowered_program|::OP_UPGRADE_MUTABILITY)
-                        && multi_block_call_loan_dead_before(program, workspace, machine_entry, block_slot, inst_id, loan_id, loan_slot),
+                    (loan_instruction.op == |lowered_program|::OP_BORROW || loan_instruction.op == |lowered_program|::OP_COLLECTION_WINDOW || loan_instruction.op == |lowered_program|::OP_UPGRADE_MUTABILITY
+                        || loan_instruction.op == |lowered_program|::OP_CALL) && multi_block_call_loan_dead_before(
+                        program,
+                        workspace,
+                        machine_entry,
+                        block_slot,
+                        inst_id,
+                        loan_id,
+                        loan_slot
+                    ),
                 false -> {
                     let binding: UniqueLoanStore = match {
                         loan_instruction.op == |lowered_program|::OP_STORE_LOCAL ->
@@ -1978,7 +1986,7 @@ machine loan_dead_before(
                                 cast_id: 0u32,
                                 is_aggregate: false
                             },
-                        loan_instruction.op == |lowered_program|::OP_BORROW || loan_instruction.op == |lowered_program|::OP_COLLECTION_WINDOW || loan_instruction.op == |lowered_program|::OP_UPGRADE_MUTABILITY ->
+                        loan_instruction.op == |lowered_program|::OP_BORROW || loan_instruction.op == |lowered_program|::OP_COLLECTION_WINDOW || loan_instruction.op == |lowered_program|::OP_UPGRADE_MUTABILITY || loan_instruction.op == |lowered_program|::OP_CALL ->
                             find_unique_loan_store(program, loan_slot + 1u64, block_end, loan_id, inst_id, UniqueLoanStore { .. }),
                         _ -> UniqueLoanStore { .. }
                     };
@@ -1989,27 +1997,11 @@ machine loan_dead_before(
                             || storage_slot >= program.locals.length || storage_slot >= (program.local_count as u64) {
                         true ->
                             (loan_instruction.op == |lowered_program|::OP_BORROW || loan_instruction.op == |lowered_program|::OP_COLLECTION_WINDOW
-                                || loan_instruction.op == |lowered_program|::OP_UPGRADE_MUTABILITY) && (block_loan_dead_before(
-                                program,
-                                machine_entry,
-                                block_slot,
-                                block,
-                                loan_slot + 1u64,
-                                block_end,
-                                loan_id,
-                                inst_id,
-                                0u32,
-                                0u32
-                            ) || ((loan_instruction.op == |lowered_program|::OP_BORROW || loan_instruction.op == |lowered_program|::OP_COLLECTION_WINDOW
-                                || loan_instruction.op == |lowered_program|::OP_UPGRADE_MUTABILITY) && multi_block_call_loan_dead_before(
-                                program,
-                                workspace,
-                                machine_entry,
-                                block_slot,
-                                inst_id,
-                                loan_id,
-                                loan_slot
-                            ))),
+                                || loan_instruction.op == |lowered_program|::OP_UPGRADE_MUTABILITY || loan_instruction.op == |lowered_program|::OP_CALL)
+                                && (block_loan_dead_before(program, machine_entry, block_slot, block, loan_slot + 1u64, block_end, loan_id, inst_id, 0u32, 0u32)
+                                || ((loan_instruction.op == |lowered_program|::OP_BORROW || loan_instruction.op == |lowered_program|::OP_COLLECTION_WINDOW
+                                || loan_instruction.op == |lowered_program|::OP_UPGRADE_MUTABILITY || loan_instruction.op == |lowered_program|::OP_CALL)
+                                && multi_block_call_loan_dead_before(program, workspace, machine_entry, block_slot, inst_id, loan_id, loan_slot))),
                         false -> {
                             let local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, storage_slot);
                             match local.is_mutable || local.is_param {
@@ -4742,6 +4734,122 @@ machine finish_call_borrows(
             }
         }
     };
+}
+
+// Register active loans on existing reference arguments that feed a call's
+// returned reference (e.g., `let child = hand(original)`), so mutating or
+// reborrowing `original` while `child` remains live is refused fail-closed.
+machine register_call_result_borrows(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    call: |lowered_program|::LoweredInst,
+    call_id: u32,
+    machine_idx: u32,
+    block_idx: u32,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let returns_reference_bearing: bool8 = |cverdict|::is_ok(verdict) && call.type_id != |lowered_types|::TYPE_UNIT && call.imm_u64 > 0u64 && !|value_storage|::reference_free(
+        program,
+        facts,
+        call.type_id as u32
+    ) && !callee_return_independent_of_call_params(program, facts, call);
+    match returns_reference_bearing {
+        false -> {},
+        true -> {
+            let return_deps: ReturnParamMask = callee_return_param_mask(program, facts, call);
+            let result_access: u32 = match |lowered_types|::type_kind(@facts.pool, call.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE {
+                true -> |lowered_types|::type_data_b(@facts.pool, call.type_id as u32),
+                false ->
+                    match |value_storage|::mutable_reference_free(program, facts, call.type_id as u32) {
+                        true -> |lowered_types|::REF_ACCESS_SHARED,
+                        false -> |lowered_types|::REF_ACCESS_MUTABLE
+                    }
+            };
+            register_loop(program, facts, call, call_id, return_deps, result_access, 0u64, call.imm_u64, machine_idx, block_idx, workspace, verdict);
+        }
+    };
+
+    machine register_loop(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        call: |lowered_program|::LoweredInst,
+        call_id: u32,
+        return_deps: ReturnParamMask,
+        result_access: u32,
+        offset: u64,
+        argument_count: u64,
+        machine_idx: u32,
+        block_idx: u32,
+        workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires offset <= argument_count
+        terminates by argument_count - offset
+    {
+        match offset == argument_count || !|cverdict|::is_ok(verdict) {
+            true -> {},
+            false -> {
+                let feeds_return: bool8 = !return_deps.ok || offset >= 64u64 || (return_deps.mask & (1u64 << offset)) != 0u64;
+                match feeds_return {
+                    false -> {},
+                    true -> {
+                        let actual_u64: u64 = call_argument_id(program, call, offset + 1u64);
+                        match actual_u64 > 0u64 && actual_u64 <= (program.inst_count as u64) && actual_u64 <= program.insts.length && actual_u64 <= |lowered_program|::MAX_LOWERED_INSTS
+                                && |check_workspace|::inst_slot_in_window(workspace, actual_u64 - 1u64) {
+                            false -> {},
+                            true -> {
+                                let actual_slot: u64 = actual_u64 - 1u64;
+                                let arg_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, actual_slot);
+                                let effective_slot: u64 = match arg_inst.op == |lowered_program|::OP_CAST && arg_inst.arg_a > 0u32 && ((arg_inst.arg_a - 1u32) as u64) < program.insts.length {
+                                    true -> (arg_inst.arg_a - 1u32) as u64,
+                                    false -> actual_slot
+                                };
+                                let effective_op: u8 = |lowered_program|::insts_at(program, effective_slot).op;
+                                let already_fresh_borrow: bool8 = effective_op == |lowered_program|::OP_BORROW || effective_op == |lowered_program|::OP_COLLECTION_WINDOW
+                                    || effective_op == |lowered_program|::OP_UPGRADE_MUTABILITY;
+                                let root_local: u32 = |check_workspace|::val_origin_local_at(workspace, actual_slot);
+                                let arg_type: u32 = arg_inst.type_id as u32;
+                                match !already_fresh_borrow && root_local != |lowered_program|::LOCAL_NONE && !|value_storage|::reference_free(
+                                        program,
+                                        facts,
+                                        arg_type
+                                    ) {
+                                    false -> {},
+                                    true -> {
+                                        let root_slot: u64 = (root_local - 1u32) as u64;
+                                        let root_writable: bool8 = root_slot < program.locals.length && (|lowered_program|::locals_at(program, root_slot).is_mutable
+                                            || |check_workspace|::val_projection_writable_at(workspace, actual_slot));
+                                        let arg_is_shared_ref: bool8 = |lowered_types|::type_kind(@facts.pool, arg_type) == |lowered_types|::TY_KIND_REFERENCE
+                                            && !|instruction_shapes|::reference_allows_write(facts, arg_type);
+                                        let loan_access: u32 = match arg_is_shared_ref || !root_writable {
+                                            true -> |lowered_types|::REF_ACCESS_SHARED,
+                                            false -> result_access
+                                        };
+                                        register_and_check_borrow(program, actual_u64 as u32, loan_access, machine_idx, block_idx, call_id, workspace, verdict);
+                                    }
+                                };
+                            }
+                        };
+                    }
+                };
+                register_loop(
+                    program,
+                    facts,
+                    call,
+                    call_id,
+                    return_deps,
+                    result_access,
+                    offset + 1u64,
+                    argument_count,
+                    machine_idx,
+                    block_idx,
+                    workspace,
+                    verdict
+                )
+            }
+        };
+    }
 }
 
 machine retire_temporary_loans(

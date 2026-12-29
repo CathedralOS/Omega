@@ -6124,3 +6124,185 @@ public machine test_fixed_span_endpoint()
     |support|::require_true(fixed_span_read(false, false, false, false, false) == |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |support|::require_true(fixed_span_read(false, false, false, true, true) == |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
+
+// Bug 3 (`borrowed_store_call`): storing a borrow of a callee-local array into
+// a caller-owned `@mutable` parameter field must be refused fail-closed, while
+// storing a window of a borrowed parameter slice must pass.
+machine run_borrowed_store_call_case(
+    store_local_array: bool8
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+    let shared_slice_ref: u32 = |support|::intern_seeded_byte_slice_reference(@mutable program);
+    let local_arr_ty: u32 = |support|::intern_array(@mutable program, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 2u64 });
+    let subject_ty: u32 = |support|::intern_type(@mutable program, |types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
+    let mut_subject_ref: u32 = |support|::intern_mutable_reference(@mutable program, subject_ty);
+
+    let blk: u32 = |lowered_program|::append_block(@mutable program);
+    let value_local: u32 = |lowered_program|::append_local(@mutable program, 1u32, mut_subject_ref, true, false);
+    let bytes_local: u32 = |lowered_program|::append_local(@mutable program, 2u32, shared_slice_ref, true, false);
+    let arr_local: u32 = |lowered_program|::append_local(@mutable program, 3u32, local_arr_ty, false, false);
+
+    let p_value: u32 = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_PARAM, mut_subject_ref, value_local, 0u32, 0u64);
+    let p_bytes: u32 = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_PARAM, shared_slice_ref, bytes_local, 0u32, 0u64);
+    let zero_arr: u32 = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL, local_arr_ty, 0u32, 0u32, 0u64);
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_STORE_LOCAL, local_arr_ty, arr_local, zero_arr, 0u64);
+    let loaded_arr: u32 = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_LOAD_LOCAL, local_arr_ty, arr_local, 0u32, 0u64);
+    let window_base: u32 = match store_local_array {
+        true -> loaded_arr,
+        false -> p_bytes
+    };
+    let window_val: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        blk,
+        |lowered_program|::OP_COLLECTION_WINDOW,
+        shared_slice_ref,
+        window_base,
+        0u32,
+        0u64
+    );
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_FIELD_WRITE, |types|::TYPE_UNIT, p_value, window_val, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, blk, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 1u32,
+            return_type: |types|::TYPE_UNIT,
+            entry_block: blk,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 3u32,
+            block_start: 0u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+
+    |support|::check_and_release_refusal_kind(move program)
+}
+
+// Bug 4 (`reference_arrival_handoff/invalid_call_result`): mutating `original`
+// while an exclusive reference returned by `hand(original)` is still live must
+// be refused fail-closed, while omitting the write or writing after `child` is
+// dead must pass.
+machine run_call_result_handoff_case(
+    write_original_while_child_live: bool8,
+    write_original_after_child_dead: bool8
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+    let mut_i64_ref: u32 = |support|::intern_mutable_reference(@mutable program, |types|::TYPE_I64);
+
+    // Machine 1 (spec 1): `hand(source: @mutable i64) -> @mutable i64 { source }`
+    let hand_blk: u32 = |lowered_program|::append_block(@mutable program);
+    let hand_src: u32 = |lowered_program|::append_local(@mutable program, 1u32, mut_i64_ref, true, false);
+    let hand_param: u32 = |lowered_program|::append_inst(@mutable program, hand_blk, |lowered_program|::OP_PARAM, mut_i64_ref, hand_src, 0u32, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, hand_blk, |lowered_program|::TERM_RETURN, hand_param, 0u32, 0u32, 0u32);
+    let hand_before: u32 = program.machine_count;
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 1u32,
+            return_type: mut_i64_ref,
+            entry_block: hand_blk,
+            param_start: 0u32,
+            param_count: 1u32,
+            local_start: 0u32,
+            local_count: 1u32,
+            block_start: 0u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    |lowered_program|::record_machine_result_lifetime(@mutable program, hand_before, true, 1u64);
+
+    // Machine 2 (spec 2): caller
+    let main_blk: u32 = |lowered_program|::append_block(@mutable program);
+    let local_start: u32 = program.local_count;
+    let backing: u32 = |lowered_program|::append_local(@mutable program, 2u32, |types|::TYPE_I64, false, true);
+    let original: u32 = |lowered_program|::append_local(@mutable program, 3u32, mut_i64_ref, false, false);
+    let child: u32 = |lowered_program|::append_local(@mutable program, 4u32, mut_i64_ref, false, false);
+
+    let c17: u32 = |lowered_program|::append_inst(@mutable program, main_blk, |lowered_program|::OP_CONST_INT, |types|::TYPE_I64, 0u32, 0u32, 17u64);
+    _ = |lowered_program|::append_inst(@mutable program, main_blk, |lowered_program|::OP_STORE_LOCAL, |types|::TYPE_I64, backing, c17, 0u64);
+    let load_backing: u32 = |lowered_program|::append_inst(@mutable program, main_blk, |lowered_program|::OP_LOAD_LOCAL, |types|::TYPE_I64, backing, 0u32, 0u64);
+    let borrow_backing: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        main_blk,
+        |lowered_program|::OP_BORROW,
+        mut_i64_ref,
+        load_backing,
+        |types|::REF_ACCESS_MUTABLE,
+        0u64
+    );
+    _ = |lowered_program|::append_inst(@mutable program, main_blk, |lowered_program|::OP_STORE_LOCAL, mut_i64_ref, original, borrow_backing, 0u64);
+    let load_orig: u32 = |lowered_program|::append_inst(@mutable program, main_blk, |lowered_program|::OP_LOAD_LOCAL, mut_i64_ref, original, 0u32, 0u64);
+    let arg_start: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, load_orig);
+    let call_hand: u32 = |lowered_program|::append_inst(@mutable program, main_blk, |lowered_program|::OP_CALL, mut_i64_ref, 1u32, arg_start, 1u64);
+    _ = |lowered_program|::append_inst(@mutable program, main_blk, |lowered_program|::OP_STORE_LOCAL, mut_i64_ref, child, call_hand, 0u64);
+
+    match write_original_while_child_live {
+        true -> {
+            let c7: u32 = |lowered_program|::append_inst(@mutable program, main_blk, |lowered_program|::OP_CONST_INT, |types|::TYPE_I64, 0u32, 0u32, 7u64);
+            _ = |lowered_program|::append_inst(@mutable program, main_blk, |lowered_program|::OP_STORE_LOCAL, |types|::TYPE_I64, original, c7, 0u64);
+        },
+        false -> {}
+    };
+    let c41: u32 = |lowered_program|::append_inst(@mutable program, main_blk, |lowered_program|::OP_CONST_INT, |types|::TYPE_I64, 0u32, 0u32, 41u64);
+    _ = |lowered_program|::append_inst(@mutable program, main_blk, |lowered_program|::OP_STORE_LOCAL, |types|::TYPE_I64, child, c41, 0u64);
+    match write_original_after_child_dead {
+        true -> {
+            let c9: u32 = |lowered_program|::append_inst(@mutable program, main_blk, |lowered_program|::OP_CONST_INT, |types|::TYPE_I64, 0u32, 0u32, 9u64);
+            _ = |lowered_program|::append_inst(@mutable program, main_blk, |lowered_program|::OP_STORE_LOCAL, |types|::TYPE_I64, original, c9, 0u64);
+        },
+        false -> {}
+    };
+    |lowered_program|::set_block_terminator(@mutable program, main_blk, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 2u32,
+            spec_id: 2u32,
+            return_type: |types|::TYPE_UNIT,
+            entry_block: main_blk,
+            param_start: local_start,
+            param_count: 0u32,
+            local_start: local_start,
+            local_count: 3u32,
+            block_start: 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+
+    |support|::check_and_release_refusal_kind(move program)
+}
+
+public trait SoundnessBorrowLoanTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine test_escaping_borrowed_store_and_call_result_handoff_loans()
+    satisfies SoundnessBorrowLoanTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Bug 3 twins: borrowed param slice passes; callee-local array borrow fails closed.
+    |support|::require_true(run_borrowed_store_call_case(false) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_borrowed_store_call_case(true) == |verdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+
+    // Bug 4 twins: positive handoff and post-death write pass; live overlap fails closed.
+    |support|::require_true(run_call_result_handoff_case(false, false) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_call_result_handoff_case(false, true) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_call_result_handoff_case(true, false) == |verdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+}

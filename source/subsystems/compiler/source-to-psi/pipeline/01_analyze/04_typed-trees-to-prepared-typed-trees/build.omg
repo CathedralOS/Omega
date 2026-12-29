@@ -41,5 +41,6 @@ machine build(
     _ = builder.tests.group::<|prepare_tests|::RuntimeInvokePrepareTests::run>();
     _ = builder.tests.group::<|prepare_tests|::ConstLiteralCarrierTests::run>();
     _ = builder.tests.group::<|prepare_tests|::CallAndLayoutPrepareTests::run>();
+    _ = builder.tests.group::<|prepare_tests|::ConformancePolicyTests::run>();
     _ = builder.tests.group::<|growth_tests|::Stage04GrowthTests::run>();
 }
