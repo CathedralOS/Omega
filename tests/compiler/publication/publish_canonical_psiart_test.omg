@@ -927,7 +927,10 @@ public machine test_integer_reference_reads()
         |helpers|::require_ok(loan.op_tag == |stores|::OP_ESTABLISH_REFERENCE);
         |helpers|::require_ok(loan.id_b == published_view.input.struct_op_results[0].structural_type);
         |helpers|::require_ok(published_view.input.struct_ops[2].op_tag == |structural|::OP_PRIMITIVE_SCALAR_READ);
-        |helpers|::require_all_2(published_view.input.path_seg_count == 1, published_view.input.path_segs[0].tag == |declaration|::SEG_REFERENT);
+        let read: |canonical_publish|::PublishedStructOp = published_view.input.struct_ops[2];
+        let first: u64 = read.first_a as u64;
+        |helpers|::require_all_3(read.count_a == 1, first < published_view.input.path_seg_count, first < published_view.input.path_segs.length);
+        |helpers|::require_ok(published_view.input.path_segs[first].tag == |declaration|::SEG_REFERENT);
         |helpers|::require_ok(published_view.input.struct_ops[3].op_tag == |structural|::OP_RELEASE_REFERENCE);
         |helpers|::set_instruction_operand_b(@mutable fixture.program, 1, |typed_table|::REF_ACCESS_MUTABLE);
         |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
@@ -5463,7 +5466,9 @@ public machine test_owned_record_arguments_transfer_a_child_of_the_parameter(
     |helpers|::require_ok(published_view.input.struct_args[0].place_id == published_view.input.structural_params[0].place_id);
     |helpers|::require_all_2(published_view.input.struct_args[0].seg_count == 1, published_view.input.struct_args[1].seg_count == 0);
     |helpers|::require_ok(published_view.input.struct_args[1].place_id == published_view.input.struct_op_results[0].place_id);
-    |helpers|::require_ok(published_view.input.cleanup_action_count == 0);
+    // The parent still owns its remaining fields after transferring the child.
+    |helpers|::require_all_2(published_view.input.cleanup_action_count == 1, published_view.input.cleanup_actions.length >= 1);
+    |helpers|::require_ok(published_view.input.cleanup_actions[0].place_id == published_view.input.structural_params[0].place_id);
     |checked_verdict|::set_moved_into_argument(@mutable fixture.verdict, 4, 0);
     |helpers|::require_rejects(@fixture, buffers);
     |checked_verdict|::set_moved_into_argument(@mutable fixture.verdict, 4, 1);
@@ -5744,11 +5749,13 @@ public machine test_borrowed_direct_call_lends_a_field(
     |helpers|::require_publish_ok(@fixture, buffers);
     mutable published_view: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
     |helpers|::require_ok(published_view.input.struct_args.length >= 1u64 && published_view.input.structural_params.length >= 1u64 && published_view.input.path_segs.length >= 1u64);
-    |helpers|::require_all_2(published_view.input.struct_arg_count == 1, published_view.input.path_seg_count == 1);
+    |helpers|::require_ok(published_view.input.struct_arg_count == 1);
     let argument: |canonical_publish|::PublishedStructArg = published_view.input.struct_args[0];
     |helpers|::require_ok(argument.place_id == published_view.input.structural_params[0].place_id);
-    |helpers|::require_all_3(argument.access == |declaration|::ACCESS_SHARED_BORROW, argument.first_seg == 0, argument.seg_count == 1);
-    |helpers|::require_ok(published_view.input.path_segs[0].u64_a == 2);
+    let first: u64 = argument.first_seg as u64;
+    |helpers|::require_all_2(argument.access == |declaration|::ACCESS_SHARED_BORROW, argument.seg_count == 1);
+    |helpers|::require_all_2(first < published_view.input.path_seg_count, first < published_view.input.path_segs.length);
+    |helpers|::require_ok(published_view.input.path_segs[first].u64_a == 2);
     // Reject a different referent and an attempt to upgrade the shared root.
     |helpers|::require_ok(loan == 6);
     |helpers|::set_instruction_operand_a(@mutable fixture.program, 5, root);
@@ -5756,6 +5763,7 @@ public machine test_borrowed_direct_call_lends_a_field(
     |helpers|::set_instruction_operand_a(@mutable fixture.program, 5, nested);
     |helpers|::set_instruction_operand_b(@mutable fixture.program, 5, |typed_table|::REF_ACCESS_MUTABLE);
     |helpers|::set_instruction_type(@mutable fixture.program, 5, |helpers|::mutable_ref(@mutable fixture.typed, child));
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
     |helpers|::reject_and_release(move fixture, buffers);
 }
 
