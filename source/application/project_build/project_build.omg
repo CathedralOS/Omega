@@ -5066,38 +5066,23 @@ machine visit_children_with_workspace(
                 |dynamic_buffer|::GrowOutcome::Ok { buffer as sized } -> {
                     mutable child_artifact: |dynamic_buffer|::DynamicBuffer<u8> = move sized;
                     _ = |dynamic_buffer|::advise_no_huge_pages::<u8>(@child_artifact);
-                    let visited: bool8 = match |vm_pages|::allocate_zeroed::<|frontend|::ApplicationPublicationWorkspace>(1u64) {
-                        |vm_pages|::ZeroedAllocation::Failed -> fail_child(command, path, "virtual memory allocation failed"),
-                        |vm_pages|::ZeroedAllocation::Ready { storage as owned_pub } -> {
-                            mutable child_pub: |vm_pages|::PageBuffer<|frontend|::ApplicationPublicationWorkspace> = move owned_pub;
-                            _ = |vm_pages|::advise_no_huge_pages::<|frontend|::ApplicationPublicationWorkspace>(@child_pub);
-                            let child_pubs: @mutable [|frontend|::ApplicationPublicationWorkspace] = |vm_pages|::as_mut_slice::<|frontend|::ApplicationPublicationWorkspace>(@mutable child_pub);
-                            let ok: bool8 = match child_pubs.length == 1u64 {
-                                true ->
-                                    blocks? visit_children_with_child_vm(
-                                        command,
-                                        path,
-                                        target,
-                                        requester,
-                                        root,
-                                        base_directory,
-                                        host,
-                                        library,
-                                        library_bytes,
-                                        child,
-                                        @mutable child_pubs[0],
-                                        workspace,
-                                        child_slabs,
-                                        query_slabs,
-                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable child_artifact),
-                                        buffers
-                                    ),
-                                false -> fail_child(command, path, "virtual memory allocation failed")
-                            };
-                            |vm_pages|::release_plain::<|frontend|::ApplicationPublicationWorkspace>(move child_pub);
-                            ok
-                        }
-                    };
+                    let visited: bool8 = blocks? visit_children_with_child_vm(
+                        command,
+                        path,
+                        target,
+                        requester,
+                        root,
+                        base_directory,
+                        host,
+                        library,
+                        library_bytes,
+                        child,
+                        workspace,
+                        child_slabs,
+                        query_slabs,
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable child_artifact),
+                        buffers
+                    );
                     |dynamic_buffer|::release::<u8>(move child_artifact);
                     visited
                 }
@@ -5117,7 +5102,6 @@ machine visit_children_with_child_vm(
     library: @mutable |bundled|::Workspace,
     library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     child: @mutable ChildWorkspace,
-    child_publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     child_workspace: @mutable |frontend|::Stage06Workspace,
     child_slabs: @mutable |page_slabs|::PageStorage,
     query_slabs: @mutable |page_slabs|::PageStorage,
@@ -5145,7 +5129,6 @@ machine visit_children_with_child_vm(
                 library,
                 library_bytes,
                 child,
-                child_publication,
                 child_workspace,
                 child_slabs,
                 query_slabs,
@@ -5171,7 +5154,6 @@ machine visit_children_with_stage03(
     library: @mutable |bundled|::Workspace,
     library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     child: @mutable ChildWorkspace,
-    child_publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     child_workspace: @mutable |frontend|::Stage06Workspace,
     child_slabs: @mutable |page_slabs|::PageStorage,
     query_slabs: @mutable |page_slabs|::PageStorage,
@@ -5200,7 +5182,6 @@ machine visit_children_with_stage03(
                 library,
                 library_bytes,
                 child,
-                child_publication,
                 child_workspace,
                 child_slabs,
                 query_slabs,
@@ -5227,7 +5208,6 @@ machine visit_children(
     library: @mutable |bundled|::Workspace,
     library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     child: @mutable ChildWorkspace,
-    child_publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     child_workspace: @mutable |frontend|::Stage06Workspace,
     child_slabs: @mutable |page_slabs|::PageStorage,
     query_slabs: @mutable |page_slabs|::PageStorage,
@@ -5283,7 +5263,6 @@ machine visit_children(
                                 library,
                                 library_bytes,
                                 child,
-                                child_publication,
                                 child_workspace,
                                 child_slabs,
                                 query_slabs,
@@ -5334,7 +5313,6 @@ machine visit_children(
                                 library,
                                 |dynamic_buffer|::as_slice::<u8>(@$library_bytes),
                                 child,
-                                child_publication,
                                 child_workspace,
                                 child_slabs,
                                 query_slabs,
@@ -5360,7 +5338,6 @@ machine visit_children(
                         library,
                         library_bytes,
                         child,
-                        child_publication,
                         child_workspace,
                         child_slabs,
                         query_slabs,
@@ -5502,7 +5479,6 @@ machine evaluate_and_accept_child(
     library: @|bundled|::Workspace,
     library_bytes: @[u8],
     child: @mutable ChildWorkspace,
-    child_publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     child_workspace: @mutable |frontend|::Stage06Workspace,
     child_slabs: @mutable |page_slabs|::PageStorage,
     query_slabs: @mutable |page_slabs|::PageStorage,
@@ -5516,23 +5492,41 @@ machine evaluate_and_accept_child(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: |plan_core|::BuildInputResult = evaluate_selected(
-        selected,
-        slot,
-        target,
-        library,
-        library_bytes,
-        child,
-        child_publication,
-        child_workspace,
-        child_slabs,
-        query_slabs,
-        child_artifact,
-        child_vm,
-        stage03,
-        buffers
-    );
-    accept_child(command, path, target, host, outcome, child, child_workspace, child_slabs, query_slabs, buffers)
+    let accepted: bool8 = match |vm_pages|::allocate_zeroed::<|frontend|::ApplicationPublicationWorkspace>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> fail_child(command, path, "virtual memory allocation failed"),
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned_pub } -> {
+            mutable child_pub: |vm_pages|::PageBuffer<|frontend|::ApplicationPublicationWorkspace> = move owned_pub;
+            _ = |vm_pages|::advise_no_huge_pages::<|frontend|::ApplicationPublicationWorkspace>(@child_pub);
+            let child_pubs: @mutable [|frontend|::ApplicationPublicationWorkspace] = |vm_pages|::as_mut_slice::<|frontend|::ApplicationPublicationWorkspace>(@mutable child_pub);
+            let outcome: |plan_core|::BuildInputResult = match child_pubs.length == 1u64 {
+                true ->
+                    evaluate_selected(
+                        selected,
+                        slot,
+                        target,
+                        library,
+                        library_bytes,
+                        child,
+                        @mutable child_pubs[0],
+                        child_workspace,
+                        child_slabs,
+                        query_slabs,
+                        child_artifact,
+                        child_vm,
+                        stage03,
+                        buffers
+                    ),
+                false -> |plan_core|::BuildInputResult::Capacity
+            };
+            |vm_pages|::release_plain::<|frontend|::ApplicationPublicationWorkspace>(move child_pub);
+            let ok: bool8 = accept_child(command, path, target, host, outcome, child, child_workspace, child_slabs, query_slabs, buffers);
+            |frontend|::stage06_release_build_analysis(child_workspace);
+            |page_slabs|::release_reusable_slabs(child_slabs);
+            |installed|::release_session_catalog_buffers(@mutable buffers.child_session);
+            ok
+        }
+    };
+    accepted
 }
 
 machine capture_child_selections_for(
@@ -9301,7 +9295,11 @@ public machine plan_target(
                 },
                 _ -> {
                     match !batch && !request.tests && !request.compare_tests {
-                        true -> |frontend|::stage06_release_build_analysis(workspace),
+                        true -> {
+                            |frontend|::stage06_release_build_analysis(workspace);
+                            |decode|::release_in_place(@mutable slabs.pages.full.root.dec_scratch);
+                            |installed|::release_session_catalog_buffers(@mutable slabs.pages.buffers.root_session);
+                        },
                         false -> {}
                     };
                     blocks? build_returned_product(
@@ -9930,7 +9928,7 @@ machine check_package_with_dependencies(
                 );
                 project.bound.slot.owner = target;
                 |page_slabs|::release_frontend_slabs(@mutable slabs.query);
-                match check {
+                let checked_ok: bool8 = match check {
                     |plan_core|::SourceCheck::Finished { outcome as checked_outcome,.. } -> {
                         let problem: @[u8] = source_check_error(checked_outcome);
                         match {
@@ -9960,7 +9958,9 @@ machine check_package_with_dependencies(
                     |plan_core|::SourceCheck::PageAllocationFailed { pages } -> report_page_allocation(command, path, pages),
                     |plan_core|::SourceCheck::InvalidImports -> fail_child(command, display_path, "cannot resolve the selected local Product sources"),
                     _ -> fail_child(command, display_path, "could not check the selected source")
-                }
+                };
+                |frontend|::stage06_release_product(@mutable slabs.bound_checked);
+                checked_ok
             }
         };
         selected_outcome

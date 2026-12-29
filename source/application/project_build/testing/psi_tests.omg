@@ -100,6 +100,7 @@ machine execute_plan_with_tables<'a>(
         |vm_pages|::ZeroedAllocation::Ready { storage as owned_tables } -> {
             mutable catalog_tables_buf: |vm_pages|::PageBuffer<|catalog|::ModuleCatalogTables> = move owned_tables;
             _ = |vm_pages|::advise_no_huge_pages::<|catalog|::ModuleCatalogTables>(@catalog_tables_buf);
+            _ = |activation|::advise_catalog_buffers_no_huge_pages(catalog_buffers);
             let catalog_tables: @mutable [|catalog|::ModuleCatalogTables] = |vm_pages|::as_mut_slice::<|catalog|::ModuleCatalogTables>(@mutable catalog_tables_buf);
             let ran: |test_entries|::GroupRunResult = match catalog_tables.length == 0u64 {
                 true -> |test_entries|::GroupRunResult::DiscoveryFailed,
