@@ -2,6 +2,9 @@
 // lookup, operand constraint verification, and transparency checks.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/machine_effects/facts/{compute.rs,foreign_call.rs}` 1:1.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+use {omega}/language/core/collections/slice.omg;
+
 public const ME_OK: u32 = 0u32;
 public const ME_ERR_SELECTED_ROOT_MISMATCH: u32 = 1u32;
 public const ME_ERR_REGISTER_ENVIRONMENT_MISMATCH: u32 = 2u32;
@@ -241,9 +244,9 @@ public machine prepare_catalog(
     let outcome: PreparedCatalog = match {
         root_status != ME_OK -> refused(root_status),
         selected_keys.length > scratch_keys.length || declarations.length > index.length || declarations.length >= 4294967294u64 -> refused(ME_ERR_CAPACITY),
+        !|slice|::copy_range::<u32>(selected_keys, scratch_keys, 0u64, 0u64, selected_keys.length) -> refused(ME_ERR_CAPACITY),
         _ -> {
-            copy_keys(selected_keys, scratch_keys, 0u64);
-            sort_u32_heapsort(scratch_keys, selected_keys.length);
+            |slice_ordering|::heapsort_u32_prefix(scratch_keys, selected_keys.length);
             match {
                 !distinct(@scratch_keys[..], selected_keys.length) -> refused(ME_ERR_DUPLICATE_SELECTED_KEY),
                 !canonical(declarations, declarations.length) -> refused(ME_ERR_NON_CANONICAL_DECLARATIONS),
@@ -266,23 +269,6 @@ public machine prepare_catalog(
         ensures result.index_count == 0u64
     {
         PreparedCatalog { status: reason, index_count: 0u64 }
-    }
-
-    machine copy_keys(
-        keys: @[u32],
-        scratch: @mutable [u32],
-        index: u64
-    )
-        requires index <= keys.length && keys.length <= scratch.length
-        terminates by keys.length - index
-    {
-        match index < keys.length {
-            true -> {
-                scratch[index] = keys[index];
-                copy_keys(keys, scratch, index + 1u64)
-            },
-            false -> {}
-        };
     }
 
     machine distinct(
@@ -812,11 +798,9 @@ public machine index_foreign_call_ids(
 {
     let count: u64 = fcalls.length;
     let sorted: bool8 = copy_ids(fcalls, out_ids, 0u64, true);
-    match sorted || count <= 1u64 {
+    match sorted {
         true -> {},
-        false -> {
-            sort_u32_heapsort(out_ids, count);
-        }
+        false -> |slice_ordering|::heapsort_u32_prefix(out_ids, count)
     };
     count
 
@@ -833,106 +817,13 @@ public machine index_foreign_call_ids(
             true -> {
                 let id: u32 = source[index].instruction_id;
                 destination[index] = id;
-                let ns: bool8 = match is_sorted && index > 0u64 {
-                    true -> id >= destination[index - 1u64],
-                    false -> is_sorted
-                };
-                copy_ids(source, destination, index + 1u64, ns)
+                let ordered: bool8 = is_sorted && (index == 0u64 || id >= destination[index - 1u64]);
+                copy_ids(source, destination, index + 1u64, ordered)
             },
             false -> is_sorted
         };
         outcome
     }
-}
-
-machine sift_down_u32(
-    values: @mutable [u32],
-    root_index: u64,
-    heap_count: u64
-)
-    requires heap_count <= values.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
-    let tail_count: u64 = heap_count - root_index;
-    match tail_count > root_index + 1u64 {
-        false -> {},
-        true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_count - rem_after_left;
-            let best_child: u64 = match rem_after_left > 1u64 {
-                true -> {
-                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
-                    match values[left_child] < values[right_child] {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                },
-                false -> left_child
-            };
-            match best_child > root_index && heap_count - best_child < heap_count - root_index && values[root_index] < values[best_child] {
-                false -> {},
-                true -> {
-                    let saved_root: u32 = values[root_index];
-                    values[root_index] = values[best_child];
-                    values[best_child] = saved_root;
-                    sift_down_u32(values, best_child, heap_count)
-                }
-            }
-        }
-    };
-}
-
-machine build_u32_heap(
-    values: @mutable [u32],
-    remaining_roots: u64,
-    value_count: u64
-)
-    requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots
-{
-    match remaining_roots == 0u64 {
-        true -> {},
-        false -> {
-            let root_index: u64 = remaining_roots - 1u64;
-            sift_down_u32(values, root_index, value_count);
-            build_u32_heap(values, root_index, value_count)
-        }
-    };
-}
-
-machine drain_u32_heap(
-    values: @mutable [u32],
-    heap_count: u64
-)
-    requires heap_count <= values.length
-    terminates by heap_count
-{
-    match heap_count <= 1u64 {
-        true -> {},
-        false -> {
-            let last_index: u64 = heap_count - 1u64;
-            let top_value: u32 = values[0u64];
-            values[0u64] = values[last_index];
-            values[last_index] = top_value;
-            sift_down_u32(values, 0u64, last_index);
-            drain_u32_heap(values, last_index)
-        }
-    };
-}
-
-machine sort_u32_heapsort(
-    values: @mutable [u32],
-    value_count: u64
-)
-    requires value_count <= values.length
-{
-    match value_count <= 1u64 {
-        true -> {},
-        false -> {
-            build_u32_heap(values, value_count / 2u64, value_count);
-            drain_u32_heap(values, value_count)
-        }
-    };
 }
 
 // Verify `fcalls[ordinal]` matches `(insn_id, boundary_id)` and that `insn_id` occurs uniquely in `sorted_ids[0..sorted_count]`.

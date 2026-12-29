@@ -2,6 +2,7 @@
 // zero-relief live-range detection, and CSR/on-demand interference neighbor lookup.
 // Mirrors `allocation/assignment/runtime_spill/recovery/candidates.rs`.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
 use {wire}/codec_bytes.omg;
 
 public const ORIGIN_INSTRUCTION_RESULT: u8 = 0u8;
@@ -252,185 +253,10 @@ public machine collect_sorted_neighbors(
         false -> raw,
         true -> |codec_bytes|::OptU64 {
                 some: true,
-                value: sort_and_dedup_u32(out_neighbors, raw.value)
+                value: |slice_ordering|::sort_and_dedup_u32_prefix(out_neighbors, raw.value)
             }
     };
     outcome
-
-    machine is_strictly_sorted_u32(
-        buffer: @[u32],
-        byte_length: u64,
-        index: u64
-    ) -> bool8
-        requires byte_length <= buffer.length && index >= 1u64 && index <= byte_length
-        terminates by byte_length - index
-    {
-        let outcome: bool8 = match index < byte_length {
-            true ->
-                match buffer[index - 1u64] < buffer[index] {
-                    true -> is_strictly_sorted_u32(buffer, byte_length, index + 1u64),
-                    false -> false
-                },
-            false -> true
-        };
-        outcome
-    }
-
-    machine sift_down_u32(
-        buffer: @mutable [u32],
-        root_index: u64,
-        heap_length: u64
-    )
-        requires heap_length <= buffer.length && root_index < heap_length
-        terminates by heap_length - root_index
-    {
-        let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
-        match root_index < remaining_after_root {
-            true -> {
-                let tail_count: u64 = remaining_after_root - root_index;
-                let left_child: u64 = heap_length - tail_count;
-                let largest_child: u64 = match tail_count > 1u64 {
-                    true -> {
-                        let right_child: u64 = heap_length - (tail_count - 1u64);
-                        match buffer[right_child] > buffer[left_child] {
-                            true -> right_child,
-                            false -> left_child
-                        }
-                    },
-                    false -> left_child
-                };
-                match heap_length - largest_child < heap_length - root_index && buffer[largest_child] > buffer[root_index] {
-                    true -> {
-                        let temporary: u32 = buffer[root_index];
-                        buffer[root_index] = buffer[largest_child];
-                        buffer[largest_child] = temporary;
-                        sift_down_u32(buffer, largest_child, heap_length)
-                    },
-                    false -> {}
-                }
-            },
-            false -> {}
-        };
-    }
-
-    machine heapify_u32(
-        buffer: @mutable [u32],
-        byte_length: u64,
-        remaining: u64
-    )
-        requires byte_length <= buffer.length && remaining <= byte_length
-        terminates by remaining
-    {
-        match remaining == 0u64 {
-            true -> {},
-            false -> {
-                let root: u64 = remaining - 1u64;
-                sift_down_u32(buffer, root, byte_length);
-                heapify_u32(buffer, byte_length, root)
-            }
-        };
-    }
-
-    machine drain_heap_u32(
-        buffer: @mutable [u32],
-        heap_length: u64
-    )
-        requires heap_length <= buffer.length
-        terminates by heap_length
-    {
-        match heap_length <= 1u64 {
-            true -> {},
-            false -> {
-                let last: u64 = heap_length - 1u64;
-                let max_element: u32 = buffer[0u64];
-                buffer[0u64] = buffer[last];
-                buffer[last] = max_element;
-                sift_down_u32(buffer, 0u64, last);
-                drain_heap_u32(buffer, last)
-            }
-        };
-    }
-
-    machine dedup_sorted_u32(
-        buffer: @mutable [u32],
-        byte_length: u64,
-        read_index: u64,
-        write_index: u64
-    ) -> u64
-        requires byte_length <= buffer.length && write_index >= 1u64 && write_index <= read_index && read_index <= byte_length
-        ensures result <= byte_length
-        terminates by byte_length - read_index
-    {
-        let outcome: u64 = match read_index < byte_length {
-            true -> {
-                let current: u32 = buffer[read_index];
-                match current != buffer[write_index - 1u64] {
-                    true -> {
-                        buffer[write_index] = current;
-                        dedup_sorted_u32(buffer, byte_length, read_index + 1u64, write_index + 1u64)
-                    },
-                    false -> dedup_sorted_u32(buffer, byte_length, read_index + 1u64, write_index)
-                }
-            },
-            false -> write_index
-        };
-        outcome
-    }
-
-    machine sort_and_dedup_u32(
-        buffer: @mutable [u32],
-        byte_length: u64
-    ) -> u64
-        requires byte_length <= buffer.length
-        ensures result <= byte_length
-    {
-        let outcome: u64 = match byte_length <= 1u64 {
-            true -> byte_length,
-            false ->
-                match is_strictly_sorted_u32(@buffer[..], byte_length, 1u64) {
-                    true -> byte_length,
-                    false -> {
-                        heapify_u32(buffer, byte_length, byte_length / 2u64);
-                        drain_heap_u32(buffer, byte_length);
-                        dedup_sorted_u32(buffer, byte_length, 1u64, 1u64)
-                    }
-                }
-        };
-        outcome
-    }
-
-    machine contains_u32_sorted(
-        buffer: @[u32],
-        low_index: u64,
-        remaining_span: u64,
-        target: u32
-    ) -> bool8
-        requires low_index <= buffer.length && remaining_span <= buffer.length - low_index
-        terminates by remaining_span
-    {
-        let outcome: bool8 = match remaining_span == 0u64 {
-            true -> false,
-            false -> {
-                let half_span: u64 = remaining_span / 2u64;
-                match half_span < remaining_span && half_span <= buffer.length - low_index {
-                    false -> false,
-                    true -> {
-                        let mid_index: u64 = low_index + half_span;
-                        let value: u32 = buffer[mid_index];
-                        match value == target {
-                            true -> true,
-                            false ->
-                                match value < target {
-                                    true -> contains_u32_sorted(buffer, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
-                                    false -> contains_u32_sorted(buffer, low_index, half_span, target)
-                                }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
 
     machine scan_pairs(
         interference: @[InterferencePair],
@@ -461,14 +287,14 @@ public machine collect_sorted_neighbors(
                                 scan_pairs(interference, index + 1u64, pair_count, register_id, output_neighbors, written + 1u64)
                             },
                             false -> {
-                                let compacted: u64 = sort_and_dedup_u32(output_neighbors, written);
+                                let compacted: u64 = |slice_ordering|::sort_and_dedup_u32_prefix(output_neighbors, written);
                                 match compacted < output_neighbors.length {
                                     true -> {
                                         output_neighbors[compacted] = neighbor;
                                         scan_pairs(interference, index + 1u64, pair_count, register_id, output_neighbors, compacted + 1u64)
                                     },
                                     false ->
-                                        match contains_u32_sorted(@output_neighbors[..], 0u64, compacted, neighbor) {
+                                        match |slice_ordering|::binary_search_u32_prefix(@output_neighbors[..], compacted, neighbor) {
                                             true -> scan_pairs(interference, index + 1u64, pair_count, register_id, output_neighbors, compacted),
                                             false -> |codec_bytes|::OptU64 { some: false, value: compacted }
                                         }
