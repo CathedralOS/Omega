@@ -17,6 +17,12 @@ public trait Sf6PolicyProgressAtomicTests {
         crashes? Trap;
 }
 
+public trait Sf6MeasureRankTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
 machine make_program(
 ) -> |lpir|::LoweredProgram
     reaches |vm|::OsPageMemory
@@ -870,6 +876,486 @@ public machine test_sf6_layout_storage_zeroed_structural_twins()
     build_zeroed_layout_storage_program(@mutable program, true, true);
     check_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+}
+
+// -----------------------------------------------------------------------------
+machine measure_local_slot(
+    id: u32
+) -> u64
+    crashes? Trap
+{
+    let slot: u64 = match id >= 1u32 {
+        true -> (id - 1u32) as u64,
+        false -> {
+            crash Trap;
+        }
+    };
+    slot
+}
+
+// Target 6: Stage 06 lexicographic `KIND_MEASURE` rank checking (`Progress::Steps`)
+//   - Positive: `count -> step` (preserve), `count -> next_row` (preserve),
+//     `step -> count` (`outer` preserved, `inner - 1` strict),
+//     `next_row -> count` (`outer - 1` strict, `inner` reset to 2) admits cleanly.
+//   - Negative A (`invalid_local`): `step -> count` uses `inner - 0` (preserving cycle)
+//     -> refuses `CHECK_REFUSAL_UNRANKED_CYCLE`.
+//   - Negative B: `next_row -> count` uses `outer - 0` with `inner = 2`
+//     -> refuses `CHECK_REFUSAL_UNRANKED_CYCLE`.
+// -----------------------------------------------------------------------------
+
+machine build_lexicographic_measure_program(
+    program: @mutable |lpir|::LoweredProgram,
+    step_sub_amount: u64,
+    next_row_sub_amount: u64
+)
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    |fixture_types|::seed(@mutable program.types);
+    |lpir|::init_lowered_program(program);
+
+    let progress_sym: u32 = 30u32;
+    let steps_measure_sym: u32 = 31u32;
+    let progress_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, progress_sym, 0u32, 0u32);
+    _ = |lpir|::append_field(program, |lpir|::SourceField { symbol: 32u32, type_id: |types|::TYPE_U64,.. });
+    _ = |lpir|::append_field(program, |lpir|::SourceField { symbol: 33u32, type_id: |types|::TYPE_U64,.. });
+    _ = |lpir|::append_field(program, |lpir|::SourceField { symbol: 34u32, type_id: |types|::TYPE_U64,.. });
+    |lpir|::set_record_at(program, (progress_sym - 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 3u32 });
+    require_ok(|types|::ensure_sym_types_capacity(@mutable program.types, 40u64));
+    program.types.symbol_count = 40u64;
+    program.types.publication.symbol_count = 40u32;
+    require_ok(|types|::set_sym_type_at(@mutable program.types, 31u64, |types|::TYPE_U64));
+    require_ok(|types|::set_sym_type_at(@mutable program.types, 32u64, |types|::TYPE_U64));
+    require_ok(|types|::set_sym_type_at(@mutable program.types, 33u64, |types|::TYPE_U64));
+    require_ok(|lpir|::append_measure_field(program, 1u32));
+    require_ok(|lpir|::append_measure_field(program, 2u32));
+    require_ok(|lpir|::record_measure_spec(
+        program,
+        |lpir|::MeasureSpec {
+            measure_symbol: steps_measure_sym,
+            kind: |lpir|::MEASURE_KIND_LEXICOGRAPHIC,
+            valid: true,
+            owner_record_symbol: progress_sym,
+            field_start: 0u32,
+            field_count: 2u32,
+            ..
+        }
+    ));
+
+    // Machine 0 (`count`, spec 1): param local 1 = progress: Progress
+    let count_p: u32 = |lpir|::append_local(program, 100u32, progress_ty, true, false);
+    let count_entry: u32 = |lpir|::append_block(program);
+    let count_to_step: u32 = |lpir|::append_block(program);
+    let count_to_row: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, count_entry);
+    let c_p: u32 = |lpir|::append_inst(program, count_entry, |lpir|::OP_PARAM, progress_ty, count_p, 0u32, 0u64);
+    let c_inner: u32 = |lpir|::append_inst(program, count_entry, |lpir|::OP_FIELD_READ, |types|::TYPE_U64, c_p, 1u32, 0u64);
+    let c_zero: u32 = |lpir|::append_inst(program, count_entry, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let c_gt: u32 = |lpir|::append_inst(program, count_entry, |lpir|::OP_GT, |types|::TYPE_BOOL, c_inner, c_zero, 0u64);
+    |lpir|::set_block_terminator(program, count_entry, |lpir|::TERM_BRANCH, c_gt, 0u32, count_to_step, count_to_row);
+
+    |lpir|::begin_block_insts(program, count_to_step);
+    let cs_arg_start: u32 = program.arg_count;
+    let cs_p: u32 = |lpir|::append_inst(program, count_to_step, |lpir|::OP_LOAD_LOCAL, progress_ty, count_p, 0u32, 0u64);
+    require_ok(|lpir|::append_arg(program, cs_p));
+    let cs_call: u32 = |lpir|::append_inst(program, count_to_step, |lpir|::OP_CALL, |types|::TYPE_UNIT, 9202u32, cs_arg_start, 1u64);
+    |lpir|::set_block_terminator(program, count_to_step, |lpir|::TERM_RETURN, cs_call, 0u32, 0u32, 0u32);
+
+    |lpir|::begin_block_insts(program, count_to_row);
+    let cr_arg_start: u32 = program.arg_count;
+    let cr_p: u32 = |lpir|::append_inst(program, count_to_row, |lpir|::OP_LOAD_LOCAL, progress_ty, count_p, 0u32, 0u64);
+    require_ok(|lpir|::append_arg(program, cr_p));
+    let cr_call: u32 = |lpir|::append_inst(program, count_to_row, |lpir|::OP_CALL, |types|::TYPE_UNIT, 9203u32, cr_arg_start, 1u64);
+    |lpir|::set_block_terminator(program, count_to_row, |lpir|::TERM_RETURN, cr_call, 0u32, 0u32, 0u32);
+
+    // Machine 1 (`step`, spec 2): param local 2 = progress: Progress
+    let step_p: u32 = |lpir|::append_local(program, 101u32, progress_ty, true, false);
+    let step_entry: u32 = |lpir|::append_block(program);
+    let step_rec: u32 = |lpir|::append_block(program);
+    let step_done: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, step_entry);
+    let sp0: u32 = |lpir|::append_inst(program, step_entry, |lpir|::OP_PARAM, progress_ty, step_p, 0u32, 0u64);
+    let s_in: u32 = |lpir|::append_inst(program, step_entry, |lpir|::OP_FIELD_READ, |types|::TYPE_U64, sp0, 1u32, 0u64);
+    let s_z: u32 = |lpir|::append_inst(program, step_entry, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let s_gt: u32 = |lpir|::append_inst(program, step_entry, |lpir|::OP_GT, |types|::TYPE_BOOL, s_in, s_z, 0u64);
+    |lpir|::set_block_terminator(program, step_entry, |lpir|::TERM_BRANCH, s_gt, 0u32, step_rec, step_done);
+
+    |lpir|::begin_block_insts(program, step_rec);
+    let sp1: u32 = |lpir|::append_inst(program, step_rec, |lpir|::OP_LOAD_LOCAL, progress_ty, step_p, 0u32, 0u64);
+    let s_outer: u32 = |lpir|::append_inst(program, step_rec, |lpir|::OP_FIELD_READ, |types|::TYPE_U64, sp1, 0u32, 0u64);
+    let s_inner: u32 = |lpir|::append_inst(program, step_rec, |lpir|::OP_FIELD_READ, |types|::TYPE_U64, sp1, 1u32, 0u64);
+    let s_canary: u32 = |lpir|::append_inst(program, step_rec, |lpir|::OP_FIELD_READ, |types|::TYPE_U64, sp1, 2u32, 0u64);
+    let s_delta: u32 = |lpir|::append_inst(program, step_rec, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, step_sub_amount);
+    let s_next_in: u32 = |lpir|::append_inst(program, step_rec, |lpir|::OP_SUB, |types|::TYPE_U64, s_in, s_delta, 0u64);
+    let s_fields_start: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, s_outer));
+    require_ok(|lpir|::append_arg(program, s_next_in));
+    require_ok(|lpir|::append_arg(program, s_canary));
+    let s_next: u32 = |lpir|::append_inst(program, step_rec, |lpir|::OP_STRUCT_INIT, progress_ty, s_fields_start, 3u32, 0u64);
+    let s_call_args: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, s_next));
+    let s_call: u32 = |lpir|::append_inst(program, step_rec, |lpir|::OP_CALL, |types|::TYPE_UNIT, 9201u32, s_call_args, 1u64);
+    |lpir|::set_block_terminator(program, step_rec, |lpir|::TERM_RETURN, s_call, 0u32, 0u32, 0u32);
+
+    |lpir|::begin_block_insts(program, step_done);
+    |lpir|::set_block_terminator(program, step_done, |lpir|::TERM_RETURN, |lpir|::VALUE_NONE, 0u32, 0u32, 0u32);
+
+    // Machine 2 (`next_row`, spec 3): param local 3 = progress: Progress
+    let row_p: u32 = |lpir|::append_local(program, 102u32, progress_ty, true, false);
+    let row_entry: u32 = |lpir|::append_block(program);
+    let row_rec: u32 = |lpir|::append_block(program);
+    let row_done: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, row_entry);
+    let rp0: u32 = |lpir|::append_inst(program, row_entry, |lpir|::OP_PARAM, progress_ty, row_p, 0u32, 0u64);
+    let r_out: u32 = |lpir|::append_inst(program, row_entry, |lpir|::OP_FIELD_READ, |types|::TYPE_U64, rp0, 0u32, 0u64);
+    let r_z: u32 = |lpir|::append_inst(program, row_entry, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let r_gt: u32 = |lpir|::append_inst(program, row_entry, |lpir|::OP_GT, |types|::TYPE_BOOL, r_out, r_z, 0u64);
+    |lpir|::set_block_terminator(program, row_entry, |lpir|::TERM_BRANCH, r_gt, 0u32, row_rec, row_done);
+
+    |lpir|::begin_block_insts(program, row_rec);
+    let rp1: u32 = |lpir|::append_inst(program, row_rec, |lpir|::OP_LOAD_LOCAL, progress_ty, row_p, 0u32, 0u64);
+    let r_outer: u32 = |lpir|::append_inst(program, row_rec, |lpir|::OP_FIELD_READ, |types|::TYPE_U64, rp1, 0u32, 0u64);
+    let r_canary: u32 = |lpir|::append_inst(program, row_rec, |lpir|::OP_FIELD_READ, |types|::TYPE_U64, rp1, 2u32, 0u64);
+    let r_delta: u32 = |lpir|::append_inst(program, row_rec, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, next_row_sub_amount);
+    let r_next_out: u32 = |lpir|::append_inst(program, row_rec, |lpir|::OP_SUB, |types|::TYPE_U64, r_out, r_delta, 0u64);
+    let r_reset_in: u32 = |lpir|::append_inst(program, row_rec, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 2u64);
+    let r_fields_start: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, r_next_out));
+    require_ok(|lpir|::append_arg(program, r_reset_in));
+    require_ok(|lpir|::append_arg(program, r_canary));
+    let r_next: u32 = |lpir|::append_inst(program, row_rec, |lpir|::OP_STRUCT_INIT, progress_ty, r_fields_start, 3u32, 0u64);
+    let r_call_args: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, r_next));
+    let r_call: u32 = |lpir|::append_inst(program, row_rec, |lpir|::OP_CALL, |types|::TYPE_UNIT, 9201u32, r_call_args, 1u64);
+    |lpir|::set_block_terminator(program, row_rec, |lpir|::TERM_RETURN, r_call, 0u32, 0u32, 0u32);
+
+    |lpir|::begin_block_insts(program, row_done);
+    |lpir|::set_block_terminator(program, row_done, |lpir|::TERM_RETURN, |lpir|::VALUE_NONE, 0u32, 0u32, 0u32);
+
+    _ = |lpir|::append_machine(
+        program,
+        |fixture|::row(9201u32, |types|::TYPE_UNIT, |fixture|::frame(0u32, 1u32, 1u32), |fixture|::block_range(0u32, count_entry, 3u32))
+    );
+    _ = |lpir|::append_machine(
+        program,
+        |fixture|::row(9202u32, |types|::TYPE_UNIT, |fixture|::frame(1u32, 1u32, 1u32), |fixture|::block_range(3u32, step_entry, 3u32))
+    );
+    _ = |lpir|::append_machine(
+        program,
+        |fixture|::row(9203u32, |types|::TYPE_UNIT, |fixture|::frame(2u32, 1u32, 1u32), |fixture|::block_range(6u32, row_entry, 3u32))
+    );
+
+    // Attach 2-component lexicographic Progress::Steps rank to count (0), step (1), next_row (2).
+    require_ok(|lpir|::append_rank_component(
+        program,
+        |lpir|::RankingComponent {
+            rank_local: count_p,
+            rank_path: |lpir|::FieldPath { field: 1u32, prefix: 0u32 },
+            rank_measure_symbol: steps_measure_sym,
+            ..
+        }
+    ));
+    require_ok(|lpir|::append_rank_component(
+        program,
+        |lpir|::RankingComponent {
+            rank_local: count_p,
+            rank_path: |lpir|::FieldPath { field: 2u32, prefix: 0u32 },
+            rank_measure_symbol: steps_measure_sym,
+            ..
+        }
+    ));
+    require_ok(|lpir|::set_progress(program, 0u64, |lpir|::MachineProgress { rank_start: 0u32, rank_count: 2u32,.. }));
+
+    require_ok(|lpir|::append_rank_component(
+        program,
+        |lpir|::RankingComponent {
+            rank_local: step_p,
+            rank_path: |lpir|::FieldPath { field: 1u32, prefix: 0u32 },
+            rank_measure_symbol: steps_measure_sym,
+            ..
+        }
+    ));
+    require_ok(|lpir|::append_rank_component(
+        program,
+        |lpir|::RankingComponent {
+            rank_local: step_p,
+            rank_path: |lpir|::FieldPath { field: 2u32, prefix: 0u32 },
+            rank_measure_symbol: steps_measure_sym,
+            ..
+        }
+    ));
+    require_ok(|lpir|::set_progress(program, 1u64, |lpir|::MachineProgress { rank_start: 2u32, rank_count: 2u32,.. }));
+
+    require_ok(|lpir|::append_rank_component(
+        program,
+        |lpir|::RankingComponent {
+            rank_local: row_p,
+            rank_path: |lpir|::FieldPath { field: 1u32, prefix: 0u32 },
+            rank_measure_symbol: steps_measure_sym,
+            ..
+        }
+    ));
+    require_ok(|lpir|::append_rank_component(
+        program,
+        |lpir|::RankingComponent {
+            rank_local: row_p,
+            rank_path: |lpir|::FieldPath { field: 2u32, prefix: 0u32 },
+            rank_measure_symbol: steps_measure_sym,
+            ..
+        }
+    ));
+    require_ok(|lpir|::set_progress(program, 2u64, |lpir|::MachineProgress { rank_start: 4u32, rank_count: 2u32,.. }));
+}
+
+public machine test_sf6_lexicographic_measure_rank_twins()
+    satisfies Sf6MeasureRankTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+
+    // Positive: step decreases inner by 1, next_row decreases outer by 1 and resets inner to 2.
+    build_lexicographic_measure_program(@mutable program, 1u64, 1u64);
+    check_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin A (`invalid_local`): step subtracts 0 from inner -> preserving cycle fails closed.
+    build_lexicographic_measure_program(@mutable program, 0u64, 1u64);
+    check_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+
+    // Negative twin B: next_row subtracts 0 from outer while resetting inner -> fails closed.
+    build_lexicographic_measure_program(@mutable program, 1u64, 0u64);
+    check_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+}
+
+// -----------------------------------------------------------------------------
+// Target 7: Stage 06 computed signed indexed measure rank (`Remaining::Complement`)
+//   - Positive: `rank(v) = (5i64 - (v as i64)) as i8` (`v <= 7`), `count` -> `forward`
+//     (unchanged -> preserve), `forward` -> `count` (`pending.values[selected] += 1`
+//     -> strict descent under anti-monotone `5 - v` in `-128..=127`) admits cleanly.
+//   - Negative A (`invalid_local`): `+ 0` -> preserving cycle refuses `CHECK_REFUSAL_UNRANKED_CYCLE`.
+//   - Negative B: `- 1` (wrong direction for anti-monotone `5 - v`) refuses `CHECK_REFUSAL_UNRANKED_CYCLE`.
+//   - Negative C: range `0..=127` violates `5 - 7 = -2 < 0` -> refuses `CHECK_REFUSAL_UNRANKED_CYCLE`.
+//   - Negative D: extra mutation on `pending` refuses `CHECK_REFUSAL_UNRANKED_CYCLE`.
+// -----------------------------------------------------------------------------
+
+machine build_computed_signed_indexed_measure_program(
+    program: @mutable |lpir|::LoweredProgram,
+    use_sub_op: bool8,
+    step_delta: u64,
+    range_min: i64,
+    add_extra_write: bool8
+)
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    |fixture_types|::seed(@mutable program.types);
+    |lpir|::init_lowered_program(program);
+
+    let rem_sym: u32 = 40u32;
+    let rank_sym: u32 = 41u32;
+    let comp_measure_sym: u32 = 42u32;
+    let arr_u64_2: u32 = |fixture_types|::intern_array(@mutable program.types.pool, |types|::TYPE_U64, |types|::FixedArrayLength::Literal { value: 2u64 });
+    let rem_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, rem_sym, 0u32, 0u32);
+    let mut_rem_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, rem_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
+
+    _ = |lpir|::append_field(program, |lpir|::SourceField { symbol: 43u32, type_id: |types|::TYPE_U64,.. });
+    _ = |lpir|::append_field(program, |lpir|::SourceField { symbol: 44u32, type_id: arr_u64_2,.. });
+    |lpir|::set_record_at(program, (rem_sym - 1u32) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    require_ok(|types|::ensure_sym_types_capacity(@mutable program.types, 50u64));
+    program.types.symbol_count = 50u64;
+    program.types.publication.symbol_count = 50u32;
+    require_ok(|types|::set_sym_type_at(@mutable program.types, 42u64, |types|::TYPE_U64));
+    require_ok(|types|::set_sym_type_at(@mutable program.types, 43u64, arr_u64_2));
+    require_ok(|lpir|::record_measure_spec(
+        program,
+        |lpir|::MeasureSpec {
+            measure_symbol: comp_measure_sym,
+            kind: |lpir|::MEASURE_KIND_COMPUTED_CALL,
+            valid: true,
+            param_type: |types|::TYPE_U64,
+            return_type: |types|::TYPE_I8,
+            callee_symbol: rank_sym,
+            ..
+        }
+    ));
+
+    // Machine 0 (`rank`, sym 41, spec 1): `(value: u64) -> i8 requires value <= 7 { (5i64 - (value as i64)) as i8 }`
+    let rank_val_local: u32 = |lpir|::append_local(program, 200u32, |types|::TYPE_U64, true, false);
+    _ = |lpir|::set_local_entry_range(program, measure_local_slot(rank_val_local), |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 7i128 });
+    let rank_entry: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, rank_entry);
+    let r_param: u32 = |lpir|::append_inst(program, rank_entry, |lpir|::OP_PARAM, |types|::TYPE_U64, rank_val_local, 0u32, 0u64);
+    let r_five: u32 = |lpir|::append_inst(program, rank_entry, |lpir|::OP_CONST_INT, |types|::TYPE_I64, 0u32, 0u32, 5u64);
+    let r_cast_i64: u32 = |lpir|::append_inst(program, rank_entry, |lpir|::OP_CAST, |types|::TYPE_I64, r_param, 0u32, 0u64);
+    let r_diff: u32 = |lpir|::append_inst(program, rank_entry, |lpir|::OP_SUB, |types|::TYPE_I64, r_five, r_cast_i64, 0u64);
+    let r_cast_i8: u32 = |lpir|::append_inst(program, rank_entry, |lpir|::OP_CAST, |types|::TYPE_I8, r_diff, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, rank_entry, |lpir|::TERM_RETURN, r_cast_i8, 0u32, 0u32, 0u32);
+
+    // Machine 1 (`count`, spec 2): `(remaining: @mutable Remaining, slot: u64)` requires `slot < 2`
+    let c_rem: u32 = |lpir|::append_local(program, 201u32, mut_rem_ty, true, false);
+    let c_slot: u32 = |lpir|::append_local(program, 202u32, |types|::TYPE_U64, true, false);
+    _ = |lpir|::set_local_entry_range(program, measure_local_slot(c_slot), |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 1i128 });
+    let c_entry: u32 = |lpir|::append_block(program);
+    let c_fwd: u32 = |lpir|::append_block(program);
+    let c_done: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, c_entry);
+    let cr_p: u32 = |lpir|::append_inst(program, c_entry, |lpir|::OP_PARAM, mut_rem_ty, c_rem, 0u32, 0u64);
+    let cs_p: u32 = |lpir|::append_inst(program, c_entry, |lpir|::OP_PARAM, |types|::TYPE_U64, c_slot, 0u32, 0u64);
+    let c_vals: u32 = |lpir|::append_inst(program, c_entry, |lpir|::OP_FIELD_READ, arr_u64_2, cr_p, 1u32, 0u64);
+    let c_elem: u32 = |lpir|::append_inst(program, c_entry, |lpir|::OP_INDEX_READ, |types|::TYPE_U64, c_vals, cs_p, 0u64);
+    let c_seven: u32 = |lpir|::append_inst(program, c_entry, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 7u64);
+    let c_lt: u32 = |lpir|::append_inst(program, c_entry, |lpir|::OP_LT, |types|::TYPE_BOOL, c_elem, c_seven, 0u64);
+    |lpir|::set_block_terminator(program, c_entry, |lpir|::TERM_BRANCH, c_lt, 0u32, c_fwd, c_done);
+
+    |lpir|::begin_block_insts(program, c_fwd);
+    let cf_rem: u32 = |lpir|::append_inst(program, c_fwd, |lpir|::OP_LOAD_LOCAL, mut_rem_ty, c_rem, 0u32, 0u64);
+    let cf_slot: u32 = |lpir|::append_inst(program, c_fwd, |lpir|::OP_LOAD_LOCAL, |types|::TYPE_U64, c_slot, 0u32, 0u64);
+    let cf_args: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, cf_slot));
+    require_ok(|lpir|::append_arg(program, cf_rem));
+    let cf_call: u32 = |lpir|::append_inst(program, c_fwd, |lpir|::OP_CALL, |types|::TYPE_UNIT, 9212u32, cf_args, 2u64);
+    |lpir|::set_block_terminator(program, c_fwd, |lpir|::TERM_RETURN, cf_call, 0u32, 0u32, 0u32);
+
+    |lpir|::begin_block_insts(program, c_done);
+    |lpir|::set_block_terminator(program, c_done, |lpir|::TERM_RETURN, |lpir|::VALUE_NONE, 0u32, 0u32, 0u32);
+
+    // Machine 2 (`forward`, spec 3): `(selected: u64, pending: @mutable Remaining)` (intentionally swapped param order!)
+    let f_sel: u32 = |lpir|::append_local(program, 203u32, |types|::TYPE_U64, true, false);
+    let f_pend: u32 = |lpir|::append_local(program, 204u32, mut_rem_ty, true, false);
+    _ = |lpir|::set_local_entry_range(program, measure_local_slot(f_sel), |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 1i128 });
+    let f_entry: u32 = |lpir|::append_block(program);
+    let f_check_hi: u32 = |lpir|::append_block(program);
+    let f_rec: u32 = |lpir|::append_block(program);
+    let f_done: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, f_entry);
+    let fs_p: u32 = |lpir|::append_inst(program, f_entry, |lpir|::OP_PARAM, |types|::TYPE_U64, f_sel, 0u32, 0u64);
+    let fp_p: u32 = |lpir|::append_inst(program, f_entry, |lpir|::OP_PARAM, mut_rem_ty, f_pend, 0u32, 0u64);
+    let f_vals0: u32 = |lpir|::append_inst(program, f_entry, |lpir|::OP_FIELD_READ, arr_u64_2, fp_p, 1u32, 0u64);
+    let f_elem0: u32 = |lpir|::append_inst(program, f_entry, |lpir|::OP_INDEX_READ, |types|::TYPE_U64, f_vals0, fs_p, 0u64);
+    let f_lo: u32 = |lpir|::append_inst(program, f_entry, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 4u64);
+    let f_ge: u32 = |lpir|::append_inst(program, f_entry, |lpir|::OP_GE, |types|::TYPE_BOOL, f_elem0, f_lo, 0u64);
+    |lpir|::set_block_terminator(program, f_entry, |lpir|::TERM_BRANCH, f_ge, 0u32, f_check_hi, f_done);
+
+    |lpir|::begin_block_insts(program, f_check_hi);
+    let f_hi: u32 = |lpir|::append_inst(program, f_check_hi, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 7u64);
+    let f_lt: u32 = |lpir|::append_inst(program, f_check_hi, |lpir|::OP_LT, |types|::TYPE_BOOL, f_elem0, f_hi, 0u64);
+    |lpir|::set_block_terminator(program, f_check_hi, |lpir|::TERM_BRANCH, f_lt, 0u32, f_rec, f_done);
+
+    |lpir|::begin_block_insts(program, f_rec);
+    let f_delta: u32 = |lpir|::append_inst(program, f_rec, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, step_delta);
+    let f_op: u8 = match use_sub_op {
+        true -> |lpir|::OP_SUB,
+        false -> |lpir|::OP_ADD
+    };
+    let f_next: u32 = |lpir|::append_inst(program, f_rec, f_op, |types|::TYPE_U64, f_elem0, f_delta, 0u64);
+    let f_p2: u32 = |lpir|::append_inst(program, f_rec, |lpir|::OP_LOAD_LOCAL, mut_rem_ty, f_pend, 0u32, 0u64);
+    let f_vals2: u32 = |lpir|::append_inst(program, f_rec, |lpir|::OP_FIELD_READ, arr_u64_2, f_p2, 1u32, 0u64);
+    let f_s2: u32 = |lpir|::append_inst(program, f_rec, |lpir|::OP_LOAD_LOCAL, |types|::TYPE_U64, f_sel, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, f_rec, |lpir|::OP_INDEX_WRITE, |types|::TYPE_U64, f_vals2, f_s2, f_next as u64);
+    match add_extra_write {
+        true -> {
+            let f_zero: u32 = |lpir|::append_inst(program, f_rec, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, f_rec, |lpir|::OP_INDEX_WRITE, |types|::TYPE_U64, f_vals2, f_zero, f_next as u64);
+        },
+        false -> {}
+    };
+    let f_p3: u32 = |lpir|::append_inst(program, f_rec, |lpir|::OP_LOAD_LOCAL, mut_rem_ty, f_pend, 0u32, 0u64);
+    let f_s3: u32 = |lpir|::append_inst(program, f_rec, |lpir|::OP_LOAD_LOCAL, |types|::TYPE_U64, f_sel, 0u32, 0u64);
+    let fc_args: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, f_p3));
+    require_ok(|lpir|::append_arg(program, f_s3));
+    let fc_call: u32 = |lpir|::append_inst(program, f_rec, |lpir|::OP_CALL, |types|::TYPE_UNIT, 9211u32, fc_args, 2u64);
+    |lpir|::set_block_terminator(program, f_rec, |lpir|::TERM_RETURN, fc_call, 0u32, 0u32, 0u32);
+
+    |lpir|::begin_block_insts(program, f_done);
+    |lpir|::set_block_terminator(program, f_done, |lpir|::TERM_RETURN, |lpir|::VALUE_NONE, 0u32, 0u32, 0u32);
+
+    _ = |lpir|::append_machine(
+        program,
+        |fixture|::row(rank_sym, |types|::TYPE_I8, |fixture|::frame(0u32, 1u32, 1u32), |fixture|::block_range(0u32, rank_entry, 1u32))
+    );
+    _ = |lpir|::append_machine(
+        program,
+        |fixture|::row(9211u32, |types|::TYPE_UNIT, |fixture|::frame(1u32, 2u32, 2u32), |fixture|::block_range(1u32, c_entry, 3u32))
+    );
+    _ = |lpir|::append_machine(
+        program,
+        |fixture|::row(9212u32, |types|::TYPE_UNIT, |fixture|::frame(3u32, 2u32, 2u32), |fixture|::block_range(4u32, f_entry, 4u32))
+    );
+
+    require_ok(|lpir|::append_rank_component(
+        program,
+        |lpir|::RankingComponent {
+            rank_local: c_rem,
+            rank_path: |lpir|::FieldPath { field: 2u32, prefix: 0u32 },
+            rank_index_local: c_slot,
+            rank_measure_symbol: comp_measure_sym,
+            rank_has_range: true,
+            rank_range_min: range_min,
+            rank_range_max: 127i64,
+            ..
+        }
+    ));
+    require_ok(|lpir|::set_progress(program, 1u64, |lpir|::MachineProgress { rank_start: 0u32, rank_count: 1u32,.. }));
+
+    require_ok(|lpir|::append_rank_component(
+        program,
+        |lpir|::RankingComponent {
+            rank_local: f_pend,
+            rank_path: |lpir|::FieldPath { field: 2u32, prefix: 0u32 },
+            rank_index_local: f_sel,
+            rank_measure_symbol: comp_measure_sym,
+            rank_has_range: true,
+            rank_range_min: range_min,
+            rank_range_max: 127i64,
+            ..
+        }
+    ));
+    require_ok(|lpir|::set_progress(program, 2u64, |lpir|::MachineProgress { rank_start: 1u32, rank_count: 1u32,.. }));
+}
+
+public machine test_sf6_computed_signed_indexed_measure_rank_twins()
+    satisfies Sf6MeasureRankTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+
+    // Positive: `pending.values[selected] += 1` under anti-monotone `5 - v` in `-128..=127`.
+    build_computed_signed_indexed_measure_program(@mutable program, false, 1u64, -128i64, false);
+    check_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin A (`invalid_local`): `+ 0` leaves element unchanged -> preserving cycle fails closed.
+    build_computed_signed_indexed_measure_program(@mutable program, false, 0u64, -128i64, false);
+    check_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+
+    // Negative twin B: `- 1` moves in the wrong direction for anti-monotone `5 - v` -> fails closed.
+    build_computed_signed_indexed_measure_program(@mutable program, true, 1u64, -128i64, false);
+    check_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+
+    // Negative twin C: range `0..=127` violates `5 - 7 = -2 < 0` -> fails closed.
+    build_computed_signed_indexed_measure_program(@mutable program, false, 1u64, 0i64, false);
+    check_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+
+    // Negative twin D: extra mutation on `pending` invalidates unique-write proof -> fails closed.
+    build_computed_signed_indexed_measure_program(@mutable program, false, 1u64, -128i64, true);
+    check_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
 
     |cverdict|::verdict_release(move verdict);
     |lpir|::lowered_program_release(move program);

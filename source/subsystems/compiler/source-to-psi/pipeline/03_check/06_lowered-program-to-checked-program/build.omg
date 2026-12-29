@@ -139,6 +139,7 @@ machine build(
     _ = builder.tests.group::<|bucket_c_tests|::Wave2AIndexedDomainTests::run>();
     _ = builder.tests.group::<|bucket_c_tests|::BucketFiveCheckerTests::run>();
     _ = builder.tests.group::<|sf6_tests|::Sf6PolicyProgressAtomicTests::run>();
+    _ = builder.tests.group::<|sf6_tests|::Sf6MeasureRankTests::run>();
     _ = builder.tests.group::<|selfhost_parity_tests|::SelfhostProofParityTests::run>();
     _ = builder.tests.group::<|shard3_tests|::HardwareOpCheckTests::run>();
 }

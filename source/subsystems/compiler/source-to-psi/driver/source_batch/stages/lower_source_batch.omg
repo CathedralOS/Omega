@@ -13,6 +13,7 @@ use {prepared_typed_trees_to_lowered_program}/read/proofs/predicate_summaries.om
 use {prepared_typed_trees_to_lowered_program}/read/proofs/parameter_bounds/mathematical_order.omg;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/numeric_policy.omg;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/callable_bounds.omg;
+use {prepared_typed_trees_to_lowered_program}/read/proofs/ranking_inputs.omg;
 use {syntax_trees_text}/names/identifiers.omg;
 use {prepared_typed_trees_to_lowered_program}/service_ceilings.omg;
 use {prepared_typed_trees_to_lowered_program}/read/bodies/casts.omg;
@@ -407,7 +408,23 @@ machine emit(
                                 false -> {}
                             };
                         },
-                        |parser|::Root::Measure { .. } -> {},
+                        |parser|::Root::Measure { declaration } -> {
+                            let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_MEASURE);
+                            match symbol != |resolved_syntax_side_table|::SYMBOL_NONE {
+                                true ->
+                                    |ranking_inputs|::record_measure(
+                                        @roots.tables.spellings,
+                                        @roots.tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        declaration,
+                                        symbol,
+                                        program
+                                    ),
+                                false -> {}
+                            };
+                        },
                         |parser|::Root::Mathematical { .. } -> {},
                         |parser|::Root::Constant { .. } -> record_root_const_string(roots, decoded, resolved, prepared, symbols, index, program),
                         |parser|::Root::Conformance { .. } -> {},
