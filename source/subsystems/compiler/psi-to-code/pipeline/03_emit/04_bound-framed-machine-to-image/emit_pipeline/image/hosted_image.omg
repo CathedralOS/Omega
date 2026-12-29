@@ -2336,10 +2336,13 @@ machine emit_hosted_image_impl(
                             encoded_count: cursor.encoded_count
                         },
                     false -> {
-                        let use_flag_events: bool8 = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && ilen <= flag_events.length;
-                        match use_flag_events {
-                            true -> |x86_flags|::events(@bound_instructions[istart..istart + ilen], @mutable flag_events[..ilen], 0),
-                            false -> {}
+                        // Only x86 has a flag-event buffer. Pass exactly the prefix filled for this block.
+                        let events_length: u64 = match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                            true -> {
+                                |x86_flags|::events(@bound_instructions[istart..istart + ilen], @mutable flag_events[..ilen], 0);
+                                ilen
+                            },
+                            false -> 0u64
                         };
                         let dead: bool8 = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && ilen != 0 && |x86_flags|::dead_after_cached(
                             prog,
@@ -2352,10 +2355,6 @@ machine emit_hosted_image_impl(
                             @mutable flags_dead_after_cache[..blen]
                         );
                         let call_patches_before: u64 = ws.call_patch_count;
-                        let events_length: u64 = match use_flag_events {
-                            true -> ilen,
-                            false -> 0u64
-                        };
                         let has_ext_ops: bool8 = block_has_extended_ops(bound_instructions, istart, 0u64, ilen);
                         let run_x86_peephole: bool8 = !assembly_verbatim && !has_ext_ops && prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64
                             && spill_slot_count == 0u64 && vec_spill_slot_count == 0u64 && callee_saved_vec_mask == 0u32 && ilen >= 2u64 && |selections|::opt_selections_contains(
