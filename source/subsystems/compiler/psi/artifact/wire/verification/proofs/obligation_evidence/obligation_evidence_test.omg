@@ -87,15 +87,22 @@ public machine test_weighted_seal_ranges()
     };
     require_true(skewed_last_end == 5);
 
-    // 70 light seals with 1 worker still respect MAX_SEALS_PER_CHUNK (64).
+    // 70 light seals with 1 worker split into weight-balanced chunks covering 0..70.
     fill_light(@mutable seals[..], 0);
-    let capped_count: u64 = |obligation_evidence|::weighted_seal_ranges_slice(@seals[..], 70, 1, @mutable ranges[..]);
-    require_true(capped_count >= 2 && capped_count <= 70 && ranges[0].end <= |obligation_evidence|::MAX_SEALS_PER_CHUNK);
-    let capped_last_end: u64 = match capped_count >= 1 && capped_count <= 70 {
-        true -> ranges[capped_count - 1].end,
+    let balanced_count: u64 = |obligation_evidence|::weighted_seal_ranges_slice(@seals[..], 70, 1, @mutable ranges[..]);
+    require_true(balanced_count == 4 && ranges[0].start == 0 && ranges[0].end == 18);
+    let balanced_last_end: u64 = match balanced_count >= 1 && balanced_count <= 70 {
+        true -> ranges[balanced_count - 1].end,
         _ -> 0
     };
-    require_true(capped_last_end == 70);
+    require_true(balanced_last_end == 70);
+
+    // 300 light seals with 1 worker grow cleanly past the legacy 64-seal chunk cap into 4 chunks of 75.
+    mutable many_seals: [|obligation_evidence|::ObligationEvidenceSeal; 300];
+    mutable many_ranges: [|obligation_evidence|::SealRange; 300];
+    fill_light_300(@mutable many_seals[..], 0);
+    let large_count: u64 = |obligation_evidence|::weighted_seal_ranges_slice(@many_seals[..], 300, 1, @mutable many_ranges[..]);
+    require_true(large_count == 4 && many_ranges[0].start == 0 && many_ranges[0].end == 75 && many_ranges[3].end == 300);
 
     machine fill_light(
         seals: @mutable [|obligation_evidence|::ObligationEvidenceSeal],
@@ -109,6 +116,23 @@ public machine test_weighted_seal_ranges()
             true -> {
                 seals[index] = make_seal(1, index + 1, 1, 0, 0, 1, 1);
                 fill_light(seals, index + 1)
+            },
+            _ -> {}
+        };
+    }
+
+    machine fill_light_300(
+        seals: @mutable [|obligation_evidence|::ObligationEvidenceSeal],
+        index: u64
+    )
+        requires seals.length >= 300, index <= 300
+        terminates by 300u64 - index
+        reaches none
+    {
+        match index < 300 {
+            true -> {
+                seals[index] = make_seal(1, index + 1, 1, 0, 0, 1, 1);
+                fill_light_300(seals, index + 1)
             },
             _ -> {}
         };
@@ -846,7 +870,7 @@ public machine test_unbounded_obligation_evidence_csr_slices()
         match index < count {
             true -> {
                 let range_value: |obligation_evidence|::SealRange = ranges[index];
-                require_true(range_value.start == expected_start && range_value.end > range_value.start && range_value.end - range_value.start <= |obligation_evidence|::MAX_SEALS_PER_CHUNK);
+                require_true(range_value.start == expected_start && range_value.end > range_value.start && range_value.end <= 160);
                 verify_contiguous_ranges(ranges, count, index + 1, range_value.end)
             },
             _ -> {

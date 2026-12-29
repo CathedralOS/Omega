@@ -29,7 +29,6 @@ const MAX_FIXED_INTEGER_WIDTH: u16 = 4096u16;
 const MAX_ADDRESS_INTEGER_WIDTH: u16 = 128u16;
 const MAX_BOOLEAN_WIDTH: u64 = 4096u64;
 const PARAMETERIZED_WIDTH_SENTINEL: u16 = 65535u16;
-const MAX_COMPARE_DEPTH: u64 = 34u64;
 const MAX_U64: u64 = 18446744073709551615u64;
 
 // IntegerCarrier ordering matching Rust `IntegerCarrier`: Fixed < Address < Unbounded.
@@ -1024,7 +1023,7 @@ machine fallback_bytes_equal(
     }
 }
 
-data PairWorkItem [copy] {
+public data PairWorkItem [copy] {
     left: u32;
     right: u32;
     budget: u64;
@@ -1036,20 +1035,34 @@ public machine scalar_equal(
     right_handle: u32
 ) -> bool8 {
     mutable stack: [PairWorkItem; 128];
-    stack[0u64] = PairWorkItem {
-        left: left_handle,
-        right: right_handle,
-        budget: MAX_COMPARE_DEPTH
+    scalar_equal_with_stack(arena, left_handle, right_handle, @mutable stack[..])
+}
+
+public machine scalar_equal_with_stack(
+    arena: @CompactTermArena,
+    left_handle: u32,
+    right_handle: u32,
+    stack: @mutable [PairWorkItem]
+) -> bool8 {
+    let scalar_nodes: u64 = arena_scalar_len(arena);
+    let outcome: bool8 = match stack.length == 0u64 {
+        true -> false,
+        false -> {
+            let depth_budget: u64 = scalar_nodes + 1u64;
+            let step_budget: u64 = (scalar_nodes + 1u64) * 4u64;
+            stack[0u64] = PairWorkItem { left: left_handle, right: right_handle, budget: depth_budget };
+            walk(arena, stack, 1u64, step_budget)
+        }
     };
-    walk(arena, @mutable stack, 1u64, 4096u64)
+    outcome
 
     machine walk(
         arena: @CompactTermArena,
-        stack: @mutable [PairWorkItem; 128],
+        stack: @mutable [PairWorkItem],
         stack_len: u64,
         remaining_steps: u64
     ) -> bool8
-        requires stack_len <= 128u64
+        requires stack_len <= stack.length
         terminates by remaining_steps
     {
         let outcome: bool8 = match {
@@ -1109,7 +1122,7 @@ public machine scalar_equal(
                                             }
                                         },
                                     left.kind == SCALAR_BOOL_EQUAL ->
-                                        match stack_len >= 128u64 {
+                                        match stack_len >= stack.length {
                                             true -> false,
                                             false -> {
                                                 stack[top_idx] = PairWorkItem {
@@ -1126,7 +1139,7 @@ public machine scalar_equal(
                                             }
                                         },
                                     left.kind == SCALAR_INT_EQUAL || left.kind == SCALAR_INT_LESS || left.kind == SCALAR_INT_LESS_OR_EQUAL || left.kind == SCALAR_EXACT_ADD || left.kind == SCALAR_EXACT_SUB || left.kind == SCALAR_EXACT_MUL || left.kind == SCALAR_EXACT_DIV || left.kind == SCALAR_EXACT_REM ->
-                                        match !int_type_equal(left.int_type, right.int_type) || stack_len >= 128u64 {
+                                        match !int_type_equal(left.int_type, right.int_type) || stack_len >= stack.length {
                                             true -> false,
                                             false -> {
                                                 stack[top_idx] = PairWorkItem {
@@ -1181,20 +1194,34 @@ public machine math_equal(
     right_handle: u32
 ) -> bool8 {
     mutable stack: [PairWorkItem; 128];
-    stack[0u64] = PairWorkItem {
-        left: left_handle,
-        right: right_handle,
-        budget: MAX_COMPARE_DEPTH
+    math_equal_with_stack(arena, left_handle, right_handle, @mutable stack[..])
+}
+
+public machine math_equal_with_stack(
+    arena: @CompactTermArena,
+    left_handle: u32,
+    right_handle: u32,
+    stack: @mutable [PairWorkItem]
+) -> bool8 {
+    let math_nodes: u64 = arena_math_len(arena);
+    let outcome: bool8 = match stack.length == 0u64 {
+        true -> false,
+        false -> {
+            let depth_budget: u64 = math_nodes + 1u64;
+            let step_budget: u64 = (math_nodes + 1u64) * 4u64;
+            stack[0u64] = PairWorkItem { left: left_handle, right: right_handle, budget: depth_budget };
+            walk(arena, stack, 1u64, step_budget)
+        }
     };
-    walk(arena, @mutable stack, 1u64, 4096u64)
+    outcome
 
     machine walk(
         arena: @CompactTermArena,
-        stack: @mutable [PairWorkItem; 128],
+        stack: @mutable [PairWorkItem],
         stack_len: u64,
         remaining_steps: u64
     ) -> bool8
-        requires stack_len <= 128u64
+        requires stack_len <= stack.length
         terminates by remaining_steps
     {
         let outcome: bool8 = match {
@@ -1235,7 +1262,7 @@ public machine math_equal(
                                             false -> false
                                         },
                                     left_rank >= 3u8 && left_rank <= 8u8 ->
-                                        match stack_len >= 128u64 {
+                                        match stack_len >= stack.length {
                                             true -> false,
                                             false -> {
                                                 stack[top_idx] = PairWorkItem {
@@ -1269,20 +1296,34 @@ public machine math_cmp(
     right_handle: u32
 ) -> i8 {
     mutable stack: [PairWorkItem; 128];
-    stack[0u64] = PairWorkItem {
-        left: left_handle,
-        right: right_handle,
-        budget: MAX_COMPARE_DEPTH
+    math_cmp_with_stack(arena, left_handle, right_handle, @mutable stack[..])
+}
+
+public machine math_cmp_with_stack(
+    arena: @CompactTermArena,
+    left_handle: u32,
+    right_handle: u32,
+    stack: @mutable [PairWorkItem]
+) -> i8 {
+    let math_nodes: u64 = arena_math_len(arena);
+    let outcome: i8 = match stack.length == 0u64 {
+        true -> 0i8,
+        false -> {
+            let depth_budget: u64 = math_nodes + 1u64;
+            let step_budget: u64 = (math_nodes + 1u64) * 4u64;
+            stack[0u64] = PairWorkItem { left: left_handle, right: right_handle, budget: depth_budget };
+            walk(arena, stack, 1u64, step_budget)
+        }
     };
-    walk(arena, @mutable stack, 1u64, 4096u64)
+    outcome
 
     machine walk(
         arena: @CompactTermArena,
-        stack: @mutable [PairWorkItem; 128],
+        stack: @mutable [PairWorkItem],
         stack_len: u64,
         remaining_steps: u64
     ) -> i8
-        requires stack_len <= 128u64
+        requires stack_len <= stack.length
         terminates by remaining_steps
     {
         let outcome: i8 = match {
@@ -1334,7 +1375,7 @@ public machine math_cmp(
                                 }
                             },
                             left_rank >= 3u8 && left_rank <= 8u8 ->
-                                match stack_len >= 128u64 || item.budget == 0u64 {
+                                match stack_len >= stack.length || item.budget == 0u64 {
                                     true -> 0i8,
                                     false -> {
                                         stack[top_idx] = PairWorkItem {
@@ -1366,16 +1407,31 @@ public machine prop_equal(
     right_handle: u32
 ) -> bool8 {
     mutable stack: [PairWorkItem; 512];
-    stack[0u64] = PairWorkItem {
-        left: left_handle,
-        right: right_handle,
-        budget: MAX_COMPARE_DEPTH
+    prop_equal_with_stack(arena, left_handle, right_handle, @mutable stack[..])
+}
+
+public machine prop_equal_with_stack(
+    arena: @CompactTermArena,
+    left_handle: u32,
+    right_handle: u32,
+    stack: @mutable [PairWorkItem]
+) -> bool8 {
+    let prop_nodes: u64 = arena_prop_len(arena);
+    let list_nodes: u64 = arena_prop_list_len(arena);
+    let outcome: bool8 = match stack.length == 0u64 {
+        true -> false,
+        false -> {
+            let depth_budget: u64 = prop_nodes + 1u64;
+            let step_budget: u64 = (prop_nodes + list_nodes + 1u64) * 4u64;
+            stack[0u64] = PairWorkItem { left: left_handle, right: right_handle, budget: depth_budget };
+            walk(arena, stack, 1u64, step_budget)
+        }
     };
-    walk(arena, @mutable stack, 1u64, 8192u64)
+    outcome
 
     machine push_list_pairs(
         arena: @CompactTermArena,
-        stack: @mutable [PairWorkItem; 512],
+        stack: @mutable [PairWorkItem],
         base_len: u64,
         left_start: u64,
         right_start: u64,
@@ -1384,14 +1440,13 @@ public machine prop_equal(
         child_budget: u64
     )
         requires index <= length
-            && length <= 256u64
             && length <= COMPACT_PROP_LIST_CAP
             && left_start <= COMPACT_PROP_LIST_CAP
             && left_start <= COMPACT_PROP_LIST_CAP - length
             && right_start <= COMPACT_PROP_LIST_CAP
             && right_start <= COMPACT_PROP_LIST_CAP - length
-            && base_len <= 512u64
-            && length <= 512u64 - base_len
+            && base_len <= stack.length
+            && length <= stack.length - base_len
         terminates by length - index
     {
         match index < length {
@@ -1417,11 +1472,11 @@ public machine prop_equal(
 
     machine walk(
         arena: @CompactTermArena,
-        stack: @mutable [PairWorkItem; 512],
+        stack: @mutable [PairWorkItem],
         stack_len: u64,
         remaining_steps: u64
     ) -> bool8
-        requires stack_len <= 512u64
+        requires stack_len <= stack.length
         terminates by remaining_steps
     {
         let outcome: bool8 = match {
@@ -1460,19 +1515,25 @@ public machine prop_equal(
                                         let left_start: u64 = left.left as u64;
                                         let right_start: u64 = right.left as u64;
                                         let list_cap: u64 = arena_prop_list_len(arena);
-                                        match left.right != right.right || list_len > 256u64 || list_len > list_cap || list_len > COMPACT_PROP_LIST_CAP
-                                                || left_start > list_cap - list_len || left_start > COMPACT_PROP_LIST_CAP || left_start > COMPACT_PROP_LIST_CAP - list_len
-                                                || right_start > list_cap - list_len || right_start > COMPACT_PROP_LIST_CAP || right_start > COMPACT_PROP_LIST_CAP - list_len
-                                                || list_len > 512u64 - top_idx {
+                                        match left.right != right.right || list_len > list_cap || list_len > COMPACT_PROP_LIST_CAP || left_start > list_cap - list_len
+                                                || left_start > COMPACT_PROP_LIST_CAP || left_start > COMPACT_PROP_LIST_CAP - list_len || right_start > list_cap - list_len
+                                                || right_start > COMPACT_PROP_LIST_CAP || right_start > COMPACT_PROP_LIST_CAP - list_len {
                                             true -> false,
                                             false -> {
-                                                push_list_pairs(arena, stack, top_idx, left_start, right_start, list_len, 0u64, item.budget - 1u64);
-                                                walk(arena, stack, top_idx + list_len, remaining_steps - 1u64)
+                                                let stack_cap: u64 = stack.length;
+                                                match list_len <= stack_cap - top_idx && top_idx <= MAX_U64 - list_len {
+                                                    false -> false,
+                                                    true -> {
+                                                        let next_len: u64 = top_idx + list_len;
+                                                        push_list_pairs(arena, stack, top_idx, left_start, right_start, list_len, 0u64, item.budget - 1u64);
+                                                        walk(arena, stack, next_len, remaining_steps - 1u64)
+                                                    }
+                                                }
                                             }
                                         }
                                     },
                                     left.kind == PROP_IMPLICATION ->
-                                        match stack_len >= 512u64 {
+                                        match stack_len >= stack.length {
                                             true -> false,
                                             false -> {
                                                 stack[top_idx] = PairWorkItem {

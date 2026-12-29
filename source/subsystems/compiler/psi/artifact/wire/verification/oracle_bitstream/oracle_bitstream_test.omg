@@ -7,6 +7,7 @@ use verification/oracle_bitstream/compact_terms.omg as terms;
 use verification/oracle_bitstream/synthesis.omg as synth;
 use verification/oracle_bitstream/oracle_codec.omg as oracle;
 use verification/oracle_bitstream/prop_pool.omg;
+use verification/oracle_bitstream/term_rewrites.omg as rewrites;
 
 public trait OracleBitstreamTests {
     machine run()
@@ -434,6 +435,138 @@ machine test_pool_epoch_wrap()
     require_true(i2.ok && i2.index == 2u32 && dup0.ok && dup0.index == 0u32 && rh.count == 3u32);
 }
 
+machine test_unbounded_depth_and_equality_rewrites()
+    crashes? Trap
+{
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+
+    let u64_ty: |terms|::CompactIntType = |terms|::CompactIntType {
+        carrier: |terms|::CARRIER_FIXED,
+        sign: |terms|::SIGN_UNSIGNED,
+        bits: 64u16
+    };
+    let v1: u32 = |terms|::make_scalar_value_int(@mutable arena, u64_ty, 1u64);
+    let v2: u32 = |terms|::make_scalar_value_int(@mutable arena, u64_ty, 2u64);
+    let one: u32 = |terms|::make_scalar_int_unsigned(@mutable arena, u64_ty, 1u64);
+
+    // 1. Deep scalar/math trees of depth 45 (> legacy MAX_COMPARE_DEPTH=34 and MAX_REWRITE_DEPTH=33).
+    let deep_a: u32 = build_deep_add(@mutable arena, u64_ty, v1, one, 45u64);
+    let deep_b: u32 = build_deep_add(@mutable arena, u64_ty, v1, one, 45u64);
+    let deep_c: u32 = build_deep_add(@mutable arena, u64_ty, v2, one, 45u64);
+    require_true(deep_a != |terms|::INVALID_HANDLE && deep_b != |terms|::INVALID_HANDLE && deep_c != |terms|::INVALID_HANDLE);
+    require_true(|terms|::scalar_equal(@arena, deep_a, deep_b));
+    require_true(!|terms|::scalar_equal(@arena, deep_a, deep_c));
+
+    // Negative twin: empty caller stack fails closed for *_with_stack.
+    mutable empty_cmp_stack: [|terms|::PairWorkItem; 1];
+    require_true(!|terms|::scalar_equal_with_stack(@arena, deep_a, deep_b, @mutable empty_cmp_stack[0u64..0u64]));
+
+    // Lift depth-45 scalar tree to math term and compare cleanly past legacy depth 33/34.
+    mutable lift_stack: [|rewrites|::LiftFrame; 64];
+    let math_a: u32 = |rewrites|::lift_fixed_integer_term_with_stack(@mutable arena, deep_a, @mutable lift_stack[..]);
+    let math_b: u32 = |rewrites|::lift_fixed_integer_term_with_stack(@mutable arena, deep_b, @mutable lift_stack[..]);
+    let math_c: u32 = |rewrites|::lift_fixed_integer_term_with_stack(@mutable arena, deep_c, @mutable lift_stack[..]);
+    require_true(math_a != |terms|::INVALID_HANDLE && math_b != |terms|::INVALID_HANDLE && math_c != |terms|::INVALID_HANDLE);
+    require_true(|terms|::math_equal(@arena, math_a, math_b));
+    require_true(!|terms|::math_equal(@arena, math_a, math_c));
+    require_true(|terms|::math_cmp(@arena, math_a, math_b) == 0i8);
+    require_true(|terms|::math_cmp(@arena, math_a, math_c) != 0i8);
+
+    // 2. Deep boolean negation chain (depth 40 > legacy MAX_REWRITE_DEPTH=33) in synthesize_predicate_denotation.
+    let cmp_scalar: u32 = |terms|::make_scalar_binary_typed(@mutable arena, |terms|::SCALAR_INT_LESS, u64_ty, v1, v2);
+    let deep_not: u32 = build_deep_not(@mutable arena, cmp_scalar, 40u64);
+    let true_s: u32 = |terms|::make_scalar_bool(@mutable arena, true);
+    let pred_eq: u32 = |terms|::make_prop_binary(@mutable arena, |terms|::PROP_EQUAL, deep_not, true_s);
+    let denoted: u32 = |rewrites|::synthesize_predicate_denotation(@mutable arena, pred_eq);
+    let expected_less: u32 = |terms|::make_prop_binary(@mutable arena, |terms|::PROP_LESS, v1, v2);
+    require_true(denoted != |terms|::INVALID_HANDLE && |terms|::prop_equal(@arena, denoted, expected_less));
+
+    // 3. 80-equality (> legacy 64-equality hard cap!) value-transport rewrite positive + negative twins.
+    mutable eq_props: [u32; 80];
+    fill_equalities_80(@mutable arena, u64_ty, @mutable eq_props[..], 0u64);
+    let lhs_79: u32 = |terms|::make_scalar_value_int(@mutable arena, u64_ty, 179u64);
+    let rhs_79: u32 = |terms|::make_scalar_value_int(@mutable arena, u64_ty, 279u64);
+    let parent_prop: u32 = |terms|::make_prop_binary(@mutable arena, |terms|::PROP_LESS, lhs_79, one);
+    let expected_prop: u32 = |terms|::make_prop_binary(@mutable arena, |terms|::PROP_LESS, rhs_79, one);
+    let rewritten_prop: u32 = |rewrites|::synthesize_value_transport_premise(@mutable arena, parent_prop, @eq_props[..]);
+    require_true(rewritten_prop != |terms|::INVALID_HANDLE && |terms|::prop_equal(@arena, rewritten_prop, expected_prop));
+
+    // Negative twin: non-equality proposition at index 79 fails closed.
+    eq_props[79u64] = parent_prop;
+    require_true(|rewrites|::synthesize_value_transport_premise(@mutable arena, parent_prop, @eq_props[..]) == |terms|::INVALID_HANDLE);
+
+    machine build_deep_add(
+        arena: @mutable |terms|::CompactTermArena,
+        ty: |terms|::CompactIntType,
+        current: u32,
+        rhs: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let outcome: u32 = match remaining == 0u64 || current == |terms|::INVALID_HANDLE {
+            true -> current,
+            false -> {
+                let next: u32 = |terms|::make_scalar_binary_typed(arena, |terms|::SCALAR_EXACT_ADD, ty, current, rhs);
+                build_deep_add(arena, ty, next, rhs, remaining - 1u64)
+            }
+        };
+        outcome
+    }
+
+    machine build_deep_not(
+        arena: @mutable |terms|::CompactTermArena,
+        current: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let outcome: u32 = match remaining == 0u64 || current == |terms|::INVALID_HANDLE {
+            true -> current,
+            false -> {
+                let empty_ty: |terms|::CompactIntType = |terms|::CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+                let next: u32 = |terms|::arena_push_scalar(
+                    arena,
+                    |terms|::CompactScalarNode {
+                        kind: |terms|::SCALAR_BOOL_NOT,
+                        has_int_type: false,
+                        int_type: empty_ty,
+                        target_type: empty_ty,
+                        bool_width: 1u16,
+                        left: current,
+                        right: |terms|::INVALID_HANDLE,
+                        value_u64: 0u64,
+                        value_i64: 0i64
+                    }
+                );
+                build_deep_not(arena, next, remaining - 1u64)
+            }
+        };
+        outcome
+    }
+
+    machine fill_equalities_80(
+        arena: @mutable |terms|::CompactTermArena,
+        ty: |terms|::CompactIntType,
+        out_props: @mutable [u32],
+        index: u64
+    )
+        requires out_props.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index
+    {
+        match index == 80u64 {
+            true -> {},
+            false -> {
+                let lhs: u32 = |terms|::make_scalar_value_int(arena, ty, 100u64 + index);
+                let rhs: u32 = |terms|::make_scalar_value_int(arena, ty, 200u64 + index);
+                out_props[index] = |terms|::make_prop_binary(arena, |terms|::PROP_EQUAL, lhs, rhs);
+                fill_equalities_80(arena, ty, out_props, index + 1u64)
+            }
+        };
+    }
+}
+
 public machine run()
     satisfies OracleBitstreamTests::run
     crashes? Trap
@@ -443,4 +576,5 @@ public machine run()
     test_compact_terms_and_canonicality();
     test_oracle_proof_roundtrip_and_negative_twins();
     test_pool_epoch_wrap();
+    test_unbounded_depth_and_equality_rewrites();
 }

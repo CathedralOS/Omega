@@ -261,10 +261,6 @@ public machine validate_primitive_reference_presentation(
     outcome
 }
 
-public const MAX_MEMBERSHIP_PENDING: u64 = 1048576u64;
-public const MAX_MEMBERSHIP_NODES: u64 = 1048576u64;
-const MEMBERSHIP_MEASURE_STRIDE: u64 = 1048577u64;
-
 public machine contains_membership_into(
     nodes: @[TypeGraphNode],
     edges: @[TypeFieldEdge],
@@ -273,8 +269,7 @@ public machine contains_membership_into(
     pending: @mutable [u64],
     visited: @mutable [bool8]
 ) -> MembershipCheck {
-    let outcome: MembershipCheck = match pending.length == 0u64 || pending.length > MAX_MEMBERSHIP_PENDING || nodes.length > MAX_MEMBERSHIP_NODES
-            || nodes.length > visited.length {
+    let outcome: MembershipCheck = match pending.length == 0u64 || nodes.length > visited.length {
         true -> MembershipCheck { code: ERR_CAPACITY, found: false },
         false -> {
             zero_visited(visited, nodes.length, 0u64);
@@ -395,12 +390,10 @@ public machine contains_membership_into(
         visited: @mutable [bool8],
         rem_v: u64
     ) -> MembershipCheck
-        requires pending.length <= MAX_MEMBERSHIP_PENDING
-        requires nodes.length <= MAX_MEMBERSHIP_NODES
         requires nodes.length <= visited.length
         requires p_len <= pending.length
         requires rem_v <= nodes.length
-        terminates by MEMBERSHIP_MEASURE_STRIDE * rem_v + p_len
+        terminates by (rem_v, p_len)
     {
         let outcome: MembershipCheck = match p_len == 0u64 {
             true -> MembershipCheck { code: ERR_OK, found: false },
@@ -451,19 +444,15 @@ public machine contains_membership_into(
                                                                         match er.code != ERR_OK || er.found {
                                                                             true -> MembershipCheck { code: er.code, found: er.found },
                                                                             false ->
-                                                                                match er.next_p_len <= pending.length && MEMBERSHIP_MEASURE_STRIDE * next_remaining_v + er.next_p_len < MEMBERSHIP_MEASURE_STRIDE * rem_v + p_len {
-                                                                                    false -> MembershipCheck { code: ERR_CAPACITY, found: false },
-                                                                                    true ->
-                                                                                        walk(
-                                                                                            nodes,
-                                                                                            edges,
-                                                                                            sorted_field_rows,
-                                                                                            pending,
-                                                                                            er.next_p_len,
-                                                                                            visited,
-                                                                                            next_remaining_v
-                                                                                        )
-                                                                                }
+                                                                                walk(
+                                                                                    nodes,
+                                                                                    edges,
+                                                                                    sorted_field_rows,
+                                                                                    pending,
+                                                                                    er.next_p_len,
+                                                                                    visited,
+                                                                                    next_remaining_v
+                                                                                )
                                                                         }
                                                                     }
                                                                 }

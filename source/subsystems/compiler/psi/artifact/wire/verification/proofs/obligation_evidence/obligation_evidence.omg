@@ -8,8 +8,6 @@ single `partition_point` uniqueness probes (`unique_*`), and explicit ranking
 measures without `terminates` escapes.
 */
 
-public const MAX_SEALS_PER_CHUNK: u64 = 64;
-
 public const SITE_OPERATION: u8 = 1;
 public const SITE_BLOCK: u8 = 2;
 
@@ -409,7 +407,7 @@ public machine weighted_seal_ranges_slice(
         ensures result > start, result <= seal_count
         terminates by seal_count - end
     {
-        let outcome: u64 = match end < seal_count && end - start < MAX_SEALS_PER_CHUNK && weight < target_weight {
+        let outcome: u64 = match end < seal_count && weight < target_weight {
             true -> {
                 let current_weight: u64 = seal_weight(seals[end]);
                 match weight <= 1000000000 - current_weight && weight + current_weight > target_weight {
