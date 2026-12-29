@@ -87,7 +87,22 @@ const NO_RMW_OP: u8 = 0u8;
 const ATOMIC_EVENT_COMPARE_EXCHANGE_ONCE: u8 = 6u8;
 const ATOMIC_ATTEMPT_SINGLE_ATTEMPT: u8 = 2u8;
 const ATOMIC_OBSERVATION_OBSERVING: u8 = 1u8;
+const ATOMIC_OBSERVATION_NON_OBSERVING: u8 = 2u8;
 const ATOMIC_OUTCOME_COMPARE_EXCHANGE_ONCE: u8 = 2u8;
+const ATOMIC_OUTCOME_TRY_EXCHANGE_ONCE: u8 = 4u8;
+
+data OnceOutcomeMatch [copy] {
+    variant_id: u64;
+    observation: u8;
+    outcome_identity: u8;
+}
+
+data AtomicScalarOperand [copy] {
+    ok: bool8;
+    value_id: u64;
+    value_type: |scalar_body|::ScalarType;
+    state: |block_state|::MachineBlockState;
+}
 
 machine pack_once_custody(
     attempt: u8,
@@ -130,60 +145,246 @@ machine published_case_has_scalar_field(
     outcome
 }
 
-machine compare_exchange_once_variant_id(
+// Matches canonical single-attempt outcome sums:
+// - Observing (`AtomicCompareExchangeOnceOutcome<T>`): (scalar, unit, scalar)
+// - Non-observing (`AtomicTryExchangeOnceOutcome<T>`): (scalar, scalar, scalar)
+machine match_single_attempt_outcome(
     typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     input: @|canonical_publish|::CanonicalPublishInput,
     result_type_id: u32,
     storage_id: u64,
     expected_scalar: |scalar_body|::ScalarType
-) -> u64 {
+) -> OnceOutcomeMatch {
+    let none_match: OnceOutcomeMatch = OnceOutcomeMatch { .. };
     let owner: u64 = |typed_table|::type_data_a(@typed.pool, result_type_id) as u64;
-    let source_ok: bool8 = match owner > 0u64 {
-        false -> false,
+    // 0 = invalid, 1 = observing (CompareExchangeOnce), 2 = non-observing (TryExchangeOnce)
+    let source_kind: u8 = match owner > 0u64 {
+        false -> 0u8,
         true ->
             match |lowered_ir|::record_at(program, owner - 1u64) {
                 |lowered_ir|::SourceRecord::Cases { first, count } -> {
                     let start: u64 = first as u64;
                     match count == 3u32 && start <= program.case_count && 3u64 <= program.case_count - start && start <= program.cases.length
                             && 3u64 <= program.cases.length - start {
-                        false -> false,
-                        true ->
-                            source_case_matches_scalar(typed, program, result_type_id, |lowered_ir|::cases_at(program, start), expected_scalar)
-                                && |lowered_ir|::cases_at(program, start + 1u64).count == 0u32 && source_case_matches_scalar(
+                        false -> 0u8,
+                        true -> {
+                            let outer_match: bool8 = source_case_matches_scalar(
                                 typed,
                                 program,
                                 result_type_id,
-                                |lowered_ir|::cases_at(program, start + 2u64),
+                                |lowered_ir|::cases_at(program, start),
                                 expected_scalar
-                            )
+                            ) && source_case_matches_scalar(typed, program, result_type_id, |lowered_ir|::cases_at(program, start + 2u64), expected_scalar);
+                            let middle_case: |lowered_ir|::SourceCase = |lowered_ir|::cases_at(program, start + 1u64);
+                            match outer_match {
+                                false -> 0u8,
+                                true ->
+                                    match middle_case.count == 0u32 {
+                                        true -> 1u8,
+                                        false ->
+                                            match source_case_matches_scalar(typed, program, result_type_id, middle_case, expected_scalar) {
+                                                true -> 2u8,
+                                                false -> 0u8
+                                            }
+                                    }
+                            }
+                        }
                     }
                 },
-                |lowered_ir|::SourceRecord::Absent -> false,
-                |lowered_ir|::SourceRecord::Fields { .. } -> false,
-                |lowered_ir|::SourceRecord::Opaque -> false
+                |lowered_ir|::SourceRecord::Absent -> 0u8,
+                |lowered_ir|::SourceRecord::Fields { .. } -> 0u8,
+                |lowered_ir|::SourceRecord::Opaque -> 0u8
             }
     };
-    let outcome: u64 = match source_ok && storage_id > 0u64 && storage_id <= input.structural_type_count && storage_id <= input.structural_types.length {
-        false -> 0u64,
+    let outcome: OnceOutcomeMatch = match source_kind != 0u8 && storage_id > 0u64 && storage_id <= input.structural_type_count && storage_id <= input.structural_types.length {
+        false -> none_match,
         true -> {
             let spec: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[storage_id - 1u64];
             let case_start: u64 = spec.first_case;
             match spec.id == storage_id && spec.shape_tag == |type_wire|::TAG_SUM && spec.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED
                     && spec.case_count == 3u64 && case_start <= input.structural_case_count && 3u64 <= input.structural_case_count - case_start
                     && input.structural_cases.length >= 3u64 && case_start <= input.structural_cases.length - 3u64 {
-                false -> 0u64,
+                false -> none_match,
                 true -> {
                     let mismatched_case: |canonical_publish|::PublishedStructuralCase = input.structural_cases[case_start];
                     let exchanged_case: |canonical_publish|::PublishedStructuralCase = input.structural_cases[case_start + 1u64];
                     let uncommitted_case: |canonical_publish|::PublishedStructuralCase = input.structural_cases[case_start + 2u64];
-                    let shape_valid: bool8 = mismatched_case.id != 0u64 && exchanged_case.id != 0u64 && uncommitted_case.id != 0u64 && published_case_has_scalar_field(
+                    let outer_valid: bool8 = mismatched_case.id != 0u64 && exchanged_case.id != 0u64 && uncommitted_case.id != 0u64 && published_case_has_scalar_field(
                         input,
                         mismatched_case
-                    ) && exchanged_case.field_count == 0u64 && published_case_has_scalar_field(input, uncommitted_case);
-                    match shape_valid {
-                        true -> mismatched_case.id,
-                        false -> 0u64
+                    ) && published_case_has_scalar_field(input, uncommitted_case);
+                    match outer_valid {
+                        false -> none_match,
+                        true ->
+                            match source_kind == 1u8 && exchanged_case.field_count == 0u64 {
+                                true ->
+                                    OnceOutcomeMatch {
+                                        variant_id: mismatched_case.id,
+                                        observation: ATOMIC_OBSERVATION_OBSERVING,
+                                        outcome_identity: ATOMIC_OUTCOME_COMPARE_EXCHANGE_ONCE
+                                    },
+                                false ->
+                                    match source_kind == 2u8 && published_case_has_scalar_field(input, exchanged_case) {
+                                        true ->
+                                            OnceOutcomeMatch {
+                                                variant_id: mismatched_case.id,
+                                                observation: ATOMIC_OBSERVATION_NON_OBSERVING,
+                                                outcome_identity: ATOMIC_OUTCOME_TRY_EXCHANGE_ONCE
+                                            },
+                                        false -> none_match
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine atomic_cell_scalar(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    receiver_id: u64
+) -> |scalar_body|::ScalarType {
+    let outcome: |scalar_body|::ScalarType = match receiver_id == 0u64 || receiver_id > program.insts.length {
+        true -> |scalar_body|::unknown_type(),
+        false -> {
+            let receiver_type: u32 = |typed_table|::reference_carrier(@typed.pool, |lowered_ir|::insts_at(program, receiver_id - 1u64).type_id as u32);
+            match |typed_table|::type_kind(@typed.pool, receiver_type) == |typed_table|::TY_KIND_ATOMIC {
+                false -> |scalar_body|::unknown_type(),
+                true -> |storage|::scalar_type_for_type_id(typed, |typed_table|::type_data_a(@typed.pool, receiver_type))
+            }
+        }
+    };
+    outcome
+}
+
+// Resolves a scalar operand for an atomic store/swap/RMW/CAS instruction.
+// Typed operands must match the atomic cell's scalar carrier when known.
+// Untyped integer literals (`TYPE_UNTYPED_INT`) are materialized to the cell's
+// fixed-width integer carrier only when Stage 06 proved an exact singleton
+// interval that fits the target carrier without truncation or sign loss.
+machine resolve_atomic_scalar_operand(
+    typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    receiver_id: u64,
+    raw_arg_id: u32,
+    inst_slot: u64,
+    fallback_carrier: |scalar_body|::ScalarType,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @|arenas_mod|::Stage07TranslationArenas
+) -> AtomicScalarOperand {
+    let invalid: AtomicScalarOperand = AtomicScalarOperand {
+        ok: false,
+        value_id: 0u64,
+        value_type: |scalar_body|::unknown_type(),
+        state: |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND)
+    };
+    let cell_scalar: |scalar_body|::ScalarType = atomic_cell_scalar(typed, program, receiver_id);
+    let has_cell_scalar: bool8 = |storage|::value_scalar(cell_scalar);
+    let target_scalar: |scalar_body|::ScalarType = match has_cell_scalar {
+        true -> cell_scalar,
+        false -> fallback_carrier
+    };
+    let arg_slot: u64 = raw_arg_id as u64;
+    let existing_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), raw_arg_id);
+    let existing_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), raw_arg_id);
+    let is_untyped_literal: bool8 = match arg_slot > 0u64 && arg_slot <= inst_slot && arg_slot <= program.insts.length {
+        false -> false,
+        true -> {
+            let candidate: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, arg_slot - 1u64);
+            (candidate.op == |lowered_ir|::OP_CONST_UINT || candidate.op == |lowered_ir|::OP_CONST_INT) && candidate.type_id == |typed_table|::TYPE_UNTYPED_INT
+        }
+    };
+    let outcome: AtomicScalarOperand = match is_untyped_literal {
+        false ->
+            match existing_id != 0u64 && |storage|::value_scalar(existing_type) && (!has_cell_scalar || |scalar_body|::same_type(existing_type, cell_scalar)) {
+                true -> AtomicScalarOperand {
+                        ok: true,
+                        value_id: existing_id,
+                        value_type: existing_type,
+                        state: state
+                    },
+                false -> invalid
+            },
+        true -> {
+            let literal: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, arg_slot - 1u64);
+            let target_is_int: bool8 = |value_bindings|::is_fixed_integer_scalar(target_scalar) && target_scalar.width > 0u16 && target_scalar.width <= 64u16;
+            match {
+                !target_is_int || literal.arg_a != 0u32 || literal.arg_b != 0u32 || literal.selection != 0u32 -> invalid,
+                arg_slot > verdict.value_rows.length -> invalid,
+                _ -> {
+                    let fact: |checked_verdict|::Interval = |checked_verdict|::value_range_at(verdict, arg_slot - 1u64);
+                    let fits_carrier: bool8 = match !fact.known || fact.minimum != fact.maximum {
+                        true -> false,
+                        false ->
+                            match target_scalar.signed {
+                                false ->
+                                    fact.minimum >= 0i128 && (literal.imm_u64 as i128) == fact.minimum && literal.imm_u64 <= unsigned_width_mask(target_scalar.width),
+                                true -> {
+                                    let positive_limit: u64 = unsigned_width_mask(target_scalar.width - 1u16);
+                                    match fact.minimum >= 0i128 {
+                                        true -> (literal.imm_u64 as i128) == fact.minimum && literal.imm_u64 <= positive_limit,
+                                        false -> {
+                                            let negated_bits: u64 = ~literal.imm_u64;
+                                            match literal.op == |lowered_ir|::OP_CONST_INT && negated_bits <= positive_limit && fact.minimum >= -9223372036854775808i128
+                                                    && fact.minimum <= -1i128 {
+                                                true -> {
+                                                    let signed_val: i64 = fact.minimum as i64;
+                                                    let shifted: i64 = signed_val + 1i64;
+                                                    let expected_not: i64 = -shifted;
+                                                    (expected_not as u64) == negated_bits
+                                                },
+                                                false -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    };
+                    match {
+                        !fits_carrier -> invalid,
+                        existing_id != 0u64 && |scalar_body|::same_type(existing_type, target_scalar) ->
+                            AtomicScalarOperand {
+                                ok: true,
+                                value_id: existing_id,
+                                value_type: existing_type,
+                                state: state
+                            },
+                        workspace.input.op_count >= workspace.input.ops.length ->
+                            AtomicScalarOperand {
+                                ok: false,
+                                value_id: 0u64,
+                                value_type: |scalar_body|::unknown_type(),
+                                state: |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY)
+                            },
+                        _ -> {
+                            let op_slot: u64 = workspace.input.op_count;
+                            let fresh_value_id: u64 = state.next_value_id;
+                            workspace.input.ops[op_slot] = |scalar_body|::ScalarOperation {
+                                id: state.next_op_id,
+                                result: |scalar_body|::ScalarValue { id: fresh_value_id, scalar_type: target_scalar },
+                                kind: |scalar_body|::INTEGER_CONSTANT,
+                                constant: literal.imm_u64,
+                                ..
+                            };
+                            workspace.input.op_count = op_slot + 1u64;
+                            let next_state: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+                                state,
+                                |block_state|::increment_u64_clamped(state.next_op_id),
+                                |block_state|::increment_u64_clamped(state.next_value_id)
+                            );
+                            AtomicScalarOperand {
+                                ok: true,
+                                value_id: fresh_value_id,
+                                value_type: target_scalar,
+                                state: next_state
+                            }
+                        }
                     }
                 }
             }
@@ -626,6 +827,7 @@ machine emit_atomic_store_swap_or_rmw(
     program: @|lowered_ir|::LoweredProgram,
     instruction: |lowered_ir|::LoweredInst,
     inst_slot: u64,
+    receiver_id: u64,
     place: |projection|::Place,
     resident: AtomicResidentRange,
     args_start: u64,
@@ -640,23 +842,41 @@ machine emit_atomic_store_swap_or_rmw(
         false -> invalid,
         true -> {
             let raw_value_id: u32 = |lowered_ir|::args_at(program, args_start + 1u64);
-            let value_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), raw_value_id);
-            let value_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), raw_value_id);
             let ordering_code: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 2u64);
             let atomic_operation: u32 = instruction.arg_a;
             let rmw_operation: u8 = rmw_op_for_lowered(atomic_operation);
             let is_store: bool8 = atomic_operation == |lowered_ir|::ATOMIC_OP_STORE;
             let result_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
+            let fallback_carrier: |scalar_body|::ScalarType = match is_store {
+                true -> |scalar_body|::unknown_type(),
+                false -> result_scalar
+            };
+            let resolved_value: AtomicScalarOperand = resolve_atomic_scalar_operand(
+                typed,
+                verdict,
+                program,
+                receiver_id,
+                raw_value_id,
+                inst_slot,
+                fallback_carrier,
+                state,
+                workspace,
+                arenas
+            );
+            let value_id: u64 = resolved_value.value_id;
+            let value_type: |scalar_body|::ScalarType = resolved_value.value_type;
+            let work_state: |block_state|::MachineBlockState = resolved_value.state;
             let resident_obligation: u64 = match resident.bounded {
-                true -> state.next_obligation_id,
+                true -> work_state.next_obligation_id,
                 false -> 0u64
             };
             match {
+                !resolved_value.ok -> work_state,
                 value_id == 0u64 || ordering_code == 0u8 || !|storage|::value_scalar(value_type) -> invalid,
                 is_store && (instruction.type_id != |typed_table|::TYPE_UNIT || !wire_ordering_valid_for_store(ordering_code)) -> invalid,
                 !is_store && !|scalar_body|::same_type(value_type, result_scalar) -> invalid,
                 atomic_operation == |lowered_ir|::ATOMIC_OP_SWAP ->
-                    match seal_atomic_resident_write(typed, verdict, resident, raw_value_id, value_id, value_type, state, workspace, arenas) {
+                    match seal_atomic_resident_write(typed, verdict, resident, raw_value_id, value_id, value_type, work_state, workspace, arenas) {
                         false -> invalid,
                         true ->
                             emit_atomic_struct_row(
@@ -671,13 +891,13 @@ machine emit_atomic_store_swap_or_rmw(
                                 resident_obligation,
                                 false,
                                 result_scalar,
-                                state,
+                                work_state,
                                 workspace,
                                 arenas
                             )
                     },
                 is_store ->
-                    match seal_atomic_resident_write(typed, verdict, resident, raw_value_id, value_id, value_type, state, workspace, arenas) {
+                    match seal_atomic_resident_write(typed, verdict, resident, raw_value_id, value_id, value_type, work_state, workspace, arenas) {
                         false -> invalid,
                         true ->
                             emit_atomic_struct_row(
@@ -692,13 +912,13 @@ machine emit_atomic_store_swap_or_rmw(
                                 resident_obligation,
                                 true,
                                 |scalar_body|::unit_result_type(),
-                                state,
+                                work_state,
                                 workspace,
                                 arenas
                             )
                     },
                 rmw_operation != 0u8 ->
-                    match seal_atomic_resident_rmw(typed, verdict, resident, rmw_operation, raw_value_id, value_id, value_type, state, workspace, arenas) {
+                    match seal_atomic_resident_rmw(typed, verdict, resident, rmw_operation, raw_value_id, value_id, value_type, work_state, workspace, arenas) {
                         false -> invalid,
                         true ->
                             emit_atomic_struct_row(
@@ -713,7 +933,7 @@ machine emit_atomic_store_swap_or_rmw(
                                 resident_obligation,
                                 false,
                                 result_scalar,
-                                state,
+                                work_state,
                                 workspace,
                                 arenas
                             )
@@ -731,6 +951,7 @@ machine emit_atomic_compare_exchange(
     program: @|lowered_ir|::LoweredProgram,
     instruction: |lowered_ir|::LoweredInst,
     inst_slot: u64,
+    receiver_id: u64,
     place: |projection|::Place,
     resident: AtomicResidentRange,
     args_start: u64,
@@ -746,43 +967,82 @@ machine emit_atomic_compare_exchange(
         true -> {
             let raw_expected: u32 = |lowered_ir|::args_at(program, args_start + 1u64);
             let raw_replacement: u32 = |lowered_ir|::args_at(program, args_start + 2u64);
-            let expected_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), raw_expected);
-            let replacement_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), raw_replacement);
-            let expected_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), raw_expected);
-            let replacement_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), raw_replacement);
             let success_ord: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 3u64);
             let failure_ord: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 4u64);
             let result_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
-            let resident_obligation: u64 = match resident.bounded {
-                true -> state.next_obligation_id,
-                false -> 0u64
-            };
-            match expected_id != 0u64 && replacement_id != 0u64 && success_ord != 0u8 && failure_ord != 0u8 && wire_ordering_valid_cas_failure(
-                    success_ord,
-                    failure_ord
-                ) && |scalar_body|::same_type(expected_type, replacement_type) && |scalar_body|::same_type(expected_type, result_scalar) {
-                false -> invalid,
-                true ->
-                    match seal_atomic_resident_write(typed, verdict, resident, raw_replacement, replacement_id, replacement_type, state, workspace, arenas) {
-                        false -> invalid,
-                        true ->
-                            emit_atomic_struct_row(
-                                inst_slot,
-                                place,
-                                |extended_operation_encoding|::ATOMIC_EVENT_COMPARE_EXCHANGE,
-                                0u8,
-                                expected_id,
-                                replacement_id,
-                                success_ord,
-                                failure_ord,
-                                resident_obligation,
-                                false,
-                                result_scalar,
-                                state,
-                                workspace,
-                                arenas
-                            )
+            let resolved_expected: AtomicScalarOperand = resolve_atomic_scalar_operand(
+                typed,
+                verdict,
+                program,
+                receiver_id,
+                raw_expected,
+                inst_slot,
+                result_scalar,
+                state,
+                workspace,
+                arenas
+            );
+            match !resolved_expected.ok {
+                true -> resolved_expected.state,
+                false -> {
+                    let resolved_replacement: AtomicScalarOperand = resolve_atomic_scalar_operand(
+                        typed,
+                        verdict,
+                        program,
+                        receiver_id,
+                        raw_replacement,
+                        inst_slot,
+                        result_scalar,
+                        resolved_expected.state,
+                        workspace,
+                        arenas
+                    );
+                    let expected_id: u64 = resolved_expected.value_id;
+                    let replacement_id: u64 = resolved_replacement.value_id;
+                    let expected_type: |scalar_body|::ScalarType = resolved_expected.value_type;
+                    let replacement_type: |scalar_body|::ScalarType = resolved_replacement.value_type;
+                    let work_state: |block_state|::MachineBlockState = resolved_replacement.state;
+                    let resident_obligation: u64 = match resident.bounded {
+                        true -> work_state.next_obligation_id,
+                        false -> 0u64
+                    };
+                    match {
+                        !resolved_replacement.ok -> work_state,
+                        expected_id == 0u64 || replacement_id == 0u64 || success_ord == 0u8 || failure_ord == 0u8 || !wire_ordering_valid_cas_failure(success_ord, failure_ord) || !|scalar_body|::same_type(expected_type, replacement_type) || !|scalar_body|::same_type(expected_type, result_scalar) ->
+                            invalid,
+                        _ ->
+                            match seal_atomic_resident_write(
+                                    typed,
+                                    verdict,
+                                    resident,
+                                    raw_replacement,
+                                    replacement_id,
+                                    replacement_type,
+                                    work_state,
+                                    workspace,
+                                    arenas
+                                ) {
+                                false -> invalid,
+                                true ->
+                                    emit_atomic_struct_row(
+                                        inst_slot,
+                                        place,
+                                        |extended_operation_encoding|::ATOMIC_EVENT_COMPARE_EXCHANGE,
+                                        0u8,
+                                        expected_id,
+                                        replacement_id,
+                                        success_ord,
+                                        failure_ord,
+                                        resident_obligation,
+                                        false,
+                                        result_scalar,
+                                        work_state,
+                                        workspace,
+                                        arenas
+                                    )
+                            }
                     }
+                }
             }
         }
     };
@@ -796,6 +1056,7 @@ machine emit_atomic_compare_exchange_once(
     program: @|lowered_ir|::LoweredProgram,
     instruction: |lowered_ir|::LoweredInst,
     inst_slot: u64,
+    receiver_id: u64,
     place: |projection|::Place,
     resident: AtomicResidentRange,
     args_start: u64,
@@ -811,129 +1072,155 @@ machine emit_atomic_compare_exchange_once(
         true -> {
             let raw_expected: u32 = |lowered_ir|::args_at(program, args_start + 1u64);
             let raw_replacement: u32 = |lowered_ir|::args_at(program, args_start + 2u64);
-            let expected_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), raw_expected);
-            let replacement_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), raw_replacement);
-            let expected_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), raw_expected);
-            let replacement_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), raw_replacement);
             let success_ord: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 3u64);
             let failure_ord: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 4u64);
             let result_type_id: u32 = instruction.type_id as u32;
-            let resident_obligation: u64 = match resident.bounded {
-                true -> state.next_obligation_id,
-                false -> 0u64
-            };
-            match expected_id != 0u64 && replacement_id != 0u64 && |storage|::value_scalar(expected_type) && |scalar_body|::same_type(
-                    expected_type,
-                    replacement_type
-                ) && success_ord != 0u8 && failure_ord != 0u8 && wire_ordering_valid_cas_failure(success_ord, failure_ord) && |projection|::nominal(
-                    @typed.pool,
-                    result_type_id
-                ) {
-                false -> invalid,
-                true ->
-                    match |storage|::declare(resolved, typed, program, result_type_id, false, @mutable arenas.storage_types, @mutable workspace.input) {
-                        |storage|::Declaration::Unsupported -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
-                        |storage|::Declaration::Full -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-                        |storage|::Declaration::Ready { id as result_storage_id } -> {
-                            let variant_id: u64 = compare_exchange_once_variant_id(
-                                typed,
-                                program,
-                                @workspace.input,
-                                result_type_id,
-                                result_storage_id,
-                                expected_type
-                            );
-                            match variant_id == 0u64 || !seal_atomic_resident_write(
-                                    typed,
-                                    verdict,
-                                    resident,
-                                    raw_replacement,
-                                    replacement_id,
-                                    replacement_type,
-                                    state,
-                                    workspace,
-                                    arenas
-                                ) {
-                                true -> invalid,
-                                false -> {
-                                    let path_start: u64 = |index_evidence|::operand(@mutable workspace.input, place.first_seg, place.seg_count);
-                                    match path_start >= workspace.input.path_segs.length || path_start > 4294967295u64 {
-                                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+            let resolved_expected: AtomicScalarOperand = resolve_atomic_scalar_operand(
+                typed,
+                verdict,
+                program,
+                receiver_id,
+                raw_expected,
+                inst_slot,
+                |scalar_body|::unknown_type(),
+                state,
+                workspace,
+                arenas
+            );
+            match !resolved_expected.ok {
+                true -> resolved_expected.state,
+                false -> {
+                    let resolved_replacement: AtomicScalarOperand = resolve_atomic_scalar_operand(
+                        typed,
+                        verdict,
+                        program,
+                        receiver_id,
+                        raw_replacement,
+                        inst_slot,
+                        resolved_expected.value_type,
+                        resolved_expected.state,
+                        workspace,
+                        arenas
+                    );
+                    let expected_id: u64 = resolved_expected.value_id;
+                    let replacement_id: u64 = resolved_replacement.value_id;
+                    let expected_type: |scalar_body|::ScalarType = resolved_expected.value_type;
+                    let replacement_type: |scalar_body|::ScalarType = resolved_replacement.value_type;
+                    let work_state: |block_state|::MachineBlockState = resolved_replacement.state;
+                    let resident_obligation: u64 = match resident.bounded {
+                        true -> work_state.next_obligation_id,
+                        false -> 0u64
+                    };
+                    match {
+                        !resolved_replacement.ok -> work_state,
+                        expected_id == 0u64 || replacement_id == 0u64 || !|storage|::value_scalar(expected_type) || !|scalar_body|::same_type(expected_type, replacement_type) || success_ord == 0u8 || failure_ord == 0u8 || !wire_ordering_valid_cas_failure(success_ord, failure_ord) || !|projection|::nominal(@typed.pool, result_type_id) ->
+                            invalid,
+                        _ ->
+                            match |storage|::declare(resolved, typed, program, result_type_id, false, @mutable arenas.storage_types, @mutable workspace.input) {
+                                |storage|::Declaration::Unsupported -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
+                                |storage|::Declaration::Full -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                |storage|::Declaration::Ready { id as result_storage_id } -> {
+                                    let outcome_match: OnceOutcomeMatch = match_single_attempt_outcome(
+                                        typed,
+                                        program,
+                                        @workspace.input,
+                                        result_type_id,
+                                        result_storage_id,
+                                        expected_type
+                                    );
+                                    match outcome_match.variant_id == 0u64 || !seal_atomic_resident_write(
+                                            typed,
+                                            verdict,
+                                            resident,
+                                            raw_replacement,
+                                            replacement_id,
+                                            replacement_type,
+                                            work_state,
+                                            workspace,
+                                            arenas
+                                        ) {
+                                        true -> invalid,
                                         false -> {
-                                            let init_base: u64 = workspace.input.record_field_init_count;
-                                            let result_place_id: u64 = |canonical_publish|::push_constructor(
-                                                @mutable workspace.input,
-                                                state.next_op_id,
-                                                result_storage_id,
-                                                variant_id,
-                                                init_base,
-                                                0u64
-                                            );
-                                            match result_place_id == 0u64 {
-                                                true ->
-                                                    match workspace.input.exhausted {
-                                                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-                                                        false -> invalid
-                                                    },
+                                            let path_start: u64 = |index_evidence|::operand(@mutable workspace.input, place.first_seg, place.seg_count);
+                                            match path_start >= workspace.input.path_segs.length || path_start > 4294967295u64 {
+                                                true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                                                 false -> {
-                                                    let struct_slot: u64 = workspace.input.struct_op_count -| 1u64;
-                                                    let result_slot: u64 = workspace.input.struct_op_result_count -| 1u64;
-                                                    let op_tag: u8 = match resident_obligation != 0u64 {
-                                                        true -> |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED,
-                                                        false -> |extended_operation_encoding|::OP_ATOMIC_ACCESS
-                                                    };
-                                                    match struct_slot >= workspace.input.struct_ops.length || result_slot >= workspace.input.struct_op_results.length
-                                                            || result_slot > 4294967295u64 {
-                                                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                                    let init_base: u64 = workspace.input.record_field_init_count;
+                                                    let result_place_id: u64 = |canonical_publish|::push_constructor(
+                                                        @mutable workspace.input,
+                                                        work_state.next_op_id,
+                                                        result_storage_id,
+                                                        outcome_match.variant_id,
+                                                        init_base,
+                                                        0u64
+                                                    );
+                                                    match result_place_id == 0u64 {
+                                                        true ->
+                                                            match workspace.input.exhausted {
+                                                                true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                                                false -> invalid
+                                                            },
                                                         false -> {
-                                                            workspace.input.struct_ops[struct_slot] = |canonical_publish|::PublishedStructOp {
-                                                                op_tag: op_tag,
-                                                                result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
-                                                                result_idx: result_slot as u32,
-                                                                sub_tag: ATOMIC_EVENT_COMPARE_EXCHANGE_ONCE,
-                                                                id_a: place.id,
-                                                                id_b: expected_id,
-                                                                id_c: replacement_id,
-                                                                id_d: resident_obligation,
-                                                                first_a: path_start as u32,
-                                                                count_a: place.seg_count,
-                                                                first_b: pack_atomic_meta(success_ord, failure_ord, NO_RMW_OP),
-                                                                count_b: pack_once_custody(
-                                                                    ATOMIC_ATTEMPT_SINGLE_ATTEMPT,
-                                                                    ATOMIC_OBSERVATION_OBSERVING,
-                                                                    ATOMIC_OUTCOME_COMPARE_EXCHANGE_ONCE
-                                                                ),
-                                                                ..
+                                                            let struct_slot: u64 = workspace.input.struct_op_count -| 1u64;
+                                                            let result_slot: u64 = workspace.input.struct_op_result_count -| 1u64;
+                                                            let op_tag: u8 = match resident_obligation != 0u64 {
+                                                                true -> |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED,
+                                                                false -> |extended_operation_encoding|::OP_ATOMIC_ACCESS
                                                             };
-                                                            match place.id > 0u64 && place.id <= arenas.block.changed_homes.length {
-                                                                true -> {
-                                                                    let changes: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes);
-                                                                    changes[place.id - 1u64] = true;
-                                                                },
-                                                                false -> {}
-                                                            };
-                                                            |arenas_mod|::set_value_places(
-                                                                arenas,
-                                                                inst_slot,
-                                                                |projection|::Place {
-                                                                    id: result_place_id,
-                                                                    storage: result_storage_id,
-                                                                    access: |declaration|::ACCESS_OWNED,
-                                                                    ..
+                                                            match struct_slot >= workspace.input.struct_ops.length || result_slot >= workspace.input.struct_op_results.length
+                                                                    || result_slot > 4294967295u64 {
+                                                                true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                                                false -> {
+                                                                    workspace.input.struct_ops[struct_slot] = |canonical_publish|::PublishedStructOp {
+                                                                        op_tag: op_tag,
+                                                                        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+                                                                        result_idx: result_slot as u32,
+                                                                        sub_tag: ATOMIC_EVENT_COMPARE_EXCHANGE_ONCE,
+                                                                        id_a: place.id,
+                                                                        id_b: expected_id,
+                                                                        id_c: replacement_id,
+                                                                        id_d: resident_obligation,
+                                                                        first_a: path_start as u32,
+                                                                        count_a: place.seg_count,
+                                                                        first_b: pack_atomic_meta(success_ord, failure_ord, NO_RMW_OP),
+                                                                        count_b: pack_once_custody(
+                                                                            ATOMIC_ATTEMPT_SINGLE_ATTEMPT,
+                                                                            outcome_match.observation,
+                                                                            outcome_match.outcome_identity
+                                                                        ),
+                                                                        ..
+                                                                    };
+                                                                    match place.id > 0u64 && place.id <= arenas.block.changed_homes.length {
+                                                                        true -> {
+                                                                            let changes: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes);
+                                                                            changes[place.id - 1u64] = true;
+                                                                        },
+                                                                        false -> {}
+                                                                    };
+                                                                    |arenas_mod|::set_value_places(
+                                                                        arenas,
+                                                                        inst_slot,
+                                                                        |projection|::Place {
+                                                                            id: result_place_id,
+                                                                            storage: result_storage_id,
+                                                                            access: |declaration|::ACCESS_OWNED,
+                                                                            ..
+                                                                        }
+                                                                    );
+                                                                    mutable next: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+                                                                        work_state,
+                                                                        |block_state|::increment_u64_clamped(work_state.next_op_id),
+                                                                        work_state.next_value_id
+                                                                    );
+                                                                    match resident_obligation != 0u64 {
+                                                                        true -> {
+                                                                            next.next_obligation_id = |block_state|::increment_u64_clamped(work_state.next_obligation_id);
+                                                                        },
+                                                                        false -> {}
+                                                                    };
+                                                                    next
                                                                 }
-                                                            );
-                                                            mutable next: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
-                                                                state,
-                                                                |block_state|::increment_u64_clamped(state.next_op_id),
-                                                                state.next_value_id
-                                                            );
-                                                            match resident_obligation != 0u64 {
-                                                                true -> {
-                                                                    next.next_obligation_id = |block_state|::increment_u64_clamped(state.next_obligation_id);
-                                                                },
-                                                                false -> {}
-                                                            };
-                                                            next
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -942,8 +1229,8 @@ machine emit_atomic_compare_exchange_once(
                                     }
                                 }
                             }
-                        }
                     }
+                }
             }
         }
     };
@@ -1002,6 +1289,7 @@ public machine emit_atomic_op(
                                         program,
                                         instruction,
                                         inst_slot,
+                                        receiver_id,
                                         place,
                                         resident,
                                         arguments_start,
@@ -1018,6 +1306,7 @@ public machine emit_atomic_op(
                                         program,
                                         instruction,
                                         inst_slot,
+                                        receiver_id,
                                         place,
                                         resident,
                                         arguments_start,
@@ -1033,6 +1322,7 @@ public machine emit_atomic_op(
                                         program,
                                         instruction,
                                         inst_slot,
+                                        receiver_id,
                                         place,
                                         resident,
                                         arguments_start,

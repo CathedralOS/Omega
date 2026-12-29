@@ -166,15 +166,15 @@ machine validate_fixed_array(
                             match {
                                 array.multiplicity != result.multiplicity || element.multiplicity != result.multiplicity -> false,
                                 sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_ARRAY -> {
-                                    let shared_byte_element: bool8 = element.shape_tag == |stype|::TAG_BYTE_SEQUENCE && |canon|::valid_borrowed_byte_view(element)
-                                        && element.target_access == |decl_tags|::ACCESS_SHARED_BORROW;
-                                    let expected_element_access: u8 = match shared_byte_element {
-                                        true -> |decl_tags|::ACCESS_SHARED_BORROW,
+                                    let borrowed_byte_element: bool8 = element.shape_tag == |stype|::TAG_BYTE_SEQUENCE && |canon|::valid_borrowed_byte_view(element)
+                                        && (element.target_access == |decl_tags|::ACCESS_SHARED_BORROW || element.target_access == |decl_tags|::ACCESS_MUTABLE_BORROW);
+                                    let expected_element_access: u8 = match borrowed_byte_element {
+                                        true -> element.target_access,
                                         false -> |decl_tags|::ACCESS_OWNED
                                     };
                                     home && (unrestricted || |canon|::affine_record_array(array, element)) && result.qual_count == 0 && result.proj_qual_count == 0
                                         && array.array_length == count && (element.shape_tag == |stype|::TAG_RECORD_PACKED || element.shape_tag == |stype|::TAG_SUM
-                                        || element.shape_tag == |stype|::TAG_FIXED_ARRAY || shared_byte_element) && !element.owns_linear_claim
+                                        || element.shape_tag == |stype|::TAG_FIXED_ARRAY || borrowed_byte_element) && !element.owns_linear_claim
                                         && element.no_code_affine_cleanup && element.descriptor_cleanup && structural_elements(
                                         input,
                                         owner,
