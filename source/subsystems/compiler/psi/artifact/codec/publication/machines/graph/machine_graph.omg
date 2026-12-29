@@ -984,7 +984,8 @@ machine block_ext_has_invoke_obligations(
         false -> false,
         true -> {
             let idx: u64 = find_block_ext_for_slot(input, spec, block_slot);
-            idx < input.block_ext_count && idx < input.block_exts.length && input.block_exts[idx].term_kind == |twire|::TAG_INVOKE_NO_NORMAL && input.block_exts[idx].invoke_obligation_count != 0u32
+            idx < input.block_ext_count && idx < input.block_exts.length && input.block_exts[idx].term_kind == |twire|::TAG_INVOKE_NO_NORMAL && (input.block_exts[idx].invoke_obligation_count != 0u32
+                || input.block_exts[idx].invoke_crash_mask != 0u8)
         }
     };
     outcome
