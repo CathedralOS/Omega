@@ -421,6 +421,17 @@ public machine reset(
     pending.count = 0u64;
 }
 
+public machine pending_tables_reset(
+    tables: @mutable PendingTables
+)
+    reaches none
+{
+    reset(@mutable tables.roots);
+    reset(@mutable tables.providers);
+    reset(@mutable tables.groups);
+    reset(@mutable tables.native);
+}
+
 machine find_pending_entry(
     pending: @Pending,
     slot: u64

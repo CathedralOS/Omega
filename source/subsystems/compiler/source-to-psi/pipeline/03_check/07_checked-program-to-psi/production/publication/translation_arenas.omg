@@ -1224,3 +1224,50 @@ public machine begin_wave(
         count
     ) && |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable arenas.block.projections, count)
 }
+
+// Discard partial wave state before retrying `translate_wave` with grown
+// input arenas. Entries declared before the wave (`id <= preserved_types`
+// and `calls[..preserved_calls]`) remain intact.
+public machine rollback_wave(
+    arenas: @mutable Stage07TranslationArenas,
+    preserved_types: u64,
+    preserved_calls: u64,
+    place_slots: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |storage|::rollback_ids(@mutable arenas.storage_types, preserved_types);
+    |roots|::pending_tables_reset(@mutable arenas.pending);
+    |dynamic_buffer|::truncate::<CallSite>(@mutable arenas.block.calls, preserved_calls);
+    match arenas.block.block_byte_values_dirty {
+        true -> {
+            zero_u64_slice(|dynamic_buffer|::as_mut_slice::<u64>(@mutable arenas.block.block_byte_values), 0u64);
+            arenas.block.block_byte_values_dirty = false;
+        },
+        false -> {}
+    };
+    let local_len: u64 = arenas.last_storage_use.length;
+    |dynamic_buffer|::clear::<u32>(@mutable arenas.last_storage_use);
+    |dynamic_buffer|::clear::<bool8>(@mutable arenas.block.changed_homes);
+    let resized: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable arenas.last_storage_use, local_len) && |dynamic_buffer|::resize_zeroed_in_place::<bool8>(
+        @mutable arenas.block.changed_homes,
+        place_slots
+    );
+    resized
+
+    machine zero_u64_slice(
+        slots: @mutable [u64],
+        index: u64
+    )
+        requires index <= slots.length
+        terminates by slots.length - index
+    {
+        match index < slots.length {
+            true -> {
+                slots[index] = 0u64;
+                zero_u64_slice(slots, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
