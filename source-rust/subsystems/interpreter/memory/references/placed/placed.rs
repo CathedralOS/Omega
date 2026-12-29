@@ -74,7 +74,9 @@ impl AccessReference {
         width: u16,
     ) -> Result<(), TerminalInterpretError> {
         use crate::storage_access::AccessAuthorization;
-        use access_vocabulary::{AccessOperation, BorrowPolarity, ObservationModel};
+        use access_vocabulary::{
+            AccessOperation, ObservationModel, extent_contracts::LoanPolarity,
+        };
         use terminal_psi::TerminalAccessorKind;
 
         let event = match kind {
@@ -84,8 +86,8 @@ impl AccessReference {
             TerminalAccessorKind::Swap => AccessOperation::Swap,
         };
         let source_borrow = match self.access {
-            StructuralAccess::MutableBorrow => BorrowPolarity::Exclusive,
-            StructuralAccess::SharedBorrow => BorrowPolarity::Shared,
+            StructuralAccess::MutableBorrow => LoanPolarity::Exclusive,
+            StructuralAccess::SharedBorrow => LoanPolarity::Shared,
             StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow => return Err(malformed()),
         };
         let access = plan.placement.access();

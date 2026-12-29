@@ -5,8 +5,8 @@
 // companion against the emitted `TerminalModule`: it checks declaration uniqueness, validates
 // every question's lexical owner and reference shape, and enforces 1:1 physical coverage
 // between the module's emitted calls, owned cleanup actions, descriptor constructions, and
-// folded-call head edges against `packet.joins`. `admit_selection_questions` and
-// `admit_selection_questions_with_consent` then enforce package-edge dependency policy
+// folded-call head edges against `packet.joins`.
+// `admit_selection_questions_with_consent` then enforces package-edge dependency policy
 // (`SelectionAuthorities`) per question's `Build` or `Product` purpose, admitting exact
 // `InvocationSelectionConsent` only for unowned user Build source within an invocation-scoped
 // module. `ProductSchemaCustody` indexes Product schema declaration owners for calling-policy
@@ -1266,34 +1266,6 @@ fn contains_sorted_question_id(ids: &[SelectionQuestionId], target: SelectionQue
         return false;
     }
     ids[1..last_index].binary_search(&target).is_ok()
-}
-
-enum AbsentInvocationConsent {}
-
-impl InvocationSelectionConsent for AbsentInvocationConsent {
-    fn allows_question(
-        &self,
-        _artifact: terminal_codec::TerminalExecutionView<'_>,
-        _question: SelectionQuestionId,
-    ) -> bool {
-        match *self {}
-    }
-}
-
-pub fn admit_selection_questions<A: DeclarationSelectionAuthority + ?Sized>(
-    module: &TerminalModule,
-    packet: &SelectionQuestions,
-    authorities: &SelectionAuthorities<'_, A>,
-) -> Result<(), String> {
-    admit_questions(
-        module,
-        packet,
-        authorities,
-        None::<(
-            terminal_codec::TerminalExecutionView<'_>,
-            &AbsentInvocationConsent,
-        )>,
-    )
 }
 
 /// Admit the source-issued companion with exact invocation consent. Package

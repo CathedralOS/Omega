@@ -2,8 +2,7 @@
 
 use language_core::atomic::{AtomicOrderingPlan, MemoryOrdering};
 
-/// Access plans name borrows with the same polarity the extent loan carries.
-pub type BorrowPolarity = crate::extent_contracts::LoanPolarity;
+use crate::extent_contracts::LoanPolarity;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AccessOperation {
@@ -38,12 +37,12 @@ impl AccessOperation {
         }
     }
 
-    pub const fn receiver_polarity(self) -> BorrowPolarity {
+    pub const fn receiver_polarity(self) -> LoanPolarity {
         match self {
-            Self::Read => BorrowPolarity::Shared,
+            Self::Read => LoanPolarity::Shared,
             Self::Atomic(operation) => operation.receiver_polarity(),
             Self::Take | Self::Write | Self::Swap | Self::CompoundMutation => {
-                BorrowPolarity::Exclusive
+                LoanPolarity::Exclusive
             }
         }
     }
@@ -76,8 +75,8 @@ pub enum AtomicAccessOperation {
 impl AtomicAccessOperation {
     // Atomics coordinate concurrent access via memory ordering rather than exclusive borrows,
     // so every atomic operation operates through a shared receiver.
-    pub const fn receiver_polarity(self) -> BorrowPolarity {
-        BorrowPolarity::Shared
+    pub const fn receiver_polarity(self) -> LoanPolarity {
+        LoanPolarity::Shared
     }
 
     pub const fn single_attempt(

@@ -8,10 +8,10 @@ mod field_regions {
         validate_resource_profile,
     };
     use access_vocabulary::{
-        AccessExposure, AccessOperation, AccessPermissions, AtomicCapability, BorrowPolarity,
-        BoundaryReach, ExternalCapability, ExternalRead, ExternalReadBehavior, FieldAccess,
-        ObservationModel, PeerWritability, ResourceProfile, ResourceRegion, StableCapability,
-        TransferRule,
+        AccessExposure, AccessOperation, AccessPermissions, AtomicCapability, BoundaryReach,
+        ExternalCapability, ExternalRead, ExternalReadBehavior, FieldAccess, ObservationModel,
+        PeerWritability, ResourceProfile, ResourceRegion, StableCapability, TransferRule,
+        extent_contracts::LoanPolarity,
     };
     use layout_plans::LayoutPlacementReport;
     use layout_plans::test_support::{layout_field_entry, layout_report};
@@ -169,8 +169,8 @@ mod field_regions {
                 key,
                 8,
                 64,
-                BorrowPolarity::Shared,
-                BorrowPolarity::Shared,
+                LoanPolarity::Shared,
+                LoanPolarity::Shared,
                 AccessOperation::Read,
             )
             .unwrap();
@@ -181,8 +181,8 @@ mod field_regions {
                     key,
                     8,
                     32,
-                    BorrowPolarity::Shared,
-                    BorrowPolarity::Shared,
+                    LoanPolarity::Shared,
+                    LoanPolarity::Shared,
                     AccessOperation::Read
                 )
                 .is_err()
@@ -236,8 +236,8 @@ mod field_regions {
                 .access()
                 .authorize(
                     key,
-                    BorrowPolarity::Exclusive,
-                    BorrowPolarity::Exclusive,
+                    LoanPolarity::Exclusive,
+                    LoanPolarity::Exclusive,
                     operation,
                 )
                 .expect_err("a structural region is not a primitive event");
@@ -476,8 +476,8 @@ mod plan_validation {
         AccessFieldEntry, AccessFields, validate_access_fields, validate_placement,
     };
     use access_vocabulary::{
-        AccessExposure, AccessOperation, AtomicPermissions, BorrowPolarity, BoundaryReach,
-        BoundaryServiceReachId, ExternalRead, FieldAccess, ObservationModel,
+        AccessExposure, AccessOperation, AtomicPermissions, BoundaryReach, BoundaryServiceReachId,
+        ExternalRead, FieldAccess, ObservationModel, extent_contracts::LoanPolarity,
     };
     use layout_plans::test_support::{layout_field_entry, layout_report};
     use layout_plans::{LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport};
@@ -506,8 +506,8 @@ mod plan_validation {
             validated
                 .authorize(
                     field_key(&validated, "status"),
-                    BorrowPolarity::Shared,
-                    BorrowPolarity::Shared,
+                    LoanPolarity::Shared,
+                    LoanPolarity::Shared,
                     AccessOperation::Read,
                 )
                 .is_err()

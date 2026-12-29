@@ -60,26 +60,6 @@ impl AdmittedCompilerEvaluation {
     }
 }
 
-/// Grants permission to select unowned source inside one private evaluation;
-/// does not confer ownership, package dependencies, or execution rights.
-pub trait InvocationSourceSelection {
-    fn allows_selection(
-        &self,
-        artifact: terminal_codec::TerminalExecutionView<'_>,
-        requester: Option<ProofDeclarationId>,
-        declaration: ProofDeclarationId,
-    ) -> bool;
-
-    fn allows_supplied_library(
-        &self,
-        _artifact: terminal_codec::TerminalExecutionView<'_>,
-        _requester: Option<ProofDeclarationId>,
-        _declaration: ProofDeclarationId,
-    ) -> bool {
-        false
-    }
-}
-
 pub fn admit_compiler_evaluation<'code, 'target>(
     artifact: impl Into<terminal_codec::TerminalExecutionView<'code>>,
     target: impl Into<Option<&'target str>>,
@@ -87,20 +67,6 @@ pub fn admit_compiler_evaluation<'code, 'target>(
     providers: AdmittedProviderSelections,
     requester: DeclarationCustody,
     authority: Option<&PackageDeclarationScope>,
-) -> Result<AdmittedCompilerEvaluation, String> {
-    admit_compiler_evaluation_with_source_consent(
-        artifact, target, root, providers, requester, authority, None,
-    )
-}
-
-pub fn admit_compiler_evaluation_with_source_consent<'code, 'target>(
-    artifact: impl Into<terminal_codec::TerminalExecutionView<'code>>,
-    target: impl Into<Option<&'target str>>,
-    root: ProofDeclarationId,
-    providers: AdmittedProviderSelections,
-    requester: DeclarationCustody,
-    authority: Option<&PackageDeclarationScope>,
-    source_consent: Option<&dyn InvocationSourceSelection>,
 ) -> Result<AdmittedCompilerEvaluation, String> {
     let artifact = artifact.into();
     let target = target.into();
@@ -132,14 +98,7 @@ pub fn admit_compiler_evaluation_with_source_consent<'code, 'target>(
         root,
         requester,
         authority,
-        |(requester, owner, _)| {
-            require_invocation_selection(
-                requester,
-                owner,
-                authority,
-                source_consent.map(|consent| (artifact, consent)),
-            )
-        },
+        |(requester, owner, _)| require_selection(requester.0, owner.0, authority),
     )
     .err();
     invocation.require_hermetic(scope, &root_facts.name, selection_violation.as_deref())?;
@@ -684,7 +643,7 @@ fn declaration_admission_preserves_authority_without_a_pure_effect_floor() {
             root,
             DeclarationCustody::Package(package),
             None,
-            |(from, to, _)| require_invocation_selection(from, to, None, None),
+            |(from, to, _)| require_selection(from.0, to.0, None),
         )
     };
     assert!(check(Ok(facts.clone())).is_ok());
@@ -723,36 +682,6 @@ fn declaration_admission_preserves_authority_without_a_pure_effect_floor() {
             .require_hermetic(&scope_for(Ok(facts)), "build", None)
             .is_err()
     );
-}
-
-fn require_invocation_selection(
-    requester: (DeclarationCustody, Option<ProofDeclarationId>),
-    owner: (DeclarationCustody, ProofDeclarationId),
-    authority: Option<&PackageDeclarationScope>,
-    source_consent: Option<(
-        terminal_codec::TerminalExecutionView<'_>,
-        &dyn InvocationSourceSelection,
-    )>,
-) -> Result<(), String> {
-    if requester.0 == DeclarationCustody::UnownedUser
-        && source_consent.is_some_and(|(artifact, consent)| {
-            artifact.module().identities.invocation_scope().is_some()
-                && match owner.0 {
-                    DeclarationCustody::UnownedUser => {
-                        consent.allows_selection(artifact, requester.1, owner.1)
-                    }
-                    DeclarationCustody::Package(_) => {
-                        consent.allows_supplied_library(artifact, requester.1, owner.1)
-                    }
-                    DeclarationCustody::Toolchain
-                    | DeclarationCustody::ToolchainContract
-                    | DeclarationCustody::Missing => false,
-                }
-        })
-    {
-        return Ok(());
-    }
-    require_selection(requester.0, owner.0, authority)
 }
 
 // Endpoint checks handle small or boundary-hit slices before binary search.
