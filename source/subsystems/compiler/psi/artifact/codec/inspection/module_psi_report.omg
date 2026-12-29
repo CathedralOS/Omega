@@ -1319,10 +1319,9 @@ machine finish_reopen_inspection(
     callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
     boundary_envelopes: @[|callable_contract|::OptionalEnvelopeRow],
     machine_rows: @[|catalog|::MachineEntryRow],
-    inspected: |module_inspection|::ModuleInspection,
-    allow_retry: bool8
-) -> ReopenTierOutcome {
-    let outcome: ReopenTierOutcome = match inspected {
+    inspected: |module_inspection|::ModuleInspection
+) -> ReopenedPublication {
+    let outcome: ReopenedPublication = match inspected {
         |module_inspection|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let byte_length: u64 = summary.sections.semantic_len;
@@ -1335,45 +1334,34 @@ machine finish_reopen_inspection(
                 program_fingerprint: summary.identity.program_fingerprint
             };
             match {
-                summary.sections.marker != |envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER || !summary.sections.has_publication ->
-                    ReopenTierOutcome::Done { result: ReopenedPublication::Refused },
+                summary.sections.marker != |envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER || !summary.sections.has_publication -> ReopenedPublication::Refused,
                 summary.expanded_length > scratch.tables.expanded.bytes.length || start > bytes.length || byte_length == 0 || byte_length > bytes.length - start ->
-                    ReopenTierOutcome::Done { result: ReopenedPublication::Refused },
-                entry == 0 || selected != entry || summary.counts.machine_count != machines -> ReopenTierOutcome::Done { result: ReopenedPublication::Refused },
+                    ReopenedPublication::Refused,
+                entry == 0 || selected != entry || summary.counts.machine_count != machines -> ReopenedPublication::Refused,
                 !|closed|::psi_identity_eq(@identity, expected) || !uninstalled_declarations(@scratch.tables.expanded.bytes[..summary.expanded_length], boundary_machines, boundary_envelopes, @summary.counts) ->
-                    ReopenTierOutcome::Done { result: ReopenedPublication::Refused },
-                summary.counts.service_count != services || summary.counts.boundary_machine_count != requirements ->
-                    ReopenTierOutcome::Done { result: ReopenedPublication::Refused },
-                summary.counts.provider_candidate_count != candidates || (candidates != 0 && requirements == 0) ->
-                    ReopenTierOutcome::Done { result: ReopenedPublication::Refused },
+                    ReopenedPublication::Refused,
+                summary.counts.service_count != services || summary.counts.boundary_machine_count != requirements -> ReopenedPublication::Refused,
+                summary.counts.provider_candidate_count != candidates || (candidates != 0 && requirements == 0) -> ReopenedPublication::Refused,
                 summary.counts.provider_selection_count != selections || (selections != 0 && summary.counts.service_schema_count == 0) ->
-                    ReopenTierOutcome::Done { result: ReopenedPublication::Refused },
+                    ReopenedPublication::Refused,
                 services != 0 || requirements != 0 || selections != 0 -> {
                     let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0 };
                     let work: |closed|::LoadAccount = |closed|::LoadAccount { limit: summary.work.limit, used: summary.work.used };
-                    ReopenTierOutcome::Done {
-                        result: ReopenedPublication::Checked {
-                            module: |closed|::closed_received(identity, scope, start, byte_length, work, false)
-                        }
+                    ReopenedPublication::Checked {
+                        module: |closed|::closed_received(identity, scope, start, byte_length, work, false)
                     }
                 },
                 !matches_sync_obligation_count(@scratch.tables.expanded.bytes[..summary.expanded_length], @summary, callable_descriptors, machine_rows, 0) ->
-                    ReopenTierOutcome::Done { result: ReopenedPublication::Refused },
+                    ReopenedPublication::Refused,
                 _ -> {
                     let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
-                    ReopenTierOutcome::Done {
-                        result: ReopenedPublication::Checked {
-                            module: |closed|::closed_local(identity, scope, start, byte_length)
-                        }
+                    ReopenedPublication::Checked {
+                        module: |closed|::closed_local(identity, scope, start, byte_length)
                     }
                 }
             }
         },
-        _ ->
-            match allow_retry && needs_larger_report_tier(@inspected) {
-                true -> ReopenTierOutcome::Retry,
-                false -> ReopenTierOutcome::Done { result: ReopenedPublication::Refused }
-            }
+        _ -> ReopenedPublication::Refused
     };
     outcome
 }
@@ -1413,23 +1401,29 @@ machine reopen_publication_body(
         machine_rows,
         native_layouts
     );
-    finish_reopen_inspection(
-        bytes,
-        expected,
-        entry,
-        machines,
-        services,
-        requirements,
-        candidates,
-        selections,
-        @($scratch),
-        @boundary_machines[..],
-        @callable_descriptors[..],
-        @boundary_envelopes[..],
-        @machine_rows[..],
-        inspected,
-        allow_retry
-    )
+    let outcome: ReopenTierOutcome = match allow_retry && needs_larger_report_tier(@inspected) {
+        true -> ReopenTierOutcome::Retry,
+        false ->
+            ReopenTierOutcome::Done {
+                result: finish_reopen_inspection(
+                    bytes,
+                    expected,
+                    entry,
+                    machines,
+                    services,
+                    requirements,
+                    candidates,
+                    selections,
+                    @($scratch),
+                    @boundary_machines[..],
+                    @callable_descriptors[..],
+                    @boundary_envelopes[..],
+                    @machine_rows[..],
+                    inspected
+                )
+            }
+    };
+    outcome
 }
 
 machine reopen_publication_small(
@@ -1577,191 +1571,8 @@ public data ReopenLargeScratch {
     close_read: |module_inspection|::CloseReadLargeScratch;
 }
 
-machine reopen_publication_body_with_large(
-    bytes: @[u8],
-    expected: @|closed|::TerminalPsiIdentity,
-    entry: u64,
-    machines: u64,
-    services: u64,
-    requirements: u64,
-    candidates: u64,
-    selections: u64,
-    scratch: @mutable ReopenWorkspace,
-    identities: @mutable [|prefix|::IdentitySlot],
-    structural_types: @mutable [|structural|::StructuralRow],
-    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
-    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
-    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
-    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
-    machine_rows: @mutable [|catalog|::MachineEntryRow],
-    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
-    close_read_large: @mutable |module_inspection|::CloseReadLargeScratch,
-    allow_retry: bool8
-) -> ReopenTierOutcome {
-    let inspected: |module_inspection|::ModuleInspection = |module_inspection|::read_with_large_scratch(
-        bytes,
-        |closed|::default_load_limits(),
-        identities,
-        @mutable scratch.declarations[..],
-        @mutable scratch.metadata,
-        @mutable scratch.tables,
-        structural_types,
-        boundary_machines,
-        calling_abi_signatures,
-        callable_descriptors,
-        boundary_envelopes,
-        machine_rows,
-        native_layouts,
-        close_read_large
-    );
-    finish_reopen_inspection(
-        bytes,
-        expected,
-        entry,
-        machines,
-        services,
-        requirements,
-        candidates,
-        selections,
-        @($scratch),
-        @boundary_machines[..],
-        @callable_descriptors[..],
-        @boundary_envelopes[..],
-        @machine_rows[..],
-        inspected,
-        allow_retry
-    )
-}
-
-machine reopen_publication_small_with_large(
-    bytes: @[u8],
-    expected: @|closed|::TerminalPsiIdentity,
-    entry: u64,
-    machines: u64,
-    services: u64,
-    requirements: u64,
-    candidates: u64,
-    selections: u64,
-    scratch: @mutable ReopenWorkspace,
-    close_read_large: @mutable |module_inspection|::CloseReadLargeScratch
-) -> ReopenTierOutcome {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = bytes.length;
-    mutable identities: [|prefix|::IdentitySlot; 2048];
-    mutable structural_types: [|structural|::StructuralRow; 64];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 64];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 64];
-    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; 64];
-    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; 64];
-    mutable machine_rows: [|catalog|::MachineEntryRow; 64];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 64];
-    reopen_publication_body_with_large(
-        bytes,
-        expected,
-        entry,
-        machines,
-        services,
-        requirements,
-        candidates,
-        selections,
-        scratch,
-        @mutable identities[..],
-        @mutable structural_types[..],
-        @mutable boundary_machines[..],
-        @mutable calling_abi_signatures[..],
-        @mutable callable_descriptors[..],
-        @mutable boundary_envelopes[..],
-        @mutable machine_rows[..],
-        @mutable native_layouts[..],
-        close_read_large,
-        true
-    )
-}
-
-machine reopen_publication_medium_with_large(
-    bytes: @[u8],
-    expected: @|closed|::TerminalPsiIdentity,
-    entry: u64,
-    machines: u64,
-    services: u64,
-    requirements: u64,
-    candidates: u64,
-    selections: u64,
-    scratch: @mutable ReopenWorkspace,
-    close_read_large: @mutable |module_inspection|::CloseReadLargeScratch
-) -> ReopenTierOutcome {
-    mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = bytes.length;
-    mutable identities: [|prefix|::IdentitySlot; 32768];
-    mutable structural_types: [|structural|::StructuralRow; 256];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 1024];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 1024];
-    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; 1024];
-    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; 1024];
-    mutable machine_rows: [|catalog|::MachineEntryRow; 1024];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 256];
-    reopen_publication_body_with_large(
-        bytes,
-        expected,
-        entry,
-        machines,
-        services,
-        requirements,
-        candidates,
-        selections,
-        scratch,
-        @mutable identities[..],
-        @mutable structural_types[..],
-        @mutable boundary_machines[..],
-        @mutable calling_abi_signatures[..],
-        @mutable callable_descriptors[..],
-        @mutable boundary_envelopes[..],
-        @mutable machine_rows[..],
-        @mutable native_layouts[..],
-        close_read_large,
-        true
-    )
-}
-
-machine reopen_publication_large_with_scratch(
-    bytes: @[u8],
-    expected: @|closed|::TerminalPsiIdentity,
-    entry: u64,
-    machines: u64,
-    services: u64,
-    requirements: u64,
-    candidates: u64,
-    selections: u64,
-    scratch: @mutable ReopenWorkspace,
-    large: @mutable ReopenLargeScratch
-) -> ReopenedPublication {
-    let outcome: ReopenedPublication = match reopen_publication_body_with_large(
-            bytes,
-            expected,
-            entry,
-            machines,
-            services,
-            requirements,
-            candidates,
-            selections,
-            scratch,
-            @mutable large.identities[..],
-            @mutable large.structural_types[..],
-            @mutable large.boundary_machines[..],
-            @mutable large.calling_abi_signatures[..],
-            @mutable large.callable_descriptors[..],
-            @mutable large.boundary_envelopes[..],
-            @mutable large.machine_rows[..],
-            @mutable large.native_layouts[..],
-            @mutable large.close_read,
-            false
-        ) {
-        ReopenTierOutcome::Done { result } -> result,
-        ReopenTierOutcome::Retry -> ReopenedPublication::Refused
-    };
-    outcome
-}
-
+// The publisher provides all catalog storage. Inspect its bytes once, even
+// when the module would fit in a smaller set of local buffers.
 public machine reopen_publication_in_with_large(
     bytes: @[u8],
     expected: @|closed|::TerminalPsiIdentity,
@@ -1776,81 +1587,40 @@ public machine reopen_publication_in_with_large(
 ) -> ReopenedPublication {
     let outcome: ReopenedPublication = match bytes.length < 8u64 || entry == 0u64 {
         true -> ReopenedPublication::Refused,
-        false ->
-            match {
-                machines <= 64u64 && requirements <= 64u64 ->
-                    match reopen_publication_small_with_large(
-                            bytes,
-                            expected,
-                            entry,
-                            machines,
-                            services,
-                            requirements,
-                            candidates,
-                            selections,
-                            scratch,
-                            @mutable large.close_read
-                        ) {
-                        ReopenTierOutcome::Done { result } -> result,
-                        ReopenTierOutcome::Retry ->
-                            match reopen_publication_medium_with_large(
-                                    bytes,
-                                    expected,
-                                    entry,
-                                    machines,
-                                    services,
-                                    requirements,
-                                    candidates,
-                                    selections,
-                                    scratch,
-                                    @mutable large.close_read
-                                ) {
-                                ReopenTierOutcome::Done { result } -> result,
-                                ReopenTierOutcome::Retry ->
-                                    reopen_publication_large_with_scratch(
-                                        bytes,
-                                        expected,
-                                        entry,
-                                        machines,
-                                        services,
-                                        requirements,
-                                        candidates,
-                                        selections,
-                                        scratch,
-                                        large
-                                    )
-                            }
-                    },
-                machines <= 1024u64 && requirements <= 1024u64 ->
-                    match reopen_publication_medium_with_large(
-                            bytes,
-                            expected,
-                            entry,
-                            machines,
-                            services,
-                            requirements,
-                            candidates,
-                            selections,
-                            scratch,
-                            @mutable large.close_read
-                        ) {
-                        ReopenTierOutcome::Done { result } -> result,
-                        ReopenTierOutcome::Retry ->
-                            reopen_publication_large_with_scratch(
-                                bytes,
-                                expected,
-                                entry,
-                                machines,
-                                services,
-                                requirements,
-                                candidates,
-                                selections,
-                                scratch,
-                                large
-                            )
-                    },
-                _ -> reopen_publication_large_with_scratch(bytes, expected, entry, machines, services, requirements, candidates, selections, scratch, large)
-            }
+        false -> {
+            let inspected: |module_inspection|::ModuleInspection = |module_inspection|::read_with_large_scratch(
+                bytes,
+                |closed|::default_load_limits(),
+                @mutable large.identities[..],
+                @mutable scratch.declarations[..],
+                @mutable scratch.metadata,
+                @mutable scratch.tables,
+                @mutable large.structural_types[..],
+                @mutable large.boundary_machines[..],
+                @mutable large.calling_abi_signatures[..],
+                @mutable large.callable_descriptors[..],
+                @mutable large.boundary_envelopes[..],
+                @mutable large.machine_rows[..],
+                @mutable large.native_layouts[..],
+                @mutable large.close_read
+            );
+            finish_reopen_inspection(
+                bytes,
+                expected,
+                entry,
+                machines,
+                services,
+                requirements,
+                candidates,
+                selections,
+                @($scratch),
+                @large.boundary_machines[..],
+                @large.callable_descriptors[..],
+                @large.boundary_envelopes[..],
+                @large.machine_rows[..],
+                inspected
+            )
+        }
     };
     outcome
 }
