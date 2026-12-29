@@ -80,6 +80,37 @@ impl<'a> NamedTermBuilder<'a> {
         domain
     }
 
+    // Keep each nested binder and definition in its own `#[inline(never)]` function.
+    // Inlining the entire well-founded division proof into one function exhausts
+    // LLVM's stack during `-C opt-level=3` optimization on `x86_64-pc-windows-msvc`.
+    #[inline(never)]
+    fn build_pi(
+        &mut self,
+        domains: &[TermHandle],
+        build_codomain: impl FnOnce(&mut Self) -> TermHandle,
+    ) -> TermHandle {
+        let codomain = build_codomain(self);
+        self.finish_pi(domains, codomain)
+    }
+
+    #[inline(never)]
+    fn build_lam(
+        &mut self,
+        domains: &[TermHandle],
+        build_body: impl FnOnce(&mut Self) -> TermHandle,
+    ) -> TermHandle {
+        let body = build_body(self);
+        self.finish_lam(domains, body)
+    }
+
+    #[inline(never)]
+    fn build_definition(
+        &mut self,
+        build: impl FnOnce(&mut Self) -> (TermHandle, TermHandle),
+    ) -> (TermHandle, TermHandle) {
+        build(self)
+    }
+
     fn finish_pi(&mut self, domains: &[TermHandle], mut codomain: TermHandle) -> TermHandle {
         for &domain in domains.iter().rev() {
             self.scope.pop();
@@ -249,47 +280,51 @@ impl<'a> NamedTermBuilder<'a> {
 }
 
 macro_rules! wf_term {
-    ($builder:expr, $name:literal) => {
+    ($builder:ident, $name:literal) => {
         $builder.bound_variable($name)
     };
-    ($builder:expr, (pi [$(($name:literal : $domain:tt)),+ $(,)?] $body:tt)) => {{
+    ($builder:ident, (pi [$(($name:literal : $domain:tt)),+ $(,)?] $body:tt)) => {{
         let domains = [$({
             let domain = wf_term!($builder, $domain);
             $builder.enter_binder($name, domain)
         }),+];
-        let codomain = wf_term!($builder, $body);
-        $builder.finish_pi(&domains, codomain)
+        $builder.build_pi(&domains, |$builder| {
+            let _ = &$builder;
+            wf_term!($builder, $body)
+        })
     }};
-    ($builder:expr, (lam [$(($name:literal : $domain:tt)),+ $(,)?] $body:tt)) => {{
+    ($builder:ident, (lam [$(($name:literal : $domain:tt)),+ $(,)?] $body:tt)) => {{
         let domains = [$({
             let domain = wf_term!($builder, $domain);
             $builder.enter_binder($name, domain)
         }),+];
-        let body = wf_term!($builder, $body);
-        $builder.finish_lam(&domains, body)
+        $builder.build_lam(&domains, |$builder| {
+            let _ = &$builder;
+            wf_term!($builder, $body)
+        })
     }};
-    ($builder:expr, (arrow $domain:tt, $codomain:tt)) => {{
+    ($builder:ident, (arrow $domain:tt, $codomain:tt)) => {{
         let domain = wf_term!($builder, $domain);
         let codomain = wf_term!($builder, $codomain);
         $builder.arrow(domain, codomain)
     }};
-    ($builder:expr, (app $head:tt $(, $arg:tt)+ $(,)?)) => {{
+    ($builder:ident, (app $head:tt $(, $arg:tt)+ $(,)?)) => {{
         let head = wf_term!($builder, $head);
         let arguments = [$(wf_term!($builder, $arg)),+];
         $builder.apps(head, &arguments)
     }};
-    ($builder:expr, (id $carrier:tt, $left:tt, $right:tt)) => {{
+    ($builder:ident, (id $carrier:tt, $left:tt, $right:tt)) => {{
         let carrier = wf_term!($builder, $carrier);
         let left = wf_term!($builder, $left);
         let right = wf_term!($builder, $right);
         $builder.id(carrier, left, right)
     }};
-    ($builder:expr, (refl $carrier:tt, $value:tt)) => {{
+    ($builder:ident, (refl $carrier:tt, $value:tt)) => {{
         let carrier = wf_term!($builder, $carrier);
         let value = wf_term!($builder, $value);
         $builder.refl(carrier, value)
     }};
-    ($builder:expr, (cong $arg_ty:tt, $res_ty:tt, $func:tt, $from:tt, $to:tt, $eq:tt)) => {{
+    ($builder:ident, (cong $arg_ty:tt, $res_ty:tt, $func:tt, $from:tt, $to:tt, $eq:tt)) => {{
         let argument_type = wf_term!($builder, $arg_ty);
         let result_type = wf_term!($builder, $res_ty);
         let function = wf_term!($builder, $func);
@@ -298,7 +333,7 @@ macro_rules! wf_term {
         let equality_proof = wf_term!($builder, $eq);
         $builder.cong(argument_type, result_type, function, from, to, equality_proof)
     }};
-    ($builder:expr, (trans $carrier:tt, $start:tt, $mid:tt, $end:tt, $first:tt, $second:tt)) => {{
+    ($builder:ident, (trans $carrier:tt, $start:tt, $mid:tt, $end:tt, $first:tt, $second:tt)) => {{
         let carrier = wf_term!($builder, $carrier);
         let start = wf_term!($builder, $start);
         let middle = wf_term!($builder, $mid);
@@ -307,26 +342,27 @@ macro_rules! wf_term {
         let second = wf_term!($builder, $second);
         $builder.id_trans(carrier, start, middle, end, first, second)
     }};
-    ($builder:expr, (void_elim $core:expr, $carrier:tt, $scrutinee:tt)) => {{
+    ($builder:ident, (void_elim $core:expr, $carrier:tt, $scrutinee:tt)) => {{
         let carrier = wf_term!($builder, $carrier);
         let scrutinee = wf_term!($builder, $scrutinee);
         $builder.eliminate_void($core, carrier, scrutinee)
     }};
-    ($builder:expr, $handle:ident) => {
+    ($builder:ident, $handle:ident) => {
         $handle
     };
 }
 
 macro_rules! push_wf_def {
-    ($builder:expr, $decls:expr, [$(($name:literal : $domain:tt)),+ $(,)?] => $ret:tt := $body:tt) => {{
-        let domains = [$({
-            let domain = wf_term!($builder, $domain);
-            $builder.enter_binder($name, domain)
-        }),+];
-        let codomain = wf_term!($builder, $ret);
-        let body_term = wf_term!($builder, $body);
-        let (definition_type, definition_body) =
-            $builder.finish_pi_and_lam(&domains, codomain, body_term);
+    ($builder:ident, $decls:expr, [$(($name:literal : $domain:tt)),+ $(,)?] => $ret:tt := $body:tt) => {{
+        let (definition_type, definition_body) = $builder.build_definition(|$builder| {
+            let domains = [$({
+                let domain = wf_term!($builder, $domain);
+                $builder.enter_binder($name, domain)
+            }),+];
+            let codomain = wf_term!($builder, $ret);
+            let body_term = wf_term!($builder, $body);
+            $builder.finish_pi_and_lam(&domains, codomain, body_term)
+        });
         let declaration_index = $decls.len() as u32;
         $decls.push(Declaration::definition(0, definition_type, definition_body));
         declaration_index
