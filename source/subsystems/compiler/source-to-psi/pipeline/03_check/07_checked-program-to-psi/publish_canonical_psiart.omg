@@ -1126,6 +1126,72 @@ public machine publish_checked_callable(
     }
 }
 
+// Publish a specialized checked calling-policy `plan` entry for direct Psi
+// interpreter evaluation. Validates the 1-parameter structural-returning
+// callable handle and publishes the checked program with target-selected
+// `provider_selections` intact (using `CallablePurpose::Module` so any
+// unselected boundary outside the policy's transitive closure does not block
+// publication, while the interpreter enforces selected providers on every
+// boundary reachable from the policy entry).
+public machine publish_calling_policy_callable(
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    target_profile: u8,
+    machine_id: u32,
+    machine_symbol: u32,
+    frozen: @OptionalPublishArena,
+    arena: @mutable CanonicalPublishArena,
+    output: @mutable [u8]
+) -> CanonicalPsiCustodyPublishResult
+    reaches |vmem|::OsPageMemory
+{
+    let resolved: @|resolved_table|::Publication = @program.types.publication;
+    let typed: @|typed_table|::LoweredTypes = @program.types;
+    clear_application_request(arena);
+    arena.admission = Admission::Unbound;
+    let status: u8 = check_callable(resolved, program, verdict, machine_id, machine_symbol);
+    let slot: u64 = (machine_id as u64) -| 1u64;
+    let shape_ok: bool8 = target_profile != 0u8 && status == CANONICAL_PUB_OK && slot < program.machines.length && |lowered_ir|::machines_at(program, slot).param_count == 1u32
+        && |lowered_ir|::machines_at(program, slot).return_type != |typed_table|::TYPE_NONE && |lowered_ir|::machines_at(program, slot).return_type != |typed_table|::TYPE_UNIT;
+    let outcome: CanonicalPsiCustodyPublishResult = match shape_ok {
+        false ->
+            failed_custody_result(
+                match status == CANONICAL_PUB_OK {
+                    true -> CANONICAL_PUB_INVALID_ENTRY,
+                    false -> status
+                },
+                0u64,
+                0u64
+            ),
+        true -> {
+            mutable custody: CanonicalPublicationCustody = default_portable_publication_custody();
+            custody.requested_target_id = target_profile as u32;
+            custody.selection_target_id = target_profile as u32;
+            let pkg_key: [u8; 32] = resolved.product_package.digest;
+            match |publication_checks|::package_key_is_nonzero(@pkg_key) {
+                true -> {
+                    custody.package_key = pkg_key;
+                },
+                false -> {}
+            };
+            publish_selected_arena(
+                resolved,
+                typed,
+                program,
+                verdict,
+                @custody,
+                machine_id as u64,
+                |typed_table|::TYPE_NONE,
+                CallablePurpose::Module,
+                frozen,
+                arena,
+                output
+            )
+        }
+    };
+    outcome
+}
+
 // Imported tests need not have an application-visible name. Rejoin the
 // discovered symbol, machine and requirement in this checked program.
 public machine publish_checked_test(

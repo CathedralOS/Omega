@@ -3805,6 +3805,303 @@ machine bind_record_value(
     outcome
 }
 
+// Single-owned-argument structural-result entry helpers for compile-time
+// calling-policy evaluation (`CallingPolicy::plan(signature: BoundarySignature) -> BoundaryPlanResult`).
+// Unlike `prepare_record_value` (which requires 2 owned arguments and zero
+// boundary machines), calling policies take 1 owned structural signature
+// argument, return a structural result, and may invoke checked target-selected
+// boundary provider machines installed into `vm.provider_machines`.
+machine bind_single_owned_parameter(
+    semantic: @[u8],
+    entry: |catalog|::MachineEntryRow,
+    inputs: @[|access_calling|::AccessViewInputRow],
+    input: @mutable EntryInput
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: entry.contract.structural_parameters_start };
+    let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
+    let outcome: bool8 = match {
+        count.status != |codec|::CODEC_OK || count.value != 1u32 -> false,
+        entry.contract.scalar_parameter_count != 0u64 || entry.contract.structural_parameter_count != 1u64 || entry.contract.parameter_order_count != 1u64 ->
+            false,
+        entry.contract.result_tag != |callable|::MACHINE_RESULT_STRUCTURAL || entry.contract.result_structural_type_id == 0u64 -> false,
+        entry.contract.requires_count != 0u64 || entry.contract.source_checked_requires_count != 0u64 || entry.contract.membership_requires_count != 0u64 ->
+            false,
+        entry.contract.entry_claim_count != 0u64 || entry.contract.content_entry_claim_count != 0u64 || entry.contract.termination_premise_count != 0u64 ->
+            false,
+        entry.contract.erased_scalar_formal_count != 0u64 || entry.contract.erased_proof_formal_count != 0u64 -> false,
+        access_inputs(inputs, entry.body.machine_id, 0u64, 0u64) != 0u64 -> false,
+        _ -> {
+            let argument: EntryParameter = entry_parameter(@mutable reader, semantic, 0u32);
+            mutable order: |wire|::WireReader = |wire|::WireReader { offset: entry.contract.parameter_order_start };
+            let order_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable order, semantic);
+            let order_kind: |wire|::ReadU8Result = match order_count.status == |codec|::CODEC_OK && order_count.value == 1u32 {
+                true -> |wire|::read_u8(@mutable order, semantic),
+                false -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u8 }
+            };
+            match {
+                argument.access != |tags|::ACCESS_OWNED || argument.place == 0u64 || argument.type_id == 0u64 -> false,
+                order_kind.status != |codec|::CODEC_OK || order_kind.value != |callable|::PARAMETER_KIND_STRUCTURAL -> false,
+                _ -> {
+                    input.record_type = argument.type_id;
+                    input.context_type = 0u64;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine index_policy_value(
+    semantic: @[u8],
+    summary: @|module_inspection|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    catalog_buffers: @|storage|::CatalogBuffers,
+    work_budget: u64,
+    interpreter: @mutable |storage|::InterpreterState
+) -> bool8 {
+    interpreter.provider_count = 0u64;
+    retire_entry(interpreter);
+    |storage|::reset_run_buffers(interpreter);
+    interpreter.has_place_quals = summary.counts.qualification_change_count != 0u64;
+    interpreter.all_machines_indexed = false;
+    interpreter.calls_strictly_ordered = true;
+    interpreter.cell_compaction_epoch = 0u64;
+    interpreter.case_compaction_epoch = 0u64;
+    interpreter.byte_field_compaction_epoch = 0u64;
+    interpreter.block_total = 0u64;
+    interpreter.structural_type_count = 0u64;
+    interpreter.struct_row_indexed_count = 0u64;
+    interpreter.field_map_count = 0u64;
+    interpreter.field_id_indexed_count = 0u64;
+    interpreter.field_id_index_dirty = false;
+    interpreter.field_target_indexed_count = 0u64;
+    interpreter.field_target_index_dirty = false;
+    interpreter.fields_resolved = false;
+    interpreter.array_map_count = 0u64;
+    interpreter.array_indexed_count = 0u64;
+    interpreter.array_index_dirty = false;
+    interpreter.frame_depth = 0u64;
+    interpreter.scalar_top = 0u64;
+    interpreter.place_top = 0u64;
+    interpreter.cell_count = 0u64;
+    interpreter.cell_indexed_count = 0u64;
+    interpreter.cell_index_dirty = false;
+    interpreter.case_count = 0u64;
+    interpreter.case_indexed_count = 0u64;
+    interpreter.case_index_dirty = false;
+    interpreter.byte_field_count = 0u64;
+    interpreter.byte_field_indexed_count = 0u64;
+    interpreter.byte_field_index_dirty = false;
+    interpreter.byte_arena_used = 0u64;
+    interpreter.out_len = 0u64;
+    interpreter.stdout_bytes_written = 0u64;
+    interpreter.stderr_bytes_written = 0u64;
+    interpreter.cleanup_scalar_top = 0u64;
+    interpreter.cleanup_place_top = 0u64;
+    interpreter.released_count = 0u64;
+    interpreter.decomposed_count = 0u64;
+    |meter|::meter_init_budget_only(@mutable interpreter.work, work_budget);
+    interpreter.next_root_id = 0u64;
+    let files_ready: bool8 = |filesystem_io|::begin(interpreter);
+    let mcount: u64 = summary.counts.machine_count;
+    let stcount: u64 = summary.counts.structural_type_count;
+    let outcome: bool8 = match files_ready && mcount <= |storage|::catalog_machines(catalog_buffers).length && stcount <= |storage|::catalog_structural_types(catalog_buffers).length {
+        false -> false,
+        true -> {
+            let machines: @[|catalog|::MachineEntryRow] = |storage|::catalog_machines_prefix(catalog_buffers, mcount);
+            let structural_types: @[|structural|::StructuralRow] = |storage|::catalog_structural_types_prefix(catalog_buffers, stcount);
+            match summary.entry {
+                |prefix|::CallableEntry::Machine { id } -> {
+                    let found: |storage|::IndexLookupResult = |storage|::find_machine_index(machines, id);
+                    match found.found && found.index < machines.length {
+                        false -> false,
+                        true -> {
+                            let entry_m: |catalog|::MachineEntryRow = machines[found.index];
+                            let access_count: u64 = summary.counts.access_view_input_count;
+                            mutable input: EntryInput = EntryInput { .. };
+                            let bound: bool8 = access_count <= tables.access_view_inputs.length && bind_single_owned_parameter(
+                                semantic,
+                                entry_m,
+                                @tables.access_view_inputs[..access_count],
+                                @mutable input
+                            );
+                            let shape: RecordShape = match input.record_type == 0u64 {
+                                true -> RecordShape::Invalid,
+                                false -> record_shape(structural_types, input.record_type, true)
+                            };
+                            match bound && !(shape in RecordShape::Invalid) {
+                                false -> false,
+                                true -> {
+                                    let st_index_status: u8 = |indexing|::index_structural_types_loop(semantic, structural_types, interpreter, 0u64);
+                                    match st_index_status == INIT_OK {
+                                        false -> false,
+                                        true -> {
+                                            interpreter.structural_type_count = structural_types.length;
+                                            match |indexing|::structural_types_sequential(structural_types, 0u64) {
+                                                true -> {
+                                                    interpreter.struct_row_indexed_count = 0u64;
+                                                },
+                                                false -> |storage|::rebuild_struct_row_slots(interpreter, structural_types.length)
+                                            };
+                                            match interpreter.field_map_count > 256u64 && (interpreter.field_id_index_dirty || interpreter.field_id_indexed_count != interpreter.field_map_count) {
+                                                true -> |storage|::rebuild_field_id_slots_all(interpreter),
+                                                false -> {}
+                                            };
+                                            match interpreter.field_map_count > 256u64 && (interpreter.field_target_index_dirty || interpreter.field_target_indexed_count != interpreter.field_map_count) {
+                                                true -> |storage|::rebuild_field_target_slots(interpreter),
+                                                false -> {}
+                                            };
+                                            match |indexing|::init_lazy_machine_index(semantic, machines, found.index, interpreter) == INIT_OK {
+                                                false -> false,
+                                                true -> {
+                                                    interpreter.all_machines_indexed = true;
+                                                    interpreter.waiting.summary = $summary;
+                                                    interpreter.prepared_record = |storage|::PreparedRecord {
+                                                        machine_id: id,
+                                                        record_type: input.record_type,
+                                                        context_type: 0u64
+                                                    };
+                                                    true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+// Inspect, verify, index, and install target-selected checked providers for a
+// single-owned-structural-argument calling-policy entry. Returns `Ready` with
+// `vm.prepared_record.record_type` naming the entry's parameter type so the
+// embedding can stage the `BoundarySignature` value before calling `run_policy_value`.
+public machine prepare_policy_value(
+    artifact: @[u8],
+    fingerprint: [u8; 32],
+    bound_entry: u64,
+    target: @[u8],
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |storage|::CatalogBuffers,
+    vm: @mutable |storage|::InterpreterState
+) -> RecordPreparation {
+    begin_launch(vm);
+    vm.contained = false;
+    let outcome: RecordPreparation = match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, tables, catalog_bufs) {
+        BoundEntry::Refused { event } -> RecordPreparation::Stopped { event: event },
+        BoundEntry::Selected { summary } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let length: u64 = summary.sections.semantic_len;
+            match start > artifact.length || length > artifact.length - start || summary.identity_count > identities.length {
+                true -> RecordPreparation::Stopped { event: RunEvent::InvalidArtifact },
+                false -> {
+                    let semantic: @[u8] = |catalog|::semantic(tables);
+                    let review: |report|::ExecutionReview = |report|::execution_review(
+                        semantic,
+                        @summary,
+                        |storage|::catalog_callable_descriptors(catalog_bufs),
+                        |storage|::catalog_machines(catalog_bufs),
+                        0u64,
+                        false
+                    );
+                    let needs_providers: bool8 = review.dispatch in |report|::ExecutionCalls::NeedsProviders;
+                    match {
+                        review.can_exit || review.dispatch in |report|::ExecutionCalls::Refused ->
+                            RecordPreparation::Stopped { event: RunEvent::SynchronizationRefused },
+                        !index_policy_value(semantic, @summary, tables, catalog_bufs, work_budget, vm) -> RecordPreparation::InvalidInput,
+                        needs_providers && (target.length == 0u64 || !|storage|::opt_ensure_len_zeroed_in_place::<u64>(@mutable vm.provider_machines, summary.counts.boundary_machine_count) || !install_provider_machines_into_opt(semantic, target, @summary, tables, catalog_bufs, @mutable vm.provider_machines)) ->
+                            RecordPreparation::Stopped { event: RunEvent::SynchronizationRefused },
+                        _ -> {
+                            match needs_providers {
+                                true -> {
+                                    vm.provider_count = summary.counts.boundary_machine_count;
+                                },
+                                false -> {}
+                            };
+                            RecordPreparation::Ready { summary: summary }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Launch a single-owned-argument policy entry previously prepared by
+// `prepare_policy_value` with the staged argument in root `root`.
+// Consumes the preparation immediately and verifies all reachable boundary
+// calls against installed `vm.provider_machines` before stepping.
+public machine run_policy_value(
+    artifact: @[u8],
+    root: u64,
+    tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|storage|::CatalogBuffers,
+    vm: @mutable |storage|::InterpreterState
+) -> RunEvent
+    terminates?
+{
+    let prepared: |storage|::PreparedRecord = vm.prepared_record;
+    vm.prepared_record.machine_id = 0u64;
+    let summary: |module_inspection|::ModuleSummary = vm.waiting.summary;
+    let start: u64 = summary.sections.semantic_start;
+    let length: u64 = summary.sections.semantic_len;
+    let outcome: RunEvent = match {
+        prepared.machine_id == 0u64 || prepared.context_type != 0u64 || root != 1u64 || root != vm.next_root_id || vm.frame_depth != 0u64 ->
+            RunEvent::NoTargetEntry,
+        start > artifact.length || length > artifact.length - start -> RunEvent::InvalidArtifact,
+        _ -> {
+            let semantic: @[u8] = |catalog|::semantic(tables);
+            let calls: [|requests|::Site; 0] = [];
+            mutable pending: |requests|::Pending;
+            let machines: u64 = summary.counts.machine_count;
+            let types: u64 = summary.counts.structural_type_count;
+            match machines > |storage|::catalog_machines(catalog_bufs).length || types > |storage|::catalog_structural_types(catalog_bufs).length {
+                true -> RunEvent::Malformed { code: 138u8 },
+                false -> {
+                    let records: @[|structural|::StructuralRow] = |storage|::catalog_structural_types_prefix(catalog_bufs, types);
+                    let binding: |storage|::PlaceBinding = |storage|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
+                        kind: |storage|::PLACE_HOME,
+                        layout: |storage|::plain_layout(),
+                        root_id: root,
+                        type_id: prepared.record_type,
+                        path: |storage|::empty_path(),
+                        ..
+                    };
+                    let pushed: bool8 = |storage|::set_tmp_place_plain(vm, 0u64, binding) && push_call_frame(
+                        semantic,
+                        |storage|::catalog_machines_prefix(catalog_bufs, machines),
+                        records,
+                        vm,
+                        prepared.machine_id,
+                        0u64,
+                        1u64,
+                        false
+                    );
+                    match {
+                        !pushed -> RunEvent::Malformed { code: 138u8 },
+                        vm.provider_count != 0u64 && !|providers|::confirm_calls(semantic, @summary.counts, catalog_bufs, vm) ->
+                            RunEvent::SynchronizationRefused,
+                        _ -> step_until_event(semantic, @summary, tables, catalog_bufs, vm, @calls[..], @mutable pending)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 // The returned root belongs to this run's workspace. Only normal completion
 // exposes it to the caller. Reusing the workspace ends its lifetime.
 public data RecordInvocation [copy] {
