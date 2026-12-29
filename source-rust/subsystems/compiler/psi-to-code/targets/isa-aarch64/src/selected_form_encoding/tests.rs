@@ -132,6 +132,109 @@ macro_rules! form {
 }
 
 impl Form {
+    const fn register_access(
+        operation: RegisterOperation,
+        family: MachineAlternativeFamily,
+    ) -> Self {
+        Self(
+            SelectedInstructionKind::RegisterAccess { operation },
+            family,
+        )
+    }
+
+    const fn atomic(form: AtomicForm) -> Self {
+        Self(
+            SelectedInstructionKind::AtomicAccess { form },
+            MachineAlternativeFamily::AtomicAccess(form),
+        )
+    }
+
+    const fn trapping(form: TrappingForm) -> Self {
+        Self(
+            SelectedInstructionKind::TrappingInteger { form },
+            MachineAlternativeFamily::TrappingInteger(form),
+        )
+    }
+
+    fn saturating(operation: SaturatingOperation, carrier: SaturatingCarrier) -> Self {
+        match operation {
+            SaturatingOperation::Add => Self(
+                SelectedInstructionKind::SaturatingAdd { carrier },
+                MachineAlternativeFamily::SaturatingAdd(carrier),
+            ),
+            SaturatingOperation::Subtract => Self(
+                SelectedInstructionKind::SaturatingSubtract { carrier },
+                MachineAlternativeFamily::SaturatingSubtract(carrier),
+            ),
+            SaturatingOperation::Divide => Self(
+                SelectedInstructionKind::SaturatingDivide {
+                    carrier,
+                    obligation: test_obligation_id(),
+                    accepted_fact: accepted_obligation_fact(),
+                },
+                MachineAlternativeFamily::SaturatingDivide(carrier),
+            ),
+            SaturatingOperation::Remainder => Self(
+                SelectedInstructionKind::SaturatingRemainder {
+                    carrier,
+                    obligation: test_obligation_id(),
+                    accepted_fact: accepted_obligation_fact(),
+                },
+                MachineAlternativeFamily::SaturatingRemainder(carrier),
+            ),
+            SaturatingOperation::Multiply => Self(
+                SelectedInstructionKind::SaturatingMultiply { carrier },
+                MachineAlternativeFamily::SaturatingMultiply(carrier),
+            ),
+        }
+    }
+
+    const fn float_arithmetic(form: IeeeFloatArithmeticForm) -> Self {
+        Self(
+            SelectedInstructionKind::NearestIeeeFloatArithmetic { form },
+            MachineAlternativeFamily::NearestIeeeFloatArithmetic(form),
+        )
+    }
+
+    const fn float_policy(form: FloatResultPolicyForm) -> Self {
+        Self(
+            SelectedInstructionKind::FloatResultPolicy { form },
+            MachineAlternativeFamily::FloatResultPolicy(form),
+        )
+    }
+
+    const fn load_indexed(
+        byte_offset: i32,
+        byte_size: u8,
+        scale: u8,
+        signed: bool,
+        family: MachineAlternativeFamily,
+    ) -> Self {
+        Self(
+            SelectedInstructionKind::LoadIndexed {
+                byte_offset,
+                byte_size,
+                scale,
+                signed,
+            },
+            family,
+        )
+    }
+
+    fn extend_integer_word(sign: IntegerSign, width_bits: u16) -> Self {
+        let integer = semantic_vocabulary::ClosedIntegerType::new(sign, width_bits).unwrap();
+        Self(
+            SelectedInstructionKind::ExtendIntegerWord(
+                selected_instructions::IntegerWordExtension::for_integer(integer).unwrap(),
+            ),
+            MachineAlternativeFamily::ExtendIntegerWord,
+        )
+    }
+
+    const fn with_family(self, family: MachineAlternativeFamily) -> Self {
+        Self(self.0, family)
+    }
+
     fn encode_variant(
         self,
         variant: u32,
@@ -154,6 +257,29 @@ impl Form {
         register_names: &[&str],
     ) -> Result<ValidatedAarch64SelectedFormEncoding, Aarch64SelectedFormEncodingError> {
         self.encode_variant(0, register_names)
+    }
+
+    #[track_caller]
+    fn assert_encode_err(self, register_names: &[&str]) {
+        assert!(
+            self.encode(register_names).is_err(),
+            "{:?} {register_names:?}",
+            self.0
+        );
+    }
+
+    #[track_caller]
+    fn assert_encode_error(
+        self,
+        register_names: &[&str],
+        expected_error: Aarch64SelectedFormEncodingError,
+    ) {
+        assert_eq!(
+            self.encode(register_names),
+            Err(expected_error),
+            "{:?} {register_names:?}",
+            self.0
+        );
     }
 
     fn validate_variant(
@@ -197,37 +323,31 @@ impl Form {
     }
 
     #[track_caller]
-    fn check_bits(
+    fn check_bits_optional(
         self,
         register_names: &[&str],
-        instruction_words: &[u32],
+        expected_words: Option<&[u32]>,
     ) -> ValidatedAarch64SelectedFormEncoding {
-        let register_model = physical_register_model();
-        let encoded = self.check_words(register_names, instruction_words);
-        rejects_every_bit_flip(
-            register_model,
-            self.0,
-            machine_alternative_key(self.1),
-            &register_view_ids(register_model, register_names),
-            encoded.bytes(),
-        );
-        encoded
-    }
-
-    #[track_caller]
-    fn check_roundtrip(self, register_names: &[&str]) -> ValidatedAarch64SelectedFormEncoding {
         let register_model = physical_register_model();
         let operands = register_view_ids(register_model, register_names);
         let alternative = machine_alternative_key(self.1);
         let encoded =
             encode_aarch64_selected_form(register_model, self.0, alternative, &operands).unwrap();
+        if let Some(words) = expected_words {
+            assert_eq!(
+                encoded.bytes(),
+                little_endian_bytes(words),
+                "{:?} {register_names:?}",
+                self.0
+            );
+        }
         assert_eq!(
             validate_aarch64_selected_form_encoding(
                 register_model,
                 self.0,
                 alternative,
                 &operands,
-                encoded.bytes()
+                encoded.bytes(),
             )
             .unwrap(),
             encoded
@@ -240,6 +360,20 @@ impl Form {
             encoded.bytes(),
         );
         encoded
+    }
+
+    #[track_caller]
+    fn check_bits(
+        self,
+        register_names: &[&str],
+        instruction_words: &[u32],
+    ) -> ValidatedAarch64SelectedFormEncoding {
+        self.check_bits_optional(register_names, Some(instruction_words))
+    }
+
+    #[track_caller]
+    fn check_roundtrip(self, register_names: &[&str]) -> ValidatedAarch64SelectedFormEncoding {
+        self.check_bits_optional(register_names, None)
     }
 
     #[track_caller]
@@ -273,11 +407,20 @@ impl Form {
     }
 
     #[track_caller]
+    fn assert_mem_encode_err(self, register_names: &[&str], byte_displacement: i64) {
+        assert!(
+            self.encode_mem(register_names, byte_displacement).is_err(),
+            "{:?} {register_names:?} disp={byte_displacement}",
+            self.0
+        );
+    }
+
+    #[track_caller]
     fn check_mem_bits(
         self,
         register_names: &[&str],
         byte_displacement: i64,
-        expected_words: &[u32],
+        expected_words: Option<&[u32]>,
     ) -> ValidatedAarch64SelectedFormEncoding {
         let register_model = physical_register_model();
         let operands = register_view_ids(register_model, register_names);
@@ -290,24 +433,21 @@ impl Form {
             byte_displacement,
         )
         .unwrap();
-        assert_eq!(
-            encoded.bytes(),
-            little_endian_bytes(expected_words),
-            "{:?}",
-            self.0
-        );
-        reject_every_bit_flip(encoded.bytes(), "memory form", |mutated_bytes| {
-            validate_aarch64_selected_memory_form(
-                register_model,
-                self.0,
-                alternative,
-                &operands,
-                byte_displacement,
-                mutated_bytes,
-            )
-            .is_err()
-        });
-        encoded
+        check_encoded_with_bit_flips(
+            encoded,
+            expected_words,
+            &format!("{:?}", self.0),
+            |candidate_bytes| {
+                validate_aarch64_selected_memory_form(
+                    register_model,
+                    self.0,
+                    alternative,
+                    &operands,
+                    byte_displacement,
+                    candidate_bytes,
+                )
+            },
+        )
     }
 
     fn encode_frame(
@@ -347,15 +487,7 @@ impl Form {
             alignment,
         )
         .unwrap();
-        if let Some(words) = expected_words {
-            assert_eq!(
-                encoded.bytes(),
-                little_endian_bytes(words),
-                "{:?} disp={byte_displacement}",
-                self.0
-            );
-        }
-        assert_eq!(
+        check_encoded_with_bit_flips(encoded, expected_words, "frame form", |candidate_bytes| {
             validate_aarch64_selected_frame_form(
                 register_model,
                 self.0,
@@ -363,24 +495,40 @@ impl Form {
                 &operands,
                 byte_displacement,
                 alignment,
-                encoded.bytes(),
+                candidate_bytes,
             )
-            .unwrap(),
-            encoded
-        );
-        reject_every_bit_flip(encoded.bytes(), "frame form", |mutated_bytes| {
-            validate_aarch64_selected_frame_form(
-                register_model,
-                self.0,
-                alternative,
-                &operands,
-                byte_displacement,
-                alignment,
-                mutated_bytes,
-            )
-            .is_err()
-        });
-        encoded
+        })
+    }
+}
+
+#[track_caller]
+fn check_encoded_with_bit_flips(
+    encoded: ValidatedAarch64SelectedFormEncoding,
+    expected_words: Option<&[u32]>,
+    label: &str,
+    validate: impl Fn(
+        &[u8],
+    )
+        -> Result<ValidatedAarch64SelectedFormEncoding, Aarch64SelectedFormEncodingError>,
+) -> ValidatedAarch64SelectedFormEncoding {
+    if let Some(words) = expected_words {
+        assert_eq!(encoded.bytes(), little_endian_bytes(words), "{label}");
+    }
+    assert_eq!(validate(encoded.bytes()).unwrap(), encoded, "{label}");
+    reject_every_bit_flip(encoded.bytes(), label, |mutated_bytes| {
+        validate(mutated_bytes).is_err()
+    });
+    encoded
+}
+
+#[track_caller]
+fn check_exact_declared_bytes(
+    declared: MachineSizeKnowledge,
+    actual_bytes: usize,
+    label: impl std::fmt::Debug,
+) {
+    if let MachineSizeKnowledge::ExactBytes(declared_byte_count) = declared {
+        assert_eq!(actual_bytes, usize::from(declared_byte_count), "{label:?}");
     }
 }
 
@@ -421,31 +569,16 @@ fn check_conditional_branch(
         branch_displacement,
     )
     .unwrap();
-    assert_eq!(branch.bytes(), little_endian_bytes(expected_words));
-    assert_eq!(
+    check_encoded_with_bit_flips(branch, Some(expected_words), "branch", |candidate_bytes| {
         validate_aarch64_selected_conditional_branch_form(
             register_model,
             alternative,
             family,
             form,
             branch_displacement,
-            branch.bytes(),
+            candidate_bytes,
         )
-        .unwrap(),
-        branch
-    );
-    reject_every_bit_flip(branch.bytes(), "branch", |mutated_bytes| {
-        validate_aarch64_selected_conditional_branch_form(
-            register_model,
-            alternative,
-            family,
-            form,
-            branch_displacement,
-            mutated_bytes,
-        )
-        .is_err()
-    });
-    branch
+    })
 }
 
 #[track_caller]
@@ -467,46 +600,36 @@ fn check_zero_branch(
         branch_displacement,
     )
     .unwrap();
-    assert_eq!(branch.bytes(), little_endian_bytes(expected_words));
-    assert_eq!(
-        validate_aarch64_selected_branch_if_zero_form(
-            register_model,
-            alternative,
-            family,
-            form,
-            source_register,
-            branch_displacement,
-            branch.bytes(),
-        )
-        .unwrap(),
-        branch
-    );
-    reject_every_bit_flip(branch.bytes(), "zero branch", |mutated_bytes| {
-        validate_aarch64_selected_branch_if_zero_form(
-            register_model,
-            alternative,
-            family,
-            form,
-            source_register,
-            branch_displacement,
-            mutated_bytes,
-        )
-        .is_err()
-    });
-    branch
+    check_encoded_with_bit_flips(
+        branch,
+        Some(expected_words),
+        "zero branch",
+        |candidate_bytes| {
+            validate_aarch64_selected_branch_if_zero_form(
+                register_model,
+                alternative,
+                family,
+                form,
+                source_register,
+                branch_displacement,
+                candidate_bytes,
+            )
+        },
+    )
 }
 
+#[track_caller]
 fn check_vector_to_gpr(form: Form, cases: &[([&str; 2], u32)]) {
     for (registers, word) in cases {
         form.check_bits(registers, &[*word]);
     }
-    assert_eq!(
-        form.encode(&["x0", "q1"]),
-        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    form.assert_encode_error(
+        &["x0", "q1"],
+        Aarch64SelectedFormEncodingError::EncodedFormMismatch,
     );
-    assert_eq!(
-        form.encode(&["q0"]),
-        Err(Aarch64SelectedFormEncodingError::OperandCountMismatch)
+    form.assert_encode_error(
+        &["q0"],
+        Aarch64SelectedFormEncodingError::OperandCountMismatch,
     );
 }
 
@@ -554,18 +677,10 @@ fn add_sub_compare_match_gnu_as_for_both_immediate_ranges() {
     );
     for value in [4097, 8191, 4096 << 12, u128::MAX] {
         let immediate = IntegerValue::Unsigned(value);
-        assert!(
-            form!(WrappingSubtractI64Immediate { immediate })
-                .encode(&["x1", "x2"])
-                .is_err()
-        );
+        form!(WrappingSubtractI64Immediate { immediate }).assert_encode_err(&["x1", "x2"]);
     }
     for offset in [4097, -4097, i32::MIN] {
-        assert!(
-            form!(WrappingAddI64Immediate { offset })
-                .encode(&["x1", "x2"])
-                .is_err()
-        );
+        form!(WrappingAddI64Immediate { offset }).assert_encode_err(&["x1", "x2"]);
     }
 }
 
@@ -573,21 +688,6 @@ fn add_sub_compare_match_gnu_as_for_both_immediate_ranges() {
 fn scalar_forms_match_golden_words_and_reject_bit_flips() {
     use selected_instructions::SelectI64Condition::{Equal, NotEqual};
     use semantic_vocabulary::IntegerSign::{Signed, Unsigned};
-    let extend_thirteen = |sign| {
-        let integer = semantic_vocabulary::ClosedIntegerType::new(sign, 13).unwrap();
-        Form(
-            SelectedInstructionKind::ExtendIntegerWord(
-                selected_instructions::IntegerWordExtension::for_integer(integer).unwrap(),
-            ),
-            MachineAlternativeFamily::ExtendIntegerWord,
-        )
-    };
-    let reg_access = |operation, family| {
-        Form(
-            SelectedInstructionKind::RegisterAccess { operation },
-            family,
-        )
-    };
     let obligation = test_obligation_id();
     let accepted_fact = accepted_obligation_fact();
     macro_rules! scalar_cases {
@@ -606,16 +706,16 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
     }
     let cases: &[(Form, &[&str], &[u32], bool)] = scalar_cases! {
         AtomicFence [] => [0xd503_3fbf];
-        (reg_access(RegisterOperation::CpuPause, MachineAlternativeFamily::CpuPause)) [] => [0xd503_203f];
-        (reg_access(RegisterOperation::CpuNop, MachineAlternativeFamily::CpuNop)) [] => [0xd503_201f];
-        (reg_access(RegisterOperation::PrefetchRead { streaming: false }, MachineAlternativeFamily::PrefetchRead)) ["x3"] => [0xf980_0060];
-        (reg_access(RegisterOperation::PrefetchRead { streaming: true }, MachineAlternativeFamily::PrefetchRead)) ["x4"] => [0xf980_0081];
+        (Form::register_access(RegisterOperation::CpuPause, MachineAlternativeFamily::CpuPause)) [] => [0xd503_203f];
+        (Form::register_access(RegisterOperation::CpuNop, MachineAlternativeFamily::CpuNop)) [] => [0xd503_201f];
+        (Form::register_access(RegisterOperation::PrefetchRead { streaming: false }, MachineAlternativeFamily::PrefetchRead)) ["x3"] => [0xf980_0060];
+        (Form::register_access(RegisterOperation::PrefetchRead { streaming: true }, MachineAlternativeFamily::PrefetchRead)) ["x4"] => [0xf980_0081];
         Crash [] => [0xd420_0000];
-        (reg_access(RegisterOperation::MemoryFence(MemoryFenceKind::Aarch64Load), MachineAlternativeFamily::MemoryFence)) [] => [0xd503_3dbf];
-        (reg_access(RegisterOperation::MemoryFence(MemoryFenceKind::Aarch64Store), MachineAlternativeFamily::MemoryFence)) [] => [0xd503_3ebf];
-        (reg_access(RegisterOperation::MemoryFence(MemoryFenceKind::Aarch64Full), MachineAlternativeFamily::MemoryFence)) [] => [0xd503_3fbf];
-        (reg_access(RegisterOperation::SystemRead(SystemRegister::SctlrEl1), MachineAlternativeFamily::SystemRegisterRead)) ["x3"] => [0xd538_1003];
-        (reg_access(RegisterOperation::SystemWrite(SystemRegister::TpidrEl1), MachineAlternativeFamily::SystemRegisterWrite)) ["x4"] => [0xd518_d084];
+        (Form::register_access(RegisterOperation::MemoryFence(MemoryFenceKind::Aarch64Load), MachineAlternativeFamily::MemoryFence)) [] => [0xd503_3dbf];
+        (Form::register_access(RegisterOperation::MemoryFence(MemoryFenceKind::Aarch64Store), MachineAlternativeFamily::MemoryFence)) [] => [0xd503_3ebf];
+        (Form::register_access(RegisterOperation::MemoryFence(MemoryFenceKind::Aarch64Full), MachineAlternativeFamily::MemoryFence)) [] => [0xd503_3fbf];
+        (Form::register_access(RegisterOperation::SystemRead(SystemRegister::SctlrEl1), MachineAlternativeFamily::SystemRegisterRead)) ["x3"] => [0xd538_1003];
+        (Form::register_access(RegisterOperation::SystemWrite(SystemRegister::TpidrEl1), MachineAlternativeFamily::SystemRegisterWrite)) ["x4"] => [0xd518_d084];
         ReturnUnit [] => [0xd65f_03c0];
         ReturnScalar ["x0"] => [0xd65f_03c0];
         ReturnScalar ["d0"] => [0xd65f_03c0];
@@ -639,8 +739,8 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
         ZeroExtendU8 ["x1", "x2"] => [0xd340_1c22];
         ZeroExtendU16 ["x1", "x2"] => [0xd340_3c22];
         ZeroExtendU32 ["x1", "x2"] => [0xd340_7c22];
-        (extend_thirteen(Unsigned)) ["x1", "x2"] => [0xd340_3022];
-        (extend_thirteen(Signed)) ["x1", "x1"] => [0x9340_3021];
+        (Form::extend_integer_word(Unsigned, 13)) ["x1", "x2"] => [0xd340_3022];
+        (Form::extend_integer_word(Signed, 13)) ["x1", "x1"] => [0x9340_3021];
         SignExtendI8 ["x1", "x2"] => [0x9340_1c22];
         SignExtendI16 ["x1", "x2"] => [0x9340_3c22];
         SignExtendI32 ["x1", "x2"] => [0x9340_7c22];
@@ -689,15 +789,12 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
             .validate(&["x1", "x1"], &little_endian_bytes(&[0xaa01_03e1]))
             .is_err()
     );
-    assert!(form!(ReturnScalar).encode(&["x1"]).is_err());
-    assert!(
-        form!(ExactRemainderU64 {
-            obligation,
-            accepted_fact,
-        })
-        .encode(&["x1", "x2", "x1"])
-        .is_err()
-    );
+    form!(ReturnScalar).assert_encode_err(&["x1"]);
+    form!(ExactRemainderU64 {
+        obligation,
+        accepted_fact,
+    })
+    .assert_encode_err(&["x1", "x2", "x1"]);
     for (rejected_form, register_names, expected_error) in [
         (
             form!(CompareI64Immediate {
@@ -724,10 +821,7 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
             Aarch64SelectedFormEncodingError::EncodedFormMismatch,
         ),
         (
-            Form(
-                SelectedInstructionKind::PackedAddI16x8Reg,
-                MachineAlternativeFamily::CopyI64,
-            ),
+            form!(PackedAddI16x8Reg).with_family(MachineAlternativeFamily::CopyI64),
             &[],
             Aarch64SelectedFormEncodingError::AlternativeMismatch,
         ),
@@ -737,7 +831,7 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
             Aarch64SelectedFormEncodingError::LayoutDependentForm,
         ),
     ] {
-        assert_eq!(rejected_form.encode(register_names), Err(expected_error));
+        rejected_form.assert_encode_error(register_names, expected_error);
     }
 }
 
@@ -787,40 +881,11 @@ fn saturating_forms_match_all_forty_clang_golden_vectors() {
         (SaturatingOperation::Multiply, SaturatingCarrier::U64, &[0x9bc2_7c24, 0x9b02_7c23, 0xf100_009f, 0xda9f_0063]),
     ];
     for (operation, carrier, expected) in GOLDEN_CASES {
-        let form = match operation {
-            SaturatingOperation::Add => Form(
-                SelectedInstructionKind::SaturatingAdd { carrier },
-                MachineAlternativeFamily::SaturatingAdd(carrier),
-            ),
-            SaturatingOperation::Subtract => Form(
-                SelectedInstructionKind::SaturatingSubtract { carrier },
-                MachineAlternativeFamily::SaturatingSubtract(carrier),
-            ),
-            SaturatingOperation::Divide => Form(
-                SelectedInstructionKind::SaturatingDivide {
-                    carrier,
-                    obligation: test_obligation_id(),
-                    accepted_fact: accepted_obligation_fact(),
-                },
-                MachineAlternativeFamily::SaturatingDivide(carrier),
-            ),
-            SaturatingOperation::Remainder => Form(
-                SelectedInstructionKind::SaturatingRemainder {
-                    carrier,
-                    obligation: test_obligation_id(),
-                    accepted_fact: accepted_obligation_fact(),
-                },
-                MachineAlternativeFamily::SaturatingRemainder(carrier),
-            ),
-            SaturatingOperation::Multiply => Form(
-                SelectedInstructionKind::SaturatingMultiply { carrier },
-                MachineAlternativeFamily::SaturatingMultiply(carrier),
-            ),
-        };
+        let form = Form::saturating(operation, carrier);
         let operand_count = SaturatingRealization::of(operation, carrier).operand_count();
         form.check_bits(&["x1", "x2", "x3", "x4"][..operand_count], expected);
         if operand_count == 4 {
-            assert!(form.encode(&["x1", "x2", "x3", "x3"]).is_err());
+            form.assert_encode_err(&["x1", "x2", "x3", "x3"]);
         }
     }
 }
@@ -921,11 +986,7 @@ fn trapping_forms_match_all_seventy_two_clang_golden_vectors() {
         } else {
             &["x1", "x2", "x3", "x4"][..]
         };
-        let encoded = Form(
-            SelectedInstructionKind::TrappingInteger { form },
-            MachineAlternativeFamily::TrappingInteger(form),
-        )
-        .check_bits(registers, expected);
+        let encoded = Form::trapping(form).check_bits(registers, expected);
         assert_eq!(
             usize::from(target_aarch64::form_effects::trapping_forms::byte_size(
                 form
@@ -960,11 +1021,7 @@ fn atomic_forms_match_golden_vectors_and_reject_bit_flips() {
             } else {
                 narrow_arithmetic_word
             };
-            Form(
-                SelectedInstructionKind::AtomicAccess { form },
-                MachineAlternativeFamily::AtomicAccess(form),
-            )
-            .check_bits(
+            Form::atomic(form).check_bits(
                 &["x9", "x10", "x11"],
                 &[
                     0xd503_3fbf,
@@ -978,11 +1035,7 @@ fn atomic_forms_match_golden_vectors_and_reject_bit_flips() {
         }
     }
     for form in AtomicForm::ALL {
-        Form(
-            SelectedInstructionKind::AtomicAccess { form },
-            MachineAlternativeFamily::AtomicAccess(form),
-        )
-        .check_roundtrip(atomic_operand_names(form));
+        Form::atomic(form).check_roundtrip(atomic_operand_names(form));
     }
 }
 
@@ -1002,27 +1055,16 @@ fn float_arithmetic_policy_and_bit_transfers_match_golden_words_and_declared_len
         (IeeeFloatArithmeticForm { operation: IeeeFloatArithmeticOperation::Classify, format: Binary64 }, &["x0", "x0"], &[0x9e67_0010, 0xd374_f800, 0xb400_00a0, 0xd11f_fc00, 0xb400_0140, 0xd280_0040, 0x1400_000e, 0x9e66_0200, 0xd340_f800, 0xb400_0060, 0xd280_0060, 0x1400_0009, 0xd280_0080, 0x1400_0007, 0x9e66_0200, 0xd340_cc00, 0xb400_0060, 0xd280_0000, 0x1400_0002, 0xd280_0020, 0xb400_0100, 0x9e67_0011, 0x9e66_0200, 0xd37f_fc00, 0xd360_7c00, 0x9e67_0010, 0x0eb1_1e10, 0x9e66_0200]),
     ];
     for &(form, register_names, expected) in GOLDEN_CASES {
-        Form(
-            SelectedInstructionKind::NearestIeeeFloatArithmetic { form },
-            MachineAlternativeFamily::NearestIeeeFloatArithmetic(form),
-        )
-        .check_words(register_names, expected);
+        Form::float_arithmetic(form).check_words(register_names, expected);
     }
     for form in IeeeFloatArithmeticForm::ALL {
-        let encoded = Form(
-            SelectedInstructionKind::NearestIeeeFloatArithmetic { form },
-            MachineAlternativeFamily::NearestIeeeFloatArithmetic(form),
-        )
-        .check_roundtrip(&["x6", "x7", "x30", "x12"][4 - form.operand_count() - 1..]);
-        if let MachineSizeKnowledge::ExactBytes(declared_byte_count) =
-            target_aarch64::float_sizes::ieee_float_arithmetic_size(form)
-        {
-            assert_eq!(
-                encoded.bytes().len(),
-                usize::from(declared_byte_count),
-                "{form:?}"
-            );
-        }
+        let encoded = Form::float_arithmetic(form)
+            .check_roundtrip(&["x6", "x7", "x30", "x12"][4 - form.operand_count() - 1..]);
+        check_exact_declared_bytes(
+            target_aarch64::float_sizes::ieee_float_arithmetic_size(form),
+            encoded.bytes().len(),
+            form,
+        );
     }
     for form in FloatResultPolicyForm::ALL {
         let registers = if form.can_trap() {
@@ -1030,11 +1072,7 @@ fn float_arithmetic_policy_and_bit_transfers_match_golden_words_and_declared_len
         } else {
             &["x1", "x3", "x4"][..]
         };
-        let encoded = Form(
-            SelectedInstructionKind::FloatResultPolicy { form },
-            MachineAlternativeFamily::FloatResultPolicy(form),
-        )
-        .check_roundtrip(registers);
+        let encoded = Form::float_policy(form).check_roundtrip(registers);
         if form
             == (FloatResultPolicyForm {
                 format: Binary64,
@@ -1054,15 +1092,11 @@ fn float_arithmetic_policy_and_bit_transfers_match_golden_words_and_declared_len
                 ])
             );
         }
-        if let MachineSizeKnowledge::ExactBytes(declared_byte_count) =
-            target_aarch64::float_sizes::float_result_policy_size(form)
-        {
-            assert_eq!(
-                encoded.bytes().len(),
-                usize::from(declared_byte_count),
-                "{form:?}"
-            );
-        }
+        check_exact_declared_bytes(
+            target_aarch64::float_sizes::float_result_policy_size(form),
+            encoded.bytes().len(),
+            form,
+        );
     }
     for (transfer_form, register_names, expected) in [
         (form!(Float32ToBits), &["d3", "x4"], 0x1e26_0064_u32),
@@ -1117,26 +1151,16 @@ fn byte_sequences_and_encoded_scalar_match_golden_bytes_and_reject_mutations() {
     let copy_registers = &["x0", "x1", "x2", "x3", "x4"];
     let aliased_copy_registers = &["x0", "x1", "x2", "x0", "x4"];
     form!(CopyBytes).check_roundtrip(copy_registers);
-    assert!(form!(CopyBytes).encode(aliased_copy_registers).is_err());
+    form!(CopyBytes).assert_encode_err(aliased_copy_registers);
 
     let vector_copy = form!(VectorCopyBytes).check_roundtrip(copy_registers);
     assert_eq!(vector_copy.bytes().len(), 176);
-    assert!(
-        form!(VectorCopyBytes)
-            .encode(aliased_copy_registers)
-            .is_err()
-    );
+    form!(VectorCopyBytes).assert_encode_err(aliased_copy_registers);
 
     form!(CompareByteSequences).check_roundtrip(&["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"]);
 
-    for scan_predicate in ByteSequencePredicate::ALL {
-        Form(
-            SelectedInstructionKind::ScanByteSequence {
-                predicate: scan_predicate,
-            },
-            MachineAlternativeFamily::ScanByteSequence,
-        )
-        .check_roundtrip(copy_registers);
+    for predicate in ByteSequencePredicate::ALL {
+        form!(ScanByteSequence { predicate }).check_roundtrip(copy_registers);
     }
 
     let codec_operands: [RegisterViewId; 6] =
@@ -1167,9 +1191,8 @@ fn control_memory_frame_and_hosted_forms_match_golden_bytes_and_reject_mutations
     let register_model = physical_register_model();
     let jump_key = machine_alternative_key(MachineAlternativeFamily::Jump);
     let jump = encode_aarch64_selected_jump_form(register_model, jump_key, -16).unwrap();
-    assert_eq!(jump.bytes(), 0x17ff_fffc_u32.to_le_bytes());
-    reject_every_bit_flip(jump.bytes(), "jump", |mutated_bytes| {
-        validate_aarch64_selected_jump_form(register_model, jump_key, -16, mutated_bytes).is_err()
+    check_encoded_with_bit_flips(jump, Some(&[0x17ff_fffc]), "jump", |candidate_bytes| {
+        validate_aarch64_selected_jump_form(register_model, jump_key, -16, candidate_bytes)
     });
     assert_eq!(
         encode_aarch64_selected_jump_form(register_model, jump_key, 2),
@@ -1178,74 +1201,21 @@ fn control_memory_frame_and_hosted_forms_match_golden_bytes_and_reject_mutations
 
     use Aarch64ConditionalBranchForm::{CanonicalWordV1 as Canonical, WidenedPairV1 as Widened};
     use MachineAlternativeFamily as Family;
-    for (family, branch_displacement, form, expected) in [
-        (
-            Family::ConditionalBranchNonZero,
-            16,
-            Canonical,
-            &[0x5400_0081_u32][..],
-        ),
-        (
-            Family::ConditionalBranchU64LessThan,
-            -8,
-            Canonical,
-            &[0x54ff_ffc3][..],
-        ),
-        (
-            Family::ConditionalBranchI64LessThan,
-            12,
-            Canonical,
-            &[0x5400_006b][..],
-        ),
-        (
-            Family::ConditionalBranchU64GreaterOrEqual,
-            -8,
-            Canonical,
-            &[0x54ff_ffc2][..],
-        ),
-        (
-            Family::ConditionalBranchI64GreaterOrEqual,
-            12,
-            Canonical,
-            &[0x5400_006a][..],
-        ),
-        (
-            Family::ConditionalBranchU64GreaterOrEqual,
-            1 << 20,
-            Widened,
-            &[0x5400_0043, 0x1403_ffff][..],
-        ),
-        (
-            Family::ConditionalBranchU64LessOrEqual,
-            -8,
-            Canonical,
-            &[0x54ff_ffc9][..],
-        ),
-        (
-            Family::ConditionalBranchU64GreaterThan,
-            12,
-            Canonical,
-            &[0x5400_0068][..],
-        ),
-        (
-            Family::ConditionalBranchU64LessOrEqual,
-            1 << 20,
-            Widened,
-            &[0x5400_0048, 0x1403_ffff][..],
-        ),
-        (
-            Family::ConditionalBranchU64GreaterThan,
-            1 << 20,
-            Widened,
-            &[0x5400_0049, 0x1403_ffff][..],
-        ),
-        (
-            Family::ConditionalBranchNonZero,
-            1 << 20,
-            Widened,
-            &[0x5400_0040, 0x1403_ffff][..],
-        ),
-    ] {
+    #[rustfmt::skip]
+    let branch_cases: &[(Family, i64, Aarch64ConditionalBranchForm, &[u32])] = &[
+        (Family::ConditionalBranchNonZero, 16, Canonical, &[0x5400_0081]),
+        (Family::ConditionalBranchU64LessThan, -8, Canonical, &[0x54ff_ffc3]),
+        (Family::ConditionalBranchI64LessThan, 12, Canonical, &[0x5400_006b]),
+        (Family::ConditionalBranchU64GreaterOrEqual, -8, Canonical, &[0x54ff_ffc2]),
+        (Family::ConditionalBranchI64GreaterOrEqual, 12, Canonical, &[0x5400_006a]),
+        (Family::ConditionalBranchU64GreaterOrEqual, 1 << 20, Widened, &[0x5400_0043, 0x1403_ffff]),
+        (Family::ConditionalBranchU64LessOrEqual, -8, Canonical, &[0x54ff_ffc9]),
+        (Family::ConditionalBranchU64GreaterThan, 12, Canonical, &[0x5400_0068]),
+        (Family::ConditionalBranchU64LessOrEqual, 1 << 20, Widened, &[0x5400_0048, 0x1403_ffff]),
+        (Family::ConditionalBranchU64GreaterThan, 1 << 20, Widened, &[0x5400_0049, 0x1403_ffff]),
+        (Family::ConditionalBranchNonZero, 1 << 20, Widened, &[0x5400_0040, 0x1403_ffff]),
+    ];
+    for &(family, branch_displacement, form, expected) in branch_cases {
         check_conditional_branch(family, form, branch_displacement, expected);
     }
 
@@ -1256,16 +1226,19 @@ fn control_memory_frame_and_hosted_forms_match_golden_bytes_and_reject_mutations
         20,
     )
     .unwrap();
-    assert_eq!(branch_if_nonzero.bytes(), 0xb500_00a5_u32.to_le_bytes());
-    reject_every_bit_flip(branch_if_nonzero.bytes(), "cbnz", |mutated_bytes| {
-        validate_aarch64_fused_compare_i64_zero_branch_nonzero_to_cbnz_form(
-            register_model,
-            source_x5,
-            20,
-            mutated_bytes,
-        )
-        .is_err()
-    });
+    check_encoded_with_bit_flips(
+        branch_if_nonzero,
+        Some(&[0xb500_00a5]),
+        "cbnz",
+        |candidate_bytes| {
+            validate_aarch64_fused_compare_i64_zero_branch_nonzero_to_cbnz_form(
+                register_model,
+                source_x5,
+                20,
+                candidate_bytes,
+            )
+        },
+    );
 
     let load_footprint =
         |encoding: ValidatedAarch64SelectedFormEncoding| isa_conformance::narrow_load::Footprint {
@@ -1329,26 +1302,14 @@ fn control_memory_frame_and_hosted_forms_match_golden_bytes_and_reject_mutations
             .bytes(),
         0x3862_6823_u32.to_le_bytes()
     );
-    let packed_load_form = Form(
+    Form(
         SelectedInstructionKind::LoadPacked {
             byte_offset: 2,
             width: PackedByteWidth::Three,
         },
         Family::LoadPacked3,
-    );
-    let packed_load = packed_load_form.encode_mem(&["x1", "x2", "x3"], 2).unwrap();
-    let packed_load_operands = register_view_ids(register_model, &["x1", "x2", "x3"]);
-    reject_every_bit_flip(packed_load.bytes(), "packed", |mutated_bytes| {
-        validate_aarch64_selected_memory_form(
-            register_model,
-            packed_load_form.0,
-            machine_alternative_key(packed_load_form.1),
-            &packed_load_operands,
-            2,
-            mutated_bytes,
-        )
-        .is_err()
-    });
+    )
+    .check_mem_bits(&["x1", "x2", "x3"], 2, None);
     assert_eq!(
         form!(Store {
             byte_offset: 16,
@@ -1375,16 +1336,15 @@ fn control_memory_frame_and_hosted_forms_match_golden_bytes_and_reject_mutations
     let save_floating_control =
         encode_aarch64_selected_floating_control_form(register_model, save_kind, save_key, &[], 16)
             .unwrap();
-    reject_every_bit_flip(save_floating_control.bytes(), "fpcr", |mutated_bytes| {
+    check_encoded_with_bit_flips(save_floating_control, None, "fpcr", |candidate_bytes| {
         validate_aarch64_selected_memory_form(
             register_model,
             save_kind,
             save_key,
             &[],
             16,
-            mutated_bytes,
+            candidate_bytes,
         )
-        .is_err()
     });
 
     let hosted_operands = register_view_ids(register_model, &["x1"]);
@@ -1402,16 +1362,15 @@ fn control_memory_frame_and_hosted_forms_match_golden_bytes_and_reject_mutations
             &hosted_operands,
         )
         .unwrap();
-        reject_every_bit_flip(hosted_exit.bytes(), "hosted_exit", |mutated_bytes| {
+        check_encoded_with_bit_flips(hosted_exit, None, "hosted_exit", |candidate_bytes| {
             hosted_exit_process::validate_aarch64_selected_hosted_exit_process_form(
                 target,
                 register_model,
                 SelectedInstructionKind::HostedExitProcessI32,
                 exit_key,
                 &hosted_operands,
-                mutated_bytes,
+                candidate_bytes,
             )
-            .is_err()
         });
         let hosted_write = encode_aarch64_selected_hosted_write_byte_form(
             target,
@@ -1422,7 +1381,7 @@ fn control_memory_frame_and_hosted_forms_match_golden_bytes_and_reject_mutations
             16,
         )
         .unwrap();
-        reject_every_bit_flip(hosted_write.bytes(), "hosted_write", |mutated_bytes| {
+        check_encoded_with_bit_flips(hosted_write, None, "hosted_write", |candidate_bytes| {
             validate_aarch64_selected_hosted_write_byte_form(
                 target,
                 register_model,
@@ -1430,9 +1389,8 @@ fn control_memory_frame_and_hosted_forms_match_golden_bytes_and_reject_mutations
                 write_key,
                 &hosted_operands,
                 16,
-                mutated_bytes,
+                candidate_bytes,
             )
-            .is_err()
         });
     }
 }
@@ -1767,11 +1725,7 @@ fn packed_neon_words_match_golden() {
             [0x6e04_4420, 0x6e0c_0420, 0x6e14_6420, 0x6e1c_2420];
     };
     check_golden_words(cases, false);
-    assert!(
-        form!(PackedShuffleU32x4Reg { control: 0x72 })
-            .encode(&["q0", "q0"])
-            .is_err()
-    );
+    form!(PackedShuffleU32x4Reg { control: 0x72 }).assert_encode_err(&["q0", "q0"]);
 }
 
 #[test]
@@ -1806,7 +1760,7 @@ fn u32x4_shift_and_bitwise_neon_words_match_golden() {
         form!(PackedShiftLeftU32x4Reg { count: 32 }),
         form!(PackedShiftRightLogicalU32x4Reg { count: 32 }),
     ] {
-        assert!(form.encode(&["q1", "q0"]).is_err(), "{:?}", form.0);
+        form.assert_encode_err(&["q1", "q0"]);
     }
 }
 
@@ -1831,32 +1785,34 @@ fn packed_memory_offsets_match_aarch64_scaled_and_unscaled_boundaries() {
             form!(PackedStore64Indexed { byte_offset, scale }),
             form!(PackedLoad64ZeroExtendIndexed { byte_offset, scale }),
         ] {
-            assert_eq!(
-                form.encode(&["x1", "x2", "q0"]),
-                Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch),
+            form.assert_encode_error(
+                &["x1", "x2", "q0"],
+                Aarch64SelectedFormEncodingError::EncodedFormMismatch,
             );
         }
     }
     for byte_offset in [257, 65536] {
-        assert_eq!(
-            form!(PackedLoad128 { byte_offset }).encode(operands),
-            Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch),
+        form!(PackedLoad128 { byte_offset }).assert_encode_error(
+            operands,
+            Aarch64SelectedFormEncodingError::EncodedFormMismatch,
         );
     }
 }
 
-/// Replay the `orr vD.16b, vN.16b, vN.16b` moves of an encoded structure
-/// transpose on symbolic register contents and return the final register file
-/// plus the trailing structure load/store word.
-fn replay_vector_moves(bytes: &[u8]) -> ([u32; 32], u32) {
+/// Replay the leading `orr vD.16b, vN.16b, vN.16b` register moves on symbolic
+/// register contents and return the final register file plus the trailing word.
+fn replay_vector_moves(
+    bytes: &[u8],
+    allowed_move_destinations: Option<std::ops::RangeInclusive<usize>>,
+) -> ([u32; 32], u32) {
     let mut contents: [u32; 32] = std::array::from_fn(|register| register as u32);
     let words = words_of(bytes);
-    let (structure_word, moves) = words.split_last().unwrap();
+    let (trailing_word, moves) = words.split_last().unwrap();
     for &word in moves {
         assert_eq!(
             word & 0xffe0_fc00,
             0x4ea0_1c00,
-            "only vector moves precede st3/st4"
+            "only vector moves precede the trailing NEON operation: {word:08x}"
         );
         let destination = (word & 0x1f) as usize;
         let source = ((word >> 5) & 0x1f) as usize;
@@ -1865,9 +1821,15 @@ fn replay_vector_moves(bytes: &[u8]) -> ([u32; 32], u32) {
             ((word >> 16) & 0x1f) as usize,
             "orr reads one source twice"
         );
+        if let Some(ref allowed) = allowed_move_destinations {
+            assert!(
+                allowed.contains(&destination),
+                "move must stay in {allowed:?}: rd={destination}"
+            );
+        }
         contents[destination] = contents[source];
     }
-    (contents, *structure_word)
+    (contents, *trailing_word)
 }
 
 #[test]
@@ -1896,7 +1858,7 @@ fn structure_transposes_encode_direct_ld3_ld4_st3_st4_and_stage_safely() {
         &["x0", "q28", "q0", "q31", "q29"],
     ] {
         let encoded = interleave4.encode(register_names).unwrap();
-        let (contents, structure_word) = replay_vector_moves(encoded.bytes());
+        let (contents, structure_word) = replay_vector_moves(encoded.bytes(), None);
         assert_eq!(structure_word, 0x4c00_001c, "st4 {{v28-v31}}, [x0]");
         for (plane, register_name) in register_names[1..].iter().enumerate() {
             let original: u32 = register_name[1..].parse().unwrap();
@@ -1915,24 +1877,21 @@ fn structure_transposes_encode_direct_ld3_ld4_st3_st4_and_stage_safely() {
         &["x1", "q28", "q1", "q2"],
         &["x1", "q0", "q1", "q30"],
     ] {
-        assert_eq!(
-            form!(PackedDeinterleave3U8x16MemToRegs).encode(register_names),
-            Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch),
-            "{register_names:?}"
+        form!(PackedDeinterleave3U8x16MemToRegs).assert_encode_error(
+            register_names,
+            Aarch64SelectedFormEncodingError::EncodedFormMismatch,
         );
     }
-    assert_eq!(
-        interleave4.encode(&["x0", "q0", "q1", "q2"]),
-        Err(Aarch64SelectedFormEncodingError::OperandCountMismatch)
+    interleave4.assert_encode_error(
+        &["x0", "q0", "q1", "q2"],
+        Aarch64SelectedFormEncodingError::OperandCountMismatch,
     );
-    assert_eq!(
-        Form(
-            interleave4.0,
-            MachineAlternativeFamily::PackedInterleave3U8x16RegsToMem,
-        )
-        .encode(&["x0", "q0", "q1", "q2", "q3"]),
-        Err(Aarch64SelectedFormEncodingError::AlternativeMismatch)
-    );
+    interleave4
+        .with_family(MachineAlternativeFamily::PackedInterleave3U8x16RegsToMem)
+        .assert_encode_error(
+            &["x0", "q0", "q1", "q2", "q3"],
+            Aarch64SelectedFormEncodingError::AlternativeMismatch,
+        );
 }
 
 #[test]
@@ -1982,28 +1941,29 @@ fn packed_broadcast_gpr_encodes_dup_for_all_lane_widths_and_rejects_bad_inputs()
     }
 
     for (lane_bytes, half_width) in [(0u8, false), (3, false), (16, false), (8, true)] {
-        assert_eq!(
-            form!(PackedBroadcastGpr {
-                lane_bytes,
-                half_width
-            })
-            .encode(&["x0", "q0"]),
-            Err(Aarch64SelectedFormEncodingError::MalformedEncoding)
+        form!(PackedBroadcastGpr {
+            lane_bytes,
+            half_width
+        })
+        .assert_encode_error(
+            &["x0", "q0"],
+            Aarch64SelectedFormEncodingError::MalformedEncoding,
         );
     }
     let broadcast = form!(PackedBroadcastGpr {
         lane_bytes: 2,
         half_width: false
     });
-    assert_eq!(
-        broadcast.encode(&["q0", "x0"]),
-        Err(Aarch64SelectedFormEncodingError::UnknownOrNonGpr64View(
-            register_view_id(physical_register_model(), "q0")
-        ))
+    broadcast.assert_encode_error(
+        &["q0", "x0"],
+        Aarch64SelectedFormEncodingError::UnknownOrNonGpr64View(register_view_id(
+            physical_register_model(),
+            "q0",
+        )),
     );
-    assert_eq!(
-        broadcast.encode(&["x0"]),
-        Err(Aarch64SelectedFormEncodingError::OperandCountMismatch)
+    broadcast.assert_encode_error(
+        &["x0"],
+        Aarch64SelectedFormEncodingError::OperandCountMismatch,
     );
 }
 
@@ -2034,13 +1994,13 @@ fn packed_movemask_u8x16_reg_encodes_neon_words_and_rejects_bad_operands() {
             0x0e02_3fe0, // umov w0, v31.h[0]
         ],
     );
-    assert_eq!(
-        movemask.encode(&["x0", "q1"]),
-        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    movemask.assert_encode_error(
+        &["x0", "q1"],
+        Aarch64SelectedFormEncodingError::EncodedFormMismatch,
     );
-    assert_eq!(
-        movemask.encode(&["q0"]),
-        Err(Aarch64SelectedFormEncodingError::OperandCountMismatch)
+    movemask.assert_encode_error(
+        &["q0"],
+        Aarch64SelectedFormEncodingError::OperandCountMismatch,
     );
 }
 
@@ -2076,13 +2036,13 @@ fn packed_movemask_u32x4_and_u64x2_reg_encode_neon_words_and_reject_bad_operands
             0x0e04_3fe0, // umov w0, v31.s[0]
         ],
     );
-    assert_eq!(
-        movemask32.encode(&["x0", "q1"]),
-        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    movemask32.assert_encode_error(
+        &["x0", "q1"],
+        Aarch64SelectedFormEncodingError::EncodedFormMismatch,
     );
-    assert_eq!(
-        movemask64.encode(&["q0"]),
-        Err(Aarch64SelectedFormEncodingError::OperandCountMismatch)
+    movemask64.assert_encode_error(
+        &["q0"],
+        Aarch64SelectedFormEncodingError::OperandCountMismatch,
     );
 }
 
@@ -2096,13 +2056,13 @@ fn float64_vector128_bridges_elide_same_index_and_encode_fmov_d() {
     to_vec.check_words(&["d2", "q0"], &[0x1e60_4040]);
     to_f64.check_words(&["q2", "d0"], &[0x1e60_4040]);
     // Swapped operand classes must fail closed.
-    assert_eq!(
-        to_vec.encode(&["q0", "d0"]),
-        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    to_vec.assert_encode_error(
+        &["q0", "d0"],
+        Aarch64SelectedFormEncodingError::EncodedFormMismatch,
     );
-    assert_eq!(
-        to_f64.encode(&["d0", "q0"]),
-        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    to_f64.assert_encode_error(
+        &["d0", "q0"],
+        Aarch64SelectedFormEncodingError::EncodedFormMismatch,
     );
 }
 
@@ -2139,64 +2099,41 @@ fn conditional_branch_zero_encodes_beq_canonical_and_widened_forms() {
 
 #[test]
 fn materialize_scalar_float_immediate_encodes_movi_zero_and_fmov_imm8() {
-    use semantic_vocabulary::IeeeFloatFormat;
-    for (format, bits, register_name, expected_word) in [
-        (IeeeFloatFormat::Binary64, 0u64, "d0", 0x2f00_e400_u32), // movi d0, #0
-        (IeeeFloatFormat::Binary32, 0u64, "d31", 0x2f00_e41f_u32), // movi d31, #0
-        (
-            IeeeFloatFormat::Binary64,
-            1.0_f64.to_bits(),
-            "d0",
-            0x1e6e_1000_u32,
-        ), // fmov d0, #1.0
-        (
-            IeeeFloatFormat::Binary64,
-            1.5_f64.to_bits(),
-            "d1",
-            0x1e6f_1001_u32,
-        ), // fmov d1, #1.5
-        (
-            IeeeFloatFormat::Binary64,
-            (-1.5_f64).to_bits(),
-            "d1",
-            0x1e7f_1001_u32,
-        ), // fmov d1, #-1.5
-        (
-            IeeeFloatFormat::Binary64,
-            0.125_f64.to_bits(),
-            "d1",
-            0x1e68_1001_u32,
-        ), // fmov d1, #0.125
-        (
-            IeeeFloatFormat::Binary32,
-            u64::from(1.5_f32.to_bits()),
-            "d1",
-            0x1e2f_1001_u32,
-        ), // fmov s1, #1.5
-    ] {
+    use semantic_vocabulary::IeeeFloatFormat::{Binary32, Binary64};
+    #[rustfmt::skip]
+    let valid_cases: &[(IeeeFloatFormat, u64, &str, u32)] = &[
+        (Binary64, 0, "d0", 0x2f00_e400),                          // movi d0, #0
+        (Binary32, 0, "d31", 0x2f00_e41f),                         // movi d31, #0
+        (Binary64, 1.0_f64.to_bits(), "d0", 0x1e6e_1000),          // fmov d0, #1.0
+        (Binary64, 1.5_f64.to_bits(), "d1", 0x1e6f_1001),          // fmov d1, #1.5
+        (Binary64, (-1.5_f64).to_bits(), "d1", 0x1e7f_1001),       // fmov d1, #-1.5
+        (Binary64, 0.125_f64.to_bits(), "d1", 0x1e68_1001),        // fmov d1, #0.125
+        (Binary32, u64::from(1.5_f32.to_bits()), "d1", 0x1e2f_1001), // fmov s1, #1.5
+    ];
+    for &(format, bits, register_name, expected_word) in valid_cases {
         form!(MaterializeScalarFloatImmediate { format, bits })
             .check_words(&[register_name], &[expected_word]);
     }
     // Negative: non-imm8 constant (-0.0625, exponent 2^-4) and -0.0 must fail closed.
     for (format, bits) in [
-        (IeeeFloatFormat::Binary64, (-0.0625_f64).to_bits()),
-        (IeeeFloatFormat::Binary64, (-0.0_f64).to_bits()),
-        (IeeeFloatFormat::Binary32, u64::from((-0.0_f32).to_bits())),
+        (Binary64, (-0.0625_f64).to_bits()),
+        (Binary64, (-0.0_f64).to_bits()),
+        (Binary32, u64::from((-0.0_f32).to_bits())),
     ] {
-        assert_eq!(
-            form!(MaterializeScalarFloatImmediate { format, bits }).encode(&["d0"]),
-            Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+        form!(MaterializeScalarFloatImmediate { format, bits }).assert_encode_error(
+            &["d0"],
+            Aarch64SelectedFormEncodingError::EncodedFormMismatch,
         );
     }
     // Negative: GPR or VECTOR128 operand instead of FLOAT64 must fail closed.
     let valid_float = form!(MaterializeScalarFloatImmediate {
-        format: IeeeFloatFormat::Binary64,
+        format: Binary64,
         bits: 1.5_f64.to_bits(),
     });
     for invalid_register in ["x0", "q0"] {
-        assert_eq!(
-            valid_float.encode(&[invalid_register]),
-            Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+        valid_float.assert_encode_error(
+            &[invalid_register],
+            Aarch64SelectedFormEncodingError::EncodedFormMismatch,
         );
     }
 }
@@ -2229,14 +2166,14 @@ fn scalar_float_compare_flags_encodes_single_fcmp_word_defining_nzcv() {
     f32_form.check_words(&["d0", "d1"], &[0x1e21_2000]);
 
     // Negative: wrong operand count or non-FLOAT64 operand must fail closed.
-    assert_eq!(
-        f64_form.encode(&["d0"]),
-        Err(Aarch64SelectedFormEncodingError::OperandCountMismatch)
+    f64_form.assert_encode_error(
+        &["d0"],
+        Aarch64SelectedFormEncodingError::OperandCountMismatch,
     );
     for invalid in [["x0", "d1"], ["q0", "d1"]] {
-        assert_eq!(
-            f64_form.encode(&invalid),
-            Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+        f64_form.assert_encode_error(
+            &invalid,
+            Aarch64SelectedFormEncodingError::EncodedFormMismatch,
         );
     }
 }
@@ -2343,9 +2280,9 @@ fn copy_float64_elides_same_register_and_encodes_fmov_between_d_registers() {
     copy_float.check_words(&["d8", "d8"], &[]);
     copy_float.check_words(&["d8", "d9"], &[0x1e60_4109]);
     // Negative: non-FLOAT64 operand must fail closed.
-    assert_eq!(
-        copy_float.encode(&["q8", "d9"]),
-        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    copy_float.assert_encode_error(
+        &["q8", "d9"],
+        Aarch64SelectedFormEncodingError::EncodedFormMismatch,
     );
 }
 
@@ -2708,21 +2645,12 @@ fn encodes_sqshrun_pair_and_unary_and_rejects_out_of_range_counts() {
 
     // Negative: shift counts outside 1..=8 must be rejected.
     for count in [0_u8, 9_u8, 16_u8] {
-        assert!(
-            form!(PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { count })
-                .encode(&["q1", "q2", "q0"])
-                .is_err()
-        );
-        assert!(
-            form!(PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { count })
-                .encode(&["q1", "q2", "q0"])
-                .is_err()
-        );
-        assert!(
-            form!(PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count })
-                .encode(&["q1", "q0"])
-                .is_err()
-        );
+        form!(PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { count })
+            .assert_encode_err(&["q1", "q2", "q0"]);
+        form!(PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { count })
+            .assert_encode_err(&["q1", "q2", "q0"]);
+        form!(PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count })
+            .assert_encode_err(&["q1", "q0"]);
     }
     form!(PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { count: 5 })
         .check_roundtrip(&["q1", "q2", "q0"]);
@@ -2831,41 +2759,17 @@ fn packed_table_lookup_2_u8x16_encodes_tbl_and_alias_safe_fallback() {
     assert_eq!(nonconsecutive_words[2], 0x4e06_23a5);
 
     // Worst-case alias & cycle: t0=q30, t1=q29, idx=q29 -> dst=q1 (must save idx->q28 and swap q30<->q29 via q31)
-    let aliased_words = words_of(
-        table_lookup_reg
-            .encode(&["q30", "q29", "q29", "q1"])
-            .expect("aliased cycle vtbl2")
-            .bytes(),
-    );
+    let aliased_encoded = table_lookup_reg
+        .encode(&["q30", "q29", "q29", "q1"])
+        .expect("aliased cycle vtbl2");
+    let aliased_words = words_of(aliased_encoded.bytes());
     assert!(
         aliased_words.len() <= 5,
         "must fit in 20-byte max size: {aliased_words:08x?}"
     );
     // Simulate register moves on 32-slot register file to prove exact alias safety!
-    let mut register_contents: [u8; 32] =
-        std::array::from_fn(|register_index| register_index as u8);
-    let (original_first_table, original_second_table, original_indices) = (
-        register_contents[30],
-        register_contents[29],
-        register_contents[29],
-    );
-    for &instruction_word in &aliased_words[..aliased_words.len() - 1] {
-        assert_eq!(
-            instruction_word & 0xffe0_fc00,
-            0x4ea0_1c00,
-            "expected orr move: {instruction_word:08x}"
-        );
-        let move_destination = (instruction_word & 31) as usize;
-        let first_move_source = ((instruction_word >> 5) & 31) as usize;
-        let second_move_source = ((instruction_word >> 16) & 31) as usize;
-        assert_eq!(first_move_source, second_move_source);
-        assert!(
-            (28..=31).contains(&move_destination),
-            "move must stay in q28..=q31: rd={move_destination}"
-        );
-        register_contents[move_destination] = register_contents[first_move_source];
-    }
-    let lookup_word = *aliased_words.last().unwrap();
+    let (register_contents, lookup_word) =
+        replay_vector_moves(aliased_encoded.bytes(), Some(28..=31));
     assert_eq!(
         lookup_word & 0xffe0_fc00,
         0x4e00_2000,
@@ -2874,9 +2778,9 @@ fn packed_table_lookup_2_u8x16_encodes_tbl_and_alias_safe_fallback() {
     assert_eq!(lookup_word & 31, 1);
     assert_eq!((lookup_word >> 5) & 31, 29);
     let indices_register = ((lookup_word >> 16) & 31) as usize;
-    assert_eq!(register_contents[29], original_first_table);
-    assert_eq!(register_contents[30], original_second_table);
-    assert_eq!(register_contents[indices_register], original_indices);
+    assert_eq!(register_contents[29], 30);
+    assert_eq!(register_contents[30], 29);
+    assert_eq!(register_contents[indices_register], 29);
 }
 
 #[test]
@@ -2885,8 +2789,8 @@ fn rotate_right_i64_immediate_encodes_extr_and_rejects_out_of_range_shift() {
     let tied = &["x0", "x0"];
     rotate(17).check_words(tied, &[0x93c0_4400]);
     rotate(51).check_words(&["x5", "x3"], &[0x93c5_cca3]);
-    assert!(rotate(0).encode(tied).is_err());
-    assert!(rotate(64).encode(tied).is_err());
+    rotate(0).assert_encode_err(tied);
+    rotate(64).assert_encode_err(tied);
 }
 
 #[test]
@@ -2895,8 +2799,8 @@ fn rotate_right_i32_immediate_encodes_extr_w_and_rejects_out_of_range_shift() {
     let tied = &["x0", "x0"];
     rotate(25).check_words(tied, &[0x1380_6400]);
     rotate(17).check_words(&["x5", "x3"], &[0x1385_44a3]);
-    assert!(rotate(0).encode(tied).is_err());
-    assert!(rotate(32).encode(tied).is_err());
+    rotate(0).assert_encode_err(tied);
+    rotate(32).assert_encode_err(tied);
 }
 
 #[test]
@@ -2951,15 +2855,12 @@ fn shifted_alu_i64_encodes_all_fifteen_forms_and_rejects_out_of_range_shift() {
         }
     }
     for shift in [64u8, 255] {
-        assert!(
-            form!(ShiftedAluI64 {
-                op: ShiftedAluOp::BitwiseXor,
-                shift_kind: ShiftDirection::RightUnsigned,
-                shift,
-            })
-            .encode(operands)
-            .is_err()
-        );
+        form!(ShiftedAluI64 {
+            op: ShiftedAluOp::BitwiseXor,
+            shift_kind: ShiftDirection::RightUnsigned,
+            shift,
+        })
+        .assert_encode_err(operands);
     }
 }
 
@@ -3004,124 +2905,61 @@ fn shifted_compare_and_test_encode_both_widths_and_preserve_operand_order() {
 
 #[test]
 fn indexed_load_and_store_encode_all_aarch64_forms_and_reject_invalid_modes() {
+    use MachineAlternativeFamily as Family;
     let operands = &["x0", "x1", "x2"];
-    for (byte_size, scale, family, expected) in [
-        (
-            1u8,
-            1u8,
-            MachineAlternativeFamily::LoadIndexed8,
-            0x3861_6802_u32,
-        ),
-        (2, 1, MachineAlternativeFamily::LoadIndexed16, 0x7861_6802),
-        (2, 2, MachineAlternativeFamily::LoadIndexed16, 0x7861_7802),
-        (4, 1, MachineAlternativeFamily::LoadIndexed32, 0xb861_6802),
-        (4, 4, MachineAlternativeFamily::LoadIndexed32, 0xb861_7802),
-        (8, 1, MachineAlternativeFamily::LoadIndexed64, 0xf861_6802),
-        (8, 8, MachineAlternativeFamily::LoadIndexed64, 0xf861_7802),
-    ] {
-        Form(
-            SelectedInstructionKind::LoadIndexed {
-                byte_offset: 0,
-                byte_size,
-                scale,
-                signed: false,
-            },
-            family,
-        )
-        .check_mem_bits(operands, 0, &[expected]);
+    let indexed_load_family = |byte_size: u8| match byte_size {
+        1 => Family::LoadIndexed8,
+        2 => Family::LoadIndexed16,
+        4 => Family::LoadIndexed32,
+        8 => Family::LoadIndexed64,
+        other => panic!("unexpected indexed load byte_size {other}"),
+    };
+    #[rustfmt::skip]
+    let load_cases: &[(u8, u8, bool, u32)] = &[
+        (1, 1, false, 0x3861_6802), (2, 1, false, 0x7861_6802), (2, 2, false, 0x7861_7802),
+        (4, 1, false, 0xb861_6802), (4, 4, false, 0xb861_7802), (8, 1, false, 0xf861_6802),
+        (8, 8, false, 0xf861_7802),
+        // LDRSB, LDRSH and LDRSW X2, [X0, X1{, LSL #shift}].
+        (1, 1, true,  0x38a1_6802), (2, 1, true,  0x78a1_6802), (2, 2, true,  0x78a1_7802),
+        (4, 1, true,  0xb8a1_6802), (4, 4, true,  0xb8a1_7802),
+    ];
+    for &(byte_size, scale, signed, expected) in load_cases {
+        Form::load_indexed(0, byte_size, scale, signed, indexed_load_family(byte_size))
+            .check_mem_bits(operands, 0, Some(&[expected]));
     }
-    // LDRSB, LDRSH and LDRSW X2, [X0, X1{, LSL #shift}].
-    for (byte_size, scale, family, expected) in [
-        (
-            1,
-            1,
-            MachineAlternativeFamily::LoadIndexed8,
-            0x38a1_6802_u32,
-        ),
-        (2, 1, MachineAlternativeFamily::LoadIndexed16, 0x78a1_6802),
-        (2, 2, MachineAlternativeFamily::LoadIndexed16, 0x78a1_7802),
-        (4, 1, MachineAlternativeFamily::LoadIndexed32, 0xb8a1_6802),
-        (4, 4, MachineAlternativeFamily::LoadIndexed32, 0xb8a1_7802),
+    for (byte_size, scale, byte_offset, signed, family) in [
+        (8, 8, 0, true, Family::LoadIndexed64),
+        (4, 2, 0, true, Family::LoadIndexed32),
+        (2, 1, 2, true, Family::LoadIndexed16),
+        (1, 1, 0, true, Family::LoadIndexed32),
+        (8, 4, 0, false, Family::LoadIndexed64),
     ] {
-        Form(
-            SelectedInstructionKind::LoadIndexed {
-                byte_offset: 0,
-                byte_size,
-                scale,
-                signed: true,
-            },
-            family,
-        )
-        .check_mem_bits(operands, 0, &[expected]);
+        Form::load_indexed(byte_offset, byte_size, scale, signed, family)
+            .assert_mem_encode_err(operands, i64::from(byte_offset));
     }
-    for (byte_size, scale, byte_offset, family) in [
-        (8, 8, 0, MachineAlternativeFamily::LoadIndexed64),
-        (4, 2, 0, MachineAlternativeFamily::LoadIndexed32),
-        (2, 1, 2, MachineAlternativeFamily::LoadIndexed16),
-        (1, 1, 0, MachineAlternativeFamily::LoadIndexed32),
-    ] {
-        assert!(
-            Form(
-                SelectedInstructionKind::LoadIndexed {
-                    byte_offset,
-                    byte_size,
-                    scale,
-                    signed: true,
-                },
-                family,
-            )
-            .encode_mem(operands, i64::from(byte_offset))
-            .is_err()
-        );
-    }
-    for (byte_size, scale, expected) in [
-        (1u8, 1u8, 0x3821_6802_u32),
-        (2, 1, 0x7821_6802),
-        (2, 2, 0x7821_7802),
-        (4, 1, 0xb821_6802),
-        (4, 4, 0xb821_7802),
-        (8, 1, 0xf821_6802),
+    #[rustfmt::skip]
+    let store_cases: &[(u8, u8, u32)] = &[
+        (1, 1, 0x3821_6802), (2, 1, 0x7821_6802), (2, 2, 0x7821_7802),
+        (4, 1, 0xb821_6802), (4, 4, 0xb821_7802), (8, 1, 0xf821_6802),
         (8, 8, 0xf821_7802),
-    ] {
+    ];
+    for &(byte_size, scale, expected) in store_cases {
         form!(StoreIndexed {
             byte_offset: 0,
             byte_size,
-            scale,
+            scale
         })
-        .check_mem_bits(operands, 0, &[expected]);
+        .check_mem_bits(operands, 0, Some(&[expected]));
     }
     // Reject nonzero byte_offset / disp and unsupported scale/width combinations.
-    assert!(
+    for (byte_offset, byte_size, scale) in [(8i32, 8u8, 8u8), (0, 1, 2)] {
         form!(StoreIndexed {
-            byte_offset: 8,
-            byte_size: 8,
-            scale: 8
+            byte_offset,
+            byte_size,
+            scale
         })
-        .encode_mem(operands, 8)
-        .is_err()
-    );
-    assert!(
-        Form(
-            SelectedInstructionKind::LoadIndexed {
-                byte_offset: 0,
-                byte_size: 8,
-                scale: 4,
-                signed: false,
-            },
-            MachineAlternativeFamily::LoadIndexed64,
-        )
-        .encode_mem(operands, 0)
-        .is_err()
-    );
-    assert!(
-        form!(StoreIndexed {
-            byte_offset: 0,
-            byte_size: 1,
-            scale: 2
-        })
-        .encode_mem(operands, 0)
-        .is_err()
-    );
+        .assert_mem_encode_err(operands, i64::from(byte_offset));
+    }
 }
 
 #[test]
@@ -3172,17 +3010,12 @@ fn packed_f16x8_widening_rejects_invalid_operands_and_alternatives() {
         &["q0", "x1", "q2"],
         &["q0", "q1", "x2"],
     ] {
-        assert!(widening.encode(registers).is_err());
+        widening.assert_encode_err(registers);
     }
     let valid_registers = &["q0", "q1", "q2"];
-    assert!(
-        Form(
-            widening.0,
-            MachineAlternativeFamily::PackedConvertF16x4ToF32x4Reg,
-        )
-        .encode(valid_registers)
-        .is_err()
-    );
+    widening
+        .with_family(MachineAlternativeFamily::PackedConvertF16x4ToF32x4Reg)
+        .assert_encode_err(valid_registers);
     assert!(widening.encode_variant(1, valid_registers).is_err());
 }
 
@@ -3283,11 +3116,7 @@ fn every_legal_ubfx_field_matches_the_arm64_assembler() {
             }
         }
         for width in [0, 65 - shift] {
-            assert!(
-                form!(ExtractBitsU64 { shift, width })
-                    .encode(&["x1", "x2"])
-                    .is_err()
-            );
+            form!(ExtractBitsU64 { shift, width }).assert_encode_err(&["x1", "x2"]);
         }
     }
     // Apple clang -cc1as -triple arm64-apple-macos -show-encoding.
@@ -3337,7 +3166,7 @@ fn logical_immediates_and_extract_bits_encode_validate_and_reject_invalid() {
             width: 8
         }),
     ] {
-        assert!(form.encode(operands).is_err());
+        form.assert_encode_err(operands);
     }
 }
 
@@ -3369,7 +3198,7 @@ fn packed_u8x8_umull_umlal_and_uqrshrn_encode_exact_neon_words() {
     let operands = &["q1", "q0"];
     narrow(6).check_words(operands, &[0x2f0a_9c20]); // uqrshrn
     narrow(0).check_words(operands, &[0x2e21_4820]); // uqxtn
-    assert!(narrow(9).encode(operands).is_err());
+    narrow(9).assert_encode_err(operands);
 }
 
 #[test]
@@ -3383,9 +3212,9 @@ fn load_and_store_pair_forms_encode_and_reject_invalid_operands() {
     // Duplicate sources are legal for STP. Repeated destinations are unpredictable for LDP.
     let duplicate_integer_registers = &["x4", "x3", "x3"];
     store(0).check_words(duplicate_integer_registers, &[0xa900_0c83]);
-    assert!(load(0).encode(duplicate_integer_registers).is_err());
-    assert!(load(4).encode(integer_pair_operands).is_err());
-    assert!(store(512).encode(integer_pair_operands).is_err());
+    load(0).assert_encode_err(duplicate_integer_registers);
+    load(4).assert_encode_err(integer_pair_operands);
+    store(512).assert_encode_err(integer_pair_operands);
 
     let vector_load = |byte_offset| form!(PackedLoad128Pair { byte_offset });
     let vector_store = |byte_offset, streaming| {
@@ -3404,16 +3233,12 @@ fn load_and_store_pair_forms_encode_and_reject_invalid_operands() {
     streaming_store(504).check_bits(&["x6", "q4"], &[0x5e18_049f, 0x6c1f_fcc4]);
     streaming_store(0).check_words(&["x1", "q31"], &[0x5e18_07fe, 0x6c00_783f]);
     for offset in [4, 512] {
-        assert!(streaming_store(offset).encode(&["x6", "q4"]).is_err());
+        streaming_store(offset).assert_encode_err(&["x6", "q4"]);
     }
     vector_store(1008, true).check_bits(vector_store_operands, &[0xac1f_94c4]);
-    assert!(vector_load(0).encode(&["x3", "q1", "q1"]).is_err());
-    assert!(vector_load(8).encode(vector_load_operands).is_err());
-    assert!(
-        vector_store(1024, false)
-            .encode(vector_store_operands)
-            .is_err()
-    );
+    vector_load(0).assert_encode_err(&["x3", "q1", "q1"]);
+    vector_load(8).assert_encode_err(vector_load_operands);
+    vector_store(1024, false).assert_encode_err(vector_store_operands);
 }
 
 #[test]
@@ -3422,10 +3247,10 @@ fn aarch64_paired_128_loads_stores_and_dot_add_encode_validate_and_reject_invali
     let load_pair_operands = &["x2", "q0", "q1"];
     load(32).check_bits(load_pair_operands, &[0xad41_0440]);
     for offset in [8, 1024] {
-        assert!(load(offset).encode(load_pair_operands).is_err());
+        load(offset).assert_encode_err(load_pair_operands);
     }
     let same_register_operands = &["x2", "q0", "q0"];
-    assert!(load(0).encode(same_register_operands).is_err());
+    load(0).assert_encode_err(same_register_operands);
     form!(PackedStore128Pair {
         byte_offset: 32,
         streaming: false
@@ -3684,58 +3509,40 @@ fn aarch64_atomic_ordering_instructions_emit_acquire_release_and_full_barriers()
     const DMB_ST: u32 = 0xd503_3ebf;
 
     for form in AtomicForm::ALL {
-        let encoded = Form(
-            SelectedInstructionKind::AtomicAccess { form },
-            MachineAlternativeFamily::AtomicAccess(form),
-        )
-        .encode(atomic_operand_names(form))
-        .expect("every AArch64 AtomicForm must encode");
+        let encoded = Form::atomic(form)
+            .encode(atomic_operand_names(form))
+            .expect("every AArch64 AtomicForm must encode");
         let words = words_of(encoded.bytes());
         assert!(!words.is_empty());
-
+        let expected_size = u32::from(form.width.ordinal()) << 30;
         match form.operation {
-            AtomicOperation::Load => {
+            AtomicOperation::Load | AtomicOperation::Store => {
                 assert_eq!(words.len(), 1);
-                let expected_size = u32::from(form.width.ordinal()) << 30;
-                // LDARB/LDARH/LDAR: size | 0x08df_fc00 | (rn << 5) | rt — never plain LDR.
+                let (ordered_base, plain_base, label) = if form.operation == AtomicOperation::Load {
+                    (0x08df_fc00, 0x3940_0000, "LDAR*/LDR")
+                } else {
+                    (0x089f_fc00, 0x3900_0000, "STLR*/STR")
+                };
                 assert_eq!(
                     words[0] & 0xffff_fc00,
-                    expected_size | 0x08df_fc00,
-                    "atomic load {form:?} must emit LDAR*, got {:#010x}",
+                    expected_size | ordered_base,
+                    "atomic {form:?} must emit {label}, got {:#010x}",
                     words[0]
                 );
-                assert_ne!(
-                    words[0] & 0x3fc0_0000,
-                    0x3940_0000,
-                    "atomic load {form:?} must never emit plain LDR"
-                );
-            }
-            AtomicOperation::Store => {
-                assert_eq!(words.len(), 1);
-                let expected_size = u32::from(form.width.ordinal()) << 30;
-                // STLRB/STLRH/STLR: size | 0x089f_fc00 | (rn << 5) | rt — never plain STR.
-                assert_eq!(
-                    words[0] & 0xffff_fc00,
-                    expected_size | 0x089f_fc00,
-                    "atomic store {form:?} must emit STLR*, got {:#010x}",
-                    words[0]
-                );
-                assert_ne!(
-                    words[0] & 0x3fc0_0000,
-                    0x3900_0000,
-                    "atomic store {form:?} must never emit plain STR"
-                );
+                assert_ne!(words[0] & 0x3fc0_0000, plain_base, "{form:?} plain {label}");
             }
             AtomicOperation::CompareExchange if form.width == AtomicWidth::Bits128 => {
-                assert_eq!(words.first().copied(), Some(DMB_SY));
-                assert_eq!(words.last().copied(), Some(DMB_SY));
+                assert_eq!(
+                    (words.first().copied(), words.last().copied()),
+                    (Some(DMB_SY), Some(DMB_SY))
+                );
                 assert!(
                     words.iter().any(|word| (word & 0xffff_8000) == 0xc87f_8000),
-                    "128-bit CAS must emit LDAXP"
+                    "128-bit LDAXP"
                 );
                 assert!(
                     words.iter().any(|word| (word & 0xffe0_8000) == 0xc820_8000),
-                    "128-bit CAS must emit STLXP"
+                    "128-bit STLXP"
                 );
             }
             AtomicOperation::FetchAdd
@@ -3746,28 +3553,22 @@ fn aarch64_atomic_ordering_instructions_emit_acquire_release_and_full_barriers()
             | AtomicOperation::Swap
             | AtomicOperation::CompareExchange
             | AtomicOperation::CompareExchangeOnce => {
-                let expected_size = u32::from(form.width.ordinal()) << 30;
                 assert_eq!(
-                    words.first().copied(),
-                    Some(DMB_SY),
-                    "atomic RMW/CAS {form:?} must begin with full DMB barrier"
-                );
-                assert_eq!(
-                    words.last().copied(),
-                    Some(DMB_SY),
-                    "atomic RMW/CAS {form:?} must end with full DMB barrier"
+                    (words.first().copied(), words.last().copied()),
+                    (Some(DMB_SY), Some(DMB_SY)),
+                    "{form:?} DMB"
                 );
                 assert!(
                     words
                         .iter()
                         .any(|word| (word & 0xffff_fc00) == (expected_size | 0x085f_fc00)),
-                    "atomic RMW/CAS {form:?} must emit LDAXR*"
+                    "{form:?} LDAXR*"
                 );
                 assert!(
                     words
                         .iter()
                         .any(|word| (word & 0xffe0_fc00) == (expected_size | 0x0800_fc00)),
-                    "atomic RMW/CAS {form:?} must emit STLXR*"
+                    "{form:?} STLXR*"
                 );
             }
         }
@@ -3779,10 +3580,8 @@ fn aarch64_atomic_ordering_instructions_emit_acquire_release_and_full_barriers()
         (MemoryFenceKind::Aarch64Store, DMB_ST),
         (MemoryFenceKind::Aarch64Full, DMB_SY),
     ] {
-        Form(
-            SelectedInstructionKind::RegisterAccess {
-                operation: RegisterOperation::MemoryFence(fence_kind),
-            },
+        Form::register_access(
+            RegisterOperation::MemoryFence(fence_kind),
             MachineAlternativeFamily::MemoryFence,
         )
         .check_words(&[], &[expected_word]);
@@ -3805,6 +3604,13 @@ fn compact_ieee_float_predicates_and_compares_execute_exact_semantics() {
         for &(register_index, register_value) in initial_integer_registers {
             integer_registers[register_index as usize] = register_value;
         }
+        let mask_width = |is_64_bit: bool, value: u64| {
+            if is_64_bit {
+                value
+            } else {
+                u64::from(value as u32)
+            }
+        };
         let mut program_counter: isize = 0;
         let mut steps = 0usize;
         while program_counter >= 0 && (program_counter as usize) < words.len() {
@@ -3814,126 +3620,104 @@ fn compact_ieee_float_predicates_and_compares_execute_exact_semantics() {
             let destination_register = (instruction_word & 0x1f) as usize;
             let first_source_register = ((instruction_word >> 5) & 0x1f) as usize;
             let second_source_register = ((instruction_word >> 16) & 0x1f) as usize;
-            if (instruction_word & 0xffff_fc00) == 0x9e67_0000 {
-                vector_registers[destination_register] = integer_registers[first_source_register];
-            } else if (instruction_word & 0xffff_fc00) == 0x1e27_0000 {
-                vector_registers[destination_register] =
-                    u64::from(integer_registers[first_source_register] as u32);
-            } else if (instruction_word & 0xffff_fc00) == 0x9e66_0000 {
-                integer_registers[destination_register] = vector_registers[first_source_register];
-            } else if (instruction_word & 0xffff_fc00) == 0x1e26_0000 {
-                integer_registers[destination_register] =
-                    u64::from(vector_registers[first_source_register] as u32);
-            } else if matches!(
-                instruction_word & 0xffa0_fc00,
-                0x5e20_e400 | 0x7e20_e400 | 0x7ea0_e400
-            ) {
-                let is_double_precision = ((instruction_word >> 22) & 1) != 0;
-                let opcode = instruction_word & 0xffa0_fc00;
-                let (left_value, right_value) = if is_double_precision {
-                    (
-                        f64::from_bits(vector_registers[first_source_register]),
-                        f64::from_bits(vector_registers[second_source_register]),
-                    )
-                } else {
-                    (
-                        f64::from(f32::from_bits(
-                            vector_registers[first_source_register] as u32,
-                        )),
-                        f64::from(f32::from_bits(
-                            vector_registers[second_source_register] as u32,
-                        )),
-                    )
-                };
-                let comparison_holds = match opcode {
-                    0x5e20_e400 => left_value == right_value,
-                    0x7e20_e400 => left_value >= right_value,
-                    0x7ea0_e400 => left_value > right_value,
-                    _ => unreachable!(),
-                };
-                vector_registers[destination_register] = if comparison_holds {
-                    if is_double_precision {
+            let is_64_bit = (instruction_word >> 31) != 0;
+            match instruction_word & 0xffff_fc00 {
+                0x9e67_0000 | 0x1e27_0000 => {
+                    vector_registers[destination_register] =
+                        mask_width(is_64_bit, integer_registers[first_source_register]);
+                }
+                0x9e66_0000 | 0x1e26_0000 => {
+                    integer_registers[destination_register] =
+                        mask_width(is_64_bit, vector_registers[first_source_register]);
+                }
+                _ if matches!(
+                    instruction_word & 0xffa0_fc00,
+                    0x5e20_e400 | 0x7e20_e400 | 0x7ea0_e400
+                ) =>
+                {
+                    let is_double = ((instruction_word >> 22) & 1) != 0;
+                    let decode = |bits: u64| {
+                        if is_double {
+                            f64::from_bits(bits)
+                        } else {
+                            f64::from(f32::from_bits(bits as u32))
+                        }
+                    };
+                    let (left_value, right_value) = (
+                        decode(vector_registers[first_source_register]),
+                        decode(vector_registers[second_source_register]),
+                    );
+                    let holds = match instruction_word & 0xffa0_fc00 {
+                        0x5e20_e400 => left_value == right_value,
+                        0x7e20_e400 => left_value >= right_value,
+                        0x7ea0_e400 => left_value > right_value,
+                        _ => unreachable!(),
+                    };
+                    vector_registers[destination_register] = if holds {
+                        mask_width(is_double, u64::MAX)
+                    } else {
+                        0
+                    };
+                }
+                _ if matches!(instruction_word & 0xffc0_0000, 0xd340_0000 | 0x5300_0000) => {
+                    let least_significant_bit = (instruction_word >> 16) & 0x3f;
+                    let most_significant_bit = (instruction_word >> 10) & 0x3f;
+                    assert!(
+                        most_significant_bit >= least_significant_bit,
+                        "unexpected ubfm shift form {instruction_word:#010x}"
+                    );
+                    let width = most_significant_bit - least_significant_bit + 1;
+                    let mask = if width == 64 {
                         u64::MAX
                     } else {
-                        u64::from(u32::MAX)
-                    }
-                } else {
-                    0
-                };
-            } else if (instruction_word & 0xffc0_0000) == 0xd340_0000
-                || (instruction_word & 0xffc0_0000) == 0x5300_0000
-            {
-                // ubfm (64-bit or 32-bit, immr <= imms bitfield extract)
-                let is_64_bit = (instruction_word >> 31) != 0;
-                let least_significant_bit = (instruction_word >> 16) & 0x3f;
-                let most_significant_bit = (instruction_word >> 10) & 0x3f;
-                assert!(
-                    most_significant_bit >= least_significant_bit,
-                    "unexpected ubfm shift form {instruction_word:#010x}"
-                );
-                let width = most_significant_bit - least_significant_bit + 1;
-                let mask = if width == 64 {
-                    u64::MAX
-                } else {
-                    (1u64 << width) - 1
-                };
-                let source_bits = if is_64_bit {
-                    integer_registers[first_source_register]
-                } else {
-                    u64::from(integer_registers[first_source_register] as u32)
-                };
-                integer_registers[destination_register] =
-                    (source_bits >> least_significant_bit) & mask;
-            } else if (instruction_word & 0xffe0_0000) == 0x93c0_0000
-                || (instruction_word & 0xffe0_0000) == 0x1380_0000
-            {
-                let is_64_bit = (instruction_word >> 31) != 0;
-                let shift = (instruction_word >> 10) & 0x3f;
-                assert_eq!(first_source_register, second_source_register);
-                integer_registers[destination_register] = if is_64_bit {
-                    integer_registers[first_source_register].rotate_right(shift)
-                } else {
-                    u64::from((integer_registers[first_source_register] as u32).rotate_right(shift))
-                };
-            } else if (instruction_word & 0x7fc0_0000) == 0x1100_0000
-                || (instruction_word & 0x7fc0_0000) == 0x5100_0000
-            {
-                let is_64_bit = (instruction_word >> 31) != 0;
-                let is_subtract = ((instruction_word >> 30) & 1) != 0;
-                let immediate = u64::from((instruction_word >> 10) & 0xfff);
-                integer_registers[destination_register] = if is_64_bit {
-                    if is_subtract {
-                        integer_registers[first_source_register].wrapping_sub(immediate)
+                        (1u64 << width) - 1
+                    };
+                    let source_bits =
+                        mask_width(is_64_bit, integer_registers[first_source_register]);
+                    integer_registers[destination_register] =
+                        (source_bits >> least_significant_bit) & mask;
+                }
+                _ if matches!(instruction_word & 0xffe0_0000, 0x93c0_0000 | 0x1380_0000) => {
+                    let shift = (instruction_word >> 10) & 0x3f;
+                    assert_eq!(first_source_register, second_source_register);
+                    let source_bits = integer_registers[first_source_register];
+                    integer_registers[destination_register] = if is_64_bit {
+                        source_bits.rotate_right(shift)
                     } else {
-                        integer_registers[first_source_register].wrapping_add(immediate)
-                    }
-                } else {
-                    let source_value = integer_registers[first_source_register] as u32;
-                    let immediate_value = immediate as u32;
-                    u64::from(if is_subtract {
-                        source_value.wrapping_sub(immediate_value)
+                        u64::from((source_bits as u32).rotate_right(shift))
+                    };
+                }
+                _ if matches!(instruction_word & 0x7fc0_0000, 0x1100_0000 | 0x5100_0000) => {
+                    let is_subtract = ((instruction_word >> 30) & 1) != 0;
+                    let immediate = u64::from((instruction_word >> 10) & 0xfff);
+                    let source_bits = integer_registers[first_source_register];
+                    let updated = if is_subtract {
+                        source_bits.wrapping_sub(immediate)
                     } else {
-                        source_value.wrapping_add(immediate_value)
-                    })
-                };
-            } else if (instruction_word & 0xff00_0000) == 0xb400_0000 {
-                let encoded_offset = ((instruction_word >> 5) & 0x7ffff) as i32;
-                let word_offset = ((encoded_offset << 13) >> 13) as isize;
-                if integer_registers[destination_register] == 0 {
-                    program_counter += word_offset;
+                        source_bits.wrapping_add(immediate)
+                    };
+                    integer_registers[destination_register] = mask_width(is_64_bit, updated);
+                }
+                _ if (instruction_word & 0xff00_0000) == 0xb400_0000 => {
+                    let encoded_offset = ((instruction_word >> 5) & 0x7ffff) as i32;
+                    if integer_registers[destination_register] == 0 {
+                        program_counter += ((encoded_offset << 13) >> 13) as isize;
+                        continue;
+                    }
+                }
+                _ if (instruction_word & 0xfc00_0000) == 0x1400_0000 => {
+                    let encoded_offset = (instruction_word & 0x03ff_ffff) as i32;
+                    program_counter += ((encoded_offset << 6) >> 6) as isize;
                     continue;
                 }
-            } else if (instruction_word & 0xfc00_0000) == 0x1400_0000 {
-                let encoded_offset = (instruction_word & 0x03ff_ffff) as i32;
-                let word_offset = ((encoded_offset << 6) >> 6) as isize;
-                program_counter += word_offset;
-                continue;
-            } else if (instruction_word & 0xff80_0000) == 0xd280_0000 {
-                let halfword_shift = ((instruction_word >> 21) & 3) * 16;
-                let immediate = u64::from((instruction_word >> 5) & 0xffff);
-                integer_registers[destination_register] = immediate << halfword_shift;
-            } else {
-                panic!("unsupported A64 word in float test simulator: {instruction_word:#010x}");
+                _ if (instruction_word & 0xff80_0000) == 0xd280_0000 => {
+                    let halfword_shift = ((instruction_word >> 21) & 3) * 16;
+                    integer_registers[destination_register] =
+                        u64::from((instruction_word >> 5) & 0xffff) << halfword_shift;
+                }
+                _ => {
+                    panic!("unsupported A64 word in float test simulator: {instruction_word:#010x}")
+                }
             }
             program_counter += 1;
         }
@@ -3974,6 +3758,7 @@ fn compact_ieee_float_predicates_and_compares_execute_exact_semantics() {
         )
     })
     .collect();
+    // Populate dirty upper 32 bits to verify f32 ignores bits [63:32].
     let f32_samples: Vec<(u64, [bool; 5])> = [
         0.0f32,
         -0.0,
@@ -3991,7 +3776,6 @@ fn compact_ieee_float_predicates_and_compares_execute_exact_semantics() {
     ]
     .into_iter()
     .map(|sample| {
-        // Populate dirty upper 32 bits to verify f32 ignores bits [63:32].
         (
             0xdead_beef_0000_0000u64 | u64::from(sample.to_bits()),
             [
@@ -4026,12 +3810,7 @@ fn compact_ieee_float_predicates_and_compares_execute_exact_semantics() {
             for (register_pair, source_register, destination_register) in
                 [(&["x1", "x2"][..], 1u8, 2u8), (&["x0", "x0"][..], 0, 0)]
             {
-                let encoded = Form(
-                    SelectedInstructionKind::NearestIeeeFloatArithmetic { form },
-                    MachineAlternativeFamily::NearestIeeeFloatArithmetic(form),
-                )
-                .encode(register_pair)
-                .unwrap();
+                let encoded = Form::float_arithmetic(form).encode(register_pair).unwrap();
                 assert_eq!(encoded.bytes().len(), expected_bytes, "{form:?}");
                 for &(sample_bits, flags) in samples {
                     let actual = execute_float_instructions(
@@ -4049,15 +3828,6 @@ fn compact_ieee_float_predicates_and_compares_execute_exact_semantics() {
         }
     }
 
-    let compare_holds =
-        |comparison: IeeeFloatComparisonOperation, left: f64, right: f64| match comparison {
-            IeeeFloatComparisonOperation::Equal => left == right,
-            IeeeFloatComparisonOperation::NotEqual => left != right,
-            IeeeFloatComparisonOperation::Less => left < right,
-            IeeeFloatComparisonOperation::LessOrEqual => left <= right,
-            IeeeFloatComparisonOperation::Greater => left > right,
-            IeeeFloatComparisonOperation::GreaterOrEqual => left >= right,
-        };
     let compare_values = [0.0f64, -0.0, -1.0, 1.0, f64::INFINITY, f64::NAN];
     for comparison in [
         IeeeFloatComparisonOperation::Equal,
@@ -4072,16 +3842,20 @@ fn compact_ieee_float_predicates_and_compares_execute_exact_semantics() {
                 operation: IeeeFloatArithmeticOperation::Compare(comparison),
                 format,
             };
-            let encoded = Form(
-                SelectedInstructionKind::NearestIeeeFloatArithmetic { form },
-                MachineAlternativeFamily::NearestIeeeFloatArithmetic(form),
-            )
-            .encode(&["x1", "x2", "x0"])
-            .unwrap();
+            let encoded = Form::float_arithmetic(form)
+                .encode(&["x1", "x2", "x0"])
+                .unwrap();
             assert_eq!(encoded.bytes().len(), 20, "{form:?}");
             for &left_value in &compare_values {
                 for &right_value in &compare_values {
-                    let expected = compare_holds(comparison, left_value, right_value);
+                    let expected = match comparison {
+                        IeeeFloatComparisonOperation::Equal => left_value == right_value,
+                        IeeeFloatComparisonOperation::NotEqual => left_value != right_value,
+                        IeeeFloatComparisonOperation::Less => left_value < right_value,
+                        IeeeFloatComparisonOperation::LessOrEqual => left_value <= right_value,
+                        IeeeFloatComparisonOperation::Greater => left_value > right_value,
+                        IeeeFloatComparisonOperation::GreaterOrEqual => left_value >= right_value,
+                    };
                     let (left_bits, right_bits) = if format == IeeeFloatFormat::Binary64 {
                         (left_value.to_bits(), right_value.to_bits())
                     } else {
@@ -4118,7 +3892,7 @@ fn count_ones_u64_and_u32_encode_exact_neon_words_and_reject_bad_operands() {
         registers,
         &[0x1e27_003f, 0x0e20_5bff, 0x0e31_bbff, 0x0e01_3fe2],
     );
-    assert!(form!(CountOnesU64).encode(&["q0", "x2"]).is_err());
+    form!(CountOnesU64).assert_encode_err(&["q0", "x2"]);
 }
 
 #[test]
@@ -4130,10 +3904,11 @@ fn packed_clmul_step_and_xor_avoid_clobbering_live_operands() {
     let step_words = words_of(step_encoded.bytes());
     assert_eq!(step_words.len(), 3);
     let scratch = (step_words[0] & 31) as u8;
-    assert!((16..24).contains(&scratch));
-    assert!(!matches!(scratch, 16 | 0 | 1));
-    assert_eq!(step_words[1] & 31, 1);
-    assert_eq!((step_words[2] >> 16) & 31, u32::from(scratch));
+    assert!((16..24).contains(&scratch) && !matches!(scratch, 16 | 0 | 1));
+    assert_eq!(
+        (step_words[1] & 31, (step_words[2] >> 16) & 31),
+        (1, u32::from(scratch))
+    );
 
     // Xor with left == q16 and dst == xor == q17:
     // pmull and pmull2 must both write distinct scratches outside {q16, q0, q17},
@@ -4142,8 +3917,7 @@ fn packed_clmul_step_and_xor_avoid_clobbering_live_operands() {
         form!(PackedClmulXorU64x2Reg).check_variant_roundtrip(0, &["q16", "q0", "q17", "q17"]);
     let xor_words = words_of(xor_encoded.bytes());
     assert_eq!(xor_words.len(), 3);
-    let low_scratch = (xor_words[0] & 31) as u8;
-    let high_scratch = (xor_words[1] & 31) as u8;
+    let (low_scratch, high_scratch) = ((xor_words[0] & 31) as u8, (xor_words[1] & 31) as u8);
     assert!((16..24).contains(&low_scratch) && (16..24).contains(&high_scratch));
     assert_ne!(low_scratch, high_scratch);
     for operand in [16_u8, 0, 17] {
@@ -4151,10 +3925,15 @@ fn packed_clmul_step_and_xor_avoid_clobbering_live_operands() {
         assert_ne!(high_scratch, operand);
     }
     // eor3 Vd.16B, Vn.16B, Vm.16B, Va.16B -> Rd=17, Rn=high_scratch, Rm=low_scratch, Ra=17
-    assert_eq!(xor_words[2] & 31, 17);
-    assert_eq!((xor_words[2] >> 5) & 31, u32::from(high_scratch));
-    assert_eq!((xor_words[2] >> 10) & 31, 17);
-    assert_eq!((xor_words[2] >> 16) & 31, u32::from(low_scratch));
+    assert_eq!(
+        (
+            xor_words[2] & 31,
+            (xor_words[2] >> 5) & 31,
+            (xor_words[2] >> 10) & 31,
+            (xor_words[2] >> 16) & 31
+        ),
+        (17, u32::from(high_scratch), 17, u32::from(low_scratch))
+    );
 }
 
 #[test]
@@ -4171,7 +3950,6 @@ fn multi_word_neon_macro_ops_never_clobber_live_inputs_or_undeclared_registers()
         let first_source_register = ((word >> 5) & 31) as u8;
         let second_source_register = ((word >> 16) & 31) as u8;
         let third_source_register = ((word >> 10) & 31) as u8;
-
         // `mov.16b vd, vn` encoded as `orr vd.16b, vn.16b, vn.16b`
         if (word & 0xffff_fc00) == 0x4ea0_1c00 && first_source_register == second_source_register {
             return (vec![first_source_register], destination_register, true);
@@ -4180,7 +3958,6 @@ fn multi_word_neon_macro_ops_never_clobber_live_inputs_or_undeclared_registers()
         if (word & 0x9ff8_fc00) == 0x0f00_e400 || (word & 0xffff_ffe0) == 0x4f04_e5e0 {
             return (vec![], destination_register, false);
         }
-        // `eor3.16b vd, vn, vm, va`
         if (word & 0xff00_8000) == 0xce00_0000 {
             return (
                 vec![
@@ -4192,8 +3969,10 @@ fn multi_word_neon_macro_ops_never_clobber_live_inputs_or_undeclared_registers()
                 false,
             );
         }
-        // 2-register `tbl.16b vd, {vn, vn+1}, vm`
-        if (word & 0xffe0_fc00) == 0x4e00_2000 {
+        let three_register_opcode = word & 0xffe0_fc00;
+        let two_register_opcode = word & 0xffff_fc00;
+        let shift_opcode = word & 0xff80_fc00;
+        if three_register_opcode == 0x4e00_2000 {
             return (
                 vec![
                     first_source_register,
@@ -4204,31 +3983,20 @@ fn multi_word_neon_macro_ops_never_clobber_live_inputs_or_undeclared_registers()
                 false,
             );
         }
-        // 1-register `tbl.16b vd, {vn}, vm`
-        if (word & 0xffe0_fc00) == 0x4e00_0000 {
+        if three_register_opcode == 0x4e00_0000 {
             return (
                 vec![first_source_register, second_source_register],
                 destination_register,
                 false,
             );
         }
-        // Accumulating ops that read `rd` in addition to `rn` and `rm`:
-        // mla/mls/fmla/udot/sdot/smlal/smlal2/umlal/umlal2
-        let three_register_opcode = word & 0xffe0_fc00;
-        if matches!(
-            three_register_opcode,
-            0x4ea0_9400
-                | 0x4e60_9400
-                | 0x6e60_9400
-                | 0x0e60_8000
-                | 0x4e60_8000
-                | 0x2e20_8000
-                | 0x6e20_8000
-                | 0x4e20_cc00
-                | 0x4e60_cc00
-                | 0x4e80_9400
-                | 0x6e80_9400
-        ) {
+        // Accumulating ops reading destination alongside both sources: mla/mls/fmla/udot/sdot/smlal*/umlal*
+        #[rustfmt::skip]
+        const ACCUMULATING_OPCODES: [u32; 11] = [
+            0x4ea0_9400, 0x4e60_9400, 0x6e60_9400, 0x0e60_8000, 0x4e60_8000, 0x2e20_8000,
+            0x6e20_8000, 0x4e20_cc00, 0x4e60_cc00, 0x4e80_9400, 0x6e80_9400,
+        ];
+        if ACCUMULATING_OPCODES.contains(&three_register_opcode) {
             return (
                 vec![
                     first_source_register,
@@ -4239,9 +4007,7 @@ fn multi_word_neon_macro_ops_never_clobber_live_inputs_or_undeclared_registers()
                 false,
             );
         }
-        // High-half narrowing instructions read the low 64 bits of `rd` + `rn`
-        let two_register_opcode = word & 0xffff_fc00;
-        let shift_opcode = word & 0xff80_fc00;
+        // High-half narrowing instructions read the low 64 bits of destination + source
         if matches!(two_register_opcode, 0x4e61_4800 | 0x4e21_4800)
             || matches!(shift_opcode, 0x4f00_9c00 | 0x4f00_8400)
         {
@@ -4252,22 +4018,16 @@ fn multi_word_neon_macro_ops_never_clobber_live_inputs_or_undeclared_registers()
             );
         }
         // 1-source NEON ops (`uxtl`/`sxtl`/`uxtl2`/`sxtl2`/`addlp`/`dup`/low narrow)
-        if matches!(
-            two_register_opcode,
-            0x2f08_a400
-                | 0x0f08_a400
-                | 0x6f08_a400
-                | 0x4f08_a400
-                | 0x4e60_2800
-                | 0x6e60_2800
-                | 0x4e08_0400
-                | 0x0e61_4800
-                | 0x0e21_4800
-        ) || matches!(shift_opcode, 0x0f00_9c00 | 0x0f00_8400)
+        #[rustfmt::skip]
+        const UNARY_OPCODES: [u32; 9] = [
+            0x2f08_a400, 0x0f08_a400, 0x6f08_a400, 0x4f08_a400, 0x4e60_2800,
+            0x6e60_2800, 0x4e08_0400, 0x0e61_4800, 0x0e21_4800,
+        ];
+        if UNARY_OPCODES.contains(&two_register_opcode)
+            || matches!(shift_opcode, 0x0f00_9c00 | 0x0f00_8400)
         {
             return (vec![first_source_register], destination_register, false);
         }
-        // `ext.16b vd, vn, vm, #imm` or default 2-source NEON RRR (`pmull`, `pmull2`, `eor`, `and`, `add`, `mul`, `smull`, `umull`, `uzp`, `addp`, `sqadd`)
         (
             vec![first_source_register, second_source_register],
             destination_register,
@@ -4312,12 +4072,10 @@ fn multi_word_neon_macro_ops_never_clobber_live_inputs_or_undeclared_registers()
             let mut moved_value = RegisterProvenance::Computed;
             for read_register in reads {
                 match provenance[usize::from(read_register)] {
-                    RegisterProvenance::Unassigned => {
-                        panic!(
-                            "{:?} (inputs={input_registers:?} dst={destination_register}) word {word_index} (0x{word:08x}) reads unassigned v{read_register}",
-                            form.0
-                        );
-                    }
+                    RegisterProvenance::Unassigned => panic!(
+                        "{:?} (inputs={input_registers:?} dst={destination_register}) word {word_index} (0x{word:08x}) reads unassigned v{read_register}",
+                        form.0
+                    ),
                     RegisterProvenance::InputMask(mask) => {
                         if is_move {
                             moved_value = RegisterProvenance::InputMask(mask);
@@ -4328,10 +4086,9 @@ fn multi_word_neon_macro_ops_never_clobber_live_inputs_or_undeclared_registers()
                     RegisterProvenance::Computed => {}
                 }
             }
-            let in_scratch =
-                written_register >= declared_scratch_start && written_register < scratch_end;
             assert!(
-                written_register == destination_register || in_scratch,
+                written_register == destination_register
+                    || (declared_scratch_start..scratch_end).contains(&written_register),
                 "{:?} (inputs={input_registers:?} dst={destination_register}) word {word_index} (0x{word:08x}) writes undeclared v{written_register}",
                 form.0
             );
@@ -4348,34 +4105,22 @@ fn multi_word_neon_macro_ops_never_clobber_live_inputs_or_undeclared_registers()
         );
     }
 
-    let check_binary_pool = |pool: &[u8], forms: &[(Form, u8, u8)]| {
-        for &left in pool {
-            for &right in pool {
-                for &destination_register in pool {
-                    for &(form, scratch_start, scratch_count) in forms {
-                        verify_no_input_clobber(
-                            form,
-                            0,
-                            &[left, right],
-                            destination_register,
-                            scratch_start,
-                            scratch_count,
-                        );
-                    }
-                }
-            }
-        }
-    };
-    let check_ternary_pool = |pool: &[u8], forms: &[(Form, u32, u8, u8)]| {
+    let check_pool = |pool: &[u8], arity: usize, forms: &[(Form, u32, u8, u8)]| {
         for &first in pool {
             for &second in pool {
-                for &third in pool {
+                let third_values: &[u8] = if arity == 3 { pool } else { &[0] };
+                for &third in third_values {
+                    let inputs: &[u8] = if arity == 3 {
+                        &[first, second, third]
+                    } else {
+                        &[first, second]
+                    };
                     for &destination_register in pool {
                         for &(form, variant, scratch_start, scratch_count) in forms {
                             verify_no_input_clobber(
                                 form,
                                 variant,
-                                &[first, second, third],
+                                inputs,
                                 destination_register,
                                 scratch_start,
                                 scratch_count,
@@ -4386,31 +4131,36 @@ fn multi_word_neon_macro_ops_never_clobber_live_inputs_or_undeclared_registers()
             }
         }
     };
-    check_binary_pool(
+    check_pool(
         &[0, 16, 17, 18, 23],
-        &[(form!(PackedClmulStepU64x2Reg), 16, 8)],
+        2,
+        &[(form!(PackedClmulStepU64x2Reg), 0, 16, 8)],
     );
-    check_ternary_pool(
+    check_pool(
         &[0, 16, 17, 23],
+        3,
         &[(form!(PackedClmulXorU64x2Reg), 0, 16, 8)],
     );
-    check_binary_pool(
+    check_pool(
         &[0, 28, 29, 30, 31],
+        2,
         &[
-            (form!(PackedTblU8x16RawReg), 29, 3),
-            (form!(PackedMulHighI16x8Reg), 28, 4),
-            (form!(PackedMulAddWordsToI32x4Reg), 28, 4),
-            (form!(PackedMulAddBytesU8I8SatToI16x8Reg), 28, 4),
-            (form!(PackedPackI32x4PairToI16x8SaturatingReg), 30, 2),
+            (form!(PackedTblU8x16RawReg), 0, 29, 3),
+            (form!(PackedMulHighI16x8Reg), 0, 28, 4),
+            (form!(PackedMulAddWordsToI32x4Reg), 0, 28, 4),
+            (form!(PackedMulAddBytesU8I8SatToI16x8Reg), 0, 28, 4),
+            (form!(PackedPackI32x4PairToI16x8SaturatingReg), 0, 30, 2),
             (
                 form!(PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { count: 16 }),
+                0,
                 30,
                 2,
             ),
         ],
     );
-    check_ternary_pool(
+    check_pool(
         &[0, 27, 28, 30, 31],
+        3,
         &[
             (form!(PackedMulAddI32x4Reg), 0, 28, 4),
             (form!(PackedUdotAddU8x16ToU32x4Reg), 1, 27, 5),
@@ -4448,16 +4198,14 @@ fn packed_lane_to_gpr_encodes_umov_and_smov_and_refuses_impossible_lanes() {
         (3, 0, false),
         (16, 0, false),
     ] {
-        let operation = form!(PackedLaneToGpr {
+        form!(PackedLaneToGpr {
             lane_bytes,
             lane_index,
             sign_extend
-        });
-        assert_eq!(
-            operation.encode(&["q0", "x1"]),
-            Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch),
-            "{:?}",
-            operation.0
+        })
+        .assert_encode_error(
+            &["q0", "x1"],
+            Aarch64SelectedFormEncodingError::EncodedFormMismatch,
         );
     }
     let valid = form!(PackedLaneToGpr {
@@ -4465,18 +4213,20 @@ fn packed_lane_to_gpr_encodes_umov_and_smov_and_refuses_impossible_lanes() {
         lane_index: 1,
         sign_extend: false
     });
-    assert_eq!(
-        valid.encode(&["x0", "q1"]),
-        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    valid.assert_encode_error(
+        &["x0", "q1"],
+        Aarch64SelectedFormEncodingError::EncodedFormMismatch,
     );
-    assert_eq!(
-        valid.encode(&["q0"]),
-        Err(Aarch64SelectedFormEncodingError::OperandCountMismatch)
+    valid.assert_encode_error(
+        &["q0"],
+        Aarch64SelectedFormEncodingError::OperandCountMismatch,
     );
-    assert_eq!(
-        Form(valid.0, MachineAlternativeFamily::PackedToGpr64).encode(&["q0", "x1"]),
-        Err(Aarch64SelectedFormEncodingError::AlternativeMismatch)
-    );
+    valid
+        .with_family(MachineAlternativeFamily::PackedToGpr64)
+        .assert_encode_error(
+            &["q0", "x1"],
+            Aarch64SelectedFormEncodingError::AlternativeMismatch,
+        );
 }
 
 #[test]
@@ -4484,10 +4234,9 @@ fn packed_mul_sub_i32x4_encodes_mls_4s() {
     let subtract = form!(PackedMulSubI32x4Reg);
     let tied = &["q0", "q1", "q2", "q2"];
     subtract.check_words(tied, &[0x6ea1_9402]);
-    assert_eq!(
-        Form(subtract.0, MachineAlternativeFamily::PackedMulAddI32x4Reg).encode(tied),
-        Err(Aarch64SelectedFormEncodingError::AlternativeMismatch)
-    );
+    subtract
+        .with_family(MachineAlternativeFamily::PackedMulAddI32x4Reg)
+        .assert_encode_error(tied, Aarch64SelectedFormEncodingError::AlternativeMismatch);
     // d == a: mov v31, vc; mls v31, va, vb; mov vd, v31.
     subtract.check_words(
         &["q0", "q1", "q2", "q0"],
@@ -4507,14 +4256,12 @@ fn packed_widen_mul_32_to_64_encodes_smull_umull_smlal_umlal_2d() {
     ] {
         let registers = &["q1", "q2", "q3"];
         operation.check_bits(registers, &[word]);
-        assert_eq!(
-            Form(
-                operation.0,
-                MachineAlternativeFamily::PackedWidenMulI16x4ToI32x4Reg
-            )
-            .encode(registers),
-            Err(Aarch64SelectedFormEncodingError::AlternativeMismatch)
-        );
+        operation
+            .with_family(MachineAlternativeFamily::PackedWidenMulI16x4ToI32x4Reg)
+            .assert_encode_error(
+                registers,
+                Aarch64SelectedFormEncodingError::AlternativeMismatch,
+            );
     }
     for (operation, word) in [
         (form!(PackedWidenMulAddI32x2ToI64x2Reg), 0x0ea2_8023),
@@ -4524,14 +4271,9 @@ fn packed_widen_mul_32_to_64_encodes_smull_umull_smlal_umlal_2d() {
     ] {
         let tied = &["q1", "q2", "q3", "q3"];
         operation.check_bits(tied, &[word]);
-        assert_eq!(
-            Form(
-                operation.0,
-                MachineAlternativeFamily::PackedWidenMulAddI16x4ToI32x4Reg
-            )
-            .encode(tied),
-            Err(Aarch64SelectedFormEncodingError::AlternativeMismatch)
-        );
+        operation
+            .with_family(MachineAlternativeFamily::PackedWidenMulAddI16x4ToI32x4Reg)
+            .assert_encode_error(tied, Aarch64SelectedFormEncodingError::AlternativeMismatch);
     }
 
     // Untied and aliased smlal.2d destinations.
