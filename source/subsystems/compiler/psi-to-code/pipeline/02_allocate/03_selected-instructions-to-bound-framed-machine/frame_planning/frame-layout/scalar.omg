@@ -252,8 +252,8 @@ machine fill_word_offsets_loop(
     output: @mutable [u64]
 )
     requires count <= output.length
-    requires count <= (|frame_layout|::MAX_FRAME_BYTES / WORD_BYTES)
-    requires base <= |frame_layout|::MAX_FRAME_BYTES
+    requires count <= (|frame_layout|::ADDRESSABLE_FRAME_BYTES_I32_LIMIT / WORD_BYTES)
+    requires base <= |frame_layout|::ADDRESSABLE_FRAME_BYTES_I32_LIMIT
     requires index <= count
     terminates by count - index
 {
@@ -368,7 +368,7 @@ machine layout_scalar_common(
         spill.status != SCALAR_OK -> err_scalar(spill.status, 0),
         preserved.status != SCALAR_OK -> err_scalar(preserved.status, 0),
         link.status != SCALAR_OK -> err_scalar(link.status, 0),
-        !size.ok || size.value > limit || preserved.offset > ALPHA_FRAME_LIMIT || link.offset > |frame_layout|::MAX_FRAME_BYTES ->
+        !size.ok || size.value > limit || preserved.offset > ALPHA_FRAME_LIMIT || link.offset > |frame_layout|::ADDRESSABLE_FRAME_BYTES_I32_LIMIT ->
             err_scalar(SCALAR_ERR_OVERFLOW, 0),
         _ -> {
             let total: u64 = match has_frame_record {
@@ -438,7 +438,7 @@ public machine plan_riscv64_frame_into(
                 false -> err_scalar(SCALAR_ERR_INVALID_REGISTER, mask_result.invalid_register),
                 true -> {
                     let integer_mask: u32 = mask_result.mask & (ALL_U32_BITS ^ RISCV_FP_BIT);
-                    layout_scalar_common(locals, spills, integer_mask, |frame_layout|::MAX_FRAME_BYTES, true, saved_out)
+                    layout_scalar_common(locals, spills, integer_mask, |frame_layout|::ADDRESSABLE_FRAME_BYTES_I32_LIMIT, true, saved_out)
                 }
             }
         }
@@ -540,10 +540,10 @@ machine write_riscv64_saved_slots(
     saved_float_output: @mutable [SavedRegisterSlot]
 ) -> Riscv64FrameSummary
     requires spills <= spill_offsets_output.length
-    requires spills <= (|frame_layout|::MAX_FRAME_BYTES / WORD_BYTES)
-    requires spill_offset <= |frame_layout|::MAX_FRAME_BYTES
-    requires preserved_offset <= |frame_layout|::MAX_FRAME_BYTES
-    requires link_offset <= |frame_layout|::MAX_FRAME_BYTES
+    requires spills <= (|frame_layout|::ADDRESSABLE_FRAME_BYTES_I32_LIMIT / WORD_BYTES)
+    requires spill_offset <= |frame_layout|::ADDRESSABLE_FRAME_BYTES_I32_LIMIT
+    requires preserved_offset <= |frame_layout|::ADDRESSABLE_FRAME_BYTES_I32_LIMIT
+    requires link_offset <= |frame_layout|::ADDRESSABLE_FRAME_BYTES_I32_LIMIT
 {
     fill_word_offsets_loop(0u64, spills, spill_offset, spill_offsets_output);
     let written_integer: WriteSavedResult = write_saved_mask_loop(0u32, integer_mask, preserved_offset, 0u64, 0u64, saved_integer_output);
@@ -600,8 +600,8 @@ machine commit_riscv64_frame_layout(
                 spill_result.status != SCALAR_OK -> err_riscv64(spill_result.status, 0u8),
                 preserved_result.status != SCALAR_OK -> err_riscv64(preserved_result.status, 0u8),
                 link_result.status != SCALAR_OK -> err_riscv64(link_result.status, 0u8),
-                !size_checked.ok || size_checked.value > |frame_layout|::MAX_FRAME_BYTES -> err_riscv64(SCALAR_ERR_OVERFLOW, 0u8),
-                spills >(|frame_layout|::MAX_FRAME_BYTES / WORD_BYTES) || spill_result.offset > |frame_layout|::MAX_FRAME_BYTES || preserved_result.offset > |frame_layout|::MAX_FRAME_BYTES || link_result.offset > |frame_layout|::MAX_FRAME_BYTES ->
+                !size_checked.ok || size_checked.value > |frame_layout|::ADDRESSABLE_FRAME_BYTES_I32_LIMIT -> err_riscv64(SCALAR_ERR_OVERFLOW, 0u8),
+                spills >(|frame_layout|::ADDRESSABLE_FRAME_BYTES_I32_LIMIT / WORD_BYTES) || spill_result.offset > |frame_layout|::ADDRESSABLE_FRAME_BYTES_I32_LIMIT || preserved_result.offset > |frame_layout|::ADDRESSABLE_FRAME_BYTES_I32_LIMIT || link_result.offset > |frame_layout|::ADDRESSABLE_FRAME_BYTES_I32_LIMIT ->
                     err_riscv64(SCALAR_ERR_OVERFLOW, 0u8),
                 _ ->
                     write_riscv64_saved_slots(

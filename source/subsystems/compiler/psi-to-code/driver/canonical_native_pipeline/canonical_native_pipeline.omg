@@ -968,12 +968,12 @@ machine run_wasm_pipeline(
 ) -> CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
-    let fn_cap: u64 = max_admitted_cap(|abstract_ir|::MAX_ABSTRACT_FUNCTIONS, input.function_count);
-    let blk_cap: u64 = max_admitted_cap(|abstract_ir|::MAX_ABSTRACT_BLOCKS, input.block_count);
-    let op_cap: u64 = max_admitted_cap(|abstract_ir|::MAX_ABSTRACT_OPERATIONS, input.operation_count);
-    let arg_cap: u64 = max_admitted_cap(|abstract_ir|::MAX_ABSTRACT_OPERATIONS, input.arguments.count);
-    let bind_cap: u64 = max_admitted_cap(|abstract_ir|::MAX_ABSTRACT_OPERATIONS, input.bindings.count);
-    let fact_cap: u64 = max_admitted_cap(|abstract_ir|::MAX_INTEGER_EVIDENCE, op_cap);
+    let fn_cap: u64 = max_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY, input.function_count);
+    let blk_cap: u64 = max_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY, input.block_count);
+    let op_cap: u64 = max_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY, input.operation_count);
+    let arg_cap: u64 = max_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY, input.arguments.count);
+    let bind_cap: u64 = max_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY, input.bindings.count);
+    let fact_cap: u64 = max_admitted_cap(|abstract_ir|::INITIAL_INTEGER_EVIDENCE_CAPACITY, op_cap);
     let type_cap: u64 = max_admitted_cap(65536u64, admitted_types.length);
     let selected_outcome: CanonicalNativeResult = match ab_alloc(fn_cap, blk_cap, op_cap, arg_cap, bind_cap, fact_cap, type_cap) {
         AbstractProgramBuffersOutcome::Failed ->

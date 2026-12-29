@@ -923,7 +923,7 @@ machine lower_operation_entry(
                     let call_ok: bool8 = match is_call {
                         true ->
                             (operation_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL || source_operation.call_target_id > 0u64) && (source_operation.result_field_count == 0u32
-                                || (operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && (source_operation.result_field_count as u64) <= |abstract_ir|::MAX_ABSTRACT_CALL_ARGS
+                                || (operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && (source_operation.result_field_count as u64) <= |abstract_ir|::ABSTRACT_CALL_ARGS_U32_LIMIT
                                 && source_operation.result_value_id > 0 && source_operation.result_value_id < |abstract_ir|::MAX_ABSTRACT_VREGS
                                 && (source_operation.result_field_count as u64) <= |abstract_ir|::MAX_ABSTRACT_VREGS - source_operation.result_value_id))
                                 && true,

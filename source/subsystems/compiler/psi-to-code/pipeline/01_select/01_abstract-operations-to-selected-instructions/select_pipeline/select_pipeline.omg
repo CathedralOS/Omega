@@ -41,6 +41,10 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 const X86_IMM32_MAX: u64 = 2147483647u64;
+// Sentinel value in `b_use_owner` indicating cross-block use; all real
+// 1-based block indices stay strictly below `u32::MAX`.
+const MULTI_BLOCK_USE_OWNER: u32 = 4294967295u32;
+const ABSTRACT_BLOCK_INDEX_LIMIT: u64 = 4294967294u64;
 
 public const SELECT_FUNCTION_PAGE_COUNT: u64 = (|selected_ir|::MAX_SELECTED_FUNCTIONS + |sel_funcs|::SF_PAGE_SIZE - 1u64) / |sel_funcs|::SF_PAGE_SIZE;
 
@@ -9309,7 +9313,7 @@ machine collect_use_owners(
         && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
         && index <= end
         && end <=
-    blocks.length && end <= terminators.length && end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    blocks.length && end <= terminators.length && end <= ABSTRACT_BLOCK_INDEX_LIMIT
     terminates by end - index
 {
     match index < end {
@@ -9405,7 +9409,7 @@ machine collect_use_owners(
             false -> {},
             true -> {
                 let pair: |abstract_ir|::ScalarBinding = binding_rows[edge_start + offset];
-                reserve(state, (|abstract_ir|::MAX_ABSTRACT_BLOCKS + 1u64) as u32, pair.argument as u64, b_use_owner, b_defined, b_count_block, b_use_counts);
+                reserve(state, MULTI_BLOCK_USE_OWNER, pair.argument as u64, b_use_owner, b_defined, b_count_block, b_use_counts);
                 _ = note_vreg_defined(state, pair.parameter as u64, b_use_owner, b_defined, b_count_block, b_use_counts);
                 edge_uses(binding_rows, edge_start, edge_count, offset + 1, state, b_use_owner, b_defined, b_count_block, b_use_counts)
             }
@@ -9530,7 +9534,7 @@ machine collect_use_owners(
                     false ->
                         match previous != owner {
                             true -> {
-                                b_use_owner[value] = (|abstract_ir|::MAX_ABSTRACT_BLOCKS + 1u64) as u32;
+                                b_use_owner[value] = MULTI_BLOCK_USE_OWNER;
                             },
                             false -> {}
                         }
@@ -9829,7 +9833,7 @@ machine select_single_block(
     b_edge_last_read: @mutable [u64],
     b_edge_saved_slots: @mutable [u64]
 ) -> u32
-    requires block_cursor < |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    requires block_cursor < ABSTRACT_BLOCK_INDEX_LIMIT
     requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -10135,7 +10139,7 @@ machine select_function_blocks_loop(
     b_edge_saved_slots: @mutable [u64]
 ) -> u32
     requires block_start <= block_cursor && block_cursor <= block_end && block_end <=
-    blocks.length && block_end <= terminators.length && block_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    blocks.length && block_end <= terminators.length && block_end <= ABSTRACT_BLOCK_INDEX_LIMIT
     terminates by block_end - block_cursor
     requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
@@ -10354,7 +10358,7 @@ machine select_functions_loop(
         && function_cursor <= function_limit
         && function_limit <= functions.length
         && block_limit <=
-    blocks.length && block_limit <= terminators.length && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    blocks.length && block_limit <= terminators.length && block_limit <= ABSTRACT_BLOCK_INDEX_LIMIT
     requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -10415,7 +10419,7 @@ machine select_functions_loop(
                 _ -> {
                     let blocks_end: u64 = blocks_start + blocks_length;
                     let start: u64 = output_selected.block_count;
-                    match blocks_start <= blocks_end && blocks_end <= blocks.length && blocks_end <= terminators.length && blocks_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS {
+                    match blocks_start <= blocks_end && blocks_end <= blocks.length && blocks_end <= terminators.length && blocks_end <= ABSTRACT_BLOCK_INDEX_LIMIT {
                         false ->
                             record_select_refusal(
                                 output_selected,
@@ -10859,7 +10863,7 @@ machine select_with_record_rows(
                     ),
                 true -> {
                     match first < limit && limit <= function_count && function_count > 0u64 && function_count <= functions.length && block_count > 0u64
-                            && block_count <= blocks.length && block_count <= terminators.length && block_count <= |abstract_ir|::MAX_ABSTRACT_BLOCKS {
+                            && block_count <= blocks.length && block_count <= terminators.length && block_count <= ABSTRACT_BLOCK_INDEX_LIMIT {
                         false ->
                             record_select_refusal(
                                 output_selected,
@@ -10891,14 +10895,14 @@ machine select_with_record_rows(
                             output_selected.literals.external_count = literals.external_count;
                             |sel_funcs|::functions_table_init_header(@mutable workspace.functions_header);
                             workspace.state.selections = selections;
-                            let status: u32 = match first <= limit && limit <= function_count && limit <= functions.length && function_count <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-                                    && block_count <= blocks.length && block_count <= terminators.length && block_count <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-                                    && operation_count <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS && b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-                                    && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-                                    && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS && b_shift_definitions.length >= |selected_ir|::MAX_SELECTED_VREGS
-                                    && b_shift_uses.length >= |selected_ir|::MAX_SELECTED_VREGS && b_shift_pinned.length >= |selected_ir|::MAX_SELECTED_VREGS
-                                    && b_shift_eligible_position.length >= |selected_ir|::MAX_SELECTED_VREGS && b_shift_last_write.length >= |selected_ir|::MAX_SELECTED_VREGS
-                                    && b_edge_last_read.length >= |selected_ir|::MAX_SELECTED_VREGS && b_edge_saved_slots.length >= |selected_ir|::MAX_SELECTED_VREGS {
+                            let status: u32 = match first <= limit && limit <= function_count && limit <= functions.length && block_count <= blocks.length
+                                    && block_count <= terminators.length && block_count <= ABSTRACT_BLOCK_INDEX_LIMIT && operation_count <= operations.length
+                                    && b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
+                                    && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+                                    && b_shift_definitions.length >= |selected_ir|::MAX_SELECTED_VREGS && b_shift_uses.length >= |selected_ir|::MAX_SELECTED_VREGS
+                                    && b_shift_pinned.length >= |selected_ir|::MAX_SELECTED_VREGS && b_shift_eligible_position.length >= |selected_ir|::MAX_SELECTED_VREGS
+                                    && b_shift_last_write.length >= |selected_ir|::MAX_SELECTED_VREGS && b_edge_last_read.length >= |selected_ir|::MAX_SELECTED_VREGS
+                                    && b_edge_saved_slots.length >= |selected_ir|::MAX_SELECTED_VREGS {
                                 false -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
                                 true ->
                                     select_functions_loop(

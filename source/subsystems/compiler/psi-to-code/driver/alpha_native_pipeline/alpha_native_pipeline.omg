@@ -38,8 +38,8 @@ public const STAGE_EMIT: u8 = 5u8;
 public const STAGE_DECODE: u8 = |admitted_bridge|::BRIDGE_STAGE_DECODE;
 
 // The input envelope and the emitted tape have independent byte limits.
-public const MAX_ARTIFACT_BYTES: u64 = |canonical_publish|::CANONICAL_MAX_ARTIFACT_BYTES;
-public const MAX_TAPE_BYTES: u64 = |tape|::MAX_BYTES;
+public const ALPHA_ARTIFACT_ENVELOPE_BYTES: u64 = |canonical_publish|::CANONICAL_MAX_ARTIFACT_BYTES;
+public const ALPHA_TAPE_CODE_REGION_BYTES: u64 = |tape|::TAPE_CODE_REGION_BYTES;
 public const EMIT_OK: u32 = 0u32;
 public const EMIT_REFUSAL_EMPTY_PROGRAM: u32 = 403u32;
 public const EMIT_REFUSAL_INVALID_SPAN: u32 = 404u32;
@@ -165,9 +165,9 @@ machine alloc_admitted_buffers(
 {
     let type_pool_bytes: u64 = clamp_alpha_admitted_cap(BATCH_TYPE_POOL_BYTES, artifact_bytes_len);
     let literal_pool_bytes: u64 = clamp_alpha_admitted_cap(BATCH_TYPE_POOL_BYTES, artifact_bytes_len *| 4u64);
-    let functions_cap: u64 = clamp_alpha_admitted_cap(|abstract_ir|::MAX_ABSTRACT_FUNCTIONS, artifact_bytes_len / 64u64);
-    let blocks_cap: u64 = clamp_alpha_admitted_cap(|abstract_ir|::MAX_ABSTRACT_BLOCKS, artifact_bytes_len / 32u64);
-    let operations_cap: u64 = clamp_alpha_admitted_cap(|abstract_ir|::MAX_ABSTRACT_OPERATIONS, artifact_bytes_len / 8u64);
+    let functions_cap: u64 = clamp_alpha_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY, artifact_bytes_len / 64u64);
+    let blocks_cap: u64 = clamp_alpha_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY, artifact_bytes_len / 32u64);
+    let operations_cap: u64 = clamp_alpha_admitted_cap(|abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY, artifact_bytes_len / 8u64);
     let outcome: AlphaAdmittedBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(type_pool_bytes) {
         |dynamic_buffer|::CreateOutcome::Failed -> AlphaAdmittedBuffersOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_type_buf } ->

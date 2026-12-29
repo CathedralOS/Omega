@@ -337,21 +337,21 @@ public const ADMIT_REFUSAL_INVALID_SPAN: u32 = 13u32;
 
 // Nominal legacy/test capacities for fixed test workspaces; Stage 00 and
 // hosted drivers accept dynamically sized slices up to `u32::MAX`.
-public const MAX_ABSTRACT_FUNCTIONS: u64 = 32768u64;
+public const INITIAL_ABSTRACT_FUNCTION_CAPACITY: u64 = 32768u64;
 // Dense function-local definitions include both scalar producers and
 // the addresses used to materialize their storage. Zero means absent.
 public const MAX_ABSTRACT_VREGS: u64 = 2049u64;
 // Nominal legacy/test flat-table capacities (not runtime program ceilings).
 // Value identifiers restart in each function.
-public const MAX_ABSTRACT_OPERATIONS: u64 = 49152u64;
-public const MAX_ABSTRACT_BLOCKS: u64 = 32768u64;
+public const INITIAL_ABSTRACT_OPERATION_CAPACITY: u64 = 49152u64;
+public const INITIAL_ABSTRACT_BLOCK_CAPACITY: u64 = 32768u64;
 // CallArgumentSpan.count is a u32. Storage is checked against the live operand slice.
-public const MAX_ABSTRACT_CALL_ARGS: u64 = 4294967295u64;
+public const ABSTRACT_CALL_ARGS_U32_LIMIT: u64 = 4294967295u64;
 // Nominal test capacity for integer evidence rows; `u32` 1-based indices
 // (`0u32` = absent) address up to `4294967295` live rows in dynamically sized slabs.
-public const MAX_INTEGER_EVIDENCE: u64 = 8192u64;
+public const INITIAL_INTEGER_EVIDENCE_CAPACITY: u64 = 8192u64;
 public const NO_INTEGER_EVIDENCE: u32 = 0u32;
-public const MAX_INTEGER_EVIDENCE_ROWS: u64 = 4294967295u64;
+public const INTEGER_EVIDENCE_ROWS_U32_LIMIT: u64 = 4294967295u64;
 // Stage 00/01/03 streaming buffers size dynamically from Pass 0 demand / live slices.
 
 public data ScalarTypePool {
@@ -577,7 +577,7 @@ public machine contains_argument_slice(
     let start: u64 = span.start as u64;
     let count: u64 = span.count as u64;
     start <= values.length && count <= values.length - start && active_count <= values.length && start <= active_count && count <= active_count - start
-        && count <= MAX_ABSTRACT_CALL_ARGS
+        && count <= ABSTRACT_CALL_ARGS_U32_LIMIT
 }
 
 public machine contains_arguments(
@@ -715,7 +715,7 @@ public machine set_integer_evidence(
                 },
                 false -> {
                     let slot: u64 = program.evidence_count;
-                    match slot < evidence_rows.length && slot < MAX_INTEGER_EVIDENCE_ROWS {
+                    match slot < evidence_rows.length && slot < INTEGER_EVIDENCE_ROWS_U32_LIMIT {
                         false -> false,
                         true -> {
                             evidence_rows[slot] = evidence;

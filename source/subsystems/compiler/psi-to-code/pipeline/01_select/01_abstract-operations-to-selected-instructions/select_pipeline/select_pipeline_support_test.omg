@@ -410,10 +410,10 @@ machine seed_shifted_add_abstract(
     abstract_types: @mutable [u8],
     target_architecture: u8
 )
-    requires abstract_functions.length == |abstract_program|::MAX_ABSTRACT_FUNCTIONS
-    requires abstract_blocks.length == |abstract_program|::MAX_ABSTRACT_BLOCKS
-    requires abstract_terminators.length == |abstract_program|::MAX_ABSTRACT_BLOCKS
-    requires abstract_operations.length == |abstract_program|::MAX_ABSTRACT_OPERATIONS
+    requires abstract_functions.length == |abstract_program|::INITIAL_ABSTRACT_FUNCTION_CAPACITY
+    requires abstract_blocks.length == |abstract_program|::INITIAL_ABSTRACT_BLOCK_CAPACITY
+    requires abstract_terminators.length == |abstract_program|::INITIAL_ABSTRACT_BLOCK_CAPACITY
+    requires abstract_operations.length == |abstract_program|::INITIAL_ABSTRACT_OPERATION_CAPACITY
     requires abstract_types.length == 65536u64
 {
     program.admitted = true;

@@ -12,7 +12,7 @@ public machine branch_targets(
     requires slot < |selected|::MAX_SELECTED_BLOCKS
 {
     mutable result: |abstract_operation_program|::AbstractTerminatorEntry = term;
-    let base: u64 = |abstract_operation_program|::MAX_ABSTRACT_BLOCKS + 2 * slot;
+    let base: u64 = 4294967296u64 + 2u64 * slot;
     match term.terminator_kind == |abstract_operation_program|::ADMIT_TERM_BRANCH {
         true -> {
             match term.scalar_edges.taken.count != 0 {

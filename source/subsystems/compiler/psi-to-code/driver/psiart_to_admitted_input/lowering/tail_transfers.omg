@@ -689,14 +689,14 @@ machine arguments(
     base: u64,
     index: u64
 ) -> u8
-    requires index <= |abstract_operation_program|::MAX_ABSTRACT_CALL_ARGS
-    terminates by |abstract_operation_program|::MAX_ABSTRACT_CALL_ARGS - index
+    requires index <= |abstract_operation_program|::ABSTRACT_CALL_ARGS_U32_LIMIT
+    terminates by |abstract_operation_program|::ABSTRACT_CALL_ARGS_U32_LIMIT - index
 {
     let slot: u64 = (span.start as u64) +| index;
     let next: u64 = counts.arguments;
     let outcome: u8 = match {
         index == (span.count as u64) -> FOLD_OK,
-        index >= |abstract_operation_program|::MAX_ABSTRACT_CALL_ARGS || slot >= source_arguments.length || slot >= source.count -> FOLD_INVALID,
+        index >= |abstract_operation_program|::ABSTRACT_CALL_ARGS_U32_LIMIT || slot >= source_arguments.length || slot >= source.count -> FOLD_INVALID,
         next >= output_arguments.length -> FOLD_OVERFLOW,
         _ -> {
             let shifted_value: u64 = shifted(source_arguments[slot] as u64, base);
@@ -767,8 +767,8 @@ machine transfer(
     base: u64,
     index: u64
 ) -> u8
-    requires index <= |abstract_operation_program|::MAX_ABSTRACT_CALL_ARGS
-    terminates by |abstract_operation_program|::MAX_ABSTRACT_CALL_ARGS - index
+    requires index <= |abstract_operation_program|::ABSTRACT_CALL_ARGS_U32_LIMIT
+    terminates by |abstract_operation_program|::ABSTRACT_CALL_ARGS_U32_LIMIT - index
 {
     let parameter_start: u64 = target.parameter_types.start as u64;
     let parameter_count: u64 = target.parameter_types.count as u64;
@@ -776,7 +776,7 @@ machine transfer(
     let next: u64 = counts.bindings;
     let outcome: u8 = match {
         index == parameter_count -> FOLD_OK,
-        index > parameter_count || index >= |abstract_operation_program|::MAX_ABSTRACT_CALL_ARGS || !|abstract_operation_program|::scalar_type_span_valid(scalar_types, source_scalar_types, target.parameter_types) || parameter_start >= source_scalar_types.length || index >= source_scalar_types.length - parameter_start ->
+        index > parameter_count || index >= |abstract_operation_program|::ABSTRACT_CALL_ARGS_U32_LIMIT || !|abstract_operation_program|::scalar_type_span_valid(scalar_types, source_scalar_types, target.parameter_types) || parameter_start >= source_scalar_types.length || index >= source_scalar_types.length - parameter_start ->
             FOLD_INVALID,
         !initial && (slot >= source_arguments.length || slot >= source.count) -> FOLD_INVALID,
         next >= output_bindings.length -> FOLD_OVERFLOW,

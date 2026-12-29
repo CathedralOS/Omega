@@ -595,7 +595,7 @@ machine test_alpha_tape_budget_and_compaction()
     crashes? Trap
 {
     // 1. 128 MiB tape budget (`0ee328bc`).
-    |support|::require_true(|tape|::MAX_BYTES == 134217728u64);
+    |support|::require_true(|tape|::TAPE_CODE_REGION_BYTES == 134217728u64);
 
     let frame_register: |binding|::AlphaReg = |binding|::reg_fixed(1u8);
     let stride_register: |binding|::AlphaReg = |binding|::reg_fixed(2u8);

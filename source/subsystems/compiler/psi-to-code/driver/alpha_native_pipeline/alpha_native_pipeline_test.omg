@@ -21,13 +21,13 @@ public data AlphaTestBufs {
     workspace: |driver|::AlphaNativeWorkspace;
     inspection: |scalar_inspection|::InspectionWorkspace;
     input_types: [u8; 65536];
-    input_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    input_arguments: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    evidence_indices: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    evidence_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::MAX_INTEGER_EVIDENCE];
-    input_functions: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
-    input_blocks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::MAX_ABSTRACT_BLOCKS];
-    input_operations: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    input_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    input_arguments: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    evidence_indices: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    evidence_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::INITIAL_INTEGER_EVIDENCE_CAPACITY];
+    input_functions: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY];
+    input_blocks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY];
+    input_operations: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
     batch_functions: [|abstract_ir|::AbstractFunctionEntry; |selected_ir|::MAX_SELECTED_FUNCTIONS];
     batch_blocks: [|abstract_ir|::AbstractBlockEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
     batch_terminators: [|abstract_ir|::AbstractTerminatorEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
@@ -269,7 +269,7 @@ public machine test_decode_identity_tier_boundaries(
     check(is_medium_tier(|driver|::alpha_decode_identity_tier(65536u64)));
     check(is_medium_tier(|driver|::alpha_decode_identity_tier(65537u64)));
     check(is_large_tier(|driver|::alpha_decode_identity_tier(65538u64)));
-    check(is_large_tier(|driver|::alpha_decode_identity_tier(|driver|::MAX_ARTIFACT_BYTES)));
+    check(is_large_tier(|driver|::alpha_decode_identity_tier(|driver|::ALPHA_ARTIFACT_ENVELOPE_BYTES)));
 }
 
 machine publish_external_completion(

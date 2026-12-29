@@ -496,7 +496,7 @@ public machine test_oversized_frame_diagnostic_and_boundary_limit()
     };
     mutable placed: [|frame_layout|::PlacedLocalSlot; 2] = [zl, zl];
 
-    // 1. Frame just inside MAX_FRAME_BYTES (2,147,483,632 -> aligned to 2,147,483,640 <= i32::MAX with alignment 16) succeeds.
+    // 1. Frame just inside ADDRESSABLE_FRAME_BYTES_I32_LIMIT (2,147,483,632 -> aligned to 2,147,483,640 <= i32::MAX with alignment 16) succeeds.
     let inside_local: [|frame_layout|::LocalSlotIn; 1] = [|frame_layout|::LocalSlotIn { slot_id: 711u64, is_spill: false, byte_size: 2147483632u32, alignment: 16u32 }];
     let r_ok: |frame_layout|::FunctionFrameLayoutResult = |frame_layout|::plan_function_frame_layout(
         sysv,
@@ -550,7 +550,7 @@ public machine test_oversized_frame_diagnostic_and_boundary_limit()
     );
     assert_eq_u8(r_sysv_over.status, |frame_layout|::LAYOUT_ERR_EXCEEDS_MAX_FRAME);
     assert_eq_u64(r_sysv_over.outgoing_byte_size, 0u64);
-    match r_sysv_over.frame_size_bytes > |frame_layout|::MAX_FRAME_BYTES && r_sysv_over.has_largest_local {
+    match r_sysv_over.frame_size_bytes > |frame_layout|::ADDRESSABLE_FRAME_BYTES_I32_LIMIT && r_sysv_over.has_largest_local {
         true -> {},
         false -> {
             crash Trap;
@@ -1287,7 +1287,7 @@ public machine test_scalar_alpha_and_riscv64_frame_layout()
     assert_eq_u8(rv_error.invalid_register, 10u8);
 
     let rv_over: |scalar|::ScalarFrameSummary = |scalar|::plan_riscv64_frame_into(
-        |frame_layout|::MAX_FRAME_BYTES / 8u64 - 1u64,
+        |frame_layout|::ADDRESSABLE_FRAME_BYTES_I32_LIMIT / 8u64 - 1u64,
         0u64,
         @rv_saved[..],
         0u64,
