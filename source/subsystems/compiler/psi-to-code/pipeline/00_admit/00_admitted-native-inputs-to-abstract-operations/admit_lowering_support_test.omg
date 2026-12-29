@@ -1,0 +1,313 @@
+use assembly_adjacency.omg;
+use component_suppliers.omg;
+use loop_fusion.omg;
+use {admit_calling_policy_plans}/plans/calling_policies.omg;
+use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg;
+use {admit_program_entry}/program_entry.omg;
+use {admit_target_supply}/target_supply_rules.omg;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+
+machine require_ok(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine adjacent_jump_block(
+    block_id: u64,
+    target_block: u64,
+    bindings_start: u64,
+    bindings_len: u64
+) -> |assembly_adjacency|::AdjacencyBlockRow {
+    |assembly_adjacency|::AdjacencyBlockRow {
+        block_id: block_id,
+        exit_kind: |assembly_adjacency|::EXIT_ADJACENT,
+        exit_target: target_block,
+        has_terminator: true,
+        term_kind: |assembly_adjacency|::TERM_JUMP,
+        term_target_or_value: target_block,
+        all_interior_integer_consts: true,
+        bindings_start: bindings_start,
+        bindings_len: bindings_len,
+        ..
+    }
+}
+
+machine scalar_return_block(
+    block_id: u64,
+    return_value: u64,
+    cleanup_action_count: u32
+) -> |assembly_adjacency|::AdjacencyBlockRow {
+    |assembly_adjacency|::AdjacencyBlockRow {
+        block_id: block_id,
+        exit_kind: |assembly_adjacency|::EXIT_SCALAR_RETURN,
+        has_terminator: true,
+        term_kind: |assembly_adjacency|::TERM_RETURN,
+        term_target_or_value: return_value,
+        all_interior_integer_consts: true,
+        cleanup_action_count: cleanup_action_count,
+        ..
+    }
+}
+
+machine custom_adjacency_block(
+    block_id: u64,
+    exit_kind: u8,
+    term_kind: u8,
+    return_value: u64,
+    all_interior_integer_consts: bool8
+) -> |assembly_adjacency|::AdjacencyBlockRow {
+    |assembly_adjacency|::AdjacencyBlockRow {
+        block_id: block_id,
+        exit_kind: exit_kind,
+        has_terminator: true,
+        term_kind: term_kind,
+        term_target_or_value: return_value,
+        all_interior_integer_consts: all_interior_integer_consts,
+        ..
+    }
+}
+
+machine collapse_adjacency_default(
+    entry_block_id: u64,
+    entry_claim_count: u32,
+    blocks: @[|assembly_adjacency|::AdjacencyBlockRow],
+    bindings: @[|assembly_adjacency|::ValueBinding]
+) -> |assembly_adjacency|::AdjacencyResult {
+    mutable incoming_a: [|assembly_adjacency|::ValueBinding; 4];
+    mutable incoming_b: [|assembly_adjacency|::ValueBinding; 4];
+    |assembly_adjacency|::validate_and_collapse_adjacency(entry_block_id, entry_claim_count, blocks, bindings, @mutable incoming_a[..], @mutable incoming_b[..])
+}
+
+machine standard_counted_loop(
+    iv_type_tag: u8,
+    bound_value: u64
+) -> |loop_fusion|::CountedLoopSummary {
+    |loop_fusion|::CountedLoopSummary {
+        iv_type_tag: iv_type_tag,
+        iv_bits: 64u16,
+        bound_value: bound_value,
+        starts_at_zero: true,
+        unit_stride_plus_one: true,
+        strict_less_than: true,
+        empty_cleanups: true,
+        all_ops_allowed: true
+    }
+}
+
+machine standard_counted_loop_candidate(
+) -> |loop_fusion|::CountedLoopCandidate {
+    |loop_fusion|::CountedLoopCandidate {
+        entry_block_id: 0u64,
+        preheader_block_id: 1u64,
+        header_block_id: 2u64,
+        body_block_id: 3u64,
+        exit_block_id: 4u64,
+        header_pred_count: 2u64,
+        header_pred_0: 1u64,
+        header_pred_1: 3u64,
+        header_term_is_conditional: true,
+        header_cleanups_empty: true,
+        body_pred_count: 1u64,
+        body_pred_0: 2u64,
+        body_term_is_jump_to_header: true,
+        body_cleanups_empty: true,
+        preheader_edge_valid_and_clean: true,
+        header_ops_pure: true,
+        has_less_than_iv_bound: true,
+        iv_is_integer_header_param: true,
+        bound_defined_in_body: false,
+        iv_init_is_zero_const: true,
+        has_unit_add_increment: true,
+        other_header_scalars_invariant: true,
+        header_structural_params_invariant: true
+    }
+}
+
+machine write_iv_forwarding_row(
+    root_place: u64,
+    scalar_type_tag: u64,
+    written_value: u64
+) -> |loop_fusion|::BodyOpForwardingRow {
+    |loop_fusion|::BodyOpForwardingRow {
+        op_kind: |loop_fusion|::BODY_OP_WRITE_IV,
+        defined_value: |loop_fusion|::ScalarDefinition::None,
+        root_place: root_place,
+        scalar_type_tag: scalar_type_tag,
+        written_value: written_value,
+        has_scalar_write_value: true,
+        uses_unavailable_value: false
+    }
+}
+
+machine read_iv_forwarding_row(
+    defined_value_id: u64,
+    root_place: u64,
+    scalar_type_tag: u64
+) -> |loop_fusion|::BodyOpForwardingRow {
+    |loop_fusion|::BodyOpForwardingRow {
+        op_kind: |loop_fusion|::BODY_OP_READ_IV,
+        defined_value: |loop_fusion|::ScalarDefinition::Value { id: defined_value_id },
+        root_place: root_place,
+        scalar_type_tag: scalar_type_tag,
+        written_value: 0u64,
+        has_scalar_write_value: false,
+        uses_unavailable_value: false
+    }
+}
+
+machine other_def_forwarding_row(
+    defined_value_id: u64
+) -> |loop_fusion|::BodyOpForwardingRow {
+    |loop_fusion|::BodyOpForwardingRow {
+        op_kind: |loop_fusion|::BODY_OP_OTHER,
+        defined_value: |loop_fusion|::ScalarDefinition::Value { id: defined_value_id },
+        root_place: 0u64,
+        scalar_type_tag: 0u64,
+        written_value: 0u64,
+        has_scalar_write_value: false,
+        uses_unavailable_value: false
+    }
+}
+
+machine tail_struct_arg(
+    path_is_empty: bool8,
+    f1_struct_idx: u64
+) -> |loop_fusion|::TailCallStructArgRow {
+    |loop_fusion|::TailCallStructArgRow {
+        path_is_empty: path_is_empty,
+        maps_to_f1_struct_param: true,
+        f1_struct_idx: f1_struct_idx
+    }
+}
+
+machine validate_assumptions_default(
+    assumptions: @[|component_suppliers|::AssumptionRow]
+) -> u8 {
+    mutable bootstrap_scratch: [|component_suppliers|::AssumptionKey; 4];
+    mutable delivery_scratch: [|component_suppliers|::AssumptionKey; 4];
+    |component_suppliers|::validate_unique_assumptions(assumptions, @mutable bootstrap_scratch[..], @mutable delivery_scratch[..])
+}
+
+machine fill_unbounded_forwarding_ops(
+    body1_operations: @mutable [|loop_fusion|::BodyOpForwardingRow],
+    body2_operations: @mutable [|loop_fusion|::BodyOpForwardingRow],
+    index: u64
+)
+    requires body1_operations.length == 24u64 && body2_operations.length == 27u64 && index <= 24u64
+    terminates by 24u64 - index
+{
+    match index < 24u64 {
+        false -> {},
+        true -> {
+            body1_operations[index] = write_iv_forwarding_row(100u64 + index, 1u64, 1000u64 + index);
+            body2_operations[index] = read_iv_forwarding_row(2000u64 + index, 100u64 + index, 1u64);
+            fill_unbounded_forwarding_ops(body1_operations, body2_operations, index + 1u64)
+        }
+    };
+}
+
+machine seed_stage00_pipeline_input(
+    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    admitted_types: @mutable [u8],
+    admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    target_arch: u8
+)
+    requires admitted_types.length == 65536u64
+        && admitted_functions.length == |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY
+        && admitted_blocks.length == |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY
+        && admitted_operations.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
+{
+    input.target_arch = target_arch;
+    input.entry_machine_id = 1u64;
+    input.entry = |abstract_ir|::EntryInput::Declared {
+        custody: |abstract_ir|::AdmittedEntryCustodyInput {
+            custody_kind: |program_entry|::CUSTODY_TOOLCHAIN,
+            slot_has_boundary_schema: true,
+            slot_boundary_schema_id: 10u32,
+            trait_name_id: 10u32,
+            boundary_kind: |target_supply_rules|::BOUNDARY_KIND_MACHINE,
+            execution_kind: |target_supply_rules|::EXECUTION_KIND_PROVIDER,
+            semantic_declaration_hash: 111u64,
+            machine_identity_hash: 222u64,
+            callable_identity_hash: 333u64,
+            ..
+        },
+        policy: |abstract_ir|::AdmittedCallingPolicyInput {
+            has_declaration: true,
+            declaration_identifier: 42u64,
+            instance_count: 1u64,
+            declared_default_eligible: true,
+            abi_identifier: 7u64,
+            declaring_application_identifier: 100u64,
+            owner_application_identifier: 100u64,
+            binding_kind: |calling_policies|::BINDING_IMPORT,
+            entry_control: |calling_policies|::CTRL_CALL_RETURN,
+            settled_count: 1u64,
+            settled_abi_0: 7u64,
+            settled_target_0: (target_arch as u64) + 1u64,
+            settled_owner_0: 100u64,
+            settled_app_0: 501u64,
+            ..
+        }
+    };
+    input.bindings.count = 0u64;
+    input.arguments.count = 0u64;
+    input.function_count = 1u64;
+    input.block_count = 1u64;
+    input.operation_count = 2u64;
+    admitted_functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
+        result_kind: |machine_and_scalar_lowering|::MACHINE_RESULT_SCALAR,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    input.scalar_types.count = 1u64;
+    admitted_types[0u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    admitted_blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        scalar_param_count: 1u64,
+        operations_start: 0u32,
+        operations_len: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 2u32,
+        terminator_return_kind: |machine_and_scalar_lowering|::MACHINE_RESULT_SCALAR,
+        scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
+        ..
+    };
+    admitted_operations[0u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 8u64,
+        ..
+    };
+    admitted_operations[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_operation: 2u64,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 0u64,
+        right_value_id: 1u64,
+        overflow_policy: 0u8,
+        obligation: 0u64,
+        ..
+    };
+}

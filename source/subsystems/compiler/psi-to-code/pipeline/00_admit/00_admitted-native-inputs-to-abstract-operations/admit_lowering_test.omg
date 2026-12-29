@@ -1,27 +1,28 @@
+use admit_lowering.omg;
+use admit_lowering_support_test.omg as test_support;
+use admitted_native_inputs_to_abstract_operations.omg as stage00_facade;
+use assembly_adjacency.omg;
+use component_suppliers.omg;
+use loop_fusion.omg;
+use {admit_abstract_lowering}/establishment_and_atomics.omg as abstract_lowering_atomics;
+use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as callback_storage;
+use {admit_calling_policy_plans}/plans/calling_policies.omg;
+use {admit_calling_policy_selection}/calling_policy_selection.omg;
+use {admit_folded_entry_and_settlements}/lowering/folded_entry.omg;
+use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg;
+use {admit_native_bindings}/plans.omg as native_bindings_plans;
+use {admit_native_execution_and_exports}/native_execution_and_exports.omg as native_execution;
+use {admit_program_entry}/program_entry.omg;
+use {admit_provider_rows_and_review}/provider_rows_and_review.omg as provider_rows;
+use {admit_published_application}/published_application.omg;
+use {admit_scalar_completion_and_custody}/scalar_completion_and_custody.omg as scalar_custody;
+use {admit_selected_input_and_loop_lengths}/selected_input_and_loop_lengths.omg as selected_input;
+use {admit_storage_lowering}/storage_lowering.omg;
+use {admit_target_supply}/target_supply_rules.omg as target_supply;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof_graph;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
-use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
-use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
-use {admit_abstract_lowering}/establishment_and_atomics.omg as s0_al;
-use {admit_calling_policy_plans}/plans/calling_policies.omg as s0_cpp;
-use {admit_calling_policy_selection}/calling_policy_selection.omg as s0_cps;
-use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg as s0_msl;
-use assembly_adjacency.omg;
-use loop_fusion.omg;
-use component_suppliers.omg;
-use admit_lowering.omg;
-use admitted_native_inputs_to_abstract_operations.omg as ae;
-use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as s0_cb;
-use {admit_folded_entry_and_settlements}/lowering/folded_entry.omg as s0_fe;
-use {admit_native_bindings}/plans.omg as s0_nb;
-use {admit_native_execution_and_exports}/native_execution_and_exports.omg as s0_ne;
-use {admit_program_entry}/program_entry.omg as s0_pe;
-use {admit_provider_rows_and_review}/provider_rows_and_review.omg as s0_pr;
-use {admit_published_application}/published_application.omg as s0_pa;
-use {admit_scalar_completion_and_custody}/scalar_completion_and_custody.omg as s0_sc;
-use {admit_selected_input_and_loop_lengths}/selected_input_and_loop_lengths.omg as s0_sil;
-use {admit_target_supply}/target_supply_rules.omg as s0_ts;
-use {admit_storage_lowering}/storage_lowering.omg as s0_sl;
 
 public trait AdmitLoweringTests {
     machine run()
@@ -36,125 +37,38 @@ public machine run_admit_lowering_test<const Test: AdmitLoweringTestFn>()
     Test();
 }
 
-machine require_ok(
-    condition: bool8
-)
-    crashes? Trap
-{
-    transition condition {
-        true -> ok(),
-        _ -> fail()
-    }
-
-    machine ok() {
-    }
-
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
-    }
-}
-
 public machine test_assembly_adjacency_chain_and_refusals()
     satisfies AdmitLoweringTests::run
     crashes? Trap
 {
     // Simultaneous binding rename across a 3-block straight-line assembly chain:
-    // Block 1 -> Block 2 with (param 20 = arg 10), (param 21 = arg 11)
-    // Block 2 -> Block 3 with (param 30 = arg 21) -> resolves to 11
-    // Block 3 returns value 30 -> final resolved return value is 11!
+    // Block 1 -> Block 2 (param 20 = arg 10, param 21 = arg 11) -> Block 3 (param 30 = arg 21) -> returns 11.
     let bindings: [|assembly_adjacency|::ValueBinding; 3] = [
         |assembly_adjacency|::ValueBinding { parameter: 20u64, argument: 10u64 },
         |assembly_adjacency|::ValueBinding { parameter: 21u64, argument: 11u64 },
         |assembly_adjacency|::ValueBinding { parameter: 30u64, argument: 21u64 }
     ];
     let chain_ok: [|assembly_adjacency|::AdjacencyBlockRow; 3] = [
-        |assembly_adjacency|::AdjacencyBlockRow {
-            block_id: 1u64,
-            exit_kind: |assembly_adjacency|::EXIT_ADJACENT,
-            exit_target: 2u64,
-            has_terminator: true,
-            term_kind: |assembly_adjacency|::TERM_JUMP,
-            term_target_or_value: 2u64,
-            all_interior_integer_consts: true,
-            structural_binding_count: 0u32,
-            cleanup_action_count: 0u32,
-            bindings_start: 0u64,
-            bindings_len: 2u64
-        },
-        |assembly_adjacency|::AdjacencyBlockRow {
-            block_id: 2u64,
-            exit_kind: |assembly_adjacency|::EXIT_ADJACENT,
-            exit_target: 3u64,
-            has_terminator: true,
-            term_kind: |assembly_adjacency|::TERM_JUMP,
-            term_target_or_value: 3u64,
-            all_interior_integer_consts: true,
-            structural_binding_count: 0u32,
-            cleanup_action_count: 0u32,
-            bindings_start: 2u64,
-            bindings_len: 1u64
-        },
-        |assembly_adjacency|::AdjacencyBlockRow {
-            block_id: 3u64,
-            exit_kind: |assembly_adjacency|::EXIT_SCALAR_RETURN,
-            exit_target: 0u64,
-            has_terminator: true,
-            term_kind: |assembly_adjacency|::TERM_RETURN,
-            term_target_or_value: 30u64,
-            all_interior_integer_consts: true,
-            structural_binding_count: 0u32,
-            cleanup_action_count: 0u32,
-            bindings_start: 0u64,
-            bindings_len: 0u64
-        }
+        |test_support|::adjacent_jump_block(1u64, 2u64, 0u64, 2u64),
+        |test_support|::adjacent_jump_block(2u64, 3u64, 2u64, 1u64),
+        |test_support|::scalar_return_block(3u64, 30u64, 0u32)
     ];
-    mutable in_a: [|assembly_adjacency|::ValueBinding; 4];
-    mutable in_b: [|assembly_adjacency|::ValueBinding; 4];
-    let success_result: |assembly_adjacency|::AdjacencyResult = |assembly_adjacency|::validate_and_collapse_adjacency(
-        1u64,
-        0u32,
-        @chain_ok[..],
-        @bindings[..],
-        @mutable in_a[..],
-        @mutable in_b[..]
-    );
-    require_ok(success_result.status == |assembly_adjacency|::ADJ_OK_COLLAPSED && success_result.resolved_return_value == 11u64);
+    let success_result: |assembly_adjacency|::AdjacencyResult = |test_support|::collapse_adjacency_default(1u64, 0u32, @chain_ok[..], @bindings[..]);
+    |test_support|::require_ok(success_result.status == |assembly_adjacency|::ADJ_OK_COLLAPSED && success_result.resolved_return_value == 11u64);
 
     // Non-empty block entry claims must refuse.
-    let claim_error: |assembly_adjacency|::AdjacencyResult = |assembly_adjacency|::validate_and_collapse_adjacency(
-        1u64,
-        1u32,
-        @chain_ok[..],
-        @bindings[..],
-        @mutable in_a[..],
-        @mutable in_b[..]
-    );
-    require_ok(claim_error.status == |assembly_adjacency|::ADJ_ERR_ENTRY_OR_CLAIMS);
+    |test_support|::require_ok(|test_support|::collapse_adjacency_default(1u64, 1u32, @chain_ok[..], @bindings[..]).status == |assembly_adjacency|::ADJ_ERR_ENTRY_OR_CLAIMS);
 
     // Non-adjacent ordinary blocks pass through untouched.
-    let ordinary: [|assembly_adjacency|::AdjacencyBlockRow; 1] = [|assembly_adjacency|::AdjacencyBlockRow { block_id: 1u64, exit_kind: |assembly_adjacency|::EXIT_NONE, exit_target: 0u64, has_terminator: true, term_kind: |assembly_adjacency|::TERM_RETURN, term_target_or_value: 5u64, all_interior_integer_consts: false, structural_binding_count: 0u32, cleanup_action_count: 0u32, bindings_start: 0u64, bindings_len: 0u64 }];
-    require_ok(|assembly_adjacency|::validate_and_collapse_adjacency(1u64, 0u32, @ordinary[..], @bindings[..], @mutable in_a[..], @mutable in_b[..]).status == |assembly_adjacency|::ADJ_OK_PASSTHROUGH);
+    let ordinary_block: [|assembly_adjacency|::AdjacencyBlockRow; 1] = [|test_support|::custom_adjacency_block(1u64, |assembly_adjacency|::EXIT_NONE, |assembly_adjacency|::TERM_RETURN, 5u64, false)];
+    |test_support|::require_ok(|test_support|::collapse_adjacency_default(1u64, 0u32, @ordinary_block[..], @bindings[..]).status == |assembly_adjacency|::ADJ_OK_PASSTHROUGH);
 
     // Runtime cleanup on final assembly return must refuse.
-    let bad_ret: [|assembly_adjacency|::AdjacencyBlockRow; 2] = [
+    let cleanup_return_blocks: [|assembly_adjacency|::AdjacencyBlockRow; 2] = [
         chain_ok[0u64],
-        |assembly_adjacency|::AdjacencyBlockRow {
-            block_id: 2u64,
-            exit_kind: |assembly_adjacency|::EXIT_SCALAR_RETURN,
-            exit_target: 0u64,
-            has_terminator: true,
-            term_kind: |assembly_adjacency|::TERM_RETURN,
-            term_target_or_value: 20u64,
-            all_interior_integer_consts: true,
-            structural_binding_count: 0u32,
-            cleanup_action_count: 1u32,
-            bindings_start: 0u64,
-            bindings_len: 0u64
-        }
+        |test_support|::scalar_return_block(2u64, 20u64, 1u32)
     ];
-    require_ok(|assembly_adjacency|::validate_and_collapse_adjacency(1u64, 0u32, @bad_ret[..], @bindings[..], @mutable in_a[..], @mutable in_b[..]).status == |assembly_adjacency|::ADJ_ERR_CLEANUP_ON_RETURN);
+    |test_support|::require_ok(|test_support|::collapse_adjacency_default(1u64, 0u32, @cleanup_return_blocks[..], @bindings[..]).status == |assembly_adjacency|::ADJ_ERR_CLEANUP_ON_RETURN);
 }
 
 public machine test_loop_fusion_legality_and_flat_map()
@@ -166,96 +80,48 @@ public machine test_loop_fusion_legality_and_flat_map()
         |loop_fusion|::FlatMapRow { key: 5u64, value: 50u64 },
         |loop_fusion|::FlatMapRow { key: 9u64, value: 90u64 }
     ];
-    require_ok(|loop_fusion|::flat_map_is_strictly_sorted(@rows[..]));
-    require_ok(|loop_fusion|::flat_map_get(@rows[..], 5u64).some && |loop_fusion|::flat_map_get(@rows[..], 5u64).value == 50u64);
-    require_ok(!|loop_fusion|::flat_map_get(@rows[..], 6u64).some);
+    |test_support|::require_ok(|loop_fusion|::flat_map_is_strictly_sorted(@rows[..]));
+    |test_support|::require_ok(|loop_fusion|::flat_map_get(@rows[..], 5u64).some && |loop_fusion|::flat_map_get(@rows[..], 5u64).value == 50u64);
+    |test_support|::require_ok(!|loop_fusion|::flat_map_get(@rows[..], 6u64).some);
 
-    let loop_ok: |loop_fusion|::CountedLoopSummary = |loop_fusion|::CountedLoopSummary {
-        iv_type_tag: 1u8,
-        iv_bits: 64u16,
-        bound_value: 42u64,
-        starts_at_zero: true,
-        unit_stride_plus_one: true,
-        strict_less_than: true,
-        empty_cleanups: true,
-        all_ops_allowed: true
-    };
-    let loop_diff_bound: |loop_fusion|::CountedLoopSummary = |loop_fusion|::CountedLoopSummary {
-        iv_type_tag: 1u8,
-        iv_bits: 64u16,
-        bound_value: 99u64,
-        starts_at_zero: true,
-        unit_stride_plus_one: true,
-        strict_less_than: true,
-        empty_cleanups: true,
-        all_ops_allowed: true
-    };
+    let loop_ok: |loop_fusion|::CountedLoopSummary = |test_support|::standard_counted_loop(1u8, 42u64);
+    let loop_different_bound: |loop_fusion|::CountedLoopSummary = |test_support|::standard_counted_loop(1u8, 99u64);
 
     // Producer-consumer RAW on place 7 at exact IV index is legal to fuse.
-    let l1_iv: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 7u64, index_kind: |loop_fusion|::INDEX_IV, access_kind: |loop_fusion|::ACCESS_WRITE }];
-    let l2_iv: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 7u64, index_kind: |loop_fusion|::INDEX_IV, access_kind: |loop_fusion|::ACCESS_READ }];
-    require_ok(|loop_fusion|::check_loop_fusion_legality(loop_ok, loop_ok, @l1_iv[..], @l2_iv[..]) == |loop_fusion|::FUSE_OK);
+    let loop1_iv_write: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 7u64, index_kind: |loop_fusion|::INDEX_IV, access_kind: |loop_fusion|::ACCESS_WRITE }];
+    let loop2_iv_read: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 7u64, index_kind: |loop_fusion|::INDEX_IV, access_kind: |loop_fusion|::ACCESS_READ }];
+    |test_support|::require_ok(|loop_fusion|::check_loop_fusion_legality(loop_ok, loop_ok, @loop1_iv_write[..], @loop2_iv_read[..]) == |loop_fusion|::FUSE_OK);
 
     // Shifted / non-IV read of place 7 written by L1 must refuse fusion!
-    let l2_shifted: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 7u64, index_kind: |loop_fusion|::INDEX_OTHER, access_kind: |loop_fusion|::ACCESS_READ }];
-    require_ok(|loop_fusion|::check_loop_fusion_legality(loop_ok, loop_ok, @l1_iv[..], @l2_shifted[..]) == |loop_fusion|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
+    let loop2_shifted_read: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 7u64, index_kind: |loop_fusion|::INDEX_OTHER, access_kind: |loop_fusion|::ACCESS_READ }];
+    |test_support|::require_ok(|loop_fusion|::check_loop_fusion_legality(loop_ok, loop_ok, @loop1_iv_write[..], @loop2_shifted_read[..]) == |loop_fusion|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
 
     // Pure read-read sharing with non-IV index is safe (no write dependence).
-    let l1_read_other: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 7u64, index_kind: |loop_fusion|::INDEX_OTHER, access_kind: |loop_fusion|::ACCESS_READ }];
-    require_ok(|loop_fusion|::check_loop_fusion_legality(loop_ok, loop_ok, @l1_read_other[..], @l2_shifted[..]) == |loop_fusion|::FUSE_OK);
+    |test_support|::require_ok(|loop_fusion|::check_loop_fusion_legality(loop_ok, loop_ok, @loop2_shifted_read[..], @loop2_shifted_read[..]) == |loop_fusion|::FUSE_OK);
 
     // Different trip bounds refuse.
-    require_ok(|loop_fusion|::check_loop_fusion_legality(loop_ok, loop_diff_bound, @l1_iv[..], @l2_iv[..]) == |loop_fusion|::FUSE_ERR_BOUND_OR_TYPE_MISMATCH);
+    |test_support|::require_ok(|loop_fusion|::check_loop_fusion_legality(loop_ok, loop_different_bound, @loop1_iv_write[..], @loop2_iv_read[..]) == |loop_fusion|::FUSE_ERR_BOUND_OR_TYPE_MISMATCH);
 
     // Ascending-tail fast path + interior insert/replace for FlatMap and FlatSet.
-    let zero_row: |loop_fusion|::FlatMapRow = |loop_fusion|::FlatMapRow { key: 0u64, value: 0u64 };
-    mutable map_buffer: [|loop_fusion|::FlatMapRow; 4] = [zero_row, zero_row, zero_row, zero_row];
-    let flat_map_insert_result_1: |loop_fusion|::FlatMapInsertResult = |loop_fusion|::flat_map_insert(@mutable map_buffer[..], 0u64, 10u64, 100u64);
-    let flat_map_insert_result_2: |loop_fusion|::FlatMapInsertResult = |loop_fusion|::flat_map_insert(
-        @mutable map_buffer[..],
-        flat_map_insert_result_1.new_count,
-        30u64,
-        300u64
-    );
-    let flat_map_insert_result_3: |loop_fusion|::FlatMapInsertResult = |loop_fusion|::flat_map_insert(
-        @mutable map_buffer[..],
-        flat_map_insert_result_2.new_count,
-        30u64,
-        305u64
-    );
-    let flat_map_insert_result_4: |loop_fusion|::FlatMapInsertResult = |loop_fusion|::flat_map_insert(
-        @mutable map_buffer[..],
-        flat_map_insert_result_3.new_count,
-        20u64,
-        200u64
-    );
-    require_ok(flat_map_insert_result_1.ok && !flat_map_insert_result_1.replaced && flat_map_insert_result_1.new_count == 1u64);
-    require_ok(flat_map_insert_result_2.ok && !flat_map_insert_result_2.replaced && flat_map_insert_result_2.new_count == 2u64);
-    require_ok(flat_map_insert_result_3.ok && flat_map_insert_result_3.replaced && flat_map_insert_result_3.previous_value == 300u64 && flat_map_insert_result_3.new_count == 2u64);
-    require_ok(flat_map_insert_result_4.ok && !flat_map_insert_result_4.replaced && flat_map_insert_result_4.new_count == 3u64);
-    require_ok(map_buffer[0u64].key == 10u64 && map_buffer[1u64].key == 20u64 && map_buffer[2u64].key == 30u64 && map_buffer[2u64].value == 305u64);
+    mutable map_buffer: [|loop_fusion|::FlatMapRow; 4];
+    let insert_first: |loop_fusion|::FlatMapInsertResult = |loop_fusion|::flat_map_insert(@mutable map_buffer[..], 0u64, 10u64, 100u64);
+    let insert_second: |loop_fusion|::FlatMapInsertResult = |loop_fusion|::flat_map_insert(@mutable map_buffer[..], insert_first.new_count, 30u64, 300u64);
+    let replace_second: |loop_fusion|::FlatMapInsertResult = |loop_fusion|::flat_map_insert(@mutable map_buffer[..], insert_second.new_count, 30u64, 305u64);
+    let insert_middle: |loop_fusion|::FlatMapInsertResult = |loop_fusion|::flat_map_insert(@mutable map_buffer[..], replace_second.new_count, 20u64, 200u64);
+    |test_support|::require_ok(insert_first.ok && !insert_first.replaced && insert_first.new_count == 1u64);
+    |test_support|::require_ok(insert_second.ok && !insert_second.replaced && insert_second.new_count == 2u64);
+    |test_support|::require_ok(replace_second.ok && replace_second.replaced && replace_second.previous_value == 300u64 && replace_second.new_count == 2u64);
+    |test_support|::require_ok(insert_middle.ok && !insert_middle.replaced && insert_middle.new_count == 3u64);
+    |test_support|::require_ok(map_buffer[0u64].key == 10u64 && map_buffer[1u64].key == 20u64 && map_buffer[2u64].key == 30u64 && map_buffer[2u64].value == 305u64);
 
-    mutable set_buffer: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let flat_set_insert_result_1: |loop_fusion|::FlatSetInsertResult = |loop_fusion|::flat_set_insert(@mutable set_buffer[..], 0u64, 5u64);
-    let flat_set_insert_result_2: |loop_fusion|::FlatSetInsertResult = |loop_fusion|::flat_set_insert(
-        @mutable set_buffer[..],
-        flat_set_insert_result_1.new_count,
-        15u64
-    );
-    let flat_set_insert_result_3: |loop_fusion|::FlatSetInsertResult = |loop_fusion|::flat_set_insert(
-        @mutable set_buffer[..],
-        flat_set_insert_result_2.new_count,
-        15u64
-    );
-    let flat_set_insert_result_4: |loop_fusion|::FlatSetInsertResult = |loop_fusion|::flat_set_insert(
-        @mutable set_buffer[..],
-        flat_set_insert_result_3.new_count,
-        10u64
-    );
-    require_ok(flat_set_insert_result_1.ok && flat_set_insert_result_1.inserted && flat_set_insert_result_2.ok && flat_set_insert_result_2.inserted
-        && flat_set_insert_result_3.ok && !flat_set_insert_result_3.inserted && flat_set_insert_result_4.ok && flat_set_insert_result_4.inserted
-        && flat_set_insert_result_4.new_count == 3u64);
-    require_ok(set_buffer[0u64] == 5u64 && set_buffer[1u64] == 10u64 && set_buffer[2u64] == 15u64);
+    mutable set_buffer: [u64; 4];
+    let set_first: |loop_fusion|::FlatSetInsertResult = |loop_fusion|::flat_set_insert(@mutable set_buffer[..], 0u64, 5u64);
+    let set_second: |loop_fusion|::FlatSetInsertResult = |loop_fusion|::flat_set_insert(@mutable set_buffer[..], set_first.new_count, 15u64);
+    let set_duplicate: |loop_fusion|::FlatSetInsertResult = |loop_fusion|::flat_set_insert(@mutable set_buffer[..], set_second.new_count, 15u64);
+    let set_middle: |loop_fusion|::FlatSetInsertResult = |loop_fusion|::flat_set_insert(@mutable set_buffer[..], set_duplicate.new_count, 10u64);
+    |test_support|::require_ok(set_first.ok && set_first.inserted && set_second.ok && set_second.inserted && set_duplicate.ok && !set_duplicate.inserted
+        && set_middle.ok && set_middle.inserted && set_middle.new_count == 3u64);
+    |test_support|::require_ok(set_buffer[0u64] == 5u64 && set_buffer[1u64] == 10u64 && set_buffer[2u64] == 15u64);
 }
 
 public machine test_component_suppliers_abi_and_assumptions()
@@ -268,13 +134,12 @@ public machine test_component_suppliers_abi_and_assumptions()
         |component_suppliers|::SupplierRow { package_key: 25u64, component_id: 250u64 },
         |component_suppliers|::SupplierRow { package_key: 90u64, component_id: 900u64 }
     ];
-    let hit: |component_suppliers|::SupplierLookupResult = |component_suppliers|::find_sorted_supplier(@suppliers[..], 25u64);
-    require_ok(hit.found && hit.component_id == 250u64);
-    let miss: |component_suppliers|::SupplierLookupResult = |component_suppliers|::find_sorted_supplier(@suppliers[..], 26u64);
-    require_ok(!miss.found);
+    let supplier_hit: |component_suppliers|::SupplierLookupResult = |component_suppliers|::find_sorted_supplier(@suppliers[..], 25u64);
+    |test_support|::require_ok(supplier_hit.found && supplier_hit.component_id == 250u64);
+    |test_support|::require_ok(!|component_suppliers|::find_sorted_supplier(@suppliers[..], 26u64).found);
 
     // Dense O(1) formal-ordinal mapping.
-    let proj_ok: [|component_suppliers|::FormalProjectionRow; 3] = [
+    let valid_projections: [|component_suppliers|::FormalProjectionRow; 3] = [
         |component_suppliers|::FormalProjectionRow {
             is_semantic_formal: true,
             formal_ordinal: 2u64,
@@ -293,16 +158,29 @@ public machine test_component_suppliers_abi_and_assumptions()
     ];
     mutable present: [bool8; 4];
     mutable native_output: [u32; 4];
-    require_ok(|component_suppliers|::map_component_entry_ordinals(@proj_ok[..], 3u64, @mutable present[..], @mutable native_output[..]) == |component_suppliers|::CS_OK);
-    require_ok(native_output[0u64] == 3u32 && native_output[1u64] == 5u32 && native_output[2u64] == 7u32);
+    |test_support|::require_ok(|component_suppliers|::map_component_entry_ordinals(
+        @valid_projections[..],
+        3u64,
+        @mutable present[..],
+        @mutable native_output[..]
+    ) == |component_suppliers|::CS_OK);
+    |test_support|::require_ok(native_output[0u64] == 3u32 && native_output[1u64] == 5u32 && native_output[2u64] == 7u32);
 
-    // Out-of-range formal ordinal refused.
-    let proj_oob: [|component_suppliers|::FormalProjectionRow; 1] = [|component_suppliers|::FormalProjectionRow { is_semantic_formal: true, formal_ordinal: 5u64, native_ordinal: 0u32 }];
-    require_ok(|component_suppliers|::map_component_entry_ordinals(@proj_oob[..], 2u64, @mutable present[..], @mutable native_output[..]) == |component_suppliers|::CS_ERR_ROSTER_MISMATCH);
-
-    // Private callback formal refused.
-    let proj_priv: [|component_suppliers|::FormalProjectionRow; 1] = [|component_suppliers|::FormalProjectionRow { is_semantic_formal: false, formal_ordinal: 0u64, native_ordinal: 0u32 }];
-    require_ok(|component_suppliers|::map_component_entry_ordinals(@proj_priv[..], 1u64, @mutable present[..], @mutable native_output[..]) == |component_suppliers|::CS_ERR_NON_SEMANTIC_FORMAL);
+    // Out-of-range formal ordinal and private callback formal refused.
+    let out_of_range_projection: [|component_suppliers|::FormalProjectionRow; 1] = [|component_suppliers|::FormalProjectionRow { is_semantic_formal: true, formal_ordinal: 5u64, native_ordinal: 0u32 }];
+    |test_support|::require_ok(|component_suppliers|::map_component_entry_ordinals(
+        @out_of_range_projection[..],
+        2u64,
+        @mutable present[..],
+        @mutable native_output[..]
+    ) == |component_suppliers|::CS_ERR_ROSTER_MISMATCH);
+    let private_projection: [|component_suppliers|::FormalProjectionRow; 1] = [|component_suppliers|::FormalProjectionRow { is_semantic_formal: false, formal_ordinal: 0u64, native_ordinal: 0u32 }];
+    |test_support|::require_ok(|component_suppliers|::map_component_entry_ordinals(
+        @private_projection[..],
+        1u64,
+        @mutable present[..],
+        @mutable native_output[..]
+    ) == |component_suppliers|::CS_ERR_NON_SEMANTIC_FORMAL);
 
     // Last-entry-wins callback placement lookup.
     let placements: [|component_suppliers|::PlacementBodyRow; 3] = [
@@ -310,13 +188,12 @@ public machine test_component_suppliers_abi_and_assumptions()
         |component_suppliers|::PlacementBodyRow { placement_index: 4u32, body_id: 41u64 },
         |component_suppliers|::PlacementBodyRow { placement_index: 9u32, body_id: 90u64 }
     ];
-    let p_hit: |component_suppliers|::SupplierLookupResult = |component_suppliers|::find_last_placement_body(@placements[..], 4u32);
-    require_ok(p_hit.found && p_hit.component_id == 41u64);
-    let p_miss: |component_suppliers|::SupplierLookupResult = |component_suppliers|::find_last_placement_body(@placements[..], 5u32);
-    require_ok(!p_miss.found);
+    let placement_hit: |component_suppliers|::SupplierLookupResult = |component_suppliers|::find_last_placement_body(@placements[..], 4u32);
+    |test_support|::require_ok(placement_hit.found && placement_hit.component_id == 41u64);
+    |test_support|::require_ok(!|component_suppliers|::find_last_placement_body(@placements[..], 5u32).found);
 
     // Installation assumption uniqueness per kind (Bootstrap vs Delivery).
-    let ok_assumptions: [|component_suppliers|::AssumptionRow; 3] = [
+    let valid_assumptions: [|component_suppliers|::AssumptionRow; 3] = [
         |component_suppliers|::AssumptionRow {
             kind: |component_suppliers|::ASSUMPTION_BOOTSTRAP,
             entry_machine: 1u32,
@@ -333,23 +210,15 @@ public machine test_component_suppliers_abi_and_assumptions()
             installation_op: 11u32
         }
     ];
-    mutable b_scratch: [|component_suppliers|::AssumptionKey; 4];
-    mutable d_scratch: [|component_suppliers|::AssumptionKey; 4];
-    require_ok(|component_suppliers|::validate_unique_assumptions(@ok_assumptions[..], @mutable b_scratch[..], @mutable d_scratch[..]) == |component_suppliers|::CS_OK);
+    |test_support|::require_ok(|test_support|::validate_assumptions_default(@valid_assumptions[..]) == |component_suppliers|::CS_OK);
 
-    let dup_assumptions: [|component_suppliers|::AssumptionRow; 2] = [
-        |component_suppliers|::AssumptionRow {
-            kind: |component_suppliers|::ASSUMPTION_DELIVERY,
-            entry_machine: 2u32,
-            installation_op: 20u32
-        },
-        |component_suppliers|::AssumptionRow {
-            kind: |component_suppliers|::ASSUMPTION_DELIVERY,
-            entry_machine: 2u32,
-            installation_op: 20u32
-        }
-    ];
-    require_ok(|component_suppliers|::validate_unique_assumptions(@dup_assumptions[..], @mutable b_scratch[..], @mutable d_scratch[..]) == |component_suppliers|::CS_ERR_DUPLICATE_ASSUMPTION);
+    let duplicate_delivery: |component_suppliers|::AssumptionRow = |component_suppliers|::AssumptionRow {
+        kind: |component_suppliers|::ASSUMPTION_DELIVERY,
+        entry_machine: 2u32,
+        installation_op: 20u32
+    };
+    let duplicate_assumptions: [|component_suppliers|::AssumptionRow; 2] = [duplicate_delivery, duplicate_delivery];
+    |test_support|::require_ok(|test_support|::validate_assumptions_default(@duplicate_assumptions[..]) == |component_suppliers|::CS_ERR_DUPLICATE_ASSUMPTION);
 }
 
 public machine test_loop_fusion_recognition_bounds_bridge_and_forwarding()
@@ -357,80 +226,72 @@ public machine test_loop_fusion_recognition_bounds_bridge_and_forwarding()
     crashes? Trap
 {
     // 1. Counted loop recognition.
-    mutable candidate: |loop_fusion|::CountedLoopCandidate;
-    candidate.entry_block_id = 0u64;
-    candidate.preheader_block_id = 1u64;
-    candidate.header_block_id = 2u64;
-    candidate.body_block_id = 3u64;
-    candidate.exit_block_id = 4u64;
-    candidate.header_pred_count = 2u64;
-    candidate.header_pred_0 = 1u64;
-    candidate.header_pred_1 = 3u64;
-    candidate.header_term_is_conditional = true;
-    candidate.header_cleanups_empty = true;
-    candidate.body_pred_count = 1u64;
-    candidate.body_pred_0 = 2u64;
-    candidate.body_term_is_jump_to_header = true;
-    candidate.body_cleanups_empty = true;
-    candidate.preheader_edge_valid_and_clean = true;
-    candidate.header_ops_pure = true;
-    candidate.has_less_than_iv_bound = true;
-    candidate.iv_is_integer_header_param = true;
-    candidate.bound_defined_in_body = false;
-    candidate.iv_init_is_zero_const = true;
-    candidate.has_unit_add_increment = true;
-    candidate.other_header_scalars_invariant = true;
-    candidate.header_structural_params_invariant = true;
-    require_ok(|loop_fusion|::recognize_counted_loop_candidate(@candidate));
-
-    // Bound defined inside body is refused.
-    mutable bad_bound: |loop_fusion|::CountedLoopCandidate = candidate;
-    bad_bound.bound_defined_in_body = true;
-    require_ok(!|loop_fusion|::recognize_counted_loop_candidate(@bad_bound));
+    let candidate: |loop_fusion|::CountedLoopCandidate = |test_support|::standard_counted_loop_candidate();
+    |test_support|::require_ok(|loop_fusion|::recognize_counted_loop_candidate(@candidate));
+    mutable invalid_bound_candidate: |loop_fusion|::CountedLoopCandidate = candidate;
+    invalid_bound_candidate.bound_defined_in_body = true;
+    |test_support|::require_ok(!|loop_fusion|::recognize_counted_loop_candidate(@invalid_bound_candidate));
 
     // 2. Multi-hop origin resolution & trip-count equivalence via length_sources.
     let empty_map: [|loop_fusion|::FlatMapRow; 0] = [];
-    let l2_entry: [|loop_fusion|::FlatMapRow; 1] = [|loop_fusion|::FlatMapRow { key: 20u64, value: 15u64 }];
-    let bridge_m: [|loop_fusion|::FlatMapRow; 1] = [|loop_fusion|::FlatMapRow { key: 15u64, value: 10u64 }];
-    let l1_entry: [|loop_fusion|::FlatMapRow; 1] = [|loop_fusion|::FlatMapRow { key: 10u64, value: 5u64 }];
-    let origin: u64 = |loop_fusion|::resolve_binding_chain(20u64, @empty_map[..], @l2_entry[..], @bridge_m[..], @empty_map[..], @l1_entry[..]);
-    require_ok(origin == 5u64);
+    let loop2_entry_map: [|loop_fusion|::FlatMapRow; 1] = [|loop_fusion|::FlatMapRow { key: 20u64, value: 15u64 }];
+    let bridge_map: [|loop_fusion|::FlatMapRow; 1] = [|loop_fusion|::FlatMapRow { key: 15u64, value: 10u64 }];
+    let loop1_entry_map: [|loop_fusion|::FlatMapRow; 1] = [|loop_fusion|::FlatMapRow { key: 10u64, value: 5u64 }];
+    |test_support|::require_ok(|loop_fusion|::resolve_binding_chain(
+        20u64,
+        @empty_map[..],
+        @loop2_entry_map[..],
+        @bridge_map[..],
+        @empty_map[..],
+        @loop1_entry_map[..]
+    ) == 5u64);
 
     // Distinct bound values 100 and 200 whose length_sources resolve to the same root place 5.
-    let length_srcs: [|loop_fusion|::FlatMapRow; 2] = [
+    let length_sources: [|loop_fusion|::FlatMapRow; 2] = [
         |loop_fusion|::FlatMapRow { key: 100u64, value: 10u64 },
         |loop_fusion|::FlatMapRow { key: 200u64, value: 20u64 }
     ];
-    require_ok(|loop_fusion|::bounds_provably_equal(
+    |test_support|::require_ok(|loop_fusion|::bounds_provably_equal(
         100u64,
         200u64,
         @empty_map[..],
-        @length_srcs[..],
+        @length_sources[..],
         @empty_map[..],
-        @l2_entry[..],
-        @bridge_m[..],
+        @loop2_entry_map[..],
+        @bridge_map[..],
         @empty_map[..],
-        @l1_entry[..]
+        @loop1_entry_map[..]
     ));
 
     // Structural parameter alias-freedom check.
     let distinct_roots: [u64; 3] = [1u64, 2u64, 3u64];
     let aliased_roots: [u64; 3] = [1u64, 2u64, 1u64];
-    require_ok(|loop_fusion|::check_structural_params_alias_free(@distinct_roots[..]));
-    require_ok(!|loop_fusion|::check_structural_params_alias_free(@aliased_roots[..]));
+    |test_support|::require_ok(|loop_fusion|::check_structural_params_alias_free(@distinct_roots[..]));
+    |test_support|::require_ok(!|loop_fusion|::check_structural_params_alias_free(@aliased_roots[..]));
 
     // 3. Bridge hoist operand gate.
-    let used_ok: [u64; 2] = [50u64, 60u64];
+    let used_valid: [u64; 2] = [50u64, 60u64];
     let hoist_map: [|loop_fusion|::FlatMapRow; 1] = [|loop_fusion|::FlatMapRow { key: 60u64, value: 5u64 }];
     let definitions_map: [|loop_fusion|::FlatMapRow; 2] = [
         |loop_fusion|::FlatMapRow { key: 50u64, value: 1u64 },
         |loop_fusion|::FlatMapRow { key: 70u64, value: 3u64 }
     ];
-    require_ok(|loop_fusion|::check_bridge_hoist_operands_ok(true, @used_ok[..], 10u64, 11u64, 12u64, 13u64, 2u64, 3u64, @hoist_map[..], @definitions_map[..]));
-    let used_l1_body: [u64; 1] = [70u64];
-    require_ok(!|loop_fusion|::check_bridge_hoist_operands_ok(
+    |test_support|::require_ok(|loop_fusion|::check_bridge_hoist_operands_ok(
         true,
-        @used_l1_body[..],
+        @used_valid[..],
+        10u64,
+        11u64,
+        12u64,
+        13u64,
+        2u64,
+        3u64,
+        @hoist_map[..],
+        @definitions_map[..]
+    ));
+    let used_loop1_body: [u64; 1] = [70u64];
+    |test_support|::require_ok(!|loop_fusion|::check_bridge_hoist_operands_ok(
+        true,
+        @used_loop1_body[..],
         10u64,
         11u64,
         12u64,
@@ -442,81 +303,35 @@ public machine test_loop_fusion_recognition_bounds_bridge_and_forwarding()
     ));
 
     // 4. Same-index SSA producer-consumer forwarding across B1 -> B2.
-    mutable b1_operations: [|loop_fusion|::BodyOpForwardingRow; 1];
-    b1_operations[0u64] = |loop_fusion|::BodyOpForwardingRow {
-        op_kind: |loop_fusion|::BODY_OP_WRITE_IV,
-        defined_value: |loop_fusion|::ScalarDefinition::None,
-        root_place: 5u64,
-        scalar_type_tag: 1u64,
-        written_value: 42u64,
-        has_scalar_write_value: true,
-        uses_unavailable_value: false
-    };
-
-    mutable b2_operations: [|loop_fusion|::BodyOpForwardingRow; 4];
-    // Op 0: read tmp[i] (same root 5, type 1) -> forwarded to 42 and skipped!
-    b2_operations[0u64] = |loop_fusion|::BodyOpForwardingRow {
-        op_kind: |loop_fusion|::BODY_OP_READ_IV,
-        defined_value: |loop_fusion|::ScalarDefinition::Value { id: 80u64 },
-        root_place: 5u64,
-        scalar_type_tag: 1u64,
-        written_value: 0u64,
-        has_scalar_write_value: false,
-        uses_unavailable_value: false
-    };
-    // Op 1: write tmp[i] in B2 -> invalidates forwarding for subsequent reads.
-    b2_operations[1u64] = |loop_fusion|::BodyOpForwardingRow {
-        op_kind: |loop_fusion|::BODY_OP_WRITE_IV,
-        defined_value: |loop_fusion|::ScalarDefinition::None,
-        root_place: 5u64,
-        scalar_type_tag: 1u64,
-        written_value: 81u64,
-        has_scalar_write_value: true,
-        uses_unavailable_value: false
-    };
-    // Op 2: second read tmp[i] after B2 write -> NOT forwarded.
-    b2_operations[2u64] = |loop_fusion|::BodyOpForwardingRow {
-        op_kind: |loop_fusion|::BODY_OP_READ_IV,
-        defined_value: |loop_fusion|::ScalarDefinition::Value { id: 82u64 },
-        root_place: 5u64,
-        scalar_type_tag: 1u64,
-        written_value: 0u64,
-        has_scalar_write_value: false,
-        uses_unavailable_value: false
-    };
-    // Op 3: iv2_next definition (value 99) -> skipped.
-    b2_operations[3u64] = |loop_fusion|::BodyOpForwardingRow {
-        op_kind: |loop_fusion|::BODY_OP_OTHER,
-        defined_value: |loop_fusion|::ScalarDefinition::Value { id: 99u64 },
-        root_place: 0u64,
-        scalar_type_tag: 0u64,
-        written_value: 0u64,
-        has_scalar_write_value: false,
-        uses_unavailable_value: false
-    };
-
+    let body1_operations: [|loop_fusion|::BodyOpForwardingRow; 1] = [|test_support|::write_iv_forwarding_row(5u64, 1u64, 42u64)];
+    mutable body2_operations: [|loop_fusion|::BodyOpForwardingRow; 4] = [
+        |test_support|::read_iv_forwarding_row(80u64, 5u64, 1u64),
+        |test_support|::write_iv_forwarding_row(5u64, 1u64, 81u64),
+        |test_support|::read_iv_forwarding_row(82u64, 5u64, 1u64),
+        |test_support|::other_def_forwarding_row(99u64)
+    ];
     mutable live: [|loop_fusion|::LiveForwardEntry; 1];
     mutable pairs: [|loop_fusion|::ForwardedPair; 1];
     mutable skipped: [u64; 2];
     // A replaced read consumes no operands in the fused loop.
-    b2_operations[0].uses_unavailable_value = true;
-    let fwd: |loop_fusion|::SsaForwardingSummary = |loop_fusion|::plan_body2_ssa_forwarding(
-        @b1_operations[..],
-        @b2_operations[..],
+    body2_operations[0u64].uses_unavailable_value = true;
+    let forwarding_summary: |loop_fusion|::SsaForwardingSummary = |loop_fusion|::plan_body2_ssa_forwarding(
+        @body1_operations[..],
+        @body2_operations[..],
         99u64,
         @mutable live[..],
         @mutable pairs[..],
         @mutable skipped[..]
     );
-    require_ok(fwd.valid && fwd.forwarded_count == 1u64 && fwd.skipped_count == 2u64);
-    require_ok(pairs[0u64].read_value == 80u64 && pairs[0u64].forwarded_value == 42u64);
-    require_ok(skipped[0u64] == 0u64 && skipped[1u64] == 3u64);
+    |test_support|::require_ok(forwarding_summary.valid && forwarding_summary.forwarded_count == 1u64 && forwarding_summary.skipped_count == 2u64);
+    |test_support|::require_ok(pairs[0u64].read_value == 80u64 && pairs[0u64].forwarded_value == 42u64);
+    |test_support|::require_ok(skipped[0u64] == 0u64 && skipped[1u64] == 3u64);
 
     // Non-skipped op using iv2_next invalidates the plan.
-    b2_operations[2u64].uses_unavailable_value = true;
-    require_ok(!|loop_fusion|::plan_body2_ssa_forwarding(
-        @b1_operations[..],
-        @b2_operations[..],
+    body2_operations[2u64].uses_unavailable_value = true;
+    |test_support|::require_ok(!|loop_fusion|::plan_body2_ssa_forwarding(
+        @body1_operations[..],
+        @body2_operations[..],
         99u64,
         @mutable live[..],
         @mutable pairs[..],
@@ -528,21 +343,10 @@ public machine test_flat_map_cross_loop_dependence_exact_edge_cases()
     satisfies AdmitLoweringTests::run
     crashes? Trap
 {
-    let zero_row: |loop_fusion|::FlatMapRow = |loop_fusion|::FlatMapRow { key: 0u64, value: 0u64 };
-    mutable scratch: [|loop_fusion|::FlatMapRow; 8] = [
-        zero_row,
-        zero_row,
-        zero_row,
-        zero_row,
-        zero_row,
-        zero_row,
-        zero_row,
-        zero_row
-    ];
+    mutable scratch: [|loop_fusion|::FlatMapRow; 8];
 
     // Subtle legal case: L1 has both Write(Iv) and Read(Other) on place 7; L2 has only Read(Iv).
-    // Read(Other) x Read(Iv) is read-read (no dependence) and Write(Iv) x Read(Iv) is both Iv -> FUSE_OK!
-    let l1_mixed: [|loop_fusion|::LoopMemoryAccess; 2] = [
+    let loop1_mixed: [|loop_fusion|::LoopMemoryAccess; 2] = [
         |loop_fusion|::LoopMemoryAccess {
             root_place: 7u64,
             index_kind: |loop_fusion|::INDEX_IV,
@@ -554,36 +358,36 @@ public machine test_flat_map_cross_loop_dependence_exact_edge_cases()
             access_kind: |loop_fusion|::ACCESS_READ
         }
     ];
-    let l2_read_iv: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 7u64, index_kind: |loop_fusion|::INDEX_IV, access_kind: |loop_fusion|::ACCESS_READ }];
-    require_ok(|loop_fusion|::check_cross_loop_dependence_flat_map(@l1_mixed[..], @l2_read_iv[..], @mutable scratch[..]) == |loop_fusion|::FUSE_OK);
+    let loop2_read_iv: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 7u64, index_kind: |loop_fusion|::INDEX_IV, access_kind: |loop_fusion|::ACCESS_READ }];
+    |test_support|::require_ok(|loop_fusion|::check_cross_loop_dependence_flat_map(@loop1_mixed[..], @loop2_read_iv[..], @mutable scratch[..]) == |loop_fusion|::FUSE_OK);
 
     // Same L1 paired with Write(Iv) in L2 conflicts with L1's Read(Other) (WAR on non-IV) -> REFUSE!
-    let l2_write_iv: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 7u64, index_kind: |loop_fusion|::INDEX_IV, access_kind: |loop_fusion|::ACCESS_WRITE }];
-    require_ok(|loop_fusion|::check_cross_loop_dependence_flat_map(@l1_mixed[..], @l2_write_iv[..], @mutable scratch[..]) == |loop_fusion|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
+    let loop2_write_iv: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 7u64, index_kind: |loop_fusion|::INDEX_IV, access_kind: |loop_fusion|::ACCESS_WRITE }];
+    |test_support|::require_ok(|loop_fusion|::check_cross_loop_dependence_flat_map(@loop1_mixed[..], @loop2_write_iv[..], @mutable scratch[..]) == |loop_fusion|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
 
     // L1 Write(Other) paired with L2 Read(Iv) conflicts (RAW on non-IV) -> REFUSE!
-    let l1_write_other: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 7u64, index_kind: |loop_fusion|::INDEX_OTHER, access_kind: |loop_fusion|::ACCESS_WRITE }];
-    require_ok(|loop_fusion|::check_cross_loop_dependence_flat_map(@l1_write_other[..], @l2_read_iv[..], @mutable scratch[..]) == |loop_fusion|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
+    let loop1_write_other: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 7u64, index_kind: |loop_fusion|::INDEX_OTHER, access_kind: |loop_fusion|::ACCESS_WRITE }];
+    |test_support|::require_ok(|loop_fusion|::check_cross_loop_dependence_flat_map(@loop1_write_other[..], @loop2_read_iv[..], @mutable scratch[..]) == |loop_fusion|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
 
     // Disjoint places with non-IV writes never conflict -> FUSE_OK!
-    let l2_other_place: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 9u64, index_kind: |loop_fusion|::INDEX_OTHER, access_kind: |loop_fusion|::ACCESS_WRITE }];
-    require_ok(|loop_fusion|::check_cross_loop_dependence_flat_map(@l1_write_other[..], @l2_other_place[..], @mutable scratch[..]) == |loop_fusion|::FUSE_OK);
+    let loop2_other_place: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 9u64, index_kind: |loop_fusion|::INDEX_OTHER, access_kind: |loop_fusion|::ACCESS_WRITE }];
+    |test_support|::require_ok(|loop_fusion|::check_cross_loop_dependence_flat_map(@loop1_write_other[..], @loop2_other_place[..], @mutable scratch[..]) == |loop_fusion|::FUSE_OK);
 }
 
 public machine test_scope_access_and_calling_policy_inputs()
     satisfies AdmitLoweringTests::run
     crashes? Trap
 {
-    require_ok(|admit_lowering|::stage00_scope_target_admitted(0, 0));
-    require_ok(!|admit_lowering|::stage00_scope_target_admitted(99, 0));
-    require_ok(|s0_sl|::access_admits_referent(|s0_sl|::ACCESS_SHARED_BORROW, |s0_sl|::ACCESS_SHARED_BORROW));
-    require_ok(|s0_msl|::admit_integer_arithmetic(true, 0, 0, false));
-    require_ok(|s0_al|::paths_prefix_overlap(1, 1, 0, 1, 1, 0));
-    let formals: [|s0_cpp|::FormalParamRow; 0] = [];
-    let operands: [|s0_cpp|::OperandRow; 0] = [];
-    require_ok(|s0_cpp|::default_abi_eligible(true, @formals[..], @operands[..]));
-    let requests: [|s0_cps|::CallingPolicyRequestSummary; 0] = [];
-    require_ok(|s0_cps|::validate_calling_policy_roster(@requests[..]) == 0);
+    |test_support|::require_ok(|admit_lowering|::stage00_scope_target_admitted(0u8, 0u8));
+    |test_support|::require_ok(!|admit_lowering|::stage00_scope_target_admitted(99u8, 0u8));
+    |test_support|::require_ok(|storage_lowering|::access_admits_referent(|storage_lowering|::ACCESS_SHARED_BORROW, |storage_lowering|::ACCESS_SHARED_BORROW));
+    |test_support|::require_ok(|machine_and_scalar_lowering|::admit_integer_arithmetic(true, 0u8, 0u8, false));
+    |test_support|::require_ok(|abstract_lowering_atomics|::paths_prefix_overlap(1u8, 1u32, 0u32, 1u8, 1u32, 0u32));
+    let formals: [|calling_policies|::FormalParamRow; 0] = [];
+    let operands: [|calling_policies|::OperandRow; 0] = [];
+    |test_support|::require_ok(|calling_policies|::default_abi_eligible(true, @formals[..], @operands[..]));
+    let requests: [|calling_policy_selection|::CallingPolicyRequestSummary; 0] = [];
+    |test_support|::require_ok(|calling_policy_selection|::validate_calling_policy_roster(@requests[..]) == 0u64);
 }
 
 public machine test_admit_lowering_fail_closed()
@@ -591,78 +395,57 @@ public machine test_admit_lowering_fail_closed()
     crashes? Trap
 {
     // loop_fusion: unknown access_kind or index_kind must fail closed in both legality checkers.
-    let loop_summary: |loop_fusion|::CountedLoopSummary = |loop_fusion|::CountedLoopSummary {
-        iv_type_tag: 0u8,
-        iv_bits: 64u16,
-        bound_value: 16u64,
-        starts_at_zero: true,
-        unit_stride_plus_one: true,
-        strict_less_than: true,
-        empty_cleanups: true,
-        all_ops_allowed: true
-    };
-    let ok_access: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 1u64, index_kind: |loop_fusion|::INDEX_IV, access_kind: |loop_fusion|::ACCESS_READ }];
-    let bad_acc_kind: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 1u64, index_kind: |loop_fusion|::INDEX_OTHER, access_kind: 99u8 }];
-    let bad_index_kind: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 1u64, index_kind: 99u8, access_kind: |loop_fusion|::ACCESS_READ }];
-    require_ok(|loop_fusion|::check_loop_fusion_legality(loop_summary, loop_summary, @ok_access[..], @ok_access[..]) == |loop_fusion|::FUSE_OK);
-    require_ok(|loop_fusion|::check_loop_fusion_legality(loop_summary, loop_summary, @bad_acc_kind[..], @ok_access[..]) == |loop_fusion|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
-    require_ok(|loop_fusion|::check_loop_fusion_legality(loop_summary, loop_summary, @ok_access[..], @bad_index_kind[..]) == |loop_fusion|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
+    let loop_summary: |loop_fusion|::CountedLoopSummary = |test_support|::standard_counted_loop(0u8, 16u64);
+    let valid_access: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 1u64, index_kind: |loop_fusion|::INDEX_IV, access_kind: |loop_fusion|::ACCESS_READ }];
+    let invalid_access_kind: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 1u64, index_kind: |loop_fusion|::INDEX_OTHER, access_kind: 99u8 }];
+    let invalid_index_kind: [|loop_fusion|::LoopMemoryAccess; 1] = [|loop_fusion|::LoopMemoryAccess { root_place: 1u64, index_kind: 99u8, access_kind: |loop_fusion|::ACCESS_READ }];
+    |test_support|::require_ok(|loop_fusion|::check_loop_fusion_legality(loop_summary, loop_summary, @valid_access[..], @valid_access[..]) == |loop_fusion|::FUSE_OK);
+    |test_support|::require_ok(|loop_fusion|::check_loop_fusion_legality(loop_summary, loop_summary, @invalid_access_kind[..], @valid_access[..]) == |loop_fusion|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
+    |test_support|::require_ok(|loop_fusion|::check_loop_fusion_legality(loop_summary, loop_summary, @valid_access[..], @invalid_index_kind[..]) == |loop_fusion|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
 
-    let zero_row: |loop_fusion|::FlatMapRow = |loop_fusion|::FlatMapRow { key: 0u64, value: 0u64 };
-    mutable scratch: [|loop_fusion|::FlatMapRow; 4] = [zero_row, zero_row, zero_row, zero_row];
-    require_ok(|loop_fusion|::check_cross_loop_dependence_flat_map(@ok_access[..], @ok_access[..], @mutable scratch[..]) == |loop_fusion|::FUSE_OK);
-    require_ok(|loop_fusion|::check_cross_loop_dependence_flat_map(@bad_acc_kind[..], @ok_access[..], @mutable scratch[..]) == |loop_fusion|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
-    require_ok(|loop_fusion|::check_cross_loop_dependence_flat_map(@ok_access[..], @bad_index_kind[..], @mutable scratch[..]) == |loop_fusion|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
+    mutable scratch: [|loop_fusion|::FlatMapRow; 4];
+    |test_support|::require_ok(|loop_fusion|::check_cross_loop_dependence_flat_map(@valid_access[..], @valid_access[..], @mutable scratch[..]) == |loop_fusion|::FUSE_OK);
+    |test_support|::require_ok(|loop_fusion|::check_cross_loop_dependence_flat_map(@invalid_access_kind[..], @valid_access[..], @mutable scratch[..]) == |loop_fusion|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
+    |test_support|::require_ok(|loop_fusion|::check_cross_loop_dependence_flat_map(@valid_access[..], @invalid_index_kind[..], @mutable scratch[..]) == |loop_fusion|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
 
     // loop_fusion: unknown op_kind in b1_ops or b2_ops must invalidate plan_body2_ssa_forwarding.
-    mutable b1_operations: [|loop_fusion|::BodyOpForwardingRow; 1];
-    mutable b2_operations: [|loop_fusion|::BodyOpForwardingRow; 1];
-    b1_operations[0u64] = |loop_fusion|::BodyOpForwardingRow {
-        op_kind: |loop_fusion|::BODY_OP_WRITE_IV,
-        defined_value: |loop_fusion|::ScalarDefinition::None,
-        root_place: 1u64,
-        scalar_type_tag: 1u64,
-        written_value: 10u64,
-        has_scalar_write_value: true,
-        uses_unavailable_value: false
-    };
-    b2_operations[0u64] = |loop_fusion|::BodyOpForwardingRow {
-        op_kind: |loop_fusion|::BODY_OP_READ_IV,
-        defined_value: |loop_fusion|::ScalarDefinition::Value { id: 20u64 },
-        root_place: 1u64,
-        scalar_type_tag: 1u64,
-        written_value: 0u64,
-        has_scalar_write_value: false,
-        uses_unavailable_value: false
-    };
+    mutable body1_operations: [|loop_fusion|::BodyOpForwardingRow; 1] = [|test_support|::write_iv_forwarding_row(1u64, 1u64, 10u64)];
+    mutable body2_operations: [|loop_fusion|::BodyOpForwardingRow; 1] = [|test_support|::read_iv_forwarding_row(20u64, 1u64, 1u64)];
     mutable live: [|loop_fusion|::LiveForwardEntry; 1];
     mutable pairs: [|loop_fusion|::ForwardedPair; 1];
     mutable skipped: [u64; 1];
-    require_ok(|loop_fusion|::plan_body2_ssa_forwarding(@b1_operations[..], @b2_operations[..], 99, @mutable live[..], @mutable pairs[..], @mutable skipped[..]).valid);
-    // An empty producer cannot satisfy a read from stale scratch.
-    let empty: |loop_fusion|::SsaForwardingSummary = |loop_fusion|::plan_body2_ssa_forwarding(
-        @b1_operations[..0],
-        @b2_operations[..],
-        99,
-        @mutable live[..],
-        @mutable pairs[..],
-        @mutable skipped[..]
-    );
-    require_ok(empty.valid && empty.forwarded_count == 0 && empty.skipped_count == 0);
-    b1_operations[0u64].op_kind = 99u8;
-    require_ok(!|loop_fusion|::plan_body2_ssa_forwarding(
-        @b1_operations[..],
-        @b2_operations[..],
+    |test_support|::require_ok(|loop_fusion|::plan_body2_ssa_forwarding(
+        @body1_operations[..],
+        @body2_operations[..],
         99u64,
         @mutable live[..],
         @mutable pairs[..],
         @mutable skipped[..]
     ).valid);
-    b1_operations[0u64].op_kind = |loop_fusion|::BODY_OP_WRITE_IV;
-    b2_operations[0u64].op_kind = 99u8;
-    require_ok(!|loop_fusion|::plan_body2_ssa_forwarding(
-        @b1_operations[..],
-        @b2_operations[..],
+    // An empty producer cannot satisfy a read from stale scratch.
+    let empty_summary: |loop_fusion|::SsaForwardingSummary = |loop_fusion|::plan_body2_ssa_forwarding(
+        @body1_operations[..0u64],
+        @body2_operations[..],
+        99u64,
+        @mutable live[..],
+        @mutable pairs[..],
+        @mutable skipped[..]
+    );
+    |test_support|::require_ok(empty_summary.valid && empty_summary.forwarded_count == 0u64 && empty_summary.skipped_count == 0u64);
+    body1_operations[0u64].op_kind = 99u8;
+    |test_support|::require_ok(!|loop_fusion|::plan_body2_ssa_forwarding(
+        @body1_operations[..],
+        @body2_operations[..],
+        99u64,
+        @mutable live[..],
+        @mutable pairs[..],
+        @mutable skipped[..]
+    ).valid);
+    body1_operations[0u64].op_kind = |loop_fusion|::BODY_OP_WRITE_IV;
+    body2_operations[0u64].op_kind = 99u8;
+    |test_support|::require_ok(!|loop_fusion|::plan_body2_ssa_forwarding(
+        @body1_operations[..],
+        @body2_operations[..],
         99u64,
         @mutable live[..],
         @mutable pairs[..],
@@ -670,7 +453,7 @@ public machine test_admit_lowering_fail_closed()
     ).valid);
 
     // component_suppliers: unknown AssumptionRow.kind must fail closed with CS_ERR_INVALID_ASSUMPTION_KIND.
-    let ok_assumptions: [|component_suppliers|::AssumptionRow; 2] = [
+    let valid_assumptions: [|component_suppliers|::AssumptionRow; 2] = [
         |component_suppliers|::AssumptionRow {
             kind: |component_suppliers|::ASSUMPTION_BOOTSTRAP,
             entry_machine: 1u32,
@@ -682,37 +465,29 @@ public machine test_admit_lowering_fail_closed()
             installation_op: 2u32
         }
     ];
-    let bad_assumptions: [|component_suppliers|::AssumptionRow; 1] = [|component_suppliers|::AssumptionRow { kind: 99u8, entry_machine: 1u32, installation_op: 2u32 }];
-    mutable boot_scratch: [|component_suppliers|::AssumptionKey; 4];
-    mutable deliv_scratch: [|component_suppliers|::AssumptionKey; 4];
-    require_ok(|component_suppliers|::validate_unique_assumptions(@ok_assumptions[..], @mutable boot_scratch[..], @mutable deliv_scratch[..]) == |component_suppliers|::CS_OK);
-    require_ok(|component_suppliers|::validate_unique_assumptions(@bad_assumptions[..], @mutable boot_scratch[..], @mutable deliv_scratch[..]) == |component_suppliers|::CS_ERR_INVALID_ASSUMPTION_KIND);
+    let invalid_assumptions: [|component_suppliers|::AssumptionRow; 1] = [|component_suppliers|::AssumptionRow { kind: 99u8, entry_machine: 1u32, installation_op: 2u32 }];
+    |test_support|::require_ok(|test_support|::validate_assumptions_default(@valid_assumptions[..]) == |component_suppliers|::CS_OK);
+    |test_support|::require_ok(|test_support|::validate_assumptions_default(@invalid_assumptions[..]) == |component_suppliers|::CS_ERR_INVALID_ASSUMPTION_KIND);
 
     // assembly_adjacency: unknown exit_kind or term_kind must fail closed rather than passthrough.
     let empty_bindings: [|assembly_adjacency|::ValueBinding; 0] = [];
-    mutable in_a: [|assembly_adjacency|::ValueBinding; 2];
-    mutable in_b: [|assembly_adjacency|::ValueBinding; 2];
-    let bad_exit_block: [|assembly_adjacency|::AdjacencyBlockRow; 1] = [|assembly_adjacency|::AdjacencyBlockRow { block_id: 7u64, exit_kind: 99u8, exit_target: 0u64, has_terminator: true, term_kind: |assembly_adjacency|::TERM_RETURN, term_target_or_value: 5u64, all_interior_integer_consts: true, structural_binding_count: 0u32, cleanup_action_count: 0u32, bindings_start: 0u64, bindings_len: 0u64 }];
-    let bad_exit_result: |assembly_adjacency|::AdjacencyResult = |assembly_adjacency|::validate_and_collapse_adjacency(
+    let invalid_exit_block: [|assembly_adjacency|::AdjacencyBlockRow; 1] = [|test_support|::custom_adjacency_block(7u64, 99u8, |assembly_adjacency|::TERM_RETURN, 5u64, true)];
+    let invalid_exit_result: |assembly_adjacency|::AdjacencyResult = |test_support|::collapse_adjacency_default(
         7u64,
         0u32,
-        @bad_exit_block[..],
-        @empty_bindings[..],
-        @mutable in_a[..],
-        @mutable in_b[..]
+        @invalid_exit_block[..],
+        @empty_bindings[..]
     );
-    require_ok(bad_exit_result.status == |assembly_adjacency|::ADJ_ERR_INVALID_CHAIN && bad_exit_result.failing_block == 7u64);
+    |test_support|::require_ok(invalid_exit_result.status == |assembly_adjacency|::ADJ_ERR_INVALID_CHAIN && invalid_exit_result.failing_block == 7u64);
 
-    let bad_term_block: [|assembly_adjacency|::AdjacencyBlockRow; 1] = [|assembly_adjacency|::AdjacencyBlockRow { block_id: 8u64, exit_kind: |assembly_adjacency|::EXIT_NONE, exit_target: 0u64, has_terminator: true, term_kind: 99u8, term_target_or_value: 5u64, all_interior_integer_consts: true, structural_binding_count: 0u32, cleanup_action_count: 0u32, bindings_start: 0u64, bindings_len: 0u64 }];
-    let bad_term_result: |assembly_adjacency|::AdjacencyResult = |assembly_adjacency|::validate_and_collapse_adjacency(
+    let invalid_term_block: [|assembly_adjacency|::AdjacencyBlockRow; 1] = [|test_support|::custom_adjacency_block(8u64, |assembly_adjacency|::EXIT_NONE, 99u8, 5u64, true)];
+    let invalid_term_result: |assembly_adjacency|::AdjacencyResult = |test_support|::collapse_adjacency_default(
         8u64,
         0u32,
-        @bad_term_block[..],
-        @empty_bindings[..],
-        @mutable in_a[..],
-        @mutable in_b[..]
+        @invalid_term_block[..],
+        @empty_bindings[..]
     );
-    require_ok(bad_term_result.status == |assembly_adjacency|::ADJ_ERR_INVALID_CHAIN && bad_term_result.failing_block == 8u64);
+    |test_support|::require_ok(invalid_term_result.status == |assembly_adjacency|::ADJ_ERR_INVALID_CHAIN && invalid_term_result.failing_block == 8u64);
 }
 
 public machine test_wired_all_stage00_admit_subpackages()
@@ -720,42 +495,40 @@ public machine test_wired_all_stage00_admit_subpackages()
     crashes? Trap
 {
     // 1. admit_callback_storage_and_signatures
-    let ok_field: |s0_cb|::RepeatedFieldSpec = |s0_cb|::RepeatedFieldSpec {
+    mutable repeated_field: |callback_storage|::RepeatedFieldSpec = |callback_storage|::RepeatedFieldSpec {
         byte_offset: 0u64,
         element_size_bytes: 8u64,
         element_count: 2u64,
         element_stride_bytes: 8u64
     };
-    let bad_field: |s0_cb|::RepeatedFieldSpec = |s0_cb|::RepeatedFieldSpec {
-        byte_offset: 0u64,
-        element_size_bytes: 8u64,
-        element_count: 2u64,
-        element_stride_bytes: 4u64
-    };
-    require_ok(|ae|::stage00_validate_repeated_field_bounds(ok_field, 16u64) == |s0_cb|::CALLBACK_LAYOUT_ACCEPTED);
-    require_ok(|ae|::stage00_validate_repeated_field_bounds(bad_field, 16u64) == |s0_cb|::CALLBACK_LAYOUT_REPEATED_STRIDE_OVERLAP);
+    |test_support|::require_ok(|stage00_facade|::stage00_validate_repeated_field_bounds(repeated_field, 16u64) == |callback_storage|::CALLBACK_LAYOUT_ACCEPTED);
+    repeated_field.element_stride_bytes = 4u64;
+    |test_support|::require_ok(|stage00_facade|::stage00_validate_repeated_field_bounds(repeated_field, 16u64) == |callback_storage|::CALLBACK_LAYOUT_REPEATED_STRIDE_OVERLAP);
 
     // 2. admit_folded_entry_and_settlements
-    let b_lo: |s0_fe|::BodyBindingPair = |s0_fe|::BodyBindingPair { boundary_id: 1u64, machine_id: 2u64 };
-    let b_hi: |s0_fe|::BodyBindingPair = |s0_fe|::BodyBindingPair { boundary_id: 1u64, machine_id: 5u64 };
-    require_ok(|ae|::stage00_body_binding_lt(b_lo, b_hi));
-    require_ok(!|ae|::stage00_body_binding_lt(b_hi, b_lo));
+    let lower_binding: |folded_entry|::BodyBindingPair = |folded_entry|::BodyBindingPair { boundary_id: 1u64, machine_id: 2u64 };
+    let upper_binding: |folded_entry|::BodyBindingPair = |folded_entry|::BodyBindingPair { boundary_id: 1u64, machine_id: 5u64 };
+    |test_support|::require_ok(|stage00_facade|::stage00_body_binding_lt(lower_binding, upper_binding));
+    |test_support|::require_ok(!|stage00_facade|::stage00_body_binding_lt(upper_binding, lower_binding));
 
     // 3. admit_native_bindings
-    require_ok(|ae|::stage00_binding_target_supports_linux_syscall(|s0_nb|::TARGET_LINUX_X86_64));
-    require_ok(!|ae|::stage00_binding_target_supports_linux_syscall(|s0_nb|::TARGET_MACOS_ARM64));
-    require_ok(!|ae|::stage00_binding_target_supports_linux_syscall(99u8));
+    |test_support|::require_ok(|stage00_facade|::stage00_binding_target_supports_linux_syscall(|native_bindings_plans|::TARGET_LINUX_X86_64));
+    |test_support|::require_ok(!|stage00_facade|::stage00_binding_target_supports_linux_syscall(|native_bindings_plans|::TARGET_MACOS_ARM64));
+    |test_support|::require_ok(!|stage00_facade|::stage00_binding_target_supports_linux_syscall(99u8));
 
     // 4. admit_native_execution_and_exports
-    let empty_match: |s0_ne|::ExportMatchRecord = |s0_ne|::ExportMatchRecord { match_state: |s0_ne|::MATCH_STATE_NONE, matched_id: 0u64 };
-    let unique_match: |s0_ne|::ExportMatchRecord = |ae|::stage00_record_export_match(empty_match, 42u64);
-    let ambig_match: |s0_ne|::ExportMatchRecord = |ae|::stage00_record_export_match(unique_match, 43u64);
-    require_ok(unique_match.match_state == |s0_ne|::MATCH_STATE_UNIQUE && unique_match.matched_id == 42u64);
-    require_ok(ambig_match.match_state == |s0_ne|::MATCH_STATE_AMBIGUOUS);
+    let empty_match: |native_execution|::ExportMatchRecord = |native_execution|::ExportMatchRecord {
+        match_state: |native_execution|::MATCH_STATE_NONE,
+        matched_id: 0u64
+    };
+    let unique_match: |native_execution|::ExportMatchRecord = |stage00_facade|::stage00_record_export_match(empty_match, 42u64);
+    let ambiguous_match: |native_execution|::ExportMatchRecord = |stage00_facade|::stage00_record_export_match(unique_match, 43u64);
+    |test_support|::require_ok(unique_match.match_state == |native_execution|::MATCH_STATE_UNIQUE && unique_match.matched_id == 42u64);
+    |test_support|::require_ok(ambiguous_match.match_state == |native_execution|::MATCH_STATE_AMBIGUOUS);
 
     // 5. admit_program_entry
-    let ok_schema: |s0_pe|::SchemaCustodyCheck = |s0_pe|::SchemaCustodyCheck {
-        custody_kind: |s0_pe|::CUSTODY_PACKAGE,
+    mutable schema_custody: |program_entry|::SchemaCustodyCheck = |program_entry|::SchemaCustodyCheck {
+        custody_kind: |program_entry|::CUSTODY_PACKAGE,
         custody_package_id: 7u32,
         trait_has_package: true,
         trait_package_id: 7u32,
@@ -763,44 +536,30 @@ public machine test_wired_all_stage00_admit_subpackages()
         slot_boundary_schema_id: 11u32,
         trait_name_id: 11u32
     };
-    let bad_schema: |s0_pe|::SchemaCustodyCheck = |s0_pe|::SchemaCustodyCheck {
-        custody_kind: |s0_pe|::CUSTODY_UNAUTHORIZED,
-        custody_package_id: 7u32,
-        trait_has_package: true,
-        trait_package_id: 7u32,
-        slot_has_boundary_schema: true,
-        slot_boundary_schema_id: 11u32,
-        trait_name_id: 11u32
-    };
-    require_ok(|ae|::stage00_admit_entry_schema(ok_schema) == |s0_pe|::VERDICT_OK);
-    require_ok(|ae|::stage00_admit_entry_schema(bad_schema) == |s0_pe|::VERDICT_SCHEMA_CUSTODY);
+    |test_support|::require_ok(|stage00_facade|::stage00_admit_entry_schema(schema_custody) == |program_entry|::VERDICT_OK);
+    schema_custody.custody_kind = |program_entry|::CUSTODY_UNAUTHORIZED;
+    |test_support|::require_ok(|stage00_facade|::stage00_admit_entry_schema(schema_custody) == |program_entry|::VERDICT_SCHEMA_CUSTODY);
 
     // 6. admit_provider_rows_and_review
-    require_ok(|ae|::stage00_provider_target_supports_linux_syscall(|s0_pr|::TARGET_LINUX_X64));
-    require_ok(!|ae|::stage00_provider_target_supports_linux_syscall(|s0_pr|::TARGET_MACOS_ARM64));
+    |test_support|::require_ok(|stage00_facade|::stage00_provider_target_supports_linux_syscall(|provider_rows|::TARGET_LINUX_X64));
+    |test_support|::require_ok(!|stage00_facade|::stage00_provider_target_supports_linux_syscall(|provider_rows|::TARGET_MACOS_ARM64));
 
     // 7. admit_published_application
-    let ok_pub: |s0_pa|::PublishedEntryCheck = |s0_pa|::PublishedEntryCheck {
+    mutable published_entry: |published_application|::PublishedEntryCheck = |published_application|::PublishedEntryCheck {
         has_publication_metadata: true,
         has_target_profile: true,
         realization_program_matches: true,
         nomination_program_matches: true,
         nomination_target_matches: true
     };
-    let bad_pub: |s0_pa|::PublishedEntryCheck = |s0_pa|::PublishedEntryCheck {
-        has_publication_metadata: false,
-        has_target_profile: true,
-        realization_program_matches: true,
-        nomination_program_matches: true,
-        nomination_target_matches: true
-    };
-    require_ok(|ae|::stage00_validate_published_native_entry(ok_pub) == |s0_pa|::ENTRY_OK);
-    require_ok(|ae|::stage00_validate_published_native_entry(bad_pub) == |s0_pa|::ENTRY_ERR_MISSING_PUBLICATION);
+    |test_support|::require_ok(|stage00_facade|::stage00_validate_published_native_entry(published_entry) == |published_application|::ENTRY_OK);
+    published_entry.has_publication_metadata = false;
+    |test_support|::require_ok(|stage00_facade|::stage00_validate_published_native_entry(published_entry) == |published_application|::ENTRY_ERR_MISSING_PUBLICATION);
 
     // 8. admit_scalar_completion_and_custody
-    let reqs_ok: [u64; 2] = [10u64, 20u64];
-    let plan_ok: |s0_sc|::EntryPlanValidationSummary = |ae|::stage00_validate_program_entry_calling_plan_rules(
-        @reqs_ok[..],
+    let required_methods: [u64; 2] = [10u64, 20u64];
+    let accepted_plan: |scalar_custody|::EntryPlanValidationSummary = |stage00_facade|::stage00_validate_program_entry_calling_plan_rules(
+        @required_methods[..],
         10u64,
         20u64,
         false,
@@ -808,8 +567,8 @@ public machine test_wired_all_stage00_admit_subpackages()
         200u64,
         false
     );
-    let plan_bad: |s0_sc|::EntryPlanValidationSummary = |ae|::stage00_validate_program_entry_calling_plan_rules(
-        @reqs_ok[..],
+    let diverged_plan: |scalar_custody|::EntryPlanValidationSummary = |stage00_facade|::stage00_validate_program_entry_calling_plan_rules(
+        @required_methods[..],
         10u64,
         20u64,
         true,
@@ -817,37 +576,28 @@ public machine test_wired_all_stage00_admit_subpackages()
         200u64,
         false
     );
-    require_ok(plan_ok.status_code == |s0_sc|::ENTRY_PLAN_ACCEPTED && plan_ok.physical_method_index == 1u64);
-    require_ok(plan_bad.status_code == |s0_sc|::ENTRY_PLAN_DIRECT_SIGNATURE_DIVERGED);
+    |test_support|::require_ok(accepted_plan.status_code == |scalar_custody|::ENTRY_PLAN_ACCEPTED && accepted_plan.physical_method_index == 1u64);
+    |test_support|::require_ok(diverged_plan.status_code == |scalar_custody|::ENTRY_PLAN_DIRECT_SIGNATURE_DIVERGED);
 
     // 9. admit_selected_input_and_loop_lengths
-    let ok_entry: |s0_sil|::ExecutableEntryCheck = |s0_sil|::ExecutableEntryCheck {
+    mutable executable_entry: |selected_input|::ExecutableEntryCheck = |selected_input|::ExecutableEntryCheck {
         target_matches_owner: true,
         member_identity_preserved: true,
         attachment_preserved: true,
         structural_parameters_preserved: true,
-        entry_schema: |s0_sil|::ENTRY_SCHEMA_PLAIN,
+        entry_schema: |selected_input|::ENTRY_SCHEMA_PLAIN,
         private_entry_ram_count: 0u64,
         access_view_establishment_count: 0u64,
         has_checked_entry: true
     };
-    let bad_entry: |s0_sil|::ExecutableEntryCheck = |s0_sil|::ExecutableEntryCheck {
-        target_matches_owner: false,
-        member_identity_preserved: true,
-        attachment_preserved: true,
-        structural_parameters_preserved: true,
-        entry_schema: |s0_sil|::ENTRY_SCHEMA_PLAIN,
-        private_entry_ram_count: 0u64,
-        access_view_establishment_count: 0u64,
-        has_checked_entry: true
-    };
-    require_ok(|ae|::stage00_admit_executable_entry_boundary(ok_entry) == |s0_sil|::ENTRY_ADMIT_DIRECT);
-    require_ok(|ae|::stage00_admit_executable_entry_boundary(bad_entry) == |s0_sil|::ENTRY_REJECT_TARGET_OWNER);
+    |test_support|::require_ok(|stage00_facade|::stage00_admit_executable_entry_boundary(executable_entry) == |selected_input|::ENTRY_ADMIT_DIRECT);
+    executable_entry.target_matches_owner = false;
+    |test_support|::require_ok(|stage00_facade|::stage00_admit_executable_entry_boundary(executable_entry) == |selected_input|::ENTRY_REJECT_TARGET_OWNER);
 
     // 10. admit_target_supply
-    require_ok(|ae|::stage00_validate_composition_mode_and_component(|s0_ts|::COMPOSITION_MODE_FUSED, false, false) == |s0_ts|::COMPOSITION_VALID);
-    require_ok(|ae|::stage00_validate_composition_mode_and_component(|s0_ts|::COMPOSITION_MODE_INDEPENDENT, false, false) == |s0_ts|::COMPOSITION_REFUSE_INDEPENDENT_MISSING_COMPONENT);
-    require_ok(|ae|::stage00_validate_composition_mode_and_component(99u64, true, true) == |s0_ts|::COMPOSITION_REFUSE_INDEPENDENT_MISMATCH);
+    |test_support|::require_ok(|stage00_facade|::stage00_validate_composition_mode_and_component(|target_supply|::COMPOSITION_MODE_FUSED, false, false) == |target_supply|::COMPOSITION_VALID);
+    |test_support|::require_ok(|stage00_facade|::stage00_validate_composition_mode_and_component(|target_supply|::COMPOSITION_MODE_INDEPENDENT, false, false) == |target_supply|::COMPOSITION_REFUSE_INDEPENDENT_MISSING_COMPONENT);
+    |test_support|::require_ok(|stage00_facade|::stage00_validate_composition_mode_and_component(99u64, true, true) == |target_supply|::COMPOSITION_REFUSE_INDEPENDENT_MISMATCH);
 }
 
 public data Stage00PipelineTestBufs {
@@ -865,7 +615,7 @@ public data Stage00PipelineTestBufs {
     ab_operations: [|abstract_ir|::AbstractOperationEntry; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
     ab_arguments: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
     ab_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ab_facts: [|proof|::AcceptedObligationFactRecord; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    ab_facts: [|proof_graph|::AcceptedObligationFactRecord; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
     ab_types: [u8; 65536];
     input_program: |abstract_ir|::AdmittedNativeInputProgram;
     abstract_program: |abstract_ir|::AbstractOperationProgram;
@@ -906,123 +656,45 @@ public trait AdmitPipelineBridgeTests {
         crashes? Trap;
 }
 
-machine seed_stage00_pipeline_input(
-    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    admitted_types: @mutable [u8],
-    admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u32],
-    admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
+machine seed_pipeline_buffers(
+    buffers: @mutable Stage00PipelineTestBufs,
     target_arch: u8
-)
-    requires admitted_types.length == 65536
-        && admitted_functions.length == |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY
-        && admitted_blocks.length == |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY
-        && admitted_operations.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
-        && admitted_bindings.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
-        && admitted_arguments.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
-        && admitted_evidence_index.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
-        && admitted_evidence_rows.length == |abstract_ir|::INITIAL_INTEGER_EVIDENCE_CAPACITY
+) {
+    |test_support|::seed_stage00_pipeline_input(
+        @mutable buffers.input_program,
+        @mutable buffers.ad_types[..],
+        @mutable buffers.ad_fns[..],
+        @mutable buffers.ad_blks[..],
+        @mutable buffers.ad_ops[..],
+        target_arch
+    );
+}
+
+machine run_stage00_pipeline(
+    buffers: @mutable Stage00PipelineTestBufs
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
 {
-    input.target_arch = target_arch;
-    input.entry_machine_id = 1u64;
-    input.entry = |abstract_ir|::EntryInput::Declared {
-        custody: |abstract_ir|::AdmittedEntryCustodyInput {
-            custody_kind: |s0_pe|::CUSTODY_TOOLCHAIN,
-            custody_package_id: 0u32,
-            trait_has_package: false,
-            trait_package_id: 0u32,
-            slot_has_boundary_schema: true,
-            slot_boundary_schema_id: 10u32,
-            trait_name_id: 10u32,
-            boundary_kind: |s0_ts|::BOUNDARY_KIND_MACHINE,
-            execution_kind: |s0_ts|::EXECUTION_KIND_PROVIDER,
-            semantic_declaration_hash: 111u64,
-            machine_identity_hash: 222u64,
-            callable_identity_hash: 333u64
-        },
-        policy: |abstract_ir|::AdmittedCallingPolicyInput {
-            has_declaration: true,
-            declaration_identifier: 42u64,
-            instance_count: 1u64,
-            declared_default_eligible: true,
-            abi_identifier: 7u64,
-            declaring_application_identifier: 100u64,
-            owner_application_identifier: 100u64,
-            has_owner_filter: false,
-            binding_kind: |s0_cpp|::BINDING_IMPORT,
-            entry_control: |s0_cpp|::CTRL_CALL_RETURN,
-            syscall_immediate: 0u32,
-            settled_count: 1u64,
-            settled_abi_0: 7u64,
-            settled_target_0: (target_arch as u64) + 1u64,
-            settled_owner_0: 100u64,
-            settled_app_0: 501u64,
-            settled_abi_1: 0u64,
-            settled_target_1: 0u64,
-            settled_owner_1: 0u64,
-            settled_app_1: 0u64,
-            policy_instance_count: 0u64,
-            policy_declaring_app_0: 0u64
-        }
-    };
-    input.bindings.count = 0;
-    input.arguments.count = 0;
-    input.function_count = 1u64;
-    input.block_count = 1u64;
-    input.operation_count = 2u64;
-    admitted_functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
-        result_kind: |s0_msl|::MACHINE_RESULT_SCALAR,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
-    input.scalar_types.count = 1u64;
-    admitted_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
-    admitted_blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
-        block_id: 1u64,
-        scalar_param_count: 1u64,
-        structural_param_count: 0u64,
-        operations_start: 0u32,
-        operations_len: 2u32,
-        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_value_id: 2u32,
-        terminator_return_kind: |s0_msl|::MACHINE_RESULT_SCALAR,
-        true_target_block: 0u64,
-        false_target_block: 0u64,
-        scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
-        edge_structural_arg_count: 0u32,
-        ..
-    };
-    admitted_operations[0u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 8u64,
-        ..
-    };
-    admitted_operations[1u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
-        psi_operation: 2,
-        result_value_id: 2u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 0u64,
-        right_value_id: 1u64,
-        overflow_policy: 0u8,
-        obligation: 0,
-        ..
-    };
+    |stage00_facade|::stage00_admit_native_inputs_to_abstract_operations(
+        @buffers.input_program,
+        @buffers.ad_types[..],
+        @buffers.ad_bindings[..],
+        @buffers.ad_args[..],
+        @buffers.ad_ev_idx[..],
+        @buffers.ad_ev_rows[..],
+        @buffers.ad_fns[..],
+        @buffers.ad_blks[..],
+        @buffers.ad_ops[..],
+        @mutable buffers.abstract_program,
+        @mutable buffers.ab_functions[..],
+        @mutable buffers.ab_blocks[..],
+        @mutable buffers.ab_terminators[..],
+        @mutable buffers.ab_operations[..],
+        @mutable buffers.ab_arguments[..],
+        @mutable buffers.ab_bindings[..],
+        @mutable buffers.ab_facts[..],
+        @mutable buffers.ab_types[..]
+    )
 }
 
 public machine test_wired_stage00_admit_pipeline_positive_and_fail_closed(
@@ -1033,142 +705,23 @@ public machine test_wired_stage00_admit_pipeline_positive_and_fail_closed(
     crashes? Trap
 {
     // 1. Positive end-to-end Stage 00 admission through the parent facade.
-    seed_stage00_pipeline_input(
-        @mutable bufs.input_program,
-        @mutable bufs.ad_types[..],
-        @mutable bufs.ad_bindings[..],
-        @mutable bufs.ad_args[..],
-        @mutable bufs.ad_ev_idx[..],
-        @mutable bufs.ad_ev_rows[..],
-        @mutable bufs.ad_fns[..],
-        @mutable bufs.ad_blks[..],
-        @mutable bufs.ad_ops[..],
-        |abstract_ir|::TARGET_ARCH_X86_64
-    );
-    let ok_status: u32 = |ae|::stage00_admit_native_inputs_to_abstract_operations(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        @mutable bufs.abstract_program,
-        @mutable bufs.ab_functions[..],
-        @mutable bufs.ab_blocks[..],
-        @mutable bufs.ab_terminators[..],
-        @mutable bufs.ab_operations[..],
-        @mutable bufs.ab_arguments[..],
-        @mutable bufs.ab_bindings[..],
-        @mutable bufs.ab_facts[..],
-        @mutable bufs.ab_types[..]
-    );
-    require_ok(ok_status == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.abstract_program.admitted);
-    require_ok(bufs.abstract_program.function_count == 1u64);
-    require_ok(bufs.abstract_program.block_count == 1u64);
-    require_ok(bufs.abstract_program.operation_count == 2u64);
+    seed_pipeline_buffers(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
+    |test_support|::require_ok(run_stage00_pipeline(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    |test_support|::require_ok(bufs.abstract_program.function_count == 1u64 && bufs.abstract_program.block_count == 1u64 && bufs.abstract_program.operation_count == 2u64);
 
     // 2. Negative twin: missing entry machine fails closed.
     bufs.input_program.entry_machine_id = 0u64;
-    let missing_entry: u32 = |ae|::stage00_admit_native_inputs_to_abstract_operations(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        @mutable bufs.abstract_program,
-        @mutable bufs.ab_functions[..],
-        @mutable bufs.ab_blocks[..],
-        @mutable bufs.ab_terminators[..],
-        @mutable bufs.ab_operations[..],
-        @mutable bufs.ab_arguments[..],
-        @mutable bufs.ab_bindings[..],
-        @mutable bufs.ab_facts[..],
-        @mutable bufs.ab_types[..]
-    );
-    require_ok(missing_entry == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY);
-    require_ok(!bufs.abstract_program.admitted);
+    |test_support|::require_ok(run_stage00_pipeline(bufs) == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY && !bufs.abstract_program.admitted);
 
     // 3. Negative twin: unsupported target architecture fails closed.
-    seed_stage00_pipeline_input(
-        @mutable bufs.input_program,
-        @mutable bufs.ad_types[..],
-        @mutable bufs.ad_bindings[..],
-        @mutable bufs.ad_args[..],
-        @mutable bufs.ad_ev_idx[..],
-        @mutable bufs.ad_ev_rows[..],
-        @mutable bufs.ad_fns[..],
-        @mutable bufs.ad_blks[..],
-        @mutable bufs.ad_ops[..],
-        250u8
-    );
-    let bad_arch: u32 = |ae|::stage00_admit_native_inputs_to_abstract_operations(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        @mutable bufs.abstract_program,
-        @mutable bufs.ab_functions[..],
-        @mutable bufs.ab_blocks[..],
-        @mutable bufs.ab_terminators[..],
-        @mutable bufs.ab_operations[..],
-        @mutable bufs.ab_arguments[..],
-        @mutable bufs.ab_bindings[..],
-        @mutable bufs.ab_facts[..],
-        @mutable bufs.ab_types[..]
-    );
-    require_ok(bad_arch == |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH);
-    require_ok(!bufs.abstract_program.admitted);
+    seed_pipeline_buffers(bufs, 250u8);
+    |test_support|::require_ok(run_stage00_pipeline(bufs) == |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH && !bufs.abstract_program.admitted);
 
     // 4. Negative twin: duplicate function machine ID fails closed.
-    seed_stage00_pipeline_input(
-        @mutable bufs.input_program,
-        @mutable bufs.ad_types[..],
-        @mutable bufs.ad_bindings[..],
-        @mutable bufs.ad_args[..],
-        @mutable bufs.ad_ev_idx[..],
-        @mutable bufs.ad_ev_rows[..],
-        @mutable bufs.ad_fns[..],
-        @mutable bufs.ad_blks[..],
-        @mutable bufs.ad_ops[..],
-        |abstract_ir|::TARGET_ARCH_X86_64
-    );
+    seed_pipeline_buffers(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.function_count = 2u64;
     bufs.ad_fns[1u64] = bufs.ad_fns[0u64];
-    let dup_function: u32 = |ae|::stage00_admit_native_inputs_to_abstract_operations(
-        @bufs.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
-        @mutable bufs.abstract_program,
-        @mutable bufs.ab_functions[..],
-        @mutable bufs.ab_blocks[..],
-        @mutable bufs.ab_terminators[..],
-        @mutable bufs.ab_operations[..],
-        @mutable bufs.ab_arguments[..],
-        @mutable bufs.ab_bindings[..],
-        @mutable bufs.ab_facts[..],
-        @mutable bufs.ab_types[..]
-    );
-    require_ok(dup_function == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
-    require_ok(!bufs.abstract_program.admitted);
+    |test_support|::require_ok(run_stage00_pipeline(bufs) == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN && !bufs.abstract_program.admitted);
 }
 
 public machine test_wired_stage00_remaining_five_subpackages()
@@ -1176,32 +729,51 @@ public machine test_wired_stage00_remaining_five_subpackages()
     crashes? Trap
 {
     // 1. admit_abstract_lowering: single atomic write collapses cleanly; unknown reaching fact refuses.
-    let single_write: [|s0_al|::ReachingFact; 1] = [|s0_al|::ReachingFact { kind: |s0_al|::REACHING_ATOMIC, op_id: 7u32 }];
-    let edge_ok: |s0_al|::ResidencyEdgeSummary = |ae|::stage00_collapse_residency_edge(true, @single_write[..]);
-    require_ok(edge_ok.edge_kind == |s0_al|::EDGE_WRITE && edge_ok.single_op_id == 7u32 && edge_ok.source_count == 1u64);
-    let unknown_fact: [|s0_al|::ReachingFact; 1] = [|s0_al|::ReachingFact { kind: |s0_al|::REACHING_UNKNOWN, op_id: 0u32 }];
-    let edge_bad: |s0_al|::ResidencyEdgeSummary = |ae|::stage00_collapse_residency_edge(true, @unknown_fact[..]);
-    require_ok(edge_bad.edge_kind == |s0_al|::EDGE_ERROR);
+    let single_write: [|abstract_lowering_atomics|::ReachingFact; 1] = [|abstract_lowering_atomics|::ReachingFact { kind: |abstract_lowering_atomics|::REACHING_ATOMIC, op_id: 7u32 }];
+    let edge_ok: |abstract_lowering_atomics|::ResidencyEdgeSummary = |stage00_facade|::stage00_collapse_residency_edge(true, @single_write[..]);
+    |test_support|::require_ok(edge_ok.edge_kind == |abstract_lowering_atomics|::EDGE_WRITE && edge_ok.single_op_id == 7u32 && edge_ok.source_count == 1u64);
+    let unknown_fact: [|abstract_lowering_atomics|::ReachingFact; 1] = [|abstract_lowering_atomics|::ReachingFact { kind: |abstract_lowering_atomics|::REACHING_UNKNOWN, op_id: 0u32 }];
+    |test_support|::require_ok(|stage00_facade|::stage00_collapse_residency_edge(true, @unknown_fact[..]).edge_kind == |abstract_lowering_atomics|::EDGE_ERROR);
 
     // 2. admit_calling_policy_plans: x86-64 supervisor syscall accepted; Wasm syscall refused.
-    let ctrl_ok: u32 = |s0_cpp|::check_binding_entry_control(|s0_cpp|::BINDING_SYSCALL, |s0_cpp|::ARCH_X86_64, |s0_cpp|::CTRL_SUPERVISOR_X86_RAX, 0u32);
-    require_ok(ctrl_ok == |s0_cpp|::CTRL_OK);
-    let ctrl_wasm: u32 = |s0_cpp|::check_binding_entry_control(|s0_cpp|::BINDING_SYSCALL, |s0_cpp|::ARCH_WASM, |s0_cpp|::CTRL_SUPERVISOR_X86_RAX, 0u32);
-    require_ok(ctrl_wasm == |s0_cpp|::CTRL_WASM_SYSCALL_UNSUPPORTED);
+    |test_support|::require_ok(|calling_policies|::check_binding_entry_control(
+        |calling_policies|::BINDING_SYSCALL,
+        |calling_policies|::ARCH_X86_64,
+        |calling_policies|::CTRL_SUPERVISOR_X86_RAX,
+        0u32
+    ) == |calling_policies|::CTRL_OK);
+    |test_support|::require_ok(|calling_policies|::check_binding_entry_control(
+        |calling_policies|::BINDING_SYSCALL,
+        |calling_policies|::ARCH_WASM,
+        |calling_policies|::CTRL_SUPERVISOR_X86_RAX,
+        0u32
+    ) == |calling_policies|::CTRL_WASM_SYSCALL_UNSUPPORTED);
 
     // 3. admit_calling_policy_selection: empty requests pass without metadata; non-empty without metadata fails closed.
-    require_ok(|ae|::stage00_validate_calling_policy_custody(0u64, false, false) == |s0_cps|::CALLING_CUSTODY_OK);
-    require_ok(|ae|::stage00_validate_calling_policy_custody(1u64, true, true) == |s0_cps|::CALLING_CUSTODY_OK);
-    require_ok(|ae|::stage00_validate_calling_policy_custody(1u64, false, true) == |s0_cps|::CALLING_CUSTODY_ERR_MISSING_METADATA);
-    require_ok(|ae|::stage00_validate_calling_policy_custody(1u64, true, false) == |s0_cps|::CALLING_CUSTODY_ERR_INVALID_CUSTODY);
+    |test_support|::require_ok(|stage00_facade|::stage00_validate_calling_policy_custody(0u64, false, false) == |calling_policy_selection|::CALLING_CUSTODY_OK);
+    |test_support|::require_ok(|stage00_facade|::stage00_validate_calling_policy_custody(1u64, true, true) == |calling_policy_selection|::CALLING_CUSTODY_OK);
+    |test_support|::require_ok(|stage00_facade|::stage00_validate_calling_policy_custody(1u64, false, true) == |calling_policy_selection|::CALLING_CUSTODY_ERR_MISSING_METADATA);
+    |test_support|::require_ok(|stage00_facade|::stage00_validate_calling_policy_custody(1u64, true, false) == |calling_policy_selection|::CALLING_CUSTODY_ERR_INVALID_CUSTODY);
 
     // 4. admit_machine_and_scalar_lowering: matching scalar return admitted; unit return from scalar machine refused.
-    require_ok(|ae|::stage00_check_return_terminator_kind(|s0_msl|::MACHINE_RESULT_SCALAR, |s0_msl|::MACHINE_RESULT_SCALAR) == |s0_msl|::TERMINATOR_OK);
-    require_ok(|ae|::stage00_check_return_terminator_kind(|s0_msl|::MACHINE_RESULT_SCALAR, |s0_msl|::MACHINE_RESULT_UNIT) == |s0_msl|::TERMINATOR_RETURN_MISMATCH);
+    |test_support|::require_ok(|stage00_facade|::stage00_check_return_terminator_kind(
+        |machine_and_scalar_lowering|::MACHINE_RESULT_SCALAR,
+        |machine_and_scalar_lowering|::MACHINE_RESULT_SCALAR
+    ) == |machine_and_scalar_lowering|::TERMINATOR_OK);
+    |test_support|::require_ok(|stage00_facade|::stage00_check_return_terminator_kind(
+        |machine_and_scalar_lowering|::MACHINE_RESULT_SCALAR,
+        |machine_and_scalar_lowering|::MACHINE_RESULT_UNIT
+    ) == |machine_and_scalar_lowering|::TERMINATOR_RETURN_MISMATCH);
 
     // 5. admit_storage_lowering: mutable borrow admits shared requirement; shared borrow refuses mutable requirement.
-    require_ok(|ae|::stage00_access_admits_referent(|s0_sl|::ACCESS_SHARED_BORROW, |s0_sl|::ACCESS_MUTABLE_BORROW));
-    require_ok(!|ae|::stage00_access_admits_referent(|s0_sl|::ACCESS_MUTABLE_BORROW, |s0_sl|::ACCESS_SHARED_BORROW));
+    |test_support|::require_ok(|stage00_facade|::stage00_access_admits_referent(
+        |storage_lowering|::ACCESS_SHARED_BORROW,
+        |storage_lowering|::ACCESS_MUTABLE_BORROW
+    ));
+    |test_support|::require_ok(!|stage00_facade|::stage00_access_admits_referent(
+        |storage_lowering|::ACCESS_MUTABLE_BORROW,
+        |storage_lowering|::ACCESS_SHARED_BORROW
+    ));
 }
 
 public machine test_tail_chain_loop_fusion_and_backward_dce()
@@ -1209,7 +781,7 @@ public machine test_tail_chain_loop_fusion_and_backward_dce()
     crashes? Trap
 {
     // 1. Single-loop machine recognition (`recognize_single_loop_machine`).
-    let slm_ok: |loop_fusion|::SingleLoopMachineCandidate = |loop_fusion|::SingleLoopMachineCandidate {
+    let valid_single_loop: |loop_fusion|::SingleLoopMachineCandidate = |loop_fusion|::SingleLoopMachineCandidate {
         result_is_unit: true,
         block_entry_claims_empty: true,
         entry_ops_pure: true,
@@ -1232,33 +804,33 @@ public machine test_tail_chain_loop_fusion_and_backward_dce()
         exit_cleanup_empty: true,
         tail_call_unit_clean: true
     };
-    require_ok(|loop_fusion|::recognize_single_loop_machine_candidate(slm_ok));
+    |test_support|::require_ok(|loop_fusion|::recognize_single_loop_machine_candidate(valid_single_loop));
 
-    mutable slm_bad: |loop_fusion|::SingleLoopMachineCandidate = slm_ok;
-    slm_bad.exit_chain_hops = 5u64;
-    require_ok(!|loop_fusion|::recognize_single_loop_machine_candidate(slm_bad));
-    slm_bad = slm_ok;
-    slm_bad.tail_call_unit_clean = false;
-    require_ok(!|loop_fusion|::recognize_single_loop_machine_candidate(slm_bad));
-    slm_bad.exit_kind = |loop_fusion|::MACHINE_EXIT_RETURN_UNIT;
-    require_ok(|loop_fusion|::recognize_single_loop_machine_candidate(slm_bad));
-    slm_bad.header_pred_count = 3u64;
-    require_ok(!|loop_fusion|::recognize_single_loop_machine_candidate(slm_bad));
+    mutable mutated_single_loop: |loop_fusion|::SingleLoopMachineCandidate = valid_single_loop;
+    mutated_single_loop.exit_chain_hops = 5u64;
+    |test_support|::require_ok(!|loop_fusion|::recognize_single_loop_machine_candidate(mutated_single_loop));
+    mutated_single_loop = valid_single_loop;
+    mutated_single_loop.tail_call_unit_clean = false;
+    |test_support|::require_ok(!|loop_fusion|::recognize_single_loop_machine_candidate(mutated_single_loop));
+    mutated_single_loop.exit_kind = |loop_fusion|::MACHINE_EXIT_RETURN_UNIT;
+    |test_support|::require_ok(|loop_fusion|::recognize_single_loop_machine_candidate(mutated_single_loop));
+    mutated_single_loop.header_pred_count = 3u64;
+    |test_support|::require_ok(!|loop_fusion|::recognize_single_loop_machine_candidate(mutated_single_loop));
 
     // 2. No-op ReturnUnit machine check (`is_noop_return_unit_machine`).
-    require_ok(|loop_fusion|::is_noop_return_unit_machine_candidate(true, 0u64, 0u64, 0u64, 1u64, 1u64, true));
-    require_ok(!|loop_fusion|::is_noop_return_unit_machine_candidate(true, 1u64, 0u64, 0u64, 1u64, 1u64, true));
-    require_ok(!|loop_fusion|::is_noop_return_unit_machine_candidate(true, 0u64, 0u64, 0u64, 2u64, 1u64, true));
+    |test_support|::require_ok(|loop_fusion|::is_noop_return_unit_machine_candidate(true, 0u64, 0u64, 0u64, 1u64, 1u64, true));
+    |test_support|::require_ok(!|loop_fusion|::is_noop_return_unit_machine_candidate(true, 1u64, 0u64, 0u64, 1u64, 1u64, true));
+    |test_support|::require_ok(!|loop_fusion|::is_noop_return_unit_machine_candidate(true, 0u64, 0u64, 0u64, 2u64, 1u64, true));
 
     // 3. Fail-closed `flat_set_contains`.
     let sorted_set: [u64; 3] = [2u64, 7u64, 11u64];
     let unsorted_set: [u64; 2] = [11u64, 2u64];
-    require_ok(|loop_fusion|::flat_set_contains(@sorted_set[..], 3u64, 7u64));
-    require_ok(!|loop_fusion|::flat_set_contains(@sorted_set[..], 3u64, 5u64));
-    require_ok(!|loop_fusion|::flat_set_contains(@unsorted_set[..], 2u64, 11u64));
+    |test_support|::require_ok(|loop_fusion|::flat_set_contains(@sorted_set[..], 3u64, 7u64));
+    |test_support|::require_ok(!|loop_fusion|::flat_set_contains(@sorted_set[..], 3u64, 5u64));
+    |test_support|::require_ok(!|loop_fusion|::flat_set_contains(@unsorted_set[..], 2u64, 11u64));
 
     // 4. Tail-chain legality, caller-zero proof, and structural non-aliasing.
-    let tc_ok: |loop_fusion|::TailChainCandidate = |loop_fusion|::TailChainCandidate {
+    let valid_tail_chain: |loop_fusion|::TailChainCandidate = |loop_fusion|::TailChainCandidate {
         f1_machine_id: 2u64,
         f2_machine_id: 3u64,
         entry_machine_id: 1u64,
@@ -1275,90 +847,104 @@ public machine test_tail_chain_loop_fusion_and_backward_dce()
         f2_bound_arg_equals_f1_bound_header: true,
         f2_struct_param_count: 2u64
     };
-    let callers_ok: [bool8; 2] = [true, true];
-    let callers_bad: [bool8; 2] = [true, false];
+    let callers_valid: [bool8; 2] = [true, true];
+    let callers_nonzero: [bool8; 2] = [true, false];
     let callers_empty: [bool8; 0] = [];
-    let arguments_ok: [|loop_fusion|::TailCallStructArgRow; 2] = [
-        |loop_fusion|::TailCallStructArgRow {
-            path_is_empty: true,
-            maps_to_f1_struct_param: true,
-            f1_struct_idx: 1u64
-        },
-        |loop_fusion|::TailCallStructArgRow {
-            path_is_empty: true,
-            maps_to_f1_struct_param: true,
-            f1_struct_idx: 0u64
-        }
+    let arguments_valid: [|loop_fusion|::TailCallStructArgRow; 2] = [
+        |test_support|::tail_struct_arg(true, 1u64),
+        |test_support|::tail_struct_arg(true, 0u64)
     ];
     let arguments_aliased: [|loop_fusion|::TailCallStructArgRow; 2] = [
-        |loop_fusion|::TailCallStructArgRow {
-            path_is_empty: true,
-            maps_to_f1_struct_param: true,
-            f1_struct_idx: 1u64
-        },
-        |loop_fusion|::TailCallStructArgRow {
-            path_is_empty: true,
-            maps_to_f1_struct_param: true,
-            f1_struct_idx: 1u64
-        }
+        |test_support|::tail_struct_arg(true, 1u64),
+        |test_support|::tail_struct_arg(true, 1u64)
     ];
     let arguments_nonempty_path: [|loop_fusion|::TailCallStructArgRow; 2] = [
-        |loop_fusion|::TailCallStructArgRow {
-            path_is_empty: false,
-            maps_to_f1_struct_param: true,
-            f1_struct_idx: 1u64
-        },
-        |loop_fusion|::TailCallStructArgRow {
-            path_is_empty: true,
-            maps_to_f1_struct_param: true,
-            f1_struct_idx: 0u64
-        }
+        |test_support|::tail_struct_arg(false, 1u64),
+        |test_support|::tail_struct_arg(true, 0u64)
     ];
-    mutable used_scratch: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable used_scratch: [u64; 4];
 
-    require_ok(|loop_fusion|::check_tail_chain_fusion_legality(tc_ok, @callers_ok[..], @arguments_ok[..], @mutable used_scratch[..]) == |loop_fusion|::TAIL_CHAIN_FUSE_OK);
+    |test_support|::require_ok(|loop_fusion|::check_tail_chain_fusion_legality(
+        valid_tail_chain,
+        @callers_valid[..],
+        @arguments_valid[..],
+        @mutable used_scratch[..]
+    ) == |loop_fusion|::TAIL_CHAIN_FUSE_OK);
 
     // F2 exiting via 0-arg tail call to a noop ReturnUnit machine is admitted; non-noop is refused.
-    mutable tc_noop_tail: |loop_fusion|::TailChainCandidate = tc_ok;
-    tc_noop_tail.f2_exit_kind = |loop_fusion|::MACHINE_EXIT_TAIL_CALL;
-    tc_noop_tail.f2_tail_callee_is_noop = true;
-    require_ok(|loop_fusion|::check_tail_chain_fusion_legality(tc_noop_tail, @callers_ok[..], @arguments_ok[..], @mutable used_scratch[..]) == |loop_fusion|::TAIL_CHAIN_FUSE_OK);
-    tc_noop_tail.f2_tail_callee_is_noop = false;
-    require_ok(|loop_fusion|::check_tail_chain_fusion_legality(tc_noop_tail, @callers_ok[..], @arguments_ok[..], @mutable used_scratch[..]) == |loop_fusion|::TAIL_CHAIN_ERR_SELF_OR_BAD_EXIT);
+    mutable mutated_tail_chain: |loop_fusion|::TailChainCandidate = valid_tail_chain;
+    mutated_tail_chain.f2_exit_kind = |loop_fusion|::MACHINE_EXIT_TAIL_CALL;
+    mutated_tail_chain.f2_tail_callee_is_noop = true;
+    |test_support|::require_ok(|loop_fusion|::check_tail_chain_fusion_legality(
+        mutated_tail_chain,
+        @callers_valid[..],
+        @arguments_valid[..],
+        @mutable used_scratch[..]
+    ) == |loop_fusion|::TAIL_CHAIN_FUSE_OK);
+    mutated_tail_chain.f2_tail_callee_is_noop = false;
+    |test_support|::require_ok(|loop_fusion|::check_tail_chain_fusion_legality(
+        mutated_tail_chain,
+        @callers_valid[..],
+        @arguments_valid[..],
+        @mutable used_scratch[..]
+    ) == |loop_fusion|::TAIL_CHAIN_ERR_SELF_OR_BAD_EXIT);
 
     // Negative twins: entry/address-taken, self tail-call, IV/bound mismatch, non-zero caller, aliased/projected structural args.
-    mutable tc_address: |loop_fusion|::TailChainCandidate = tc_ok;
-    tc_address.f1_address_taken = true;
-    require_ok(|loop_fusion|::check_tail_chain_fusion_legality(tc_address, @callers_ok[..], @arguments_ok[..], @mutable used_scratch[..]) == |loop_fusion|::TAIL_CHAIN_ERR_ENTRY_OR_ADDR_TAKEN);
+    mutated_tail_chain = valid_tail_chain;
+    mutated_tail_chain.f1_address_taken = true;
+    |test_support|::require_ok(|loop_fusion|::check_tail_chain_fusion_legality(
+        mutated_tail_chain,
+        @callers_valid[..],
+        @arguments_valid[..],
+        @mutable used_scratch[..]
+    ) == |loop_fusion|::TAIL_CHAIN_ERR_ENTRY_OR_ADDR_TAKEN);
 
-    mutable tc_self: |loop_fusion|::TailChainCandidate = tc_ok;
-    tc_self.f2_machine_id = 2u64;
-    require_ok(|loop_fusion|::check_tail_chain_fusion_legality(tc_self, @callers_ok[..], @arguments_ok[..], @mutable used_scratch[..]) == |loop_fusion|::TAIL_CHAIN_ERR_SELF_OR_BAD_EXIT);
+    mutated_tail_chain = valid_tail_chain;
+    mutated_tail_chain.f2_machine_id = 2u64;
+    |test_support|::require_ok(|loop_fusion|::check_tail_chain_fusion_legality(
+        mutated_tail_chain,
+        @callers_valid[..],
+        @arguments_valid[..],
+        @mutable used_scratch[..]
+    ) == |loop_fusion|::TAIL_CHAIN_ERR_SELF_OR_BAD_EXIT);
 
-    mutable tc_bound: |loop_fusion|::TailChainCandidate = tc_ok;
-    tc_bound.f2_bound_arg_equals_f1_bound_header = false;
-    require_ok(|loop_fusion|::check_tail_chain_fusion_legality(tc_bound, @callers_ok[..], @arguments_ok[..], @mutable used_scratch[..]) == |loop_fusion|::TAIL_CHAIN_ERR_IV_OR_BOUND_MISMATCH);
+    mutated_tail_chain = valid_tail_chain;
+    mutated_tail_chain.f2_bound_arg_equals_f1_bound_header = false;
+    |test_support|::require_ok(|loop_fusion|::check_tail_chain_fusion_legality(
+        mutated_tail_chain,
+        @callers_valid[..],
+        @arguments_valid[..],
+        @mutable used_scratch[..]
+    ) == |loop_fusion|::TAIL_CHAIN_ERR_IV_OR_BOUND_MISMATCH);
 
-    require_ok(|loop_fusion|::check_tail_chain_fusion_legality(tc_ok, @callers_bad[..], @arguments_ok[..], @mutable used_scratch[..]) == |loop_fusion|::TAIL_CHAIN_ERR_CALLERS_NOT_ZERO);
-    require_ok(|loop_fusion|::check_tail_chain_fusion_legality(tc_ok, @callers_empty[..], @arguments_ok[..], @mutable used_scratch[..]) == |loop_fusion|::TAIL_CHAIN_ERR_CALLERS_NOT_ZERO);
-    require_ok(|loop_fusion|::check_tail_chain_fusion_legality(tc_ok, @callers_ok[..], @arguments_aliased[..], @mutable used_scratch[..]) == |loop_fusion|::TAIL_CHAIN_ERR_STRUCT_ALIASING);
-    require_ok(|loop_fusion|::check_tail_chain_fusion_legality(tc_ok, @callers_ok[..], @arguments_nonempty_path[..], @mutable used_scratch[..]) == |loop_fusion|::TAIL_CHAIN_ERR_STRUCT_ALIASING);
+    |test_support|::require_ok(|loop_fusion|::check_tail_chain_fusion_legality(
+        valid_tail_chain,
+        @callers_nonzero[..],
+        @arguments_valid[..],
+        @mutable used_scratch[..]
+    ) == |loop_fusion|::TAIL_CHAIN_ERR_CALLERS_NOT_ZERO);
+    |test_support|::require_ok(|loop_fusion|::check_tail_chain_fusion_legality(
+        valid_tail_chain,
+        @callers_empty[..],
+        @arguments_valid[..],
+        @mutable used_scratch[..]
+    ) == |loop_fusion|::TAIL_CHAIN_ERR_CALLERS_NOT_ZERO);
+    |test_support|::require_ok(|loop_fusion|::check_tail_chain_fusion_legality(
+        valid_tail_chain,
+        @callers_valid[..],
+        @arguments_aliased[..],
+        @mutable used_scratch[..]
+    ) == |loop_fusion|::TAIL_CHAIN_ERR_STRUCT_ALIASING);
+    |test_support|::require_ok(|loop_fusion|::check_tail_chain_fusion_legality(
+        valid_tail_chain,
+        @callers_valid[..],
+        @arguments_nonempty_path[..],
+        @mutable used_scratch[..]
+    ) == |loop_fusion|::TAIL_CHAIN_ERR_STRUCT_ALIASING);
 
     // 5. Backward dead-pure-op elimination (`mark_dead_pure_b2_ops`):
-    // op0: pure const `1` (def 100) only used by already-skipped op3 -> dead!
-    // op1: pure `v101 = v50 + v51` (def 101) used by live write op2 -> kept!
-    // op2: side-effecting write using 101 -> kept!
-    // op3: already-skipped `iv2_next = iv2 + 1` -> stays skipped!
-    let b2_operations: [|loop_fusion|::Body2PureOpRow; 4] = [
-        |loop_fusion|::Body2PureOpRow {
-            is_pure: true,
-            has_def: true,
-            def_val: 100u64,
-            has_use0: false,
-            use0: 0u64,
-            has_use1: false,
-            use1: 0u64
-        },
+    let body2_operations: [|loop_fusion|::Body2PureOpRow; 4] = [
+        |loop_fusion|::Body2PureOpRow { is_pure: true, has_def: true, def_val: 100u64, .. },
         |loop_fusion|::Body2PureOpRow {
             is_pure: true,
             has_def: true,
@@ -1368,50 +954,41 @@ public machine test_tail_chain_loop_fusion_and_backward_dce()
             has_use1: true,
             use1: 51u64
         },
-        |loop_fusion|::Body2PureOpRow {
-            is_pure: false,
-            has_def: false,
-            def_val: 0u64,
-            has_use0: true,
-            use0: 101u64,
-            has_use1: false,
-            use1: 0u64
-        },
+        |loop_fusion|::Body2PureOpRow { has_use0: true, use0: 101u64, .. },
         |loop_fusion|::Body2PureOpRow {
             is_pure: true,
             has_def: true,
             def_val: 102u64,
             has_use0: true,
             use0: 100u64,
-            has_use1: false,
-            use1: 0u64
+            ..
         }
     ];
     mutable skip_flags: [bool8; 4] = [false, false, false, true];
-    mutable live_scratch: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    require_ok(|loop_fusion|::mark_dead_pure_b2_ops(@b2_operations[..], @mutable skip_flags[..], @mutable live_scratch[..]));
-    require_ok(skip_flags[0u64] && !skip_flags[1u64] && !skip_flags[2u64] && skip_flags[3u64]);
+    mutable live_scratch: [u64; 8];
+    |test_support|::require_ok(|loop_fusion|::mark_dead_pure_b2_ops(@body2_operations[..], @mutable skip_flags[..], @mutable live_scratch[..]));
+    |test_support|::require_ok(skip_flags[0u64] && !skip_flags[1u64] && !skip_flags[2u64] && skip_flags[3u64]);
 
     // Fail-closed on tiny live_scratch overflow.
     mutable skip_small: [bool8; 4] = [false, false, false, true];
-    mutable tiny_scratch: [u64; 1] = [0u64];
-    require_ok(!|loop_fusion|::mark_dead_pure_b2_ops(@b2_operations[..], @mutable skip_small[..], @mutable tiny_scratch[..]));
+    mutable tiny_scratch: [u64; 1];
+    |test_support|::require_ok(!|loop_fusion|::mark_dead_pure_b2_ops(@body2_operations[..], @mutable skip_small[..], @mutable tiny_scratch[..]));
 }
 
 public machine test_wired_stage00_direct_modules()
     satisfies AdmitLoweringTests::run
     crashes? Trap
 {
-    let binds: [|assembly_adjacency|::ValueBinding; 1] = [|assembly_adjacency|::ValueBinding { parameter: 5u64, argument: 42u64 }];
-    require_ok(|ae|::stage00_incoming_value(@binds[..], 5u64) == 42u64);
-    require_ok(|ae|::stage00_incoming_value(@binds[..], 6u64) == 6u64);
-    let sups: [|component_suppliers|::SupplierRow; 2] = [
+    let bindings: [|assembly_adjacency|::ValueBinding; 1] = [|assembly_adjacency|::ValueBinding { parameter: 5u64, argument: 42u64 }];
+    |test_support|::require_ok(|stage00_facade|::stage00_incoming_value(@bindings[..], 5u64) == 42u64);
+    |test_support|::require_ok(|stage00_facade|::stage00_incoming_value(@bindings[..], 6u64) == 6u64);
+    let suppliers: [|component_suppliers|::SupplierRow; 2] = [
         |component_suppliers|::SupplierRow { package_key: 10u64, component_id: 100u64 },
         |component_suppliers|::SupplierRow { package_key: 20u64, component_id: 200u64 }
     ];
-    let hit: |component_suppliers|::SupplierLookupResult = |ae|::stage00_find_sorted_supplier(@sups[..], 20u64);
-    require_ok(hit.found && hit.component_id == 200u64);
-    require_ok(!|ae|::stage00_find_sorted_supplier(@sups[..], 15u64).found);
+    let supplier_hit: |component_suppliers|::SupplierLookupResult = |stage00_facade|::stage00_find_sorted_supplier(@suppliers[..], 20u64);
+    |test_support|::require_ok(supplier_hit.found && supplier_hit.component_id == 200u64);
+    |test_support|::require_ok(!|stage00_facade|::stage00_find_sorted_supplier(@suppliers[..], 15u64).found);
     let sorted_rows: [|loop_fusion|::FlatMapRow; 2] = [
         |loop_fusion|::FlatMapRow { key: 1u64, value: 10u64 },
         |loop_fusion|::FlatMapRow { key: 2u64, value: 20u64 }
@@ -1420,170 +997,109 @@ public machine test_wired_stage00_direct_modules()
         |loop_fusion|::FlatMapRow { key: 2u64, value: 20u64 },
         |loop_fusion|::FlatMapRow { key: 1u64, value: 10u64 }
     ];
-    require_ok(|ae|::stage00_flat_map_is_strictly_sorted(@sorted_rows[..]));
-    require_ok(!|ae|::stage00_flat_map_is_strictly_sorted(@unsorted_rows[..]));
+    |test_support|::require_ok(|stage00_facade|::stage00_flat_map_is_strictly_sorted(@sorted_rows[..]));
+    |test_support|::require_ok(!|stage00_facade|::stage00_flat_map_is_strictly_sorted(@unsorted_rows[..]));
     // admit_lowering via facade: scope target admission positive + fail-closed unknown requirement.
-    require_ok(|ae|::stage00_scope_target_admitted(0u8, 0u8));
-    require_ok(!|ae|::stage00_scope_target_admitted(99u8, 0u8));
-}
-
-machine fill_unbounded_b1_b2_ops(
-    b1_operations: @mutable [|loop_fusion|::BodyOpForwardingRow],
-    b2_operations: @mutable [|loop_fusion|::BodyOpForwardingRow],
-    index: u64
-)
-    requires b1_operations.length == 24u64 && b2_operations.length == 27u64 && index <= 24u64
-    terminates by 24u64 - index
-{
-    match index < 24u64 {
-        false -> {},
-        true -> {
-            b1_operations[index] = |loop_fusion|::BodyOpForwardingRow {
-                op_kind: |loop_fusion|::BODY_OP_WRITE_IV,
-                defined_value: |loop_fusion|::ScalarDefinition::None,
-                root_place: 100u64 + index,
-                scalar_type_tag: 1u64,
-                written_value: 1000u64 + index,
-                has_scalar_write_value: true,
-                uses_unavailable_value: false
-            };
-            b2_operations[index] = |loop_fusion|::BodyOpForwardingRow {
-                op_kind: |loop_fusion|::BODY_OP_READ_IV,
-                defined_value: |loop_fusion|::ScalarDefinition::Value { id: 2000u64 + index },
-                root_place: 100u64 + index,
-                scalar_type_tag: 1u64,
-                written_value: 0u64,
-                has_scalar_write_value: false,
-                uses_unavailable_value: false
-            };
-            fill_unbounded_b1_b2_ops(b1_operations, b2_operations, index + 1u64)
-        }
-    };
+    |test_support|::require_ok(|stage00_facade|::stage00_scope_target_admitted(0u8, 0u8));
+    |test_support|::require_ok(!|stage00_facade|::stage00_scope_target_admitted(99u8, 0u8));
 }
 
 public machine test_unbounded_body2_ssa_forwarding()
     satisfies AdmitLoweringTests::run
     crashes? Trap
 {
-    mutable b1_operations: [|loop_fusion|::BodyOpForwardingRow; 24];
-    mutable b2_operations: [|loop_fusion|::BodyOpForwardingRow; 27];
-    fill_unbounded_b1_b2_ops(@mutable b1_operations[..], @mutable b2_operations[..], 0u64);
+    mutable body1_operations: [|loop_fusion|::BodyOpForwardingRow; 24];
+    mutable body2_operations: [|loop_fusion|::BodyOpForwardingRow; 27];
+    |test_support|::fill_unbounded_forwarding_ops(@mutable body1_operations[..], @mutable body2_operations[..], 0u64);
     // Append an iv2_next definition (skipped, not forwarded) and a write that invalidates place 100.
-    b2_operations[24u64] = |loop_fusion|::BodyOpForwardingRow {
-        op_kind: |loop_fusion|::BODY_OP_OTHER,
-        defined_value: |loop_fusion|::ScalarDefinition::Value { id: 9999u64 },
-        root_place: 0u64,
-        scalar_type_tag: 0u64,
-        written_value: 0u64,
-        has_scalar_write_value: false,
-        uses_unavailable_value: false
-    };
-    b2_operations[25u64] = |loop_fusion|::BodyOpForwardingRow {
+    body2_operations[24u64] = |test_support|::other_def_forwarding_row(9999u64);
+    body2_operations[25u64] = |loop_fusion|::BodyOpForwardingRow {
         op_kind: |loop_fusion|::BODY_OP_WRITE_OTHER,
         defined_value: |loop_fusion|::ScalarDefinition::None,
         root_place: 100u64,
-        scalar_type_tag: 0u64,
-        written_value: 0u64,
-        has_scalar_write_value: false,
-        uses_unavailable_value: false
+        ..
     };
 
     // The later read cannot forward after the intervening write.
-    b2_operations[26] = b2_operations[0];
-    b2_operations[26].defined_value = |loop_fusion|::ScalarDefinition::Value { id: 3000 };
+    body2_operations[26u64] = body2_operations[0u64];
+    body2_operations[26u64].defined_value = |loop_fusion|::ScalarDefinition::Value { id: 3000u64 };
     mutable live_scratch: [|loop_fusion|::LiveForwardEntry; 24];
-    mutable output_fwd: [|loop_fusion|::ForwardedPair; 24];
-    mutable output_skip: [u64; 25];
+    mutable output_forwarded: [|loop_fusion|::ForwardedPair; 24];
+    mutable output_skipped: [u64; 25];
 
     // Positive twin: all 24 reads forward and 25 ops (24 reads + iv2_next) are skipped.
-    let ok: |loop_fusion|::SsaForwardingSummary = |loop_fusion|::plan_body2_ssa_forwarding(
-        @b1_operations[..],
-        @b2_operations[..],
+    let valid_plan: |loop_fusion|::SsaForwardingSummary = |loop_fusion|::plan_body2_ssa_forwarding(
+        @body1_operations[..],
+        @body2_operations[..],
         9999u64,
         @mutable live_scratch[..],
-        @mutable output_fwd[..],
-        @mutable output_skip[..]
+        @mutable output_forwarded[..],
+        @mutable output_skipped[..]
     );
-    require_ok(ok.valid);
-    require_ok(ok.forwarded_count == 24u64);
-    require_ok(ok.skipped_count == 25u64);
-    require_ok(output_fwd[23u64].read_value == 2023u64 && output_fwd[23u64].forwarded_value == 1023u64 && output_fwd[23u64].op_index == 23u64);
-    require_ok(output_skip[24u64] == 24u64);
+    |test_support|::require_ok(valid_plan.valid && valid_plan.forwarded_count == 24u64 && valid_plan.skipped_count == 25u64);
+    |test_support|::require_ok(output_forwarded[23u64].read_value == 2023u64 && output_forwarded[23u64].forwarded_value == 1023u64 && output_forwarded[23u64].op_index == 23u64);
+    |test_support|::require_ok(output_skipped[24u64] == 24u64);
 
     // Negative twin 1: undersized live_entries_scratch fails closed.
     let short_live: |loop_fusion|::SsaForwardingSummary = |loop_fusion|::plan_body2_ssa_forwarding(
-        @b1_operations[..],
-        @b2_operations[..],
+        @body1_operations[..],
+        @body2_operations[..],
         9999u64,
         @mutable live_scratch[0u64..23u64],
-        @mutable output_fwd[..],
-        @mutable output_skip[..]
+        @mutable output_forwarded[..],
+        @mutable output_skipped[..]
     );
-    require_ok(!short_live.valid && short_live.forwarded_count == 0 && short_live.skipped_count == 0);
+    |test_support|::require_ok(!short_live.valid && short_live.forwarded_count == 0u64 && short_live.skipped_count == 0u64);
 
     // Negative twin 2: undersized out_forwarded fails closed.
-    let short_fwd: |loop_fusion|::SsaForwardingSummary = |loop_fusion|::plan_body2_ssa_forwarding(
-        @b1_operations[..],
-        @b2_operations[..],
+    let short_forwarded: |loop_fusion|::SsaForwardingSummary = |loop_fusion|::plan_body2_ssa_forwarding(
+        @body1_operations[..],
+        @body2_operations[..],
         9999u64,
         @mutable live_scratch[..],
-        @mutable output_fwd[0u64..23u64],
-        @mutable output_skip[..]
+        @mutable output_forwarded[0u64..23u64],
+        @mutable output_skipped[..]
     );
-    require_ok(!short_fwd.valid && short_fwd.forwarded_count == 0 && short_fwd.skipped_count == 0);
+    |test_support|::require_ok(!short_forwarded.valid && short_forwarded.forwarded_count == 0u64 && short_forwarded.skipped_count == 0u64);
 
     // Negative twin 3: undersized out_skipped_indices fails closed.
-    let short_skip: |loop_fusion|::SsaForwardingSummary = |loop_fusion|::plan_body2_ssa_forwarding(
-        @b1_operations[..],
-        @b2_operations[..],
+    let short_skipped: |loop_fusion|::SsaForwardingSummary = |loop_fusion|::plan_body2_ssa_forwarding(
+        @body1_operations[..],
+        @body2_operations[..],
         9999u64,
         @mutable live_scratch[..],
-        @mutable output_fwd[..],
-        @mutable output_skip[0u64..24u64]
+        @mutable output_forwarded[..],
+        @mutable output_skipped[0u64..24u64]
     );
-    require_ok(!short_skip.valid && short_skip.forwarded_count == 0 && short_skip.skipped_count == 0);
+    |test_support|::require_ok(!short_skipped.valid && short_skipped.forwarded_count == 0u64 && short_skipped.skipped_count == 0u64);
 
     // Negative twin 4: non-skipped use of iv2_next fails closed.
-    b2_operations[25u64].uses_unavailable_value = true;
-    let bad_iv2: |loop_fusion|::SsaForwardingSummary = |loop_fusion|::plan_body2_ssa_forwarding(
-        @b1_operations[..],
-        @b2_operations[..],
+    body2_operations[25u64].uses_unavailable_value = true;
+    let unavailable_plan: |loop_fusion|::SsaForwardingSummary = |loop_fusion|::plan_body2_ssa_forwarding(
+        @body1_operations[..],
+        @body2_operations[..],
         9999u64,
         @mutable live_scratch[..],
-        @mutable output_fwd[..],
-        @mutable output_skip[..]
+        @mutable output_forwarded[..],
+        @mutable output_skipped[..]
     );
-    require_ok(!bad_iv2.valid && bad_iv2.forwarded_count == 0 && bad_iv2.skipped_count == 0);
+    |test_support|::require_ok(!unavailable_plan.valid && unavailable_plan.forwarded_count == 0u64 && unavailable_plan.skipped_count == 0u64);
 }
 
 public machine test_forwarding_reuses_invalidated_places_and_keeps_scalar_zero()
     satisfies AdmitLoweringTests::run
     crashes? Trap
 {
-    mutable producer: [|loop_fusion|::BodyOpForwardingRow; 3];
-    producer[0] = |loop_fusion|::BodyOpForwardingRow {
-        op_kind: |loop_fusion|::BODY_OP_WRITE_IV,
-        defined_value: |loop_fusion|::ScalarDefinition::None,
-        root_place: 1,
-        written_value: 10,
-        has_scalar_write_value: true,
-        ..
-    };
-    producer[1] = producer[0];
-    producer[1].has_scalar_write_value = false;
-    producer[2] = producer[0];
-    producer[2].root_place = 2;
-    producer[2].written_value = 20;
-    mutable consumer: [|loop_fusion|::BodyOpForwardingRow; 3];
-    consumer[0] = |loop_fusion|::BodyOpForwardingRow {
-        op_kind: |loop_fusion|::BODY_OP_READ_IV,
-        defined_value: |loop_fusion|::ScalarDefinition::Value { id: 30 },
-        root_place: 2,
-        ..
-    };
-    consumer[1] = producer[2];
-    consumer[2] = consumer[0];
-    consumer[2].defined_value = |loop_fusion|::ScalarDefinition::Value { id: 31 };
+    let base_write: |loop_fusion|::BodyOpForwardingRow = |test_support|::write_iv_forwarding_row(1u64, 0u64, 10u64);
+    mutable non_scalar_write: |loop_fusion|::BodyOpForwardingRow = base_write;
+    non_scalar_write.has_scalar_write_value = false;
+    let second_write: |loop_fusion|::BodyOpForwardingRow = |test_support|::write_iv_forwarding_row(2u64, 0u64, 20u64);
+    let producer: [|loop_fusion|::BodyOpForwardingRow; 3] = [base_write, non_scalar_write, second_write];
+    mutable consumer: [|loop_fusion|::BodyOpForwardingRow; 3] = [
+        |test_support|::read_iv_forwarding_row(30u64, 2u64, 0u64),
+        second_write,
+        |test_support|::read_iv_forwarding_row(31u64, 2u64, 0u64)
+    ];
     mutable live: [|loop_fusion|::LiveForwardEntry; 1];
     mutable pairs: [|loop_fusion|::ForwardedPair; 1];
     mutable skipped: [u64; 1];
@@ -1591,14 +1107,21 @@ public machine test_forwarding_reuses_invalidated_places_and_keeps_scalar_zero()
     let plan: |loop_fusion|::SsaForwardingSummary = |loop_fusion|::plan_body2_ssa_forwarding(
         @producer[..],
         @consumer[..],
-        0,
+        0u64,
         @mutable live[..],
         @mutable pairs[..],
         @mutable skipped[..]
     );
-    require_ok(plan.valid && plan.skipped_count == 1 && skipped[0] == 0);
-    require_ok(plan.forwarded_count == 1 && pairs[0].forwarded_value == 20 && pairs[0].read_value == 30);
-    consumer[0].scalar_type_tag = 9;
-    consumer[0].uses_unavailable_value = true;
-    require_ok(!|loop_fusion|::plan_body2_ssa_forwarding(@producer[..], @consumer[..], 0, @mutable live[..], @mutable pairs[..], @mutable skipped[..]).valid);
+    |test_support|::require_ok(plan.valid && plan.skipped_count == 1u64 && skipped[0u64] == 0u64);
+    |test_support|::require_ok(plan.forwarded_count == 1u64 && pairs[0u64].forwarded_value == 20u64 && pairs[0u64].read_value == 30u64);
+    consumer[0u64].scalar_type_tag = 9u64;
+    consumer[0u64].uses_unavailable_value = true;
+    |test_support|::require_ok(!|loop_fusion|::plan_body2_ssa_forwarding(
+        @producer[..],
+        @consumer[..],
+        0u64,
+        @mutable live[..],
+        @mutable pairs[..],
+        @mutable skipped[..]
+    ).valid);
 }

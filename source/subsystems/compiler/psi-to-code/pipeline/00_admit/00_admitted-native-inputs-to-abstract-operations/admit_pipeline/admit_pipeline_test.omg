@@ -1,19 +1,17 @@
+use admit_pipeline.omg;
+use admit_pipeline_support_test.omg as test_support;
+use external_imports.omg;
+use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg;
+use {admit_storage_lowering}/storage_lowering.omg;
+use {backend_target}/target_profile.omg;
+use {function_identity}/function_identity.omg;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_machine_forms}/entry.omg as publication;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof_graph;
+use {operation_operands}/integer_arithmetic.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
-use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
-use {function_identity}/function_identity.omg;
-use {native_machine_forms}/entry.omg as publication;
-use {operation_operands}/integer_arithmetic.omg as integer;
-use {admit_calling_policy_plans}/plans/calling_policies.omg as call_plans;
-use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg as scalar_lower;
-use {admit_program_entry}/program_entry.omg as entry_admit;
-use {admit_storage_lowering}/storage_lowering.omg as storage_lower;
-use {admit_target_supply}/target_supply_rules.omg as target_supply;
-use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
-use {backend_target}/target_profile.omg as targets;
-use admit_pipeline.omg as stage00;
-use external_imports.omg;
 
 public data AdmitTestBufs {
     ad_types: [u8; 65536];
@@ -30,7 +28,7 @@ public data AdmitTestBufs {
     ab_operations: [|abstract_ir|::AbstractOperationEntry; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
     ab_arguments: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
     ab_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ab_facts: [|proof|::AcceptedObligationFactRecord; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    ab_facts: [|proof_graph|::AcceptedObligationFactRecord; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
     ab_types: [u8; 65536];
     input_program: |abstract_ir|::AdmittedNativeInputProgram;
     abstract_program: |abstract_ir|::AbstractOperationProgram;
@@ -71,178 +69,13 @@ public trait AdmitPipelineTests {
         crashes? Trap;
 }
 
-machine require_ok(
-    condition: bool8
-)
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    transition condition {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
-machine seed_valid_input(
-    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    admitted_types: @mutable [u8],
-    admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u32],
-    admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
-    target_arch: u8
-)
-    requires admitted_types.length == 65536
-        && admitted_functions.length == |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY
-        && admitted_blocks.length == |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY
-        && admitted_operations.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
-        && admitted_bindings.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
-        && admitted_arguments.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
-        && admitted_evidence_index.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
-        && admitted_evidence_rows.length == |abstract_ir|::INITIAL_INTEGER_EVIDENCE_CAPACITY
-{
-    input.target_arch = target_arch;
-    input.entry_machine_id = 1u64;
-    input.entry = |abstract_ir|::EntryInput::Declared {
-        custody: |abstract_ir|::AdmittedEntryCustodyInput {
-            custody_kind: |entry_admit|::CUSTODY_TOOLCHAIN,
-            custody_package_id: 0u32,
-            trait_has_package: false,
-            trait_package_id: 0u32,
-            slot_has_boundary_schema: true,
-            slot_boundary_schema_id: 10u32,
-            trait_name_id: 10u32,
-            boundary_kind: |target_supply|::BOUNDARY_KIND_MACHINE,
-            execution_kind: |target_supply|::EXECUTION_KIND_PROVIDER,
-            semantic_declaration_hash: 111u64,
-            machine_identity_hash: 222u64,
-            callable_identity_hash: 333u64
-        },
-        policy: |abstract_ir|::AdmittedCallingPolicyInput {
-            has_declaration: true,
-            declaration_identifier: 42u64,
-            instance_count: 1u64,
-            declared_default_eligible: true,
-            abi_identifier: 7u64,
-            declaring_application_identifier: 100u64,
-            owner_application_identifier: 100u64,
-            has_owner_filter: false,
-            binding_kind: |call_plans|::BINDING_IMPORT,
-            entry_control: |call_plans|::CTRL_CALL_RETURN,
-            syscall_immediate: 0u32,
-            settled_count: 1u64,
-            settled_abi_0: 7u64,
-            settled_target_0: (target_arch as u64) + 1u64,
-            settled_owner_0: 100u64,
-            settled_app_0: 501u64,
-            settled_abi_1: 0u64,
-            settled_target_1: 0u64,
-            settled_owner_1: 0u64,
-            settled_app_1: 0u64,
-            policy_instance_count: 0u64,
-            policy_declaring_app_0: 0u64
-        }
-    };
-    input.bindings.count = 0;
-    input.arguments.count = 0;
-    input.function_count = 1u64;
-    input.block_count = 1u64;
-    input.operation_count = 2u64;
-    admitted_functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
-        machine_id: 1u64,
-        entry_block_id: 1u64,
-        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
-        result_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        blocks_start: 0u64,
-        blocks_len: 1u64,
-        ..
-    };
-    input.scalar_types.count = 1u64;
-    admitted_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
-    admitted_blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
-        block_id: 1u64,
-        scalar_param_count: 1u64,
-        structural_param_count: 0u64,
-        operations_start: 0u32,
-        operations_len: 2u32,
-        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_value_id: 2u32,
-        terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
-        true_target_block: 0u64,
-        false_target_block: 0u64,
-        scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
-        edge_structural_arg_count: 0u32,
-        ..
-    };
-    admitted_operations[0u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 8u64,
-        ..
-    };
-    admitted_operations[1u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
-        psi_operation: 2,
-        result_value_id: 2u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 0u64,
-        right_value_id: 1u64,
-        overflow_policy: |integer|::OVERFLOW_WRAPPING,
-        obligation: 0,
-        ..
-    };
-}
-
-machine declared(
-    facts: |publication|::AdmittedEntry
-) -> |publication|::DeclaredEntry
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    transition facts {
-        |publication|::AdmittedEntry::Declared { entry } -> entry,
-        _ -> {
-            crash Trap;
-        }
-    }
-}
-
-machine published_entry(
-    facts: |publication|::AdmittedEntry
-) -> |publication|::PublishedEntry
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    transition facts {
-        |publication|::AdmittedEntry::Published { entry } -> entry,
-        _ -> {
-            crash Trap;
-        }
-    }
-}
-
 machine seed_native_input(
     buffers: @mutable AdmitTestBufs,
     architecture: u8
 ) {
-    seed_valid_input(
+    |test_support|::seed_valid_input(
         @mutable buffers.input_program,
         @mutable buffers.ad_types[..],
-        @mutable buffers.ad_bindings[..],
-        @mutable buffers.ad_args[..],
-        @mutable buffers.ad_ev_idx[..],
-        @mutable buffers.ad_ev_rows[..],
         @mutable buffers.ad_fns[..],
         @mutable buffers.ad_blks[..],
         @mutable buffers.ad_ops[..],
@@ -255,7 +88,7 @@ machine admit_program(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    |stage00|::admit_native_inputs_to_abstract_operations(
+    |admit_pipeline|::admit_native_inputs_to_abstract_operations(
         @buffers.input_program,
         @buffers.ad_types[..],
         @buffers.ad_bindings[..],
@@ -277,6 +110,23 @@ machine admit_program(
     )
 }
 
+machine set_operation_evidence(
+    buffers: @mutable AdmitTestBufs,
+    operation_index: u64,
+    evidence: |abstract_ir|::IntegerEvidence
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |test_support|::require_ok(|abstract_ir|::set_integer_evidence(
+        @mutable buffers.input_program,
+        @mutable buffers.ad_ev_idx[..],
+        @mutable buffers.ad_ev_rows[..],
+        operation_index,
+        evidence
+    ));
+}
+
 public machine test_structural_result_keeps_the_declared_storage_identity(
     bufs: @mutable AdmitTestBufs
 )
@@ -285,15 +135,15 @@ public machine test_structural_result_keeps_the_declared_storage_identity(
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
-    bufs.ad_fns[0].result_structural_type = 37;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
-    bufs.ad_fns[0].result_kind = |scalar_lower|::MACHINE_RESULT_STRUCTURAL;
-    bufs.ad_blks[0].terminator_return_kind = |scalar_lower|::MACHINE_RESULT_STRUCTURAL;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.ab_functions[0].signature.result_structural_type == 37);
-    require_ok(bufs.ab_functions[0].signature.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
-    bufs.ad_fns[0].result_structural_type = 0;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+    bufs.ad_fns[0u64].result_structural_type = 37u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+    bufs.ad_fns[0u64].result_kind = |machine_and_scalar_lowering|::MACHINE_RESULT_STRUCTURAL;
+    bufs.ad_blks[0u64].terminator_return_kind = |machine_and_scalar_lowering|::MACHINE_RESULT_STRUCTURAL;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    |test_support|::require_ok(bufs.ab_functions[0u64].signature.result_structural_type == 37u64);
+    |test_support|::require_ok(bufs.ab_functions[0u64].signature.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
+    bufs.ad_fns[0u64].result_structural_type = 0u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 }
 
 public machine test_admits_valid_x86_64_and_aarch64_inputs(
@@ -304,26 +154,22 @@ public machine test_admits_valid_x86_64_and_aarch64_inputs(
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
-    let x64_status: u32 = admit_program(bufs);
-    require_ok(x64_status == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.abstract_program.admitted);
-    require_ok(declared(bufs.abstract_program.entry).application == 501u64);
-    require_ok(declared(bufs.abstract_program.entry).declaration_hash == 222u64);
-    require_ok(|abstract_ir|::abstract_program_total_operations(@bufs.abstract_program, @bufs.ab_blocks[..]) == 2u64);
-    require_ok(bufs.ab_functions[0].signature.scalar_params.count == 1u32);
-    let param0_start: u64 = bufs.ab_functions[0].signature.scalar_params.start as u64;
-    require_ok(param0_start < bufs.ab_types.length && bufs.ab_types[param0_start] == |abstract_ir|::SCALAR_TYPE_U64);
-    bufs.ad_types[0] = |abstract_ir|::SCALAR_TYPE_UNIT;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
-    bufs.ad_fns[0].parameter_types.count = 9u32;
-    bufs.ad_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    |test_support|::require_ok(|test_support|::declared_entry(bufs.abstract_program.entry).application == 501u64);
+    |test_support|::require_ok(|test_support|::declared_entry(bufs.abstract_program.entry).declaration_hash == 222u64);
+    |test_support|::require_ok(|abstract_ir|::abstract_program_total_operations(@bufs.abstract_program, @bufs.ab_blocks[..]) == 2u64);
+    |test_support|::require_ok(bufs.ab_functions[0u64].signature.scalar_params.count == 1u32);
+    let param0_start: u64 = bufs.ab_functions[0u64].signature.scalar_params.start as u64;
+    |test_support|::require_ok(param0_start < bufs.ab_types.length && bufs.ab_types[param0_start] == |abstract_ir|::SCALAR_TYPE_U64);
+    bufs.ad_types[0u64] = |abstract_ir|::SCALAR_TYPE_UNIT;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+    bufs.ad_fns[0u64].parameter_types.count = 9u32;
+    bufs.ad_types[0u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_AARCH64);
-    let arm_status: u32 = admit_program(bufs);
-    require_ok(arm_status == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.abstract_program.admitted);
-    require_ok(bufs.abstract_program.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    |test_support|::require_ok(bufs.abstract_program.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64);
 }
 
 public machine test_constants_require_their_declared_carrier_and_canonical_word(
@@ -334,51 +180,52 @@ public machine test_constants_require_their_declared_carrier_and_canonical_word(
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
-    bufs.input_program.operation_count = 1;
-    bufs.ad_blks[0].operations_len = 1;
-    bufs.ad_blks[0].terminator_value_id = 1;
-    let boolean: u8 = |abstract_ir|::ADMIT_OP_CONST_BOOL;
+    bufs.input_program.operation_count = 1u64;
+    bufs.ad_blks[0u64].operations_len = 1u32;
+    bufs.ad_blks[0u64].terminator_value_id = 1u32;
+    let boolean_kind: u8 = |abstract_ir|::ADMIT_OP_CONST_BOOL;
     let integer_kind: u8 = |abstract_ir|::ADMIT_OP_CONST_INT;
-    check_literal(bufs, boolean, |abstract_ir|::SCALAR_TYPE_BOOL, 1, true);
-    check_literal(bufs, boolean, |abstract_ir|::SCALAR_TYPE_BOOL, 2, false);
-    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_BOOL, 1, false);
-    check_literal(bufs, boolean, |abstract_ir|::SCALAR_TYPE_U8, 1, false);
-    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_U8, 255, true);
-    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_U8, 256, false);
-    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_I8, 127, true);
-    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_I8, 128, false);
+    check_literal(bufs, boolean_kind, |abstract_ir|::SCALAR_TYPE_BOOL, 1u64, true);
+    check_literal(bufs, boolean_kind, |abstract_ir|::SCALAR_TYPE_BOOL, 2u64, false);
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_BOOL, 1u64, false);
+    check_literal(bufs, boolean_kind, |abstract_ir|::SCALAR_TYPE_U8, 1u64, false);
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_U8, 255u64, true);
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_U8, 256u64, false);
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_I8, 127u64, true);
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_I8, 128u64, false);
     check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_I8, ~127u64, true);
     check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_I8, ~128u64, false);
     check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_I64, ~0u64, true);
-    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_UNIT, 0, false);
-    bufs.ad_ops[0].has_immediate = false;
-    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_U64, 0, false);
-    bufs.ad_ops[0].has_immediate = true;
-    bufs.ad_ops[0].immediate_negative = true;
-    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_I64, 1, false);
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_UNIT, 0u64, false);
+    bufs.ad_ops[0u64].has_immediate = false;
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_U64, 0u64, false);
+    bufs.ad_ops[0u64].has_immediate = true;
+    bufs.ad_ops[0u64].immediate_negative = true;
+    check_literal(bufs, integer_kind, |abstract_ir|::SCALAR_TYPE_I64, 1u64, false);
 
     machine check_literal(
-        state: @mutable AdmitTestBufs,
-        kind: u8,
-        ty: u8,
+        buffers: @mutable AdmitTestBufs,
+        operation_kind: u8,
+        scalar_type: u8,
         bits: u64,
         expected: bool8
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
-        state.ad_fns[0].result_scalar_type = ty;
-        state.ad_ops[0].result_scalar_type = ty;
-        state.ad_ops[0].operation_kind = kind;
-        state.ad_ops[0].immediate_magnitude = bits;
-        let status: u32 = admit_program(state);
-        require_ok(state.abstract_program.admitted == expected);
+        buffers.ad_fns[0u64].result_scalar_type = scalar_type;
+        buffers.ad_ops[0u64].result_scalar_type = scalar_type;
+        buffers.ad_ops[0u64].operation_kind = operation_kind;
+        buffers.ad_ops[0u64].immediate_magnitude = bits;
+        let status: u32 = admit_program(buffers);
+        |test_support|::require_ok(buffers.abstract_program.admitted == expected);
         match expected {
             true -> {
-                require_ok(status == |abstract_ir|::ADMIT_OK);
-                require_ok(state.ab_operations[0].operation_kind == kind && state.ab_operations[0].result_scalar_type == ty && state.ab_operations[0].immediate_magnitude == bits);
+                |test_support|::require_ok(status == |abstract_ir|::ADMIT_OK);
+                |test_support|::require_ok(buffers.ab_operations[0u64].operation_kind == operation_kind && buffers.ab_operations[0u64].result_scalar_type == scalar_type
+                    && buffers.ab_operations[0u64].immediate_magnitude == bits);
             },
-            false -> require_ok(status == |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE && state.abstract_program.refusal_site == 0)
+            false -> |test_support|::require_ok(status == |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE && buffers.abstract_program.refusal_site == 0u32)
         };
     }
 }
@@ -392,36 +239,38 @@ public machine test_selected_entry_keeps_the_checked_application_and_rejects_par
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     mutable published: |publication|::PublishedEntry = |publication|::PublishedEntry {
-        target_profile: 1,
-        contract_entry: 1,
-        schema_declaration: 31,
-        schema_application: 47,
+        target_profile: 1u8,
+        contract_entry: 1u64,
+        schema_declaration: 31u32,
+        schema_application: 47u32,
         ..
     };
-    published.terminal = |function_identity|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
-    published.physical_source_digest[31] = 73;
+    published.terminal = |function_identity|::TerminalPsiIdentity { vocabulary_marker: 143u16, .. };
+    published.physical_source_digest[31u64] = 73u8;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA);
-    published.terminal.program_fingerprint[31] = 51;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA);
+    published.terminal.program_fingerprint[31u64] = 51u8;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok(published_entry(bufs.abstract_program.entry).schema_application == 47 && published_entry(bufs.abstract_program.entry).schema_declaration == 31);
-    require_ok(published_entry(bufs.abstract_program.entry).terminal.program_fingerprint[31] == 51 && published_entry(bufs.abstract_program.entry).physical_source_digest[31] == 73);
-    published.contract_entry = 2;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    let admitted_entry: |publication|::PublishedEntry = |test_support|::published_entry(bufs.abstract_program.entry);
+    |test_support|::require_ok(admitted_entry.schema_application == 47u32 && admitted_entry.schema_declaration == 31u32);
+    |test_support|::require_ok(admitted_entry.terminal.program_fingerprint[31u64] == 51u8 && admitted_entry.physical_source_digest[31u64] == 73u8);
+    published.contract_entry = 2u64;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY);
-    published.contract_entry = 1;
-    published.physical_source_digest[31] = 0;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY);
+    published.contract_entry = 1u64;
+    published.physical_source_digest[31u64] = 0u8;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA);
-    published.contract_entry = 0;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA);
+    published.contract_entry = 0u64;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA);
-    published.schema_declaration = 0;
-    published.schema_application = 0;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA);
+    published.schema_declaration = 0u32;
+    published.schema_application = 0u32;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok(published_entry(bufs.abstract_program.entry).schema_application == 0 && published_entry(bufs.abstract_program.entry).contract_entry == 0);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    let cleared_entry: |publication|::PublishedEntry = |test_support|::published_entry(bufs.abstract_program.entry);
+    |test_support|::require_ok(cleared_entry.schema_application == 0u32 && cleared_entry.contract_entry == 0u64);
 }
 
 public machine test_uses_only_live_calling_policy_rows(
@@ -436,26 +285,22 @@ public machine test_uses_only_live_calling_policy_rows(
     match bufs.input_program.entry {
         |abstract_ir|::EntryInput::Declared { custody as initial_custody, policy } -> {
             let custody: |abstract_ir|::AdmittedEntryCustodyInput = initial_custody;
-            mutable next: |abstract_ir|::AdmittedCallingPolicyInput = policy;
-            next.settled_count = 0;
-            next.policy_declaring_app_0 = 100;
-            bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: next };
-            let fallback: u32 = admit_program(bufs);
-            require_ok(fallback == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted && declared(bufs.abstract_program.entry).application == 0);
-            next.policy_instance_count = 1;
-            bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: next };
-            let missing: u32 = admit_program(bufs);
-            require_ok(missing == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
-            next.settled_count = 1;
-            bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: next };
-            let selected: u32 = admit_program(bufs);
-            require_ok(selected == |abstract_ir|::ADMIT_OK && declared(bufs.abstract_program.entry).application == 501);
-            next.settled_count = 3;
-            bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: next };
-            let oversized: u32 = admit_program(bufs);
-            require_ok(oversized == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
+            mutable updated_policy: |abstract_ir|::AdmittedCallingPolicyInput = policy;
+            updated_policy.settled_count = 0u64;
+            updated_policy.policy_declaring_app_0 = 100u64;
+            bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: updated_policy };
+            |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted && |test_support|::declared_entry(bufs.abstract_program.entry).application == 0u64);
+            updated_policy.policy_instance_count = 1u64;
+            bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: updated_policy };
+            |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
+            updated_policy.settled_count = 1u64;
+            bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: updated_policy };
+            |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && |test_support|::declared_entry(bufs.abstract_program.entry).application == 501u64);
+            updated_policy.settled_count = 3u64;
+            bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: updated_policy };
+            |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
         },
-        _ -> {
+        |abstract_ir|::EntryInput::Published { .. } -> {
             crash Trap;
         }
     };
@@ -470,24 +315,12 @@ public machine test_refuses_target_mismatch_and_invalid_arithmetic(
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_AARCH64);
     bufs.ad_fns[0u64].assembly_target_req = |abstract_ir|::TARGET_REQ_X86_64;
-    let mismatch_status: u32 = admit_program(bufs);
-    require_ok(mismatch_status == |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH);
-    require_ok(!bufs.abstract_program.admitted);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH && !bufs.abstract_program.admitted);
 
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
-    bufs.ad_ops[1u64].overflow_policy = |integer|::OVERFLOW_EXACT;
-    bufs.ad_ops[1u64].obligation = 0;
-    let arith_status: u32 = admit_program(bufs);
-    require_ok(arith_status == |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC);
-    require_ok(!bufs.abstract_program.admitted);
-}
-
-machine checked_entry(
-) -> |publication|::PublishedEntry {
-    mutable published: |publication|::PublishedEntry = |publication|::PublishedEntry { target_profile: 1, .. };
-    published.terminal.vocabulary_marker = 143;
-    published.terminal.program_fingerprint[31] = 51;
-    published
+    bufs.ad_ops[1u64].overflow_policy = |integer_arithmetic|::OVERFLOW_EXACT;
+    bufs.ad_ops[1u64].obligation = 0u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC && !bufs.abstract_program.admitted);
 }
 
 public machine test_exact_cast_requires_a_bound_source_and_operation(
@@ -498,16 +331,16 @@ public machine test_exact_cast_requires_a_bound_source_and_operation(
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
-    let published: |publication|::PublishedEntry = checked_entry();
+    let published: |publication|::PublishedEntry = |test_support|::checked_entry();
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
     mutable bundle: [u8; 32];
-    bundle[0] = 73;
-    let fact: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(published.terminal, bundle, 1, 2, 4294967313);
-    bufs.ad_ops[1] = |abstract_ir|::AdmittedOpInput {
+    bundle[0u64] = 73u8;
+    let fact: |proof_graph|::AcceptedObligationFactRecord = |proof_graph|::checked_integer_fact(published.terminal, bundle, 1u64, 2u64, 4294967313u64);
+    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
-        psi_operation: 2,
-        result_value_id: 2,
-        left_value_id: 1,
+        psi_operation: 2u64,
+        result_value_id: 2u64,
+        left_value_id: 1u64,
         conversion_source_type: |abstract_ir|::SCALAR_TYPE_U64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_I8,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
@@ -515,29 +348,22 @@ public machine test_exact_cast_requires_a_bound_source_and_operation(
         ..
     };
     bufs.input_program.evidence_count = 0u64;
-    bufs.ad_ev_idx[1] = 0u32;
-    require_ok(|abstract_ir|::set_integer_evidence(
-        @mutable bufs.input_program,
-        @mutable bufs.ad_ev_idx[..],
-        @mutable bufs.ad_ev_rows[..],
-        1u64,
-        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: fact.identity }
-    ));
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    let cast: |abstract_ir|::IntegerConversion = bufs.ab_operations[1].conversion;
-    require_ok(cast.source_type == |abstract_ir|::SCALAR_TYPE_U64 && cast.obligation == fact.obligation && bufs.abstract_program.facts.count == 1);
-    bufs.ad_ops[1].psi_operation = 3;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
-    bufs.ad_ops[1].psi_operation = 2;
-    bufs.ad_ops[1].obligation = 0;
-    require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK);
-    bufs.ad_ops[1].operation_kind = |abstract_ir|::ADMIT_OP_INTEGER_WIDEN;
-    require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK);
-    bufs.ad_ops[1].conversion_source_type = |abstract_ir|::SCALAR_TYPE_U8;
-    require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK);
-    bufs.ad_ops[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I16;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.abstract_program.facts.count == 0);
+    bufs.ad_ev_idx[1u64] = 0u32;
+    set_operation_evidence(bufs, 1u64, |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: fact.identity });
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    let cast: |abstract_ir|::IntegerConversion = bufs.ab_operations[1u64].conversion;
+    |test_support|::require_ok(cast.source_type == |abstract_ir|::SCALAR_TYPE_U64 && cast.obligation == fact.obligation && bufs.abstract_program.facts.count == 1u64);
+    bufs.ad_ops[1u64].psi_operation = 3u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
+    bufs.ad_ops[1u64].psi_operation = 2u64;
+    bufs.ad_ops[1u64].obligation = 0u64;
+    |test_support|::require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK);
+    bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_INTEGER_WIDEN;
+    |test_support|::require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK);
+    bufs.ad_ops[1u64].conversion_source_type = |abstract_ir|::SCALAR_TYPE_U8;
+    |test_support|::require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK);
+    bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I16;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.facts.count == 0u64);
 }
 
 public machine test_operation_facts_belong_to_the_checked_psi(
@@ -548,48 +374,40 @@ public machine test_operation_facts_belong_to_the_checked_psi(
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
-    mutable published: |publication|::PublishedEntry = checked_entry();
+    mutable published: |publication|::PublishedEntry = |test_support|::checked_entry();
     mutable bundle: [u8; 32];
-    bundle[31] = 99;
-    let fact: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(published.terminal, bundle, 1, 2, 4294967313);
-    bufs.ad_ops[1].overflow_policy = |integer|::OVERFLOW_EXACT;
-    bufs.ad_ops[1].obligation = fact.obligation;
+    bundle[31u64] = 99u8;
+    let fact: |proof_graph|::AcceptedObligationFactRecord = |proof_graph|::checked_integer_fact(published.terminal, bundle, 1u64, 2u64, 4294967313u64);
+    bufs.ad_ops[1u64].overflow_policy = |integer_arithmetic|::OVERFLOW_EXACT;
+    bufs.ad_ops[1u64].obligation = fact.obligation;
     bufs.input_program.evidence_count = 0u64;
-    bufs.ad_ev_idx[0] = 0u32;
-    bufs.ad_ev_idx[1] = 0u32;
-    require_ok(|abstract_ir|::set_integer_evidence(
-        @mutable bufs.input_program,
-        @mutable bufs.ad_ev_idx[..],
-        @mutable bufs.ad_ev_rows[..],
-        1u64,
-        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: fact.identity }
-    ));
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
+    bufs.ad_ev_idx[0u64] = 0u32;
+    bufs.ad_ev_idx[1u64] = 0u32;
+    mutable evidence: |abstract_ir|::IntegerEvidence = |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: fact.identity };
+    set_operation_evidence(bufs, 1u64, evidence);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.abstract_program.facts.count == 1 && |proof|::bytes32_eq(bufs.ab_facts[0].identity, fact.identity));
-    mutable bad_ev: |abstract_ir|::IntegerEvidence = |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: fact.identity };
-    bad_ev.proof_bundle_fp[31] = 100;
-    require_ok(|abstract_ir|::set_integer_evidence(@mutable bufs.input_program, @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], 1u64, bad_ev));
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
-    require_ok(!bufs.abstract_program.admitted && bufs.abstract_program.facts.count == 0);
-    bad_ev.proof_bundle_fp[31] = 99;
-    require_ok(|abstract_ir|::set_integer_evidence(@mutable bufs.input_program, @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], 1u64, bad_ev));
-    bufs.ad_ops[1].psi_operation = 3;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
-    bufs.ad_ops[1].psi_operation = 2;
-    bufs.ad_ops[0] = bufs.ad_ops[1];
-    require_ok(|abstract_ir|::set_integer_evidence(@mutable bufs.input_program, @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], 0u64, bad_ev));
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    |test_support|::require_ok(bufs.abstract_program.facts.count == 1u64 && |proof_graph|::bytes32_eq(bufs.ab_facts[0u64].identity, fact.identity));
+    evidence.proof_bundle_fp[31u64] = 100u8;
+    set_operation_evidence(bufs, 1u64, evidence);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION && !bufs.abstract_program.admitted && bufs.abstract_program.facts.count == 0u64);
+    evidence.proof_bundle_fp[31u64] = 99u8;
+    set_operation_evidence(bufs, 1u64, evidence);
+    bufs.ad_ops[1u64].psi_operation = 3u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
+    bufs.ad_ops[1u64].psi_operation = 2u64;
+    bufs.ad_ops[0u64] = bufs.ad_ops[1u64];
+    set_operation_evidence(bufs, 0u64, evidence);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
-    bufs.ad_ops[1].overflow_policy = |integer|::OVERFLOW_EXACT;
-    bufs.ad_ops[1].obligation = fact.obligation;
-    published.terminal.program_fingerprint[31] = 52;
+    bufs.ad_ops[1u64].overflow_policy = |integer_arithmetic|::OVERFLOW_EXACT;
+    bufs.ad_ops[1u64].obligation = fact.obligation;
+    published.terminal.program_fingerprint[31u64] = 52u8;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.abstract_program.facts.count == 0);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.facts.count == 0u64);
 }
 
 public machine test_integer_policies_carry_the_machine_obligation(
@@ -600,67 +418,55 @@ public machine test_integer_policies_carry_the_machine_obligation(
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
-    let published: |publication|::PublishedEntry = checked_entry();
+    let published: |publication|::PublishedEntry = |test_support|::checked_entry();
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
-    let id: u64 = 4294967313u64;
+    let obligation_id: u64 = 4294967313u64;
     mutable bundle: [u8; 32];
-    let fact: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(published.terminal, bundle, 1, 4294967301, id);
+    let fact: |proof_graph|::AcceptedObligationFactRecord = |proof_graph|::checked_integer_fact(published.terminal, bundle, 1u64, 4294967301u64, obligation_id);
     bufs.input_program.evidence_count = 0u64;
-    bufs.ad_ev_idx[1] = 0u32;
-    require_ok(|abstract_ir|::set_integer_evidence(
-        @mutable bufs.input_program,
-        @mutable bufs.ad_ev_idx[..],
-        @mutable bufs.ad_ev_rows[..],
-        1u64,
-        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: fact.identity }
-    ));
-    bufs.ad_ops[1].obligation = id;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC);
-    bufs.ad_ops[1].overflow_policy = |integer|::OVERFLOW_EXACT;
-    bufs.ad_ops[1].psi_operation = 0;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC);
-    bufs.ad_ops[1].psi_operation = 4294967301u64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    let add: |abstract_ir|::AbstractOperationEntry = bufs.ab_operations[1];
-    require_ok(add.psi_operation == 4294967301u64);
-    require_ok(add.operation_kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC && |integer|::integer_arithmetic_is(
-        add.arithmetic,
-        |integer|::OVERFLOW_EXACT,
-        |integer|::OP_ADD
-    ) && add.arithmetic.obligation == id);
+    bufs.ad_ev_idx[1u64] = 0u32;
+    set_operation_evidence(bufs, 1u64, |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: fact.identity });
+    bufs.ad_ops[1u64].obligation = obligation_id;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC);
+    bufs.ad_ops[1u64].overflow_policy = |integer_arithmetic|::OVERFLOW_EXACT;
+    bufs.ad_ops[1u64].psi_operation = 0u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC);
+    bufs.ad_ops[1u64].psi_operation = 4294967301u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    let add_operation: |abstract_ir|::AbstractOperationEntry = bufs.ab_operations[1u64];
+    |test_support|::require_ok(add_operation.psi_operation == 4294967301u64 && add_operation.operation_kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC
+        && |integer_arithmetic|::integer_arithmetic_is(add_operation.arithmetic, |integer_arithmetic|::OVERFLOW_EXACT, |integer_arithmetic|::OP_ADD)
+        && add_operation.arithmetic.obligation == obligation_id);
 
-    bufs.ad_ops[1].operation_kind = |abstract_ir|::ADMIT_OP_REM;
-    bufs.ad_ops[1].overflow_policy = |integer|::OVERFLOW_WRAPPING;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    let remaining: |integer|::IntegerArithmetic = bufs.ab_operations[1].arithmetic;
-    require_ok(|integer|::integer_arithmetic_is(remaining, |integer|::OVERFLOW_WRAPPING, |integer|::OP_REMAINDER) && remaining.obligation == id);
+    bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_REM;
+    bufs.ad_ops[1u64].overflow_policy = |integer_arithmetic|::OVERFLOW_WRAPPING;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    let remainder_arithmetic: |integer_arithmetic|::IntegerArithmetic = bufs.ab_operations[1u64].arithmetic;
+    |test_support|::require_ok(|integer_arithmetic|::integer_arithmetic_is(
+        remainder_arithmetic,
+        |integer_arithmetic|::OVERFLOW_WRAPPING,
+        |integer_arithmetic|::OP_REMAINDER
+    ) && remainder_arithmetic.obligation == obligation_id);
 
-    bufs.ad_ops[1].operation_kind = |abstract_ir|::ADMIT_OP_SHIFT;
-    bufs.ad_ops[1].overflow_policy = |integer|::SHIFT_POLICY_EXACT;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
-    bufs.ad_ops[1].psi_operation = 1;
-    let shift_fact: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(published.terminal, bundle, 1, 1, id);
-    require_ok(|abstract_ir|::set_integer_evidence(
-        @mutable bufs.input_program,
-        @mutable bufs.ad_ev_idx[..],
-        @mutable bufs.ad_ev_rows[..],
-        1u64,
-        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: shift_fact.identity }
-    ));
-    bufs.ad_ops[1].shift_site = |abstract_ir|::IntegerShiftSite { count_type: |abstract_ir|::SCALAR_TYPE_I16, right: false };
-    bufs.ad_ops[1].shift_site.count_type = |abstract_ir|::SCALAR_TYPE_BOOL;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
-    bufs.ad_ops[1].shift_site.count_type = |abstract_ir|::SCALAR_TYPE_I16;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    let site: |abstract_ir|::IntegerShiftSite = bufs.ab_operations[1].shift_site;
-    require_ok(bufs.ab_operations[1].psi_operation == 1 && bufs.ab_operations[1].result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64 && site.count_type == |abstract_ir|::SCALAR_TYPE_I16
-        && !site.right);
-    let policy: |integer|::IntegerShiftPolicy = bufs.ab_operations[1].shift;
-    require_ok(policy.kind == |integer|::SHIFT_POLICY_EXACT && policy.obligation == id);
-    bufs.ad_ops[1].obligation = 0;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
-    bufs.ad_ops[1].overflow_policy = |integer|::OVERFLOW_SATURATING;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_SHIFT;
+    bufs.ad_ops[1u64].overflow_policy = |integer_arithmetic|::SHIFT_POLICY_EXACT;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.ad_ops[1u64].psi_operation = 1u64;
+    let shift_fact: |proof_graph|::AcceptedObligationFactRecord = |proof_graph|::checked_integer_fact(published.terminal, bundle, 1u64, 1u64, obligation_id);
+    set_operation_evidence(bufs, 1u64, |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: shift_fact.identity });
+    bufs.ad_ops[1u64].shift_site = |abstract_ir|::IntegerShiftSite { count_type: |abstract_ir|::SCALAR_TYPE_BOOL, right: false };
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.ad_ops[1u64].shift_site.count_type = |abstract_ir|::SCALAR_TYPE_I16;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    let shift_site: |abstract_ir|::IntegerShiftSite = bufs.ab_operations[1u64].shift_site;
+    |test_support|::require_ok(bufs.ab_operations[1u64].psi_operation == 1u64 && bufs.ab_operations[1u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64
+        && shift_site.count_type == |abstract_ir|::SCALAR_TYPE_I16 && !shift_site.right);
+    let shift_policy: |integer_arithmetic|::IntegerShiftPolicy = bufs.ab_operations[1u64].shift;
+    |test_support|::require_ok(shift_policy.kind == |integer_arithmetic|::SHIFT_POLICY_EXACT && shift_policy.obligation == obligation_id);
+    bufs.ad_ops[1u64].obligation = 0u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.ad_ops[1u64].overflow_policy = |integer_arithmetic|::OVERFLOW_SATURATING;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
 }
 
 public machine test_field_operations_publish_only_admitted_storage(
@@ -671,43 +477,43 @@ public machine test_field_operations_publish_only_admitted_storage(
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
-    mutable field: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[1u64];
-    field.operation_kind = |abstract_ir|::ADMIT_OP_LOAD_FIELD;
-    field.overflow_policy = 0;
-    field.storage_required_access = |storage_lower|::ACCESS_SHARED_BORROW;
-    field.storage_actual_access = |storage_lower|::ACCESS_MUTABLE_BORROW;
-    field.storage_place_kind = |storage_lower|::PLACE_KIND_ENTRY_PARAMETER;
-    field.storage_has_unique_decl = true;
-    field.storage_byte_offset = 24u32;
-    field.storage_access_bytes = 8u8;
-    field.storage_direct_offset_required = true;
-    field.alias_check_active = true;
-    field.storage_path_len = 1u8;
-    field.storage_path_0 = 1u32;
-    field.alias_other_path_len = 2u8;
-    field.alias_other_path_0 = 2u32;
-    bufs.ad_ops[1u64] = field;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    let load: |abstract_ir|::AbstractOperationEntry = bufs.ab_operations[1u64];
-    require_ok(load.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && load.storage_window_root_kind == |storage_lower|::WINDOW_ROOT_PARAMETER
-        && load.storage_byte_offset == 24u32 && load.storage_access_bytes == 8u8 && load.storage_direct_offset_required);
+    mutable field_operation: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[1u64];
+    field_operation.operation_kind = |abstract_ir|::ADMIT_OP_LOAD_FIELD;
+    field_operation.overflow_policy = 0u8;
+    field_operation.storage_required_access = |storage_lowering|::ACCESS_SHARED_BORROW;
+    field_operation.storage_actual_access = |storage_lowering|::ACCESS_MUTABLE_BORROW;
+    field_operation.storage_place_kind = |storage_lowering|::PLACE_KIND_ENTRY_PARAMETER;
+    field_operation.storage_has_unique_decl = true;
+    field_operation.storage_byte_offset = 24u32;
+    field_operation.storage_access_bytes = 8u8;
+    field_operation.storage_direct_offset_required = true;
+    field_operation.alias_check_active = true;
+    field_operation.storage_path_len = 1u8;
+    field_operation.storage_path_0 = 1u32;
+    field_operation.alias_other_path_len = 2u8;
+    field_operation.alias_other_path_0 = 2u32;
+    bufs.ad_ops[1u64] = field_operation;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    let load_operation: |abstract_ir|::AbstractOperationEntry = bufs.ab_operations[1u64];
+    |test_support|::require_ok(load_operation.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && load_operation.storage_window_root_kind == |storage_lowering|::WINDOW_ROOT_PARAMETER
+        && load_operation.storage_byte_offset == 24u32 && load_operation.storage_access_bytes == 8u8 && load_operation.storage_direct_offset_required);
 
-    field.operation_kind = |abstract_ir|::ADMIT_OP_STORE_FIELD;
-    field.storage_required_access = |storage_lower|::ACCESS_MUTABLE_BORROW;
-    bufs.ad_ops[1u64] = field;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    let store: |abstract_ir|::AbstractOperationEntry = bufs.ab_operations[1u64];
-    require_ok(store.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && store.storage_window_root_kind == |storage_lower|::WINDOW_ROOT_PARAMETER
-        && store.storage_byte_offset == 24u32 && store.storage_access_bytes == 8u8 && store.storage_direct_offset_required);
+    field_operation.operation_kind = |abstract_ir|::ADMIT_OP_STORE_FIELD;
+    field_operation.storage_required_access = |storage_lowering|::ACCESS_MUTABLE_BORROW;
+    bufs.ad_ops[1u64] = field_operation;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    let store_operation: |abstract_ir|::AbstractOperationEntry = bufs.ab_operations[1u64];
+    |test_support|::require_ok(store_operation.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && store_operation.storage_window_root_kind == |storage_lowering|::WINDOW_ROOT_PARAMETER
+        && store_operation.storage_byte_offset == 24u32 && store_operation.storage_access_bytes == 8u8 && store_operation.storage_direct_offset_required);
 
     bufs.ad_ops[1u64].alias_other_path_0 = 1u32;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_STORAGE_ALIAS);
-    bufs.ad_ops[1u64] = field;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_STORAGE_ALIAS);
+    bufs.ad_ops[1u64] = field_operation;
     bufs.ad_ops[1u64].conversion_source_type = |abstract_ir|::SCALAR_TYPE_U64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
-    bufs.ad_ops[1u64] = field;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[1u64] = field_operation;
     bufs.ad_ops[1u64].result_field_count = 1u32;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 }
 
 public machine test_refuses_storage_access_and_unsupported_op(
@@ -719,70 +525,37 @@ public machine test_refuses_storage_access_and_unsupported_op(
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_STORE_FIELD;
-    bufs.ad_ops[1u64].storage_required_access = |storage_lower|::ACCESS_MUTABLE_BORROW;
-    bufs.ad_ops[1u64].storage_actual_access = |storage_lower|::ACCESS_SHARED_BORROW;
-    bufs.ad_ops[1u64].storage_place_kind = |storage_lower|::PLACE_KIND_ENTRY_PARAMETER;
+    bufs.ad_ops[1u64].storage_required_access = |storage_lowering|::ACCESS_MUTABLE_BORROW;
+    bufs.ad_ops[1u64].storage_actual_access = |storage_lowering|::ACCESS_SHARED_BORROW;
+    bufs.ad_ops[1u64].storage_place_kind = |storage_lowering|::PLACE_KIND_ENTRY_PARAMETER;
     bufs.ad_ops[1u64].storage_has_unique_decl = true;
-    let access_status: u32 = admit_program(bufs);
-    require_ok(access_status == |abstract_ir|::ADMIT_REFUSAL_STORAGE_ACCESS);
-    require_ok(!bufs.abstract_program.admitted);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_STORAGE_ACCESS && !bufs.abstract_program.admitted);
 
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.ad_ops[1u64].operation_kind = 99u8;
-    let operation_status: u32 = admit_program(bufs);
-    require_ok(operation_status == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
-    require_ok(!bufs.abstract_program.admitted);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP && !bufs.abstract_program.admitted);
 
     // Function jumping into another function's block must fail closed.
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.function_count = 2u64;
     bufs.input_program.block_count = 2u64;
-    bufs.ad_fns[1u64] = |abstract_ir|::AdmittedFunctionInput {
-        machine_id: 2u64,
-        entry_block_id: 20u64,
-        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
-        result_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        blocks_start: 1u64,
-        blocks_len: 1u64,
-        ..
-    };
-    bufs.ad_fns[1].parameter_types = |abstract_ir|::scalar_type_span(0u32, 1u32);
-    bufs.ad_blks[1u64] = |abstract_ir|::AdmittedBlockInput {
-        block_id: 20u64,
-        scalar_param_count: 1u64,
-        structural_param_count: 0u64,
-        operations_start: 0u32,
-        operations_len: 0u32,
-        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_value_id: 0u32,
-        terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
-        true_target_block: 0u64,
-        false_target_block: 0u64,
-        scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
-        edge_structural_arg_count: 0u32,
-        ..
-    };
+    bufs.ad_fns[1u64] = |test_support|::scalar_u64_function(2u64, 20u64, 1u64, 1u64, 1u32);
+    bufs.ad_blks[1u64] = |test_support|::return_scalar_block(20u64, 1u64, 0u32, 0u32, 0u32);
     bufs.ad_blks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
     bufs.ad_blks[0u64].true_target_block = 20u64;
     bufs.ad_blks[0u64].scalar_edges.taken.count = 1u32;
-    let cross_function_jump: u32 = admit_program(bufs);
-    require_ok(cross_function_jump == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
-    require_ok(!bufs.abstract_program.admitted);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR && !bufs.abstract_program.admitted);
 
     // RETURN_UNIT with non-unit terminator_return_kind must fail closed.
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.ad_blks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_RETURN_UNIT;
-    bufs.ad_blks[0u64].terminator_return_kind = |scalar_lower|::MACHINE_RESULT_SCALAR;
-    let bad_ret_unit: u32 = admit_program(bufs);
-    require_ok(bad_ret_unit == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    bufs.ad_blks[0u64].terminator_return_kind = |machine_and_scalar_lowering|::MACHINE_RESULT_SCALAR;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
 
     // Missing entry_block_id within the function's block range must fail closed.
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.ad_fns[0u64].entry_block_id = 999u64;
-    let missing_entry_block: u32 = admit_program(bufs);
-    require_ok(missing_entry_block == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY);
 }
 
 public machine test_admits_zext_sext_and_refuses_invalid_width_or_result_type(
@@ -803,31 +576,26 @@ public machine test_admits_zext_sext_and_refuses_invalid_width_or_result_type(
         immediate_magnitude: 8u64,
         ..
     };
-    let zext_ok: u32 = admit_program(bufs);
-    require_ok(zext_ok == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
 
     bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_SEXT;
     bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
     bufs.ad_ops[1u64].immediate_magnitude = 16u64;
-    let sext_ok: u32 = admit_program(bufs);
-    require_ok(sext_ok == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
 
-    bufs.ad_ops[1].immediate_magnitude = 24;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.ab_operations[1].immediate_magnitude == 24);
+    bufs.ad_ops[1u64].immediate_magnitude = 24u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.ab_operations[1u64].immediate_magnitude == 24u64);
 
     // Only a nonempty proper subword can be extended.
-    bufs.ad_ops[1].immediate_magnitude = 0;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
-    bufs.ad_ops[1].immediate_magnitude = 64;
-    let bad_w: u32 = admit_program(bufs);
-    require_ok(bad_w == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP && !bufs.abstract_program.admitted);
+    bufs.ad_ops[1u64].immediate_magnitude = 0u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[1u64].immediate_magnitude = 64u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP && !bufs.abstract_program.admitted);
 
     // Negative twin 2: non-integer result type (BOOL) fails closed.
     bufs.ad_ops[1u64].immediate_magnitude = 8u64;
     bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
-    let bad_type: u32 = admit_program(bufs);
-    require_ok(bad_type == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP && !bufs.abstract_program.admitted);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP && !bufs.abstract_program.admitted);
 }
 
 public machine test_admits_crash_terminator_and_refuses_dirty_fields(
@@ -845,14 +613,12 @@ public machine test_admits_crash_terminator_and_refuses_dirty_fields(
     bufs.ad_blks[0u64].false_target_block = 0u64;
     bufs.ad_blks[0u64].scalar_edges.taken.count = 0u32;
     bufs.ad_blks[0u64].edge_structural_arg_count = 0u32;
-    let ok: u32 = admit_program(bufs);
-    require_ok(ok == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
-    require_ok(bufs.ab_terminators[0u64].terminator_kind == |abstract_ir|::ADMIT_TERM_CRASH);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    |test_support|::require_ok(bufs.ab_terminators[0u64].terminator_kind == |abstract_ir|::ADMIT_TERM_CRASH);
 
     // Negative twin: ADMIT_TERM_CRASH with a nonzero target block must fail closed.
     bufs.ad_blks[0u64].true_target_block = 1u64;
-    let bad: u32 = admit_program(bufs);
-    require_ok(bad == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR && !bufs.abstract_program.admitted);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR && !bufs.abstract_program.admitted);
 }
 
 public machine test_admits_min_max_and_refuses_non_integer_result(
@@ -865,20 +631,15 @@ public machine test_admits_min_max_and_refuses_non_integer_result(
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_MIN;
     bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
-    let min_ok: u32 = admit_program(bufs);
-    require_ok(min_ok == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
-    require_ok(bufs.ab_operations[1u64].operation_kind == |abstract_ir|::ADMIT_OP_MIN);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted && bufs.ab_operations[1u64].operation_kind == |abstract_ir|::ADMIT_OP_MIN);
 
     bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_MAX;
     bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
-    let max_ok: u32 = admit_program(bufs);
-    require_ok(max_ok == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
-    require_ok(bufs.ab_operations[1u64].operation_kind == |abstract_ir|::ADMIT_OP_MAX);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted && bufs.ab_operations[1u64].operation_kind == |abstract_ir|::ADMIT_OP_MAX);
 
     // Negative twin: boolean result type must fail closed.
     bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
-    let bad: u32 = admit_program(bufs);
-    require_ok(bad == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP && !bufs.abstract_program.admitted);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP && !bufs.abstract_program.admitted);
 }
 
 public machine test_trapping_shift_preserves_the_independent_count_type(
@@ -889,58 +650,56 @@ public machine test_trapping_shift_preserves_the_independent_count_type(
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
-    bufs.input_program.operation_count = 3;
-    bufs.ad_blks[0].operations_len = 3;
-    bufs.ad_blks[0].terminator_value_id = 3;
-    bufs.ad_ops[1] = bufs.ad_ops[0];
-    bufs.ad_ops[1].result_value_id = 2;
-    bufs.ad_ops[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I8;
-    bufs.ad_ops[2] = |abstract_ir|::AdmittedOpInput {
+    bufs.input_program.operation_count = 3u64;
+    bufs.ad_blks[0u64].operations_len = 3u32;
+    bufs.ad_blks[0u64].terminator_value_id = 3u32;
+    bufs.ad_ops[1u64] = |test_support|::const_int_op(2u64, |abstract_ir|::SCALAR_TYPE_I8, 8u64);
+    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER,
-        psi_operation: 13,
-        result_value_id: 3,
+        psi_operation: 13u64,
+        result_value_id: 3u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        left_value_id: 1,
-        right_value_id: 2,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
         trapping: |abstract_ir|::TrappingInteger {
             primitive: |abstract_ir|::TRAPPING_SHIFT_LEFT,
             operand_type: |abstract_ir|::SCALAR_TYPE_I8
         },
         ..
     };
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    let operation: |abstract_ir|::AbstractOperationEntry = bufs.ab_operations[2];
-    require_ok(operation.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER && operation.psi_operation == 13);
-    require_ok(operation.trapping.primitive == |abstract_ir|::TRAPPING_SHIFT_LEFT && operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
-    require_ok(operation.trapping.operand_type == |abstract_ir|::SCALAR_TYPE_I8 && operation.left_value_id == 1 && operation.right_value_id == 2);
-    bufs.ad_ops[2].trapping.operand_type = |abstract_ir|::SCALAR_TYPE_INVALID;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
-    bufs.ad_ops[2].trapping.operand_type = |abstract_ir|::SCALAR_TYPE_I8;
-    bufs.ad_ops[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
-    bufs.ad_ops[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
-    bufs.ad_ops[2].trapping.primitive = |abstract_ir|::TRAPPING_DIVIDE;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
-    bufs.ad_ops[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
-    bufs.ad_ops[2].trapping.operand_type = |abstract_ir|::SCALAR_TYPE_U64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    bufs.ad_ops[2].trapping.operand_type = |abstract_ir|::SCALAR_TYPE_I64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
-    bufs.ad_ops[2].trapping.primitive = 0;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
-    bufs.ad_ops[2].trapping.primitive = |abstract_ir|::TRAPPING_SHIFT_LEFT;
-    bufs.ad_ops[2].right_value_id = 0;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
-    bufs.ad_ops[2].trapping.primitive = |abstract_ir|::TRAPPING_CONVERT;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    bufs.ad_ops[2].right_value_id = 2;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
-    bufs.ad_ops[2].trapping.primitive = |abstract_ir|::TRAPPING_SHIFT_LEFT;
-    bufs.ad_ops[2].obligation = 1;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
-    bufs.ad_ops[2].obligation = 0;
-    bufs.ad_ops[2].operation_kind = |abstract_ir|::ADMIT_OP_SHIFT;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    let operation: |abstract_ir|::AbstractOperationEntry = bufs.ab_operations[2u64];
+    |test_support|::require_ok(operation.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER && operation.psi_operation == 13u64);
+    |test_support|::require_ok(operation.trapping.primitive == |abstract_ir|::TRAPPING_SHIFT_LEFT && operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
+    |test_support|::require_ok(operation.trapping.operand_type == |abstract_ir|::SCALAR_TYPE_I8 && operation.left_value_id == 1u64 && operation.right_value_id == 2u64);
+    bufs.ad_ops[2u64].trapping.operand_type = |abstract_ir|::SCALAR_TYPE_INVALID;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.ad_ops[2u64].trapping.operand_type = |abstract_ir|::SCALAR_TYPE_I8;
+    bufs.ad_ops[2u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.ad_ops[2u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_ops[2u64].trapping.primitive = |abstract_ir|::TRAPPING_DIVIDE;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_ops[2u64].trapping.operand_type = |abstract_ir|::SCALAR_TYPE_U64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    bufs.ad_ops[2u64].trapping.operand_type = |abstract_ir|::SCALAR_TYPE_I64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.ad_ops[2u64].trapping.primitive = 0u8;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.ad_ops[2u64].trapping.primitive = |abstract_ir|::TRAPPING_SHIFT_LEFT;
+    bufs.ad_ops[2u64].right_value_id = 0u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.ad_ops[2u64].trapping.primitive = |abstract_ir|::TRAPPING_CONVERT;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    bufs.ad_ops[2u64].right_value_id = 2u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.ad_ops[2u64].trapping.primitive = |abstract_ir|::TRAPPING_SHIFT_LEFT;
+    bufs.ad_ops[2u64].obligation = 1u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.ad_ops[2u64].obligation = 0u64;
+    bufs.ad_ops[2u64].operation_kind = |abstract_ir|::ADMIT_OP_SHIFT;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
 }
 
 public machine test_competing_applications_and_oversized_policy_instance_count(
@@ -955,26 +714,23 @@ public machine test_competing_applications_and_oversized_policy_instance_count(
     match bufs.input_program.entry {
         |abstract_ir|::EntryInput::Declared { custody as initial_custody, policy } -> {
             let custody: |abstract_ir|::AdmittedEntryCustodyInput = initial_custody;
-            mutable next: |abstract_ir|::AdmittedCallingPolicyInput = policy;
-            next.settled_abi_1 = 7;
-            next.settled_target_1 = (|abstract_ir|::TARGET_ARCH_X86_64 as u64) + 1;
-            next.settled_owner_1 = 100;
-            next.settled_app_1 = 502;
-            bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: next };
-            require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-            require_ok(declared(bufs.abstract_program.entry).application == 501);
-            next.settled_count = 2;
-            bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: next };
-            let competing: u32 = admit_program(bufs);
-            require_ok(competing == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
+            mutable updated_policy: |abstract_ir|::AdmittedCallingPolicyInput = policy;
+            updated_policy.settled_abi_1 = 7u64;
+            updated_policy.settled_target_1 = (|abstract_ir|::TARGET_ARCH_X86_64 as u64) + 1u64;
+            updated_policy.settled_owner_1 = 100u64;
+            updated_policy.settled_app_1 = 502u64;
+            bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: updated_policy };
+            |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && |test_support|::declared_entry(bufs.abstract_program.entry).application == 501u64);
+            updated_policy.settled_count = 2u64;
+            bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: updated_policy };
+            |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
 
-            next.settled_count = 1;
-            next.policy_instance_count = 2;
-            bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: next };
-            let oversized: u32 = admit_program(bufs);
-            require_ok(oversized == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
+            updated_policy.settled_count = 1u64;
+            updated_policy.policy_instance_count = 2u64;
+            bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: updated_policy };
+            |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
         },
-        _ -> {
+        |abstract_ir|::EntryInput::Published { .. } -> {
             crash Trap;
         }
     };
@@ -988,54 +744,41 @@ public machine test_sparse_block_identity_and_duplicate_refusal(
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
-    // The IDs occupy the same initial bucket. Both edges must be resolved
-    // by original key, including the backedge to the entry.
-    bufs.input_program.block_count = 2;
-    bufs.ad_fns[0].blocks_len = 2;
-    bufs.ad_fns[0].entry_block_id = 1025;
-    bufs.ad_blks[0].block_id = 1025;
-    bufs.ad_blks[1] = |abstract_ir|::AdmittedBlockInput {
-        block_id: 1,
-        scalar_param_count: 1,
-        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
-        terminator_value_id: 2,
-        ..
-    };
-    bufs.ad_blks[0].terminator_kind = |abstract_ir|::ADMIT_TERM_BRANCH;
-    bufs.ad_blks[0].true_target_block = 1;
-    bufs.ad_blks[0].false_target_block = 1025;
-    bufs.ad_blks[0].scalar_edges.taken.count = 1;
-    bufs.ad_blks[0].scalar_edges.other = |abstract_ir|::ScalarEdge { start: 1, count: 1 };
-    bufs.ad_bindings[0] = |abstract_ir|::ScalarBinding {
-        argument: 2,
-        parameter: 3,
+    bufs.input_program.block_count = 2u64;
+    bufs.ad_fns[0u64].blocks_len = 2u64;
+    bufs.ad_fns[0u64].entry_block_id = 1025u64;
+    bufs.ad_blks[0u64].block_id = 1025u64;
+    bufs.ad_blks[1u64] = |test_support|::return_scalar_block(1u64, 1u64, 0u32, 0u32, 2u32);
+    bufs.ad_blks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_BRANCH;
+    bufs.ad_blks[0u64].true_target_block = 1u64;
+    bufs.ad_blks[0u64].false_target_block = 1025u64;
+    bufs.ad_blks[0u64].scalar_edges.taken.count = 1u32;
+    bufs.ad_blks[0u64].scalar_edges.other = |abstract_ir|::ScalarEdge { start: 1u32, count: 1u32 };
+    bufs.ad_bindings[0u64] = |abstract_ir|::ScalarBinding {
+        argument: 2u32,
+        parameter: 3u32,
         scalar_type: |abstract_ir|::SCALAR_TYPE_U64
     };
-    bufs.ad_bindings[1] = |abstract_ir|::ScalarBinding {
-        argument: 3,
-        parameter: 1,
+    bufs.ad_bindings[1u64] = |abstract_ir|::ScalarBinding {
+        argument: 3u32,
+        parameter: 1u32,
         scalar_type: |abstract_ir|::SCALAR_TYPE_U64
     };
-    bufs.input_program.bindings.count = 1;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
-    bufs.input_program.bindings.count = 2;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok((bufs.ab_functions[0].row.entry_block_id as u64) == 1);
-    require_ok((bufs.ab_blocks[1].row.block_id as u64) == 2);
-    require_ok(bufs.ab_terminators[0].true_target_block == 2);
-    require_ok(bufs.ab_terminators[0].false_target_block == 1);
-    require_ok(bufs.abstract_program.bindings.count == 2 && bufs.ab_bindings[1].parameter == 1);
-    require_ok(bufs.ab_terminators[0].scalar_edges.other.start == 1);
-    bufs.ad_blks[0].scalar_edges.other.start = 0;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
-    bufs.ad_blks[0].scalar_edges.other.start = 1;
+    bufs.input_program.bindings.count = 1u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    bufs.input_program.bindings.count = 2u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    |test_support|::require_ok((bufs.ab_functions[0u64].row.entry_block_id as u64) == 1u64 && (bufs.ab_blocks[1u64].row.block_id as u64) == 2u64);
+    |test_support|::require_ok(bufs.ab_terminators[0u64].true_target_block == 2u64 && bufs.ab_terminators[0u64].false_target_block == 1u64);
+    |test_support|::require_ok(bufs.abstract_program.bindings.count == 2u64 && bufs.ab_bindings[1u64].parameter == 1u32 && bufs.ab_terminators[0u64].scalar_edges.other.start == 1u32);
+    bufs.ad_blks[0u64].scalar_edges.other.start = 0u32;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    bufs.ad_blks[0u64].scalar_edges.other.start = 1u32;
     // A dense slot is not an input identity.
-    bufs.ad_blks[0].true_target_block = 2;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
-    bufs.ad_blks[1].block_id = 1025;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
-    require_ok(!bufs.abstract_program.admitted);
+    bufs.ad_blks[0u64].true_target_block = 2u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    bufs.ad_blks[1u64].block_id = 1025u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN && !bufs.abstract_program.admitted);
 }
 
 public machine test_comparison_operands_are_independent_of_the_boolean_result(
@@ -1046,20 +789,20 @@ public machine test_comparison_operands_are_independent_of_the_boolean_result(
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
-    bufs.ad_ops[1].operation_kind = |abstract_ir|::ADMIT_OP_COMPARE;
-    bufs.ad_ops[1].comparison = |abstract_ir|::ScalarComparison {
+    bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_COMPARE;
+    bufs.ad_ops[1u64].comparison = |abstract_ir|::ScalarComparison {
         predicate: |abstract_ir|::COMPARE_LESS_THAN,
         left_type: |abstract_ir|::SCALAR_TYPE_I8,
         right_type: |abstract_ir|::SCALAR_TYPE_U64
     };
-    bufs.ad_ops[1].has_immediate = false;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
-    bufs.ad_ops[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
-    bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.ab_operations[1].comparison.left_type == |abstract_ir|::SCALAR_TYPE_I8 && bufs.ab_operations[1].comparison.right_type == |abstract_ir|::SCALAR_TYPE_U64);
-    bufs.ad_ops[1].comparison.right_type = |abstract_ir|::SCALAR_TYPE_BOOL;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[1u64].has_immediate = false;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+    bufs.ad_fns[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    |test_support|::require_ok(bufs.ab_operations[1u64].comparison.left_type == |abstract_ir|::SCALAR_TYPE_I8 && bufs.ab_operations[1u64].comparison.right_type == |abstract_ir|::SCALAR_TYPE_U64);
+    bufs.ad_ops[1u64].comparison.right_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 }
 
 public machine test_call_operands_partition_the_published_table(
@@ -1070,34 +813,33 @@ public machine test_call_operands_partition_the_published_table(
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
-    bufs.ad_ops[1] = |abstract_ir|::AdmittedOpInput {
+    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
-        result_value_id: 2,
+        result_value_id: 2u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
-        call_target_id: 2,
-        arguments: |abstract_ir|::CallArgumentSpan { start: 0, count: 9 },
+        call_target_id: 2u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 9u32 },
         ..
     };
-    bufs.input_program.arguments.count = 9;
-    bufs.ad_args[8] = 1u32;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.ab_operations[1].arguments.count == 9 && bufs.abstract_program.arguments.count == 9 && bufs.ab_arguments[8] == 1u32);
+    bufs.input_program.arguments.count = 9u64;
+    bufs.ad_args[8u64] = 1u32;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    |test_support|::require_ok(bufs.ab_operations[1u64].arguments.count == 9u32 && bufs.abstract_program.arguments.count == 9u64 && bufs.ab_arguments[8u64] == 1u32);
 
-    bufs.input_program.arguments.count = 8;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
-    bufs.input_program.arguments.count = 10;
-    bufs.ad_ops[1].arguments.start = 1;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
-    bufs.ad_ops[1].arguments.start = 0;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
-    require_ok(!bufs.abstract_program.admitted && bufs.abstract_program.arguments.count == 0);
+    bufs.input_program.arguments.count = 8u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+    bufs.input_program.arguments.count = 10u64;
+    bufs.ad_ops[1u64].arguments.start = 1u32;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+    bufs.ad_ops[1u64].arguments.start = 0u32;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN && !bufs.abstract_program.admitted && bufs.abstract_program.arguments.count == 0u64);
 
-    bufs.input_program.arguments.count = 9;
-    bufs.ad_ops[0].arguments.count = 1;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
-    bufs.ad_ops[0].arguments.count = 0;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    bufs.input_program.arguments.count = 9u64;
+    bufs.ad_ops[0u64].arguments.count = 1u32;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+    bufs.ad_ops[0u64].arguments.count = 0u32;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
 }
 
 public machine test_scalar_bit_operations_admit_unsigned_widths_and_reject_signed_or_binary(
@@ -1108,45 +850,43 @@ public machine test_scalar_bit_operations_admit_unsigned_widths_and_reject_signe
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
-    bufs.ad_ops[1] = |abstract_ir|::AdmittedOpInput {
+    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_LEADING_ZEROS,
-        result_value_id: 2,
+        result_value_id: 2u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 1,
+        left_value_id: 1u64,
         ..
     };
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.ab_operations[1].operation_kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.ab_operations[1u64].operation_kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS);
 
-    bufs.ad_ops[1].operation_kind = |abstract_ir|::ADMIT_OP_TRAILING_ZEROS;
-    bufs.ad_ops[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U16;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_TRAILING_ZEROS;
+    bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U16;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
 
-    bufs.ad_ops[1].operation_kind = |abstract_ir|::ADMIT_OP_SWAP_BYTES;
-    bufs.ad_ops[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_SWAP_BYTES;
+    bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
 
-    bufs.ad_ops[1].operation_kind = |abstract_ir|::ADMIT_OP_COUNT_ONES;
-    bufs.ad_ops[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.ab_operations[1].operation_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES);
+    bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_COUNT_ONES;
+    bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.ab_operations[1u64].operation_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES);
 
     // Negative twins: signed carrier, secondary operand, immediate, or bool carrier must refuse.
-    bufs.ad_ops[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
-    bufs.ad_ops[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
-    bufs.ad_ops[1].right_value_id = 1;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
+    bufs.ad_ops[1u64].right_value_id = 1u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
-    bufs.ad_ops[1].right_value_id = 0;
-    bufs.ad_ops[1].has_immediate = true;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[1u64].right_value_id = 0u64;
+    bufs.ad_ops[1u64].has_immediate = true;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
-    bufs.ad_ops[1].has_immediate = false;
-    bufs.ad_ops[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[1u64].has_immediate = false;
+    bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 }
 
 public machine test_block_lookup_epoch_isolation_and_unsorted_machine_ids(
@@ -1157,99 +897,44 @@ public machine test_block_lookup_epoch_isolation_and_unsorted_machine_ids(
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
-    // Function 0: contiguous 2-block function (block IDs 1, 2) with machine_id 20 (unsorted).
-    // Function 1: sparse 2-block function (block IDs 1025, 1) with machine_id 10.
-    // Function 2: sparse 2-block function (block IDs 1025, 2) with machine_id 30.
-    // Function 2 reuses the epoch-tagged trie and must not see Function 1's block ID 1.
     bufs.input_program.entry_machine_id = 10u64;
     bufs.input_program.function_count = 3u64;
     bufs.input_program.block_count = 6u64;
     bufs.input_program.operation_count = 2u64;
 
-    bufs.ad_fns[0u64].machine_id = 20u64;
-    bufs.ad_fns[0u64].entry_block_id = 1u64;
-    bufs.ad_fns[0u64].blocks_start = 0u64;
-    bufs.ad_fns[0u64].blocks_len = 2u64;
-
+    bufs.ad_fns[0u64] = |test_support|::scalar_u64_function(20u64, 1u64, 0u64, 2u64, 1u32);
     bufs.ad_blks[0u64].block_id = 1u64;
     bufs.ad_blks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
     bufs.ad_blks[0u64].true_target_block = 2u64;
     bufs.ad_blks[0u64].scalar_edges = |abstract_ir|::ScalarSuccessors { .. };
-    bufs.ad_blks[1u64] = |abstract_ir|::AdmittedBlockInput {
-        block_id: 2u64,
-        scalar_param_count: 0u64,
-        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
-        terminator_value_id: 2u32,
-        ..
-    };
+    bufs.ad_blks[1u64] = |test_support|::return_scalar_block(2u64, 0u64, 0u32, 0u32, 2u32);
 
-    bufs.ad_fns[1u64] = bufs.ad_fns[0u64];
-    bufs.ad_fns[1u64].machine_id = 10u64;
-    bufs.ad_fns[1u64].entry_block_id = 1025u64;
-    bufs.ad_fns[1u64].blocks_start = 2u64;
-    bufs.ad_fns[1u64].blocks_len = 2u64;
+    bufs.ad_fns[1u64] = |test_support|::scalar_u64_function(10u64, 1025u64, 2u64, 2u64, 1u32);
+    bufs.ad_blks[2u64] = |test_support|::jump_block(1025u64, 1u64, 1u64);
+    bufs.ad_blks[3u64] = |test_support|::return_scalar_block(1u64, 0u64, 0u32, 0u32, 0u32);
 
-    bufs.ad_blks[2u64] = |abstract_ir|::AdmittedBlockInput {
-        block_id: 1025u64,
-        scalar_param_count: 1u64,
-        terminator_kind: |abstract_ir|::ADMIT_TERM_JUMP,
-        true_target_block: 1u64,
-        ..
-    };
-    bufs.ad_blks[3u64] = |abstract_ir|::AdmittedBlockInput {
-        block_id: 1u64,
-        scalar_param_count: 0u64,
-        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
-        terminator_value_id: 0u32,
-        ..
-    };
+    bufs.ad_fns[2u64] = |test_support|::scalar_u64_function(30u64, 1025u64, 4u64, 2u64, 1u32);
+    bufs.ad_blks[4u64] = |test_support|::jump_block(1025u64, 1u64, 2u64);
+    bufs.ad_blks[5u64] = |test_support|::return_scalar_block(2u64, 0u64, 0u32, 0u32, 0u32);
 
-    bufs.ad_fns[2u64] = bufs.ad_fns[0u64];
-    bufs.ad_fns[2u64].machine_id = 30u64;
-    bufs.ad_fns[2u64].entry_block_id = 1025u64;
-    bufs.ad_fns[2u64].blocks_start = 4u64;
-    bufs.ad_fns[2u64].blocks_len = 2u64;
-
-    bufs.ad_blks[4u64] = |abstract_ir|::AdmittedBlockInput {
-        block_id: 1025u64,
-        scalar_param_count: 1u64,
-        terminator_kind: |abstract_ir|::ADMIT_TERM_JUMP,
-        true_target_block: 2u64,
-        ..
-    };
-    bufs.ad_blks[5u64] = |abstract_ir|::AdmittedBlockInput {
-        block_id: 2u64,
-        scalar_param_count: 0u64,
-        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
-        terminator_value_id: 0u32,
-        ..
-    };
-
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.abstract_program.admitted);
-    require_ok((bufs.ab_functions[0u64].row.entry_block_id as u64) == 1u64);
-    require_ok(bufs.ab_terminators[0u64].true_target_block == 2u64);
-    require_ok((bufs.ab_functions[1u64].row.entry_block_id as u64) == 3u64);
-    require_ok(bufs.ab_terminators[2u64].true_target_block == 4u64);
-    require_ok((bufs.ab_functions[2u64].row.entry_block_id as u64) == 5u64);
-    require_ok(bufs.ab_terminators[4u64].true_target_block == 6u64);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    |test_support|::require_ok((bufs.ab_functions[0u64].row.entry_block_id as u64) == 1u64 && bufs.ab_terminators[0u64].true_target_block == 2u64);
+    |test_support|::require_ok((bufs.ab_functions[1u64].row.entry_block_id as u64) == 3u64 && bufs.ab_terminators[2u64].true_target_block == 4u64);
+    |test_support|::require_ok((bufs.ab_functions[2u64].row.entry_block_id as u64) == 5u64 && bufs.ab_terminators[4u64].true_target_block == 6u64);
 
     // Negative twin 1: Function 2 targeting Function 1's stale block ID 1 must refuse.
     bufs.ad_blks[4u64].true_target_block = 1u64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
     bufs.ad_blks[4u64].true_target_block = 2u64;
 
     // Negative twin 2: Duplicate block ID in the second sparse function must refuse.
     bufs.ad_blks[5u64].block_id = 1025u64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
     bufs.ad_blks[5u64].block_id = 2u64;
 
     // Negative twin 3: Duplicate machine ID in unsorted function table must refuse.
     bufs.ad_fns[2u64].machine_id = 20u64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
 }
 
 // Edges usually list parameters in ascending order. Any other order is as
@@ -1262,30 +947,24 @@ public machine test_edge_parameters_accept_any_order_and_refuse_repeats(
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
-    bufs.input_program.block_count = 2;
-    bufs.ad_fns[0].blocks_len = 2;
-    bufs.ad_blks[1] = |abstract_ir|::AdmittedBlockInput {
-        block_id: 2,
-        scalar_param_count: 3,
-        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
-        terminator_value_id: 2,
-        ..
-    };
-    bufs.ad_blks[0].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
-    bufs.ad_blks[0].terminator_value_id = 0;
-    bufs.ad_blks[0].true_target_block = 2;
-    bufs.ad_blks[0].scalar_edges.taken.count = 3;
-    bufs.input_program.bindings.count = 3;
-    require_ok(admit_parameters(5, 6, 7, bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok(admit_parameters(7, 5, 6, bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.abstract_program.bindings.count == 3 && bufs.ab_bindings[0].parameter == 7 && bufs.ab_bindings[1].parameter == 5 && bufs.ab_bindings[2].parameter == 6);
-    require_ok(admit_parameters(5, 5, 6, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
-    require_ok(admit_parameters(6, 5, 6, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
-    require_ok(admit_parameters(0, 5, 6, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
-    require_ok(admit_parameters(6, 0, 5, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
-    require_ok(admit_parameters(5, 6, |abstract_ir|::MAX_ABSTRACT_VREGS as u32, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
-    require_ok(admit_parameters(6, 5, |abstract_ir|::MAX_ABSTRACT_VREGS as u32, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    bufs.input_program.block_count = 2u64;
+    bufs.ad_fns[0u64].blocks_len = 2u64;
+    bufs.ad_blks[1u64] = |test_support|::return_scalar_block(2u64, 3u64, 0u32, 0u32, 2u32);
+    bufs.ad_blks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
+    bufs.ad_blks[0u64].terminator_value_id = 0u32;
+    bufs.ad_blks[0u64].true_target_block = 2u64;
+    bufs.ad_blks[0u64].scalar_edges.taken.count = 3u32;
+    bufs.input_program.bindings.count = 3u64;
+    |test_support|::require_ok(admit_parameters(5u32, 6u32, 7u32, bufs) == |abstract_ir|::ADMIT_OK);
+    |test_support|::require_ok(admit_parameters(7u32, 5u32, 6u32, bufs) == |abstract_ir|::ADMIT_OK);
+    |test_support|::require_ok(bufs.abstract_program.bindings.count == 3u64 && bufs.ab_bindings[0u64].parameter == 7u32 && bufs.ab_bindings[1u64].parameter == 5u32
+        && bufs.ab_bindings[2u64].parameter == 6u32);
+    |test_support|::require_ok(admit_parameters(5u32, 5u32, 6u32, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    |test_support|::require_ok(admit_parameters(6u32, 5u32, 6u32, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    |test_support|::require_ok(admit_parameters(0u32, 5u32, 6u32, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    |test_support|::require_ok(admit_parameters(6u32, 0u32, 5u32, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    |test_support|::require_ok(admit_parameters(5u32, 6u32, |abstract_ir|::MAX_ABSTRACT_VREGS as u32, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    |test_support|::require_ok(admit_parameters(6u32, 5u32, |abstract_ir|::MAX_ABSTRACT_VREGS as u32, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
 
     machine binding(
         parameter: u32
@@ -1302,10 +981,12 @@ public machine test_edge_parameters_accept_any_order_and_refuse_repeats(
         second: u32,
         third: u32,
         buffers: @mutable AdmitTestBufs
-    ) -> u32 {
-        buffers.ad_bindings[0] = binding(first);
-        buffers.ad_bindings[1] = binding(second);
-        buffers.ad_bindings[2] = binding(third);
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        buffers.ad_bindings[0u64] = binding(first);
+        buffers.ad_bindings[1u64] = binding(second);
+        buffers.ad_bindings[2u64] = binding(third);
         admit_program(buffers)
     }
 }
@@ -1322,12 +1003,12 @@ public machine test_byte_sequence_equal_admits_two_count_arguments(
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.operation_count = 3u64;
     bufs.input_program.arguments.count = 2u64;
-    bufs.ad_blks[0].operations_len = 3u32;
-    bufs.ad_blks[0].terminator_value_id = 3u32;
-    bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
-    bufs.ad_args[0] = 1u32;
-    bufs.ad_args[1] = 2u32;
-    bufs.ad_ops[2] = |abstract_ir|::AdmittedOpInput {
+    bufs.ad_blks[0u64].operations_len = 3u32;
+    bufs.ad_blks[0u64].terminator_value_id = 3u32;
+    bufs.ad_fns[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+    bufs.ad_args[0u64] = 1u32;
+    bufs.ad_args[1u64] = 2u32;
+    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_BYTE_SEQUENCE_EQUAL,
         result_value_id: 3u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
@@ -1337,18 +1018,18 @@ public machine test_byte_sequence_equal_admits_two_count_arguments(
         arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 2u32 },
         ..
     };
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.abstract_program.arguments.count == 2u64 && bufs.ab_operations[2].arguments.count == 2u32 && bufs.ab_arguments[0] == 1u32
-        && bufs.ab_arguments[1] == 2u32);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    |test_support|::require_ok(bufs.abstract_program.arguments.count == 2u64 && bufs.ab_operations[2u64].arguments.count == 2u32 && bufs.ab_arguments[0u64] == 1u32
+        && bufs.ab_arguments[1u64] == 2u32);
 
     // Negative twin 1: wrong count-argument arity fails closed.
-    bufs.ad_ops[2].arguments.count = 1u32;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[2u64].arguments.count = 1u32;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
     // Negative twin 2: non-zero result_field_count still fails calling policy.
-    bufs.ad_ops[2].arguments.count = 2u32;
-    bufs.ad_ops[2].result_field_count = 1u32;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+    bufs.ad_ops[2u64].arguments.count = 2u32;
+    bufs.ad_ops[2u64].result_field_count = 1u32;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 }
 
 // `ADMIT_OP_SCALAR_FLOAT` admits valid binary, comparison, and conversion sub-ops
@@ -1362,106 +1043,36 @@ public machine test_admit_scalar_float_and_refusals(
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.operation_count = 6u64;
-    bufs.ad_blks[0].operations_len = 6u32;
-    bufs.ad_blks[0].terminator_value_id = 6u32;
-    bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
-    bufs.ad_ops[0] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 610u64,
-        ..
-    };
-    bufs.ad_ops[1] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 2u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 0x4059_0000_0000_0000u64,
-        ..
-    };
-    bufs.ad_ops[2] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 3u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 1u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_FROM_I32_F64 as u64,
-        ..
-    };
-    bufs.ad_ops[3] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 4u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 3u64,
-        right_value_id: 2u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_MUL_F64 as u64,
-        ..
-    };
-    bufs.ad_ops[4] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 5u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 3u64,
-        right_value_id: 4u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_CMP_LT_F64 as u64,
-        ..
-    };
-    bufs.ad_ops[5] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 6u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 4u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64 as u64,
-        ..
-    };
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.ab_operations[3].operation_kind == |abstract_ir|::ADMIT_OP_SCALAR_FLOAT && bufs.ab_operations[3].immediate_magnitude == (|abstract_ir|::FLOAT_OP_MUL_F64 as u64));
+    bufs.ad_blks[0u64].operations_len = 6u32;
+    bufs.ad_blks[0u64].terminator_value_id = 6u32;
+    bufs.ad_fns[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
+    bufs.ad_ops[0u64] = |test_support|::const_int_op(1u64, |abstract_ir|::SCALAR_TYPE_I32, 610u64);
+    bufs.ad_ops[1u64] = |test_support|::const_int_op(2u64, |abstract_ir|::SCALAR_TYPE_F64, 0x4059_0000_0000_0000u64);
+    bufs.ad_ops[2u64] = |test_support|::scalar_float_op(3u64, |abstract_ir|::SCALAR_TYPE_F64, 1u64, 0u64, |abstract_ir|::FLOAT_OP_FROM_I32_F64);
+    bufs.ad_ops[3u64] = |test_support|::scalar_float_op(4u64, |abstract_ir|::SCALAR_TYPE_F64, 3u64, 2u64, |abstract_ir|::FLOAT_OP_MUL_F64);
+    bufs.ad_ops[4u64] = |test_support|::scalar_float_op(5u64, |abstract_ir|::SCALAR_TYPE_BOOL, 3u64, 4u64, |abstract_ir|::FLOAT_OP_CMP_LT_F64);
+    bufs.ad_ops[5u64] = |test_support|::scalar_float_op(6u64, |abstract_ir|::SCALAR_TYPE_I32, 4u64, 0u64, |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    |test_support|::require_ok(bufs.ab_operations[3u64].operation_kind == |abstract_ir|::ADMIT_OP_SCALAR_FLOAT && bufs.ab_operations[3u64].immediate_magnitude == (|abstract_ir|::FLOAT_OP_MUL_F64 as u64));
 
     // Negative twin 1: out-of-range float sub-op fails closed.
-    bufs.ad_ops[3].immediate_magnitude = |abstract_ir|::FLOAT_OP_COUNT as u64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[3u64].immediate_magnitude = |abstract_ir|::FLOAT_OP_COUNT as u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
     // Negative twin 2: unary float conversion with stray right operand fails closed.
-    bufs.ad_ops[3].immediate_magnitude = |abstract_ir|::FLOAT_OP_MUL_F64 as u64;
-    bufs.ad_ops[2].right_value_id = 2u64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[3u64].immediate_magnitude = |abstract_ir|::FLOAT_OP_MUL_F64 as u64;
+    bufs.ad_ops[2u64].right_value_id = 2u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
     // Negative twin 3: f32 constant with upper 32 bits nonzero fails closed.
-    bufs.ad_ops[2].right_value_id = 0u64;
-    bufs.ad_ops[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F32;
-    bufs.ad_ops[1].immediate_magnitude = 0x0000_0001_3f80_0000u64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE);
-}
-
-machine expected_float_operand_type(
-    sub_op: u8
-) -> u8 {
-    let outcome: u8 = match {
-        sub_op <= |abstract_ir|::FLOAT_OP_CMP_GE_F64 ->
-            match (sub_op & 1u8) != 0u8 {
-                true -> |abstract_ir|::SCALAR_TYPE_F64,
-                false -> |abstract_ir|::SCALAR_TYPE_F32
-            },
-        sub_op == |abstract_ir|::FLOAT_OP_FROM_I32_F32 || sub_op == |abstract_ir|::FLOAT_OP_FROM_I32_F64 -> |abstract_ir|::SCALAR_TYPE_I32,
-        sub_op == |abstract_ir|::FLOAT_OP_FROM_I64_F32 || sub_op == |abstract_ir|::FLOAT_OP_FROM_I64_F64 -> |abstract_ir|::SCALAR_TYPE_I64,
-        sub_op == |abstract_ir|::FLOAT_OP_TO_I32_SAT_F32 || sub_op == |abstract_ir|::FLOAT_OP_TO_I64_SAT_F32 || sub_op == |abstract_ir|::FLOAT_OP_F32_TO_F64 ->
-            |abstract_ir|::SCALAR_TYPE_F32,
-        sub_op == |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64 || sub_op == |abstract_ir|::FLOAT_OP_TO_I64_SAT_F64 || sub_op == |abstract_ir|::FLOAT_OP_F64_TO_F32 ->
-            |abstract_ir|::SCALAR_TYPE_F64,
-        _ -> |abstract_ir|::SCALAR_TYPE_INVALID
-    };
-    outcome
+    bufs.ad_ops[2u64].right_value_id = 0u64;
+    bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F32;
+    bufs.ad_ops[1u64].immediate_magnitude = 0x0000_0001_3f80_0000u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE);
 }
 
 machine verify_scalar_float_sub_op_twins(
-    bufs: @mutable AdmitTestBufs,
+    buffers: @mutable AdmitTestBufs,
     sub_op: u8
 )
     requires sub_op <= |abstract_ir|::FLOAT_OP_COUNT
@@ -1473,7 +1084,7 @@ machine verify_scalar_float_sub_op_twins(
         false -> {},
         true -> {
             let expected_result: u8 = |abstract_ir|::float_op_result_type(sub_op);
-            let expected_operand: u8 = expected_float_operand_type(sub_op);
+            let expected_operand: u8 = |test_support|::expected_float_operand_type(sub_op);
             let wrong_operand: u8 = match expected_operand == |abstract_ir|::SCALAR_TYPE_F64 {
                 true -> |abstract_ir|::SCALAR_TYPE_F32,
                 false -> |abstract_ir|::SCALAR_TYPE_F64
@@ -1492,60 +1103,51 @@ machine verify_scalar_float_sub_op_twins(
                 false -> 2u64
             };
 
-            bufs.ad_ops[0].result_scalar_type = expected_operand;
-            bufs.ad_ops[1].result_scalar_type = expected_operand;
+            buffers.ad_ops[0u64].result_scalar_type = expected_operand;
+            buffers.ad_ops[1u64].result_scalar_type = expected_operand;
 
             // Positive twin: canonical catalog entry admits matching operand types, result type, and arity.
-            bufs.ad_fns[0].result_scalar_type = expected_result;
-            bufs.ad_ops[2] = |abstract_ir|::AdmittedOpInput {
-                operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-                result_value_id: 3u64,
-                result_scalar_type: expected_result,
-                register_class: |abstract_ir|::REG_CLASS_GPR64,
-                left_value_id: 1u64,
-                right_value_id: right_id,
-                immediate_magnitude: sub_op as u64,
-                ..
-            };
-            require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
-            require_ok(bufs.ab_operations[2].operation_kind == |abstract_ir|::ADMIT_OP_SCALAR_FLOAT && bufs.ab_operations[2].immediate_magnitude == (sub_op as u64)
-                && bufs.ab_operations[2].result_scalar_type == expected_result);
+            buffers.ad_fns[0u64].result_scalar_type = expected_result;
+            buffers.ad_ops[2u64] = |test_support|::scalar_float_op(3u64, expected_result, 1u64, right_id, sub_op);
+            |test_support|::require_ok(admit_program(buffers) == |abstract_ir|::ADMIT_OK);
+            |test_support|::require_ok(buffers.ab_operations[2u64].operation_kind == |abstract_ir|::ADMIT_OP_SCALAR_FLOAT && buffers.ab_operations[2u64].immediate_magnitude == (sub_op as u64)
+                && buffers.ab_operations[2u64].result_scalar_type == expected_result);
 
             // Negative twin 1: mismatched result scalar type fails closed via catalog signature check.
-            bufs.ad_fns[0].result_scalar_type = wrong_result;
-            bufs.ad_ops[2].result_scalar_type = wrong_result;
-            require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+            buffers.ad_fns[0u64].result_scalar_type = wrong_result;
+            buffers.ad_ops[2u64].result_scalar_type = wrong_result;
+            |test_support|::require_ok(admit_program(buffers) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
             // Negative twin 2: wrong operand arity fails closed via catalog parameter count check.
-            bufs.ad_fns[0].result_scalar_type = expected_result;
-            bufs.ad_ops[2].result_scalar_type = expected_result;
-            bufs.ad_ops[2].right_value_id = wrong_right_id;
-            require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+            buffers.ad_fns[0u64].result_scalar_type = expected_result;
+            buffers.ad_ops[2u64].result_scalar_type = expected_result;
+            buffers.ad_ops[2u64].right_value_id = wrong_right_id;
+            |test_support|::require_ok(admit_program(buffers) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
             // Negative twin 3: unsupported integer result type fails closed.
-            bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
-            bufs.ad_ops[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
-            bufs.ad_ops[2].right_value_id = right_id;
-            require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+            buffers.ad_fns[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
+            buffers.ad_ops[2u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
+            buffers.ad_ops[2u64].right_value_id = right_id;
+            |test_support|::require_ok(admit_program(buffers) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
             // Negative twin 4: mismatched left defining-op scalar type fails closed.
-            bufs.ad_fns[0].result_scalar_type = expected_result;
-            bufs.ad_ops[2].result_scalar_type = expected_result;
-            bufs.ad_ops[0].result_scalar_type = wrong_operand;
-            require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+            buffers.ad_fns[0u64].result_scalar_type = expected_result;
+            buffers.ad_ops[2u64].result_scalar_type = expected_result;
+            buffers.ad_ops[0u64].result_scalar_type = wrong_operand;
+            |test_support|::require_ok(admit_program(buffers) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
             // Negative twin 5 (binary): mismatched right defining-op scalar type fails closed.
-            bufs.ad_ops[0].result_scalar_type = expected_operand;
+            buffers.ad_ops[0u64].result_scalar_type = expected_operand;
             match is_binary {
                 true -> {
-                    bufs.ad_ops[1].result_scalar_type = wrong_operand;
-                    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
-                    bufs.ad_ops[1].result_scalar_type = expected_operand;
+                    buffers.ad_ops[1u64].result_scalar_type = wrong_operand;
+                    |test_support|::require_ok(admit_program(buffers) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+                    buffers.ad_ops[1u64].result_scalar_type = expected_operand;
                 },
                 false -> {}
             };
 
-            verify_scalar_float_sub_op_twins(bufs, sub_op + 1u8);
+            verify_scalar_float_sub_op_twins(buffers, sub_op + 1u8)
         }
     };
 }
@@ -1561,26 +1163,10 @@ public machine test_admit_scalar_float_catalog_twins(
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.operation_count = 3u64;
-    bufs.ad_blks[0].operations_len = 3u32;
-    bufs.ad_blks[0].terminator_value_id = 3u32;
-    bufs.ad_ops[0] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 1u64,
-        ..
-    };
-    bufs.ad_ops[1] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 2u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F32,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 2u64,
-        ..
-    };
+    bufs.ad_blks[0u64].operations_len = 3u32;
+    bufs.ad_blks[0u64].terminator_value_id = 3u32;
+    bufs.ad_ops[0u64] = |test_support|::const_int_op(1u64, |abstract_ir|::SCALAR_TYPE_F32, 1u64);
+    bufs.ad_ops[1u64] = |test_support|::const_int_op(2u64, |abstract_ir|::SCALAR_TYPE_F32, 2u64);
     verify_scalar_float_sub_op_twins(bufs, 0u8);
 }
 
@@ -1596,68 +1182,35 @@ public machine test_admit_scalar_float_cross_block_and_conflict_twins(
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.block_count = 2u64;
     bufs.input_program.operation_count = 3u64;
-    bufs.ad_fns[0].blocks_len = 2u64;
-    bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F64;
-    bufs.ad_blks[0].operations_start = 0u32;
-    bufs.ad_blks[0].operations_len = 2u32;
-    bufs.ad_blks[0].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
-    bufs.ad_blks[0].true_target_block = 2u64;
-    bufs.ad_blks[0].terminator_value_id = 0u32;
-    bufs.ad_blks[1] = |abstract_ir|::AdmittedBlockInput {
-        block_id: 2u64,
-        operations_start: 2u32,
-        operations_len: 1u32,
-        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
-        terminator_value_id: 3u32,
-        ..
-    };
-    bufs.ad_ops[0] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 1u64,
-        ..
-    };
-    bufs.ad_ops[1] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 2u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 2u64,
-        ..
-    };
-    bufs.ad_ops[2] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
-        result_value_id: 3u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        left_value_id: 1u64,
-        right_value_id: 2u64,
-        immediate_magnitude: |abstract_ir|::FLOAT_OP_ADD_F64 as u64,
-        ..
-    };
+    bufs.ad_fns[0u64].blocks_len = 2u64;
+    bufs.ad_fns[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F64;
+    bufs.ad_blks[0u64].operations_start = 0u32;
+    bufs.ad_blks[0u64].operations_len = 2u32;
+    bufs.ad_blks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
+    bufs.ad_blks[0u64].true_target_block = 2u64;
+    bufs.ad_blks[0u64].terminator_value_id = 0u32;
+    bufs.ad_blks[1u64] = |test_support|::return_scalar_block(2u64, 0u64, 2u32, 1u32, 3u32);
+    bufs.ad_ops[0u64] = |test_support|::const_int_op(1u64, |abstract_ir|::SCALAR_TYPE_F64, 1u64);
+    bufs.ad_ops[1u64] = |test_support|::const_int_op(2u64, |abstract_ir|::SCALAR_TYPE_F64, 2u64);
+    bufs.ad_ops[2u64] = |test_support|::scalar_float_op(3u64, |abstract_ir|::SCALAR_TYPE_F64, 1u64, 2u64, |abstract_ir|::FLOAT_OP_ADD_F64);
     // Positive twin 1: matching cross-block F64 operands admit.
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
 
     // Positive twin 2: untracked parameter value id (99) is soundly permitted.
-    bufs.ad_ops[2].left_value_id = 99u64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    bufs.ad_ops[2u64].left_value_id = 99u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
 
     // Negative twin 1: cross-block F32 operand feeding ADD_F64 fails closed.
-    bufs.ad_ops[2].left_value_id = 1u64;
-    bufs.ad_ops[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F32;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[2u64].left_value_id = 1u64;
+    bufs.ad_ops[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F32;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
     // Negative twin 2: conflicting duplicate defining ops for value id 1 fail closed.
-    bufs.ad_ops[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F64;
-    bufs.ad_ops[1].result_value_id = 1u64;
-    bufs.ad_ops[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
-    bufs.ad_ops[2].right_value_id = 99u64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F64;
+    bufs.ad_ops[1u64].result_value_id = 1u64;
+    bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
+    bufs.ad_ops[2u64].right_value_id = 99u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 }
 
 // `resolve_declaration` rejects invalid custody boundary/execution kinds, and
@@ -1671,28 +1224,12 @@ public machine test_admit_custody_kinds_and_bitwise_not_twins(
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.operation_count = 3u64;
-    bufs.ad_blks[0].operations_len = 3u32;
-    bufs.ad_blks[0].terminator_value_id = 3u32;
-    bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
-    bufs.ad_ops[0] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 1u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 7u64,
-        ..
-    };
-    bufs.ad_ops[1] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-        result_value_id: 2u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-        register_class: |abstract_ir|::REG_CLASS_GPR64,
-        has_immediate: true,
-        immediate_magnitude: 3u64,
-        ..
-    };
-    bufs.ad_ops[2] = |abstract_ir|::AdmittedOpInput {
+    bufs.ad_blks[0u64].operations_len = 3u32;
+    bufs.ad_blks[0u64].terminator_value_id = 3u32;
+    bufs.ad_fns[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_ops[0u64] = |test_support|::const_int_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 7u64);
+    bufs.ad_ops[1u64] = |test_support|::const_int_op(2u64, |abstract_ir|::SCALAR_TYPE_U64, 3u64);
+    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_BIT_AND,
         result_value_id: 3u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -1702,176 +1239,51 @@ public machine test_admit_custody_kinds_and_bitwise_not_twins(
         ..
     };
     // Positive twin 1: valid register-register BIT_AND on U64.
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
 
     // Positive twin 2: valid register-immediate BIT_AND on U64 (AArch64 logical imm form).
-    bufs.ad_ops[2].right_value_id = 0u64;
-    bufs.ad_ops[2].has_immediate = true;
-    bufs.ad_ops[2].immediate_magnitude = 255u64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    bufs.ad_ops[2u64].right_value_id = 0u64;
+    bufs.ad_ops[2u64].has_immediate = true;
+    bufs.ad_ops[2u64].immediate_magnitude = 255u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
 
     // Negative twin 1: both immediate and right_value_id fails closed.
-    bufs.ad_ops[2].right_value_id = 2u64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[2u64].right_value_id = 2u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
     // Negative twin 2: non-integer BIT_AND result fails closed.
-    bufs.ad_ops[2].has_immediate = false;
-    bufs.ad_ops[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F64;
-    bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[2u64].has_immediate = false;
+    bufs.ad_ops[2u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F64;
+    bufs.ad_fns[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
     // Negative twin 3: BIT_AND missing left_value_id fails closed.
-    bufs.ad_ops[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
-    bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
-    bufs.ad_ops[2].left_value_id = 0u64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[2u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_fns[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.ad_ops[2u64].left_value_id = 0u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
     // Negative twin 4: ADMIT_OP_NOT missing left_value_id fails closed.
-    bufs.ad_ops[2].operation_kind = |abstract_ir|::ADMIT_OP_NOT;
-    bufs.ad_ops[2].right_value_id = 0u64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.ad_ops[2u64].operation_kind = |abstract_ir|::ADMIT_OP_NOT;
+    bufs.ad_ops[2u64].right_value_id = 0u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
     // Positive twin 3: ADMIT_OP_NOT with valid left_value_id admits.
-    bufs.ad_ops[2].left_value_id = 1u64;
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
+    bufs.ad_ops[2u64].left_value_id = 1u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK);
 
     // Negative twins 5 & 6: invalid custody boundary_kind and execution_kind fail closed.
-    bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
-        custody: |abstract_ir|::AdmittedEntryCustodyInput {
-            custody_kind: |entry_admit|::CUSTODY_TOOLCHAIN,
-            custody_package_id: 0u32,
-            trait_has_package: false,
-            trait_package_id: 0u32,
-            slot_has_boundary_schema: true,
-            slot_boundary_schema_id: 10u32,
-            trait_name_id: 10u32,
-            boundary_kind: 99u64,
-            execution_kind: |target_supply|::EXECUTION_KIND_PROVIDER,
-            semantic_declaration_hash: 111u64,
-            machine_identity_hash: 222u64,
-            callable_identity_hash: 333u64
-        },
-        policy: |abstract_ir|::AdmittedCallingPolicyInput {
-            has_declaration: true,
-            declaration_identifier: 42u64,
-            instance_count: 1u64,
-            declared_default_eligible: true,
-            abi_identifier: 7u64,
-            declaring_application_identifier: 100u64,
-            owner_application_identifier: 100u64,
-            has_owner_filter: false,
-            binding_kind: |call_plans|::BINDING_IMPORT,
-            entry_control: |call_plans|::CTRL_CALL_RETURN,
-            syscall_immediate: 0u32,
-            settled_count: 1u64,
-            settled_abi_0: 7u64,
-            settled_target_0: (|abstract_ir|::TARGET_ARCH_X86_64 as u64) + 1u64,
-            settled_owner_0: 100u64,
-            settled_app_0: 501u64,
-            settled_abi_1: 0u64,
-            settled_target_1: 0u64,
-            settled_owner_1: 0u64,
-            settled_app_1: 0u64,
-            policy_instance_count: 0u64,
-            policy_declaring_app_0: 0u64
-        }
-    };
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA);
+    let base_custody: |abstract_ir|::AdmittedEntryCustodyInput = |test_support|::default_entry_custody();
+    let base_policy: |abstract_ir|::AdmittedCallingPolicyInput = |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_X86_64);
+    mutable invalid_custody: |abstract_ir|::AdmittedEntryCustodyInput = base_custody;
+    invalid_custody.boundary_kind = 99u64;
+    bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: invalid_custody, policy: base_policy };
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA);
 
-    bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
-        custody: |abstract_ir|::AdmittedEntryCustodyInput {
-            custody_kind: |entry_admit|::CUSTODY_TOOLCHAIN,
-            custody_package_id: 0u32,
-            trait_has_package: false,
-            trait_package_id: 0u32,
-            slot_has_boundary_schema: true,
-            slot_boundary_schema_id: 10u32,
-            trait_name_id: 10u32,
-            boundary_kind: |target_supply|::BOUNDARY_KIND_MACHINE,
-            execution_kind: 19u64,
-            semantic_declaration_hash: 111u64,
-            machine_identity_hash: 222u64,
-            callable_identity_hash: 333u64
-        },
-        policy: |abstract_ir|::AdmittedCallingPolicyInput {
-            has_declaration: true,
-            declaration_identifier: 42u64,
-            instance_count: 1u64,
-            declared_default_eligible: true,
-            abi_identifier: 7u64,
-            declaring_application_identifier: 100u64,
-            owner_application_identifier: 100u64,
-            has_owner_filter: false,
-            binding_kind: |call_plans|::BINDING_IMPORT,
-            entry_control: |call_plans|::CTRL_CALL_RETURN,
-            syscall_immediate: 0u32,
-            settled_count: 1u64,
-            settled_abi_0: 7u64,
-            settled_target_0: (|abstract_ir|::TARGET_ARCH_X86_64 as u64) + 1u64,
-            settled_owner_0: 100u64,
-            settled_app_0: 501u64,
-            settled_abi_1: 0u64,
-            settled_target_1: 0u64,
-            settled_owner_1: 0u64,
-            settled_app_1: 0u64,
-            policy_instance_count: 0u64,
-            policy_declaring_app_0: 0u64
-        }
-    };
-    require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA);
-}
-
-machine seed_many_return_functions(
-    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
-    count: u64,
-    index: u64
-)
-    requires index <= count && count <= ad_fns.length && count <= ad_blks.length && count <= ad_ops.length && count <= 4294967295u64
-    terminates by count - index
-{
-    match index < count {
-        false -> {},
-        true -> {
-            ad_fns[index] = |abstract_ir|::AdmittedFunctionInput {
-                machine_id: index + 1u64,
-                entry_block_id: 1u64,
-                assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-                parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
-                result_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
-                result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-                blocks_start: index,
-                blocks_len: 1u64,
-                ..
-            };
-            ad_blks[index] = |abstract_ir|::AdmittedBlockInput {
-                block_id: 1u64,
-                scalar_param_count: 0u64,
-                structural_param_count: 0u64,
-                operations_start: index as u32,
-                operations_len: 1u32,
-                terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-                terminator_value_id: 1u32,
-                terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
-                true_target_block: 0u64,
-                false_target_block: 0u64,
-                scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
-                edge_structural_arg_count: 0u32,
-                ..
-            };
-            ad_ops[index] = |abstract_ir|::AdmittedOpInput {
-                operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-                result_value_id: 1u64,
-                result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-                register_class: |abstract_ir|::REG_CLASS_GPR64,
-                has_immediate: true,
-                immediate_magnitude: index,
-                ..
-            };
-            seed_many_return_functions(ad_fns, ad_blks, ad_ops, count, index + 1u64);
-        }
-    };
+    invalid_custody = base_custody;
+    invalid_custody.execution_kind = 19u64;
+    bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: invalid_custody, policy: base_policy };
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA);
 }
 
 public machine test_admits_dynamic_slice_capacities_below_and_above_nominal_caps(
@@ -1881,21 +1293,10 @@ public machine test_admits_dynamic_slice_capacities_below_and_above_nominal_caps
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    seed_valid_input(
-        @mutable bufs.input_program,
-        @mutable bufs.ad_types[..],
-        @mutable bufs.ad_bindings[..],
-        @mutable bufs.ad_args[..],
-        @mutable bufs.ad_ev_idx[..],
-        @mutable bufs.ad_ev_rows[..],
-        @mutable bufs.ad_fns[..],
-        @mutable bufs.ad_blks[..],
-        @mutable bufs.ad_ops[..],
-        |abstract_ir|::TARGET_ARCH_X86_64
-    );
+    seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
 
     // Positive twin 1: dynamically sized slices smaller than nominal MAX_ABSTRACT_* admit cleanly.
-    let small_admit: u32 = |stage00|::admit_native_inputs_to_abstract_operations(
+    let small_admit: u32 = |admit_pipeline|::admit_native_inputs_to_abstract_operations(
         @bufs.input_program,
         @bufs.ad_types[..64u64],
         @bufs.ad_bindings[..8u64],
@@ -1915,12 +1316,12 @@ public machine test_admits_dynamic_slice_capacities_below_and_above_nominal_caps
         @mutable bufs.ab_facts[..8u64],
         @mutable bufs.ab_types[..64u64]
     );
-    require_ok(small_admit == |abstract_ir|::ADMIT_OK);
+    |test_support|::require_ok(small_admit == |abstract_ir|::ADMIT_OK);
 
     // Negative twin: live function_count exceeding backing slice length fails closed.
     bufs.input_program.function_count = 5u64;
     mutable batch: |abstract_ir|::AbstractBatchProgram;
-    let over_cap: u32 = |stage00|::validate_input_for_batches(
+    let over_capacity: u32 = |admit_pipeline|::validate_input_for_batches(
         @bufs.input_program,
         @bufs.ad_types[..64u64],
         @bufs.ad_bindings[..8u64],
@@ -1932,11 +1333,10 @@ public machine test_admits_dynamic_slice_capacities_below_and_above_nominal_caps
         @bufs.ad_ops[..8u64],
         @mutable batch
     );
-    require_ok(over_cap == |abstract_ir|::ADMIT_REFUSAL_CAPACITY);
+    |test_support|::require_ok(over_capacity == |abstract_ir|::ADMIT_REFUSAL_CAPACITY);
 
     // Positive twin 2: slices larger than legacy 32K/49K/8K caps (40000 functions/blocks,
-    // 60000 ops, 16384 evidence rows) with dynamic probe sizing (1025 functions -> 4096 slots)
-    // and live block/op spans indexed past 32768 blocks and 49152 operations.
+    // 60000 ops, 16384 evidence rows) with dynamic probe sizing (1025 functions -> 4096 slots).
     let live_count: u64 = 1025u64;
     let high_block: u64 = 35000u64;
     let high_op: u64 = 52000u64;
@@ -1944,95 +1344,73 @@ public machine test_admits_dynamic_slice_capacities_below_and_above_nominal_caps
         |dynamic_buffer|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as fns_raw } -> {
-            mutable fns_buf: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedFunctionInput> = move fns_raw;
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as functions_raw } -> {
+            mutable functions_buffer: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedFunctionInput> = move functions_raw;
             match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AdmittedBlockInput>(40000u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move fns_buf);
+                    |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move functions_buffer);
                     crash Trap;
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as blks_raw } -> {
-                    mutable blks_buf: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedBlockInput> = move blks_raw;
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as blocks_raw } -> {
+                    mutable blocks_buffer: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedBlockInput> = move blocks_raw;
                     match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AdmittedOpInput>(60000u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blks_buf);
-                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move fns_buf);
+                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blocks_buffer);
+                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move functions_buffer);
                             crash Trap;
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ops_raw } -> {
-                            mutable ops_buf: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedOpInput> = move ops_raw;
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as operations_raw } -> {
+                            mutable operations_buffer: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedOpInput> = move operations_raw;
                             match |dynamic_buffer|::allocate_zeroed::<u32>(60000u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move ops_buf);
-                                    |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blks_buf);
-                                    |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move fns_buf);
+                                    |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move operations_buffer);
+                                    |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blocks_buffer);
+                                    |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move functions_buffer);
                                     crash Trap;
                                 },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as ev_idx_raw } -> {
-                                    mutable ev_idx_buf: |dynamic_buffer|::DynamicBuffer<u32> = move ev_idx_raw;
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as evidence_index_raw } -> {
+                                    mutable evidence_index_buffer: |dynamic_buffer|::DynamicBuffer<u32> = move evidence_index_raw;
                                     match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::IntegerEvidence>(16384u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<u32>(move ev_idx_buf);
-                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move ops_buf);
-                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blks_buf);
-                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move fns_buf);
+                                            |dynamic_buffer|::release::<u32>(move evidence_index_buffer);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move operations_buffer);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blocks_buffer);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move functions_buffer);
                                             crash Trap;
                                         },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ev_rows_raw } -> {
-                                            mutable ev_rows_buf: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::IntegerEvidence> = move ev_rows_raw;
-                                            let fns_sl: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable fns_buf);
-                                            let blks_sl: @mutable [|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable blks_buf);
-                                            let ops_sl: @mutable [|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable ops_buf);
-                                            seed_many_return_functions(fns_sl, blks_sl, ops_sl, live_count, 0u64);
-                                            fns_sl[1024u64].blocks_start = high_block;
-                                            blks_sl[high_block] = |abstract_ir|::AdmittedBlockInput {
-                                                block_id: 1u64,
-                                                scalar_param_count: 0u64,
-                                                structural_param_count: 0u64,
-                                                operations_start: high_op as u32,
-                                                operations_len: 1u32,
-                                                terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-                                                terminator_value_id: 1u32,
-                                                terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
-                                                true_target_block: 0u64,
-                                                false_target_block: 0u64,
-                                                scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
-                                                edge_structural_arg_count: 0u32,
-                                                ..
-                                            };
-                                            ops_sl[high_op] = |abstract_ir|::AdmittedOpInput {
-                                                operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-                                                result_value_id: 1u64,
-                                                result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-                                                register_class: |abstract_ir|::REG_CLASS_GPR64,
-                                                has_immediate: true,
-                                                immediate_magnitude: 777u64,
-                                                ..
-                                            };
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as evidence_rows_raw } -> {
+                                            mutable evidence_rows_buffer: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::IntegerEvidence> = move evidence_rows_raw;
+                                            let functions_slice: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable functions_buffer);
+                                            let blocks_slice: @mutable [|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable blocks_buffer);
+                                            let operations_slice: @mutable [|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable operations_buffer);
+                                            |test_support|::seed_many_return_functions(functions_slice, blocks_slice, operations_slice, live_count, 0u64);
+                                            functions_slice[1024u64].blocks_start = high_block;
+                                            blocks_slice[high_block] = |test_support|::return_scalar_block(1u64, 0u64, high_op as u32, 1u32, 1u32);
+                                            operations_slice[high_op] = |test_support|::const_int_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 777u64);
                                             bufs.input_program.function_count = live_count;
                                             bufs.input_program.block_count = high_block + 1u64;
                                             bufs.input_program.operation_count = high_op + 1u64;
                                             bufs.input_program.bindings.count = 0u64;
                                             bufs.input_program.arguments.count = 0u64;
                                             bufs.input_program.evidence_count = 0u64;
-                                            let wide_status: u32 = |stage00|::validate_input_for_batches(
+                                            let wide_status: u32 = |admit_pipeline|::validate_input_for_batches(
                                                 @bufs.input_program,
                                                 @bufs.ad_types[..],
                                                 @bufs.ad_bindings[..],
                                                 @bufs.ad_args[..],
-                                                |dynamic_buffer|::as_slice::<u32>(@ev_idx_buf),
-                                                |dynamic_buffer|::as_slice::<|abstract_ir|::IntegerEvidence>(@ev_rows_buf),
-                                                @fns_sl[..],
-                                                @blks_sl[..],
-                                                @ops_sl[..],
+                                                |dynamic_buffer|::as_slice::<u32>(@evidence_index_buffer),
+                                                |dynamic_buffer|::as_slice::<|abstract_ir|::IntegerEvidence>(@evidence_rows_buffer),
+                                                @functions_slice[..],
+                                                @blocks_slice[..],
+                                                @operations_slice[..],
                                                 @mutable batch
                                             );
-                                            |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move ev_rows_buf);
-                                            |dynamic_buffer|::release::<u32>(move ev_idx_buf);
-                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move ops_buf);
-                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blks_buf);
-                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move fns_buf);
-                                            require_ok(wide_status == |abstract_ir|::ADMIT_OK);
+                                            |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move evidence_rows_buffer);
+                                            |dynamic_buffer|::release::<u32>(move evidence_index_buffer);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move operations_buffer);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blocks_buffer);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move functions_buffer);
+                                            |test_support|::require_ok(wide_status == |abstract_ir|::ADMIT_OK);
                                         }
                                     };
                                 }
@@ -2056,43 +1434,48 @@ public machine test_integer_evidence_index_scales_past_u16_ceiling(
         |dynamic_buffer|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as ev_idx_raw } -> {
-            mutable ev_idx_buf: |dynamic_buffer|::DynamicBuffer<u32> = move ev_idx_raw;
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as evidence_index_raw } -> {
+            mutable evidence_index_buffer: |dynamic_buffer|::DynamicBuffer<u32> = move evidence_index_raw;
             match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::IntegerEvidence>(70000u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u32>(move ev_idx_buf);
+                    |dynamic_buffer|::release::<u32>(move evidence_index_buffer);
                     crash Trap;
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as ev_rows_raw } -> {
-                    mutable ev_rows_buf: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::IntegerEvidence> = move ev_rows_raw;
-                    let ev_idx_sl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable ev_idx_buf);
-                    let ev_rows_sl: @mutable [|abstract_ir|::IntegerEvidence] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable ev_rows_buf);
-                    require_ok(ev_idx_sl.length >= 4u64 && ev_rows_sl.length >= 70000u64);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as evidence_rows_raw } -> {
+                    mutable evidence_rows_buffer: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::IntegerEvidence> = move evidence_rows_raw;
+                    let evidence_index_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable evidence_index_buffer);
+                    let evidence_rows_slice: @mutable [|abstract_ir|::IntegerEvidence] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable evidence_rows_buffer);
+                    |test_support|::require_ok(evidence_index_slice.length >= 4u64 && evidence_rows_slice.length >= 70000u64);
 
                     // Positive twin: set, get, and copy integer evidence past the legacy 65535 `u16` limit.
-                    mutable src_program: |abstract_ir|::AdmittedNativeInputProgram;
-                    src_program.evidence_count = 65536u64;
-                    mutable high_ev: |abstract_ir|::IntegerEvidence;
-                    high_ev.proof_bundle_fp[0u64] = 0x5au8;
-                    high_ev.identity[0u64] = 0xa5u8;
-                    require_ok(|abstract_ir|::set_integer_evidence(@mutable src_program, ev_idx_sl, ev_rows_sl, 2u64, high_ev));
-                    require_ok(src_program.evidence_count == 65537u64);
-                    require_ok(ev_idx_sl[2u64] == 65537u32);
+                    mutable source_program: |abstract_ir|::AdmittedNativeInputProgram;
+                    source_program.evidence_count = 65536u64;
+                    mutable high_evidence: |abstract_ir|::IntegerEvidence;
+                    high_evidence.proof_bundle_fp[0u64] = 0x5au8;
+                    high_evidence.identity[0u64] = 0xa5u8;
+                    |test_support|::require_ok(|abstract_ir|::set_integer_evidence(
+                        @mutable source_program,
+                        evidence_index_slice,
+                        evidence_rows_slice,
+                        2u64,
+                        high_evidence
+                    ));
+                    |test_support|::require_ok(source_program.evidence_count == 65537u64 && evidence_index_slice[2u64] == 65537u32);
 
                     let fetched: |abstract_ir|::IntegerEvidence = |abstract_ir|::get_integer_evidence(
-                        @ev_idx_sl[..],
-                        @ev_rows_sl[..],
-                        src_program.evidence_count,
+                        @evidence_index_slice[..],
+                        @evidence_rows_slice[..],
+                        source_program.evidence_count,
                         2u64
                     );
-                    require_ok(fetched.proof_bundle_fp[0u64] == 0x5au8 && fetched.identity[0u64] == 0xa5u8);
+                    |test_support|::require_ok(fetched.proof_bundle_fp[0u64] == 0x5au8 && fetched.identity[0u64] == 0xa5u8);
 
                     bufs.input_program.evidence_count = 0u64;
                     bufs.ad_ev_idx[0u64] = |abstract_ir|::NO_INTEGER_EVIDENCE;
-                    require_ok(|abstract_ir|::copy_integer_evidence(
-                        @ev_idx_sl[..],
-                        @ev_rows_sl[..],
-                        src_program.evidence_count,
+                    |test_support|::require_ok(|abstract_ir|::copy_integer_evidence(
+                        @evidence_index_slice[..],
+                        @evidence_rows_slice[..],
+                        source_program.evidence_count,
                         2u64,
                         @mutable bufs.input_program,
                         @mutable bufs.ad_ev_idx[..],
@@ -2105,29 +1488,29 @@ public machine test_integer_evidence_index_scales_past_u16_ceiling(
                         bufs.input_program.evidence_count,
                         0u64
                     );
-                    require_ok(copied.proof_bundle_fp[0u64] == 0x5au8 && copied.identity[0u64] == 0xa5u8);
+                    |test_support|::require_ok(copied.proof_bundle_fp[0u64] == 0x5au8 && copied.identity[0u64] == 0xa5u8);
 
                     // Negative twins: absent sentinel (`0u32`), out-of-range index, and saturated count fail closed.
                     let absent: |abstract_ir|::IntegerEvidence = |abstract_ir|::get_integer_evidence(
-                        @ev_idx_sl[..],
-                        @ev_rows_sl[..],
-                        src_program.evidence_count,
+                        @evidence_index_slice[..],
+                        @evidence_rows_slice[..],
+                        source_program.evidence_count,
                         0u64
                     );
-                    require_ok(absent.proof_bundle_fp[0u64] == 0u8 && absent.identity[0u64] == 0u8);
+                    |test_support|::require_ok(absent.proof_bundle_fp[0u64] == 0u8 && absent.identity[0u64] == 0u8);
 
-                    ev_idx_sl[1u64] = 99999u32;
-                    let oob: |abstract_ir|::IntegerEvidence = |abstract_ir|::get_integer_evidence(
-                        @ev_idx_sl[..],
-                        @ev_rows_sl[..],
-                        src_program.evidence_count,
+                    evidence_index_slice[1u64] = 99999u32;
+                    let out_of_bounds: |abstract_ir|::IntegerEvidence = |abstract_ir|::get_integer_evidence(
+                        @evidence_index_slice[..],
+                        @evidence_rows_slice[..],
+                        source_program.evidence_count,
                         1u64
                     );
-                    require_ok(oob.proof_bundle_fp[0u64] == 0u8 && oob.identity[0u64] == 0u8);
-                    require_ok(!|abstract_ir|::copy_integer_evidence(
-                        @ev_idx_sl[..],
-                        @ev_rows_sl[..],
-                        src_program.evidence_count,
+                    |test_support|::require_ok(out_of_bounds.proof_bundle_fp[0u64] == 0u8 && out_of_bounds.identity[0u64] == 0u8);
+                    |test_support|::require_ok(!|abstract_ir|::copy_integer_evidence(
+                        @evidence_index_slice[..],
+                        @evidence_rows_slice[..],
+                        source_program.evidence_count,
                         1u64,
                         @mutable bufs.input_program,
                         @mutable bufs.ad_ev_idx[..],
@@ -2135,13 +1518,25 @@ public machine test_integer_evidence_index_scales_past_u16_ceiling(
                         1u64
                     ));
 
-                    src_program.evidence_count = 70000u64;
-                    require_ok(!|abstract_ir|::set_integer_evidence(@mutable src_program, ev_idx_sl, ev_rows_sl, 3u64, high_ev));
-                    src_program.evidence_count = |abstract_ir|::INTEGER_EVIDENCE_ROWS_U32_LIMIT;
-                    require_ok(!|abstract_ir|::set_integer_evidence(@mutable src_program, ev_idx_sl, ev_rows_sl, 3u64, high_ev));
+                    source_program.evidence_count = 70000u64;
+                    |test_support|::require_ok(!|abstract_ir|::set_integer_evidence(
+                        @mutable source_program,
+                        evidence_index_slice,
+                        evidence_rows_slice,
+                        3u64,
+                        high_evidence
+                    ));
+                    source_program.evidence_count = |abstract_ir|::INTEGER_EVIDENCE_ROWS_U32_LIMIT;
+                    |test_support|::require_ok(!|abstract_ir|::set_integer_evidence(
+                        @mutable source_program,
+                        evidence_index_slice,
+                        evidence_rows_slice,
+                        3u64,
+                        high_evidence
+                    ));
 
-                    |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move ev_rows_buf);
-                    |dynamic_buffer|::release::<u32>(move ev_idx_buf);
+                    |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move evidence_rows_buffer);
+                    |dynamic_buffer|::release::<u32>(move evidence_index_buffer);
                 }
             };
         }
@@ -2155,19 +1550,19 @@ public machine test_external_import_table_exceeds_legacy_32_cap(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let _unused_bufs: @AdmitTestBufs = bufs;
-    // Positive twin 1: Dynamic ExternalImportStorage scales past ALL THREE legacy caps:
-    // - 140 imports (> legacy MAX_EXTERNAL_IMPORTS = 128)
-    // - 10,080 name bytes (> legacy MAX_EXTERNAL_IMPORT_BYTES = 8,192)
-    // - 12 parameter kinds (> legacy MAX_EXTERNAL_PARAMS = 8)
+    let _unused_buffers: @AdmitTestBufs = bufs;
+    // Positive twin 1: Dynamic ExternalImportStorage scales past all three legacy caps:
+    // - 140 imports (> legacy 128)
+    // - 10,080 name bytes (> legacy 8,192)
+    // - 12 parameter kinds (> legacy 8)
     match |external_imports|::allocate_external_import_storage() {
         |external_imports|::ExternalImportStorageOutcome::Failed -> {
-            require_ok(false);
+            |test_support|::require_ok(false);
         },
         |external_imports|::ExternalImportStorageOutcome::Ok { storage as raw_storage } -> {
             mutable storage: |external_imports|::ExternalImportStorage = move raw_storage;
             let library_name: [u8; 12] = "kernel32.dll";
-            let long_sym: [u8; 60] = "Win32SelfHostImportNameExceedingOld128CountAnd8KiBNamePool01";
+            let long_symbol: [u8; 60] = "Win32SelfHostImportNameExceedingOld128CountAnd8KiBNamePool01";
             let twelve_params: [u8; 12] = [
                 |publication|::EXTERNAL_PARAM_SCALAR,
                 |publication|::EXTERNAL_PARAM_POINTER,
@@ -2182,19 +1577,19 @@ public machine test_external_import_table_exceeds_legacy_32_cap(
                 |publication|::EXTERNAL_PARAM_POINTER,
                 |publication|::EXTERNAL_PARAM_SCALAR
             ];
-            let ok_add: bool8 = append_many_dynamic(@mutable storage, 1000u64, 140u64, @twelve_params[..], @library_name[..], @long_sym[..]);
-            let ok_counts: bool8 = storage.table.count == 140u64 && storage.table.name_len == 10080u64 && storage.table.param_len == 1680u64;
-            let ok_exit: bool8 = |external_imports|::complete_imports_dynamic(@mutable storage, |targets|::PROFILE_WINDOWS_X64, true);
-            let ok_after_exit: bool8 = storage.table.count == 141u64 && storage.table.has_process_exit && storage.table.process_exit_import_index == 140u64;
+            let appended_all: bool8 = append_many_dynamic(@mutable storage, 1000u64, 140u64, @twelve_params[..], @library_name[..], @long_symbol[..]);
+            let counts_ok: bool8 = storage.table.count == 140u64 && storage.table.name_len == 10080u64 && storage.table.param_len == 1680u64;
+            let completed_exit: bool8 = |external_imports|::complete_imports_dynamic(@mutable storage, |target_profile|::PROFILE_WINDOWS_X64, true);
+            let after_exit_ok: bool8 = storage.table.count == 141u64 && storage.table.has_process_exit && storage.table.process_exit_import_index == 140u64;
             let found_last: u64 = |publication|::find_external_import_by_boundary(@storage.table, |external_imports|::storage_entries(@storage), 1139u64);
-            let ok1: bool8 = ok_add && ok_counts && ok_exit && ok_after_exit && found_last == 139u64;
-            let fp_orig: [u64; 2] = |publication|::external_imports_fingerprint(
+            let positive_ok: bool8 = appended_all && counts_ok && completed_exit && after_exit_ok && found_last == 139u64;
+            let original_fingerprint: [u64; 2] = |publication|::external_imports_fingerprint(
                 @storage.table,
                 |external_imports|::storage_entries(@storage),
                 |external_imports|::storage_names(@storage),
                 |external_imports|::storage_params(@storage)
             );
-            let ok_clone: bool8 = match |external_imports|::clone_external_import_storage(@storage) {
+            let clone_ok: bool8 = match |external_imports|::clone_external_import_storage(@storage) {
                 |external_imports|::ExternalImportStorageOutcome::Failed -> false,
                 |external_imports|::ExternalImportStorageOutcome::Ok { storage as cloned } -> {
                     let same: bool8 = |publication|::same_imports(
@@ -2207,44 +1602,44 @@ public machine test_external_import_table_exceeds_legacy_32_cap(
                         |external_imports|::storage_names(@cloned),
                         |external_imports|::storage_params(@cloned)
                     );
-                    let fp_clone: [u64; 2] = |publication|::external_imports_fingerprint(
+                    let cloned_fingerprint: [u64; 2] = |publication|::external_imports_fingerprint(
                         @cloned.table,
                         |external_imports|::storage_entries(@cloned),
                         |external_imports|::storage_names(@cloned),
                         |external_imports|::storage_params(@cloned)
                     );
                     |external_imports|::release_external_import_storage(move cloned);
-                    same && fp_orig[0] == fp_clone[0] && fp_orig[1] == fp_clone[1]
+                    same && original_fingerprint[0u64] == cloned_fingerprint[0u64] && original_fingerprint[1u64] == cloned_fingerprint[1u64]
                 }
             };
 
             // Negative twin 1: duplicate boundary_id fails closed without mutating counts.
-            mutable dup_spec: |publication|::ExternalImportEntry;
-            dup_spec.boundary_id = 1000u64;
-            let dup_accepted: bool8 = |external_imports|::append_import_dynamic(
+            mutable duplicate_spec: |publication|::ExternalImportEntry;
+            duplicate_spec.boundary_id = 1000u64;
+            let duplicate_accepted: bool8 = |external_imports|::append_import_dynamic(
                 @mutable storage,
-                dup_spec,
+                duplicate_spec,
                 @twelve_params[..],
                 @library_name[..],
-                @long_sym[..]
+                @long_symbol[..]
             );
-            let ok_dup: bool8 = !dup_accepted && storage.table.count == 141u64 && storage.table.name_len == 10080u64 + 23u64;
+            let duplicate_refused: bool8 = !duplicate_accepted && storage.table.count == 141u64 && storage.table.name_len == 10080u64 + 23u64;
 
             // Negative twin 2: invalid param kind (4u8) fails closed without mutating counts.
-            mutable bad_kind_spec: |publication|::ExternalImportEntry;
-            bad_kind_spec.boundary_id = 9999u64;
-            let bad_params: [u8; 1] = [4u8];
-            let bad_accepted: bool8 = |external_imports|::append_import_dynamic(
+            mutable invalid_kind_spec: |publication|::ExternalImportEntry;
+            invalid_kind_spec.boundary_id = 9999u64;
+            let invalid_params: [u8; 1] = [4u8];
+            let invalid_accepted: bool8 = |external_imports|::append_import_dynamic(
                 @mutable storage,
-                bad_kind_spec,
-                @bad_params[..],
+                invalid_kind_spec,
+                @invalid_params[..],
                 @library_name[..],
-                @long_sym[..]
+                @long_symbol[..]
             );
-            let ok_bad: bool8 = !bad_accepted && storage.table.count == 141u64;
+            let invalid_refused: bool8 = !invalid_accepted && storage.table.count == 141u64;
 
             |external_imports|::release_external_import_storage(move storage);
-            require_ok(ok1 && ok_clone && ok_dup && ok_bad);
+            |test_support|::require_ok(positive_ok && clone_ok && duplicate_refused && invalid_refused);
         }
     };
 
@@ -2254,38 +1649,38 @@ public machine test_external_import_table_exceeds_legacy_32_cap(
     mutable tiny_entries: [|publication|::ExternalImportEntry; 1];
     mutable tiny_names: [u8; 10];
     mutable tiny_params: [u8; 2];
-    let ok_params: [u8; 2] = [
+    let valid_params: [u8; 2] = [
         |publication|::EXTERNAL_PARAM_SCALAR,
         |publication|::EXTERNAL_PARAM_POINTER
     ];
-    let short_lib: [u8; 5] = "k.dll";
-    let short_sym: [u8; 2] = "fn";
-    mutable spec1: |publication|::ExternalImportEntry;
-    spec1.boundary_id = 2001u64;
-    require_ok(|external_imports|::append_import(
+    let short_library: [u8; 5] = "k.dll";
+    let short_symbol: [u8; 2] = "fn";
+    mutable first_spec: |publication|::ExternalImportEntry;
+    first_spec.boundary_id = 2001u64;
+    |test_support|::require_ok(|external_imports|::append_import(
         @mutable table,
         @mutable tiny_entries[..],
         @mutable tiny_names[..],
         @mutable tiny_params[..],
-        spec1,
-        @ok_params[..],
-        @short_lib[..],
-        @short_sym[..]
+        first_spec,
+        @valid_params[..],
+        @short_library[..],
+        @short_symbol[..]
     ));
-    require_ok(table.count == 1u64 && table.name_len == 7u64 && table.param_len == 2u64);
-    mutable spec2: |publication|::ExternalImportEntry;
-    spec2.boundary_id = 2002u64;
-    require_ok(!|external_imports|::append_import(
+    |test_support|::require_ok(table.count == 1u64 && table.name_len == 7u64 && table.param_len == 2u64);
+    mutable second_spec: |publication|::ExternalImportEntry;
+    second_spec.boundary_id = 2002u64;
+    |test_support|::require_ok(!|external_imports|::append_import(
         @mutable table,
         @mutable tiny_entries[..],
         @mutable tiny_names[..],
         @mutable tiny_params[..],
-        spec2,
-        @ok_params[..],
-        @short_lib[..],
-        @short_sym[..]
+        second_spec,
+        @valid_params[..],
+        @short_library[..],
+        @short_symbol[..]
     ));
-    require_ok(table.count == 1u64 && table.name_len == 7u64 && table.param_len == 2u64);
+    |test_support|::require_ok(table.count == 1u64 && table.name_len == 7u64 && table.param_len == 2u64);
 
     machine append_many_dynamic(
         storage: @mutable |external_imports|::ExternalImportStorage,
