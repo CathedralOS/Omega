@@ -123,7 +123,7 @@ pub enum OnlineProofRule {
 
 impl OnlineProofRule {
     #[inline]
-    fn child_count(&self) -> Result<usize, ProofError> {
+    pub fn child_count(&self) -> Result<usize, ProofError> {
         match self {
             Self::Primitive(_)
             | Self::SemanticAxiom { .. }
@@ -188,8 +188,16 @@ pub trait OnlineProofStream {
     const NEEDS_CHILD_CONCLUSIONS: bool = true;
 
     /// Scheduling hint only. Admission recomputes the theory from the actual chunk.
-    fn integer_theory_bucket(goal:&Proposition, assumptions:&[Proposition], axioms:&[Proposition])->u8 where Self:Sized {
-        required_integer_theory_tier_for_premises(goal, assumptions, axioms).map_or(0,|tier|tier as u8+1)
+    fn integer_theory_bucket(
+        goal: &Proposition,
+        assumptions: &[Proposition],
+        axioms: &[Proposition],
+    ) -> u8
+    where
+        Self: Sized,
+    {
+        required_integer_theory_tier_for_premises(goal, assumptions, axioms)
+            .map_or(0, |tier| tier as u8 + 1)
     }
 
     fn next_root(
@@ -500,14 +508,19 @@ fn check_and_elaborate_shallow_node(
 
     // The rule borrows shells through Arc clones only until finish_regular.
     // Keep one unique shell per sibling slot between reductions.
-    scratch.shells.resize_with(scratch.shells.len().max(children.len()), || Arc::new(ProofNode {
-        conclusion: Proposition::Truth,
-        rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
-    }));
+    scratch
+        .shells
+        .resize_with(scratch.shells.len().max(children.len()), || {
+            Arc::new(ProofNode {
+                conclusion: Proposition::Truth,
+                rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
+            })
+        });
     let child_nodes = &mut scratch.shells[..children.len()];
     for (node, (child, _)) in child_nodes.iter_mut().zip(&mut children) {
-        Arc::get_mut(node).expect("previous shallow rule dropped").conclusion =
-            std::mem::replace(child, Proposition::Truth);
+        Arc::get_mut(node)
+            .expect("previous shallow rule dropped")
+            .conclusion = std::mem::replace(child, Proposition::Truth);
     }
     let shallow_rule = build_shallow_rule(header, child_nodes)?;
     let shallow_node = ProofNode {
@@ -547,7 +560,9 @@ fn check_and_elaborate_shallow_node(
         )
         .map_err(map_denotation_error)?;
     child_evidence.finish();
-    if children.capacity() != 0 { scratch.free.push(children); }
+    if children.capacity() != 0 {
+        scratch.free.push(children);
+    }
     Ok((shallow_node.conclusion, term))
 }
 
@@ -1040,8 +1055,24 @@ fn drive_online_stream<Stream: OnlineProofStream>(
                     if children.len() < total_children {
                         let position = children.len();
                         let (next_conclusion, next_header) = with_references(
-                    children.iter().take(if Stream::NEEDS_CHILD_CONCLUSIONS { children.len() } else { 0 }).map(|(child, _)| child),
-                    |references| stream.next_child(&header, conclusion.as_ref(), references, position)).map_err(EvidenceError::ProofEvidence)?;
+                            children
+                                .iter()
+                                .take(if Stream::NEEDS_CHILD_CONCLUSIONS {
+                                    children.len()
+                                } else {
+                                    0
+                                })
+                                .map(|(child, _)| child),
+                            |references| {
+                                stream.next_child(
+                                    &header,
+                                    conclusion.as_ref(),
+                                    references,
+                                    position,
+                                )
+                            },
+                        )
+                        .map_err(EvidenceError::ProofEvidence)?;
                         stack.push(OnlineFrame::Regular {
                             conclusion,
                             header,
@@ -1054,8 +1085,17 @@ fn drive_online_stream<Stream: OnlineProofStream>(
                     }
                     let was_deferred = conclusion.is_none();
                     let resolved_conclusion = with_references(
-                    children.iter().take(if Stream::NEEDS_CHILD_CONCLUSIONS { children.len() } else { 0 }).map(|(child, _)| child),
-                    |references| stream.finish_regular_node(&header, conclusion, references)).map_err(EvidenceError::ProofEvidence)?;
+                        children
+                            .iter()
+                            .take(if Stream::NEEDS_CHILD_CONCLUSIONS {
+                                children.len()
+                            } else {
+                                0
+                            })
+                            .map(|(child, _)| child),
+                        |references| stream.finish_regular_node(&header, conclusion, references),
+                    )
+                    .map_err(EvidenceError::ProofEvidence)?;
                     if was_deferred {
                         context.validate(&resolved_conclusion).map_err(|error| {
                             EvidenceError::ProofEvidence(ProofError::MalformedProposition(error))

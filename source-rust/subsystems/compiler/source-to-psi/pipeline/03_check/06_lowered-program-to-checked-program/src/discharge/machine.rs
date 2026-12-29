@@ -54,88 +54,180 @@ struct DeferredObligation {
 /// knowledge identities. Cleanup rows never participate in this traversal.
 #[allow(clippy::too_many_arguments)]
 fn dispatch_trail(
-    trail:&mut prove::dominator_trail::DominatorTrailState,items:&[DeferredObligation],
-    context:&semantic_vocabulary::PropositionContext,graph:&crate::Graph,tables:&MachineTables,
-    shared:&super::knowledge_index::SharedKnowledgeIndex,verified:&super::goals::VerifiedGoalTable,id:MachineId,
-)->Checked<Vec<Result<prove::dominator_trail::Verified,usize>>>{
+    trail: &mut prove::dominator_trail::DominatorTrailState,
+    items: &[DeferredObligation],
+    context: &semantic_vocabulary::PropositionContext,
+    graph: &crate::Graph,
+    tables: &MachineTables,
+    shared: &super::knowledge_index::SharedKnowledgeIndex,
+    verified: &super::goals::VerifiedGoalTable,
+    id: MachineId,
+) -> Checked<Vec<Result<prove::dominator_trail::Verified, usize>>> {
     use semantic_vocabulary::BlockId;
-    let slot=|block:BlockId|block.get() as usize-1;
-    let mut queries=Vec::new();
-    for (index,item) in items.iter().enumerate(){
-        if item.mode!=EvidenceMode::None
-            ||matches!(item.point,ProgramPoint::BeforeCleanup{..}|ProgramPoint::AfterCleanup{..})
-            ||!tables.obligations.get(item.obligation).is_some_and(|row|!matches!(row.kind,ObligationKind::OperationSafety{..}|ObligationKind::CollectionRequirement{..}))
-            ||verified.proofs().is_some_and(|proofs|proofs.candidate(id,item.obligation,&item.goal).is_some())
-            ||verified.lookup_direct(shared,graph,tables,item.point,&item.goal,false).is_some(){continue}
-        let (block,position)=graph.locate(item.point)?;
-        let edge=if let ProgramPoint::Edge(edge)=item.point{Some(edge)}else{None};
-        queries.push((slot(block),position,edge,index));
+    let slot = |block: BlockId| block.get() as usize - 1;
+    let mut queries = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        if item.mode != EvidenceMode::None
+            || matches!(
+                item.point,
+                ProgramPoint::BeforeCleanup { .. } | ProgramPoint::AfterCleanup { .. }
+            )
+            || !tables.obligations.get(item.obligation).is_some_and(|row| {
+                !matches!(
+                    row.kind,
+                    ObligationKind::OperationSafety { .. }
+                        | ObligationKind::CollectionRequirement { .. }
+                )
+            })
+            || verified
+                .proofs()
+                .is_some_and(|proofs| proofs.candidate(id, item.obligation, &item.goal).is_some())
+            || verified
+                .lookup_direct(shared, graph, tables, item.point, &item.goal, false)
+                .is_some()
+        {
+            continue;
+        }
+        let (block, position) = graph.locate(item.point)?;
+        let edge = if let ProgramPoint::Edge(edge) = item.point {
+            Some(edge)
+        } else {
+            None
+        };
+        queries.push((slot(block), position, edge, index));
     }
-    if queries.is_empty(){return Ok(Vec::new())}
+    if queries.is_empty() {
+        return Ok(Vec::new());
+    }
     queries.sort_unstable();
     trail.begin(tables.values.len());
-    let count=graph.block_count();
-    let mut offsets=vec![0usize;count+1];
-    let mut parents=Vec::with_capacity(count);
-    let mut stack=Vec::new();
-    for block in 0..count{
-        let parent=graph.immediate_dominator(BlockId::new(block as u64+1).expect("dense block"))?.map(slot);
-        if let Some(parent)=parent{offsets[parent+1]+=1;}else{stack.push((block,None));}
+    let count = graph.block_count();
+    let mut offsets = vec![0usize; count + 1];
+    let mut parents = Vec::with_capacity(count);
+    let mut stack = Vec::new();
+    for block in 0..count {
+        let parent = graph
+            .immediate_dominator(BlockId::new(block as u64 + 1).expect("dense block"))?
+            .map(slot);
+        if let Some(parent) = parent {
+            offsets[parent + 1] += 1;
+        } else {
+            stack.push((block, None));
+        }
         parents.push(parent);
     }
-    for block in 0..count{offsets[block+1]+=offsets[block];}
-    let mut children=vec![0;offsets[count]];
-    let mut cursor=offsets.clone();
-    for (block,parent) in parents.into_iter().enumerate(){
-        if let Some(parent)=parent{children[cursor[parent]]=block;cursor[parent]+=1;}
+    for block in 0..count {
+        offsets[block + 1] += offsets[block];
     }
-    let mut block_rows=Vec::new();
-    let mut edge_rows=Vec::new();
-    for (index,(_,row)) in tables.knowledge.iter().enumerate(){
-        let index=u32::try_from(index).expect("dense knowledge");
-        match row.available_from{
-            ProgramPoint::BlockEntry(_)|ProgramPoint::AfterOperation(_)=>{
-                let (block,position)=graph.locate(row.available_from)?;
-                block_rows.push((slot(block),position,index));
-            }
-            ProgramPoint::Edge(edge)=>{
-                edge_rows.push((edge,index));
-                if let Some(target)=graph.edge_dominator(edge)?{block_rows.push((slot(target),0,index));}
-            }
-            ProgramPoint::BeforeCleanup{..}|ProgramPoint::AfterCleanup{..}=>continue,
+    let mut children = vec![0; offsets[count]];
+    let mut cursor = offsets.clone();
+    for (block, parent) in parents.into_iter().enumerate() {
+        if let Some(parent) = parent {
+            children[cursor[parent]] = block;
+            cursor[parent] += 1;
         }
     }
-    block_rows.sort_unstable();edge_rows.sort_unstable();
-    let resolve=|index|shared.row_proposition(tables,index);
-    let row_at=|index|tables.knowledge.get(shared.row_knowledge_id(index)).expect("indexed knowledge");
-    let axiom=|index|{
-        let row=row_at(index);
-        let (values,_)=tables.propositions.value_inputs(row.proposition).expect("clean knowledge index");
-        super::knowledge_index::definition(tables,row,values).0
+    let mut block_rows = Vec::new();
+    let mut edge_rows = Vec::new();
+    for (index, (_, row)) in tables.knowledge.iter().enumerate() {
+        let index = u32::try_from(index).expect("dense knowledge");
+        match row.available_from {
+            ProgramPoint::BlockEntry(_) | ProgramPoint::AfterOperation(_) => {
+                let (block, position) = graph.locate(row.available_from)?;
+                block_rows.push((slot(block), position, index));
+            }
+            ProgramPoint::Edge(edge) => {
+                edge_rows.push((edge, index));
+                if let Some(target) = graph.edge_dominator(edge)? {
+                    block_rows.push((slot(target), 0, index));
+                }
+            }
+            ProgramPoint::BeforeCleanup { .. } | ProgramPoint::AfterCleanup { .. } => continue,
+        }
+    }
+    block_rows.sort_unstable();
+    edge_rows.sort_unstable();
+    let resolve = |index| shared.row_proposition(tables, index);
+    let row_at = |index| {
+        tables
+            .knowledge
+            .get(shared.row_knowledge_id(index))
+            .expect("indexed knowledge")
     };
-    let ingest=|trail:&mut prove::dominator_trail::DominatorTrailState,index|{
-        trail.ingest(&tables.propositions,row_at(index).proposition,index,axiom(index),resolve);
+    let axiom = |index| {
+        let row = row_at(index);
+        let (values, _) = tables
+            .propositions
+            .value_inputs(row.proposition)
+            .expect("clean knowledge index");
+        super::knowledge_index::definition(tables, row, values).0
     };
-    while let Some((block,leave))=stack.pop(){
-        if let Some(mark)=leave{trail.pop_watermark(mark);continue}
-        stack.push((block,Some(trail.push_watermark())));
-        for &child in &children[offsets[block]..offsets[block+1]]{stack.push((child,None));}
-        let mut rows=block_rows[block_rows.partition_point(|row|row.0<block)..].iter().take_while(|row|row.0==block).peekable();
-        for &(_,position,edge,index) in queries[queries.partition_point(|query|query.0<block)..].iter().take_while(|query|query.0==block){
-            while rows.peek().is_some_and(|row|row.1<=position){ingest(trail,rows.next().expect("peeked").2);}
-            let mark=edge.map(|edge|{
-                let mark=trail.push_watermark();
-                for &(_,row) in edge_rows[edge_rows.partition_point(|row|row.0<edge)..].iter().take_while(|row|row.0==edge){ingest(trail,row);}
+    let ingest = |trail: &mut prove::dominator_trail::DominatorTrailState, index| {
+        trail.ingest(
+            &tables.propositions,
+            row_at(index).proposition,
+            index,
+            axiom(index),
+            resolve,
+        );
+    };
+    while let Some((block, leave)) = stack.pop() {
+        if let Some(mark) = leave {
+            trail.pop_watermark(mark);
+            continue;
+        }
+        stack.push((block, Some(trail.push_watermark())));
+        for &child in &children[offsets[block]..offsets[block + 1]] {
+            stack.push((child, None));
+        }
+        let mut rows = block_rows[block_rows.partition_point(|row| row.0 < block)..]
+            .iter()
+            .take_while(|row| row.0 == block)
+            .peekable();
+        for &(_, position, edge, index) in queries
+            [queries.partition_point(|query| query.0 < block)..]
+            .iter()
+            .take_while(|query| query.0 == block)
+        {
+            while rows.peek().is_some_and(|row| row.1 <= position) {
+                ingest(trail, rows.next().expect("peeked").2);
+            }
+            let mark = edge.map(|edge| {
+                let mark = trail.push_watermark();
+                for &(_, row) in edge_rows[edge_rows.partition_point(|row| row.0 < edge)..]
+                    .iter()
+                    .take_while(|row| row.0 == edge)
+                {
+                    ingest(trail, row);
+                }
                 mark
             });
-            trail.query(index,&items[index].goal,&tables.propositions,context,resolve);
-            if let Some(mark)=mark{trail.pop_watermark(mark);}
+            trail.query(
+                index,
+                &items[index].goal,
+                &tables.propositions,
+                context,
+                resolve,
+            );
+            if let Some(mark) = mark {
+                trail.pop_watermark(mark);
+            }
         }
-        for &(_,_,row) in rows{ingest(trail,row);}
+        for &(_, _, row) in rows {
+            ingest(trail, row);
+        }
     }
-    Ok(trail.batch.verify(context,tables.knowledge.len(),|index|&items[index].goal,|index,row|{
-        graph.dominates(row_at(row).available_from,items[index].point).ok()?.then(||(axiom(row),resolve(row)))
-    }))
+    Ok(trail.batch.verify(
+        context,
+        tables.knowledge.len(),
+        |index| &items[index].goal,
+        |index, row| {
+            graph
+                .dominates(row_at(row).available_from, items[index].point)
+                .ok()?
+                .then(|| (axiom(row), resolve(row)))
+        },
+    ))
 }
 
 type DeferredVerdict = (usize, Checked<BatchedObligationOutcome>);
@@ -1596,30 +1688,58 @@ fn check_prepared_machine(
     } else {
         deferred_unique = deferred;
     }
-    let shared=knowledge.shared_handle();
-    if !deferred_unique.is_empty() && prove::dominator_trail::eligible(graph,activity.mode())
-        && shared.can_verify_hint_directly(graph) {
-        let trail=&mut activity.scratch.worker().dominator_trail;
-        let results=dispatch_trail(trail,&deferred_unique,context,graph,tables,&shared,&verified_goals,id)?;
-        for result in results{
-            match result{
-                Ok(hit)=>{
-                    let item=&deferred_unique[hit.index];
-                    verified_goals.insert(item.goal.clone(),hit.assumptions,hit.axioms);
-                    decided[item.index]=Some(Ok(Discharged::Verified));
+    let shared = knowledge.shared_handle();
+    if !deferred_unique.is_empty()
+        && prove::dominator_trail::eligible(graph, activity.mode())
+        && shared.can_verify_hint_directly(graph)
+    {
+        let trail = &mut activity.scratch.worker().dominator_trail;
+        let results = dispatch_trail(
+            trail,
+            &deferred_unique,
+            context,
+            graph,
+            tables,
+            &shared,
+            &verified_goals,
+            id,
+        )?;
+        for result in results {
+            match result {
+                Ok(hit) => {
+                    let item = &deferred_unique[hit.index];
+                    verified_goals.insert(item.goal.clone(), hit.assumptions, hit.axioms);
+                    decided[item.index] = Some(Ok(Discharged::Verified));
                 }
-                Err(index)=>{
-                    let item=&deferred_unique[index];
-                    decided[item.index]=Some(decide_indexed_discharged(
-                        &mut super::goals::DecisionContext{context,graph,tables,knowledge:&mut knowledge,id,activity,verified_goals:Some(&verified_goals)},
-                        super::goals::ObligationTarget{obligation:item.obligation,point:item.point,goal:item.goal.clone(),unreached},
-                        call_witnesses,Some(&mut counterexamples),item.mode));
+                Err(index) => {
+                    let item = &deferred_unique[index];
+                    decided[item.index] = Some(decide_indexed_discharged(
+                        &mut super::goals::DecisionContext {
+                            context,
+                            graph,
+                            tables,
+                            knowledge: &mut knowledge,
+                            id,
+                            activity,
+                            verified_goals: Some(&verified_goals),
+                        },
+                        super::goals::ObligationTarget {
+                            obligation: item.obligation,
+                            point: item.point,
+                            goal: item.goal.clone(),
+                            unreached,
+                        },
+                        call_witnesses,
+                        Some(&mut counterexamples),
+                        item.mode,
+                    ));
                 }
             }
         }
-        deferred_unique.retain(|item|decided[item.index].is_none());
+        deferred_unique.retain(|item| decided[item.index].is_none());
     }
-    let general_prover_queue=deferred_unique;
+    drop(shared);
+    let general_prover_queue = deferred_unique;
     let check_deferred = |item: DeferredObligation,
                           knowledge: &mut KnowledgeIndex,
                           activity: &mut ProofSearchActivity,
@@ -3765,9 +3885,11 @@ pub(super) fn fill_contract_facts<'a>(
             let total_knowledge = tables.knowledge.len();
             if scanned_knowledge_len < total_knowledge {
                 for (knowledge_id, known) in tables.knowledge.iter().skip(scanned_knowledge_len) {
-                    if tables.propositions.is_declaration_identity(known.proposition)
-                    && let Some(identity @ Proposition::DeclarationIdentity(_)) =
-                        super::substitution::knowledge_proposition(tables, knowledge_id)
+                    if tables
+                        .propositions
+                        .is_declaration_identity(known.proposition)
+                        && let Some(identity @ Proposition::DeclarationIdentity(_)) =
+                            super::substitution::knowledge_proposition(tables, knowledge_id)
                     {
                         known_identities.push((knowledge_id, known.available_from, identity));
                     }
