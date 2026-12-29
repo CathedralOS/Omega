@@ -6,7 +6,7 @@
 // scalar single-chunk compression while preserving bit-exact stream output.
 
 use {omega}/language/core/collections/slice.omg as slice_ops;
-use {omega}/language/core/cryptography/blake3.omg;
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use {wire}/codec_bytes.omg;
 use {wire}/hashes/digest_encoder.omg;
 use local_capture_policy_and_identity.omg;
@@ -70,11 +70,10 @@ machine stage_bytes(
                         }
                     },
                     false -> {
-                        let used: u64 = match
-                        state.stage_len <= TREE_STAGE_BYTES {
-                            true -> state.stage_len, false -> TREE_STAGE_BYTES
-                        }
-                        ;
+                        let used: u64 = match state.stage_len <= TREE_STAGE_BYTES {
+                            true -> state.stage_len,
+                            false -> TREE_STAGE_BYTES
+                        };
                         let avail: u64 = TREE_STAGE_BYTES - used;
                         let take: u64 = match rem <= avail {
                             true -> rem,
@@ -198,11 +197,10 @@ public machine add_symlink(
 public machine finish(
     state: @TreeIdentity
 ) -> [u8; 32] {
-    let tail_length: u64 = match
-    state.stage_len <= TREE_STAGE_BYTES {
-        true -> state.stage_len, false -> TREE_STAGE_BYTES
-    }
-    ;
+    let tail_length: u64 = match state.stage_len <= TREE_STAGE_BYTES {
+        true -> state.stage_len,
+        false -> TREE_STAGE_BYTES
+    };
     |blake3|::finalize_with_tail(@state.encoder.hasher, @state.stage[..tail_length])
 }
 

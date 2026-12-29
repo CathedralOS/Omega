@@ -11,7 +11,7 @@ use {build_input_trees}/staged_output_tree.omg as tree;
 use {compiler_alpha}/alpha.omg as compiler;
 use {pm_bundled_build_store}/member.omg;
 use {pm_dependency_declarations_edit}/identity.omg;
-use {omega}/language/core/cryptography/blake3.omg;
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use installed_core.omg as installed;
 use ownership.omg;
 use {standalone_request}/standalone_request.omg as standalone;

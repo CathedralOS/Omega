@@ -6,7 +6,7 @@ use host/bundled/supplied_leaf.omg as supplied;
 use host/successor/successor_plan.omg as successor;
 use {pm_bundled_build_store}/member.omg;
 use {pm_dependency_declarations_edit}/identity.omg as keys;
-use {omega}/language/core/cryptography/blake3.omg;
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
 use host/bundled/bundled_leaf.omg as leaf;
 use host/bundled/bundled_entry.omg as entered;

@@ -3,7 +3,7 @@
 // `--to` root-authored Git dependency verification, and `PendingPackageChange::resume_updates`
 // refresh-key identity verification (`transaction/proposal.rs`).
 
-use {omega}/language/core/cryptography/blake3.omg;
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use {package_manager_lockfile_primitives}/wire/hex_and_canonical.omg as lock_hex;
 use {package_manager_review_inspect}/reports/rendering.omg as review_render;
 use {pm_dependency_declarations_edit}/identity.omg;

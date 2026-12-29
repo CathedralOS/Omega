@@ -22,7 +22,7 @@
 //   DAG-memoized live-subproof / polarity-inversion grafting before falling back
 //   to fresh proof search.
 
-use {omega}/language/core/cryptography/blake3.omg;
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use {wire}/codec_bytes.omg as codec;
 use {omega_arena}/csr_table.omg as csr;
 use {omega_arena}/epoch_marks.omg as epochs;
