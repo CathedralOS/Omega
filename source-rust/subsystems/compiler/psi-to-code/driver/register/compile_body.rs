@@ -878,10 +878,11 @@ pub(crate) fn stream_physical_body(
         let mut preselected = Vec::with_capacity(function_count);
         let mut initial_functions = Vec::with_capacity(function_count);
         let mut initial_ranges = Vec::new();
+        let mut pre_slab = selected_instructions::SelSlab::default();
         for sorted_index in 0..function_count {
             let source = raw_sources.take(sorted_index);
             let sel_out = selection_session
-                .select_wave_function(sorted_index, source, &mut pre_scratch, None)
+                .select_wave_function(sorted_index, source, &mut pre_scratch, &mut pre_slab)
                 .map_err(map_selection_error)?;
             if let Some(ranges) = sel_out.selected_value_ranges.as_ref() {
                 initial_ranges.push((sel_out.function.machine, Arc::clone(ranges)));
@@ -1028,7 +1029,7 @@ pub(crate) fn stream_physical_body(
                                     sorted_index,
                                     source,
                                     &mut scratch.selection,
-                                    (opt_session.has_packed_vector() && !retain_stage_inputs).then_some(&mut scratch.mat.selected),
+                                    &mut scratch.mat.selected,
                                 )
                             },
                             |result| match result {

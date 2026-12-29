@@ -26,9 +26,9 @@ pub(super) use super::cleanup_passes::{
     fuse_rotate_right_in_place, pair_aarch64_packed_128_frame_transfers, published_byte_literal,
     split_x86_tbl_u8x16,
 };
+pub(super) use super::scalar_immediates::ScalarImmScratch;
 #[cfg(test)]
 pub(super) use super::scalar_immediates::fold_scalar_immediates;
-pub(super) use super::scalar_immediates::{ScalarImmScratch, fold_scalar_immediates_with_scratch};
 use super::strength_reduce::{flags_dead_into_successors, spill_register_of_memory_access};
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};

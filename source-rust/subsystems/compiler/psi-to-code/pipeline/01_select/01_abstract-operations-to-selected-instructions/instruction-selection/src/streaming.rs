@@ -21,7 +21,7 @@ use crate::instruction_selection::selection::construction::caller_ranges::{
     self, Updates as CallerRangeUpdates,
 };
 use crate::instruction_selection::selection::construction::{
-    needs_wide_reselect, needs_wide_reselect_rows, scan_plan_streaming_facts_in,
+    needs_wide_reselect, needs_wide_reselect_slab, scan_plan_streaming_facts_in,
     vectorize_deferred_loops,
 };
 use crate::instruction_selection::selection::foreign_scalar_backings::{
@@ -70,6 +70,13 @@ struct BoundSelectionFlags {
     has_crypto_rounds: bool,
 }
 
+enum RetainedSlabStorage {
+    /// Borrows `plan.scalar_slabs()[sorted_indices[i]]` directly without copying.
+    PlanSlabs(Vec<usize>),
+    /// Built once in canonical `MachineId` order when an audit replay plan had already materialized `scalar_functions`.
+    Built(Box<[LegalizedSlab]>),
+}
+
 enum SelectionPlanStorage {
     Owned {
         plan: LegalizedOperationPlan,
@@ -77,7 +84,9 @@ enum SelectionPlanStorage {
     },
     Retained {
         plan: Arc<PreparedExecutionPlan>,
-        sorted_indices: Vec<usize>, // Maps canonical `MachineId` order `0..count` -> `plan.scalar_functions` index.
+        slabs: RetainedSlabStorage,
+        /// Maps canonical `MachineId` order `0..count` -> `plan.plan().scalar_functions` index when materialized.
+        sorted_materialized: Option<Vec<usize>>,
     },
 }
 
@@ -255,19 +264,33 @@ impl PreparedSelectionSession {
                     true,
                 )
             }
-            Err(mut retained) => {
-                if !retained.scalar_slabs().is_empty() {
-                    Arc::make_mut(&mut retained).materialize_scalar_functions::<Workers>();
-                }
-                let scalar_functions = &retained.plan().scalar_functions;
-                let mut sorted_indices: Vec<usize> = (0..scalar_functions.len()).collect();
-                if !scalar_functions.is_sorted_by_key(|function| function.machine) {
-                    sorted_indices.sort_unstable_by_key(|&index| scalar_functions[index].machine);
-                }
+            Err(retained) => {
+                let (slabs, sorted_materialized) = if !retained.scalar_slabs().is_empty() {
+                    let raw = retained.scalar_slabs();
+                    let mut sorted_indices: Vec<usize> = (0..raw.len()).collect();
+                    if !raw.is_sorted_by_key(|slab| slab.header().machine) {
+                        sorted_indices.sort_unstable_by_key(|&index| raw[index].header().machine);
+                    }
+                    (RetainedSlabStorage::PlanSlabs(sorted_indices), None)
+                } else {
+                    let scalar_functions = &retained.plan().scalar_functions;
+                    let mut sorted_indices: Vec<usize> = (0..scalar_functions.len()).collect();
+                    if !scalar_functions.is_sorted_by_key(|function| function.machine) {
+                        sorted_indices
+                            .sort_unstable_by_key(|&index| scalar_functions[index].machine);
+                    }
+                    let built = legalized_operations::function_ranges::ordered::<Workers, _, _>(
+                        sorted_indices.iter().copied(),
+                        |index| LegalizedSlab::from_function(&scalar_functions[index]),
+                    )
+                    .into_boxed_slice();
+                    (RetainedSlabStorage::Built(built), Some(sorted_indices))
+                };
                 (
                     SelectionPlanStorage::Retained {
                         plan: retained,
-                        sorted_indices,
+                        slabs,
+                        sorted_materialized,
                     },
                     false,
                 )
@@ -371,42 +394,27 @@ impl PreparedSelectionSession {
             selection_custody_core(&selections, budget_per_pass, &register_environment, &bound);
         let selection_receipt = identity::receipt(&bound);
 
-        let slabs = match &storage {
+        let slabs: Vec<&LegalizedSlab> = match &storage {
             SelectionPlanStorage::Owned { functions, .. } => functions
                 .iter()
                 .map(|slot| slot.as_ref().expect("freshly owned body"))
-                .collect::<Vec<_>>(),
-            SelectionPlanStorage::Retained { .. } => Vec::new(),
+                .collect(),
+            SelectionPlanStorage::Retained { plan, slabs, .. } => match slabs {
+                RetainedSlabStorage::PlanSlabs(sorted_indices) => {
+                    let raw = plan.scalar_slabs();
+                    sorted_indices.iter().map(|&index| &raw[index]).collect()
+                }
+                RetainedSlabStorage::Built(built) => built.iter().collect(),
+            },
         };
-        let function_refs: Vec<&LegalizedScalarFunction> = match &storage {
-            SelectionPlanStorage::Owned { .. } => slabs.iter().map(|slab| slab.header()).collect(),
-            SelectionPlanStorage::Retained {
-                plan,
-                sorted_indices,
-            } => {
-                let raw = &plan.plan().scalar_functions;
-                sorted_indices.iter().map(|&index| &raw[index]).collect()
-            }
-        };
+        let function_refs: Vec<&LegalizedScalarFunction> =
+            slabs.iter().map(|slab| slab.header()).collect();
         let ordered_machines: Vec<MachineId> = function_refs
             .iter()
             .map(|function| function.machine)
             .collect();
 
-        let operation_counts: Box<[usize]> = if !slabs.is_empty() {
-            slabs.iter().map(|body| body.ops.len()).collect()
-        } else {
-            function_refs
-                .iter()
-                .map(|function| {
-                    function
-                        .blocks
-                        .iter()
-                        .map(|block| block.instructions.len())
-                        .sum()
-                })
-                .collect()
-        };
+        let operation_counts: Box<[usize]> = slabs.iter().map(|body| body.ops.len()).collect();
         let mut unique_catalog_pairs = Vec::new();
         for source in &function_refs {
             let entry = source.native_layout_inputs();
@@ -673,20 +681,15 @@ impl PreparedSelectionSession {
     }
 
     pub fn call_summaries(&self, prescan: &SparsePass0Prescan) -> Vec<SelectedCallSummary> {
-        use legalized_operations::LegalizedScalarInstructionKind as Kind;
         self.ordered_machines
             .iter()
             .enumerate()
             .map(|(index, &machine)| {
                 let start = prescan.direct_callee_offsets[index] as usize;
                 let callees = prescan.direct_callees(index);
-                let source = self.source_ref(index);
-                let foreign = match self.slab(index) {
-                    Some(body) => !body.cold_foreign_calls.is_empty(),
-                    None => source
-                        .instructions()
-                        .any(|row| matches!(row.kind, Kind::NormalizedForeignCall(_))),
-                };
+                let body = self.slab(index);
+                let source = body.header();
+                let foreign = !body.cold_foreign_calls.is_empty();
                 // A cost hint for small leaf preservation. Actual register
                 // placement still uses the final selected register roster.
                 let register_count = source.parameters.len()
@@ -742,35 +745,36 @@ impl PreparedSelectionSession {
         .expect("bound execution plan already validated in PreparedSelectionSession::prepare")
     }
 
-    fn slab(&self, index: usize) -> Option<&LegalizedSlab> {
+    fn slab(&self, index: usize) -> &LegalizedSlab {
         match &self.storage {
-            SelectionPlanStorage::Owned { functions, .. } => Some(
-                functions[index]
-                    .as_ref()
-                    .expect("body available before waves"),
-            ),
-            SelectionPlanStorage::Retained { .. } => None,
+            SelectionPlanStorage::Owned { functions, .. } => functions[index]
+                .as_ref()
+                .expect("body available before waves"),
+            SelectionPlanStorage::Retained { plan, slabs, .. } => match slabs {
+                RetainedSlabStorage::PlanSlabs(sorted_indices) => {
+                    &plan.scalar_slabs()[sorted_indices[index]]
+                }
+                RetainedSlabStorage::Built(built) => &built[index],
+            },
         }
     }
 
     fn observer_source(&self, index: usize) -> std::borrow::Cow<'_, LegalizedScalarFunction> {
-        match self.slab(index) {
-            Some(slab) => std::borrow::Cow::Owned(slab.clone().into_function()),
-            None => std::borrow::Cow::Borrowed(self.source_ref(index)),
+        if let SelectionPlanStorage::Retained {
+            plan,
+            sorted_materialized: Some(sorted_indices),
+            ..
+        } = &self.storage
+        {
+            return std::borrow::Cow::Borrowed(
+                &plan.plan().scalar_functions[sorted_indices[index]],
+            );
         }
+        std::borrow::Cow::Owned(self.slab(index).clone().into_function())
     }
 
     fn source_ref(&self, sorted_index: usize) -> &LegalizedScalarFunction {
-        match &self.storage {
-            SelectionPlanStorage::Owned { functions, .. } => functions[sorted_index]
-                .as_ref()
-                .expect("scalar function still present during prepass")
-                .header(),
-            SelectionPlanStorage::Retained {
-                plan,
-                sorted_indices,
-            } => &plan.plan().scalar_functions[sorted_indices[sorted_index]],
-        }
+        self.slab(sorted_index).header()
     }
 
     /// Creates recycled per-worker selection scratch borrowing this session's
@@ -821,7 +825,6 @@ impl PreparedSelectionSession {
                 let mut stack = Vec::new();
                 for sorted_index in range {
                     let row = prescan_one_legalized_function(
-                        self.source_ref(sorted_index),
                         self.slab(sorted_index),
                         self.flags.target_tail_call_optimization,
                         ordered_machines,
@@ -885,14 +888,8 @@ impl PreparedSelectionSession {
                                 | Kind::NormalizedForeignCall(_)
                         )
                     };
-                    if let Some(body) = self.slab(index) {
-                        !body.cold_foreign_calls.is_empty()
-                            || body.cold_structural.iter().any(address)
-                    } else {
-                        self.source_ref(index)
-                            .instructions()
-                            .any(|row| address(&row.kind))
-                    }
+                    let body = self.slab(index);
+                    !body.cold_foreign_calls.is_empty() || body.cold_structural.iter().any(address)
                 })
                 .collect(),
         })
@@ -1089,12 +1086,8 @@ impl PreparedSelectionSession {
                     entry: entries[index],
                     blocks: blocks_slice,
                 };
-                let needed = needs_wide_reselect_rows(
-                    self.source_ref(index),
-                    self.slab(index),
-                    deployment_features,
-                    Some(&proof),
-                );
+                let needed =
+                    needs_wide_reselect_slab(self.slab(index), deployment_features, Some(&proof));
                 if needed {
                     if local_features[index].is_none() {
                         local_features[index] = Some(Vec::new());
@@ -1257,7 +1250,7 @@ impl PreparedSelectionSession {
         sorted_index: usize,
         source: WaveFunctionSource,
         scratch: &mut SelectionWorkerScratch<'_>,
-        selected: Option<&mut selected_instructions::SelSlab>,
+        selected: &mut selected_instructions::SelSlab,
     ) -> Result<SelectedFunctionOutput, OptimizedSelectionPipelineError> {
         let bound = self.bound_plan();
         let mut selection = bound;
@@ -1312,14 +1305,17 @@ impl PreparedSelectionSession {
                 &mut scratch.cleanup,
                 &mut scratch.instructions,
             ),
-            WaveFunctionSource::Retained(index) => scalar_graph::build(
-                sorted_index,
-                self.source_ref(index),
-                geometry,
-                context,
-                &mut scratch.cleanup,
-                &mut scratch.instructions,
-            ),
+            WaveFunctionSource::Retained(index) => {
+                let source_body = self.observer_source(index);
+                scalar_graph::build(
+                    sorted_index,
+                    source_body.as_ref(),
+                    geometry,
+                    context,
+                    &mut scratch.cleanup,
+                    &mut scratch.instructions,
+                )
+            }
         }
         .map_err(OptimizedSelectionPipelineError::Selection)?;
 
@@ -1337,17 +1333,8 @@ impl PreparedSelectionSession {
             .map_err(OptimizedSelectionPipelineError::Selection)?;
         }
 
-        let selected_instruction_count = if let Some(slab) = selected {
-            slab.fill(&bundle.function);
-            slab.instructions.len() as u64
-        } else {
-            bundle
-                .function
-                .blocks
-                .iter()
-                .map(|block| (block.instructions.len() + 1) as u64)
-                .sum()
-        };
+        selected.fill(&bundle.function);
+        let selected_instruction_count = selected.instructions.len() as u64;
         Ok(SelectedFunctionOutput {
             function: bundle.function,
             selected_value_ranges: bundle.transport.selected_value_ranges,
@@ -1546,8 +1533,7 @@ type PrescanEdges = Vec<(usize, bool)>;
 
 #[allow(clippy::too_many_arguments)]
 fn prescan_one_legalized_function(
-    source: &LegalizedScalarFunction,
-    slab: Option<&LegalizedSlab>,
+    slab: &LegalizedSlab,
     tail_calls: bool,
     ordered_machines: &[MachineId],
     check_encoded_scalar: bool,
@@ -1576,6 +1562,7 @@ fn prescan_one_legalized_function(
         Instruction(&'a Kind),
     }
 
+    let source = slab.header();
     let blocks = &source.blocks;
     let block_count = blocks.len();
     visited.clear();
@@ -1711,30 +1698,18 @@ fn prescan_one_legalized_function(
                 ) => false,
             }
         };
-        let compact = slab.into_iter().flat_map(|body| {
-            let rows = body.block_ops(block_idx);
-            rows.iter().enumerate().filter_map(move |(index, row)| {
-                let last = index + 1 == rows.len();
-                let select = if let Some(call) = body.call(row) {
-                    PrescanOperation::Call(call)
-                } else {
-                    PrescanOperation::Instruction(body.structural(row)?)
-                };
-                Some((
-                    select,
-                    body.op_meta[row.cold_meta_idx as usize].definition_site,
-                    last,
-                ))
-            })
-        });
-        let retained = block.instructions.iter().enumerate().map(|(index, row)| {
-            (
-                PrescanOperation::Instruction(&row.kind),
-                row.result,
-                index + 1 == block.instructions.len(),
-            )
-        });
-        for (operation, result, last) in compact.chain(retained) {
+        let rows = slab.block_ops(block_idx);
+        let row_count = rows.len();
+        for (index, row) in rows.iter().enumerate() {
+            let last = index + 1 == row_count;
+            let operation = if let Some(call) = slab.call(row) {
+                PrescanOperation::Call(call)
+            } else if let Some(kind) = slab.structural(row) {
+                PrescanOperation::Instruction(kind)
+            } else {
+                continue;
+            };
+            let result = slab.op_meta[row.cold_meta_idx as usize].definition_site;
             let kind = match operation {
                 PrescanOperation::Instruction(kind) => kind,
                 PrescanOperation::Call(call) => {

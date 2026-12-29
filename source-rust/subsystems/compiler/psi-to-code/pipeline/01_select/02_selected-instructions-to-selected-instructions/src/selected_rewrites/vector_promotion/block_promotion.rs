@@ -564,7 +564,6 @@ fn collect_rewrite_facts(
     function: &SelectedFunction,
     scratch: &mut slot_analysis::MultiDefScratch,
     multi: &mut VregSet,
-    mut flags: Option<&mut FunctionOptFlags>,
 ) -> u32 {
     let mut mask = 0;
     multi.clear();
@@ -575,12 +574,6 @@ fn collect_rewrite_facts(
             multi.insert(register);
         },
         |block, index, instruction| {
-            if let Some(flags) = flags.as_deref_mut() {
-                flags.observe(&instruction.kind);
-                if index == block.instructions.len() {
-                    flags.observe_block(block, function.blocks.len() > 1);
-                }
-            }
             if index == block.instructions.len() {
                 mask |= branch_mask(block);
             } else {
@@ -849,7 +842,7 @@ pub(super) fn promote_function(
     search_policy: Option<crate::aegraph::dp_extract::SearchPolicy>,
     emit_rows: Option<&crate::aegraph::EmitRows<'_>>,
     scratch: &mut PromoteScratch,
-    slab: Option<&mut selected_instructions::SelSlab>,
+    slab: &mut selected_instructions::SelSlab,
 ) -> Result<(bool, bool), StructuralRewriteError> {
     if function.blocks.is_empty() {
         return Ok((false, true));
@@ -893,15 +886,11 @@ pub(super) fn promote_function(
             selected_value_ranges.as_deref(),
         )
     });
-    let mut flags = FunctionOptFlags::default();
-    let classify = match &slab {
-        Some(rows) => {
-            flags = rows.opt_flags;
-            None
-        }
-        None => Some(&mut flags),
-    };
-    let mut op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_set, classify);
+    if slab.blocks.is_empty() {
+        slab.fill(function);
+    }
+    let flags = slab.opt_flags;
+    let mut op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_set);
     let multi_block = flags.contains(FunctionOptFlags::HAS_MULTI_BLOCK);
     let possible_loop = flags.contains(FunctionOptFlags::HAS_BACKEDGE);
     let conditional = flags.contains(FunctionOptFlags::HAS_COND_BRANCH);
@@ -926,6 +915,7 @@ pub(super) fn promote_function(
         if changed {
             compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         }
+        slab.clear_retain_capacity();
         let cfg_is_acyclic = !possible_loop
             || !cfg_has_cycle_with_scratch(
                 function,
@@ -962,25 +952,14 @@ pub(super) fn promote_function(
     };
     let multiple = |register| multi_def_vregs.contains(&register);
     let non_escaping = |slot| initial_slots.non_escaping_slots.contains(&slot);
-    mutated |= if let Some(slab) = slab {
-        super::promote_selected_slab(
-            slab,
-            function,
-            environment,
-            multiple,
-            non_escaping,
-            scalar_imm_scratch,
-        )
-    } else {
-        cleanup::fold_scalar_immediates_with_scratch(
-            function,
-            environment,
-            keys,
-            multiple,
-            non_escaping,
-            scalar_imm_scratch,
-        )
-    };
+    mutated |= super::promote_selected_slab(
+        slab,
+        function,
+        environment,
+        multiple,
+        non_escaping,
+        scalar_imm_scratch,
+    );
     if (op_mask & (OP_COMPARE_OR_BOOL | OP_COND_BRANCH)) != 0
         && cleanup::fold_boolean_branches_with_scratch(
             function,
@@ -1556,7 +1535,7 @@ pub(super) fn promote_function(
                 || threaded_inner
                 || function.blocks.len() != blocks_before_merge;
             if inner_mutated {
-                op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs, None);
+                op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
             } else if mutated {
                 op_mask = scan_function_op_mask(function);
             }
@@ -1855,7 +1834,7 @@ pub(super) fn promote_function(
 
     if !cfg_is_acyclic {
         if !multi_def_fresh {
-            op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs, None);
+            op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
             multi_def_fresh = true;
         }
         if initial_has_probe {
@@ -1924,7 +1903,7 @@ pub(super) fn promote_function(
     // x86-64 Load64/Load8 into memory-operand compare/add forms, then DCE the
     // dead address producers.
     if !multi_def_fresh {
-        op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs, None);
+        op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
     }
     let folded_address = (op_mask & OP_ADDR_OR_MEM) != 0
         && (address_fold_scratch.fold_load_store_addressing_modes(
@@ -2033,7 +2012,7 @@ pub(super) fn promote_function(
         false
     };
     if aeg_changed {
-        op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs, None);
+        op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
     } else if folded_mem_alu {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
