@@ -643,7 +643,7 @@ fn declaration_admission_preserves_authority_without_a_pure_effect_floor() {
             root,
             DeclarationCustody::Package(package),
             None,
-            |(from, to, _)| require_selection(from.0, to.0, None),
+            |(from, to, _)| require_selection::<PackageDeclarationScope>(from.0, to.0, None),
         )
     };
     assert!(check(Ok(facts.clone())).is_ok());
