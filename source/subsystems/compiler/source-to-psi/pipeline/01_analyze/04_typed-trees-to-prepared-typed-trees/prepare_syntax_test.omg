@@ -7597,3 +7597,253 @@ public machine test_named_float_and_int_to_float_const_evaluation_twins()
         }
     }
 }
+
+public machine test_b4_boundary_satisfies_conformance_and_value_binder_twins()
+    satisfies ConformancePolicyTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+    tables.text.sources[0].generation = 1u32;
+
+    // Generic parameters in page:
+    // [0]: Type param `T`
+    // [1]: Value param `Lemma` (callable machine type)
+    // [2]: Value param `Count` (u64 integer type)
+    |declarations|::gen_types_set(@mutable tables.generics, 0u64, |declarations|::TypeParameter { kind: |declarations|::TypeParameterKind::Type,.. });
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        1u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        2u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    tables.generics.type_count = 3u32;
+
+    // Subtest A: bodyless boundary machine with satisfies clause is copyable;
+    // non-boundary bodyless machine with satisfies clause is NOT copyable.
+    let read_boundary: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "read_boundary", true, 0u32, 0u64, 13u64);
+    let read_plain_bodyless: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "read_plain", true, 1u32, 14u64, 24u64);
+    let read_t_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, read_boundary, "T", false, 0u32, 0u64, 1u64);
+    let plain_t_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, read_plain_bodyless, "T", false, 0u32, 0u64, 1u64);
+    require_ok(read_boundary != 0 && read_plain_bodyless != 0 && read_t_param != 0 && plain_t_param != 0);
+    |resolved_table|::type_parameters_set(@mutable resolved, (read_boundary -| 1u32) as u64, make_span(0u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, (read_plain_bodyless -| 1u32) as u64, make_span(0u64, 1u64));
+
+    let boundary_decl: |machines|::Machine = |machines|::Machine {
+        path: make_span(0u64, 1u64),
+        generics: |declarations|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        satisfies_clause: make_handle(0u64),
+        boundary: true,
+        bodyless: true,
+        ..
+    };
+    let non_boundary_decl: |machines|::Machine = |machines|::Machine {
+        path: make_span(0u64, 1u64),
+        generics: |declarations|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        satisfies_clause: make_handle(0u64),
+        boundary: false,
+        bodyless: true,
+        ..
+    };
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, boundary_decl, read_boundary, 0u32, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && |prepared_table|::has_sym_flag_bits(@prepared, read_boundary, |prepared_table|::SYM_FLAG_COPYABLE));
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, non_boundary_decl, read_plain_bodyless, 1u32, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && !|prepared_table|::has_sym_flag_bits(@prepared, read_plain_bodyless, |prepared_table|::SYM_FLAG_COPYABLE));
+
+    // Subtest B: callable-machine Value binder stays static (runtime_formals == 0),
+    // while integer Value binder records runtime_formals == 1.
+    let theorem_fn: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "checked_double", true, 2u32, 0u64, 14u64);
+    let lemma_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, theorem_fn, "Lemma", false, 1u32, 0u64, 5u64);
+    let indexed_fn: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "indexed_step", true, 3u32, 0u64, 12u64);
+    let count_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, indexed_fn, "Count", false, 2u32, 0u64, 5u64);
+    require_ok(theorem_fn != 0 && lemma_param != 0 && indexed_fn != 0 && count_param != 0);
+    |resolved_table|::type_parameters_set(@mutable resolved, (theorem_fn -| 1u32) as u64, make_span(1u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, (indexed_fn -| 1u32) as u64, make_span(2u64, 1u64));
+    |resolved_table|::parameter_role_set(@mutable resolved, (lemma_param -| 1u32) as u64, |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, (count_param -| 1u32) as u64, |resolved_table|::PARAMETER_VALUE);
+    let callable_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, 0u32, 0u32, |typed_table|::TYPE_UNIT);
+    |typed_table|::sym_types_set(@mutable typed, (lemma_param -| 1u32) as u64, callable_ty);
+    |typed_table|::sym_types_set(@mutable typed, (count_param -| 1u32) as u64, |typed_table|::TYPE_U64);
+
+    let theorem_decl: |machines|::Machine = |machines|::Machine {
+        path: make_span(0u64, 1u64),
+        generics: |declarations|::GenericParameters { type_parameters: make_span(1u64, 1u64), .. },
+        ..
+    };
+    let indexed_decl: |machines|::Machine = |machines|::Machine {
+        path: make_span(0u64, 1u64),
+        generics: |declarations|::GenericParameters { type_parameters: make_span(2u64, 1u64), .. },
+        ..
+    };
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, theorem_decl, theorem_fn, 2u32, @mutable prepared);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, indexed_decl, indexed_fn, 3u32, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+    require_ok(|prepared_table|::runtime_formals_get(@prepared, (theorem_fn -| 1u32) as u64) == 0u32);
+    require_ok(|prepared_table|::runtime_formals_get(@prepared, (indexed_fn -| 1u32) as u64) == 1u32);
+
+    // Subtest C: plain KIND_CONFORMANCE arg inside generic caller keeps symbol with structure == TYPE_NONE
+    // even when typed.static_types stores its trait TY_KIND_GENERIC_INSTANCE.
+    let write_second: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONFORMANCE, "WriteSecond", true, 4u32, 0u64, 11u64);
+    let try_from_trait: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, "TryFrom", true, 5u32, 0u64, 7u64);
+    require_ok(write_second != 0 && try_from_trait != 0);
+    let trait_app_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, try_from_trait, 0u32, 0u32);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { .. }
+        }
+    );
+    tables.expressions.static_count = 1u32;
+    |resolved_table|::static_syms_set(@mutable resolved, 0u64, write_second);
+    |typed_table|::static_types_set(@mutable typed, 0u64, trait_app_ty);
+
+    mutable out_syms: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable out_structs: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable out_has_const: [bool8; 4] = zero_value::<[bool8; 4]>();
+    mutable out_const_vals: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable pending_apps: [|prepare_syntax_const_and_calls|::PendingApplication; 4] = zero_value::<[|prepare_syntax_const_and_calls|::PendingApplication; 4]>();
+    let extracted: u64 = |prepare_syntax_const_and_calls|::extract_call_static_type_args(
+        @tables,
+        @resolved,
+        @typed,
+        read_boundary,
+        indexed_fn,
+        make_span(0u64, 1u64),
+        @mutable out_syms[..],
+        @mutable out_structs[..],
+        @mutable out_has_const[..],
+        @mutable out_const_vals[..],
+        @mutable pending_apps[..],
+        @mutable prepared
+    );
+    require_ok(|prepare_syntax|::is_ok(@prepared) && extracted == 1u64 && out_syms[0u64] == write_second && out_structs[0u64] == |typed_table|::TYPE_NONE);
+
+    // Subtest D: close_applications preserves KIND_PARAMETER in a Value formal slot,
+    // and fails closed (PREP_REFUSAL_BINDER_CONTRACT) in a Type formal slot.
+    let caller_outer: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "outer_generic", true, 6u32, 0u64, 13u64);
+    let caller_t: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, caller_outer, "T", false, 0u32, 0u64, 1u64);
+    let runtime_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_PARAMETER, caller_outer, "n_val", false, 0u32, 0u64, 5u64);
+    let target_value_fn: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "target_val", true, 7u32, 0u64, 10u64);
+    let target_val_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, target_value_fn, "N", false, 2u32, 0u64, 1u64);
+    let target_type_fn: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "target_ty", true, 8u32, 0u64, 9u64);
+    let target_ty_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, target_type_fn, "U", false, 0u32, 0u64, 1u64);
+    require_ok(caller_outer != 0 && caller_t != 0 && runtime_param != 0 && target_value_fn != 0 && target_val_param != 0 && target_type_fn != 0
+        && target_ty_param != 0);
+    |resolved_table|::type_parameters_set(@mutable resolved, (caller_outer -| 1u32) as u64, make_span(0u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, (target_value_fn -| 1u32) as u64, make_span(2u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, (target_type_fn -| 1u32) as u64, make_span(0u64, 1u64));
+    |resolved_table|::parameter_role_set(@mutable resolved, (target_val_param -| 1u32) as u64, |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, (target_ty_param -| 1u32) as u64, |resolved_table|::PARAMETER_TYPE);
+    |typed_table|::sym_types_set(@mutable typed, (target_val_param -| 1u32) as u64, |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, (runtime_param -| 1u32) as u64, |typed_table|::TYPE_U64);
+
+    // Positive twin: KIND_PARAMETER passed to target_value_fn's Value formal closes cleanly.
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        target_value_fn,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, target_value_fn, 1u32);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        caller_outer,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, caller_outer, 1u32);
+    let concrete_u32_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "UnitCarry", true, 9u32, 0u64, 9u64);
+    mutable caller_args: [u32; 1] = [concrete_u32_sym];
+    mutable caller_structs: [u32; 1] = [0u32];
+    mutable caller_has_const: [bool8; 1] = [false];
+    mutable caller_const_vals: [u64; 1] = [0u64];
+    _ = |prepared_table|::register_application_with_consts(
+        @mutable prepared,
+        caller_outer,
+        0u32,
+        false,
+        0u64,
+        @caller_args[..],
+        @caller_structs[..],
+        @caller_has_const[..],
+        @caller_const_vals[..]
+    );
+    let first_open_arg: u32 = prepared.open_argument_count;
+    require_ok(|prepared_table|::ensure_open_arguments_len(@mutable prepared, (first_open_arg as u64) + 1u64));
+    |prepared_table|::open_arguments_set(@mutable prepared, first_open_arg as u64, |prepared_table|::OpenArgument::Symbol { symbol: runtime_param });
+    prepared.open_argument_count = first_open_arg +| 1u32;
+    require_ok(|prepared_table|::append_open_call(
+        @mutable prepared,
+        caller_outer,
+        0u32,
+        |prepared_table|::OpenTarget::Machine {
+            symbol: target_value_fn,
+            provider: 0u32,
+            first: first_open_arg,
+            count: 1u32
+        }
+    ));
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.closed_count == 1u32);
+
+    // Negative twin: KIND_PARAMETER passed to target_type_fn's Type formal fails closed.
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        target_type_fn,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, target_type_fn, 1u32);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        caller_outer,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, caller_outer, 1u32);
+    _ = |prepared_table|::register_application_with_consts(
+        @mutable prepared,
+        caller_outer,
+        0u32,
+        false,
+        0u64,
+        @caller_args[..],
+        @caller_structs[..],
+        @caller_has_const[..],
+        @caller_const_vals[..]
+    );
+    let bad_open_arg: u32 = prepared.open_argument_count;
+    require_ok(|prepared_table|::ensure_open_arguments_len(@mutable prepared, (bad_open_arg as u64) + 1u64));
+    |prepared_table|::open_arguments_set(@mutable prepared, bad_open_arg as u64, |prepared_table|::OpenArgument::Symbol { symbol: runtime_param });
+    prepared.open_argument_count = bad_open_arg +| 1u32;
+    require_ok(|prepared_table|::append_open_call(
+        @mutable prepared,
+        caller_outer,
+        0u32,
+        |prepared_table|::OpenTarget::Machine {
+            symbol: target_type_fn,
+            provider: 0u32,
+            first: bad_open_arg,
+            count: 1u32
+        }
+    ));
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+    |trees|::syntax_tree_tables_release(move tables);
+}

@@ -503,6 +503,7 @@ public data RankingViewSelection [copy] {
 public const PARAMETER_TYPE: u8 = 0;
 public const PARAMETER_VALUE: u8 = 1;
 public const PARAMETER_WITNESS: u8 = 2;
+public const PARAMETER_PROPOSITION: u8 = 3;
 
 // Imported declarations own their own syntax pages. Retain the binder
 // shape here so an application never reads the caller's generic page.

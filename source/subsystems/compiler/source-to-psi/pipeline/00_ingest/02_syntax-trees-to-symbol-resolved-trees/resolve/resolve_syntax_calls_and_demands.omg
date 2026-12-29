@@ -1288,10 +1288,17 @@ public machine direct_call_group(
                     true ->
                         match {
                             call.machine_arguments.count != 0 ->
-                                match |resolved_syntax_side_table|::overloaded(resolved, fast_member) || has_plain_call_types(resolved, fast_member)
-                                        || has_non_plain_call_args(resolved, fast_member) {
-                                    true -> Candidate { symbol: fast_member, public_only: false },
-                                    false -> Candidate { .. }
+                                match |resolved_syntax_side_table|::overloaded(resolved, fast_member) && (fast_member as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+                                    true ->
+                                        Candidate {
+                                            symbol: |resolved_syntax_side_table|::machine_overloads_get(resolved, (fast_member - 1u32) as u64).group,
+                                            public_only: false
+                                        },
+                                    false ->
+                                        match has_plain_call_types(resolved, fast_member) || has_non_plain_call_args(resolved, fast_member) {
+                                            true -> Candidate { symbol: fast_member, public_only: false },
+                                            false -> Candidate { .. }
+                                        }
                                 },
                             (fast_member as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS ->
                                 Candidate {
@@ -1317,12 +1324,17 @@ public machine direct_call_group(
                                     ..
                                 },
                             call.machine_arguments.count != 0 ->
-                                match |resolved_syntax_side_table|::overloaded(resolved, member) || has_plain_call_types(resolved, member) || has_non_plain_call_args(
-                                        resolved,
-                                        member
-                                    ) {
-                                    true -> selected,
-                                    false -> Candidate { .. }
+                                match |resolved_syntax_side_table|::overloaded(resolved, member) && member > 0u32 && (member as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+                                    true ->
+                                        Candidate {
+                                            symbol: |resolved_syntax_side_table|::machine_overloads_get(resolved, (member - 1u32) as u64).group,
+                                            public_only: selected.public_only
+                                        },
+                                    false ->
+                                        match has_plain_call_types(resolved, member) || has_non_plain_call_args(resolved, member) {
+                                            true -> selected,
+                                            false -> Candidate { .. }
+                                        }
                                 },
                             qualified && !|resolved_syntax_side_table|::overloaded(resolved, member) && index <= |resolved_syntax_side_table|::EXPRESSION_SLOT_LIMIT -> {
                                 |resolved_syntax_side_table|::expr_syms_set(resolved, index - 1, member);

@@ -2261,12 +2261,14 @@ public machine imported_domain(
                         resolved
                     );
                     let domain: u32 = unique_domain_leaf(resolved, file.scope, leaf, false, resolved.domain_count, 0);
-                    match domain > 0 && (domain as u64) <= resolved.symbol_is_public.length && (file.same_instance || |resolved_syntax_side_table|::symbol_is_public_get(
-                            resolved,
-                            (domain - 1) as u64
-                        )) {
+                    let unique_attached: u32 = match domain > 0 && (domain as u64) <= resolved.symbol_is_public.length && (file.same_instance
+                            || |resolved_syntax_side_table|::symbol_is_public_get(resolved, (domain - 1) as u64)) {
                         true -> domain,
                         false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                    };
+                    match unique_attached != |resolved_syntax_side_table|::SYMBOL_NONE {
+                        true -> unique_attached,
+                        false -> visible_symbol(resolved, file, leaf, |resolved_syntax_side_table|::NS_DOMAIN)
                     }
                 },
                 path_index >= tables.type_references.names.length -> |resolved_syntax_side_table|::SYMBOL_NONE,
@@ -2295,6 +2297,70 @@ public machine imported_domain(
         }
     };
     outcome
+}
+
+// True when a file-qualified single-segment domain name (`|pkg|::Domain`)
+// has at least one visible declaration in the imported module (for example,
+// carrier-overloaded `[u8; 128]::Ascii` and `[u8]::Ascii` disambiguated in Stage 03).
+public machine has_visible_imported_domain(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    name: |types|::StaticName,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable
+) -> bool8 {
+    let path_index: u64 = name.path.start.arena_index as u64;
+    let count: u64 = name.path.count as u64;
+    let outcome: bool8 = match {
+        !resolved.has_file_selection || name.qualifier.kind == |identifiers|::IDENT_KIND_MISSING || count != 1u64 || path_index == 0u64 || path_index > tables.type_references.names.length ->
+            false,
+        _ -> {
+            let alias: u32 = identifier_name(source, @tables.type_references.generated_names, name.qualifier, false, resolved);
+            let file: |resolved_syntax_side_table|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id as u64, alias, 0u64);
+            let leaf: u32 = identifier_name(
+                source,
+                @tables.type_references.generated_names,
+                |types|::tref_names_get(@tables.type_references, path_index - 1u64),
+                false,
+                resolved
+            );
+            match alias == 0u32 || file.scope == 0u32 || leaf == 0u32 {
+                true -> false,
+                false -> {
+                    let domains: @[|resolved_syntax_side_table|::MembershipDomain] = |resolved_syntax_side_table|::domains_slice(resolved);
+                    let parents: @[u32] = |resolved_syntax_side_table|::symbol_parent_slice(resolved);
+                    let publics: @[bool8] = |resolved_syntax_side_table|::symbol_is_public_slice(resolved);
+                    scan_visible_leaf(domains, parents, publics, file, leaf, resolved.domain_count)
+                }
+            }
+        }
+    };
+    outcome
+
+    machine scan_visible_leaf(
+        domains: @[|resolved_syntax_side_table|::MembershipDomain],
+        parents: @[u32],
+        publics: @[bool8],
+        file: |resolved_syntax_side_table|::FileAlias,
+        leaf: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 || remaining > domains.length -> false,
+            _ -> {
+                let item: |resolved_syntax_side_table|::MembershipDomain = domains[remaining - 1u64];
+                let symbol_id: u64 = item.symbol as u64;
+                let visible: bool8 = item.leaf_name == leaf && symbol_id > 0u64 && symbol_id <= parents.length && parents[symbol_id - 1u64] == file.scope
+                    && (file.same_instance || (symbol_id <= publics.length && publics[symbol_id - 1u64]));
+                match visible {
+                    true -> true,
+                    false -> scan_visible_leaf(domains, parents, publics, file, leaf, remaining - 1u64)
+                }
+            }
+        };
+        outcome
+    }
 }
 
 // Nat is the sole implicit proof type. Only the authenticated core declaration

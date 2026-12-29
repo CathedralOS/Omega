@@ -101,7 +101,8 @@ public machine enqueue_application(
                                 };
                                 let work_kind: u8 = match {
                                     role == |resolved_syntax_side_table|::PARAMETER_WITNESS -> |primitives|::WORK_WITNESS_SLOT,
-                                    complete && role == |resolved_syntax_side_table|::PARAMETER_VALUE -> |primitives|::WORK_CONST_ARG,
+                                    complete && (role == |resolved_syntax_side_table|::PARAMETER_VALUE || role == |resolved_syntax_side_table|::PARAMETER_PROPOSITION) ->
+                                        |primitives|::WORK_CONST_ARG,
                                     _ -> |primitives|::WORK_TYPE
                                 };
                                 |primitives|::push_work(stack, work_kind, handle, scope, resolved);
@@ -928,9 +929,15 @@ machine enqueue_trait_arguments(
                         _ -> |primitives|::SYMBOL_NONE
                     };
                     let slot: u64 = handle.arena_index as u64;
+                    let non_trait_work: u8 = match binder {
+                        |decl|::TypeParameterKind::Const { .. } -> |primitives|::WORK_CONST_ARG,
+                        |decl|::TypeParameterKind::Value { .. } -> |primitives|::WORK_CONST_ARG,
+                        |decl|::TypeParameterKind::Proposition { .. } -> |primitives|::WORK_CONST_ARG,
+                        _ -> |primitives|::WORK_TYPE
+                    };
                     match {
                         schema == 0 || (schema as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS || |resolved_syntax_side_table|::symbol_kind_get(resolved, (schema - 1) as u64) != |resolved_syntax_side_table|::KIND_TRAIT ->
-                            |primitives|::push_work(stack, |primitives|::WORK_TYPE, handle, owner, resolved),
+                            |primitives|::push_work(stack, non_trait_work, handle, owner, resolved),
                         slot == 0 || slot > tables.type_references.count || slot > tables.type_references.nodes.length || slot > |resolved_syntax_side_table|::EXPRESSION_SLOT_LIMIT ->
                             |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                         _ -> {
@@ -1041,7 +1048,7 @@ public machine bind_trait_reference(
                     let formals: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, index - 1);
                     enqueue_trait_arguments(source, tables, formals, argument_values, owner, argument_values.count, stack, resolved)
                 },
-                owner > 0 && (owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_is_boundary_trait_get(resolved, (owner - 1) as u64) ->
+                |primitives|::is_ok(resolved) && target != |primitives|::SYMBOL_NONE ->
                     enqueue_application(source, tables, target, argument_values, owner, stack, resolved),
                 _ ->
                     enqueue_handle_slice(

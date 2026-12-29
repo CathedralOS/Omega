@@ -12125,3 +12125,191 @@ public machine test_view_recast_write_mutable_and_bool8_twins()
         |typed_table|::typed_syntax_side_table_release(move typed);
     }
 }
+
+public machine test_b4_qualified_domain_carrier_and_generic_overload_twins()
+    satisfies ViewRecastTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_resolved_page();
+    let buf_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "buf");
+    let ascii_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "Ascii");
+    let secret_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "Secret");
+    let to_bits_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "to_bits");
+
+    let foreign_scope: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_MODULE, buf_name, true, 0u32, 0u64, 3u64);
+    let ascii_arr: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_DOMAIN,
+        foreign_scope,
+        ascii_name,
+        true,
+        1u32,
+        4u64,
+        9u64
+    );
+    let ascii_slice: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_DOMAIN,
+        foreign_scope,
+        ascii_name,
+        true,
+        2u32,
+        4u64,
+        9u64
+    );
+    let secret_domain: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_DOMAIN,
+        foreign_scope,
+        secret_name,
+        false,
+        3u32,
+        10u64,
+        16u64
+    );
+    let bits_f32: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, to_bits_name, true, 4u32, 17u64, 24u64);
+    let bits_f64: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, to_bits_name, true, 5u32, 17u64, 24u64);
+    let generic_t: u32 = insert_root_symbol(
+        @mutable resolved,
+        |resolved_table|::KIND_GENERIC_PARAM,
+        |resolved_table|::intern_name(@mutable resolved.names, "T"),
+        false,
+        6u32,
+        25u64,
+        26u64
+    );
+    require_ok(foreign_scope != 0 && ascii_arr != 0 && ascii_slice != 0 && secret_domain != 0 && bits_f32 != 0 && bits_f64 != 0 && generic_t != 0);
+
+    require_ok(|resolved_table|::domain_push(
+        @mutable resolved,
+        |resolved_table|::MembershipDomain {
+            symbol: ascii_arr,
+            owner_name: 0u32,
+            owner_scope: 0u32,
+            leaf_name: ascii_name,
+            generic: false,
+            has_predicate: false,
+            byte_slice: false
+        }
+    ));
+    require_ok(|resolved_table|::domain_push(
+        @mutable resolved,
+        |resolved_table|::MembershipDomain {
+            symbol: ascii_slice,
+            owner_name: 0u32,
+            owner_scope: 0u32,
+            leaf_name: ascii_name,
+            generic: false,
+            has_predicate: false,
+            byte_slice: true
+        }
+    ));
+    require_ok(|resolved_table|::domain_push(
+        @mutable resolved,
+        |resolved_table|::MembershipDomain {
+            symbol: secret_domain,
+            owner_name: 0u32,
+            owner_scope: 0u32,
+            leaf_name: secret_name,
+            generic: false,
+            has_predicate: false,
+            byte_slice: true
+        }
+    ));
+    resolved.has_file_selection = true;
+    resolved.file_alias_count = 1u64;
+    |resolved_table|::file_aliases_set(
+        @mutable resolved,
+        0u64,
+        |resolved_table|::FileAlias {
+            importer: 0u64,
+            import_ordinal: 0u64,
+            generation: 0u32,
+            name: buf_name,
+            scope: foreign_scope,
+            same_instance: false
+        }
+    );
+    |resolved_table|::machine_overloads_set(@mutable resolved, (bits_f32 -| 1u32) as u64, |resolved_table|::MachineOverload { group: bits_f32,.. });
+    |resolved_table|::machine_overloads_set(@mutable resolved, (bits_f64 -| 1u32) as u64, |resolved_table|::MachineOverload { group: bits_f32,.. });
+
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    // "buf Ascii Secret Unknown"
+    //  0..3 4..9 10..16 17..24
+    |fixtures|::prepare(@mutable tables.spellings, "buf Ascii Secret Unknown");
+    |types|::tref_names_set(@mutable tables.type_references, 0u64, make_ident(4u64, 9u64));
+    |types|::tref_names_set(@mutable tables.type_references, 1u64, make_ident(10u64, 16u64));
+    tables.type_references.used = 2u64;
+
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_typed_page(@resolved);
+    let arr_u8_4: u32 = |typed_table|::intern_array(@mutable typed.pool, |typed_table|::TYPE_U8, |typed_table|::FixedArrayLength::Literal { value: 4u64 });
+    let slice_u8: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U8, 0u32, 0u32);
+    |type_declarations|::set_sym_type(@mutable typed, ascii_arr, arr_u8_4);
+    |type_declarations|::set_sym_type(@mutable typed, ascii_slice, slice_u8);
+    |type_declarations|::set_sym_type(@mutable typed, secret_domain, slice_u8);
+
+    // Subtest A: file-qualified carrier-overloaded domain resolution + privacy fail-closed twins.
+    let ascii_constraint: |types|::DomainConstraint = |types|::DomainConstraint {
+        name: |types|::StaticName {
+            qualifier: make_ident(0u64, 3u64),
+            path: make_span(0u64, 1u64),
+            ..
+        },
+        ..
+    };
+    let secret_constraint: |types|::DomainConstraint = |types|::DomainConstraint {
+        name: |types|::StaticName {
+            qualifier: make_ident(0u64, 3u64),
+            path: make_span(1u64, 1u64),
+            ..
+        },
+        ..
+    };
+    let unknown_alias_constraint: |types|::DomainConstraint = |types|::DomainConstraint {
+        name: |types|::StaticName {
+            qualifier: make_ident(17u64, 24u64),
+            path: make_span(0u64, 1u64),
+            ..
+        },
+        ..
+    };
+    require_ok(|domains|::resolve_cast_domain_symbol(@tables.spellings, @tables.type_references, @resolved, ascii_constraint, slice_u8, @typed) == ascii_slice);
+    require_ok(|domains|::resolve_cast_domain_symbol(@tables.spellings, @tables.type_references, @resolved, ascii_constraint, arr_u8_4, @typed) == ascii_arr);
+    require_ok(|domains|::resolve_cast_domain_symbol(@tables.spellings, @tables.type_references, @resolved, secret_constraint, slice_u8, @typed) == |resolved_table|::SYMBOL_NONE);
+    require_ok(|domains|::resolve_cast_domain_symbol(@tables.spellings, @tables.type_references, @resolved, unknown_alias_constraint, slice_u8, @typed) == |resolved_table|::SYMBOL_NONE);
+    require_ok(|domains|::resolve_cast_domain_symbol(@tables.spellings, @tables.type_references, @resolved, ascii_constraint, |typed_table|::TYPE_U64, @typed) == |resolved_table|::SYMBOL_NONE);
+
+    // Subtest B: overload selection on generic-param actual returns group when 0 param-compatible
+    // overloads exist and no contextual truth is required; mismatched domain still refuses fail-closed.
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0u64, |expressions|::ExpressionNode::Name { .. });
+    tables.expressions.count = 3u64;
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 0u64, make_handle(0u64));
+    tables.expressions.handle_count = 1u32;
+    let call_expr: |expressions|::TableCallExpression = |expressions|::TableCallExpression {
+        target: make_ident(0u64, 3u64),
+        callee: make_handle(1u64),
+        arguments: make_span(0u64, 1u64),
+        ..
+    };
+    let generic_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, generic_t, 0u32, 0u32);
+    |typed_table|::expr_types_set(@mutable typed, 0u64, generic_ty);
+    |typed_table|::pool_args_set(@mutable typed.pool, 0u64, |typed_table|::TYPE_F32);
+    |typed_table|::pool_args_set(@mutable typed.pool, 1u64, |typed_table|::TYPE_F64);
+    typed.pool.args_count = 2u32;
+    let f32_sig: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, 0u32, 1u32, |typed_table|::TYPE_U32);
+    let f64_sig: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, 1u32, 1u32, |typed_table|::TYPE_U64);
+    |type_declarations|::set_sym_type(@mutable typed, bits_f32, f32_sig);
+    |type_declarations|::set_sym_type(@mutable typed, bits_f64, f64_sig);
+
+    let fallback_selected: u32 = |calls|::select_direct_call(@tables, @resolved, bits_f32, call_expr, 0u32, 2u64, 0u64, 3u64, @mutable typed);
+    require_ok(|typed_table|::is_ok(@typed) && fallback_selected == bits_f32);
+
+    // Negative twin: with a concrete f32 actual and mismatched expected_domain, still refuses UNRESOLVED_SYMBOL.
+    |typed_table|::expr_types_set(@mutable typed, 0u64, |typed_table|::TYPE_F32);
+    let bad_domain_selected: u32 = |calls|::select_direct_call(@tables, @resolved, bits_f32, call_expr, 9u32, 2u64, 0u64, 3u64, @mutable typed);
+    require_ok(bad_domain_selected == |resolved_table|::SYMBOL_NONE && typed.refusal.kind == |typed_table|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
+
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}

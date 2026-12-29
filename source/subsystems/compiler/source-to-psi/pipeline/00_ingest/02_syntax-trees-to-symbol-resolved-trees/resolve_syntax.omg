@@ -2154,7 +2154,8 @@ machine drain_worklist(
                                             false -> |declarations|::imported_domain(source, tables, expression.semantic_domain.name, resolved)
                                         };
                                         |resolved_syntax_side_table|::expr_syms_set(resolved, slot, found_domain);
-                                        match !is_string_base && found_domain == SYMBOL_NONE && resolved.has_file_selection && expression.semantic_domain.name.qualifier.kind != |identifiers|::IDENT_KIND_MISSING {
+                                        match !is_string_base && found_domain == SYMBOL_NONE && resolved.has_file_selection && expression.semantic_domain.name.qualifier.kind != |identifiers|::IDENT_KIND_MISSING
+                                                && !|declarations|::has_visible_imported_domain(source, tables, expression.semantic_domain.name, resolved) {
                                             true -> {
                                                 let qual_span: |relocation|::SyntaxSpan = expression.semantic_domain.name.qualifier.source_span.span;
                                                 |primitives|::record_refusal(
@@ -2623,6 +2624,45 @@ public machine resolve_data_types_with_stack(
                             |primitives|::reset_work_stack(stack);
                             |primitives|::push_work(stack, |primitives|::WORK_CONST_ARG, definition.quotient.relation, data_sym, resolved);
                             drain_worklist(source, tables, signatures, parameters, stack, resolved);
+                            match definition.quotient.equivalence.relation.arena_index != 0u32 && |primitives|::is_ok(resolved) {
+                                true -> {
+                                    |primitives|::reset_work_stack(stack);
+                                    |primitives|::push_work(stack, |primitives|::WORK_CONST_ARG, definition.quotient.equivalence.relation, data_sym, resolved);
+                                    drain_worklist(source, tables, signatures, parameters, stack, resolved);
+                                },
+                                false -> {}
+                            };
+                            match definition.quotient.equivalence.trait_reference.arena_index != 0u32 && |primitives|::is_ok(resolved) {
+                                true -> {
+                                    |primitives|::reset_work_stack(stack);
+                                    _ = |enqueue|::bind_trait_reference(
+                                        source,
+                                        tables,
+                                        definition.quotient.equivalence.trait_reference,
+                                        |enqueue|::TraitUse::Declaration,
+                                        definition.name.source_span.span,
+                                        data_sym,
+                                        stack,
+                                        resolved
+                                    );
+                                    drain_worklist(source, tables, signatures, parameters, stack, resolved);
+                                },
+                                false -> {}
+                            };
+                            match definition.quotient.equivalence.conformance.arena_index != 0u32 && |primitives|::is_ok(resolved) {
+                                true -> {
+                                    |primitives|::reset_work_stack(stack);
+                                    |primitives|::push_work(
+                                        stack,
+                                        |primitives|::WORK_CONST_ARG,
+                                        definition.quotient.equivalence.conformance,
+                                        data_sym,
+                                        resolved
+                                    );
+                                    drain_worklist(source, tables, signatures, parameters, stack, resolved);
+                                },
+                                false -> {}
+                            };
                         },
                         false ->
                             |primitives|::record_refusal(
