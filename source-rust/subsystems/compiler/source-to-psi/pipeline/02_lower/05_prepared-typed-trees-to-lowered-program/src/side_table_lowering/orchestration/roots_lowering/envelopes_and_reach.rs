@@ -9,6 +9,7 @@ pub(super) fn publish_envelopes_and_reach(
         MachineId,
         Checked<Vec<terminal_psi::TerminalCallableInvocation>>,
     )],
+    written_callback_binders: &[(MachineId, std::sync::Arc<[u32]>)],
     signatures: &arena::IdTable<MachineId, crate::body::Signature>,
     activation_steps: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
     elaboration: &mut Elaboration,
@@ -616,7 +617,8 @@ pub(super) fn publish_envelopes_and_reach(
             }
         }
     }
-    let callback_plans = prepare_callback_plans(context, &mut elaboration.module);
+    let callback_plans =
+        prepare_callback_plans(context, written_callback_binders, &mut elaboration.module);
     if updated_boundary_reach || !derived_invokes_machines.is_empty() {
         propagate_boundary_services(
             &mut elaboration.module,

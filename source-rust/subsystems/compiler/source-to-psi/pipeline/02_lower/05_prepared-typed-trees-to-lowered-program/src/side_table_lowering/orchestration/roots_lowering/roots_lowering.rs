@@ -236,6 +236,7 @@ pub struct ExtractedSideTableBodies {
         MachineId,
         Checked<Vec<terminal_psi::TerminalCallableInvocation>>,
     )>,
+    written_callback_binders: Vec<(MachineId, std::sync::Arc<[u32]>)>,
     names: terminal_check_tables::CheckingRows<MachineId, crate::MachineNames>,
     domains: Vec<access::IssuedDomain>,
     mathematics: MathematicalSignature,
@@ -903,6 +904,8 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
             Some((machine_id, result))
         })
         .collect();
+    let written_callback_binders =
+        callbacks_and_closed_reach::pre_extract_written_callback_binders(&context);
     let detached = context.into_detached();
     Ok(ExtractedSideTableBodies {
         context: detached,
@@ -914,6 +917,7 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
         binder_crash_relaxations,
         record_declarations,
         projected_record_invocations,
+        written_callback_binders,
         names,
         domains,
         mathematics,
@@ -948,6 +952,7 @@ pub(in crate::side_table_lowering) fn finish_extracted_side_table_bodies_interna
         binder_crash_relaxations,
         record_declarations,
         projected_record_invocations,
+        written_callback_binders,
         names,
         domains,
         mathematics,
@@ -1065,6 +1070,7 @@ pub(in crate::side_table_lowering) fn finish_extracted_side_table_bodies_interna
     let (machine_envelopes, callback_plans) = envelopes_and_reach::publish_envelopes_and_reach(
         &mut context,
         &projected_record_invocations,
+        &written_callback_binders,
         &signatures,
         &activation_steps,
         &mut elaboration,

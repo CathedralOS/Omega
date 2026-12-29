@@ -916,16 +916,12 @@ impl PreparedSideTable {
     /// headers/type arguments (`specs`, `spec_type_args`) and layout/policy
     /// tables intact for post-lowering assembly.
     pub fn release_body_tables(&mut self) {
-        self.syntax_arguments = Vec::new();
-        self.const_values = Vec::new();
-        self.scalar_index = SparseEntryIndex::default();
         self.evaluated_constants = Vec::new();
         self.evaluated_constants_index = EvaluatedConstantIndex::default();
         self.expression_consts = ExpressionConstants::default();
         self.unbound_extent_slots = Vec::new();
         self.const_eval_states = Vec::new();
         self.const_eval_states_index = SparseEntryIndex::default();
-        self.record_visitors = Vec::new();
         self.spec_type_arg_refs = Vec::new();
         self.spec_lookup_index = SpecLookupIndex::default();
         self.spec_expr_types = Vec::new();
