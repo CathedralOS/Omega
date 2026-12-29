@@ -1,15 +1,15 @@
 // Unit tests for interpreter/structural-copy-observe: byte-carrier record
 // decoding, range-scoped leaf-copy referent checks, and structural observations.
 
-use {psi_semantics_structural_projections}/static_path.omg;
 use byte_record.omg;
 use byte_region_projection.omg;
 use leaf_copy.omg;
-use {interpreter_memory_references}/views/capture.omg;
-use {interpreter_memory_references}/views/reference_returns.omg;
-use {interpreter_memory_references}/views/origin_backings.omg;
-use {psi_semantics_shared_mutation}/decoded_record.omg;
 use structural_observations.omg;
+use {interpreter_memory_references}/views/capture.omg;
+use {interpreter_memory_references}/views/origin_backings.omg;
+use {interpreter_memory_references}/views/reference_returns.omg;
+use {psi_semantics_shared_mutation}/decoded_record.omg;
+use {psi_semantics_structural_projections}/static_path.omg;
 
 public trait StructuralCopyObserveTests {
     machine run()
@@ -17,11 +17,11 @@ public trait StructuralCopyObserveTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition (cond) {
+    transition (condition) {
         true -> {},
         false -> {
             crash Trap;
@@ -29,35 +29,47 @@ machine assert_true(
     }
 }
 
-machine field(
-    id: u32,
+machine make_record_field(
+    field_id: u32,
     offset: u64,
-    width: u64,
+    byte_width: u64,
     maximum: u128
 ) -> |byte_record|::ByteRecordLeaf {
     |byte_record|::ByteRecordLeaf {
-        field_id: id,
+        field_id: field_id,
         scalar_type_tag: 128,
         offset: offset,
-        byte_width: width,
+        byte_width: byte_width,
         max_value: maximum,
         has_field_qualifications: false
     }
 }
 
-machine operand(
-    id: u32
+machine make_field_operand(
+    field_id: u32
 ) -> |decoded_record|::DecodedOperand {
     |decoded_record|::DecodedOperand {
         kind: |decoded_record|::OPERAND_DIRECT_FIELD,
         is_current_root_one: true,
-        field_id: id,
+        field_id: field_id,
         scalar_type_tag: 128,
         literal_value: |decoded_record|::unsigned(0)
     }
 }
 
-machine window(
+machine make_requirement_row(
+    comparison_operator: u8,
+    left_field_id: u32,
+    right_field_id: u32
+) -> |decoded_record|::DecodedRequirementRow {
+    |decoded_record|::DecodedRequirementRow {
+        cmp_op: comparison_operator,
+        lhs: make_field_operand(left_field_id),
+        rhs: make_field_operand(right_field_id)
+    }
+}
+
+machine make_record_window(
     length: u64,
     start: u64,
     size: u64,
@@ -71,68 +83,172 @@ machine window(
     }
 }
 
+data DecodeRecordBuffers {
+    work: [|decoded_record|::DecodedFieldRow; 8];
+    destination: [|decoded_record|::DecodedFieldRow; 8];
+}
+
+machine decode_into_buffers(
+    bytes: @[u64],
+    area: |byte_record|::RecordWindow,
+    has_layout: bool8,
+    fields: @[|byte_record|::ByteRecordLeaf],
+    requirements: @[|decoded_record|::DecodedRequirementRow],
+    work_limit: u64,
+    destination_limit: u64,
+    buffers: @mutable DecodeRecordBuffers
+) -> |byte_record|::DecodedByteRecord
+    requires work_limit <= 8u64 && destination_limit <= 8u64
+{
+    |byte_record|::decode_byte_carrier_record(
+        bytes,
+        area,
+        has_layout,
+        fields,
+        requirements,
+        @mutable buffers.work[..work_limit],
+        @mutable buffers.destination[..destination_limit]
+    )
+}
+
+machine make_referent_key(
+    identity: u64,
+    start: u64,
+    end: u64
+) -> |reference_returns|::ReferentKey {
+    |reference_returns|::ReferentKey {
+        opaque_identity: identity,
+        path: |capture|::PathSpan { start: start, end: end }
+    }
+}
+
+machine make_resident_reference(
+    descriptor: |reference_returns|::ReferentKey,
+    access: u8
+) -> |reference_returns|::ResidentReference {
+    |reference_returns|::ResidentReference {
+        descriptor: descriptor,
+        backing: |reference_returns|::ReferenceBackingEntry {
+            opaque_identity: 33,
+            path: |capture|::PathSpan { start: 0, end: 0 },
+            structural_type: 22,
+            access: access
+        }
+    }
+}
+
+machine make_copy_types(
+    carrier_kind: u64
+) -> |leaf_copy|::CopyTypes {
+    |leaf_copy|::CopyTypes {
+        source: 3,
+        result: 3,
+        carrier_kind: carrier_kind,
+        opened_package_field: false,
+        quotient_adaptation: false,
+        shared_descriptor_matches: false
+    }
+}
+
+machine plan_copy_for_carrier(
+    carrier_kind: u64,
+    target_key: |reference_returns|::ReferentKey,
+    steps: @[|capture|::PathSegmentEntry],
+    rows: @[|reference_returns|::ResidentReference],
+    bytes: @[|leaf_copy|::ByteDescriptorRow]
+) -> |leaf_copy|::CopyPlan {
+    |leaf_copy|::plan_leaf_copy(make_copy_types(carrier_kind), target_key, steps, rows, bytes)
+}
+
+machine make_runtime_place(
+    identity: u64,
+    start: u64,
+    length: u64
+) -> |structural_observations|::RuntimePlace {
+    |structural_observations|::RuntimePlace {
+        opaque_identity: identity,
+        path: |static_path|::PathSpan { start: start, len: length }
+    }
+}
+
+machine resolve_owner_member_without_cases(
+    owners: @[|structural_observations|::OwnerStorageRow],
+    steps: @[|static_path|::PathSegment],
+    parent: |structural_observations|::RuntimePlace,
+    type_id: u64,
+    field_id: u64,
+    types: @[|static_path|::StructuralTypeRow],
+    fields: @[|static_path|::StructuralFieldRow]
+) -> u64 {
+    let empty_cases: [|static_path|::StructuralCaseRow; 0] = [];
+    |structural_observations|::resolve_package_owner_member(owners, steps, parent, type_id, field_id, types, fields, @empty_cases[..])
+}
+
+machine make_byte_region_anchor(
+    has_byte_region: bool8,
+    anchor_path_length: u64,
+    endpoint_id: u64,
+    region_byte_length: u64,
+    geometry_byte_offset: u64,
+    has_scalar_geometry: bool8
+) -> |byte_region_projection|::ByteRegionAnchor {
+    let scalar_kind: u64 = match has_scalar_geometry {
+        true -> 32u64,
+        false -> 0u64
+    };
+    |byte_region_projection|::ByteRegionAnchor {
+        has_byte_region: has_byte_region,
+        opaque_identity: 10u64,
+        anchor_path_len: anchor_path_length,
+        endpoint_id: endpoint_id,
+        region_byte_length: region_byte_length,
+        resolved_view_type_matches: true,
+        geometry_is_contiguous: true,
+        geometry_byte_offset: geometry_byte_offset,
+        geometry_byte_length: 4u64,
+        has_scalar_geometry: has_scalar_geometry,
+        logical_scalar_kind: scalar_kind,
+        stored_scalar_kind: scalar_kind
+    }
+}
+
 public machine test_byte_carrier_record_decode()
     satisfies StructuralCopyObserveTests::run
     crashes? Trap
 {
     mutable bytes: [u64; 8] = [0, 0, 2, 1, 3, 2, 9, 0];
     mutable fields: [|byte_record|::ByteRecordLeaf; 3] = [
-        field(11, 0, 2, 65535),
-        field(8, 2, 2, 65535),
-        field(3, 4, 1, 10)
+        make_record_field(11, 0, 2, 65535),
+        make_record_field(8, 2, 2, 65535),
+        make_record_field(3, 4, 1, 10)
     ];
-    mutable required: [|decoded_record|::DecodedRequirementRow; 2] = [
-        |decoded_record|::DecodedRequirementRow {
-            cmp_op: |decoded_record|::CMP_LT,
-            lhs: operand(3),
-            rhs: operand(11)
-        },
-        |decoded_record|::DecodedRequirementRow {
-            cmp_op: |decoded_record|::CMP_LE,
-            lhs: operand(11),
-            rhs: operand(8)
-        }
+    mutable requirements: [|decoded_record|::DecodedRequirementRow; 2] = [
+        make_requirement_row(|decoded_record|::CMP_LT, 3, 11),
+        make_requirement_row(|decoded_record|::CMP_LE, 11, 8)
     ];
-    mutable work: [|decoded_record|::DecodedFieldRow; 3];
-    mutable destination: [|decoded_record|::DecodedFieldRow; 3];
-    let area: |byte_record|::RecordWindow = window(8, 2, 5, false);
-    let ok: |byte_record|::DecodedByteRecord = |byte_record|::decode_byte_carrier_record(
-        @bytes[..],
-        area,
-        true,
-        @fields[..],
-        @required[..],
-        @mutable work[..],
-        @mutable destination[..]
-    );
-    assert_true(ok.status == |byte_record|::DECODE_OK && ok.field_count == 3);
-    assert_true(destination[0].field_id == 3 && destination[0].value.magnitude == 9);
-    assert_true(destination[1].field_id == 8 && destination[1].value.magnitude == 515);
-    assert_true(destination[2].field_id == 11 && destination[2].value.magnitude == 258);
-    assert_true(|byte_record|::decode_byte_carrier_record(
-        @bytes[..],
-        window(8, 6, 5, false),
-        true,
-        @fields[..],
-        @required[..],
-        @mutable work[..],
-        @mutable destination[..]
-    ).status == |byte_record|::DECODE_OUT_OF_BOUNDS);
+    mutable buffers: DecodeRecordBuffers;
+    let area: |byte_record|::RecordWindow = make_record_window(8, 2, 5, false);
+    let decoded: |byte_record|::DecodedByteRecord = decode_into_buffers(@bytes[..], area, true, @fields[..], @requirements[..], 3u64, 3u64, @mutable buffers);
+    assert_true(decoded.status == |byte_record|::DECODE_OK && decoded.field_count == 3);
+    assert_true(buffers.destination[0].field_id == 3 && buffers.destination[0].value.magnitude == 9);
+    assert_true(buffers.destination[1].field_id == 8 && buffers.destination[1].value.magnitude == 515);
+    assert_true(buffers.destination[2].field_id == 11 && buffers.destination[2].value.magnitude == 258);
+    assert_true(decode_into_buffers(@bytes[..], make_record_window(8, 6, 5, false), true, @fields[..], @requirements[..], 3u64, 3u64, @mutable buffers).status == |byte_record|::DECODE_OUT_OF_BOUNDS);
     // The first requirement passes. Violating the next one cannot publish a partial record.
     bytes[3] = 3;
-    assert_true(|byte_record|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @required[..], @mutable work[..], @mutable destination[..]).status == |byte_record|::DECODE_REQUIREMENT_VIOLATED);
+    assert_true(decode_into_buffers(@bytes[..], area, true, @fields[..], @requirements[..], 3u64, 3u64, @mutable buffers).status == |byte_record|::DECODE_REQUIREMENT_VIOLATED);
     bytes[6] = 11;
-    assert_true(|byte_record|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @required[..], @mutable work[..], @mutable destination[..]).status == |byte_record|::DECODE_VALUE_INVALID);
+    assert_true(decode_into_buffers(@bytes[..], area, true, @fields[..], @requirements[..], 3u64, 3u64, @mutable buffers).status == |byte_record|::DECODE_VALUE_INVALID);
     bytes[6] = 10;
     fields[2].offset = 5;
-    assert_true(|byte_record|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @required[..], @mutable work[..], @mutable destination[..]).status == |byte_record|::DECODE_MALFORMED);
+    assert_true(decode_into_buffers(@bytes[..], area, true, @fields[..], @requirements[..], 3u64, 3u64, @mutable buffers).status == |byte_record|::DECODE_MALFORMED);
     fields[2].offset = 4;
     fields[2].has_field_qualifications = true;
-    assert_true(|byte_record|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @required[..], @mutable work[..], @mutable destination[..]).status == |byte_record|::DECODE_UNSUPPORTED_DOMAIN);
+    assert_true(decode_into_buffers(@bytes[..], area, true, @fields[..], @requirements[..], 3u64, 3u64, @mutable buffers).status == |byte_record|::DECODE_UNSUPPORTED_DOMAIN);
     fields[2].has_field_qualifications = false;
-    required[0].lhs = operand(99);
-    assert_true(|byte_record|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @required[..], @mutable work[..], @mutable destination[..]).status == |byte_record|::DECODE_UNSUPPORTED_REQUIREMENT);
-    assert_true(destination[0].value.magnitude == 9 && destination[1].value.magnitude == 515 && destination[2].value.magnitude == 258);
+    requirements[0].lhs = make_field_operand(99);
+    assert_true(decode_into_buffers(@bytes[..], area, true, @fields[..], @requirements[..], 3u64, 3u64, @mutable buffers).status == |byte_record|::DECODE_UNSUPPORTED_REQUIREMENT);
+    assert_true(buffers.destination[0].value.magnitude == 9 && buffers.destination[1].value.magnitude == 515 && buffers.destination[2].value.magnitude == 258);
 }
 
 public machine test_implicit_zero_checks_declarations()
@@ -140,31 +256,25 @@ public machine test_implicit_zero_checks_declarations()
     crashes? Trap
 {
     let empty: [u64; 0] = [];
-    mutable fields: [|byte_record|::ByteRecordLeaf; 2] = [field(1, 0, 4, 100), field(2, 4, 4, 200)];
-    mutable requests: [|decoded_record|::DecodedRequirementRow; 1] = [|decoded_record|::DecodedRequirementRow { cmp_op: |decoded_record|::CMP_LT, lhs: operand(1), rhs: operand(2) }];
-    mutable work: [|decoded_record|::DecodedFieldRow; 2];
-    mutable destination: [|decoded_record|::DecodedFieldRow; 2];
-    destination[1].value = |decoded_record|::unsigned(22);
-    let area: |byte_record|::RecordWindow = window(64, 56, 8, true);
-    assert_true(|byte_record|::decode_byte_carrier_record(@empty[..], area, true, @fields[..], @requests[..], @mutable work[..], @mutable destination[..]).status == |byte_record|::DECODE_REQUIREMENT_VIOLATED);
-    assert_true(destination[1].value.magnitude == 22);
-    requests[0].cmp_op = |decoded_record|::CMP_EQ;
-    assert_true(|byte_record|::decode_byte_carrier_record(
-        @empty[..],
-        window(64, 57, 8, true),
-        true,
-        @fields[..],
-        @requests[..],
-        @mutable work[..],
-        @mutable destination[..]
-    ).status == |byte_record|::DECODE_OUT_OF_BOUNDS);
-    assert_true(|byte_record|::decode_byte_carrier_record(@empty[..], area, false, @fields[..], @requests[..], @mutable work[..], @mutable destination[..]).status == |byte_record|::DECODE_MALFORMED);
+    mutable fields: [|byte_record|::ByteRecordLeaf; 2] = [
+        make_record_field(1, 0, 4, 100),
+        make_record_field(2, 4, 4, 200)
+    ];
+    mutable requirements: [|decoded_record|::DecodedRequirementRow; 1] = [make_requirement_row(|decoded_record|::CMP_LT, 1, 2)];
+    mutable buffers: DecodeRecordBuffers;
+    buffers.destination[1].value = |decoded_record|::unsigned(22);
+    let area: |byte_record|::RecordWindow = make_record_window(64, 56, 8, true);
+    assert_true(decode_into_buffers(@empty[..], area, true, @fields[..], @requirements[..], 2u64, 2u64, @mutable buffers).status == |byte_record|::DECODE_REQUIREMENT_VIOLATED);
+    assert_true(buffers.destination[1].value.magnitude == 22);
+    requirements[0].cmp_op = |decoded_record|::CMP_EQ;
+    assert_true(decode_into_buffers(@empty[..], make_record_window(64, 57, 8, true), true, @fields[..], @requirements[..], 2u64, 2u64, @mutable buffers).status == |byte_record|::DECODE_OUT_OF_BOUNDS);
+    assert_true(decode_into_buffers(@empty[..], area, false, @fields[..], @requirements[..], 2u64, 2u64, @mutable buffers).status == |byte_record|::DECODE_MALFORMED);
     fields[1].has_field_qualifications = true;
-    assert_true(|byte_record|::decode_byte_carrier_record(@empty[..], area, true, @fields[..], @requests[..], @mutable work[..], @mutable destination[..]).status == |byte_record|::DECODE_UNSUPPORTED_DOMAIN);
-    assert_true(destination[1].value.magnitude == 22);
+    assert_true(decode_into_buffers(@empty[..], area, true, @fields[..], @requirements[..], 2u64, 2u64, @mutable buffers).status == |byte_record|::DECODE_UNSUPPORTED_DOMAIN);
+    assert_true(buffers.destination[1].value.magnitude == 22);
     fields[1].has_field_qualifications = false;
-    assert_true(|byte_record|::decode_byte_carrier_record(@empty[..], area, true, @fields[..], @requests[..], @mutable work[..], @mutable destination[..]).status == |byte_record|::DECODE_OK);
-    assert_true(destination[0].value.magnitude == 0 && destination[1].value.magnitude == 0);
+    assert_true(decode_into_buffers(@empty[..], area, true, @fields[..], @requirements[..], 2u64, 2u64, @mutable buffers).status == |byte_record|::DECODE_OK);
+    assert_true(buffers.destination[0].value.magnitude == 0 && buffers.destination[1].value.magnitude == 0);
 }
 
 public machine test_wide_fields_atomic_reads_and_padding()
@@ -180,73 +290,28 @@ public machine test_wide_fields_atomic_reads_and_padding()
     bytes[17] = 256;
     bytes[18] = 53;
     bytes[19] = 18;
-    mutable fields: [|byte_record|::ByteRecordLeaf; 2] = [field(1, 0, 16, high), field(2, 17, 16, high)];
-    let requests: [|decoded_record|::DecodedRequirementRow; 1] = [|decoded_record|::DecodedRequirementRow { cmp_op: |decoded_record|::CMP_LE, lhs: operand(1), rhs: operand(2) }];
-    let area: |byte_record|::RecordWindow = window(35, 1, 33, false);
-    mutable work: [|decoded_record|::DecodedFieldRow; 2];
-    mutable destination: [|decoded_record|::DecodedFieldRow; 3];
-    destination[0].value = |decoded_record|::unsigned(71);
-    destination[1].value = |decoded_record|::unsigned(72);
-    destination[2].value = |decoded_record|::unsigned(73);
-    assert_true(|byte_record|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @requests[..], @mutable work[..], @mutable destination[..]).status == |byte_record|::DECODE_REQUIREMENT_VIOLATED);
+    mutable fields: [|byte_record|::ByteRecordLeaf; 2] = [
+        make_record_field(1, 0, 16, high),
+        make_record_field(2, 17, 16, high)
+    ];
+    let requirements: [|decoded_record|::DecodedRequirementRow; 1] = [make_requirement_row(|decoded_record|::CMP_LE, 1, 2)];
+    let area: |byte_record|::RecordWindow = make_record_window(35, 1, 33, false);
+    mutable buffers: DecodeRecordBuffers;
+    buffers.destination[0].value = |decoded_record|::unsigned(71);
+    buffers.destination[1].value = |decoded_record|::unsigned(72);
+    buffers.destination[2].value = |decoded_record|::unsigned(73);
+    assert_true(decode_into_buffers(@bytes[..], area, true, @fields[..], @requirements[..], 2u64, 3u64, @mutable buffers).status == |byte_record|::DECODE_REQUIREMENT_VIOLATED);
     bytes[33] = 256;
-    assert_true(|byte_record|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @requests[..], @mutable work[..], @mutable destination[..]).status == |byte_record|::DECODE_MALFORMED);
-    assert_true(destination[0].value.magnitude == 71 && destination[1].value.magnitude == 72);
+    assert_true(decode_into_buffers(@bytes[..], area, true, @fields[..], @requirements[..], 2u64, 3u64, @mutable buffers).status == |byte_record|::DECODE_MALFORMED);
+    assert_true(buffers.destination[0].value.magnitude == 71 && buffers.destination[1].value.magnitude == 72);
     bytes[33] = 128;
-    assert_true(|byte_record|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @requests[..], @mutable work[..], @mutable destination[..]).status == |byte_record|::DECODE_VALUE_INVALID);
+    assert_true(decode_into_buffers(@bytes[..], area, true, @fields[..], @requirements[..], 2u64, 3u64, @mutable buffers).status == |byte_record|::DECODE_VALUE_INVALID);
     bytes[18] = 52;
-    assert_true(|byte_record|::decode_byte_carrier_record(@bytes[..], area, true, @fields[..], @requests[..], @mutable work[..], @mutable destination[..]).status == |byte_record|::DECODE_OK);
-    assert_true(destination[0].value.magnitude == high && destination[1].value.magnitude == high && destination[2].value.magnitude == 73);
+    assert_true(decode_into_buffers(@bytes[..], area, true, @fields[..], @requirements[..], 2u64, 3u64, @mutable buffers).status == |byte_record|::DECODE_OK);
+    assert_true(buffers.destination[0].value.magnitude == high && buffers.destination[1].value.magnitude == high && buffers.destination[2].value.magnitude == 73);
     fields[1].byte_width = 17;
-    assert_true(|byte_record|::decode_byte_carrier_record(
-        @bytes[..0],
-        window(35, 0, 35, true),
-        true,
-        @fields[..],
-        @requests[..],
-        @mutable work[..],
-        @mutable destination[..]
-    ).status == |byte_record|::DECODE_MALFORMED);
-    assert_true(destination[0].value.magnitude == high && destination[1].value.magnitude == high);
-}
-
-machine home(
-    identity: u64,
-    start: u64,
-    end: u64
-) -> |reference_returns|::ReferentKey {
-    |reference_returns|::ReferentKey {
-        opaque_identity: identity,
-        path: |capture|::PathSpan { start: start, end: end }
-    }
-}
-
-machine resident(
-    descriptor: |reference_returns|::ReferentKey,
-    access: u8
-) -> |reference_returns|::ResidentReference {
-    |reference_returns|::ResidentReference {
-        descriptor: descriptor,
-        backing: |reference_returns|::ReferenceBackingEntry {
-            opaque_identity: 33,
-            path: |capture|::PathSpan { start: 0, end: 0 },
-            structural_type: 22,
-            access: access
-        }
-    }
-}
-
-machine copy_types(
-    kind: u64
-) -> |leaf_copy|::CopyTypes {
-    |leaf_copy|::CopyTypes {
-        source: 3,
-        result: 3,
-        carrier_kind: kind,
-        opened_package_field: false,
-        quotient_adaptation: false,
-        shared_descriptor_matches: false
-    }
+    assert_true(decode_into_buffers(@bytes[..0], make_record_window(35, 0, 35, true), true, @fields[..], @requirements[..], 2u64, 3u64, @mutable buffers).status == |byte_record|::DECODE_MALFORMED);
+    assert_true(buffers.destination[0].value.magnitude == high && buffers.destination[1].value.magnitude == high);
 }
 
 public machine test_leaf_copy_and_range_referents()
@@ -257,42 +322,51 @@ public machine test_leaf_copy_and_range_referents()
     assert_true(|leaf_copy|::validate_leaf_copy_header(true, |leaf_copy|::MULT_AFFINE, false, false, false) == |leaf_copy|::COPY_AFFINE_CASE_FORBIDDEN);
     assert_true(|leaf_copy|::validate_leaf_copy_header(true, |leaf_copy|::MULT_AFFINE, true, false, false) == |leaf_copy|::COPY_OK);
     assert_true(|leaf_copy|::validate_leaf_copy_header(true, 99, false, false, false) == |leaf_copy|::COPY_MALFORMED);
-    let step: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry { kind: |capture|::PATH_SEGMENT_FIELD, value: 3, detail: 0 };
-    let index: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
+    let field_step: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry { kind: |capture|::PATH_SEGMENT_FIELD, value: 3, detail: 0 };
+    let index_step: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
         kind: |capture|::PATH_SEGMENT_FIXED_INDEX,
         value: 3,
         detail: 0
     };
-    let steps: [|capture|::PathSegmentEntry; 8] = [step, step, step, step, step, step, step, index];
-    let selected: |reference_returns|::ReferentKey = home(20, 0, 4);
-    let other: |reference_returns|::ReferentKey = home(20, 4, 8);
+    let steps: [|capture|::PathSegmentEntry; 8] = [
+        field_step,
+        field_step,
+        field_step,
+        field_step,
+        field_step,
+        field_step,
+        field_step,
+        index_step
+    ];
+    let selected: |reference_returns|::ReferentKey = make_referent_key(20, 0, 4);
+    let other: |reference_returns|::ReferentKey = make_referent_key(20, 4, 8);
     let rows: [|reference_returns|::ResidentReference; 4] = [
-        resident(home(10, 0, 4), |origin_backings|::ACCESS_MUTABLE_BORROW),
-        resident(selected, |origin_backings|::ACCESS_SHARED_BORROW),
-        resident(other, |origin_backings|::ACCESS_MUTABLE_BORROW),
-        resident(home(30, 0, 4), |origin_backings|::ACCESS_MUTABLE_BORROW)
+        make_resident_reference(make_referent_key(10, 0, 4), |origin_backings|::ACCESS_MUTABLE_BORROW),
+        make_resident_reference(selected, |origin_backings|::ACCESS_SHARED_BORROW),
+        make_resident_reference(other, |origin_backings|::ACCESS_MUTABLE_BORROW),
+        make_resident_reference(make_referent_key(30, 0, 4), |origin_backings|::ACCESS_MUTABLE_BORROW)
     ];
     let bytes: [|leaf_copy|::ByteDescriptorRow; 2] = [
         |leaf_copy|::ByteDescriptorRow { home: selected, is_immutable_binding: true },
         |leaf_copy|::ByteDescriptorRow { home: other, is_immutable_binding: false }
     ];
-    mutable conversion: |leaf_copy|::CopyTypes = copy_types(|leaf_copy|::CARRIER_OTHER);
+    mutable conversion: |leaf_copy|::CopyTypes = make_copy_types(|leaf_copy|::CARRIER_OTHER);
     conversion.result = 4;
     assert_true(|leaf_copy|::plan_leaf_copy(conversion, selected, @steps[..], @rows[..], @bytes[..]).status == |leaf_copy|::COPY_DELEGATE_BYTE_RECORD);
     conversion.quotient_adaptation = true;
     assert_true(|leaf_copy|::plan_leaf_copy(conversion, selected, @steps[..], @rows[..], @bytes[..]).status == |leaf_copy|::COPY_OK);
-    let exact: |leaf_copy|::CopyPlan = |leaf_copy|::plan_leaf_copy(copy_types(|leaf_copy|::CARRIER_REFERENCE), selected, @steps[..], @rows[..], @bytes[..]);
+    let exact: |leaf_copy|::CopyPlan = plan_copy_for_carrier(|leaf_copy|::CARRIER_REFERENCE, selected, @steps[..], @rows[..], @bytes[..]);
     assert_true(exact.status == |leaf_copy|::COPY_OK && exact.transplant);
-    assert_true(|leaf_copy|::plan_leaf_copy(copy_types(|leaf_copy|::CARRIER_REFERENCE), home(20, 0, 3), @steps[..], @rows[..], @bytes[..]).status == |leaf_copy|::COPY_MALFORMED);
-    assert_true(|leaf_copy|::plan_leaf_copy(copy_types(|leaf_copy|::CARRIER_OTHER), home(20, 0, 3), @steps[..], @rows[..], @bytes[..]).status == |leaf_copy|::COPY_REFERENT_NOT_SHARED);
-    assert_true(|leaf_copy|::plan_leaf_copy(copy_types(|leaf_copy|::CARRIER_REFERENCE), home(25, 0, 0), @steps[..], @rows[..], @bytes[..]).status == |leaf_copy|::COPY_MALFORMED);
-    assert_true(|leaf_copy|::plan_leaf_copy(copy_types(99), selected, @steps[..], @rows[..], @bytes[..]).status == |leaf_copy|::COPY_MALFORMED);
-    assert_true(|leaf_copy|::plan_leaf_copy(copy_types(|leaf_copy|::CARRIER_OTHER), home(20, 0, 9), @steps[..], @rows[..], @bytes[..]).status == |leaf_copy|::COPY_MALFORMED);
+    assert_true(plan_copy_for_carrier(|leaf_copy|::CARRIER_REFERENCE, make_referent_key(20, 0, 3), @steps[..], @rows[..], @bytes[..]).status == |leaf_copy|::COPY_MALFORMED);
+    assert_true(plan_copy_for_carrier(|leaf_copy|::CARRIER_OTHER, make_referent_key(20, 0, 3), @steps[..], @rows[..], @bytes[..]).status == |leaf_copy|::COPY_REFERENT_NOT_SHARED);
+    assert_true(plan_copy_for_carrier(|leaf_copy|::CARRIER_REFERENCE, make_referent_key(25, 0, 0), @steps[..], @rows[..], @bytes[..]).status == |leaf_copy|::COPY_MALFORMED);
+    assert_true(plan_copy_for_carrier(99, selected, @steps[..], @rows[..], @bytes[..]).status == |leaf_copy|::COPY_MALFORMED);
+    assert_true(plan_copy_for_carrier(|leaf_copy|::CARRIER_OTHER, make_referent_key(20, 0, 9), @steps[..], @rows[..], @bytes[..]).status == |leaf_copy|::COPY_MALFORMED);
     // Only the byte-sequence result has already installed a shared reborrow.
-    let shared: |leaf_copy|::CopyPlan = |leaf_copy|::plan_leaf_copy(copy_types(|leaf_copy|::CARRIER_BYTE_SEQUENCE), other, @steps[..], @rows[..0], @bytes[..]);
+    let shared: |leaf_copy|::CopyPlan = plan_copy_for_carrier(|leaf_copy|::CARRIER_BYTE_SEQUENCE, other, @steps[..], @rows[..0], @bytes[..]);
     assert_true(shared.status == |leaf_copy|::COPY_OK && !shared.transplant);
-    assert_true(|leaf_copy|::plan_leaf_copy(copy_types(|leaf_copy|::CARRIER_OTHER), other, @steps[..], @rows[..0], @bytes[..]).status == |leaf_copy|::COPY_MALFORMED);
-    assert_true(|leaf_copy|::plan_leaf_copy(copy_types(|leaf_copy|::CARRIER_ELEMENT_VIEW), selected, @steps[..], @rows[..0], @bytes[..]).transplant);
+    assert_true(plan_copy_for_carrier(|leaf_copy|::CARRIER_OTHER, other, @steps[..], @rows[..0], @bytes[..]).status == |leaf_copy|::COPY_MALFORMED);
+    assert_true(plan_copy_for_carrier(|leaf_copy|::CARRIER_ELEMENT_VIEW, selected, @steps[..], @rows[..0], @bytes[..]).transplant);
 }
 
 public machine test_structural_observations_and_byte_seq_read()
@@ -305,26 +379,13 @@ public machine test_structural_observations_and_byte_seq_read()
     assert_true(|structural_observations|::select_observation_route(true, false, false, false) == |structural_observations|::ROUTE_REFERENT_PATH);
 
     // Little-endian u32 read at index 1 from [0x00, 0x78, 0x56, 0x34, 0x12, ...].
-    let seq: [u64; 16] = [
+    let byte_sequence: [u64; 16] = [
         0u64, 120u64, 86u64, 52u64, 18u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
-    let r32: |structural_observations|::ByteSeqReadResult = |structural_observations|::execute_byte_sequence_read(@seq[..], 1u64, 8u64, 32u64);
-    assert_true(r32.status == |structural_observations|::OBS_OK && r32.value == 305419896u64);
-    let r16_bad: |structural_observations|::ByteSeqReadResult = |structural_observations|::execute_byte_sequence_read(@seq[..], 1u64, 8u64, 16u64);
-    assert_true(r16_bad.status == |structural_observations|::OBS_MALFORMED);
-    let r_oob: |structural_observations|::ByteSeqReadResult = |structural_observations|::execute_byte_sequence_read(@seq[..], 6u64, 8u64, 32u64);
-    assert_true(r_oob.status == |structural_observations|::OBS_MALFORMED);
-}
-
-machine runtime_place(
-    identity: u64,
-    start: u64,
-    length: u64
-) -> |structural_observations|::RuntimePlace {
-    |structural_observations|::RuntimePlace {
-        opaque_identity: identity,
-        path: |static_path|::PathSpan { start: start, len: length }
-    }
+    let read_u32: |structural_observations|::ByteSeqReadResult = |structural_observations|::execute_byte_sequence_read(@byte_sequence[..], 1u64, 8u64, 32u64);
+    assert_true(read_u32.status == |structural_observations|::OBS_OK && read_u32.value == 305419896u64);
+    assert_true(|structural_observations|::execute_byte_sequence_read(@byte_sequence[..], 1u64, 8u64, 16u64).status == |structural_observations|::OBS_MALFORMED);
+    assert_true(|structural_observations|::execute_byte_sequence_read(@byte_sequence[..], 6u64, 8u64, 32u64).status == |structural_observations|::OBS_MALFORMED);
 }
 
 public machine test_sparse_owners_select_nearest_live_ancestor()
@@ -372,47 +433,58 @@ public machine test_sparse_owners_select_nearest_live_ancestor()
         },
         |static_path|::StructuralFieldRow { field_id: 77, identity: 4, child_type: 20, .. }
     ];
-    let cases: [|static_path|::StructuralCaseRow; 0] = [];
     mutable steps: [|static_path|::PathSegment; 4] = [
         |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIXED_INDEX, a: 2, .. },
         |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 4, .. },
         |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 2, .. },
         |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 4, .. }
     ];
-    let parent: |structural_observations|::RuntimePlace = runtime_place(7, 0, 2);
+    let parent: |structural_observations|::RuntimePlace = make_runtime_place(7, 0, 2);
     mutable owners: [|structural_observations|::OwnerStorageRow; 4] = [
-        |structural_observations|::OwnerStorageRow { place: runtime_place(7, 2, 2), stored_type: 10 },
-        |structural_observations|::OwnerStorageRow { place: runtime_place(8, 0, 2), stored_type: 10 },
-        |structural_observations|::OwnerStorageRow { place: runtime_place(7, 0, 0), stored_type: 99 },
-        |structural_observations|::OwnerStorageRow { place: runtime_place(7, 0, 1), stored_type: 30 }
+        |structural_observations|::OwnerStorageRow { place: make_runtime_place(7, 2, 2), stored_type: 10 },
+        |structural_observations|::OwnerStorageRow { place: make_runtime_place(8, 0, 2), stored_type: 10 },
+        |structural_observations|::OwnerStorageRow { place: make_runtime_place(7, 0, 0), stored_type: 99 },
+        |structural_observations|::OwnerStorageRow { place: make_runtime_place(7, 0, 1), stored_type: 30 }
     ];
     // A different selector kind at equal depth and a sibling root both miss.
-    assert_true(|structural_observations|::resolve_package_owner_member(@owners[..2], @steps[..], parent, 10, 5, @types[..], @fields[..], @cases[..]) == 5);
-    assert_true(|structural_observations|::resolve_package_owner_member(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..], @cases[..]) == 42);
-    assert_true(|structural_observations|::resolve_package_owner_member(@owners[..], @steps[..], parent, 20, 42, @types[..], @fields[..], @cases[..]) == 42);
+    assert_true(resolve_owner_member_without_cases(@owners[..2], @steps[..], parent, 10, 5, @types[..], @fields[..]) == 5);
+    assert_true(resolve_owner_member_without_cases(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..]) == 42);
+    assert_true(resolve_owner_member_without_cases(@owners[..], @steps[..], parent, 20, 42, @types[..], @fields[..]) == 42);
     // Runtime paths select field identity 4, even though its structural ID is 77.
     steps[1].a = 77;
-    assert_true(|structural_observations|::resolve_package_owner_member(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..], @cases[..]) == 0);
+    assert_true(resolve_owner_member_without_cases(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..]) == 0);
     steps[1].a = 4;
     steps[2].kind = |static_path|::SP_SEG_FIXED_INDEX;
-    assert_true(|structural_observations|::resolve_package_owner_member(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..], @cases[..]) == 5);
+    assert_true(resolve_owner_member_without_cases(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..]) == 5);
     // Ambiguity is a property of the nearest key, independent of row order.
-    owners[0].place = runtime_place(7, 0, 0);
-    assert_true(|structural_observations|::resolve_package_owner_member(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..], @cases[..]) == 42);
-    owners[0].place = runtime_place(7, 0, 1);
-    assert_true(|structural_observations|::resolve_package_owner_member(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..], @cases[..]) == 0);
-    owners[0].place = runtime_place(7, 1, 18446744073709551615);
-    assert_true(|structural_observations|::resolve_package_owner_member(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..], @cases[..]) == 0);
-    assert_true(|structural_observations|::resolve_package_owner_member(
-        @owners[..0],
-        @steps[..],
-        runtime_place(7, 18446744073709551615, 1),
-        10,
-        5,
-        @types[..],
-        @fields[..],
-        @cases[..]
-    ) == 0);
+    owners[0].place = make_runtime_place(7, 0, 0);
+    assert_true(resolve_owner_member_without_cases(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..]) == 42);
+    owners[0].place = make_runtime_place(7, 0, 1);
+    assert_true(resolve_owner_member_without_cases(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..]) == 0);
+    owners[0].place = make_runtime_place(7, 1, 18446744073709551615);
+    assert_true(resolve_owner_member_without_cases(@owners[..], @steps[..], parent, 10, 5, @types[..], @fields[..]) == 0);
+    assert_true(resolve_owner_member_without_cases(@owners[..0], @steps[..], make_runtime_place(7, 18446744073709551615, 1), 10, 5, @types[..], @fields[..]) == 0);
+}
+
+machine populate_owner_rows_and_steps(
+    owners: @mutable [|structural_observations|::OwnerStorageRow],
+    steps: @mutable [|static_path|::PathSegment],
+    row_index: u64
+)
+    requires row_index <= owners.length && owners.length == steps.length && owners.length == 16
+    terminates by owners.length - row_index
+{
+    match (row_index == owners.length) {
+        true -> {},
+        false -> {
+            steps[row_index] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIXED_INDEX, a: row_index, .. };
+            owners[row_index] = |structural_observations|::OwnerStorageRow {
+                place: make_runtime_place(500, 0, row_index + 1),
+                stored_type: 10 + row_index
+            };
+            populate_owner_rows_and_steps(owners, steps, row_index + 1)
+        }
+    };
 }
 
 public machine test_resolve_owner_beyond_eight_rows_and_steps()
@@ -421,34 +493,12 @@ public machine test_resolve_owner_beyond_eight_rows_and_steps()
 {
     mutable owners: [|structural_observations|::OwnerStorageRow; 16];
     mutable steps: [|static_path|::PathSegment; 16];
-    populate(@mutable owners[..], @mutable steps[..], 0);
+    populate_owner_rows_and_steps(@mutable owners[..], @mutable steps[..], 0);
     let types: [|static_path|::StructuralTypeRow; 1] = [|static_path|::StructuralTypeRow { type_id: 25, shape: |static_path|::SP_SHAPE_RECORD,.. }];
     let fields: [|static_path|::StructuralFieldRow; 0] = [];
-    let cases: [|static_path|::StructuralCaseRow; 0] = [];
-    let parent: |structural_observations|::RuntimePlace = runtime_place(500, 0, 16);
-    assert_true(|structural_observations|::resolve_package_owner_member(@owners[..], @steps[..], parent, 25, 42, @types[..], @fields[..], @cases[..]) == 42);
-    assert_true(|structural_observations|::resolve_package_owner_member(@owners[..15], @steps[..], parent, 25, 42, @types[..], @fields[..], @cases[..]) == 0);
-
-    machine populate(
-        owners: @mutable [|structural_observations|::OwnerStorageRow],
-        steps: @mutable [|static_path|::PathSegment],
-        index: u64
-    )
-        requires index <= owners.length && owners.length == steps.length && owners.length == 16
-        terminates by owners.length - index
-    {
-        match {
-            index == owners.length -> {},
-            _ -> {
-                steps[index] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIXED_INDEX, a: index, .. };
-                owners[index] = |structural_observations|::OwnerStorageRow {
-                    place: runtime_place(500, 0, index + 1),
-                    stored_type: 10 + index
-                };
-                populate(owners, steps, index + 1)
-            }
-        };
-    }
+    let parent: |structural_observations|::RuntimePlace = make_runtime_place(500, 0, 16);
+    assert_true(resolve_owner_member_without_cases(@owners[..], @steps[..], parent, 25, 42, @types[..], @fields[..]) == 42);
+    assert_true(resolve_owner_member_without_cases(@owners[..15], @steps[..], parent, 25, 42, @types[..], @fields[..]) == 0);
 }
 
 public machine test_byte_reads_validate_only_the_requested_window()
@@ -474,76 +524,11 @@ public machine test_byte_region_projection_and_anchor_agreement()
     satisfies StructuralCopyObserveTests::run
     crashes? Trap
 {
-    let non_region_anchor: |byte_region_projection|::ByteRegionAnchor = |byte_region_projection|::ByteRegionAnchor {
-        has_byte_region: false,
-        opaque_identity: 10u64,
-        anchor_path_len: 0u64,
-        endpoint_id: 1u64,
-        region_byte_length: 16u64,
-        resolved_view_type_matches: true,
-        geometry_is_contiguous: true,
-        geometry_byte_offset: 4u64,
-        geometry_byte_length: 4u64,
-        has_scalar_geometry: true,
-        logical_scalar_kind: 32u64,
-        stored_scalar_kind: 32u64
-    };
-    let matching_anchor: |byte_region_projection|::ByteRegionAnchor = |byte_region_projection|::ByteRegionAnchor {
-        has_byte_region: true,
-        opaque_identity: 10u64,
-        anchor_path_len: 0u64,
-        endpoint_id: 7u64,
-        region_byte_length: 16u64,
-        resolved_view_type_matches: true,
-        geometry_is_contiguous: true,
-        geometry_byte_offset: 4u64,
-        geometry_byte_length: 4u64,
-        has_scalar_geometry: true,
-        logical_scalar_kind: 32u64,
-        stored_scalar_kind: 32u64
-    };
-    let conflicting_anchor: |byte_region_projection|::ByteRegionAnchor = |byte_region_projection|::ByteRegionAnchor {
-        has_byte_region: true,
-        opaque_identity: 10u64,
-        anchor_path_len: 1u64,
-        endpoint_id: 7u64,
-        region_byte_length: 16u64,
-        resolved_view_type_matches: true,
-        geometry_is_contiguous: true,
-        geometry_byte_offset: 8u64,
-        geometry_byte_length: 4u64,
-        has_scalar_geometry: true,
-        logical_scalar_kind: 32u64,
-        stored_scalar_kind: 32u64
-    };
-    let oob_anchor: |byte_region_projection|::ByteRegionAnchor = |byte_region_projection|::ByteRegionAnchor {
-        has_byte_region: true,
-        opaque_identity: 10u64,
-        anchor_path_len: 0u64,
-        endpoint_id: 7u64,
-        region_byte_length: 6u64,
-        resolved_view_type_matches: true,
-        geometry_is_contiguous: true,
-        geometry_byte_offset: 4u64,
-        geometry_byte_length: 4u64,
-        has_scalar_geometry: true,
-        logical_scalar_kind: 32u64,
-        stored_scalar_kind: 32u64
-    };
-    let non_scalar_anchor: |byte_region_projection|::ByteRegionAnchor = |byte_region_projection|::ByteRegionAnchor {
-        has_byte_region: true,
-        opaque_identity: 10u64,
-        anchor_path_len: 0u64,
-        endpoint_id: 7u64,
-        region_byte_length: 16u64,
-        resolved_view_type_matches: true,
-        geometry_is_contiguous: true,
-        geometry_byte_offset: 4u64,
-        geometry_byte_length: 4u64,
-        has_scalar_geometry: false,
-        logical_scalar_kind: 0u64,
-        stored_scalar_kind: 0u64
-    };
+    let non_region_anchor: |byte_region_projection|::ByteRegionAnchor = make_byte_region_anchor(false, 0u64, 1u64, 16u64, 4u64, true);
+    let matching_anchor: |byte_region_projection|::ByteRegionAnchor = make_byte_region_anchor(true, 0u64, 7u64, 16u64, 4u64, true);
+    let conflicting_anchor: |byte_region_projection|::ByteRegionAnchor = make_byte_region_anchor(true, 1u64, 7u64, 16u64, 8u64, true);
+    let out_of_bounds_anchor: |byte_region_projection|::ByteRegionAnchor = make_byte_region_anchor(true, 0u64, 7u64, 6u64, 4u64, true);
+    let non_scalar_anchor: |byte_region_projection|::ByteRegionAnchor = make_byte_region_anchor(true, 0u64, 7u64, 16u64, 4u64, false);
 
     // Precheck skips path allocation when no anchor holds a byte region for the target identity.
     let no_regions: [|byte_region_projection|::ByteRegionAnchor; 1] = [non_region_anchor];
@@ -566,19 +551,19 @@ public machine test_byte_region_projection_and_anchor_agreement()
     assert_true(|byte_region_projection|::project_byte_region_scalar_access(@conflicting[..], 2u64, 10u64, 1u64, 2u64).status == |byte_region_projection|::PROJ_MALFORMED);
 
     // Out-of-bounds offset+length is rejected as malformed.
-    let oob_table: [|byte_region_projection|::ByteRegionAnchor; 1] = [oob_anchor];
-    assert_true(|byte_region_projection|::project_byte_region_scalar_access(@oob_table[..], 1u64, 10u64, 1u64, 2u64).status == |byte_region_projection|::PROJ_MALFORMED);
+    let out_of_bounds_table: [|byte_region_projection|::ByteRegionAnchor; 1] = [out_of_bounds_anchor];
+    assert_true(|byte_region_projection|::project_byte_region_scalar_access(@out_of_bounds_table[..], 1u64, 10u64, 1u64, 2u64).status == |byte_region_projection|::PROJ_MALFORMED);
 
     mutable boundary: |byte_region_projection|::ByteRegionAnchor = matching_anchor;
     boundary.geometry_byte_offset = 12u64;
-    mutable window: [|byte_region_projection|::ByteRegionAnchor; 1] = [boundary];
-    assert_true(|byte_region_projection|::project_byte_region_scalar_access(@window[..], 1u64, 10u64, 1u64, 2u64).status == |byte_region_projection|::PROJ_OK);
+    mutable anchor_window: [|byte_region_projection|::ByteRegionAnchor; 1] = [boundary];
+    assert_true(|byte_region_projection|::project_byte_region_scalar_access(@anchor_window[..], 1u64, 10u64, 1u64, 2u64).status == |byte_region_projection|::PROJ_OK);
 
     // Reject overflow even when the geometry also lacks a scalar interpretation.
-    window[0u64].geometry_byte_length = 18446744073709551615u64;
-    window[0u64].has_scalar_geometry = false;
+    anchor_window[0u64].geometry_byte_length = 18446744073709551615u64;
+    anchor_window[0u64].has_scalar_geometry = false;
     let rejected: |byte_region_projection|::ProjectedByteRegion = |byte_region_projection|::project_byte_region_scalar_access(
-        @window[..],
+        @anchor_window[..],
         1u64,
         10u64,
         1u64,
@@ -600,21 +585,7 @@ public machine test_structural_copy_layout_and_observation_bounds()
     assert_true(!|byte_record|::layout_fits_at(12u64, 8u64, 16u64));
 
     // byte_region_projection: identity lookup positive + fail-closed empty slice.
-    let anchor: |byte_region_projection|::ByteRegionAnchor = |byte_region_projection|::ByteRegionAnchor {
-        opaque_identity: 10u64,
-        anchor_path_len: 1u64,
-        endpoint_id: 7u64,
-        region_byte_length: 8u64,
-        geometry_byte_offset: 4u64,
-        geometry_byte_length: 4u64,
-        logical_scalar_kind: 32u64,
-        stored_scalar_kind: 32u64,
-        has_byte_region: true,
-        resolved_view_type_matches: true,
-        geometry_is_contiguous: true,
-        has_scalar_geometry: true
-    };
-    let anchors: [|byte_region_projection|::ByteRegionAnchor; 1] = [anchor];
+    let anchors: [|byte_region_projection|::ByteRegionAnchor; 1] = [make_byte_region_anchor(true, 1u64, 7u64, 8u64, 4u64, true)];
     assert_true(|byte_region_projection|::has_byte_region_for_identity(@anchors[..], 1u64, 10u64));
     assert_true(!|byte_region_projection|::has_byte_region_for_identity(@anchors[..], 1u64, 99u64));
     assert_true(|byte_region_projection|::project_byte_region_scalar_access(@anchors[..], 1u64, 10u64, 2u64, 1u64).status == |byte_region_projection|::PROJ_MALFORMED);
@@ -626,11 +597,11 @@ public machine test_structural_copy_layout_and_observation_bounds()
     // structural_observations: observation routing + byte-sequence read bounds.
     assert_true(|structural_observations|::select_observation_route(true, false, true, false) == |structural_observations|::ROUTE_REFERENT_PATH);
     assert_true(|structural_observations|::select_observation_route(false, false, false, false) == |structural_observations|::ROUTE_SCALAR_FIELD);
-    let seq: [u64; 16] = [
+    let byte_sequence: [u64; 16] = [
         0x11u64, 0x22u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
-    assert_true(|structural_observations|::execute_byte_sequence_read(@seq[..], 0u64, 2u64, 8u64).status == |structural_observations|::OBS_OK);
-    assert_true(|structural_observations|::execute_byte_sequence_read(@seq[..], 2u64, 2u64, 8u64).status == |structural_observations|::OBS_MALFORMED);
+    assert_true(|structural_observations|::execute_byte_sequence_read(@byte_sequence[..], 0u64, 2u64, 8u64).status == |structural_observations|::OBS_OK);
+    assert_true(|structural_observations|::execute_byte_sequence_read(@byte_sequence[..], 2u64, 2u64, 8u64).status == |structural_observations|::OBS_MALFORMED);
 }
 
 machine populate_eight_fields_and_bytes(
@@ -654,14 +625,7 @@ machine populate_eight_fields_and_bytes(
             bytes[base + 1u64] = 1u64;
             bytes[base + 2u64] = 0u64;
             bytes[base + 3u64] = 0u64;
-            fields[field_index] = |byte_record|::ByteRecordLeaf {
-                field_id: (1u64 + field_index) as u32,
-                scalar_type_tag: 128,
-                offset: offset,
-                byte_width: 4u64,
-                max_value: 1000u128,
-                has_field_qualifications: false
-            };
+            fields[field_index] = make_record_field((1u64 + field_index) as u32, offset, 4u64, 1000u128);
             populate_eight_fields_and_bytes(bytes, fields, field_index + 1u64, field_count)
         }
     };
@@ -669,20 +633,20 @@ machine populate_eight_fields_and_bytes(
 
 machine populate_sorted_referents(
     rows: @mutable [|reference_returns|::ResidentReference],
-    index: u64
+    row_index: u64
 )
-    requires rows.length == 16 && index <= 16
-    terminates by 16 - index
+    requires rows.length == 16 && row_index <= 16
+    terminates by 16 - row_index
 {
-    match index == 16 {
+    match row_index == 16 {
         true -> {},
         false -> {
-            let access: u8 = match index == 15 {
+            let access: u8 = match row_index == 15 {
                 true -> |origin_backings|::ACCESS_MUTABLE_BORROW,
                 false -> |origin_backings|::ACCESS_SHARED_BORROW
             };
-            rows[index] = resident(home(100 + index / 2, 0, index % 2), access);
-            populate_sorted_referents(rows, index + 1)
+            rows[row_index] = make_resident_reference(make_referent_key(100 + row_index / 2, 0, row_index % 2), access);
+            populate_sorted_referents(rows, row_index + 1)
         }
     };
 }
@@ -695,41 +659,42 @@ public machine test_structural_copy_observe_unbounded_slices()
     mutable bytes_40: [u64; 40];
     mutable fields_8: [|byte_record|::ByteRecordLeaf; 8];
     populate_eight_fields_and_bytes(@mutable bytes_40[..], @mutable fields_8[..], 0u64, 8u64);
-    mutable work: [|decoded_record|::DecodedFieldRow; 8];
-    mutable destination: [|decoded_record|::DecodedFieldRow; 8];
-    let requests: [|decoded_record|::DecodedRequirementRow; 1] = [|decoded_record|::DecodedRequirementRow { cmp_op: |decoded_record|::CMP_LE, lhs: operand(2), rhs: operand(8) }];
-    let area: |byte_record|::RecordWindow = window(40, 8, 32, false);
-    let result: |byte_record|::DecodedByteRecord = |byte_record|::decode_byte_carrier_record(
+    mutable buffers: DecodeRecordBuffers;
+    let requirements: [|decoded_record|::DecodedRequirementRow; 1] = [make_requirement_row(|decoded_record|::CMP_LE, 2, 8)];
+    let area: |byte_record|::RecordWindow = make_record_window(40, 8, 32, false);
+    let result: |byte_record|::DecodedByteRecord = decode_into_buffers(
         @bytes_40[..],
         area,
         true,
         @fields_8[..],
-        @requests[..],
-        @mutable work[..],
-        @mutable destination[..]
+        @requirements[..],
+        8u64,
+        8u64,
+        @mutable buffers
     );
     assert_true(result.status == |byte_record|::DECODE_OK && result.field_count == 8);
-    assert_true(destination[0].value.magnitude == 266 && destination[7].value.magnitude == 273);
-    assert_true(|byte_record|::decode_byte_carrier_record(@bytes_40[..], area, true, @fields_8[..], @requests[..], @mutable work[..4], @mutable destination[..]).status == |byte_record|::DECODE_MALFORMED);
-    assert_true(|byte_record|::decode_byte_carrier_record(@bytes_40[..], area, true, @fields_8[..], @requests[..], @mutable work[..], @mutable destination[..4]).status == |byte_record|::DECODE_MALFORMED);
-    assert_true(|byte_record|::decode_byte_carrier_record(
+    assert_true(buffers.destination[0].value.magnitude == 266 && buffers.destination[7].value.magnitude == 273);
+    assert_true(decode_into_buffers(@bytes_40[..], area, true, @fields_8[..], @requirements[..], 4u64, 8u64, @mutable buffers).status == |byte_record|::DECODE_MALFORMED);
+    assert_true(decode_into_buffers(@bytes_40[..], area, true, @fields_8[..], @requirements[..], 8u64, 4u64, @mutable buffers).status == |byte_record|::DECODE_MALFORMED);
+    assert_true(decode_into_buffers(
         @bytes_40[..0],
-        window(1024, 992, 32, true),
+        make_record_window(1024, 992, 32, true),
         true,
         @fields_8[..],
-        @requests[..],
-        @mutable work[..],
-        @mutable destination[..]
+        @requirements[..],
+        8u64,
+        8u64,
+        @mutable buffers
     ).status == |byte_record|::DECODE_OK);
-    assert_true(destination[0].value.magnitude == 0 && destination[7].value.magnitude == 0);
+    assert_true(buffers.destination[0].value.magnitude == 0 && buffers.destination[7].value.magnitude == 0);
 
     let step: [|capture|::PathSegmentEntry; 1] = [|capture|::PathSegmentEntry { kind: |capture|::PATH_SEGMENT_FIELD, value: 1, detail: 0 }];
     let empty: [|leaf_copy|::ByteDescriptorRow; 0] = [];
     mutable rows: [|reference_returns|::ResidentReference; 16];
     populate_sorted_referents(@mutable rows[..], 0);
-    assert_true(|leaf_copy|::plan_leaf_copy(copy_types(|leaf_copy|::CARRIER_REFERENCE), home(106, 0, 0), @step[..], @rows[..], @empty[..]).status == |leaf_copy|::COPY_OK);
-    assert_true(|leaf_copy|::plan_leaf_copy(copy_types(|leaf_copy|::CARRIER_OTHER), home(107, 0, 0), @step[..], @rows[..], @empty[..]).status == |leaf_copy|::COPY_REFERENT_NOT_SHARED);
-    assert_true(|leaf_copy|::plan_leaf_copy(copy_types(|leaf_copy|::CARRIER_REFERENCE), home(108, 0, 0), @step[..], @rows[..], @empty[..]).status == |leaf_copy|::COPY_MALFORMED);
+    assert_true(plan_copy_for_carrier(|leaf_copy|::CARRIER_REFERENCE, make_referent_key(106, 0, 0), @step[..], @rows[..], @empty[..]).status == |leaf_copy|::COPY_OK);
+    assert_true(plan_copy_for_carrier(|leaf_copy|::CARRIER_OTHER, make_referent_key(107, 0, 0), @step[..], @rows[..], @empty[..]).status == |leaf_copy|::COPY_REFERENT_NOT_SHARED);
+    assert_true(plan_copy_for_carrier(|leaf_copy|::CARRIER_REFERENCE, make_referent_key(108, 0, 0), @step[..], @rows[..], @empty[..]).status == |leaf_copy|::COPY_MALFORMED);
 
     // 3. Read the last eight bytes of a 32-byte sequence.
     mutable sequence_32: [u64; 32];
@@ -743,11 +708,5 @@ public machine test_structural_copy_observe_unbounded_slices()
     sequence_32[31u64] = 0x9au64;
     let sequence_ok: |structural_observations|::ByteSeqReadResult = |structural_observations|::execute_byte_sequence_read(@sequence_32[..], 24u64, 32u64, 64u64);
     assert_true(sequence_ok.status == |structural_observations|::OBS_OK && sequence_ok.value == 0x9abcdef012345678u64);
-    let sequence_oob: |structural_observations|::ByteSeqReadResult = |structural_observations|::execute_byte_sequence_read(
-        @sequence_32[..],
-        25u64,
-        32u64,
-        64u64
-    );
-    assert_true(sequence_oob.status == |structural_observations|::OBS_MALFORMED);
+    assert_true(|structural_observations|::execute_byte_sequence_read(@sequence_32[..], 25u64, 32u64, 64u64).status == |structural_observations|::OBS_MALFORMED);
 }

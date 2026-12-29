@@ -2,11 +2,11 @@
 // resolution, and scalar array binding retirement.
 
 use aggregate_view_regions.omg;
-use runtime_structural_storage.omg;
 use original_allocation.omg;
 use retained_regions.omg;
+use runtime_structural_storage.omg;
 use storage_contents.omg;
-use structural_storage.omg as ss_ep;
+use structural_storage.omg as structural_storage_entry;
 
 public trait InterpreterStructuralStorageTests {
     machine run()
@@ -14,16 +14,263 @@ public trait InterpreterStructuralStorageTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition (cond) {
+    transition (condition) {
         true -> {},
         false -> {
             crash Trap;
         }
     }
+}
+
+machine make_host_atom_row(
+    opaque_identity: u64,
+    path_length: u64,
+    first_segment: u64,
+    payload_kind: u8,
+    host_identity: u64
+) -> |runtime_structural_storage|::HostAtomRow {
+    |runtime_structural_storage|::HostAtomRow {
+        opaque_identity: opaque_identity,
+        path_len: path_length,
+        seg0: first_segment,
+        seg1: 0u64,
+        payload_kind: payload_kind,
+        host_identity: host_identity
+    }
+}
+
+machine make_frame_allocation_row(
+    depth: u64,
+    machine_id: u64,
+    place_id: u64,
+    path_length: u64,
+    first_segment: u64,
+    is_owned: bool8
+) -> |original_allocation|::FrameAllocationRow {
+    |original_allocation|::FrameAllocationRow {
+        depth: depth,
+        machine_id: machine_id,
+        place_id: place_id,
+        opaque_identity: 55u64,
+        path_len: path_length,
+        seg0: first_segment,
+        seg1: 0u64,
+        is_owned: is_owned
+    }
+}
+
+machine make_path_segment(
+    kind: u64,
+    segment_value: u64
+) -> |retained_regions|::PathSegment {
+    |retained_regions|::PathSegment { kind: kind, value: segment_value }
+}
+
+machine make_origin_projection(
+    kind: u64,
+    segment_kind: u64,
+    segment_value: u64
+) -> |retained_regions|::OriginProjection {
+    |retained_regions|::OriginProjection {
+        kind: kind,
+        seg: make_path_segment(segment_kind, segment_value)
+    }
+}
+
+machine make_leaf_validation_input(
+    leaf_kind: u64,
+    satisfies_restriction: bool8,
+    expected_case: u64,
+    actual_case: u64
+) -> |storage_contents|::LeafValidationInput {
+    |storage_contents|::LeafValidationInput {
+        path_matches: true,
+        expected_kind: leaf_kind,
+        actual_kind: leaf_kind,
+        logical_type_matches: true,
+        belongs_to_type: true,
+        storage_type_matches: true,
+        fits_storage: true,
+        satisfies_restriction: satisfies_restriction,
+        expected_case: expected_case,
+        actual_case: actual_case
+    }
+}
+
+machine make_single_fragment_match(
+    fragment_count: u64,
+    fragment_bit_length: u64
+) -> |aggregate_view_regions|::SingleFragmentMatch {
+    |aggregate_view_regions|::SingleFragmentMatch {
+        fragment_count: fragment_count,
+        addressable_cell: true,
+        fragment_bit_offset: 96u64,
+        source_bit_offset: 0u64,
+        fragment_bit_length: fragment_bit_length,
+        stored_scalar_byte_width: 4u64
+    }
+}
+
+data RetainedCsrWorkspace {
+    regions: [|retained_regions|::RetainedRegionHeader; 32];
+    root_pool: [|retained_regions|::PathSegment; 64];
+    projection_pool: [|retained_regions|::OriginProjection; 64];
+    next_in_bucket: [u64; 32];
+    buckets: [|retained_regions|::IdentityBucket; 8];
+    state: |retained_regions|::RetainedIndexCsrState;
+}
+
+machine init_identity_buckets(
+    buckets: @mutable [|retained_regions|::IdentityBucket],
+    bucket_index: u64
+)
+    requires bucket_index <= buckets.length
+    terminates by buckets.length - bucket_index
+{
+    match bucket_index < buckets.length {
+        false -> {},
+        true -> {
+            buckets[bucket_index] = |retained_regions|::IdentityBucket {
+                opaque_identity: 0u64,
+                whole_identity: false,
+                head_region: |retained_regions|::NO_REGION_LINK
+            };
+            init_identity_buckets(buckets, bucket_index + 1u64)
+        }
+    };
+}
+
+machine insert_csr_region(
+    workspace: @mutable RetainedCsrWorkspace,
+    region_kind: u64,
+    opaque_identity: u64,
+    root_path: @[|retained_regions|::PathSegment],
+    window_start: u64,
+    window_end: u64,
+    projections: @[|retained_regions|::OriginProjection]
+) -> u8 {
+    let inserted: |retained_regions|::RetainedInsertCsrResult = |retained_regions|::retained_index_csr_insert(
+        @mutable workspace.regions[..],
+        @mutable workspace.root_pool[..],
+        @mutable workspace.projection_pool[..],
+        @mutable workspace.next_in_bucket[..],
+        @mutable workspace.buckets[..],
+        workspace.state,
+        region_kind,
+        opaque_identity,
+        root_path,
+        window_start,
+        window_end,
+        projections
+    );
+    workspace.state = inserted.state;
+    inserted.status
+}
+
+machine csr_reference_retained(
+    workspace: @RetainedCsrWorkspace,
+    opaque_identity: u64,
+    target_path: @[|retained_regions|::PathSegment]
+) -> bool8 {
+    |retained_regions|::retained_index_csr_reference_is_retained(
+        @workspace.regions[..],
+        @workspace.root_pool[..],
+        @workspace.projection_pool[..],
+        @workspace.next_in_bucket[..],
+        @workspace.buckets[..],
+        workspace.state,
+        opaque_identity,
+        target_path
+    )
+}
+
+machine csr_view_retained(
+    workspace: @RetainedCsrWorkspace,
+    opaque_identity: u64,
+    target_path: @[|retained_regions|::PathSegment]
+) -> bool8 {
+    |retained_regions|::retained_index_csr_view_is_retained(
+        @workspace.regions[..],
+        @workspace.root_pool[..],
+        @workspace.projection_pool[..],
+        @workspace.next_in_bucket[..],
+        @workspace.buckets[..],
+        workspace.state,
+        opaque_identity,
+        target_path
+    )
+}
+
+data DeepRetainedCsrWorkspace {
+    regions: [|retained_regions|::RetainedRegionHeader; 24];
+    root_pool: [|retained_regions|::PathSegment; 256];
+    projection_pool: [|retained_regions|::OriginProjection; 256];
+    next_in_bucket: [u64; 24];
+    buckets: [|retained_regions|::IdentityBucket; 24];
+    state: |retained_regions|::RetainedIndexCsrState;
+}
+
+machine insert_deep_csr_region(
+    workspace: @mutable DeepRetainedCsrWorkspace,
+    region_kind: u64,
+    opaque_identity: u64,
+    root_path: @[|retained_regions|::PathSegment],
+    projections: @[|retained_regions|::OriginProjection]
+) -> u8 {
+    let inserted: |retained_regions|::RetainedInsertCsrResult = |structural_storage_entry|::ss_retained_index_csr_insert(
+        @mutable workspace.regions[..],
+        @mutable workspace.root_pool[..],
+        @mutable workspace.projection_pool[..],
+        @mutable workspace.next_in_bucket[..],
+        @mutable workspace.buckets[..],
+        workspace.state,
+        region_kind,
+        opaque_identity,
+        root_path,
+        0u64,
+        0u64,
+        projections
+    );
+    workspace.state = inserted.state;
+    inserted.status
+}
+
+machine deep_csr_reference_retained(
+    workspace: @DeepRetainedCsrWorkspace,
+    opaque_identity: u64,
+    target_path: @[|retained_regions|::PathSegment]
+) -> bool8 {
+    |structural_storage_entry|::ss_retained_index_csr_reference_is_retained(
+        @workspace.regions[..],
+        @workspace.root_pool[..],
+        @workspace.projection_pool[..],
+        @workspace.next_in_bucket[..],
+        @workspace.buckets[..],
+        workspace.state,
+        opaque_identity,
+        target_path
+    )
+}
+
+machine deep_csr_view_retained(
+    workspace: @DeepRetainedCsrWorkspace,
+    opaque_identity: u64,
+    target_path: @[|retained_regions|::PathSegment]
+) -> bool8 {
+    |structural_storage_entry|::ss_retained_index_csr_view_is_retained(
+        @workspace.regions[..],
+        @workspace.root_pool[..],
+        @workspace.projection_pool[..],
+        @workspace.next_in_bucket[..],
+        @workspace.buckets[..],
+        workspace.state,
+        opaque_identity,
+        target_path
+    )
 }
 
 public machine test_host_atoms_invalidation_and_export()
@@ -32,30 +279,9 @@ public machine test_host_atoms_invalidation_and_export()
 {
     // Sorted by opaque_identity.
     mutable atoms: [|runtime_structural_storage|::HostAtomRow; 3] = [
-        |runtime_structural_storage|::HostAtomRow {
-            opaque_identity: 10u64,
-            path_len: 0u64,
-            seg0: 0u64,
-            seg1: 0u64,
-            payload_kind: |runtime_structural_storage|::HOST_OPAQUE,
-            host_identity: 100u64
-        },
-        |runtime_structural_storage|::HostAtomRow {
-            opaque_identity: 20u64,
-            path_len: 1u64,
-            seg0: 3u64,
-            seg1: 0u64,
-            payload_kind: |runtime_structural_storage|::HOST_MATERIALIZED,
-            host_identity: 200u64
-        },
-        |runtime_structural_storage|::HostAtomRow {
-            opaque_identity: 30u64,
-            path_len: 0u64,
-            seg0: 0u64,
-            seg1: 0u64,
-            payload_kind: |runtime_structural_storage|::HOST_OPAQUE,
-            host_identity: 300u64
-        }
+        make_host_atom_row(10u64, 0u64, 0u64, |runtime_structural_storage|::HOST_OPAQUE, 100u64),
+        make_host_atom_row(20u64, 1u64, 3u64, |runtime_structural_storage|::HOST_MATERIALIZED, 200u64),
+        make_host_atom_row(30u64, 0u64, 0u64, |runtime_structural_storage|::HOST_OPAQUE, 300u64)
     ];
 
     // Guest mutation check against component-lent host atoms.
@@ -64,24 +290,43 @@ public machine test_host_atoms_invalidation_and_export()
     assert_true(|runtime_structural_storage|::require_guest_storage_mutation(@atoms[..], 0u64, 20u64, 1u64, 3u64, 0u64) == |runtime_structural_storage|::SS_OK);
 
     // Export and forward before mutation.
-    let exp_ok: |runtime_structural_storage|::ExportAtomResult = |runtime_structural_storage|::export_host_atom(@atoms[..], 3u64, 10u64, 0u64, 0u64, 0u64);
-    assert_true(exp_ok.status == |runtime_structural_storage|::SS_OK && exp_ok.rewritten && exp_ok.new_identity == 100u64);
-    let fwd_mat: |runtime_structural_storage|::ExportAtomResult = |runtime_structural_storage|::forward_host_atom(@atoms[..], 3u64, 20u64, 1u64, 3u64, 0u64);
-    assert_true(fwd_mat.status == |runtime_structural_storage|::SS_OK && !fwd_mat.rewritten);
-    let fwd_opq: |runtime_structural_storage|::ExportAtomResult = |runtime_structural_storage|::forward_host_atom(@atoms[..], 3u64, 30u64, 0u64, 0u64, 0u64);
-    assert_true(fwd_opq.status == |runtime_structural_storage|::SS_OK && fwd_opq.rewritten && fwd_opq.new_identity == 300u64);
+    let export_result: |runtime_structural_storage|::ExportAtomResult = |runtime_structural_storage|::export_host_atom(
+        @atoms[..],
+        3u64,
+        10u64,
+        0u64,
+        0u64,
+        0u64
+    );
+    assert_true(export_result.status == |runtime_structural_storage|::SS_OK && export_result.rewritten && export_result.new_identity == 100u64);
+    let forward_materialized: |runtime_structural_storage|::ExportAtomResult = |runtime_structural_storage|::forward_host_atom(
+        @atoms[..],
+        3u64,
+        20u64,
+        1u64,
+        3u64,
+        0u64
+    );
+    assert_true(forward_materialized.status == |runtime_structural_storage|::SS_OK && !forward_materialized.rewritten);
+    let forward_opaque: |runtime_structural_storage|::ExportAtomResult = |runtime_structural_storage|::forward_host_atom(
+        @atoms[..],
+        3u64,
+        30u64,
+        0u64,
+        0u64,
+        0u64
+    );
+    assert_true(forward_opaque.status == |runtime_structural_storage|::SS_OK && forward_opaque.rewritten && forward_opaque.new_identity == 300u64);
 
     // Invalidating child [3, 7] marks ancestor [3] on identity 20 as Modified,
     // leaving identities 10 and 30 untouched.
     let changed_count: u64 = |runtime_structural_storage|::invalidate_host_atoms(@mutable atoms[..], 3u64, 20u64, 2u64, 3u64, 7u64);
     assert_true(changed_count == 1u64);
-    assert_true(atoms[0u64].payload_kind == |runtime_structural_storage|::HOST_OPAQUE);
-    assert_true(atoms[1u64].payload_kind == |runtime_structural_storage|::HOST_MODIFIED);
-    assert_true(atoms[2u64].payload_kind == |runtime_structural_storage|::HOST_OPAQUE);
+    assert_true(atoms[0u64].payload_kind == |runtime_structural_storage|::HOST_OPAQUE && atoms[1u64].payload_kind == |runtime_structural_storage|::HOST_MODIFIED
+        && atoms[2u64].payload_kind == |runtime_structural_storage|::HOST_OPAQUE);
 
     // Exporting under a Modified ancestor is rejected.
-    let exp_mod: |runtime_structural_storage|::ExportAtomResult = |runtime_structural_storage|::export_host_atom(@atoms[..], 3u64, 20u64, 2u64, 3u64, 7u64);
-    assert_true(exp_mod.status == |runtime_structural_storage|::SS_ERR_MODIFIED_HOST_EXPORT);
+    assert_true(|runtime_structural_storage|::export_host_atom(@atoms[..], 3u64, 20u64, 2u64, 3u64, 7u64).status == |runtime_structural_storage|::SS_ERR_MODIFIED_HOST_EXPORT);
 }
 
 public machine test_original_owned_allocation_resolution()
@@ -89,36 +334,9 @@ public machine test_original_owned_allocation_resolution()
     crashes? Trap
 {
     let rows: [|original_allocation|::FrameAllocationRow; 3] = [
-        |original_allocation|::FrameAllocationRow {
-            depth: 0u64,
-            machine_id: 1u64,
-            place_id: 1u64,
-            opaque_identity: 55u64,
-            path_len: 1u64,
-            seg0: 2u64,
-            seg1: 0u64,
-            is_owned: true
-        },
-        |original_allocation|::FrameAllocationRow {
-            depth: 1u64,
-            machine_id: 2u64,
-            place_id: 2u64,
-            opaque_identity: 55u64,
-            path_len: 0u64,
-            seg0: 0u64,
-            seg1: 0u64,
-            is_owned: false
-        },
-        |original_allocation|::FrameAllocationRow {
-            depth: 2u64,
-            machine_id: 3u64,
-            place_id: 3u64,
-            opaque_identity: 55u64,
-            path_len: 0u64,
-            seg0: 0u64,
-            seg1: 0u64,
-            is_owned: true
-        }
+        make_frame_allocation_row(0u64, 1u64, 1u64, 1u64, 2u64, true),
+        make_frame_allocation_row(1u64, 2u64, 2u64, 0u64, 0u64, false),
+        make_frame_allocation_row(2u64, 3u64, 3u64, 0u64, 0u64, true)
     ];
     // Shallowest owned ancestor is depth=2, path_len=0 (borrow at depth=1 ignored).
     let outcome: |original_allocation|::OriginalAllocationResult = |original_allocation|::owned_allocation_at(@rows[..], 3u64, 55u64, 2u64, 2u64, 9u64);
@@ -126,99 +344,74 @@ public machine test_original_owned_allocation_resolution()
 
     // Equal-depth competing owned allocations rejected.
     let tie_rows: [|original_allocation|::FrameAllocationRow; 2] = [
-        |original_allocation|::FrameAllocationRow {
-            depth: 0u64,
-            machine_id: 1u64,
-            place_id: 1u64,
-            opaque_identity: 55u64,
-            path_len: 0u64,
-            seg0: 0u64,
-            seg1: 0u64,
-            is_owned: true
-        },
-        |original_allocation|::FrameAllocationRow {
-            depth: 1u64,
-            machine_id: 2u64,
-            place_id: 2u64,
-            opaque_identity: 55u64,
-            path_len: 0u64,
-            seg0: 0u64,
-            seg1: 0u64,
-            is_owned: true
-        }
+        make_frame_allocation_row(0u64, 1u64, 1u64, 0u64, 0u64, true),
+        make_frame_allocation_row(1u64, 2u64, 2u64, 0u64, 0u64, true)
     ];
     assert_true(|original_allocation|::owned_allocation_at(@tie_rows[..], 2u64, 55u64, 1u64, 2u64, 0u64).status == |original_allocation|::ALLOC_COMPETING);
     assert_true(|original_allocation|::owned_allocation_at(@tie_rows[..], 2u64, 99u64, 0u64, 0u64, 0u64).status == |original_allocation|::ALLOC_MISSING);
-}
-
-machine mk_rr_seg(
-    kind: u64,
-    item_value: u64
-) -> |retained_regions|::PathSegment {
-    |retained_regions|::PathSegment { kind: kind, value: item_value }
-}
-
-machine mk_rr_proj(
-    kind: u64,
-    segment_kind: u64,
-    value: u64
-) -> |retained_regions|::OriginProjection {
-    |retained_regions|::OriginProjection { kind: kind, seg: mk_rr_seg(segment_kind, value) }
 }
 
 public machine test_region_selected_suffix_and_elements_window()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
 {
-    let root_segments: [|retained_regions|::PathSegment; 1] = [mk_rr_seg(|retained_regions|::SEG_FIELD, 1u64)];
-    let proj_segments: [|retained_regions|::OriginProjection; 1] = [mk_rr_proj(|retained_regions|::PROJ_EXACT, |retained_regions|::SEG_FIELD, 9u64)];
-    let bad_proj_segments: [|retained_regions|::OriginProjection; 1] = [mk_rr_proj(99u64, |retained_regions|::SEG_FIELD, 9u64)];
+    let root_segments: [|retained_regions|::PathSegment; 1] = [make_path_segment(|retained_regions|::SEG_FIELD, 1u64)];
+    let projection_segments: [|retained_regions|::OriginProjection; 1] = [make_origin_projection(|retained_regions|::PROJ_EXACT, |retained_regions|::SEG_FIELD, 9u64)];
+    let bad_projection_segments: [|retained_regions|::OriginProjection; 1] = [make_origin_projection(99u64, |retained_regions|::SEG_FIELD, 9u64)];
 
-    let p_in: [|retained_regions|::PathSegment; 3] = [
-        mk_rr_seg(|retained_regions|::SEG_FIELD, 1u64),
-        mk_rr_seg(|retained_regions|::SEG_FIXED_INDEX, 3u64),
-        mk_rr_seg(|retained_regions|::SEG_FIELD, 9u64)
+    let inside_window_path: [|retained_regions|::PathSegment; 3] = [
+        make_path_segment(|retained_regions|::SEG_FIELD, 1u64),
+        make_path_segment(|retained_regions|::SEG_FIXED_INDEX, 3u64),
+        make_path_segment(|retained_regions|::SEG_FIELD, 9u64)
     ];
-    let p_output_window: [|retained_regions|::PathSegment; 3] = [
-        mk_rr_seg(|retained_regions|::SEG_FIELD, 1u64),
-        mk_rr_seg(|retained_regions|::SEG_FIXED_INDEX, 5u64),
-        mk_rr_seg(|retained_regions|::SEG_FIELD, 9u64)
+    let outside_window_path: [|retained_regions|::PathSegment; 3] = [
+        make_path_segment(|retained_regions|::SEG_FIELD, 1u64),
+        make_path_segment(|retained_regions|::SEG_FIXED_INDEX, 5u64),
+        make_path_segment(|retained_regions|::SEG_FIELD, 9u64)
     ];
 
-    let m_in: |retained_regions|::SuffixMatch = |retained_regions|::region_selected_suffix_slice(
+    let inside_match: |retained_regions|::SuffixMatch = |retained_regions|::region_selected_suffix_slice(
         |retained_regions|::REGION_ELEMENTS,
         42u64,
         @root_segments[..],
         2u64,
         5u64,
-        @proj_segments[..],
+        @projection_segments[..],
         42u64,
-        @p_in[..]
+        @inside_window_path[..]
     );
-    let m_output: |retained_regions|::SuffixMatch = |retained_regions|::region_selected_suffix_slice(
+    let outside_match: |retained_regions|::SuffixMatch = |retained_regions|::region_selected_suffix_slice(
         |retained_regions|::REGION_ELEMENTS,
         42u64,
         @root_segments[..],
         2u64,
         5u64,
-        @proj_segments[..],
+        @projection_segments[..],
         42u64,
-        @p_output_window[..]
+        @outside_window_path[..]
     );
-
-    assert_true(m_in.matched && m_in.remaining_len == 0u64 && !m_output.matched);
+    assert_true(inside_match.matched && inside_match.remaining_len == 0u64 && !outside_match.matched);
 
     // Unknown region.kind and proj.kind tags must fail closed.
-    assert_true(!|retained_regions|::region_selected_suffix_slice(99u64, 42u64, @root_segments[..], 2u64, 5u64, @proj_segments[..], 42u64, @p_in[..]).matched);
+    assert_true(!|retained_regions|::region_selected_suffix_slice(
+        99u64,
+        42u64,
+        @root_segments[..],
+        2u64,
+        5u64,
+        @projection_segments[..],
+        42u64,
+        @inside_window_path[..]
+    ).matched);
     assert_true(!|retained_regions|::region_selected_suffix_slice(
         |retained_regions|::REGION_ELEMENTS,
         42u64,
         @root_segments[..],
         2u64,
         5u64,
-        @bad_proj_segments[..],
+        @bad_projection_segments[..],
         42u64,
-        @p_in[..]
+        @inside_window_path[..]
     ).matched);
 
     // Paths deeper than 2 segments fail closed in path_is_prefix / paths_equal.
@@ -230,17 +423,17 @@ public machine test_reference_vs_view_retention_rules()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
 {
-    let root_segments: [|retained_regions|::PathSegment; 1] = [mk_rr_seg(|retained_regions|::SEG_FIELD, 2u64)];
-    let proj_segments: [|retained_regions|::OriginProjection; 2] = [
-        mk_rr_proj(|retained_regions|::PROJ_ELEMENT, |retained_regions|::SEG_FIXED_INDEX, 0u64),
-        mk_rr_proj(|retained_regions|::PROJ_EXACT, |retained_regions|::SEG_FIELD, 4u64)
+    let root_segments: [|retained_regions|::PathSegment; 1] = [make_path_segment(|retained_regions|::SEG_FIELD, 2u64)];
+    let projection_segments: [|retained_regions|::OriginProjection; 2] = [
+        make_origin_projection(|retained_regions|::PROJ_ELEMENT, |retained_regions|::SEG_FIXED_INDEX, 0u64),
+        make_origin_projection(|retained_regions|::PROJ_EXACT, |retained_regions|::SEG_FIELD, 4u64)
     ];
 
-    let at_root: [|retained_regions|::PathSegment; 1] = [mk_rr_seg(|retained_regions|::SEG_FIELD, 2u64)];
+    let at_root: [|retained_regions|::PathSegment; 1] = [make_path_segment(|retained_regions|::SEG_FIELD, 2u64)];
     let at_leaf: [|retained_regions|::PathSegment; 3] = [
-        mk_rr_seg(|retained_regions|::SEG_FIELD, 2u64),
-        mk_rr_seg(|retained_regions|::SEG_FIXED_INDEX, 1u64),
-        mk_rr_seg(|retained_regions|::SEG_FIELD, 4u64)
+        make_path_segment(|retained_regions|::SEG_FIELD, 2u64),
+        make_path_segment(|retained_regions|::SEG_FIXED_INDEX, 1u64),
+        make_path_segment(|retained_regions|::SEG_FIELD, 4u64)
     ];
     let parent_empty: [|retained_regions|::PathSegment; 0] = [];
 
@@ -250,43 +443,47 @@ public machine test_reference_vs_view_retention_rules()
         @root_segments[..],
         0u64,
         0u64,
-        @proj_segments[..],
+        @projection_segments[..],
         7u64,
         @at_root[..]
-    ) && |retained_regions|::region_retains_view_slice(
+    ));
+    assert_true(|retained_regions|::region_retains_view_slice(
         |retained_regions|::REGION_PROJECTION,
         7u64,
         @root_segments[..],
         0u64,
         0u64,
-        @proj_segments[..],
+        @projection_segments[..],
         7u64,
         @at_root[..]
-    ) && |retained_regions|::region_retains_reference_slice(
+    ));
+    assert_true(|retained_regions|::region_retains_reference_slice(
         |retained_regions|::REGION_PROJECTION,
         7u64,
         @root_segments[..],
         0u64,
         0u64,
-        @proj_segments[..],
+        @projection_segments[..],
         7u64,
         @at_leaf[..]
-    ) && |retained_regions|::region_retains_view_slice(
+    ));
+    assert_true(|retained_regions|::region_retains_view_slice(
         |retained_regions|::REGION_PROJECTION,
         7u64,
         @root_segments[..],
         0u64,
         0u64,
-        @proj_segments[..],
+        @projection_segments[..],
         7u64,
         @at_leaf[..]
-    ) && |retained_regions|::region_may_retain_field_parent_slice(
+    ));
+    assert_true(|retained_regions|::region_may_retain_field_parent_slice(
         |retained_regions|::REGION_PROJECTION,
         7u64,
         @root_segments[..],
         0u64,
         0u64,
-        @proj_segments[..],
+        @projection_segments[..],
         7u64,
         @parent_empty[..]
     ));
@@ -296,55 +493,23 @@ public machine test_leaf_validation_atomic_policy_and_array_range()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
 {
-    let scalar_ok: |storage_contents|::LeafValidationInput = |storage_contents|::LeafValidationInput {
-        path_matches: true,
-        expected_kind: |storage_contents|::LEAF_SCALAR,
-        actual_kind: |storage_contents|::LEAF_SCALAR,
-        logical_type_matches: true,
-        belongs_to_type: true,
-        storage_type_matches: true,
-        fits_storage: true,
-        satisfies_restriction: true,
-        expected_case: 0u64,
-        actual_case: 0u64
-    };
-    let scalar_bad_rest: |storage_contents|::LeafValidationInput = |storage_contents|::LeafValidationInput {
-        path_matches: true,
-        expected_kind: |storage_contents|::LEAF_SCALAR,
-        actual_kind: |storage_contents|::LEAF_SCALAR,
-        logical_type_matches: true,
-        belongs_to_type: true,
-        storage_type_matches: true,
-        fits_storage: true,
-        satisfies_restriction: false,
-        expected_case: 0u64,
-        actual_case: 0u64
-    };
-    let case_mismatch: |storage_contents|::LeafValidationInput = |storage_contents|::LeafValidationInput {
-        path_matches: true,
-        expected_kind: |storage_contents|::LEAF_CASE,
-        actual_kind: |storage_contents|::LEAF_CASE,
-        logical_type_matches: true,
-        belongs_to_type: true,
-        storage_type_matches: true,
-        fits_storage: true,
-        satisfies_restriction: true,
-        expected_case: 1u64,
-        actual_case: 2u64
-    };
+    let scalar_valid: |storage_contents|::LeafValidationInput = make_leaf_validation_input(|storage_contents|::LEAF_SCALAR, true, 0u64, 0u64);
+    let scalar_bad_restriction: |storage_contents|::LeafValidationInput = make_leaf_validation_input(|storage_contents|::LEAF_SCALAR, false, 0u64, 0u64);
+    let case_mismatch: |storage_contents|::LeafValidationInput = make_leaf_validation_input(|storage_contents|::LEAF_CASE, true, 1u64, 2u64);
 
-    let r_all: |storage_contents|::ElementRange = |storage_contents|::fixed_array_element_range(10u64, false, false, 0u64);
-    let r_one: |storage_contents|::ElementRange = |storage_contents|::fixed_array_element_range(10u64, true, true, 4u64);
-    let r_oob: |storage_contents|::ElementRange = |storage_contents|::fixed_array_element_range(10u64, true, true, 10u64);
+    let full_range: |storage_contents|::ElementRange = |storage_contents|::fixed_array_element_range(10u64, false, false, 0u64);
+    let single_range: |storage_contents|::ElementRange = |storage_contents|::fixed_array_element_range(10u64, true, true, 4u64);
+    let out_of_bounds_range: |storage_contents|::ElementRange = |storage_contents|::fixed_array_element_range(10u64, true, true, 10u64);
 
-    assert_true(|storage_contents|::validate_leaf_value(scalar_ok) == |storage_contents|::VALIDATE_OK && |storage_contents|::validate_leaf_value(scalar_bad_rest) == |storage_contents|::VALIDATE_RESTRICTION
+    assert_true(|storage_contents|::validate_leaf_value(scalar_valid) == |storage_contents|::VALIDATE_OK && |storage_contents|::validate_leaf_value(scalar_bad_restriction) == |storage_contents|::VALIDATE_RESTRICTION
         && |storage_contents|::validate_leaf_value(case_mismatch) == |storage_contents|::VALIDATE_KIND_MISMATCH && !|storage_contents|::include_atomic_leaf(
         false,
         |storage_contents|::ACCESS_SHARED
     ) && |storage_contents|::include_atomic_leaf(true, |storage_contents|::ACCESS_SHARED) && |storage_contents|::include_atomic_leaf(
         false,
         |storage_contents|::ACCESS_MUTABLE
-    ) && r_all.start == 0u64 && r_all.end == 10u64 && r_one.start == 4u64 && r_one.end == 5u64 && r_oob.start == 0u64 && r_oob.end == 0u64);
+    ) && full_range.start == 0u64 && full_range.end == 10u64 && single_range.start == 4u64 && single_range.end == 5u64 && out_of_bounds_range.start == 0u64
+        && out_of_bounds_range.end == 0u64);
 }
 
 public machine test_aggregate_view_region_translation_and_bit_overlap()
@@ -365,22 +530,9 @@ public machine test_aggregate_view_region_translation_and_bit_overlap()
         byte_length: 4u64,
         is_scalar: true
     };
-    let direct_cell: |aggregate_view_regions|::SingleFragmentMatch = |aggregate_view_regions|::SingleFragmentMatch {
-        fragment_count: 1u64,
-        addressable_cell: true,
-        fragment_bit_offset: 96u64,
-        source_bit_offset: 0u64,
-        fragment_bit_length: 32u64,
-        stored_scalar_byte_width: 4u64
-    };
-    let split_fragments: |aggregate_view_regions|::SingleFragmentMatch = |aggregate_view_regions|::SingleFragmentMatch {
-        fragment_count: 2u64,
-        addressable_cell: true,
-        fragment_bit_offset: 96u64,
-        source_bit_offset: 0u64,
-        fragment_bit_length: 16u64,
-        stored_scalar_byte_width: 4u64
-    };
+    let direct_cell: |aggregate_view_regions|::SingleFragmentMatch = make_single_fragment_match(1u64, 32u64);
+    let split_fragments: |aggregate_view_regions|::SingleFragmentMatch = make_single_fragment_match(2u64, 16u64);
+
     let cell_tip: |aggregate_view_regions|::TranslatedAggregateRegion = |aggregate_view_regions|::translate_aggregate_view_region(
         view_region,
         16u64,
@@ -404,297 +556,107 @@ public machine test_aggregate_view_region_translation_and_bit_overlap()
         byte_length: 8u64,
         is_scalar: false
     };
-    let agg_tip: |aggregate_view_regions|::TranslatedAggregateRegion = |aggregate_view_regions|::translate_aggregate_view_region(
+    let aggregate_tip: |aggregate_view_regions|::TranslatedAggregateRegion = |aggregate_view_regions|::translate_aggregate_view_region(
         view_region,
         16u64,
         32u64,
         aggregate_subregion,
         split_fragments
     );
-    assert_true(agg_tip.tip_kind == |aggregate_view_regions|::AGGREGATE_TIP_AGGREGATE && agg_tip.translated_byte_offset == 16u64 && agg_tip.translated_byte_length == 8u64);
+    assert_true(aggregate_tip.tip_kind == |aggregate_view_regions|::AGGREGATE_TIP_AGGREGATE && aggregate_tip.translated_byte_offset == 16u64 && aggregate_tip.translated_byte_length == 8u64);
 
-    let oob_subregion: |aggregate_view_regions|::SelectedSubregion = |aggregate_view_regions|::SelectedSubregion {
+    let out_of_bounds_subregion: |aggregate_view_regions|::SelectedSubregion = |aggregate_view_regions|::SelectedSubregion {
         byte_offset: 12u64,
         byte_length: 8u64,
         is_scalar: false
     };
-    let bad_tip: |aggregate_view_regions|::TranslatedAggregateRegion = |aggregate_view_regions|::translate_aggregate_view_region(
-        view_region,
-        16u64,
-        32u64,
-        oob_subregion,
-        split_fragments
-    );
-    assert_true(bad_tip.tip_kind == |aggregate_view_regions|::AGGREGATE_TIP_INVALID);
+    assert_true(|aggregate_view_regions|::translate_aggregate_view_region(view_region, 16u64, 32u64, out_of_bounds_subregion, split_fragments).tip_kind == |aggregate_view_regions|::AGGREGATE_TIP_INVALID);
 
     let overlap: |aggregate_view_regions|::BitOverlapResult = |aggregate_view_regions|::compute_bit_interval_overlap(16u64, 64u64, 32u64, 96u64);
     let disjoint: |aggregate_view_regions|::BitOverlapResult = |aggregate_view_regions|::compute_bit_interval_overlap(0u64, 16u64, 16u64, 32u64);
-    assert_true(overlap.overlaps && overlap.overlap_start_bit == 32u64 && overlap.overlap_bit_length == 32u64);
-    assert_true(!disjoint.overlaps);
+    assert_true(overlap.overlaps && overlap.overlap_start_bit == 32u64 && overlap.overlap_bit_length == 32u64 && !disjoint.overlaps);
 }
 
 public machine test_retained_index_subsumption_and_deduplication()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
 {
-    let empty_bucket: |retained_regions|::IdentityBucket = |retained_regions|::IdentityBucket {
-        opaque_identity: 0u64,
-        whole_identity: false,
-        head_region: |retained_regions|::NO_REGION_LINK
-    };
-    mutable regions: [|retained_regions|::RetainedRegionHeader; 32];
-    mutable root_pool: [|retained_regions|::PathSegment; 64];
-    mutable proj_pool: [|retained_regions|::OriginProjection; 64];
-    mutable next_in_bucket: [u64; 32];
-    mutable buckets: [|retained_regions|::IdentityBucket; 8] = [
-        empty_bucket,
-        empty_bucket,
-        empty_bucket,
-        empty_bucket,
-        empty_bucket,
-        empty_bucket,
-        empty_bucket,
-        empty_bucket
-    ];
-    let st0: |retained_regions|::RetainedIndexCsrState = |retained_regions|::retained_index_csr_empty();
+    mutable workspace: RetainedCsrWorkspace;
+    init_identity_buckets(@mutable workspace.buckets[..], 0u64);
+    workspace.state = |retained_regions|::retained_index_csr_empty();
+
     let empty_root: [|retained_regions|::PathSegment; 0] = [];
-    let empty_proj: [|retained_regions|::OriginProjection; 0] = [];
-    let first_index: [|retained_regions|::PathSegment; 1] = [mk_rr_seg(|retained_regions|::SEG_FIXED_INDEX, 0u64)];
-    let second_index: [|retained_regions|::PathSegment; 1] = [mk_rr_seg(|retained_regions|::SEG_FIXED_INDEX, 1u64)];
-    let idx2: [|retained_regions|::PathSegment; 1] = [mk_rr_seg(|retained_regions|::SEG_FIXED_INDEX, 2u64)];
-    let idx3: [|retained_regions|::PathSegment; 1] = [mk_rr_seg(|retained_regions|::SEG_FIXED_INDEX, 3u64)];
-    let idx5: [|retained_regions|::PathSegment; 1] = [mk_rr_seg(|retained_regions|::SEG_FIXED_INDEX, 5u64)];
-    let idx6: [|retained_regions|::PathSegment; 1] = [mk_rr_seg(|retained_regions|::SEG_FIXED_INDEX, 6u64)];
-    let idx9: [|retained_regions|::PathSegment; 1] = [mk_rr_seg(|retained_regions|::SEG_FIXED_INDEX, 9u64)];
-    let idx99: [|retained_regions|::PathSegment; 1] = [mk_rr_seg(|retained_regions|::SEG_FIXED_INDEX, 99u64)];
-    let proj_idx1: [|retained_regions|::OriginProjection; 1] = [mk_rr_proj(|retained_regions|::PROJ_EXACT, |retained_regions|::SEG_FIXED_INDEX, 1u64)];
-    let proj_element: [|retained_regions|::OriginProjection; 1] = [mk_rr_proj(|retained_regions|::PROJ_ELEMENT, |retained_regions|::SEG_FIELD, 0u64)];
+    let empty_projections: [|retained_regions|::OriginProjection; 0] = [];
+    let index_zero_path: [|retained_regions|::PathSegment; 1] = [make_path_segment(|retained_regions|::SEG_FIXED_INDEX, 0u64)];
+    let index_one_path: [|retained_regions|::PathSegment; 1] = [make_path_segment(|retained_regions|::SEG_FIXED_INDEX, 1u64)];
+    let index_two_path: [|retained_regions|::PathSegment; 1] = [make_path_segment(|retained_regions|::SEG_FIXED_INDEX, 2u64)];
+    let index_three_path: [|retained_regions|::PathSegment; 1] = [make_path_segment(|retained_regions|::SEG_FIXED_INDEX, 3u64)];
+    let index_five_path: [|retained_regions|::PathSegment; 1] = [make_path_segment(|retained_regions|::SEG_FIXED_INDEX, 5u64)];
+    let index_six_path: [|retained_regions|::PathSegment; 1] = [make_path_segment(|retained_regions|::SEG_FIXED_INDEX, 6u64)];
+    let index_nine_path: [|retained_regions|::PathSegment; 1] = [make_path_segment(|retained_regions|::SEG_FIXED_INDEX, 9u64)];
+    let index_ninety_nine_path: [|retained_regions|::PathSegment; 1] = [make_path_segment(|retained_regions|::SEG_FIXED_INDEX, 99u64)];
+    let projection_index_one: [|retained_regions|::OriginProjection; 1] = [make_origin_projection(|retained_regions|::PROJ_EXACT, |retained_regions|::SEG_FIXED_INDEX, 1u64)];
+    let projection_element: [|retained_regions|::OriginProjection; 1] = [make_origin_projection(|retained_regions|::PROJ_ELEMENT, |retained_regions|::SEG_FIELD, 0u64)];
 
     // Insert subpath [0] and projection Exact(FixedIndex(1)) on identity 7, plus duplicate of [0].
-    let i1: |retained_regions|::RetainedInsertCsrResult = |retained_regions|::retained_index_csr_insert(
-        @mutable regions[..],
-        @mutable root_pool[..],
-        @mutable proj_pool[..],
-        @mutable next_in_bucket[..],
-        @mutable buckets[..],
-        st0,
-        |retained_regions|::REGION_SUBTREE,
-        7u64,
-        @first_index[..],
-        0u64,
-        0u64,
-        @empty_proj[..]
-    );
-    assert_true(i1.status == |retained_regions|::RETAINED_INSERTED && i1.state.region_count == 1u64 && i1.state.bucket_count == 1u64);
-    let i1_dup: |retained_regions|::RetainedInsertCsrResult = |retained_regions|::retained_index_csr_insert(
-        @mutable regions[..],
-        @mutable root_pool[..],
-        @mutable proj_pool[..],
-        @mutable next_in_bucket[..],
-        @mutable buckets[..],
-        i1.state,
-        |retained_regions|::REGION_SUBTREE,
-        7u64,
-        @first_index[..],
-        0u64,
-        0u64,
-        @empty_proj[..]
-    );
-    assert_true(i1_dup.status == |retained_regions|::RETAINED_DUPLICATE && i1_dup.state.region_count == 1u64);
+    assert_true(insert_csr_region(@mutable workspace, |retained_regions|::REGION_SUBTREE, 7u64, @index_zero_path[..], 0u64, 0u64, @empty_projections[..]) == |retained_regions|::RETAINED_INSERTED);
+    assert_true(workspace.state.region_count == 1u64 && workspace.state.bucket_count == 1u64);
+    assert_true(insert_csr_region(@mutable workspace, |retained_regions|::REGION_SUBTREE, 7u64, @index_zero_path[..], 0u64, 0u64, @empty_projections[..]) == |retained_regions|::RETAINED_DUPLICATE);
+    assert_true(workspace.state.region_count == 1u64);
 
-    let i2: |retained_regions|::RetainedInsertCsrResult = |retained_regions|::retained_index_csr_insert(
-        @mutable regions[..],
-        @mutable root_pool[..],
-        @mutable proj_pool[..],
-        @mutable next_in_bucket[..],
-        @mutable buckets[..],
-        i1_dup.state,
-        |retained_regions|::REGION_PROJECTION,
-        7u64,
-        @empty_root[..],
-        0u64,
-        0u64,
-        @proj_idx1[..]
-    );
-    assert_true(i2.status == |retained_regions|::RETAINED_INSERTED && i2.state.region_count == 2u64 && i2.state.bucket_count == 1u64);
+    assert_true(insert_csr_region(@mutable workspace, |retained_regions|::REGION_PROJECTION, 7u64, @empty_root[..], 0u64, 0u64, @projection_index_one[..]) == |retained_regions|::RETAINED_INSERTED);
+    assert_true(workspace.state.region_count == 2u64 && workspace.state.bucket_count == 1u64);
 
-    assert_true(|retained_regions|::retained_index_csr_reference_is_retained(
-        @regions[..],
-        @root_pool[..],
-        @proj_pool[..],
-        @next_in_bucket[..],
-        @buckets[..],
-        i2.state,
-        7u64,
-        @first_index[..]
-    ));
-    assert_true(|retained_regions|::retained_index_csr_reference_is_retained(
-        @regions[..],
-        @root_pool[..],
-        @proj_pool[..],
-        @next_in_bucket[..],
-        @buckets[..],
-        i2.state,
-        7u64,
-        @second_index[..]
-    ));
-    assert_true(!|retained_regions|::retained_index_csr_reference_is_retained(
-        @regions[..],
-        @root_pool[..],
-        @proj_pool[..],
-        @next_in_bucket[..],
-        @buckets[..],
-        i2.state,
-        7u64,
-        @idx2[..]
-    ));
-    assert_true(!|retained_regions|::retained_index_csr_reference_is_retained(
-        @regions[..],
-        @root_pool[..],
-        @proj_pool[..],
-        @next_in_bucket[..],
-        @buckets[..],
-        i2.state,
-        8u64,
-        @first_index[..]
-    ));
-    assert_true(!|retained_regions|::retained_index_csr_is_whole_identity(@buckets[..], i2.state, 7u64));
+    assert_true(csr_reference_retained(@workspace, 7u64, @index_zero_path[..]));
+    assert_true(csr_reference_retained(@workspace, 7u64, @index_one_path[..]));
+    assert_true(!csr_reference_retained(@workspace, 7u64, @index_two_path[..]));
+    assert_true(!csr_reference_retained(@workspace, 8u64, @index_zero_path[..]));
+    assert_true(!|retained_regions|::retained_index_csr_is_whole_identity(@workspace.buckets[..], workspace.state, 7u64));
 
     // Insert whole identity 7 -> subsumes future subpaths/elements.
-    let i3: |retained_regions|::RetainedInsertCsrResult = |retained_regions|::retained_index_csr_insert(
-        @mutable regions[..],
-        @mutable root_pool[..],
-        @mutable proj_pool[..],
-        @mutable next_in_bucket[..],
-        @mutable buckets[..],
-        i2.state,
-        |retained_regions|::REGION_SUBTREE,
-        7u64,
-        @empty_root[..],
-        0u64,
-        0u64,
-        @empty_proj[..]
-    );
-    assert_true(i3.status == |retained_regions|::RETAINED_INSERTED && i3.state.region_count == 3u64);
-    assert_true(|retained_regions|::retained_index_csr_is_whole_identity(@buckets[..], i3.state, 7u64));
-    assert_true(!|retained_regions|::retained_index_csr_is_whole_identity(@buckets[..], i3.state, 8u64));
+    assert_true(insert_csr_region(@mutable workspace, |retained_regions|::REGION_SUBTREE, 7u64, @empty_root[..], 0u64, 0u64, @empty_projections[..]) == |retained_regions|::RETAINED_INSERTED);
+    assert_true(workspace.state.region_count == 3u64);
+    assert_true(|retained_regions|::retained_index_csr_is_whole_identity(@workspace.buckets[..], workspace.state, 7u64));
+    assert_true(!|retained_regions|::retained_index_csr_is_whole_identity(@workspace.buckets[..], workspace.state, 8u64));
 
-    let i4: |retained_regions|::RetainedInsertCsrResult = |retained_regions|::retained_index_csr_insert(
-        @mutable regions[..],
-        @mutable root_pool[..],
-        @mutable proj_pool[..],
-        @mutable next_in_bucket[..],
-        @mutable buckets[..],
-        i3.state,
-        |retained_regions|::REGION_SUBTREE,
-        7u64,
-        @idx3[..],
-        0u64,
-        0u64,
-        @empty_proj[..]
-    );
-    assert_true(i4.status == |retained_regions|::RETAINED_SUBSUMED && i4.state.region_count == 3u64);
-    let i5: |retained_regions|::RetainedInsertCsrResult = |retained_regions|::retained_index_csr_insert(
-        @mutable regions[..],
-        @mutable root_pool[..],
-        @mutable proj_pool[..],
-        @mutable next_in_bucket[..],
-        @mutable buckets[..],
-        i4.state,
-        |retained_regions|::REGION_ELEMENTS,
-        7u64,
-        @empty_root[..],
-        0u64,
-        4u64,
-        @proj_element[..]
-    );
-    assert_true(i5.status == |retained_regions|::RETAINED_SUBSUMED && i5.state.region_count == 3u64);
+    assert_true(insert_csr_region(@mutable workspace, |retained_regions|::REGION_SUBTREE, 7u64, @index_three_path[..], 0u64, 0u64, @empty_projections[..]) == |retained_regions|::RETAINED_SUBSUMED);
+    assert_true(workspace.state.region_count == 3u64);
+    assert_true(insert_csr_region(@mutable workspace, |retained_regions|::REGION_ELEMENTS, 7u64, @empty_root[..], 0u64, 4u64, @projection_element[..]) == |retained_regions|::RETAINED_SUBSUMED);
+    assert_true(workspace.state.region_count == 3u64);
 
-    assert_true(|retained_regions|::retained_index_csr_reference_is_retained(
-        @regions[..],
-        @root_pool[..],
-        @proj_pool[..],
-        @next_in_bucket[..],
-        @buckets[..],
-        i5.state,
-        7u64,
-        @idx2[..]
-    ));
-    assert_true(|retained_regions|::retained_index_csr_view_is_retained(
-        @regions[..],
-        @root_pool[..],
-        @proj_pool[..],
-        @next_in_bucket[..],
-        @buckets[..],
-        i5.state,
-        7u64,
-        @idx99[..]
-    ));
-    assert_true(|retained_regions|::retained_index_csr_retains_identity(@buckets[..], i5.state, 7u64));
-    assert_true(!|retained_regions|::retained_index_csr_retains_identity(@buckets[..], i5.state, 8u64));
+    assert_true(csr_reference_retained(@workspace, 7u64, @index_two_path[..]));
+    assert_true(csr_view_retained(@workspace, 7u64, @index_ninety_nine_path[..]));
+    assert_true(|retained_regions|::retained_index_csr_retains_identity(@workspace.buckets[..], workspace.state, 7u64));
+    assert_true(!|retained_regions|::retained_index_csr_retains_identity(@workspace.buckets[..], workspace.state, 8u64));
 
     // Insert unsorted identities (2, then 42) to verify sorted bucket maintenance & binary search.
-    let i6: |retained_regions|::RetainedInsertCsrResult = |retained_regions|::retained_index_csr_insert(
-        @mutable regions[..],
-        @mutable root_pool[..],
-        @mutable proj_pool[..],
-        @mutable next_in_bucket[..],
-        @mutable buckets[..],
-        i5.state,
-        |retained_regions|::REGION_SUBTREE,
-        2u64,
-        @idx5[..],
-        0u64,
-        0u64,
-        @empty_proj[..]
-    );
-    let i7: |retained_regions|::RetainedInsertCsrResult = |retained_regions|::retained_index_csr_insert(
-        @mutable regions[..],
-        @mutable root_pool[..],
-        @mutable proj_pool[..],
-        @mutable next_in_bucket[..],
-        @mutable buckets[..],
-        i6.state,
-        |retained_regions|::REGION_SUBTREE,
-        42u64,
-        @idx9[..],
-        0u64,
-        0u64,
-        @empty_proj[..]
-    );
-    assert_true(i7.status == |retained_regions|::RETAINED_INSERTED && i7.state.bucket_count == 3u64);
-    assert_true(buckets[0u64].opaque_identity == 2u64 && buckets[1u64].opaque_identity == 7u64 && buckets[2u64].opaque_identity == 42u64);
-    assert_true(|retained_regions|::retained_index_csr_reference_is_retained(
-        @regions[..],
-        @root_pool[..],
-        @proj_pool[..],
-        @next_in_bucket[..],
-        @buckets[..],
-        i7.state,
-        2u64,
-        @idx5[..]
-    ));
-    assert_true(!|retained_regions|::retained_index_csr_reference_is_retained(
-        @regions[..],
-        @root_pool[..],
-        @proj_pool[..],
-        @next_in_bucket[..],
-        @buckets[..],
-        i7.state,
-        2u64,
-        @idx6[..]
-    ));
-    assert_true(|retained_regions|::retained_index_csr_reference_is_retained(
-        @regions[..],
-        @root_pool[..],
-        @proj_pool[..],
-        @next_in_bucket[..],
-        @buckets[..],
-        i7.state,
-        42u64,
-        @idx9[..]
-    ));
-    assert_true(!|retained_regions|::retained_index_csr_retains_identity(@buckets[..], i7.state, 43u64));
+    assert_true(insert_csr_region(@mutable workspace, |retained_regions|::REGION_SUBTREE, 2u64, @index_five_path[..], 0u64, 0u64, @empty_projections[..]) == |retained_regions|::RETAINED_INSERTED);
+    assert_true(insert_csr_region(@mutable workspace, |retained_regions|::REGION_SUBTREE, 42u64, @index_nine_path[..], 0u64, 0u64, @empty_projections[..]) == |retained_regions|::RETAINED_INSERTED);
+    assert_true(workspace.state.bucket_count == 3u64);
+    assert_true(workspace.buckets[0u64].opaque_identity == 2u64 && workspace.buckets[1u64].opaque_identity == 7u64 && workspace.buckets[2u64].opaque_identity == 42u64);
+    assert_true(csr_reference_retained(@workspace, 2u64, @index_five_path[..]));
+    assert_true(!csr_reference_retained(@workspace, 2u64, @index_six_path[..]));
+    assert_true(csr_reference_retained(@workspace, 42u64, @index_nine_path[..]));
+    assert_true(!|retained_regions|::retained_index_csr_retains_identity(@workspace.buckets[..], workspace.state, 43u64));
+}
+
+machine populate_unrelated_host_atoms(
+    rows: @mutable [|runtime_structural_storage|::HostAtomRow],
+    slot_index: u64,
+    end_slot: u64
+)
+    requires slot_index <= end_slot
+    requires end_slot <= rows.length
+    requires end_slot <= 1000u64
+    terminates by end_slot - slot_index
+{
+    match slot_index < end_slot {
+        false -> {},
+        true -> {
+            rows[slot_index] = make_host_atom_row(9u64 + slot_index, 0u64, 0u64, |runtime_structural_storage|::HOST_OPAQUE, 0u64);
+            populate_unrelated_host_atoms(rows, slot_index + 1u64, end_slot)
+        }
+    };
 }
 
 // Mirrors Rust `byte_storage_prefix_matches_only_the_same_root_and_path` (#18591).
@@ -702,31 +664,8 @@ public machine test_byte_storage_prefix_matches_only_same_root_and_path()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
 {
-    let r_empty: |runtime_structural_storage|::HostAtomRow = |runtime_structural_storage|::HostAtomRow {
-        opaque_identity: 0u64,
-        path_len: 0u64,
-        seg0: 0u64,
-        seg1: 0u64,
-        payload_kind: |runtime_structural_storage|::HOST_OPAQUE,
-        host_identity: 0u64
-    };
-    mutable rows: [|runtime_structural_storage|::HostAtomRow; 8] = [
-        |runtime_structural_storage|::HostAtomRow {
-            opaque_identity: 7u64,
-            path_len: 1u64,
-            seg0: 2u64,
-            seg1: 0u64,
-            payload_kind: |runtime_structural_storage|::HOST_OPAQUE,
-            host_identity: 0u64
-        },
-        r_empty,
-        r_empty,
-        r_empty,
-        r_empty,
-        r_empty,
-        r_empty,
-        r_empty
-    ];
+    mutable rows: [|runtime_structural_storage|::HostAtomRow; 8];
+    rows[0u64] = make_host_atom_row(7u64, 1u64, 2u64, |runtime_structural_storage|::HOST_OPAQUE, 0u64);
 
     // Small table (count == 1 <= path_len == 2): takes linear branch.
     assert_true(|runtime_structural_storage|::has_place_prefix_in(@rows[..], 1u64, 7u64, 2u64, 2u64, 3u64));
@@ -737,54 +676,7 @@ public machine test_byte_storage_prefix_matches_only_same_root_and_path()
 
     // Populate unrelated byte arrays (ids 10..15) so count == 7 > path_len == 2:
     // exercises ancestor-key binary lookup path without scanning unrelated roots.
-    rows[1u64] = |runtime_structural_storage|::HostAtomRow {
-        opaque_identity: 10u64,
-        path_len: 0u64,
-        seg0: 0u64,
-        seg1: 0u64,
-        payload_kind: |runtime_structural_storage|::HOST_OPAQUE,
-        host_identity: 0u64
-    };
-    rows[2u64] = |runtime_structural_storage|::HostAtomRow {
-        opaque_identity: 11u64,
-        path_len: 0u64,
-        seg0: 0u64,
-        seg1: 0u64,
-        payload_kind: |runtime_structural_storage|::HOST_OPAQUE,
-        host_identity: 0u64
-    };
-    rows[3u64] = |runtime_structural_storage|::HostAtomRow {
-        opaque_identity: 12u64,
-        path_len: 0u64,
-        seg0: 0u64,
-        seg1: 0u64,
-        payload_kind: |runtime_structural_storage|::HOST_OPAQUE,
-        host_identity: 0u64
-    };
-    rows[4u64] = |runtime_structural_storage|::HostAtomRow {
-        opaque_identity: 13u64,
-        path_len: 0u64,
-        seg0: 0u64,
-        seg1: 0u64,
-        payload_kind: |runtime_structural_storage|::HOST_OPAQUE,
-        host_identity: 0u64
-    };
-    rows[5u64] = |runtime_structural_storage|::HostAtomRow {
-        opaque_identity: 14u64,
-        path_len: 0u64,
-        seg0: 0u64,
-        seg1: 0u64,
-        payload_kind: |runtime_structural_storage|::HOST_OPAQUE,
-        host_identity: 0u64
-    };
-    rows[6u64] = |runtime_structural_storage|::HostAtomRow {
-        opaque_identity: 15u64,
-        path_len: 0u64,
-        seg0: 0u64,
-        seg1: 0u64,
-        payload_kind: |runtime_structural_storage|::HOST_OPAQUE,
-        host_identity: 0u64
-    };
+    populate_unrelated_host_atoms(@mutable rows[..], 1u64, 7u64);
     assert_true(|runtime_structural_storage|::has_place_prefix_in(@rows[..], 7u64, 7u64, 2u64, 2u64, 3u64));
     assert_true(|runtime_structural_storage|::has_place_prefix_in(@rows[..], 7u64, 7u64, 1u64, 2u64, 0u64));
     assert_true(!|runtime_structural_storage|::has_place_prefix_in(@rows[..], 7u64, 7u64, 0u64, 0u64, 0u64));
@@ -798,14 +690,7 @@ public machine test_byte_storage_prefix_matches_only_same_root_and_path()
     rows[4u64] = rows[3u64];
     rows[3u64] = rows[2u64];
     rows[2u64] = rows[1u64];
-    rows[1u64] = |runtime_structural_storage|::HostAtomRow {
-        opaque_identity: 8u64,
-        path_len: 0u64,
-        seg0: 0u64,
-        seg1: 0u64,
-        payload_kind: |runtime_structural_storage|::HOST_OPAQUE,
-        host_identity: 0u64
-    };
+    rows[1u64] = make_host_atom_row(8u64, 0u64, 0u64, |runtime_structural_storage|::HOST_OPAQUE, 0u64);
     assert_true(|runtime_structural_storage|::has_place_prefix_in(@rows[..], 8u64, 8u64, 2u64, 2u64, 3u64));
     assert_true(|runtime_structural_storage|::has_place_prefix_in(@rows[..], 8u64, 8u64, 0u64, 0u64, 0u64));
     assert_true(!|runtime_structural_storage|::has_place_prefix_in(@rows[..], 8u64, 9u64, 2u64, 2u64, 3u64));
@@ -817,340 +702,220 @@ public machine test_wired_all_structural_storage_entrypoints()
     crashes? Trap
 {
     // 1. aggregate_view_regions
-    let register_ok: |aggregate_view_regions|::AggregateViewRegion = |aggregate_view_regions|::AggregateViewRegion {
+    let region_ok: |aggregate_view_regions|::AggregateViewRegion = |aggregate_view_regions|::AggregateViewRegion {
         structural_type: 1u64,
         byte_offset: 8u64,
         byte_length: 16u64
     };
-    assert_true(|ss_ep|::ss_aggregate_view_region_fits(register_ok, 16u64, 32u64));
-    assert_true(!|ss_ep|::ss_aggregate_view_region_fits(register_ok, 16u64, 12u64));
+    assert_true(|structural_storage_entry|::ss_aggregate_view_region_fits(region_ok, 16u64, 32u64));
+    assert_true(!|structural_storage_entry|::ss_aggregate_view_region_fits(region_ok, 16u64, 12u64));
 
     // 2. original_allocation
-    let empty_allocs: [|original_allocation|::FrameAllocationRow; 0] = [];
-    assert_true(|ss_ep|::ss_owned_allocation_at(@empty_allocs[..], 0u64, 1u64, 0u64, 0u64, 0u64).status == |original_allocation|::ALLOC_MISSING);
+    let empty_allocations: [|original_allocation|::FrameAllocationRow; 0] = [];
+    assert_true(|structural_storage_entry|::ss_owned_allocation_at(@empty_allocations[..], 0u64, 1u64, 0u64, 0u64, 0u64).status == |original_allocation|::ALLOC_MISSING);
 
     // 3. retained_regions
     let empty_segments: [|retained_regions|::PathSegment; 0] = [];
-    let empty_projs: [|retained_regions|::OriginProjection; 0] = [];
-    assert_true(!|ss_ep|::ss_region_may_retain_field_parent_slice(
+    let empty_projections: [|retained_regions|::OriginProjection; 0] = [];
+    assert_true(!|structural_storage_entry|::ss_region_may_retain_field_parent_slice(
         |retained_regions|::REGION_SUBTREE,
         1u64,
         @empty_segments[..],
         0u64,
         0u64,
-        @empty_projs[..],
+        @empty_projections[..],
         2u64,
         @empty_segments[..]
     ));
 
     // 4. runtime_structural_storage
-    assert_true(|ss_ep|::ss_paths_equal(2u64, 5u64, 9u64, 2u64, 5u64, 9u64));
-    assert_true(!|ss_ep|::ss_paths_equal(2u64, 5u64, 9u64, 2u64, 5u64, 8u64));
+    assert_true(|structural_storage_entry|::ss_paths_equal(2u64, 5u64, 9u64, 2u64, 5u64, 9u64));
+    assert_true(!|structural_storage_entry|::ss_paths_equal(2u64, 5u64, 9u64, 2u64, 5u64, 8u64));
 
     // 5. storage_contents
-    assert_true(|ss_ep|::ss_include_atomic_leaf(true, |storage_contents|::ACCESS_SHARED));
-    assert_true(!|ss_ep|::ss_include_atomic_leaf(false, |storage_contents|::ACCESS_SHARED));
+    assert_true(|structural_storage_entry|::ss_include_atomic_leaf(true, |storage_contents|::ACCESS_SHARED));
+    assert_true(!|structural_storage_entry|::ss_include_atomic_leaf(false, |storage_contents|::ACCESS_SHARED));
 }
 
-machine fill_deep_root_and_proj_loop(
-    root12: @mutable [|retained_regions|::PathSegment],
-    proj10: @mutable [|retained_regions|::OriginProjection],
-    place22: @mutable [|retained_regions|::PathSegment],
-    index: u64
+machine fill_deep_root_and_projection_loop(
+    root_segments: @mutable [|retained_regions|::PathSegment],
+    projections: @mutable [|retained_regions|::OriginProjection],
+    place_segments: @mutable [|retained_regions|::PathSegment],
+    step_index: u64
 )
-    requires root12.length == 12u64 && proj10.length == 10u64 && place22.length == 22u64 && index <= 12u64
-    terminates by 12u64 - index
+    requires root_segments.length == 12u64 && projections.length == 10u64 && place_segments.length == 22u64 && step_index <= 12u64
+    terminates by 12u64 - step_index
 {
-    match (index >= 12u64) {
+    match (step_index >= 12u64) {
         true -> {},
         false -> {
-            let segment: |retained_regions|::PathSegment = |retained_regions|::PathSegment { kind: |retained_regions|::SEG_FIELD, value: 100u64 + index };
-            root12[index] = segment;
-            place22[index] = segment;
-            match (index < 10u64) {
+            let segment: |retained_regions|::PathSegment = make_path_segment(|retained_regions|::SEG_FIELD, 100u64 + step_index);
+            root_segments[step_index] = segment;
+            place_segments[step_index] = segment;
+            match (step_index < 10u64) {
                 true -> {
-                    let pseg: |retained_regions|::PathSegment = match index == 9u64 {
-                        true -> |retained_regions|::PathSegment { kind: |retained_regions|::SEG_FIXED_INDEX, value: 7u64 },
-                        false -> |retained_regions|::PathSegment { kind: |retained_regions|::SEG_FIELD, value: 200u64 + index }
+                    let projected_segment: |retained_regions|::PathSegment = match step_index == 9u64 {
+                        true -> make_path_segment(|retained_regions|::SEG_FIXED_INDEX, 7u64),
+                        false -> make_path_segment(|retained_regions|::SEG_FIELD, 200u64 + step_index)
                     };
-                    proj10[index] = |retained_regions|::OriginProjection {
-                        kind: match index == 9u64 {
-                            true -> |retained_regions|::PROJ_ELEMENT,
-                            false -> |retained_regions|::PROJ_EXACT
-                        },
-                        seg: pseg
+                    let projection_kind: u64 = match step_index == 9u64 {
+                        true -> |retained_regions|::PROJ_ELEMENT,
+                        false -> |retained_regions|::PROJ_EXACT
                     };
-                    place22[12u64 + index] = pseg;
-                    fill_deep_root_and_proj_loop(root12, proj10, place22, index + 1u64)
+                    projections[step_index] = |retained_regions|::OriginProjection { kind: projection_kind, seg: projected_segment };
+                    place_segments[12u64 + step_index] = projected_segment;
                 },
-                false -> fill_deep_root_and_proj_loop(root12, proj10, place22, index + 1u64)
-            }
+                false -> {}
+            };
+            fill_deep_root_and_projection_loop(root_segments, projections, place_segments, step_index + 1u64)
         }
     };
 }
 
 machine insert_20_csr_regions_loop(
-    regions: @mutable [|retained_regions|::RetainedRegionHeader],
-    root_segments: @mutable [|retained_regions|::PathSegment],
-    projections: @mutable [|retained_regions|::OriginProjection],
-    next_in_bucket: @mutable [u64],
-    buckets: @mutable [|retained_regions|::IdentityBucket],
-    state: |retained_regions|::RetainedIndexCsrState,
-    root12: @[|retained_regions|::PathSegment],
-    proj10: @[|retained_regions|::OriginProjection],
-    index: u64
-) -> |retained_regions|::RetainedIndexCsrState
-    requires index <= 20u64
-    terminates by 20u64 - index
+    workspace: @mutable DeepRetainedCsrWorkspace,
+    root_segments: @[|retained_regions|::PathSegment],
+    projections: @[|retained_regions|::OriginProjection],
+    entry_index: u64
+)
+    requires entry_index <= 20u64
+    terminates by 20u64 - entry_index
     crashes? Trap
 {
-    let outcome: |retained_regions|::RetainedIndexCsrState = match (index >= 20u64) {
-        true -> state,
+    match (entry_index >= 20u64) {
+        true -> {},
         false -> {
-            let ins: |retained_regions|::RetainedInsertCsrResult = |ss_ep|::ss_retained_index_csr_insert(
-                regions,
-                root_segments,
-                projections,
-                next_in_bucket,
-                buckets,
-                state,
-                |retained_regions|::REGION_PROJECTION,
-                1000u64 + index,
-                root12,
-                0u64,
-                0u64,
-                proj10
-            );
-            assert_true(ins.status == |retained_regions|::RETAINED_INSERTED);
-            insert_20_csr_regions_loop(regions, root_segments, projections, next_in_bucket, buckets, ins.state, root12, proj10, index + 1u64)
+            assert_true(insert_deep_csr_region(workspace, |retained_regions|::REGION_PROJECTION, 1000u64 + entry_index, root_segments, projections) == |retained_regions|::RETAINED_INSERTED);
+            insert_20_csr_regions_loop(workspace, root_segments, projections, entry_index + 1u64)
         }
     };
-    outcome
 }
 
 public machine test_retained_regions_unbounded_slices_and_csr_24()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
 {
-    mutable root12: [|retained_regions|::PathSegment; 12];
-    mutable proj10: [|retained_regions|::OriginProjection; 10];
-    mutable place22: [|retained_regions|::PathSegment; 22];
-    fill_deep_root_and_proj_loop(@mutable root12[..], @mutable proj10[..], @mutable place22[..], 0u64);
+    mutable root_segments_12: [|retained_regions|::PathSegment; 12];
+    mutable projections_10: [|retained_regions|::OriginProjection; 10];
+    mutable place_segments_22: [|retained_regions|::PathSegment; 22];
+    fill_deep_root_and_projection_loop(@mutable root_segments_12[..], @mutable projections_10[..], @mutable place_segments_22[..], 0u64);
 
     // 1. Direct unbounded slice checks (12-segment root, 10-step projection, 22-segment place > cap 8)
-    assert_true(|ss_ep|::ss_region_may_retain_field_parent_slice(
+    assert_true(|structural_storage_entry|::ss_region_may_retain_field_parent_slice(
         |retained_regions|::REGION_PROJECTION,
         77u64,
-        @root12[..],
+        @root_segments_12[..],
         0u64,
         0u64,
-        @proj10[..],
+        @projections_10[..],
         77u64,
-        @place22[0u64..10u64]
+        @place_segments_22[0u64..10u64]
     ));
-    assert_true(|ss_ep|::ss_region_retains_reference_slice(
+    assert_true(|structural_storage_entry|::ss_region_retains_reference_slice(
         |retained_regions|::REGION_PROJECTION,
         77u64,
-        @root12[..],
+        @root_segments_12[..],
         0u64,
         0u64,
-        @proj10[..],
+        @projections_10[..],
         77u64,
-        @place22[..]
+        @place_segments_22[..]
     ));
     // Prefix of length 21 stops right before final PROJ_ELEMENT -> view retained, reference not retained
-    assert_true(!|ss_ep|::ss_region_retains_reference_slice(
+    assert_true(!|structural_storage_entry|::ss_region_retains_reference_slice(
         |retained_regions|::REGION_PROJECTION,
         77u64,
-        @root12[..],
+        @root_segments_12[..],
         0u64,
         0u64,
-        @proj10[..],
+        @projections_10[..],
         77u64,
-        @place22[0u64..21u64]
+        @place_segments_22[0u64..21u64]
     ));
-    assert_true(|ss_ep|::ss_region_retains_view_slice(
+    assert_true(|structural_storage_entry|::ss_region_retains_view_slice(
         |retained_regions|::REGION_PROJECTION,
         77u64,
-        @root12[..],
+        @root_segments_12[..],
         0u64,
         0u64,
-        @proj10[..],
+        @projections_10[..],
         77u64,
-        @place22[0u64..21u64]
+        @place_segments_22[0u64..21u64]
     ));
-    let sfx_hit: |retained_regions|::SuffixMatch = |ss_ep|::ss_region_selected_suffix_slice(
+    let suffix_match: |retained_regions|::SuffixMatch = |structural_storage_entry|::ss_region_selected_suffix_slice(
         |retained_regions|::REGION_PROJECTION,
         77u64,
-        @root12[..],
+        @root_segments_12[..],
         0u64,
         0u64,
-        @proj10[..],
+        @projections_10[..],
         77u64,
-        @place22[0u64..21u64]
+        @place_segments_22[0u64..21u64]
     );
-    assert_true(sfx_hit.matched && sfx_hit.remaining_len == 1u64);
-    assert_true(!|ss_ep|::ss_region_selected_suffix_slice(
+    assert_true(suffix_match.matched && suffix_match.remaining_len == 1u64);
+    assert_true(!|structural_storage_entry|::ss_region_selected_suffix_slice(
         |retained_regions|::REGION_PROJECTION,
         77u64,
-        @root12[..],
+        @root_segments_12[..],
         0u64,
         0u64,
-        @proj10[..],
+        @projections_10[..],
         78u64,
-        @place22[0u64..21u64]
+        @place_segments_22[0u64..21u64]
     ).matched);
-    assert_true(|ss_ep|::ss_retained_region_eq_slice(
+    assert_true(|structural_storage_entry|::ss_retained_region_eq_slice(
         |retained_regions|::REGION_PROJECTION,
         77u64,
-        @root12[..],
+        @root_segments_12[..],
         0u64,
         0u64,
-        @proj10[..],
+        @projections_10[..],
         |retained_regions|::REGION_PROJECTION,
         77u64,
-        @root12[..],
+        @root_segments_12[..],
         0u64,
         0u64,
-        @proj10[..]
+        @projections_10[..]
     ));
-    assert_true(!|ss_ep|::ss_retained_region_eq_slice(
+    assert_true(!|structural_storage_entry|::ss_retained_region_eq_slice(
         |retained_regions|::REGION_PROJECTION,
         77u64,
-        @root12[..],
+        @root_segments_12[..],
         0u64,
         0u64,
-        @proj10[..],
+        @projections_10[..],
         |retained_regions|::REGION_PROJECTION,
         78u64,
-        @root12[..],
+        @root_segments_12[..],
         0u64,
         0u64,
-        @proj10[..]
+        @projections_10[..]
     ));
 
     // 2. 20-identity CSR flat-table index with 12-seg roots and 10-step projections
-    mutable csr_regions: [|retained_regions|::RetainedRegionHeader; 24];
-    mutable csr_roots: [|retained_regions|::PathSegment; 256];
-    mutable csr_projs: [|retained_regions|::OriginProjection; 256];
-    mutable csr_next: [u64; 24];
-    mutable csr_buckets: [|retained_regions|::IdentityBucket; 24];
-    let st20: |retained_regions|::RetainedIndexCsrState = insert_20_csr_regions_loop(
-        @mutable csr_regions[..],
-        @mutable csr_roots[..],
-        @mutable csr_projs[..],
-        @mutable csr_next[..],
-        @mutable csr_buckets[..],
-        |ss_ep|::ss_retained_index_csr_empty(),
-        @root12[..],
-        @proj10[..],
-        0u64
-    );
-    assert_true(st20.region_count == 20u64 && st20.bucket_count == 20u64 && st20.root_segment_count == 240u64 && st20.proj_count == 200u64);
+    mutable workspace: DeepRetainedCsrWorkspace;
+    workspace.state = |structural_storage_entry|::ss_retained_index_csr_empty();
+    insert_20_csr_regions_loop(@mutable workspace, @root_segments_12[..], @projections_10[..], 0u64);
+    assert_true(workspace.state.region_count == 20u64 && workspace.state.bucket_count == 20u64 && workspace.state.root_segment_count == 240u64
+        && workspace.state.proj_count == 200u64);
 
     // Duplicate deep region rejected
-    let dup: |retained_regions|::RetainedInsertCsrResult = |ss_ep|::ss_retained_index_csr_insert(
-        @mutable csr_regions[..],
-        @mutable csr_roots[..],
-        @mutable csr_projs[..],
-        @mutable csr_next[..],
-        @mutable csr_buckets[..],
-        st20,
-        |retained_regions|::REGION_PROJECTION,
-        1019u64,
-        @root12[..],
-        0u64,
-        0u64,
-        @proj10[..]
-    );
-    assert_true(dup.status == |retained_regions|::RETAINED_DUPLICATE && dup.state.region_count == 20u64);
+    assert_true(insert_deep_csr_region(@mutable workspace, |retained_regions|::REGION_PROJECTION, 1019u64, @root_segments_12[..], @projections_10[..]) == |retained_regions|::RETAINED_DUPLICATE);
+    assert_true(workspace.state.region_count == 20u64);
 
     // O(log I) queries at identity 1019 (> legacy 8-cap in both depth and count)
-    assert_true(|ss_ep|::ss_retained_index_csr_reference_is_retained(
-        @csr_regions[..],
-        @csr_roots[..],
-        @csr_projs[..],
-        @csr_next[..],
-        @csr_buckets[..],
-        st20,
-        1019u64,
-        @place22[..]
-    ));
-    assert_true(!|ss_ep|::ss_retained_index_csr_reference_is_retained(
-        @csr_regions[..],
-        @csr_roots[..],
-        @csr_projs[..],
-        @csr_next[..],
-        @csr_buckets[..],
-        st20,
-        1019u64,
-        @place22[0u64..21u64]
-    ));
-    assert_true(|ss_ep|::ss_retained_index_csr_view_is_retained(
-        @csr_regions[..],
-        @csr_roots[..],
-        @csr_projs[..],
-        @csr_next[..],
-        @csr_buckets[..],
-        st20,
-        1019u64,
-        @place22[0u64..21u64]
-    ));
+    assert_true(deep_csr_reference_retained(@workspace, 1019u64, @place_segments_22[..]));
+    assert_true(!deep_csr_reference_retained(@workspace, 1019u64, @place_segments_22[0u64..21u64]));
+    assert_true(deep_csr_view_retained(@workspace, 1019u64, @place_segments_22[0u64..21u64]));
     // Negative twin: unknown identity fails closed
-    assert_true(!|ss_ep|::ss_retained_index_csr_view_is_retained(
-        @csr_regions[..],
-        @csr_roots[..],
-        @csr_projs[..],
-        @csr_next[..],
-        @csr_buckets[..],
-        st20,
-        9999u64,
-        @place22[..]
-    ));
+    assert_true(!deep_csr_view_retained(@workspace, 9999u64, @place_segments_22[..]));
 
     // Whole-identity subsumption
     let empty_root: [|retained_regions|::PathSegment; 0] = [];
-    let empty_proj: [|retained_regions|::OriginProjection; 0] = [];
-    let whole_ins: |retained_regions|::RetainedInsertCsrResult = |ss_ep|::ss_retained_index_csr_insert(
-        @mutable csr_regions[..],
-        @mutable csr_roots[..],
-        @mutable csr_projs[..],
-        @mutable csr_next[..],
-        @mutable csr_buckets[..],
-        st20,
-        |retained_regions|::REGION_SUBTREE,
-        1019u64,
-        @empty_root[..],
-        0u64,
-        0u64,
-        @empty_proj[..]
-    );
-    assert_true(whole_ins.status == |retained_regions|::RETAINED_INSERTED);
-    assert_true(|ss_ep|::ss_retained_index_csr_reference_is_retained(
-        @csr_regions[..],
-        @csr_roots[..],
-        @csr_projs[..],
-        @csr_next[..],
-        @csr_buckets[..],
-        whole_ins.state,
-        1019u64,
-        @empty_root[..]
-    ));
-    let sub: |retained_regions|::RetainedInsertCsrResult = |ss_ep|::ss_retained_index_csr_insert(
-        @mutable csr_regions[..],
-        @mutable csr_roots[..],
-        @mutable csr_projs[..],
-        @mutable csr_next[..],
-        @mutable csr_buckets[..],
-        whole_ins.state,
-        |retained_regions|::REGION_PROJECTION,
-        1019u64,
-        @root12[..],
-        0u64,
-        0u64,
-        @proj10[..]
-    );
-    assert_true(sub.status == |retained_regions|::RETAINED_SUBSUMED);
+    let empty_projections: [|retained_regions|::OriginProjection; 0] = [];
+    assert_true(insert_deep_csr_region(@mutable workspace, |retained_regions|::REGION_SUBTREE, 1019u64, @empty_root[..], @empty_projections[..]) == |retained_regions|::RETAINED_INSERTED);
+    assert_true(deep_csr_reference_retained(@workspace, 1019u64, @empty_root[..]));
+    assert_true(insert_deep_csr_region(@mutable workspace, |retained_regions|::REGION_PROJECTION, 1019u64, @root_segments_12[..], @projections_10[..]) == |retained_regions|::RETAINED_SUBSUMED);
 }
 
 public machine test_structural_storage_hardened_tags_deep_paths_and_live_counts()
@@ -1158,25 +923,34 @@ public machine test_structural_storage_hardened_tags_deep_paths_and_live_counts(
     crashes? Trap
 {
     // 1. Retained regions reject unknown kinds, unknown projection kinds, and inverted windows.
-    let index_root: [|retained_regions|::PathSegment; 1] = [mk_rr_seg(|retained_regions|::SEG_FIXED_INDEX, 1u64)];
+    let index_root: [|retained_regions|::PathSegment; 1] = [make_path_segment(|retained_regions|::SEG_FIXED_INDEX, 1u64)];
     let parent_empty: [|retained_regions|::PathSegment; 0] = [];
-    let empty_proj: [|retained_regions|::OriginProjection; 0] = [];
-    let bad_proj_slice: [|retained_regions|::OriginProjection; 1] = [mk_rr_proj(99u64, |retained_regions|::SEG_FIELD, 0u64)];
+    let empty_projections: [|retained_regions|::OriginProjection; 0] = [];
+    let bad_projection_slice: [|retained_regions|::OriginProjection; 1] = [make_origin_projection(99u64, |retained_regions|::SEG_FIELD, 0u64)];
 
-    assert_true(!|retained_regions|::region_may_retain_field_parent_slice(99u64, 7u64, @index_root[..], 0u64, 0u64, @empty_proj[..], 7u64, @parent_empty[..]));
+    assert_true(!|retained_regions|::region_may_retain_field_parent_slice(
+        99u64,
+        7u64,
+        @index_root[..],
+        0u64,
+        0u64,
+        @empty_projections[..],
+        7u64,
+        @parent_empty[..]
+    ));
     assert_true(!|retained_regions|::retained_region_eq_slice(
         99u64,
         7u64,
         @index_root[..],
         0u64,
         0u64,
-        @empty_proj[..],
+        @empty_projections[..],
         99u64,
         7u64,
         @index_root[..],
         0u64,
         0u64,
-        @empty_proj[..]
+        @empty_projections[..]
     ));
     assert_true(!|retained_regions|::region_may_retain_field_parent_slice(
         |retained_regions|::REGION_ELEMENTS,
@@ -1184,7 +958,7 @@ public machine test_structural_storage_hardened_tags_deep_paths_and_live_counts(
         @index_root[..],
         5u64,
         2u64,
-        @empty_proj[..],
+        @empty_projections[..],
         7u64,
         @parent_empty[..]
     ));
@@ -1194,83 +968,27 @@ public machine test_structural_storage_hardened_tags_deep_paths_and_live_counts(
         @parent_empty[..],
         0u64,
         0u64,
-        @bad_proj_slice[..],
+        @bad_projection_slice[..],
         7u64,
         @parent_empty[..]
     ).matched);
 
-    mutable csr_regions: [|retained_regions|::RetainedRegionHeader; 4];
-    mutable csr_roots: [|retained_regions|::PathSegment; 4];
-    mutable csr_projs: [|retained_regions|::OriginProjection; 4];
-    mutable csr_next: [u64; 4];
-    mutable csr_buckets: [|retained_regions|::IdentityBucket; 4];
-    let csr0: |retained_regions|::RetainedIndexCsrState = |retained_regions|::retained_index_csr_empty();
+    mutable workspace: RetainedCsrWorkspace;
+    init_identity_buckets(@mutable workspace.buckets[..], 0u64);
+    workspace.state = |retained_regions|::retained_index_csr_empty();
     let empty_root: [|retained_regions|::PathSegment; 0] = [];
-    assert_true(|retained_regions|::retained_index_csr_insert(
-        @mutable csr_regions[..],
-        @mutable csr_roots[..],
-        @mutable csr_projs[..],
-        @mutable csr_next[..],
-        @mutable csr_buckets[..],
-        csr0,
-        99u64,
-        7u64,
-        @empty_root[..],
-        0u64,
-        0u64,
-        @empty_proj[..]
-    ).status == |retained_regions|::RETAINED_MALFORMED);
-    assert_true(|retained_regions|::retained_index_csr_insert(
-        @mutable csr_regions[..],
-        @mutable csr_roots[..],
-        @mutable csr_projs[..],
-        @mutable csr_next[..],
-        @mutable csr_buckets[..],
-        csr0,
-        |retained_regions|::REGION_ELEMENTS,
-        7u64,
-        @empty_root[..],
-        5u64,
-        2u64,
-        @empty_proj[..]
-    ).status == |retained_regions|::RETAINED_MALFORMED);
-    assert_true(|retained_regions|::retained_index_csr_insert(
-        @mutable csr_regions[..],
-        @mutable csr_roots[..],
-        @mutable csr_projs[..],
-        @mutable csr_next[..],
-        @mutable csr_buckets[..],
-        csr0,
-        |retained_regions|::REGION_PROJECTION,
-        7u64,
-        @empty_root[..],
-        0u64,
-        0u64,
-        @bad_proj_slice[..]
-    ).status == |retained_regions|::RETAINED_MALFORMED);
+    assert_true(insert_csr_region(@mutable workspace, 99u64, 7u64, @empty_root[..], 0u64, 0u64, @empty_projections[..]) == |retained_regions|::RETAINED_MALFORMED);
+    assert_true(insert_csr_region(@mutable workspace, |retained_regions|::REGION_ELEMENTS, 7u64, @empty_root[..], 5u64, 2u64, @empty_projections[..]) == |retained_regions|::RETAINED_MALFORMED);
+    assert_true(insert_csr_region(@mutable workspace, |retained_regions|::REGION_PROJECTION, 7u64, @empty_root[..], 0u64, 0u64, @bad_projection_slice[..]) == |retained_regions|::RETAINED_MALFORMED);
 
     // 2. Deep paths (> 2 segments) fail closed on component loan checks, atom invalidation, and modified export.
     mutable atoms: [|runtime_structural_storage|::HostAtomRow; 2] = [
-        |runtime_structural_storage|::HostAtomRow {
-            opaque_identity: 20u64,
-            path_len: 1u64,
-            seg0: 3u64,
-            seg1: 0u64,
-            payload_kind: |runtime_structural_storage|::HOST_MATERIALIZED,
-            host_identity: 200u64
-        },
-        |runtime_structural_storage|::HostAtomRow {
-            opaque_identity: 20u64,
-            path_len: 1u64,
-            seg0: 4u64,
-            seg1: 0u64,
-            payload_kind: |runtime_structural_storage|::HOST_OPAQUE,
-            host_identity: 201u64
-        }
+        make_host_atom_row(20u64, 1u64, 3u64, |runtime_structural_storage|::HOST_MATERIALIZED, 200u64),
+        make_host_atom_row(20u64, 1u64, 4u64, |runtime_structural_storage|::HOST_OPAQUE, 201u64)
     ];
     assert_true(|runtime_structural_storage|::require_guest_storage_mutation(@atoms[..], 2u64, 20u64, 3u64, 3u64, 7u64) == |runtime_structural_storage|::SS_ERR_OPAQUE_COMPONENT_LOAN);
     assert_true(|runtime_structural_storage|::require_guest_storage_mutation(@atoms[..], 2u64, 20u64, 3u64, 5u64, 7u64) == |runtime_structural_storage|::SS_OK);
-    let inv_deep: u64 = |runtime_structural_storage|::invalidate_host_atoms(@mutable atoms[..], 2u64, 20u64, 3u64, 3u64, 7u64);
-    assert_true(inv_deep == 1u64 && atoms[0u64].payload_kind == |runtime_structural_storage|::HOST_MODIFIED && atoms[1u64].payload_kind == |runtime_structural_storage|::HOST_OPAQUE);
+    let invalidated_deep: u64 = |runtime_structural_storage|::invalidate_host_atoms(@mutable atoms[..], 2u64, 20u64, 3u64, 3u64, 7u64);
+    assert_true(invalidated_deep == 1u64 && atoms[0u64].payload_kind == |runtime_structural_storage|::HOST_MODIFIED && atoms[1u64].payload_kind == |runtime_structural_storage|::HOST_OPAQUE);
     assert_true(|runtime_structural_storage|::export_host_atom(@atoms[..], 2u64, 20u64, 3u64, 3u64, 7u64).status == |runtime_structural_storage|::SS_ERR_MODIFIED_HOST_EXPORT);
 }
