@@ -966,6 +966,8 @@ machine run_x86_64_cfg_live_out(
 
 data BlockStorage [linear] {
     ends: |dynamic_buffer|::DynamicBuffer<u64>;
+    inst_row_ends: |dynamic_buffer|::DynamicBuffer<u64>;
+    inst_rewritten: |dynamic_buffer|::DynamicBuffer<u8>;
     rows: |dynamic_buffer|::DynamicBuffer<|x86_codec|::PeepholeSpanRow>;
     events: |dynamic_buffer|::DynamicBuffer<u8>;
     carry: |dynamic_buffer|::DynamicBuffer<|x86_carry|::CarryRowLiveness>;
@@ -978,6 +980,11 @@ data BlockStorageOutcome {
     case Ok(storage: BlockStorage);
 }
 
+data BlockOptResult [copy] {
+    text_len: u64;
+    changed: bool8;
+}
+
 machine create_block_storage(
 ) -> BlockStorageOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -985,76 +992,116 @@ machine create_block_storage(
     let outcome: BlockStorageOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> BlockStorageOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as ends } ->
-            match |dynamic_buffer|::allocate_zeroed::<|x86_codec|::PeepholeSpanRow>(0u64) {
+            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u64>(move ends);
                     BlockStorageOutcome::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as rows } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as inst_row_ends } ->
                     match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<|x86_codec|::PeepholeSpanRow>(move rows);
+                            |dynamic_buffer|::release::<u64>(move inst_row_ends);
                             |dynamic_buffer|::release::<u64>(move ends);
                             BlockStorageOutcome::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as events } ->
-                            match |dynamic_buffer|::allocate_zeroed::<|x86_carry|::CarryRowLiveness>(0u64) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u8>(move events);
-                                    |dynamic_buffer|::release::<|x86_codec|::PeepholeSpanRow>(move rows);
-                                    |dynamic_buffer|::release::<u64>(move ends);
-                                    BlockStorageOutcome::Failed
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as carry } ->
-                                    match |dynamic_buffer|::allocate_zeroed::<u16>(0u64) {
-                                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<|x86_carry|::CarryRowLiveness>(move carry);
-                                            |dynamic_buffer|::release::<u8>(move events);
-                                            |dynamic_buffer|::release::<|x86_codec|::PeepholeSpanRow>(move rows);
-                                            |dynamic_buffer|::release::<u64>(move ends);
-                                            BlockStorageOutcome::Failed
-                                        },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as live } ->
-                                            match create_a64_block_storage() {
-                                                A64BlockStorageOutcome::Failed -> {
-                                                    |dynamic_buffer|::release::<u16>(move live);
-                                                    |dynamic_buffer|::release::<|x86_carry|::CarryRowLiveness>(move carry);
-                                                    |dynamic_buffer|::release::<u8>(move events);
-                                                    |dynamic_buffer|::release::<|x86_codec|::PeepholeSpanRow>(move rows);
-                                                    |dynamic_buffer|::release::<u64>(move ends);
-                                                    BlockStorageOutcome::Failed
-                                                },
-                                                A64BlockStorageOutcome::Ok { storage as a64 } ->
-                                                    match |vm_pages|::allocate_zeroed::<BlockScratch>(1u64) {
-                                                        |vm_pages|::ZeroedAllocation::Failed -> {
-                                                            release_a64_block_storage(move a64);
-                                                            |dynamic_buffer|::release::<u16>(move live);
-                                                            |dynamic_buffer|::release::<|x86_carry|::CarryRowLiveness>(move carry);
-                                                            |dynamic_buffer|::release::<u8>(move events);
-                                                            |dynamic_buffer|::release::<|x86_codec|::PeepholeSpanRow>(move rows);
-                                                            |dynamic_buffer|::release::<u64>(move ends);
-                                                            BlockStorageOutcome::Failed
-                                                        },
-                                                        |vm_pages|::ZeroedAllocation::Ready { storage as scratch } ->
-                                                            BlockStorageOutcome::Ok {
-                                                                storage: BlockStorage {
-                                                                    ends: move ends,
-                                                                    rows: move rows,
-                                                                    events: move events,
-                                                                    carry: move carry,
-                                                                    live: move live,
-                                                                    a64: move a64,
-                                                                    scratch: move scratch
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as inst_rewritten } ->
+                            create_block_storage_tail(move ends, move inst_row_ends, move inst_rewritten)
                     }
             }
     };
     outcome
+
+    machine create_block_storage_tail(
+        ends: |dynamic_buffer|::DynamicBuffer<u64>,
+        inst_row_ends: |dynamic_buffer|::DynamicBuffer<u64>,
+        inst_rewritten: |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> BlockStorageOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let tail_outcome: BlockStorageOutcome = match |dynamic_buffer|::allocate_zeroed::<|x86_codec|::PeepholeSpanRow>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u8>(move inst_rewritten);
+                |dynamic_buffer|::release::<u64>(move inst_row_ends);
+                |dynamic_buffer|::release::<u64>(move ends);
+                BlockStorageOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as rows } ->
+                match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|x86_codec|::PeepholeSpanRow>(move rows);
+                        |dynamic_buffer|::release::<u8>(move inst_rewritten);
+                        |dynamic_buffer|::release::<u64>(move inst_row_ends);
+                        |dynamic_buffer|::release::<u64>(move ends);
+                        BlockStorageOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as events } ->
+                        match |dynamic_buffer|::allocate_zeroed::<|x86_carry|::CarryRowLiveness>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u8>(move events);
+                                |dynamic_buffer|::release::<|x86_codec|::PeepholeSpanRow>(move rows);
+                                |dynamic_buffer|::release::<u8>(move inst_rewritten);
+                                |dynamic_buffer|::release::<u64>(move inst_row_ends);
+                                |dynamic_buffer|::release::<u64>(move ends);
+                                BlockStorageOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as carry } ->
+                                match |dynamic_buffer|::allocate_zeroed::<u16>(0u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<|x86_carry|::CarryRowLiveness>(move carry);
+                                        |dynamic_buffer|::release::<u8>(move events);
+                                        |dynamic_buffer|::release::<|x86_codec|::PeepholeSpanRow>(move rows);
+                                        |dynamic_buffer|::release::<u8>(move inst_rewritten);
+                                        |dynamic_buffer|::release::<u64>(move inst_row_ends);
+                                        |dynamic_buffer|::release::<u64>(move ends);
+                                        BlockStorageOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as live } ->
+                                        match create_a64_block_storage() {
+                                            A64BlockStorageOutcome::Failed -> {
+                                                |dynamic_buffer|::release::<u16>(move live);
+                                                |dynamic_buffer|::release::<|x86_carry|::CarryRowLiveness>(move carry);
+                                                |dynamic_buffer|::release::<u8>(move events);
+                                                |dynamic_buffer|::release::<|x86_codec|::PeepholeSpanRow>(move rows);
+                                                |dynamic_buffer|::release::<u8>(move inst_rewritten);
+                                                |dynamic_buffer|::release::<u64>(move inst_row_ends);
+                                                |dynamic_buffer|::release::<u64>(move ends);
+                                                BlockStorageOutcome::Failed
+                                            },
+                                            A64BlockStorageOutcome::Ok { storage as a64 } ->
+                                                match |vm_pages|::allocate_zeroed::<BlockScratch>(1u64) {
+                                                    |vm_pages|::ZeroedAllocation::Failed -> {
+                                                        release_a64_block_storage(move a64);
+                                                        |dynamic_buffer|::release::<u16>(move live);
+                                                        |dynamic_buffer|::release::<|x86_carry|::CarryRowLiveness>(move carry);
+                                                        |dynamic_buffer|::release::<u8>(move events);
+                                                        |dynamic_buffer|::release::<|x86_codec|::PeepholeSpanRow>(move rows);
+                                                        |dynamic_buffer|::release::<u8>(move inst_rewritten);
+                                                        |dynamic_buffer|::release::<u64>(move inst_row_ends);
+                                                        |dynamic_buffer|::release::<u64>(move ends);
+                                                        BlockStorageOutcome::Failed
+                                                    },
+                                                    |vm_pages|::ZeroedAllocation::Ready { storage as scratch } ->
+                                                        BlockStorageOutcome::Ok {
+                                                            storage: BlockStorage {
+                                                                ends: move ends,
+                                                                inst_row_ends: move inst_row_ends,
+                                                                inst_rewritten: move inst_rewritten,
+                                                                rows: move rows,
+                                                                events: move events,
+                                                                carry: move carry,
+                                                                live: move live,
+                                                                a64: move a64,
+                                                                scratch: move scratch
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        };
+        tail_outcome
+    }
 }
 
 machine release_block_storage(
@@ -1062,13 +1109,25 @@ machine release_block_storage(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let BlockStorage { ends, rows, events, carry, live, a64, scratch } = move storage;
+    let BlockStorage {
+        ends,
+        inst_row_ends,
+        inst_rewritten,
+        rows,
+        events,
+        carry,
+        live,
+        a64,
+        scratch
+    } = move storage;
     |vm_pages|::release_plain::<BlockScratch>(move scratch);
     release_a64_block_storage(move a64);
     |dynamic_buffer|::release::<u16>(move live);
     |dynamic_buffer|::release::<|x86_carry|::CarryRowLiveness>(move carry);
     |dynamic_buffer|::release::<u8>(move events);
     |dynamic_buffer|::release::<|x86_codec|::PeepholeSpanRow>(move rows);
+    |dynamic_buffer|::release::<u8>(move inst_rewritten);
+    |dynamic_buffer|::release::<u64>(move inst_row_ends);
     |dynamic_buffer|::release::<u64>(move ends);
 }
 
@@ -1082,7 +1141,10 @@ machine prepare_block_storage(
         true -> false,
         false -> {
             let row_count: u64 = count * 2u64;
-            |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable storage.ends, count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|x86_codec|::PeepholeSpanRow>(
+            |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable storage.ends, count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+                @mutable storage.inst_row_ends,
+                count
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable storage.inst_rewritten, count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|x86_codec|::PeepholeSpanRow>(
                 @mutable storage.rows,
                 row_count
             ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable storage.events, row_count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|x86_carry|::CarryRowLiveness>(
@@ -1092,6 +1154,73 @@ machine prepare_block_storage(
         }
     };
     outcome
+}
+
+machine zero_rewritten_flags(
+    flags: @mutable [u8],
+    index: u64
+)
+    requires index <= flags.length
+    terminates by flags.length - index
+    reaches none
+{
+    match index < flags.length {
+        true -> {
+            flags[index] = 0u8;
+            zero_rewritten_flags(flags, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine apply_a64_tail_fold_pcc_updates(
+    ends: @mutable [u64],
+    inst_rewritten: @mutable [u8],
+    already_rewritten: bool8,
+    block_start: u64,
+    folded_len: u64
+)
+    requires ends.length == inst_rewritten.length
+    reaches none
+{
+    match !already_rewritten {
+        true -> zero_rewritten_flags(inst_rewritten, 0u64),
+        false -> {}
+    };
+    update_loop(ends, inst_rewritten, 0u64, block_start, folded_len)
+
+    machine update_loop(
+        ends_slice: @mutable [u64],
+        rewritten_slice: @mutable [u8],
+        instruction_index: u64,
+        previous_original_end: u64,
+        folded_end: u64
+    )
+        requires instruction_index <= ends_slice.length && ends_slice.length == rewritten_slice.length
+        terminates by ends_slice.length - instruction_index
+        reaches none
+    {
+        match instruction_index < ends_slice.length {
+            true -> {
+                let original_end: u64 = ends_slice[instruction_index];
+                match original_end > folded_end {
+                    true -> {
+                        ends_slice[instruction_index] = folded_end;
+                        rewritten_slice[instruction_index] = 1u8;
+                    },
+                    false ->
+                        match original_end == folded_end && original_end > previous_original_end {
+                            true -> {
+                                rewritten_slice[instruction_index] = 1u8;
+                            },
+                            false -> {}
+                        }
+                };
+                update_loop(ends_slice, rewritten_slice, instruction_index + 1u64, original_end, folded_end)
+            },
+            false -> {}
+        };
+    }
 }
 
 // A stream owns the graph and encoding scratch. Only the PE rows and the
@@ -2477,20 +2606,49 @@ machine emit_hosted_image_impl(
                                             true -> bound_blocks[bslot + 1u64].block_id,
                                             false -> 0u64
                                         };
-                                        let block_rewritten: bool8 = block_enc.rewritten || folded_len != after_instructions.text_len;
-                                        match folded_len <= text_store.length {
+                                        let tail_folded: bool8 = folded_len != after_instructions.text_len;
+                                        match tail_folded && storage.ends.length >= ilen && storage.inst_rewritten.length >= ilen {
                                             true -> {
-                                                |pcc_witness|::pcc_record_block_body(
-                                                    pcc,
-                                                    @text_store[..folded_len],
-                                                    prog.target_arch,
+                                                let ends_update: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable storage.ends);
+                                                let rewritten_update: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable storage.inst_rewritten);
+                                                apply_a64_tail_fold_pcc_updates(
+                                                    @mutable ends_update[..ilen],
+                                                    @mutable rewritten_update[..ilen],
+                                                    block_enc.rewritten,
                                                     cursor.text_len,
-                                                    folded_len,
-                                                    block_rewritten,
-                                                    @bound_instructions[istart..istart + ilen],
-                                                    |dynamic_buffer|::as_slice::<u64>(@storage.ends)
+                                                    folded_len
                                                 );
                                             },
+                                            false -> {}
+                                        };
+                                        let has_rewritten_mask: bool8 = block_enc.rewritten || tail_folded;
+                                        let empty_rewritten_mask: [u8; 0] = [];
+                                        match folded_len <= text_store.length {
+                                            true ->
+                                                match has_rewritten_mask && storage.inst_rewritten.length >= ilen {
+                                                    true ->
+                                                        |pcc_witness|::pcc_record_block_body(
+                                                            pcc,
+                                                            @text_store[..folded_len],
+                                                            prog.target_arch,
+                                                            cursor.text_len,
+                                                            folded_len,
+                                                            @bound_instructions[istart..istart + ilen],
+                                                            |dynamic_buffer|::as_slice::<u64>(@storage.ends),
+                                                            |dynamic_buffer|::as_slice::<u8>(@storage.inst_rewritten)
+                                                        ),
+                                                    false ->
+                                                        |pcc_witness|::pcc_record_block_body(
+                                                            pcc,
+                                                            @text_store[..folded_len],
+                                                            prog.target_arch,
+                                                            cursor.text_len,
+                                                            folded_len,
+                                                            @bound_instructions[istart..istart + ilen],
+                                                            |dynamic_buffer|::as_slice::<u64>(@storage.ends),
+                                                            @empty_rewritten_mask[..]
+                                                        )
+                                                },
                                             false -> {}
                                         };
                                         |pcc_witness|::pcc_record_span_control(pcc, folded_len, after_term_reload, |witness|::OP_SPAN_FLAG_SPILL_OR_COPY);
@@ -2620,8 +2778,9 @@ machine emit_hosted_image_impl(
         let outcome: BlockEncodeResult = match run_x86_peephole {
             true -> {
                 let row_cap: u64 = ilen *| 2u64;
-                match prepare_block_storage(storage, ilen) && storage.ends.length >= ilen && storage.rows.length >= row_cap && storage.events.length >= row_cap
-                        && storage.carry.length >= row_cap && storage.live.length >= row_cap && storage.scratch.count >= 1u64 {
+                match prepare_block_storage(storage, ilen) && storage.ends.length >= ilen && storage.inst_row_ends.length >= ilen && storage.inst_rewritten.length >= ilen
+                        && storage.rows.length >= row_cap && storage.events.length >= row_cap && storage.carry.length >= row_cap && storage.live.length >= row_cap
+                        && storage.scratch.count >= 1u64 {
                     false ->
                         BlockEncodeResult {
                             cursor: |text|::EncodeCursor {
@@ -2635,6 +2794,8 @@ machine emit_hosted_image_impl(
                     true -> {
                         let scratch_sl: @mutable [BlockScratch] = |vm_pages|::as_mut_slice::<BlockScratch>(@mutable storage.scratch);
                         let ends_sl: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable storage.ends);
+                        let row_ends_sl: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable storage.inst_row_ends);
+                        let rewritten_sl: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable storage.inst_rewritten);
                         let rows_sl: @mutable [|x86_codec|::PeepholeSpanRow] = |dynamic_buffer|::as_mut_slice::<|x86_codec|::PeepholeSpanRow>(@mutable storage.rows);
                         let ev_sl: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable storage.events);
                         let carry_sl: @mutable [|x86_carry|::CarryRowLiveness] = |dynamic_buffer|::as_mut_slice::<|x86_carry|::CarryRowLiveness>(@mutable storage.carry);
@@ -2671,27 +2832,29 @@ machine emit_hosted_image_impl(
                                 && raw_after.text_len <= text_store.length && ilen >= 2u64 {
                             false -> BlockEncodeResult { cursor: raw_after, rewritten: false },
                             true -> {
-                                let compacted: u64 = optimize_x86_64_block_with_buffers(
+                                let opt: BlockOptResult = optimize_x86_64_block_with_buffers(
                                     text_store,
                                     text_length,
                                     raw_after.text_len,
                                     @bound_instructions[istart..istart + ilen],
-                                    @ends_sl[..ilen],
+                                    @mutable ends_sl[..ilen],
                                     flags_dead_at_end,
                                     live_gpr_at_end,
                                     @mutable rows_sl[..row_cap],
                                     @mutable ev_sl[..row_cap],
                                     @mutable carry_sl[..row_cap],
-                                    @mutable live_sl[..row_cap]
+                                    @mutable live_sl[..row_cap],
+                                    @mutable row_ends_sl[..ilen],
+                                    @mutable rewritten_sl[..ilen]
                                 );
                                 BlockEncodeResult {
                                     cursor: |text|::EncodeCursor {
                                         status: raw_after.status,
                                         site: raw_after.site,
-                                        text_len: compacted,
+                                        text_len: opt.text_len,
                                         encoded_count: raw_after.encoded_count
                                     },
-                                    rewritten: compacted != raw_after.text_len
+                                    rewritten: opt.changed
                                 }
                             }
                         }
@@ -2699,7 +2862,10 @@ machine emit_hosted_image_impl(
                 }
             },
             false -> {
-                match |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable storage.ends, ilen) && storage.ends.length >= ilen && storage.scratch.count >= 1u64 {
+                match |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable storage.ends, ilen) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
+                        @mutable storage.inst_rewritten,
+                        ilen
+                    ) && storage.ends.length >= ilen && storage.inst_rewritten.length >= ilen && storage.scratch.count >= 1u64 {
                     false ->
                         BlockEncodeResult {
                             cursor: |text|::EncodeCursor {
@@ -2713,6 +2879,7 @@ machine emit_hosted_image_impl(
                     true -> {
                         let scratch_sl: @mutable [BlockScratch] = |vm_pages|::as_mut_slice::<BlockScratch>(@mutable storage.scratch);
                         let ends_sl: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable storage.ends);
+                        let rewritten_sl: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable storage.inst_rewritten);
                         let raw_after: |text|::EncodeCursor = encode_block_insts(
                             text_store,
                             events,
@@ -2742,18 +2909,26 @@ machine emit_hosted_image_impl(
                             calls
                         );
                         let same_patches: bool8 = raw_after.status == |pipeline|::EMIT_OK && ws.call_patch_count == call_patches_before && raw_after.text_len <= text_store.length;
-                        let opt_text_length: u64 = match !assembly_verbatim && same_patches && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 {
-                            true -> optimize_a64_block_text_with_storage(text_store, text_length, raw_after.text_len, @mutable storage.a64),
-                            false -> raw_after.text_len
+                        let a64_opt: BlockOptResult = match !assembly_verbatim && same_patches && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 {
+                            true ->
+                                optimize_a64_block_text_with_storage_tracked(
+                                    text_store,
+                                    text_length,
+                                    raw_after.text_len,
+                                    @mutable storage.a64,
+                                    @mutable ends_sl[..ilen],
+                                    @mutable rewritten_sl[..ilen]
+                                ),
+                            false -> BlockOptResult { text_len: raw_after.text_len, changed: false }
                         };
                         BlockEncodeResult {
                             cursor: |text|::EncodeCursor {
                                 status: raw_after.status,
                                 site: raw_after.site,
-                                text_len: opt_text_length,
+                                text_len: a64_opt.text_len,
                                 encoded_count: raw_after.encoded_count
                             },
-                            rewritten: opt_text_length != raw_after.text_len
+                            rewritten: a64_opt.changed
                         }
                     }
                 }
@@ -3597,6 +3772,285 @@ machine optimize_a64_block_text(
     outcome
 }
 
+machine decode_and_check_a64_block(
+    source: @[u8],
+    offset: u64,
+    end_limit: u64,
+    count: u64,
+    word_index: u64,
+    output: @mutable [u32]
+) -> bool8
+    requires word_index <= count && count == output.length && offset <= end_limit && end_limit <= source.length
+    terminates by count - word_index
+{
+    let outcome: bool8 = match word_index >= count {
+        true -> true,
+        false ->
+            match end_limit < 4u64 || offset > end_limit - 4u64 {
+                true -> false,
+                false -> {
+                    let word: u32 = (source[offset] as u32) | ((source[offset + 1u64] as u32) <<% 8u32) | ((source[offset + 2u64] as u32) <<% 16u32) | ((source[offset + 3u64] as u32) <<% 24u32);
+                    let pc_rel_or_branch: bool8 = word == |a64_ldp|::WORD_ELIDED || |a64_ldp|::decode_aarch64(word).is_barrier || (word & 0x1f00_0000u32) == 0x1000_0000u32
+                        || (word & 0x3b00_0000u32) == 0x1800_0000u32 || (word & 0x7c00_0000u32) == 0x1400_0000u32 || (word & 0xff00_0010u32) == 0x5400_0000u32
+                        || (word & 0x7e00_0000u32) == 0x3400_0000u32 || (word & 0x7e00_0000u32) == 0x3600_0000u32;
+                    match pc_rel_or_branch {
+                        true -> false,
+                        false -> {
+                            output[word_index] = word;
+                            decode_and_check_a64_block(source, offset + 4u64, end_limit, count, word_index + 1u64, output)
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine compact_a64_words(
+    words: @[u32],
+    word_index: u64,
+    destination: @mutable [u8],
+    write_offset: u64,
+    end_limit: u64
+) -> u64
+    requires word_index <= words.length && write_offset <= end_limit && end_limit <= destination.length
+    terminates by words.length - word_index
+{
+    let outcome: u64 = match word_index >= words.length {
+        true -> write_offset,
+        false -> {
+            let word: u32 = words[word_index];
+            match word == |a64_ldp|::WORD_ELIDED {
+                true -> compact_a64_words(words, word_index + 1u64, destination, write_offset, end_limit),
+                false ->
+                    match end_limit < 4u64 || write_offset > end_limit - 4u64 {
+                        true -> end_limit,
+                        false -> {
+                            destination[write_offset] = (word & 255u32) as u8;
+                            destination[write_offset + 1u64] = ((word >> 8u32) & 255u32) as u8;
+                            destination[write_offset + 2u64] = ((word >> 16u32) & 255u32) as u8;
+                            destination[write_offset + 3u64] = ((word >> 24u32) & 255u32) as u8;
+                            compact_a64_words(words, word_index + 1u64, destination, write_offset + 4u64, end_limit)
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine a64_ends_are_aligned_and_covering(
+    instruction_ends: @[u64],
+    start_length: u64,
+    end_length: u64,
+    instruction_index: u64,
+    previous_end: u64
+) -> bool8
+    requires instruction_index <= instruction_ends.length && start_length <= previous_end && previous_end <= end_length
+    terminates by instruction_ends.length - instruction_index
+    reaches none
+{
+    let outcome: bool8 = match instruction_index == instruction_ends.length {
+        true -> instruction_ends.length > 0u64 && previous_end == end_length,
+        false -> {
+            let current_end: u64 = instruction_ends[instruction_index];
+            match current_end < previous_end || current_end > end_length {
+                true -> false,
+                false ->
+                    match ((current_end - start_length) & 3u64) != 0u64 {
+                        true -> false,
+                        false -> a64_ends_are_aligned_and_covering(instruction_ends, start_length, end_length, instruction_index + 1u64, current_end)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+data A64WordScanOutcome [copy] {
+    kept_words: u64;
+    any_modified: bool8;
+}
+
+machine scan_a64_instruction_words(
+    original_text: @[u8],
+    end_limit: u64,
+    byte_offset: u64,
+    words: @[u32],
+    word_index: u64,
+    word_end: u64,
+    kept_words: u64,
+    any_modified: bool8
+) -> A64WordScanOutcome
+    requires word_index <= word_end && word_end <= words.length && byte_offset <= end_limit && end_limit <= original_text.length
+    terminates by word_end - word_index
+    reaches none
+{
+    let outcome: A64WordScanOutcome = match word_index == word_end {
+        true -> A64WordScanOutcome { kept_words: kept_words, any_modified: any_modified },
+        false -> {
+            let current_word: u32 = words[word_index];
+            let next_kept: u64 = match current_word == |a64_ldp|::WORD_ELIDED {
+                true -> kept_words,
+                false -> kept_words +| 1u64
+            };
+            match end_limit < 4u64 || byte_offset > end_limit - 4u64 {
+                true -> scan_a64_instruction_words(original_text, end_limit, end_limit, words, word_index + 1u64, word_end, next_kept, true),
+                false -> {
+                    let orig_word: u32 = (original_text[byte_offset] as u32) | ((original_text[byte_offset + 1u64] as u32) <<% 8u32) | ((original_text[byte_offset + 2u64] as u32) <<% 16u32) | ((original_text[byte_offset + 3u64] as u32) <<% 24u32);
+                    scan_a64_instruction_words(
+                        original_text,
+                        end_limit,
+                        byte_offset + 4u64,
+                        words,
+                        word_index + 1u64,
+                        word_end,
+                        next_kept,
+                        any_modified || current_word != orig_word
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine update_a64_ends_and_rewritten(
+    original_text: @[u8],
+    start_length: u64,
+    end_length: u64,
+    words: @[u32],
+    instruction_ends: @mutable [u64],
+    inst_rewritten: @mutable [u8],
+    instruction_index: u64,
+    previous_orig_end: u64,
+    new_cursor: u64
+)
+    requires instruction_index <= instruction_ends.length
+        && instruction_ends.length == inst_rewritten.length
+        && start_length <= end_length
+        && end_length <= original_text.length
+    terminates by instruction_ends.length - instruction_index
+    reaches none
+{
+    match instruction_index < instruction_ends.length {
+        true -> {
+            let orig_end: u64 = instruction_ends[instruction_index];
+            let clamped_start: u64 = match previous_orig_end >= start_length {
+                true -> (previous_orig_end - start_length) >> 2u64,
+                false -> 0u64
+            };
+            let clamped_end: u64 = match orig_end >= start_length {
+                true -> (orig_end - start_length) >> 2u64,
+                false -> clamped_start
+            };
+            let scan_byte_start: u64 = match previous_orig_end <= end_length {
+                true -> previous_orig_end,
+                false -> end_length
+            };
+            let next_cursor: u64 = match clamped_start <= clamped_end && clamped_end <= words.length {
+                true -> {
+                    let scan: A64WordScanOutcome = scan_a64_instruction_words(
+                        original_text,
+                        end_length,
+                        scan_byte_start,
+                        words,
+                        clamped_start,
+                        clamped_end,
+                        0u64,
+                        false
+                    );
+                    inst_rewritten[instruction_index] = match scan.any_modified {
+                        true -> 1u8,
+                        false -> 0u8
+                    };
+                    let advanced: u64 = new_cursor +| (scan.kept_words *| 4u64);
+                    match advanced <= end_length {
+                        true -> advanced,
+                        false -> end_length
+                    }
+                },
+                false -> {
+                    inst_rewritten[instruction_index] = 1u8;
+                    new_cursor
+                }
+            };
+            instruction_ends[instruction_index] = next_cursor;
+            update_a64_ends_and_rewritten(
+                original_text,
+                start_length,
+                end_length,
+                words,
+                instruction_ends,
+                inst_rewritten,
+                instruction_index + 1u64,
+                orig_end,
+                next_cursor
+            )
+        },
+        false -> {}
+    };
+}
+
+machine optimize_a64_block_text_with_storage_tracked(
+    text_store: @mutable [u8],
+    start_length: u64,
+    end_length: u64,
+    storage: @mutable A64BlockStorage,
+    instruction_ends: @mutable [u64],
+    inst_rewritten: @mutable [u8]
+) -> BlockOptResult
+    requires instruction_ends.length == inst_rewritten.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: BlockOptResult = match start_length >= end_length || end_length > text_store.length || ((end_length - start_length) & 3u64) != 0u64 {
+        true -> BlockOptResult { text_len: end_length, changed: false },
+        false -> {
+            let word_count: u64 = (end_length - start_length) >> 2u64;
+            match word_count < 2u64 || !a64_ends_are_aligned_and_covering(@instruction_ends[..], start_length, end_length, 0u64, start_length)
+                    || !prepare_a64_block_storage(storage, word_count) {
+                true -> BlockOptResult { text_len: end_length, changed: false },
+                false -> {
+                    let words: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable storage.words);
+                    let positions: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable storage.positions);
+                    let scratch_rewritten: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable storage.rewritten);
+                    match word_count > words.length || word_count > positions.length || word_count > scratch_rewritten.length {
+                        true -> BlockOptResult { text_len: end_length, changed: false },
+                        false -> {
+                            let safe: bool8 = decode_and_check_a64_block(text_store, start_length, end_length, word_count, 0u64, @mutable words[..word_count]);
+                            match !safe {
+                                true -> BlockOptResult { text_len: end_length, changed: false },
+                                false -> {
+                                    let changed: bool8 = run_a64_post_alloc_passes(words, word_count, positions, scratch_rewritten);
+                                    match !changed {
+                                        true -> BlockOptResult { text_len: end_length, changed: false },
+                                        false -> {
+                                            update_a64_ends_and_rewritten(
+                                                @text_store[..],
+                                                start_length,
+                                                end_length,
+                                                @words[..word_count],
+                                                instruction_ends,
+                                                inst_rewritten,
+                                                0u64,
+                                                start_length,
+                                                start_length
+                                            );
+                                            let compacted: u64 = compact_a64_words(@words[..word_count], 0u64, text_store, start_length, end_length);
+                                            BlockOptResult { text_len: compacted, changed: true }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine optimize_a64_block_text_with_storage(
     text_store: @mutable [u8],
     start_length: u64,
@@ -3641,7 +4095,7 @@ public machine optimize_a64_block_text_with_scratch(
             match word_count < 2u64 || word_count > words.length || word_count > scratch_positions.length || word_count > scratch_rewritten.length {
                 true -> end_length,
                 false -> {
-                    let safe: bool8 = decode_and_check_block(text_store, start_length, end_length, word_count, 0u64, @mutable words[..word_count]);
+                    let safe: bool8 = decode_and_check_a64_block(text_store, start_length, end_length, word_count, 0u64, @mutable words[..word_count]);
                     match !safe {
                         true -> end_length,
                         false -> {
@@ -3657,75 +4111,6 @@ public machine optimize_a64_block_text_with_scratch(
         }
     };
     outcome
-
-    machine decode_and_check_block(
-        source: @[u8],
-        offset: u64,
-        end_limit: u64,
-        count: u64,
-        index: u64,
-        output: @mutable [u32]
-    ) -> bool8
-        requires index <= count && count == output.length && offset <= end_limit && end_limit <= source.length
-        terminates by count - index
-    {
-        let outcome: bool8 = match index >= count {
-            true -> true,
-            false -> {
-                match end_limit < 4u64 || offset > end_limit - 4u64 {
-                    true -> false,
-                    false -> {
-                        let word: u32 = (source[offset] as u32) | ((source[offset + 1u64] as u32) <<% 8u32) | ((source[offset + 2u64] as u32) <<% 16u32) | ((source[offset + 3u64] as u32) <<% 24u32);
-                        let pc_rel_or_branch: bool8 = word == |a64_ldp|::WORD_ELIDED || |a64_ldp|::decode_aarch64(word).is_barrier || (word & 0x1f00_0000u32) == 0x1000_0000u32
-                            || (word & 0x3b00_0000u32) == 0x1800_0000u32 || (word & 0x7c00_0000u32) == 0x1400_0000u32 || (word & 0xff00_0010u32) == 0x5400_0000u32
-                            || (word & 0x7e00_0000u32) == 0x3400_0000u32 || (word & 0x7e00_0000u32) == 0x3600_0000u32;
-                        match pc_rel_or_branch {
-                            true -> false,
-                            false -> {
-                                output[index] = word;
-                                decode_and_check_block(source, offset + 4u64, end_limit, count, index + 1u64, output)
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine compact_a64_words(
-        words: @[u32],
-        index: u64,
-        destination: @mutable [u8],
-        write_offset: u64,
-        end_limit: u64
-    ) -> u64
-        requires index <= words.length && write_offset <= end_limit && end_limit <= destination.length
-        terminates by words.length - index
-    {
-        let outcome: u64 = match index >= words.length {
-            true -> write_offset,
-            false -> {
-                let word: u32 = words[index];
-                match word == |a64_ldp|::WORD_ELIDED {
-                    true -> compact_a64_words(words, index + 1u64, destination, write_offset, end_limit),
-                    false -> {
-                        match end_limit < 4u64 || write_offset > end_limit - 4u64 {
-                            true -> end_limit,
-                            false -> {
-                                destination[write_offset] = (word & 255u32) as u8;
-                                destination[write_offset + 1u64] = ((word >> 8u32) & 255u32) as u8;
-                                destination[write_offset + 2u64] = ((word >> 16u32) & 255u32) as u8;
-                                destination[write_offset + 3u64] = ((word >> 24u32) & 255u32) as u8;
-                                compact_a64_words(words, index + 1u64, destination, write_offset + 4u64, end_limit)
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
 }
 
 machine record_inst_end(
@@ -6560,6 +6945,7 @@ machine build_x86_peephole_rows(
     end_limit: u64,
     instructions: @[|bound_ir|::BoundInstructionEntry],
     instruction_ends: @[u64],
+    inst_row_ends: @mutable [u64],
     index: u64,
     rows: @mutable [|x86_codec|::PeepholeSpanRow],
     row_events: @mutable [u8],
@@ -6567,6 +6953,7 @@ machine build_x86_peephole_rows(
     row_count: u64
 ) -> u64
     requires instruction_ends.length == instructions.length
+        && inst_row_ends.length == instructions.length
         && row_events.length == rows.length
         && carry_live.length == rows.length
         && index <= instructions.length
@@ -6596,21 +6983,24 @@ machine build_x86_peephole_rows(
                         carry_live,
                         row_count
                     );
-                    match updated > rows.length || updated == INVALID_X86_ROW_COUNT {
+                    match updated < row_count || updated > rows.length || updated == INVALID_X86_ROW_COUNT {
                         true -> INVALID_X86_ROW_COUNT,
-                        false ->
+                        false -> {
+                            inst_row_ends[index] = updated;
                             build_x86_peephole_rows(
                                 source,
                                 next_end,
                                 end_limit,
                                 instructions,
                                 instruction_ends,
+                                inst_row_ends,
                                 index + 1u64,
                                 rows,
                                 row_events,
                                 carry_live,
                                 updated
                             )
+                        }
                     }
                 }
             }
@@ -6683,38 +7073,185 @@ machine measure_x86_rows(
     outcome
 }
 
-machine compact_x86_rows(
+machine x86_row_bytes_match_source(
+    row_bytes: @[u8],
+    row_len: u64,
+    source: @[u8],
+    source_offset: u64,
+    byte_index: u64
+) -> bool8
+    requires byte_index <= row_len && row_len <= row_bytes.length && source_offset <= source.length && row_len <= source.length - source_offset
+    terminates by row_len - byte_index
+    reaches none
+{
+    let outcome: bool8 = match byte_index == row_len {
+        true -> true,
+        false ->
+            match row_bytes[byte_index] == source[source_offset + byte_index] {
+                true -> x86_row_bytes_match_source(row_bytes, row_len, source, source_offset, byte_index + 1u64),
+                false -> false
+            }
+    };
+    outcome
+}
+
+machine x86_inst_rows_match_original(
+    source: @[u8],
+    orig_end: u64,
     rows: @[|x86_codec|::PeepholeSpanRow],
-    count: u64,
-    index: u64,
+    row_index: u64,
+    row_end: u64,
+    cursor: u64
+) -> bool8
+    requires row_index <= row_end && row_end <= rows.length && cursor <= orig_end && orig_end <= source.length
+    terminates by row_end - row_index
+    reaches none
+{
+    let outcome: bool8 = match row_index == row_end {
+        true -> cursor == orig_end,
+        false -> {
+            let row: |x86_codec|::PeepholeSpanRow = rows[row_index];
+            let length: u64 = row.len as u64;
+            match length == 0u64 {
+                true -> x86_inst_rows_match_original(source, orig_end, rows, row_index + 1u64, row_end, cursor),
+                false -> {
+                    let row_bytes: @[u8] = @row.bytes[..];
+                    match length > 16u64 || length > row_bytes.length || length > orig_end - cursor || length > source.length - cursor {
+                        true -> false,
+                        false ->
+                            match x86_row_bytes_match_source(row_bytes, length, source, cursor, 0u64) {
+                                true -> x86_inst_rows_match_original(source, orig_end, rows, row_index + 1u64, row_end, cursor + length),
+                                false -> false
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine mark_x86_inst_rewritten(
+    source: @[u8],
+    end_limit: u64,
+    orig_ends: @[u64],
+    inst_row_ends: @[u64],
+    rows: @[|x86_codec|::PeepholeSpanRow],
+    row_count: u64,
+    inst_rewritten: @mutable [u8],
+    instruction_index: u64,
+    previous_byte_end: u64,
+    previous_row_end: u64
+)
+    requires instruction_index <= orig_ends.length
+        && inst_row_ends.length == orig_ends.length
+        && inst_rewritten.length == orig_ends.length
+        && row_count <= rows.length
+        && end_limit <= source.length
+    terminates by orig_ends.length - instruction_index
+    reaches none
+{
+    match instruction_index < orig_ends.length {
+        true -> {
+            let orig_end: u64 = orig_ends[instruction_index];
+            let row_end: u64 = inst_row_ends[instruction_index];
+            let identical: bool8 = match previous_byte_end <= orig_end && orig_end <= end_limit && previous_row_end <= row_end && row_end <= row_count {
+                true -> x86_inst_rows_match_original(source, orig_end, rows, previous_row_end, row_end, previous_byte_end),
+                false -> false
+            };
+            inst_rewritten[instruction_index] = match identical {
+                true -> 0u8,
+                false -> 1u8
+            };
+            mark_x86_inst_rewritten(source, end_limit, orig_ends, inst_row_ends, rows, row_count, inst_rewritten, instruction_index + 1u64, orig_end, row_end)
+        },
+        false -> {}
+    };
+}
+
+machine compact_x86_row_range(
+    rows: @[|x86_codec|::PeepholeSpanRow],
+    row_index: u64,
+    row_end: u64,
     destination: @mutable [u8],
     write_offset: u64,
     end_limit: u64
 ) -> u64
-    requires count <= rows.length && index <= count && write_offset <= end_limit && end_limit <= destination.length
-    terminates by count - index
+    requires row_index <= row_end && row_end <= rows.length && write_offset <= end_limit && end_limit <= destination.length
+    ensures result <= end_limit
+    terminates by row_end - row_index
 {
-    let outcome: u64 = match index >= count {
+    let outcome: u64 = match row_index == row_end {
         true -> write_offset,
         false -> {
-            let row: |x86_codec|::PeepholeSpanRow = rows[index];
+            let row: |x86_codec|::PeepholeSpanRow = rows[row_index];
             let length: u64 = row.len as u64;
             match length == 0u64 {
-                true -> compact_x86_rows(rows, count, index + 1u64, destination, write_offset, end_limit),
-                false -> {
-                    match length > 16u64 || end_limit < length || write_offset > end_limit - length {
+                true -> compact_x86_row_range(rows, row_index + 1u64, row_end, destination, write_offset, end_limit),
+                false ->
+                    match length > 16u64 || end_limit < length {
                         true -> end_limit,
-                        false -> {
-                            let row_bytes: @[u8] = @row.bytes[..];
-                            match length > row_bytes.length || write_offset > destination.length || length > destination.length - write_offset {
+                        false ->
+                            match write_offset > end_limit - length {
                                 true -> end_limit,
                                 false -> {
-                                    copy_x86_span_bytes(row_bytes, 0u64, length, destination, write_offset, 0u64);
-                                    compact_x86_rows(rows, count, index + 1u64, destination, write_offset + length, end_limit)
+                                    let row_bytes: @[u8] = @row.bytes[..];
+                                    match length > row_bytes.length || length > destination.length - write_offset {
+                                        true -> end_limit,
+                                        false -> {
+                                            copy_x86_span_bytes(row_bytes, 0u64, length, destination, write_offset, 0u64);
+                                            compact_x86_row_range(rows, row_index + 1u64, row_end, destination, write_offset + length, end_limit)
+                                        }
+                                    }
                                 }
                             }
-                        }
                     }
+            }
+        }
+    };
+    outcome
+}
+
+machine compact_x86_rows_with_ends(
+    rows: @[|x86_codec|::PeepholeSpanRow],
+    row_count: u64,
+    inst_row_ends: @[u64],
+    instruction_ends: @mutable [u64],
+    instruction_index: u64,
+    previous_row_end: u64,
+    destination: @mutable [u8],
+    write_offset: u64,
+    end_limit: u64
+) -> u64
+    requires row_count <= rows.length
+        && instruction_index <= inst_row_ends.length
+        && instruction_ends.length == inst_row_ends.length
+        && previous_row_end <= row_count
+        && write_offset <= end_limit
+        && end_limit <= destination.length
+    ensures result <= end_limit
+    terminates by inst_row_ends.length - instruction_index
+{
+    let outcome: u64 = match instruction_index == inst_row_ends.length {
+        true -> write_offset,
+        false -> {
+            let target_row_end: u64 = inst_row_ends[instruction_index];
+            match target_row_end < previous_row_end || target_row_end > row_count {
+                true -> end_limit,
+                false -> {
+                    let next_offset: u64 = compact_x86_row_range(rows, previous_row_end, target_row_end, destination, write_offset, end_limit);
+                    instruction_ends[instruction_index] = next_offset;
+                    compact_x86_rows_with_ends(
+                        rows,
+                        row_count,
+                        inst_row_ends,
+                        instruction_ends,
+                        instruction_index + 1u64,
+                        target_row_end,
+                        destination,
+                        next_offset,
+                        end_limit
+                    )
                 }
             }
         }
@@ -7421,22 +7958,44 @@ machine run_x86_peephole_passes(
     carry_changed || core_changed
 }
 
+machine copy_u64_slice(
+    source: @[u64],
+    destination: @mutable [u64],
+    index: u64
+)
+    requires index <= source.length && source.length == destination.length
+    terminates by source.length - index
+    reaches none
+{
+    match index < source.length {
+        true -> {
+            destination[index] = source[index];
+            copy_u64_slice(source, destination, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
 machine optimize_x86_64_block_with_buffers(
     text_store: @mutable [u8],
     start_length: u64,
     end_length: u64,
     instructions: @[|bound_ir|::BoundInstructionEntry],
-    instruction_ends: @[u64],
+    instruction_ends: @mutable [u64],
     flags_dead_at_end: bool8,
     live_gpr_at_end: u16,
     rows: @mutable [|x86_codec|::PeepholeSpanRow],
     row_events: @mutable [u8],
     carry_live: @mutable [|x86_carry|::CarryRowLiveness],
-    live_gpr: @mutable [u16]
-) -> u64
+    live_gpr: @mutable [u16],
+    inst_row_ends: @mutable [u64],
+    inst_rewritten: @mutable [u8]
+) -> BlockOptResult
     requires start_length < end_length
         && end_length <= text_store.length
         && instruction_ends.length == instructions.length
+        && inst_row_ends.length == instructions.length
+        && inst_rewritten.length == instructions.length
         && row_events.length == rows.length
         && carry_live.length == rows.length
         && live_gpr.length == rows.length
@@ -7446,25 +8005,51 @@ machine optimize_x86_64_block_with_buffers(
         start_length,
         end_length,
         instructions,
-        instruction_ends,
+        @instruction_ends[..],
+        inst_row_ends,
         0u64,
         rows,
         row_events,
         carry_live,
         0u64
     );
-    let outcome: u64 = match row_count < 2u64 || row_count > rows.length || row_count == INVALID_X86_ROW_COUNT {
-        true -> end_length,
+    let outcome: BlockOptResult = match row_count < 2u64 || row_count > rows.length || row_count == INVALID_X86_ROW_COUNT {
+        true -> BlockOptResult { text_len: end_length, changed: false },
         false -> {
             let any_changed: bool8 = run_x86_peephole_passes(rows, row_events, carry_live, live_gpr, row_count, flags_dead_at_end, live_gpr_at_end);
             match !any_changed {
-                true -> end_length,
+                true -> BlockOptResult { text_len: end_length, changed: false },
                 false -> {
                     let original_bytes: u64 = end_length - start_length;
                     let new_bytes: u64 = measure_x86_rows(@rows[..], row_count, 0u64, 0u64);
                     match new_bytes > original_bytes {
-                        true -> end_length,
-                        false -> compact_x86_rows(@rows[..], row_count, 0u64, text_store, start_length, end_length)
+                        true -> BlockOptResult { text_len: end_length, changed: false },
+                        false -> {
+                            mark_x86_inst_rewritten(
+                                @text_store[..],
+                                end_length,
+                                @instruction_ends[..],
+                                @inst_row_ends[..],
+                                @rows[..],
+                                row_count,
+                                inst_rewritten,
+                                0u64,
+                                start_length,
+                                0u64
+                            );
+                            let compacted: u64 = compact_x86_rows_with_ends(
+                                @rows[..],
+                                row_count,
+                                @inst_row_ends[..],
+                                instruction_ends,
+                                0u64,
+                                0u64,
+                                text_store,
+                                start_length,
+                                end_length
+                            );
+                            BlockOptResult { text_len: compacted, changed: true }
+                        }
                     }
                 }
             }
@@ -7496,51 +8081,68 @@ machine optimize_x86_64_block_text(
             match instructions.length <= 32u64 {
                 true -> {
                     // Single <= 4 KiB inline stack fast path (64 rows) before spilling to DynamicBuffer.
+                    let count: u64 = instructions.length;
+                    mutable ends_copy: [u64; 32u64];
+                    mutable row_ends: [u64; 32u64];
+                    mutable rewritten_flags: [u8; 32u64];
                     mutable rows: [|x86_codec|::PeepholeSpanRow; 64u64];
                     mutable row_events: [u8; 64u64];
                     mutable carry_live: [|x86_carry|::CarryRowLiveness; 64u64];
                     mutable live_gpr: [u16; 64u64];
-                    optimize_x86_64_block_with_buffers(
+                    copy_u64_slice(instruction_ends, @mutable ends_copy[..count], 0u64);
+                    let opt: BlockOptResult = optimize_x86_64_block_with_buffers(
                         text_store,
                         start_length,
                         end_length,
                         instructions,
-                        instruction_ends,
+                        @mutable ends_copy[..count],
                         flags_dead_at_end,
                         live_gpr_at_end,
                         @mutable rows[..],
                         @mutable row_events[..],
                         @mutable carry_live[..],
-                        @mutable live_gpr[..]
-                    )
+                        @mutable live_gpr[..],
+                        @mutable row_ends[..count],
+                        @mutable rewritten_flags[..count]
+                    );
+                    opt.text_len
                 },
                 false ->
                     match create_block_storage() {
                         BlockStorageOutcome::Failed -> end_length,
                         BlockStorageOutcome::Ok { storage as initial } -> {
                             mutable blk: BlockStorage = move initial;
-                            let row_cap: u64 = instructions.length *| 2u64;
-                            let result: u64 = match prepare_block_storage(@mutable blk, instructions.length) && blk.rows.length >= row_cap && blk.events.length >= row_cap
-                                    && blk.carry.length >= row_cap && blk.live.length >= row_cap {
+                            let count: u64 = instructions.length;
+                            let row_cap: u64 = count *| 2u64;
+                            let result: u64 = match prepare_block_storage(@mutable blk, count) && blk.ends.length >= count && blk.inst_row_ends.length >= count
+                                    && blk.inst_rewritten.length >= count && blk.rows.length >= row_cap && blk.events.length >= row_cap && blk.carry.length >= row_cap
+                                    && blk.live.length >= row_cap {
                                 false -> end_length,
                                 true -> {
+                                    let ends_sl: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable blk.ends);
+                                    let row_ends_sl: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable blk.inst_row_ends);
+                                    let rewritten_sl: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable blk.inst_rewritten);
                                     let rows_sl: @mutable [|x86_codec|::PeepholeSpanRow] = |dynamic_buffer|::as_mut_slice::<|x86_codec|::PeepholeSpanRow>(@mutable blk.rows);
                                     let ev_sl: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable blk.events);
                                     let carry_sl: @mutable [|x86_carry|::CarryRowLiveness] = |dynamic_buffer|::as_mut_slice::<|x86_carry|::CarryRowLiveness>(@mutable blk.carry);
                                     let live_sl: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable blk.live);
-                                    optimize_x86_64_block_with_buffers(
+                                    copy_u64_slice(instruction_ends, @mutable ends_sl[..count], 0u64);
+                                    let opt: BlockOptResult = optimize_x86_64_block_with_buffers(
                                         text_store,
                                         start_length,
                                         end_length,
                                         instructions,
-                                        instruction_ends,
+                                        @mutable ends_sl[..count],
                                         flags_dead_at_end,
                                         live_gpr_at_end,
                                         @mutable rows_sl[..row_cap],
                                         @mutable ev_sl[..row_cap],
                                         @mutable carry_sl[..row_cap],
-                                        @mutable live_sl[..row_cap]
-                                    )
+                                        @mutable live_sl[..row_cap],
+                                        @mutable row_ends_sl[..count],
+                                        @mutable rewritten_sl[..count]
+                                    );
+                                    opt.text_len
                                 }
                             };
                             release_block_storage(move blk);
