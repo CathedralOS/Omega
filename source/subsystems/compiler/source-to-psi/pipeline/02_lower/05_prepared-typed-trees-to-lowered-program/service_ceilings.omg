@@ -719,6 +719,136 @@ machine seed_native_borrow_reach(
     }
 }
 
+// Seed required hardware-operation service reach symbols (`OP_REGISTER_ACCESS`,
+// `OP_DESCRIPTOR_OP` with `selection != 0`) onto unauthored machines before
+// service parent closure and fixed-point reach propagation. Authored ceilings
+// (including `reaches none`) are never modified so Stage 06 enforces them.
+machine seed_hardware_op_reach(
+    program: @mutable |lowered_program|::LoweredProgram,
+    n: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    seed_hw_machines(program, 0u64, n)
+
+    machine seed_hw_machines(
+        program: @mutable |lowered_program|::LoweredProgram,
+        slot: u64,
+        n: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        requires slot <= n
+        terminates by n - slot
+    {
+        let outcome: bool8 = match {
+            slot == n -> true,
+            slot >= program.machines.length -> false,
+            |lowered_program|::service_row_authored(@program.reach, slot) -> seed_hw_machines(program, slot + 1u64, n),
+            _ -> {
+                let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
+                match seed_hw_blocks(program, slot, row.block_start as u64, row.block_count as u64) {
+                    true -> seed_hw_machines(program, slot + 1u64, n),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine seed_hw_blocks(
+        program: @mutable |lowered_program|::LoweredProgram,
+        slot: u64,
+        at: u64,
+        remaining: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            at >= program.blocks.length || at >= (program.block_count as u64) -> false,
+            _ -> {
+                let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, at);
+                match seed_hw_insts(program, slot, block.inst_start as u64, block.inst_count as u64) {
+                    true -> seed_hw_blocks(program, slot, at + 1u64, remaining - 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine seed_hw_insts(
+        program: @mutable |lowered_program|::LoweredProgram,
+        slot: u64,
+        at: u64,
+        remaining: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            at >= program.insts.length || at >= (program.inst_count as u64) -> false,
+            _ -> {
+                let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, at);
+                let ok: bool8 = match (inst.op == |lowered_program|::OP_REGISTER_ACCESS || inst.op == |lowered_program|::OP_DESCRIPTOR_OP) && inst.selection != 0u32 {
+                    true -> append_hw_symbol(@mutable program.reach, slot, inst.selection as u64),
+                    false -> true
+                };
+                match ok {
+                    true -> seed_hw_insts(program, slot, at + 1u64, remaining - 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine append_hw_symbol(
+        rows: @mutable |lowered_program|::ServiceRows,
+        slot: u64,
+        symbol: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match symbol == 0u64 {
+            true -> false,
+            false -> {
+                let count: u64 = |lowered_program|::service_row_count(rows, slot);
+                let symbols: @[u64] = |lowered_program|::service_row_symbols(rows, slot);
+                match {
+                    rows.overflowed || symbols.length != count -> false,
+                    contains_hw_symbol(symbols, 0u64, symbol) -> true,
+                    count == 18446744073709551615u64 -> false,
+                    _ ->
+                        |lowered_program|::set_service_row_symbol(rows, slot, count, symbol) && |lowered_program|::set_service_row_count(
+                            rows,
+                            slot,
+                            count + 1u64
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine contains_hw_symbol(
+        symbols: @[u64],
+        index: u64,
+        symbol: u64
+    ) -> bool8
+        requires index <= symbols.length
+        terminates by symbols.length - index
+    {
+        transition {
+            index == symbols.length -> false,
+            symbols[index] == symbol -> true,
+            _ -> contains_hw_symbol(symbols, index + 1u64, symbol)
+        }
+    }
+}
+
 // Check failure, service closure, and whether any graph work is needed BEFORE
 // allocating Calls or propagation scratch so pure/empty modules pay 0 B of frame.
 public machine finish(
@@ -737,6 +867,7 @@ public machine finish(
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !seed_native_borrow_reach(resolved, typed, program, machine_count) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        !seed_hardware_op_reach(program, machine_count) -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !|service_parents|::close(roots, resolved, typed, program) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !derive && program.requirement_count == 0 && !has_services(@program.reach, machine_count) && !has_services(@program.entries, machine_count) -> {},

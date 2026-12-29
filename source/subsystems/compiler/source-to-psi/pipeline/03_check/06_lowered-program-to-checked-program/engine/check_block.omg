@@ -15,6 +15,7 @@ use bounds/embed_equations.omg;
 use results/result_checks.omg;
 use engine/check_instruction.omg;
 use engine/assembly_checks.omg;
+use engine/deadlock_graph.omg;
 use invocations/crash_contracts.omg;
 
 // A site with no published route must be unreachable (effects/crashes.rs).
@@ -146,6 +147,23 @@ machine check_block(
                 block.terminator_kind == |lowered_program|::TERM_CRASH && block.term_val_a != |lowered_program|::CRASH_TRAP && block.term_val_a != |lowered_program|::CRASH_ABORT ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_id, 0u32, block.term_val_a),
                 block.terminator_kind == |lowered_program|::TERM_CRASH -> {
+                    |deadlock_graph|::sync_record_crash(@mutable workspace.deadlock);
+                    match workspace.normal_path {
+                        true ->
+                            |value_transfer|::check_linear_locals_consumed(
+                                program,
+                                facts,
+                                local_start,
+                                local_count,
+                                0u32,
+                                machine_idx,
+                                block_id,
+                                states,
+                                workspace,
+                                verdict
+                            ),
+                        false -> {}
+                    };
                     let routes: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, machine_idx);
                     let covered: bool8 = (block.term_val_a == |lowered_program|::CRASH_TRAP && routes.trap.unconditional) || (block.term_val_a == |lowered_program|::CRASH_ABORT
                         && routes.abort.unconditional);
@@ -157,6 +175,40 @@ machine check_block(
                     };
                 },
                 block.terminator_kind == |lowered_program|::TERM_RETURN -> {
+                    |deadlock_graph|::sync_record_return(@mutable workspace.deadlock);
+                    match workspace.normal_path {
+                        true -> {
+                            let return_root: u32 = match return_type != |lowered_types|::TYPE_NONE && return_type != |lowered_types|::TYPE_UNIT
+                                    && block.term_val_a > 0u32 && ((block.term_val_a - 1u32) as u64) < (program.inst_count as u64) {
+                                true -> {
+                                    let raw_slot: u64 = (block.term_val_a - 1u32) as u64;
+                                    let raw_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, raw_slot);
+                                    let eff_slot: u64 = match raw_inst.op == |lowered_program|::OP_CAST && raw_inst.arg_a > 0u32 && ((raw_inst.arg_a - 1u32) as u64) < (program.inst_count as u64) {
+                                        true -> (raw_inst.arg_a - 1u32) as u64,
+                                        false -> raw_slot
+                                    };
+                                    match !|check_workspace|::val_origin_has_field_at(workspace, eff_slot) {
+                                        true -> |check_workspace|::val_origin_local_at(workspace, eff_slot),
+                                        false -> 0u32
+                                    }
+                                },
+                                false -> 0u32
+                            };
+                            |value_transfer|::check_linear_locals_consumed(
+                                program,
+                                facts,
+                                local_start,
+                                local_count,
+                                return_root,
+                                machine_idx,
+                                block_id,
+                                states,
+                                workspace,
+                                verdict
+                            );
+                        },
+                        false -> {}
+                    };
                     match workspace.assembly_exit.length > 0 {
                         true -> |assembly_checks|::publish_return(program, machine_idx, block_id, block.term_val_a, states, workspace, verdict),
                         false -> {}
@@ -274,12 +326,20 @@ machine check_block(
                     };
                 },
                 block.terminator_kind == |lowered_program|::TERM_JUMP -> {
+                    match block.term_target_true != 0u32 && block.term_target_true <= block_id {
+                        true -> |deadlock_graph|::sync_record_back_edge(@mutable workspace.deadlock),
+                        false -> {}
+                    };
                     match block.term_val_a != |lowered_program|::VALUE_NONE {
                         true -> |ssa|::check_ssa_use_at_terminator(block.term_val_a, block_local_slot, machine_idx, block_id, workspace, verdict),
                         false -> {}
                     };
                 },
                 block.terminator_kind == |lowered_program|::TERM_BRANCH -> {
+                    match (block.term_target_true != 0u32 && block.term_target_true <= block_id) || (block.term_target_false != 0u32 && block.term_target_false <= block_id) {
+                        true -> |deadlock_graph|::sync_record_back_edge(@mutable workspace.deadlock),
+                        false -> {}
+                    };
                     |ssa|::check_ssa_use_at_terminator(block.term_val_a, block_local_slot, machine_idx, block_id, workspace, verdict);
                     match |cverdict|::is_ok(verdict) && block.term_val_a > 0u32 && ((block.term_val_a - 1u32) as u64) < (program.inst_count as u64) {
                         true -> {

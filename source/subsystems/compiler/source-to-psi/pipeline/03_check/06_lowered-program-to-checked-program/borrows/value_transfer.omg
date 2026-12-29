@@ -1,5 +1,7 @@
 use {lowered_program_names}/reference_storage.omg as value_storage;
 use {system}/virtual_memory/virtual_memory.omg as vm;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {lowered_program_names}/publication_facts.omg as publication;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
@@ -285,7 +287,7 @@ machine transfer_value(
     let resident: u64 = (root as u64) -| 1;
     let record: u64 = owner -| 1;
     let skip_transfer: bool8 = (kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE) || owner == 0 || record >= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT
-        || !|lowered_program|::is_affine_record(program, record);
+        || (!|lowered_program|::is_affine_record(program, record) && !is_linear_record(facts, record));
     let transfer_kind: AffineTransferKind = match skip_transfer {
         true -> AffineTransferKind::Skip,
         false ->
@@ -1521,4 +1523,250 @@ public machine finish_partial_moves(
             }
         };
     }
+}
+
+// Returns true iff `record_slot` (0-based symbol slot) carries `[linear]`
+// multiplicity in `facts.publication`.
+public machine is_linear_record(
+    facts: @|lowered_types|::LoweredTypes,
+    record_slot: u64
+) -> bool8 {
+    record_slot < facts.publication.multiplicity.length && |publication|::multiplicity_at(@facts.publication, record_slot) == |semantics|::MULTIPLICITY_LINEAR
+}
+
+// Returns true iff `type_id` owns a non-erased `[linear]` structural value
+// (directly as a data/generic record or inside a fixed-length array).
+public machine is_linear_type(
+    facts: @|lowered_types|::LoweredTypes,
+    type_id: u32,
+    depth: u32
+) -> bool8
+    terminates by depth
+{
+    let kind: u8 = |lowered_types|::type_kind(@facts.pool, type_id);
+    let outcome: bool8 = match {
+        depth == 0u32 -> false,
+        kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE -> {
+            let owner: u32 = |lowered_types|::type_data_a(@facts.pool, type_id);
+            owner > 0u32 && !|lowered_types|::is_erased_data_type(facts, type_id) && is_linear_record(facts, (owner - 1u32) as u64)
+        },
+        kind == |lowered_types|::TY_KIND_ARRAY -> is_linear_type(facts, |lowered_types|::type_data_a(@facts.pool, type_id), depth - 1u32),
+        _ -> false
+    };
+    outcome
+}
+
+// Refuses overwriting a live, unconsumed `[linear]` local at `OP_STORE_LOCAL`.
+public machine check_linear_overwrite(
+    facts: @|lowered_types|::LoweredTypes,
+    local_type: u32,
+    local_id: u32,
+    machine_idx: u32,
+    block_idx: u32,
+    inst_id: u32,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    match |cverdict|::is_ok(verdict) && is_linear_type(facts, local_type, 8u32) {
+        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNUSED_RESULT, machine_idx, block_idx, inst_id, local_id),
+        false -> {}
+    };
+}
+
+// Refuses exiting a machine via `TERM_RETURN` or `TERM_CRASH` while any owned
+// `[linear]` local (other than `return_root` on normal return) remains live or
+// only partially decomposed with unmoved affine/linear fields.
+public machine check_linear_locals_consumed(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    local_start: u32,
+    local_count: u32,
+    return_root: u32,
+    machine_idx: u32,
+    block_id: u32,
+    states: @|check_workspace|::LocalStateTable,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    match |cverdict|::is_ok(verdict) && facts.publication.multiplicity.length > 0u64 {
+        true -> scan_locals(program, facts, local_start as u64, 0u64, local_count as u64, return_root, machine_idx, block_id, states, workspace, verdict),
+        false -> {}
+    };
+
+    machine scan_locals(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        base: u64,
+        offset: u64,
+        count: u64,
+        return_root: u32,
+        machine_idx: u32,
+        block_id: u32,
+        states: @|check_workspace|::LocalStateTable,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires offset <= count
+        terminates by count - offset
+    {
+        match offset == count || !|cverdict|::is_ok(verdict) {
+            true -> {},
+            false -> {
+                let slot: u64 = base +| offset;
+                match slot < (program.local_count as u64) && slot < program.locals.length && slot < 4294967295u64 {
+                    false -> {},
+                    true -> {
+                        let local_id: u32 = clamp_u64_to_u32(slot +| 1u64);
+                        let local_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, slot);
+                        let linear_owned: bool8 = local_id != return_root && is_linear_type(facts, local_row.type_id as u32, 8u32);
+                        let still_live: bool8 = linear_owned && |check_workspace|::state_init_at(states, slot);
+                        let partial_unmoved: bool8 = linear_owned && |check_workspace|::has_partial_move(workspace, local_id) && !|check_workspace|::partial_moves_all_affine_moved(
+                            workspace,
+                            local_id
+                        );
+                        match still_live || partial_unmoved {
+                            true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNUSED_RESULT, machine_idx, block_id, 0u32, local_id),
+                            false -> scan_locals(program, facts, base, offset + 1u64, count, return_root, machine_idx, block_id, states, workspace, verdict)
+                        }
+                    }
+                }
+            }
+        };
+    }
+}
+
+// Validates and consumes the owned structural carrier of `OP_DECOMPOSE`:
+// verifies operand shape & structural carrier type, rejects double decompose,
+// rejects decomposing a borrowed local (`CHECK_REFUSAL_LOAN_CONFLICT`), marks
+// the owning local consumed, and opens a partial-move record so immediate field
+// projections in `let { ... } = move r;` succeed while whole-value re-use fails.
+public machine transfer_decompose(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    instruction: |lowered_program|::LoweredInst,
+    instruction_id: u32,
+    block_local: u64,
+    machine_idx: u32,
+    block_idx: u32,
+    states: @mutable |check_workspace|::LocalStateTable,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    reaches |vm|::OsPageMemory
+    requires block_local < 4294967294u64
+{
+    |ssa|::check_ssa_use(instruction.arg_a, instruction_id, block_local, machine_idx, block_idx, false, workspace, verdict);
+    match |cverdict|::is_ok(verdict) {
+        false -> {},
+        true -> {
+            let source_id: u64 = instruction.arg_a as u64;
+            match instruction.arg_a == 0u32 || instruction.arg_b != 0u32 || instruction.imm_u64 != 0u64 || source_id >(program.inst_count as u64)
+                    || source_id > program.insts.length || source_id > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                true ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, instruction_id, instruction.arg_a),
+                false -> {
+                    let source_slot: u64 = source_id - 1u64;
+                    let source: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, source_slot);
+                    let source_type: u32 = source.type_id as u32;
+                    let kind: u8 = |lowered_types|::type_kind(@facts.pool, source_type);
+                    let valid_carrier: bool8 = (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && instruction.type_id == source_type
+                        && !|check_workspace|::val_origin_has_field_at(workspace, source_slot);
+                    let already_moved: bool8 = |cverdict|::moved_into_argument_at(verdict, source_slot) != 0u32 || |cverdict|::moved_into_local_at(
+                        verdict,
+                        source_slot
+                    ) != 0u32;
+                    match !valid_carrier || already_moved {
+                        true ->
+                            |cverdict|::record_refusal(
+                                verdict,
+                                |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+                                machine_idx,
+                                block_idx,
+                                instruction_id,
+                                instruction.arg_a
+                            ),
+                        false -> {
+                            let root: u32 = |check_workspace|::val_origin_local_at(workspace, source_slot);
+                            match root == 0u32 {
+                                true -> {
+                                    |cverdict|::set_moved_into_local(verdict, source_slot, instruction_id);
+                                    |check_workspace|::set_val_moved_block(workspace, source_slot, (block_local + 1u64) as u32);
+                                },
+                                false -> {
+                                    let resident: u64 = (root - 1u32) as u64;
+                                    let active_partial: bool8 = |check_workspace|::has_partial_move(workspace, root);
+                                    match {
+                                        resident >= (program.local_count as u64) || resident >= program.locals.length || active_partial ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+                                                machine_idx,
+                                                block_idx,
+                                                instruction_id,
+                                                root
+                                            ),
+                                        !|check_workspace|::state_init_at(states, resident) ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+                                                machine_idx,
+                                                block_idx,
+                                                instruction_id,
+                                                root
+                                            ),
+                                        _ -> {
+                                            |borrow_checks|::check_write_against_active_loans(
+                                                program,
+                                                root,
+                                                false,
+                                                0u64,
+                                                machine_idx,
+                                                block_idx,
+                                                instruction_id,
+                                                workspace,
+                                                verdict
+                                            );
+                                            match |cverdict|::is_ok(verdict) {
+                                                true -> {
+                                                    |check_workspace|::set_state_init(states, resident, false);
+                                                    |check_workspace|::set_state_restorable_field(states, resident, 0u64);
+                                                    |cverdict|::set_moved_into_local(verdict, source_slot, instruction_id);
+                                                    |check_workspace|::set_val_moved_block(workspace, source_slot, (block_local + 1u64) as u32);
+                                                    |check_workspace|::append_partial_move(
+                                                        workspace,
+                                                        |check_workspace|::PartialFieldMove {
+                                                            root_local: root,
+                                                            variant: 0u64,
+                                                            field_offset: 18446744073709551615u64,
+                                                            is_param: |lowered_program|::locals_at(program, resident).is_param,
+                                                            all_affine_moved: true,
+                                                            machine_idx: machine_idx,
+                                                            inst_id: instruction_id,
+                                                            related_id: root
+                                                        }
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32
+    reaches none
+{
+    let result: u32 = match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    };
+    result
 }
