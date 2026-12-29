@@ -785,6 +785,56 @@ public machine explicit_bounds(
     }
 }
 
+// Non-strict depth-1 integer field relations (`first <= second` via
+// `ordered_field`, `first == second` via `equal_field`) hold identically at
+// zero (`0 <= 0`, `0 == 0`) whenever both fields are distinct integer fields
+// of the exact same carrier type. Strict (`first < second`), depth-2
+// (`ordered_field > 65535`), self-referential, mismatched-type, and
+// mixed-flag rows fail closed.
+machine field_relation_bound(
+    program: @|lowered_program|::LoweredProgram,
+    first: u64,
+    count: u64,
+    target_offset: u64,
+    target_type: u32,
+    bound: |lowered_program|::FieldBound
+) -> bool8 {
+    let has_ordered: bool8 = bound.ordered_field > 0u64;
+    let has_equal: bool8 = bound.equal_field > 0u64;
+    let plain_flags: bool8 = !bound.strict && !bound.lower && !bound.upper && bound.upper_value_argument == 0u32 && bound.array_field == 0u32
+        && bound.domain_symbol == 0u32 && bound.multiple == 0u64 && bound.alternative == 0u32;
+    let partner_one_based: u64 = match {
+        !plain_flags || (has_ordered == has_equal) -> 0u64,
+        has_equal -> bound.equal_field,
+        bound.ordered_field <= 65535u64 -> bound.ordered_field,
+        _ -> 0u64
+    };
+    let outcome: bool8 = match partner_one_based == 0u64 {
+        true -> false,
+        false -> {
+            let partner_offset: u64 = partner_one_based - 1u64;
+            let partner_slot: u64 = first +| partner_offset;
+            partner_offset < count && partner_offset != target_offset && partner_slot < program.field_count && partner_slot < program.fields.length
+                && |lowered_program|::fields_at(program, partner_slot).type_id == target_type
+        }
+    };
+    outcome
+}
+
+machine zero_satisfies_integer_bound(
+    bound: |lowered_program|::FieldBound
+) -> bool8 {
+    let has_ordered: bool8 = bound.ordered_field > 0u64;
+    let has_equal: bool8 = bound.equal_field > 0u64;
+    let outcome: bool8 = match has_ordered || has_equal {
+        true ->
+            (has_ordered != has_equal) && (!has_ordered || bound.ordered_field <= 65535u64) && !bound.strict && !bound.lower && !bound.upper && bound.upper_value_argument == 0u32
+                && bound.array_field == 0u32 && bound.domain_symbol == 0u32 && bound.multiple == 0u64 && bound.alternative == 0u32,
+        false -> |lowered_program|::field_range_holds(bound, 0, 0)
+    };
+    outcome
+}
+
 machine integer_bound(
     program: @|lowered_program|::LoweredProgram,
     pool: @|types|::TypePool,
@@ -794,8 +844,23 @@ machine integer_bound(
 ) -> bool8 {
     let offset: u64 = bound.offsets[0] as u64;
     let slot: u64 = first +| offset;
-    bound.depth == 1 && (bound.lower || bound.upper || bound.upper_value_argument > 0u32) && offset < count && slot < program.field_count && slot < program.fields.length
-        && |types|::type_kind(pool, |lowered_program|::fields_at(program, slot).type_id) == |types|::TY_KIND_INT
+    let valid_target: bool8 = bound.depth == 1u64 && offset < count && slot < program.field_count && slot < program.fields.length;
+    let outcome: bool8 = match valid_target {
+        false -> false,
+        true -> {
+            let target_type: u32 = |lowered_program|::fields_at(program, slot).type_id;
+            let has_range_or_limit: bool8 = (bound.lower || bound.upper || bound.upper_value_argument > 0u32) && bound.ordered_field == 0u64 && bound.equal_field == 0u64;
+            |types|::type_kind(pool, target_type) == |types|::TY_KIND_INT && (has_range_or_limit || field_relation_bound(
+                program,
+                first,
+                count,
+                offset,
+                target_type,
+                bound
+            ))
+        }
+    };
+    outcome
 }
 
 // Generic record templates may defer `field < ConstParam` upper limits until
@@ -833,7 +898,8 @@ machine template_zero_satisfies_static_bounds(
                 match {
                     bound.owner != owner -> check_rows(program, pool, owner, first, count, index + 1u64, end),
                     !integer_bound(program, pool, first, count, bound) -> false,
-                    (bound.lower || bound.upper) && !|lowered_program|::field_range_holds(bound, 0, 0) -> false,
+                    bound.upper_value_argument == 0u32 && !zero_satisfies_integer_bound(bound) -> false,
+                    bound.upper_value_argument != 0u32 && (bound.lower || bound.upper) -> false,
                     _ -> check_rows(program, pool, owner, first, count, index + 1u64, end)
                 }
             }
@@ -899,9 +965,9 @@ machine zero_satisfies_bounds(
                 match {
                     active.symbol == 0 || bound.owner != owner || bound.sufficient_case == 0 -> false,
                     index > group_end || count > end - index || (!starts && bound.case_group_count != 0) -> false,
-                    bound.alternative != 0 || bound.ordered_field != 0 || bound.multiple != 0 || bound.equal_field != 0 -> false,
-                    selected && bound.depth == 0 && (bound.lower || bound.upper || bound.strict) -> false,
-                    selected && bound.depth != 0 && (!integer_bound(program, pool, active.first as u64, active.count as u64, bound) || !|lowered_program|::field_range_holds(bound, 0, 0)) ->
+                    bound.alternative != 0 || bound.multiple != 0 -> false,
+                    selected && bound.depth == 0 && (bound.lower || bound.upper || bound.strict || bound.ordered_field != 0 || bound.equal_field != 0) -> false,
+                    selected && bound.depth != 0 && (!integer_bound(program, pool, active.first as u64, active.count as u64, bound) || !zero_satisfies_integer_bound(bound)) ->
                         false,
                     _ -> {
                         let limit: u64 = match starts {
@@ -937,7 +1003,7 @@ machine zero_satisfies_bounds(
             true -> {
                 let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, index);
                 match {
-                    bound.owner != owner || bound.upper_value_argument != 0u32 || !integer_bound(program, pool, first, count, bound) || !|lowered_program|::field_range_holds(bound, 0, 0) ->
+                    bound.owner != owner || bound.upper_value_argument != 0u32 || !integer_bound(program, pool, first, count, bound) || !zero_satisfies_integer_bound(bound) ->
                         false,
                     _ -> holds(program, pool, owner, first, count, index + 1, end)
                 }
@@ -1265,7 +1331,10 @@ machine close_candidates(
                 match bound.owner != owner {
                     true -> check_field_bounds(pool, program, owner, application, remaining - 1u64),
                     false -> {
-                        let static_ok: bool8 = !(bound.lower || bound.upper) || |lowered_program|::field_range_holds(bound, 0, 0);
+                        let static_ok: bool8 = match bound.upper_value_argument != 0u32 {
+                            true -> !(bound.lower || bound.upper) && bound.ordered_field == 0u64 && bound.equal_field == 0u64,
+                            false -> zero_satisfies_integer_bound(bound)
+                        };
                         let indexed_ok: bool8 = match bound.upper_value_argument == 0u32 {
                             true -> true,
                             false -> {
