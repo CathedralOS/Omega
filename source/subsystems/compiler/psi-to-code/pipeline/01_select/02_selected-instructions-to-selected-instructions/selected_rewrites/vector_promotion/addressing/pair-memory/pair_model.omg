@@ -4,7 +4,6 @@
 public const MAX_PAIR_WINDOW: u64 = 16u64;
 public const NONE_U32: u32 = 4294967295u32;
 public const NONE_IDX: u64 = 18446744073709551615u64;
-public const MAX_ESCAPE_IDX: u64 = 18446744073709551615u64;
 
 // PairKind tags
 public const PAIR_LOAD64: u8 = 1u8;

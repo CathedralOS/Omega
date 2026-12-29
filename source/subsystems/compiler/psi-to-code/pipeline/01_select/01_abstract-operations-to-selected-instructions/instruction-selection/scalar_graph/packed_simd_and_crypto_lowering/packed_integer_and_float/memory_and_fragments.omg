@@ -175,7 +175,7 @@ machine wrapping_shift_left_u64(
     let outcome: u64 = match (shift_amount == 0u64) {
         true -> value,
         false -> {
-            let low_63_bits: u64 = value & |pif_core|::MAX_LOW_63_MASK;
+            let low_63_bits: u64 = value & |pif_core|::MAX_I64_AS_U64;
             let doubled: u64 = low_63_bits * 2u64;
             wrapping_shift_left_u64(doubled, shift_amount - 1u64)
         }

@@ -12,9 +12,7 @@ use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // 1:1 port of encoding-and-layout/src/body_object/{byte_literals,image_addresses,image_residence,native_code_layouts}.rs.
 
 public const POOL_ALIGNMENT: u64 = 16u64;
-public const MAX_LITERAL_ALIGNMENT: u64 = 64u64;
 public const MAX_U64: u64 = 0xffffffffffffffffu64;
-public const MAX_NATIVE_CODE_LAYOUT_REGIONS: u64 = 0x0ffffffeu64;
 
 public const FIELDS_X86_REL32: u64 = 0u64;
 public const FIELDS_AARCH64_PAGE_ADDR: u64 = 1u64;
@@ -865,10 +863,11 @@ public machine encode_native_code_layout_metadata(
     out: @mutable [u8],
     data_offset: u64
 ) -> u64 {
-    let outcome: u64 = match region_lengths.length <= MAX_NATIVE_CODE_LAYOUT_REGIONS && out.length <= 0xffffffffu64 && (data_offset & 7u64) == 0u64 {
+    let outcome: u64 = match out.length >= 24u64 && out.length <= 0xffffffffu64 && region_lengths.length <= out.length && region_lengths.length * 16u64 <= out.length - 24u64
+            && (data_offset & 7u64) == 0u64 {
         false -> 0u64,
         true -> {
-            let byte_count: u64 = 24u64 + (region_lengths.length << 4u64);
+            let byte_count: u64 = 24u64 + region_lengths.length * 16u64;
             match out.length >= 24u64 && out.length >= byte_count && data_offset <= out.length - 24u64 && data_offset <= out.length - byte_count {
                 false -> 0u64,
                 true -> {

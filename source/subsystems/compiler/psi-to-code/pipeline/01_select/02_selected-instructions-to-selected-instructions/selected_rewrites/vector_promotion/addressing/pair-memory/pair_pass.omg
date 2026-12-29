@@ -206,7 +206,7 @@ machine reset_escape_loop(
     let outcome: u64 = match element_index >= count {
         true -> 0u64,
         false -> {
-            buffer[element_index] = |pair_model|::MAX_ESCAPE_IDX;
+            buffer[element_index] = |pair_model|::NONE_IDX;
             reset_escape_loop(buffer, element_index + 1u64, count)
         }
     };

@@ -13,8 +13,6 @@ use instruction_uses.omg as operands;
 use passes/constant_track.omg as ctrack;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 
-const MAX_VREGS: u64 = |selected_ir|::MAX_SELECTED_VREGS;
-
 public data DeadStoreAndOverwriteState {
     dirty_count: u64;
     store_active: bool8;
@@ -42,14 +40,14 @@ machine clear_dirty_loop(
     dso_is_dirty: @mutable [bool8],
     remaining: u64
 )
-    requires dso_last.length == MAX_VREGS && dso_dirty.length == MAX_VREGS && dso_is_dirty.length == MAX_VREGS && remaining <= MAX_VREGS
+    requires dso_dirty.length == dso_last.length && dso_is_dirty.length == dso_last.length && remaining <= dso_last.length
     terminates by remaining
 {
     match remaining > 0u64 {
         false -> {},
         true -> {
             let virtual_register: u64 = dso_dirty[remaining - 1u64] as u64;
-            match virtual_register < MAX_VREGS {
+            match virtual_register < dso_last.length {
                 true -> {
                     dso_last[virtual_register] = 0u32;
                     dso_is_dirty[virtual_register] = false;
@@ -67,10 +65,10 @@ machine reset_block(
     dso_dirty: @[u16],
     dso_is_dirty: @mutable [bool8]
 )
-    requires dso_last.length == MAX_VREGS && dso_dirty.length == MAX_VREGS && dso_is_dirty.length == MAX_VREGS
+    requires dso_dirty.length == dso_last.length && dso_is_dirty.length == dso_last.length
 {
     let count: u64 = state.dirty_count;
-    match count <= MAX_VREGS {
+    match count <= dso_last.length {
         true -> clear_dirty_loop(dso_last, dso_dirty, dso_is_dirty, count),
         false -> {}
     };
@@ -85,10 +83,10 @@ machine clear_defs_only(
     dso_dirty: @[u16],
     dso_is_dirty: @mutable [bool8]
 )
-    requires dso_last.length == MAX_VREGS && dso_dirty.length == MAX_VREGS && dso_is_dirty.length == MAX_VREGS
+    requires dso_dirty.length == dso_last.length && dso_is_dirty.length == dso_last.length
 {
     let count: u64 = state.dirty_count;
-    match count <= MAX_VREGS {
+    match count <= dso_last.length {
         true -> clear_dirty_loop(dso_last, dso_dirty, dso_is_dirty, count),
         false -> {}
     };
@@ -98,10 +96,8 @@ machine clear_defs_only(
 machine mark_read(
     dso_last: @mutable [u32],
     virtual_register: u64
-)
-    requires dso_last.length == MAX_VREGS
-{
-    match virtual_register < MAX_VREGS && dso_last[virtual_register] != 0u32 {
+) {
+    match virtual_register < dso_last.length && dso_last[virtual_register] != 0u32 {
         true -> {
             dso_last[virtual_register] = 0u32;
         },
@@ -117,15 +113,12 @@ machine record_def(
     virtual_register: u64,
     cursor: u64
 )
-    requires dso_last.length == MAX_VREGS
-        && dso_dirty.length == MAX_VREGS
-        && dso_is_dirty.length == MAX_VREGS
-        && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires dso_dirty.length == dso_last.length && dso_is_dirty.length == dso_last.length && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
-    match virtual_register < MAX_VREGS {
+    match virtual_register < dso_last.length && virtual_register <= 65535u64 {
         true -> {
             dso_last[virtual_register] = (cursor + 1u64) as u32;
-            match !dso_is_dirty[virtual_register] && state.dirty_count < MAX_VREGS {
+            match !dso_is_dirty[virtual_register] && state.dirty_count < dso_last.length {
                 true -> {
                     let slot: u64 = state.dirty_count;
                     dso_dirty[slot] = virtual_register as u16;
@@ -242,10 +235,9 @@ machine sweep_step_destination(
     dso_is_dirty: @mutable [bool8]
 )
     requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && destination < MAX_VREGS
-        && dso_last.length == MAX_VREGS
-        && dso_dirty.length == MAX_VREGS
-        && dso_is_dirty.length == MAX_VREGS
+        && destination < dso_last.length
+        && dso_dirty.length == dso_last.length
+        && dso_is_dirty.length == dso_last.length
         && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
     match state.store_active && state.store_base == destination {
@@ -281,7 +273,7 @@ machine sweep_step_destination(
         },
         false -> {
             dso_last[destination] = 0u32;
-            match high_destination != 0u64 && high_destination < MAX_VREGS {
+            match high_destination != 0u64 && high_destination < dso_last.length {
                 true -> {
                     dso_last[high_destination] = 0u32;
                 },
@@ -320,11 +312,7 @@ machine sweep_block_loop(
     dso_dirty: @mutable [u16],
     dso_is_dirty: @mutable [bool8]
 )
-    requires dso_last.length == MAX_VREGS
-        && dso_dirty.length == MAX_VREGS
-        && dso_is_dirty.length == MAX_VREGS
-        && cursor <= end
-        && end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires dso_dirty.length == dso_last.length && dso_is_dirty.length == dso_last.length && cursor <= end && end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -401,7 +389,7 @@ machine sweep_block_loop(
                         state
                     );
                     // 3. Handle destination definition: kill earlier overwritten pure def, and invalidate store base/value aliases.
-                    match has_destination && destination < MAX_VREGS {
+                    match has_destination && destination < dso_last.length {
                         true ->
                             sweep_step_destination(
                                 program,
@@ -455,9 +443,8 @@ public machine eliminate_in_range(
     dso_dirty: @mutable [u16],
     dso_is_dirty: @mutable [bool8]
 )
-    requires dso_last.length == MAX_VREGS
-        && dso_dirty.length == MAX_VREGS
-        && dso_is_dirty.length == MAX_VREGS
+    requires dso_dirty.length == dso_last.length
+        && dso_is_dirty.length == dso_last.length
         && block_cursor <= block_end
         && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
