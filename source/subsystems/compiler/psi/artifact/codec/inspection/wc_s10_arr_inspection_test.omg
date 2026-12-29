@@ -1033,3 +1033,523 @@ public machine test_sg4_verify_forwarded_result_bound_cycle_and_lasso_twins(
         outcome
     }
 }
+
+// Stage 07 -> Stage 10 E2E twins reproducing the `system/console` `stage 10, code 502`
+// regression: Stage 2 publishes `TAG_PRIMITIVE_SCALAR` declarations as self-named
+// (`declaration_identity == identity != 0`) and `attach_scalar_inline_carriers` attaches
+// them to matching `FieldType::Scalar` fields across records, sums, flat sum arrays, and
+// shared record element views. Stage 10 native inspection must admit all three inline
+// carrier paths while still refusing non-passive or type-mismatched carriers fail-closed.
+public machine test_console_self_named_inline_scalar_carriers_stage10_e2e_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies WcS10ArrInspectionTests::run
+    crashes? Trap
+{
+    // Positive twin: attach_scalar_inline_carriers attaches passive u64 (id=3) and i32 (id=4)
+    // carriers to LineBuffer, IoResult, IoBatch ([IoResult; 2]), and @[LineBuffer], leaves the
+    // u8 field unattached (carrier id=5 is non-passive), publishes cleanly, and passes Stage 10
+    // `scalar_inspection::inspect_program` (`InspectionStatus::Program`).
+    let positive: InspectOutcome = run_console_inline_carrier_case(buffers, 0u8);
+    require_ok(positive.program_ok && positive.machine_count == 1u64);
+
+    // Fail-closed negative twin 1: manually attaching non-passive u8 carrier (id=5,
+    // `no_code_affine_cleanup == false`) is refused by Stage 10 native inspection.
+    let non_passive: InspectOutcome = run_console_inline_carrier_case(buffers, 1u8);
+    require_ok(!non_passive.program_ok && non_passive.unsupported_shape);
+
+    // Fail-closed negative twin 2: manually attaching mismatched i32 carrier (id=4)
+    // to a u64 scalar field is refused fail-closed at canonical publication.
+    let mismatched: InspectOutcome = run_console_inline_carrier_case(buffers, 2u8);
+    require_ok(!mismatched.program_ok && mismatched.unsupported_shape);
+
+    machine run_console_inline_carrier_case(
+        test_bufs: @mutable |fixture|::PublishTestBufs,
+        mode: u8
+    ) -> InspectOutcome
+        crashes? Trap
+    {
+        |test_storage|::require_test_input(@test_bufs.input);
+        |test_storage|::require_test_scratch(@test_bufs.scratch);
+        |canon|::reset_publish_input(@mutable test_bufs.input);
+
+        let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+        let i32_ty: |scalar|::ScalarType = |scalar|::signed_type(32u16);
+        let u8_ty: |scalar|::ScalarType = |scalar|::unsigned_type(8u16);
+        let u64_wire: |places|::ScalarTypeWire = |canon|::publication_type(u64_ty);
+        let i32_wire: |places|::ScalarTypeWire = |canon|::publication_type(i32_ty);
+        let u8_wire: |places|::ScalarTypeWire = |canon|::publication_type(u8_ty);
+
+        test_bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+        let name_line_buf: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "root::LineBuffer");
+        let name_io_res: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "root::IoResult");
+        let name_prim_u64: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "u64");
+        let name_prim_i32: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "i32");
+        let name_prim_u8: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "u8");
+        let name_io_arr: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "[root::IoResult; 2]");
+        let name_io_batch: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "root::IoBatch");
+        let name_line_arr: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "[root::LineBuffer; 2]");
+        let name_line_view: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "@[root::LineBuffer]");
+        let name_len: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "len");
+        let name_status: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "status");
+        let name_tag: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "tag_byte");
+        let name_ok: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "Ok");
+        let name_err: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "Err");
+        let name_written: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "written");
+        let name_code: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "code");
+        let name_entries: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "entries");
+        let name_entry: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "root::entry");
+
+        // Fields 0..3: LineBuffer { len: u64, status: i32, tag_byte: u8 }.
+        test_bufs.input.structural_fields[0u64] = |canon|::PublishedStructuralField {
+            id: 1u64,
+            name_start: name_len,
+            name_len: 3u64,
+            relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+            field_type: |sfield|::FieldType::Scalar { value: u64_wire },
+            inline_carrier: 0u64
+        };
+        test_bufs.input.structural_fields[1u64] = |canon|::PublishedStructuralField {
+            id: 2u64,
+            name_start: name_status,
+            name_len: 6u64,
+            relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+            field_type: |sfield|::FieldType::Scalar { value: i32_wire },
+            inline_carrier: 0u64
+        };
+        test_bufs.input.structural_fields[2u64] = |canon|::PublishedStructuralField {
+            id: 3u64,
+            name_start: name_tag,
+            name_len: 8u64,
+            relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+            field_type: |sfield|::FieldType::Scalar { value: u8_wire },
+            inline_carrier: 0u64
+        };
+        // Field 3: IoResult::Ok { written: u64 }.
+        test_bufs.input.structural_fields[3u64] = |canon|::PublishedStructuralField {
+            id: 1u64,
+            name_start: name_written,
+            name_len: 7u64,
+            relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+            field_type: |sfield|::FieldType::Scalar { value: u64_wire },
+            inline_carrier: 0u64
+        };
+        // Field 4: IoResult::Err { code: i32 }.
+        test_bufs.input.structural_fields[4u64] = |canon|::PublishedStructuralField {
+            id: 1u64,
+            name_start: name_code,
+            name_len: 4u64,
+            relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+            field_type: |sfield|::FieldType::Scalar { value: i32_wire },
+            inline_carrier: 0u64
+        };
+        // Field 5: IoBatch { entries: [IoResult; 2] }.
+        test_bufs.input.structural_fields[5u64] = |canon|::PublishedStructuralField {
+            id: 1u64,
+            name_start: name_entries,
+            name_len: 7u64,
+            relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+            field_type: |sfield|::FieldType::Structural { type_id: 6u64 },
+            inline_carrier: 0u64
+        };
+        test_bufs.input.structural_field_count = 6u64;
+
+        test_bufs.input.structural_cases[0u64] = |canon|::PublishedStructuralCase {
+            id: 1u64,
+            name_start: name_ok,
+            name_len: 2u64,
+            first_field: 3u64,
+            field_count: 1u64
+        };
+        test_bufs.input.structural_cases[1u64] = |canon|::PublishedStructuralCase {
+            id: 2u64,
+            name_start: name_err,
+            name_len: 3u64,
+            first_field: 4u64,
+            field_count: 1u64
+        };
+        test_bufs.input.structural_case_count = 2u64;
+
+        // Declare user record (1) and sum (2) BEFORE PrimitiveScalar rows (3, 4, 5),
+        // matching real `system/console` ordering where `calling.omg` emits primitive scalars later.
+        test_bufs.input.structural_types[0u64] = |canon|::PublishedStructuralTypeSpec {
+            id: 1u64,
+            name_start: name_line_buf,
+            name_len: 16u64,
+            multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            shape_tag: |stype|::TAG_RECORD_PACKED,
+            first_field: 0u64,
+            field_count: 3u64,
+            ..
+        };
+        test_bufs.input.structural_types[1u64] = |canon|::PublishedStructuralTypeSpec {
+            id: 2u64,
+            name_start: name_io_res,
+            name_len: 14u64,
+            multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            shape_tag: |stype|::TAG_SUM,
+            first_case: 0u64,
+            case_count: 2u64,
+            ..
+        };
+        test_bufs.input.structural_types[2u64] = |canon|::make_primitive_scalar_type_spec(
+            3u64,
+            name_prim_u64,
+            3u64,
+            |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 64u16 }
+        );
+        test_bufs.input.structural_types[3u64] = |canon|::make_primitive_scalar_type_spec(
+            4u64,
+            name_prim_i32,
+            3u64,
+            |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_SIGNED, width: 32u16 }
+        );
+        // u8 PrimitiveScalar: passive in mode 0/2; non-passive (`no_code_affine_cleanup == false`) in mode 1.
+        test_bufs.input.structural_types[4u64] = |canon|::PublishedStructuralTypeSpec {
+            id: 5u64,
+            name_start: name_prim_u8,
+            name_len: 2u64,
+            multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+            no_code_affine_cleanup: mode != 1u8,
+            descriptor_cleanup: true,
+            shape_tag: |stype|::TAG_PRIMITIVE_SCALAR,
+            primitive_scalar: u8_wire,
+            ..
+        };
+        test_bufs.input.structural_types[5u64] = |canon|::PublishedStructuralTypeSpec {
+            id: 6u64,
+            name_start: name_io_arr,
+            name_len: 19u64,
+            multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            shape_tag: |stype|::TAG_FIXED_ARRAY,
+            target_type: 2u64,
+            array_length: 2u64,
+            ..
+        };
+        test_bufs.input.structural_types[6u64] = |canon|::PublishedStructuralTypeSpec {
+            id: 7u64,
+            name_start: name_io_batch,
+            name_len: 13u64,
+            multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            shape_tag: |stype|::TAG_RECORD_PACKED,
+            first_field: 5u64,
+            field_count: 1u64,
+            ..
+        };
+        test_bufs.input.structural_types[7u64] = |canon|::PublishedStructuralTypeSpec {
+            id: 8u64,
+            name_start: name_line_arr,
+            name_len: 21u64,
+            multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            shape_tag: |stype|::TAG_FIXED_ARRAY,
+            target_type: 1u64,
+            array_length: 2u64,
+            ..
+        };
+        test_bufs.input.structural_types[8u64] = |canon|::PublishedStructuralTypeSpec {
+            id: 9u64,
+            name_start: name_line_view,
+            name_len: 19u64,
+            multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            shape_tag: |stype|::TAG_ELEMENT_VIEW,
+            target_type: 1u64,
+            target_access: |sfield|::TAG_ACCESS_SHARED_BORROW,
+            has_target_access: true,
+            ..
+        };
+        test_bufs.input.structural_type_count = 9u64;
+
+        |canon|::attach_scalar_inline_carriers(@mutable test_bufs.input);
+        require_ok(test_bufs.input.structural_fields[0u64].inline_carrier == 3u64);
+        require_ok(test_bufs.input.structural_fields[1u64].inline_carrier == 4u64);
+        require_ok(
+            test_bufs.input.structural_fields[2u64].inline_carrier == match mode == 1u8 {
+                true -> 0u64,
+                false -> 5u64
+            }
+        );
+        require_ok(test_bufs.input.structural_fields[3u64].inline_carrier == 3u64);
+        require_ok(test_bufs.input.structural_fields[4u64].inline_carrier == 4u64);
+        require_ok(test_bufs.input.structural_fields[5u64].inline_carrier == 0u64);
+
+        match mode {
+            1u8 -> {
+                test_bufs.input.structural_fields[2u64].inline_carrier = 5u64;
+            },
+            2u8 -> {
+                test_bufs.input.structural_fields[0u64].inline_carrier = 4u64;
+            },
+            _ -> {}
+        };
+
+        // Scalar constants: v1=12u64, v2=0i32, v3=1u8.
+        test_bufs.input.ops[0u64] = |scalar|::integer_constant(1u64, |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty }, 12u64, 0u64);
+        test_bufs.input.ops[1u64] = |scalar|::integer_constant(2u64, |scalar|::ScalarValue { id: 2u64, scalar_type: i32_ty }, 0u64, 0u64);
+        test_bufs.input.ops[2u64] = |scalar|::integer_constant(3u64, |scalar|::ScalarValue { id: 3u64, scalar_type: u8_ty }, 1u64, 0u64);
+
+        // Place 1 (op 4): LineBuffer { len: v1, status: v2, tag_byte: v3 } -> exercises walk_record_fields.
+        test_bufs.input.record_field_inits[0u64] = |canon|::PublishedRecordFieldInit {
+            field_id: 1u64,
+            value_tag: |tags|::RECORD_FIELD_SCALAR,
+            scalar_value: 1u64,
+            ..
+        };
+        test_bufs.input.record_field_inits[1u64] = |canon|::PublishedRecordFieldInit {
+            field_id: 2u64,
+            value_tag: |tags|::RECORD_FIELD_SCALAR,
+            scalar_value: 2u64,
+            ..
+        };
+        test_bufs.input.record_field_inits[2u64] = |canon|::PublishedRecordFieldInit {
+            field_id: 3u64,
+            value_tag: |tags|::RECORD_FIELD_SCALAR,
+            scalar_value: 3u64,
+            ..
+        };
+        // Field init 3: IoResult::Ok { written: v1 }.
+        test_bufs.input.record_field_inits[3u64] = |canon|::PublishedRecordFieldInit {
+            field_id: 1u64,
+            value_tag: |tags|::RECORD_FIELD_SCALAR,
+            scalar_value: 1u64,
+            ..
+        };
+        // Field init 4: IoBatch { entries: place 3 }.
+        test_bufs.input.struct_args[0u64] = |canon|::PublishedStructArg { place_id: 3u64, access: |access|::ACCESS_OWNED, .. };
+        test_bufs.input.struct_arg_count = 1u64;
+        test_bufs.input.record_field_inits[4u64] = |canon|::PublishedRecordFieldInit {
+            field_id: 1u64,
+            value_tag: |tags|::RECORD_FIELD_STRUCTURAL,
+            struct_arg_idx: 0u32,
+            ..
+        };
+        test_bufs.input.record_field_init_count = 5u64;
+
+        // Place 1: LineBuffer (type 1) from op 4.
+        test_bufs.input.structural_places[0u64] = |canon|::PublishedStructuralPlace {
+            place_id: 1u64,
+            kind: |places|::StructuralPlaceWire {
+                tag: |places|::PLACE_OPERATION_RESULT,
+                id_a: 4u64,
+                id_b: 1u64,
+                ..
+            }
+        };
+        test_bufs.input.struct_op_results[0u64] = |canon|::PublishedStructOpResult {
+            place_id: 1u64,
+            structural_type: 1u64,
+            multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+            ..
+        };
+        test_bufs.input.struct_ops[0u64] = |canon|::PublishedStructOp {
+            op_tag: |tags|::OP_ESTABLISH_RECORD,
+            result_kind: |block|::TAG_OP_RESULT_STRUCTURAL,
+            result_idx: 0u32,
+            first_a: 0u32,
+            count_a: 3u32,
+            ..
+        };
+        test_bufs.input.ops[3u64] = |scalar|::ScalarOperation {
+            id: 4u64,
+            kind: |canon|::OP_STRUCTURAL_DISPATCH,
+            result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+            constant: 0u64,
+            ..
+        };
+
+        // Place 2: IoResult::Ok (type 2) from op 5 -> exercises read_sum_body / walk_record_fields.
+        test_bufs.input.structural_places[1u64] = |canon|::PublishedStructuralPlace {
+            place_id: 2u64,
+            kind: |places|::StructuralPlaceWire {
+                tag: |places|::PLACE_OPERATION_RESULT,
+                id_a: 5u64,
+                id_b: 2u64,
+                ..
+            }
+        };
+        test_bufs.input.struct_op_results[1u64] = |canon|::PublishedStructOpResult {
+            place_id: 2u64,
+            structural_type: 2u64,
+            multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+            ..
+        };
+        test_bufs.input.struct_ops[1u64] = |canon|::PublishedStructOp {
+            op_tag: |tags|::OP_ESTABLISH_SCALAR_CASE,
+            result_kind: |block|::TAG_OP_RESULT_STRUCTURAL,
+            result_idx: 1u32,
+            id_a: 1u64,
+            first_a: 3u32,
+            count_a: 1u32,
+            ..
+        };
+        test_bufs.input.ops[4u64] = |scalar|::ScalarOperation {
+            id: 5u64,
+            kind: |canon|::OP_STRUCTURAL_DISPATCH,
+            result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+            constant: 1u64,
+            ..
+        };
+
+        // Place 3: [IoResult; 2] (type 6) from op 6.
+        test_bufs.input.struct_ids[0u64] = 2u64;
+        test_bufs.input.struct_ids[1u64] = 2u64;
+        test_bufs.input.struct_ids[2u64] = 1u64;
+        test_bufs.input.struct_ids[3u64] = 1u64;
+        test_bufs.input.struct_id_count = 4u64;
+
+        test_bufs.input.structural_places[2u64] = |canon|::PublishedStructuralPlace {
+            place_id: 3u64,
+            kind: |places|::StructuralPlaceWire {
+                tag: |places|::PLACE_OPERATION_RESULT,
+                id_a: 6u64,
+                id_b: 6u64,
+                ..
+            }
+        };
+        test_bufs.input.struct_op_results[2u64] = |canon|::PublishedStructOpResult {
+            place_id: 3u64,
+            structural_type: 6u64,
+            multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+            ..
+        };
+        test_bufs.input.struct_ops[2u64] = |canon|::PublishedStructOp {
+            op_tag: |tags|::OP_ESTABLISH_STRUCTURAL_ARRAY,
+            result_kind: |block|::TAG_OP_RESULT_STRUCTURAL,
+            result_idx: 2u32,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        };
+        test_bufs.input.ops[5u64] = |scalar|::ScalarOperation {
+            id: 6u64,
+            kind: |canon|::OP_STRUCTURAL_DISPATCH,
+            result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+            constant: 2u64,
+            ..
+        };
+
+        // Place 4: IoBatch { entries: [IoResult; 2] } (type 7) from op 7 -> exercises flat_fields!
+        test_bufs.input.structural_places[3u64] = |canon|::PublishedStructuralPlace {
+            place_id: 4u64,
+            kind: |places|::StructuralPlaceWire {
+                tag: |places|::PLACE_OPERATION_RESULT,
+                id_a: 7u64,
+                id_b: 7u64,
+                ..
+            }
+        };
+        test_bufs.input.struct_op_results[3u64] = |canon|::PublishedStructOpResult {
+            place_id: 4u64,
+            structural_type: 7u64,
+            multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+            ..
+        };
+        test_bufs.input.struct_ops[3u64] = |canon|::PublishedStructOp {
+            op_tag: |tags|::OP_ESTABLISH_RECORD,
+            result_kind: |block|::TAG_OP_RESULT_STRUCTURAL,
+            result_idx: 3u32,
+            first_a: 4u32,
+            count_a: 1u32,
+            ..
+        };
+        test_bufs.input.ops[6u64] = |scalar|::ScalarOperation {
+            id: 7u64,
+            kind: |canon|::OP_STRUCTURAL_DISPATCH,
+            result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+            constant: 3u64,
+            ..
+        };
+
+        // Place 5: [LineBuffer; 2] (type 8) from op 8.
+        test_bufs.input.structural_places[4u64] = |canon|::PublishedStructuralPlace {
+            place_id: 5u64,
+            kind: |places|::StructuralPlaceWire {
+                tag: |places|::PLACE_OPERATION_RESULT,
+                id_a: 8u64,
+                id_b: 8u64,
+                ..
+            }
+        };
+        test_bufs.input.struct_op_results[4u64] = |canon|::PublishedStructOpResult {
+            place_id: 5u64,
+            structural_type: 8u64,
+            multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+            ..
+        };
+        test_bufs.input.struct_ops[4u64] = |canon|::PublishedStructOp {
+            op_tag: |tags|::OP_ESTABLISH_STRUCTURAL_ARRAY,
+            result_kind: |block|::TAG_OP_RESULT_STRUCTURAL,
+            result_idx: 4u32,
+            first_a: 2u32,
+            count_a: 2u32,
+            ..
+        };
+        test_bufs.input.ops[7u64] = |scalar|::ScalarOperation {
+            id: 8u64,
+            kind: |canon|::OP_STRUCTURAL_DISPATCH,
+            result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+            constant: 4u64,
+            ..
+        };
+
+        test_bufs.input.structural_place_count = 5u64;
+        test_bufs.input.struct_op_result_count = 5u64;
+        test_bufs.input.struct_op_count = 5u64;
+        test_bufs.input.op_count = 8u64;
+
+        // Place 6: @[LineBuffer] (type 9) from op 9 -> exercises walk_view_fields, then release_reference (op 10).
+        let view_place: u64 = |canon|::push_collection_view(@mutable test_bufs.input, 9u64, 5u64, 8u64, 9u64);
+        require_ok(view_place == 6u64);
+        require_ok(|canon|::release_reference(@mutable test_bufs.input, 10u64, view_place));
+        require_ok(test_bufs.input.structural_place_count == 6u64);
+
+        test_bufs.input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+            id: 1u64,
+            first_op: 0u64,
+            op_count: test_bufs.input.op_count,
+            exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+            ..
+        };
+        test_bufs.input.blocks.count = 1u64;
+        test_bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
+            package_key: test_pkg_key(),
+            promises: test_promises(true, 0u8),
+            id: 1u64,
+            name_start: name_entry,
+            name_len: 11u64,
+            first_block: 0u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            first_structural_place: 0u32,
+            structural_place_count: 6u32,
+            result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+            ..
+        };
+        test_bufs.input.machine_count = 1u64;
+
+        let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(
+            @test_bufs.input,
+            @mutable test_bufs.scratch,
+            @mutable test_bufs.artifact[..]
+        );
+        transition published.ok && published.written > 35u64 && published.written <= test_bufs.artifact.length {
+            true -> inspect_native(test_bufs, published.written),
+            false -> InspectOutcome {
+                    program_ok: false,
+                    unsupported_shape: true,
+                    machine_count: 0u64
+                }
+        }
+    }
+}

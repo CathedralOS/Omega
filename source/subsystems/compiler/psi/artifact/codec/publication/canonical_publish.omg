@@ -3608,8 +3608,15 @@ public machine attach_scalar_inline_carriers(
         requires index <= types.length
         terminates by types.length - index
     {
-        let matched: bool8 = index < types.length && types[index].shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && types[index].multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED
-            && same_scalar_wire(types[index].primitive_scalar, target);
+        let matched: bool8 = match index < types.length {
+            false -> false,
+            true -> {
+                let candidate: PublishedStructuralTypeSpec = types[index];
+                candidate.id != 0u64 && candidate.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && candidate.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED
+                    && !candidate.owns_linear_claim && candidate.no_code_affine_cleanup && candidate.descriptor_cleanup && !candidate.has_erased_lifetimes
+                    && !candidate.has_nominal_cleanup && candidate.cleanup_machine == 0u64 && same_scalar_wire(candidate.primitive_scalar, target)
+            }
+        };
         transition {
             index == types.length -> 0u64,
             matched -> types[index].id,

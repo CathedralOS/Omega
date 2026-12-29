@@ -1121,7 +1121,7 @@ machine describe_record_view(
                 match field.field_type {
                     |fields|::FieldType::Scalar { value } -> {
                         let carrier: |places|::ScalarTypeWire = match field.header.has_inline_carrier {
-                            true -> scalar_carrier(module_bytes, records, field.header.inline_carrier, true),
+                            true -> inline_scalar_carrier(module_bytes, records, field.header.inline_carrier),
                             false -> value
                         };
                         let byte_size: u64 = view_scalar_bytes(value);
@@ -2435,13 +2435,13 @@ machine flat_fields(
             let ok: bool8 = match field.field_type {
                 |fields|::FieldType::Scalar { value } -> {
                     let carrier: |places|::ScalarTypeWire = match field.header.has_inline_carrier {
-                        true -> scalar_carrier(module_bytes, records, field.header.inline_carrier, true),
+                        true -> inline_scalar_carrier(module_bytes, records, field.header.inline_carrier),
                         false -> value
                     };
                     locals.scalars[first] = value;
                     locals.total = first + 1;
                     locals.keys[first] = key;
-                    local_scalar(value) && carrier.tag == value.tag && carrier.sub_tag == value.sub_tag && carrier.width_bits == value.width_bits
+                    local_scalar(value) && same_scalar_carrier(carrier, value)
                 },
                 |fields|::FieldType::ByteSequence { carrier } ->
                     valid_byte_view_field(module_bytes, records, @field, carrier) && reserve_byte_view_field(locals, @field, key, first, slot),
@@ -3238,7 +3238,7 @@ machine same_scalar_carrier(
     left: |places|::ScalarTypeWire,
     right: |places|::ScalarTypeWire
 ) -> bool8 {
-    left.tag == right.tag && left.sub_tag == right.sub_tag && left.width_bits == right.width_bits
+    left.tag == right.tag && left.sub_tag == right.sub_tag && left.width_bits == right.width_bits && left.contract_id == right.contract_id
 }
 
 machine advance_field_cursor(
@@ -3507,7 +3507,7 @@ machine read_fields(
                             |fields|::FieldType::Structural { type_id as _ } -> allow_arrays && reserve_array_field(bytes, records, locals, target, key, slot),
                             |fields|::FieldType::Scalar { value } -> {
                                 let carrier: |places|::ScalarTypeWire = match field.header.has_inline_carrier {
-                                    true -> scalar_carrier(bytes, records, field.header.inline_carrier, true),
+                                    true -> inline_scalar_carrier(bytes, records, field.header.inline_carrier),
                                     false -> value
                                 };
                                 locals.scalars[first] = value;
@@ -3546,6 +3546,22 @@ machine scalar_carrier(
     let index: u64 = storage_index(records, carrier, 0);
     transition index < records.length {
         true -> scalar_type(bytes, @records[index], anonymous),
+        false -> |places|::ScalarTypeWire { .. }
+    }
+}
+
+// Inline scalar carriers may come from either an anonymous primitive
+// declaration (`declaration_identity == 0`, Rust Stage 1) or a self-named
+// declaration (`declaration_identity == identity != 0`, pure-Omega Stage 2);
+// mismatched or zero-identity nominal headers still fail closed in `scalar_type`.
+machine inline_scalar_carrier(
+    bytes: @[u8],
+    records: @[|catalog|::StructuralRow],
+    carrier: u64
+) -> |places|::ScalarTypeWire {
+    let index: u64 = storage_index(records, carrier, 0);
+    transition carrier != 0 && index < records.length {
+        true -> scalar_type(bytes, @records[index], records[index].header.declaration_identity == 0),
         false -> |places|::ScalarTypeWire { .. }
     }
 }

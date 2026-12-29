@@ -1355,3 +1355,332 @@ public machine test_boolean_field_projection_without_inline_carrier()
     |support|::require_true(|homes|::field_position(@locals, 1, @empty_prefix, 4, true) == 0);
     |support|::require_true(|homes|::field_position(@locals, 1, @empty_prefix, 3, true) == locals.scalars.length);
 }
+
+// Stage 2 publishes `TAG_PRIMITIVE_SCALAR` declarations as self-named
+// (`declaration_identity == identity != 0`), while Rust Stage 1 leaves
+// `declaration_identity == 0`. Inline scalar carriers must accept both forms
+// while failing closed on forged/zero nominal identities, scalar mismatches,
+// non-passive cleanup, or affine multiplicity.
+public machine test_self_named_inline_scalar_carrier_record_and_forged_twins()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 164];
+    single_header(@mutable bytes[..], 1);
+    bytes[0] = 2;
+    bytes[5] = 2;
+    bytes[13] = 2;
+    bytes[17] = 2;
+    bytes[23] = 1;
+    bytes[28] = 1;
+    bytes[32] = 3;
+    bytes[40] = 4;
+    bytes[44] = 1;
+    bytes[48] = 1;
+    bytes[49] = 1;
+    bytes[50] = 8;
+    bytes[58] = 1;
+    bytes[59] = 2;
+    bytes[60] = 2;
+    bytes[61] = 64;
+
+    // Self-named plain unrestricted u64 carrier (`identity == declaration_identity == 5`).
+    bytes[64] = 8;
+    bytes[72] = 5;
+    bytes[76] = 5;
+    bytes[81] = 1;
+    bytes[82] = 1;
+    bytes[84] = 1;
+    bytes[86] = 6;
+    bytes[87] = 2;
+    bytes[88] = 2;
+    bytes[89] = 64;
+
+    mutable rows: [|catalog|::StructuralRow; 2];
+    mutable scratch: CatalogScratch;
+    let decoded: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
+    |support|::require_true(decoded.status == |codec|::CODEC_OK && decoded.type_count == 2 && decoded.next == 91);
+
+    // One natural layout with matching nominal identities.
+    bytes[91] = 1;
+    bytes[95] = 2;
+    bytes[103] = 2;
+    bytes[115] = 1;
+    bytes[119] = 3;
+    bytes[127] = 1;
+    mutable layouts: [|layout|::NativeLayoutRecordRow; 1];
+    let native: |layout|::NativeLayoutCatalogResult = |layout|::decode_native_layouts(@bytes[..], 91, @mutable layouts[..]);
+    |support|::require_true(native.status == |codec|::CODEC_OK && native.record_count == 1 && native.next == 135);
+
+    // One operation-result place of packed record type 2.
+    bytes[135] = 1;
+    bytes[139] = 1;
+    bytes[147] = 6;
+    bytes[148] = 1;
+    bytes[156] = 2;
+    mutable locals: |homes|::Locals;
+    mutable empty_prefix: |homes|::FieldPath;
+    mutable parameters: [|inputs|::Input; 0];
+    mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 135 };
+
+    // Positive 1: Stage 2 self-named carrier succeeds in natural inventory (both modes) and declarations.
+    |support|::require_true(|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], false));
+    |support|::require_true(|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
+    |support|::require_true(|homes|::declarations(@bytes[..], @mutable cursor_position, @rows[..], @mutable locals, @mutable parameters[..]) && cursor_position.offset == bytes.length);
+    locals.slots[0].live = true;
+    |support|::require_true(|homes|::field_position(@locals, 1, @empty_prefix, 4, true) == 0);
+
+    // Positive 2: Rust Stage 1 anonymous carrier (`declaration_identity == 0`) still succeeds in declarations,
+    // while `natural_inventory(..., false)` still refuses it.
+    rows[1].header.declaration_identity = 0;
+    |support|::require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], false));
+    cursor_position.offset = 135;
+    |support|::require_true(|homes|::declarations(@bytes[..], @mutable cursor_position, @rows[..], @mutable locals, @mutable parameters[..]) && cursor_position.offset == bytes.length);
+
+    // Fail-closed negative 1: forged mismatched declaration_identity (`6 != 5`).
+    rows[1].header.declaration_identity = 6;
+    cursor_position.offset = 135;
+    |support|::require_true(!|homes|::declarations(@bytes[..], @mutable cursor_position, @rows[..], @mutable locals, @mutable parameters[..]));
+
+    // Fail-closed negative 2: zero identity with non-zero declaration_identity.
+    rows[1].header.identity = 0;
+    rows[1].header.declaration_identity = 5;
+    cursor_position.offset = 135;
+    |support|::require_true(!|homes|::declarations(@bytes[..], @mutable cursor_position, @rows[..], @mutable locals, @mutable parameters[..]));
+
+    // Fail-closed negative 3: same-width address carrier cannot satisfy u64 field.
+    rows[1].header.identity = 5;
+    rows[1].header.declaration_identity = 5;
+    bytes[88] = 3;
+    cursor_position.offset = 135;
+    |support|::require_true(!|homes|::declarations(@bytes[..], @mutable cursor_position, @rows[..], @mutable locals, @mutable parameters[..]));
+    bytes[88] = 2;
+
+    // Fail-closed negative 4: non-passive cleanup on primitive carrier is rejected.
+    rows[1].header.no_code_affine_cleanup = false;
+    cursor_position.offset = 135;
+    |support|::require_true(!|homes|::declarations(@bytes[..], @mutable cursor_position, @rows[..], @mutable locals, @mutable parameters[..]));
+    rows[1].header.no_code_affine_cleanup = true;
+
+    // Fail-closed negative 5: affine multiplicity on primitive carrier is rejected.
+    rows[1].header.multiplicity = 2;
+    cursor_position.offset = 135;
+    |support|::require_true(!|homes|::declarations(@bytes[..], @mutable cursor_position, @rows[..], @mutable locals, @mutable parameters[..]));
+}
+
+// Verify self-named inline scalar carriers across both flat sum arrays (`flat_fields`)
+// and shared record element views (`walk_view_fields`), plus fail-closed refusal
+// when the primitive carrier's `declaration_identity` does not match its `identity`.
+public machine test_self_named_inline_scalar_carrier_sum_array_and_record_view_twins()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    // Part A: `flat_fields` — record (id=4) holding `[Sum(id=2); 2]` (id=3),
+    // where Sum's case field has `i32` with self-named inline carrier (id=1).
+    mutable sum_array_bytes: [u8; 256];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    |support|::put_u32(@mutable writer, @mutable sum_array_bytes[..], 4u32);
+
+    // Row 0: TAG_PRIMITIVE_SCALAR i32 (type_id=1, identity=1, decl_id=1).
+    put_row_header(@mutable writer, @mutable sum_array_bytes[..], 1u64, 1u32, 1u32, 6u8);
+    |support|::put_u8(@mutable writer, @mutable sum_array_bytes[..], 2u8); // SCALAR_INTEGER
+    |support|::put_u8(@mutable writer, @mutable sum_array_bytes[..], 1u8); // INT_WIRE_SIGNED
+    |support|::put_u16(@mutable writer, @mutable sum_array_bytes[..], 32u16);
+
+    // Row 1: TAG_SUM (type_id=2, identity=2, decl_id=2), 1 case with 1 i32 field carrying inline_carrier=1.
+    put_row_header(@mutable writer, @mutable sum_array_bytes[..], 2u64, 2u32, 2u32, 3u8);
+    |support|::put_u32(@mutable writer, @mutable sum_array_bytes[..], 1u32); // case count
+    |support|::put_u32(@mutable writer, @mutable sum_array_bytes[..], 3u32); // case declaration_identity
+    |support|::put_u64(@mutable writer, @mutable sum_array_bytes[..], 1u64); // case id
+    |support|::put_u32(@mutable writer, @mutable sum_array_bytes[..], 3u32); // case identity
+    |support|::put_u32(@mutable writer, @mutable sum_array_bytes[..], 1u32); // field count
+    put_scalar_field(@mutable writer, @mutable sum_array_bytes[..], 1u64, 4u32, 4u32, 1u64, 1u8, 32u16);
+
+    // Row 2: TAG_FIXED_ARRAY (type_id=3, identity=3, decl_id=3), element=2, EXTENT_LITERAL=0, length=2.
+    put_row_header(@mutable writer, @mutable sum_array_bytes[..], 3u64, 3u32, 3u32, 2u8);
+    |support|::put_u64(@mutable writer, @mutable sum_array_bytes[..], 2u64);
+    |support|::put_u8(@mutable writer, @mutable sum_array_bytes[..], 0u8); // EXTENT_LITERAL
+    |support|::put_u64(@mutable writer, @mutable sum_array_bytes[..], 2u64);
+
+    // Row 3: TAG_RECORD_PACKED (type_id=4, identity=4, decl_id=4), 1 structural field of type_id=3.
+    put_row_header(@mutable writer, @mutable sum_array_bytes[..], 4u64, 4u32, 4u32, 1u8);
+    |support|::put_u32(@mutable writer, @mutable sum_array_bytes[..], 1u32);
+    |support|::put_u64(@mutable writer, @mutable sum_array_bytes[..], 1u64); // field_id
+    |support|::put_u32(@mutable writer, @mutable sum_array_bytes[..], 5u32); // field identity
+    |support|::put_u32(@mutable writer, @mutable sum_array_bytes[..], 5u32); // field decl_id
+    |support|::put_u8(@mutable writer, @mutable sum_array_bytes[..], 1u8); // relevant
+    |support|::put_u8(@mutable writer, @mutable sum_array_bytes[..], 0u8); // no inline carrier
+    |support|::put_u8(@mutable writer, @mutable sum_array_bytes[..], 2u8); // FieldType::Structural
+    |support|::put_u64(@mutable writer, @mutable sum_array_bytes[..], 3u64);
+
+    let sum_places_start: u64 = writer.offset;
+    put_place_op_result(@mutable writer, @mutable sum_array_bytes[..], 1u64, 1u64, 4u64);
+    let sum_total_end: u64 = writer.offset;
+    |support|::require_in_bounds(sum_places_start, sum_array_bytes.length);
+    |support|::require_in_bounds(sum_total_end, sum_array_bytes.length);
+
+    mutable sum_rows: [|catalog|::StructuralRow; 4];
+    mutable sum_paths: [|paths|::CanonicalStructuralSegment; 1];
+    mutable sum_names: [|prefix|::IdentitySlot; 8];
+    mutable sum_type_ids: [u64; 4];
+    let sum_decoded: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(
+        @sum_array_bytes[..sum_places_start],
+        0,
+        @mutable sum_rows[..],
+        @mutable sum_paths[..],
+        @mutable sum_names[..],
+        @mutable sum_type_ids[..]
+    );
+    |support|::require_true(sum_decoded.status == |codec|::CODEC_OK && sum_decoded.type_count == 4 && sum_decoded.next == sum_places_start);
+
+    mutable locals: |homes|::Locals;
+    mutable parameters: [|inputs|::Input; 0];
+    mutable decl_cursor: |cursor|::Cursor = |cursor|::Cursor { offset: sum_places_start };
+    |support|::require_true(|homes|::declarations(
+        @sum_array_bytes[..sum_total_end],
+        @mutable decl_cursor,
+        @sum_rows[..],
+        @mutable locals,
+        @mutable parameters[..]
+    ) && decl_cursor.offset == sum_total_end);
+
+    // Anonymous carrier also accepted for flat sum fields.
+    sum_rows[0].header.declaration_identity = 0;
+    decl_cursor.offset = sum_places_start;
+    |support|::require_true(|homes|::declarations(
+        @sum_array_bytes[..sum_total_end],
+        @mutable decl_cursor,
+        @sum_rows[..],
+        @mutable locals,
+        @mutable parameters[..]
+    ) && decl_cursor.offset == sum_total_end);
+
+    // Forged mismatched declaration_identity on flat sum carrier fails closed.
+    sum_rows[0].header.declaration_identity = 7;
+    decl_cursor.offset = sum_places_start;
+    |support|::require_true(!|homes|::declarations(
+        @sum_array_bytes[..sum_total_end],
+        @mutable decl_cursor,
+        @sum_rows[..],
+        @mutable locals,
+        @mutable parameters[..]
+    ));
+
+    // Part B: `walk_view_fields` — shared element view (id=3) over packed record (id=2)
+    // whose u64 field carries self-named inline scalar carrier (id=1).
+    mutable view_bytes: [u8; 192];
+    mutable view_writer: |wire|::WireWriter = |wire|::writer_new();
+    |support|::put_u32(@mutable view_writer, @mutable view_bytes[..], 3u32);
+
+    // Row 0: TAG_PRIMITIVE_SCALAR u64 (type_id=1, identity=1, decl_id=1).
+    put_row_header(@mutable view_writer, @mutable view_bytes[..], 1u64, 1u32, 1u32, 6u8);
+    |support|::put_u8(@mutable view_writer, @mutable view_bytes[..], 2u8); // SCALAR_INTEGER
+    |support|::put_u8(@mutable view_writer, @mutable view_bytes[..], 2u8); // INT_WIRE_UNSIGNED
+    |support|::put_u16(@mutable view_writer, @mutable view_bytes[..], 64u16);
+
+    // Row 1: TAG_RECORD_PACKED (type_id=2, identity=2, decl_id=2), 1 u64 field carrying inline_carrier=1.
+    put_row_header(@mutable view_writer, @mutable view_bytes[..], 2u64, 2u32, 2u32, 1u8);
+    |support|::put_u32(@mutable view_writer, @mutable view_bytes[..], 1u32);
+    put_scalar_field(@mutable view_writer, @mutable view_bytes[..], 1u64, 3u32, 3u32, 1u64, 2u8, 64u16);
+
+    // Row 2: TAG_ELEMENT_VIEW (type_id=3, identity=3, decl_id=3), target=2, shared borrow (access=2).
+    put_row_header(@mutable view_writer, @mutable view_bytes[..], 3u64, 3u32, 3u32, 8u8);
+    |support|::put_u64(@mutable view_writer, @mutable view_bytes[..], 2u64);
+    |support|::put_bool(@mutable view_writer, @mutable view_bytes[..], true); // has_target_access
+    |support|::put_u8(@mutable view_writer, @mutable view_bytes[..], 2u8); // TAG_ACCESS_SHARED_BORROW
+
+    let view_places_start: u64 = view_writer.offset;
+    put_place_op_result(@mutable view_writer, @mutable view_bytes[..], 1u64, 1u64, 3u64);
+    let view_total_end: u64 = view_writer.offset;
+    |support|::require_in_bounds(view_places_start, view_bytes.length);
+    |support|::require_in_bounds(view_total_end, view_bytes.length);
+
+    mutable view_rows: [|catalog|::StructuralRow; 3];
+    mutable view_scratch: CatalogScratch;
+    let view_decoded: |catalog|::CatalogResult = decode_catalog(@view_bytes[..view_places_start], 0, @mutable view_rows[..], @mutable view_scratch);
+    |support|::require_true(view_decoded.status == |codec|::CODEC_OK && view_decoded.type_count == 3 && view_decoded.next == view_places_start);
+
+    decl_cursor.offset = view_places_start;
+    |support|::require_true(|homes|::declarations(@view_bytes[..view_total_end], @mutable decl_cursor, @view_rows[..], @mutable locals, @mutable parameters[..])
+        && decl_cursor.offset == view_total_end && locals.view_field_count == 1);
+
+    // Anonymous carrier also accepted for view fields.
+    view_rows[0].header.declaration_identity = 0;
+    decl_cursor.offset = view_places_start;
+    |support|::require_true(|homes|::declarations(@view_bytes[..view_total_end], @mutable decl_cursor, @view_rows[..], @mutable locals, @mutable parameters[..])
+        && decl_cursor.offset == view_total_end && locals.view_field_count == 1);
+
+    // Forged mismatched declaration_identity on view field carrier fails closed.
+    view_rows[0].header.declaration_identity = 7;
+    decl_cursor.offset = view_places_start;
+    |support|::require_true(!|homes|::declarations(
+        @view_bytes[..view_total_end],
+        @mutable decl_cursor,
+        @view_rows[..],
+        @mutable locals,
+        @mutable parameters[..]
+    ));
+
+    machine put_row_header(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        type_id: u64,
+        identity: u32,
+        declaration_identity: u32,
+        shape_tag: u8
+    )
+        crashes? Trap
+    {
+        |support|::put_u8(writer, buffer, 0u8); // no quotient carrier
+        |support|::put_u64(writer, buffer, type_id);
+        |support|::put_u32(writer, buffer, identity);
+        |support|::put_u32(writer, buffer, declaration_identity);
+        |support|::put_u8(writer, buffer, 0u8); // owns_linear_claim
+        |support|::put_u8(writer, buffer, 1u8); // no_code_affine_cleanup
+        |support|::put_u8(writer, buffer, 1u8); // descriptor_cleanup
+        |support|::put_u8(writer, buffer, 0u8); // has_erased_lifetimes
+        |support|::put_u8(writer, buffer, 1u8); // MULTIPLICITY_UNRESTRICTED
+        |support|::put_u8(writer, buffer, 0u8); // has_nominal_cleanup
+        |support|::put_u8(writer, buffer, shape_tag);
+    }
+
+    machine put_scalar_field(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        field_id: u64,
+        identity: u32,
+        declaration_identity: u32,
+        carrier_id: u64,
+        int_sub_tag: u8,
+        width_bits: u16
+    )
+        crashes? Trap
+    {
+        |support|::put_u64(writer, buffer, field_id);
+        |support|::put_u32(writer, buffer, identity);
+        |support|::put_u32(writer, buffer, declaration_identity);
+        |support|::put_u8(writer, buffer, 1u8); // TAG_RELEVANCE_RELEVANT
+        |support|::put_u8(writer, buffer, 1u8); // has_inline_carrier
+        |support|::put_u64(writer, buffer, carrier_id);
+        |support|::put_u8(writer, buffer, 1u8); // FieldType::Scalar
+        |support|::put_u8(writer, buffer, 2u8); // SCALAR_INTEGER
+        |support|::put_u8(writer, buffer, int_sub_tag);
+        |support|::put_u16(writer, buffer, width_bits);
+    }
+
+    machine put_place_op_result(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        place_id: u64,
+        producer_op: u64,
+        storage_type: u64
+    )
+        crashes? Trap
+    {
+        |support|::put_u32(writer, buffer, 1u32);
+        |support|::put_u64(writer, buffer, place_id);
+        |support|::put_u8(writer, buffer, 6u8); // PLACE_OPERATION_RESULT
+        |support|::put_u64(writer, buffer, producer_op);
+        |support|::put_u64(writer, buffer, storage_type);
+    }
+}
