@@ -23,8 +23,8 @@ machine param_index_bound_holds(
         false -> {
             let index_slot: u64 = (idx_arg_val as u64) -| 1u64;
             let index_slot_interval: |cverdict|::Interval = |cverdict|::value_range_at(verdict, index_slot);
-            let index_is_constant: bool8 = idx_arg_val > 0u32 && index_slot < |cverdict|::MAX_CHECKED_VALUES && index_slot_interval.known && index_slot_interval.minimum == index_slot_interval.maximum
-                && index_slot_interval.minimum >= 0i128 && index_slot_interval.minimum <= 18446744073709551615i128;
+            let index_is_constant: bool8 = idx_arg_val > 0u32 && index_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && index_slot_interval.known
+                && index_slot_interval.minimum == index_slot_interval.maximum && index_slot_interval.minimum >= 0i128 && index_slot_interval.minimum <= 18446744073709551615i128;
             let has_constant_index: bool8 = bound.index_param == 0u32 || index_is_constant;
             let constant_index: u64 = match bound.index_param == 0u32 {
                 true -> bound.index_const,
@@ -72,7 +72,7 @@ machine param_index_bound_holds(
                                         true -> {
                                             let elem_v: u32 = |lowered_program|::args_at(program, element_argument_index);
                                             let eslot: u64 = (elem_v as u64) -| 1u64;
-                                            match elem_v > 0u32 && eslot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, eslot) {
+                                            match elem_v > 0u32 && eslot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, eslot) {
                                                 true ->
                                                     |lowered_program|::field_range_holds(
                                                         field_bound,
@@ -394,7 +394,7 @@ machine apply_param_index_bounds(
         let index_valid: bool8 = match bound.index_param != 0u32 {
             true -> |field_bounds|::root_param_local_of_val(program, index_val) == bound.index_param,
             false ->
-                index_val > 0u32 && index_slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, index_slot) && |cverdict|::value_range_at(
+                index_val > 0u32 && index_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, index_slot) && |cverdict|::value_range_at(
                     verdict,
                     index_slot
                 ).minimum == (bound.index_const as i128) && |cverdict|::value_range_at(verdict, index_slot).maximum == (bound.index_const as i128)

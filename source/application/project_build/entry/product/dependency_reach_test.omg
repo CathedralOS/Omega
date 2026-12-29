@@ -307,7 +307,7 @@ machine run_reach_test_with_scratch(
     let imported: u32 = frozen_declaration(@mutable program.types.publication, interface, |symbols|::KIND_STATE, "exit");
     let imported_id: u64 = imported as u64;
     expect(imported_id > 0u64);
-    expect(imported_id <= |types|::MAX_SYMBOLS);
+    expect(imported_id <= |types|::LOWERED_SYMBOL_HANDLE_LIMIT);
     expect(|types|::set_boundary_owner(@mutable program.types, imported_id - 1u64, interface));
     mutable ba0: |types|::BoundaryApplication = |types|::boundary_application_at(@program.types, 0);
     ba0.symbol = imported;
@@ -343,7 +343,7 @@ machine run_reach_test_with_scratch(
     program.native_binding_count = 0;
     let write_id: u64 = write as u64;
     expect(write_id > 0u64);
-    expect(write_id <= |types|::MAX_SYMBOLS);
+    expect(write_id <= |types|::LOWERED_SYMBOL_HANDLE_LIMIT);
     expect(|types|::set_boundary_owner(@mutable program.types, write_id - 1u64, service));
     expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, scratch) in |reach|::Result::Unbacked);
     graph.ceilings.count = 1;

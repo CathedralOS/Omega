@@ -36,7 +36,7 @@ machine scalar_range_extra_holds(
             let nat_a: |cp_shared|::CpInterval = |cp_shared|::cp_natural_carrier_bounds(facts, actual_type);
             let nat_p: |cp_shared|::CpInterval = |cp_shared|::cp_natural_carrier_bounds(facts, param_ty);
             let init_iv: |cp_shared|::CpInterval = |cp_shared|::cp_merge_interval(nat_a, nat_p.has_min, nat_p.min_val, nat_p.has_max, nat_p.max_val);
-            let with_verdict: |cp_shared|::CpInterval = match slot <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, slot - 1u64) {
+            let with_verdict: |cp_shared|::CpInterval = match slot <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, slot - 1u64) {
                 true -> {
                     let viv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, slot - 1u64);
                     |cp_shared|::cp_merge_interval(init_iv, true, viv.minimum, true, viv.maximum)
@@ -2781,7 +2781,7 @@ machine cp_float_range_holds(
     let outcome: bool8 = match !first_interval.known || slot == 0u64 || slot > program.insts.length {
         true -> false,
         false -> {
-            let init_v: |cverdict|::Interval = match slot <= |cverdict|::MAX_CHECKED_VALUES {
+            let init_v: |cverdict|::Interval = match slot <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                 true -> |cverdict|::value_range_at(verdict, slot - 1u64),
                 false -> |cverdict|::Interval { .. }
             };
@@ -2849,7 +2849,7 @@ machine cp_float_range_holds(
             true -> third_interval,
             false -> {
                 let expression_id: u64 = expr_id as u64;
-                match expression_id > 0u64 && expression_id <= |cverdict|::MAX_CHECKED_VALUES {
+                match expression_id > 0u64 && expression_id <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                     true -> |cverdict|::value_range_at(verdict, expression_id - 1u64),
                     false -> |cverdict|::Interval { .. }
                 }

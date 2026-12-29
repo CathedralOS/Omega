@@ -673,7 +673,7 @@ machine check_preconditions(
             _ -> {
                 let actual: u32 = |lowered_program|::args_at(program, argument);
                 let slot: u64 = match actual == 0 {
-                    true -> |cverdict|::MAX_CHECKED_VALUES,
+                    true -> |cverdict|::CHECKED_VALUE_HANDLE_LIMIT,
                     false -> (actual - 1) as u64
                 };
                 // A shared reference cannot supply write authority, even when
@@ -755,8 +755,11 @@ machine check_preconditions(
                                     minimum
                                 )),
                             false ->
-                                (slot < |cverdict|::MAX_CHECKED_VALUES && |integer_bounds|::within(|cverdict|::value_range_at(verdict, slot), minimum, maximum))
-                                    || |cp_shared|::scalar_range_via_call_or_mask(
+                                (slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |integer_bounds|::within(
+                                    |cverdict|::value_range_at(verdict, slot),
+                                    minimum,
+                                    maximum
+                                )) || |cp_shared|::scalar_range_via_call_or_mask(
                                     program,
                                     facts,
                                     workspace,
@@ -1905,7 +1908,7 @@ machine comparison_holds_direct(
                 false -> |difference|::DifferenceBound { .. }
             };
             let right_bound: |cverdict|::Interval = match right_value > 0u64 && |check_workspace|::inst_slot_in_window(workspace, right_value - 1u64)
-                    && right_value <= |cverdict|::MAX_CHECKED_VALUES {
+                    && right_value <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                 false -> |cverdict|::Interval { .. },
                 true ->
                     match eff_right_length {
@@ -1993,7 +1996,7 @@ machine comparison_holds_direct(
                     match relation in |lowered_program|::ParameterRelation::LessOrEqual {
                         true -> left_operand_less_or_equal_right,
                         false -> {
-                            let right_operand_positive: bool8 = sub_exact && sub_row.arg_b > 0u32 && (sub_row.arg_b as u64) <= |cverdict|::MAX_CHECKED_VALUES
+                            let right_operand_positive: bool8 = sub_exact && sub_row.arg_b > 0u32 && (sub_row.arg_b as u64) <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
                                 && |cverdict|::range_known_at(verdict, (sub_row.arg_b as u64) - 1u64) && |cverdict|::value_range_at(
                                 verdict,
                                 (sub_row.arg_b as u64) - 1u64
@@ -2062,7 +2065,8 @@ machine comparison_holds_direct(
         |lowered_types|::type_kind(@facts.pool, carrier) != |lowered_types|::TY_KIND_INT || (!is_signed_int && |lowered_types|::type_data_a(@facts.pool, carrier) != 0) || width == 0 || width > 64 ->
             false,
         left_length && right_length && carrier != |lowered_types|::TYPE_U64 -> false,
-        left_value == 0 || right_value == 0 || left_value > |cverdict|::MAX_CHECKED_VALUES || right_value > |cverdict|::MAX_CHECKED_VALUES -> false,
+        left_value == 0 || right_value == 0 || left_value > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT || right_value > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT ->
+            false,
         is_signed_int -> {
             let signed_carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, true);
             let first: |cverdict|::Interval = |cverdict|::value_range_at(verdict, left_value - 1u64);
@@ -2364,12 +2368,12 @@ machine unit_step_preserves_le(
             };
             let la_slot: u64 = (linst.arg_a as u64) -| 1u64;
             let lb_slot: u64 = (linst.arg_b as u64) -| 1u64;
-            let lb_unit: bool8 = linst.op == |lowered_program|::OP_ADD && linst.imm_u64 == 0u64 && linst.type_id == carrier && lb_slot < |cverdict|::MAX_CHECKED_VALUES
+            let lb_unit: bool8 = linst.op == |lowered_program|::OP_ADD && linst.imm_u64 == 0u64 && linst.type_id == carrier && lb_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
                 && |cverdict|::range_known_at(verdict, lb_slot) && |cverdict|::value_range_at(verdict, lb_slot).minimum >= 0i128 && |cverdict|::value_range_at(
                 verdict,
                 lb_slot
             ).maximum <= 1i128;
-            let la_unit: bool8 = linst.op == |lowered_program|::OP_ADD && linst.imm_u64 == 0u64 && linst.type_id == carrier && la_slot < |cverdict|::MAX_CHECKED_VALUES
+            let la_unit: bool8 = linst.op == |lowered_program|::OP_ADD && linst.imm_u64 == 0u64 && linst.type_id == carrier && la_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
                 && |cverdict|::range_known_at(verdict, la_slot) && |cverdict|::value_range_at(verdict, la_slot).minimum >= 0i128 && |cverdict|::value_range_at(
                 verdict,
                 la_slot
@@ -2749,7 +2753,7 @@ machine guarded_right_pred(
         false -> {
             let r_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, r_slot);
             let k_slot: u64 = (r_inst.arg_b as u64) -| 1u64;
-            let k_is_one: bool8 = r_inst.arg_b > 0u32 && k_slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, k_slot)
+            let k_is_one: bool8 = r_inst.arg_b > 0u32 && k_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, k_slot)
                 && |cverdict|::value_range_at(verdict, k_slot).minimum == 1i128 && |cverdict|::value_range_at(verdict, k_slot).maximum == 1i128;
             let r_base_op: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, r_inst.arg_a);
             match k_is_one && r_base_op.local != 0u32 {
@@ -2834,7 +2838,7 @@ machine div_below_target(
         false -> {
             let drow: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, ls);
             let dslot: u64 = (drow.arg_b as u64) -| 1u64;
-            let d_min: i128 = match drow.arg_b > 0u32 && dslot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, dslot) {
+            let d_min: i128 = match drow.arg_b > 0u32 && dslot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, dslot) {
                 true -> |cverdict|::value_range_at(verdict, dslot).minimum,
                 false -> 0i128
             };
@@ -2851,7 +2855,7 @@ machine div_below_target(
                 true -> {
                     let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, ns);
                     let kslot: u64 = (instruction.arg_b as u64) -| 1u64;
-                    let k_pos: bool8 = instruction.arg_b > 0u32 && kslot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, kslot)
+                    let k_pos: bool8 = instruction.arg_b > 0u32 && kslot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, kslot)
                         && |cverdict|::value_range_at(verdict, kslot).minimum >= 1i128;
                     let uloc: u32 = |branch_bounds|::stable_local(program, instruction.arg_a);
                     let u_le_r: bool8 = (!right_length && (instruction.arg_a == right || (uloc != |lowered_program|::LOCAL_NONE && uloc == rloc)))
@@ -3524,12 +3528,12 @@ machine div_at_most_right(
                     match strict {
                         false -> left_operand_less_or_equal_right,
                         true -> {
-                            let left_operand_positive: bool8 = division_left_operand > 0u32 && (division_left_operand as u64) <= |cverdict|::MAX_CHECKED_VALUES
+                            let left_operand_positive: bool8 = division_left_operand > 0u32 && (division_left_operand as u64) <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
                                 && |cverdict|::range_known_at(verdict, (division_left_operand as u64) - 1u64) && |cverdict|::value_range_at(
                                 verdict,
                                 (division_left_operand as u64) - 1u64
                             ).minimum >= 1i128;
-                            let right_operand_greater_or_equal_two: bool8 = row.arg_b > 0u32 && (row.arg_b as u64) <= |cverdict|::MAX_CHECKED_VALUES
+                            let right_operand_greater_or_equal_two: bool8 = row.arg_b > 0u32 && (row.arg_b as u64) <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
                                 && |cverdict|::range_known_at(verdict, (row.arg_b as u64) - 1u64) && |cverdict|::value_range_at(
                                 verdict,
                                 (row.arg_b as u64) - 1u64
@@ -3995,7 +3999,7 @@ machine same_window_bound(
     let right_local: u32 = |branch_bounds|::stable_local(program, right);
     let left_slot: u64 = left as u64;
     let right_slot: u64 = right as u64;
-    let same_const: bool8 = left_slot > 0u64 && right_slot > 0u64 && left_slot <= |cverdict|::MAX_CHECKED_VALUES && right_slot <= |cverdict|::MAX_CHECKED_VALUES
+    let same_const: bool8 = left_slot > 0u64 && right_slot > 0u64 && left_slot <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && right_slot <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
         && |cverdict|::range_known_at(verdict, left_slot - 1u64) && |cverdict|::range_known_at(verdict, right_slot - 1u64) && |cverdict|::value_range_at(
         verdict,
         left_slot - 1u64
@@ -4581,11 +4585,11 @@ machine extract_window_span(
             let end_value: u32 = win_inst.imm_u64 as u32;
             let start_slot: u64 = start_value as u64;
             let end_slot: u64 = end_value as u64;
-            let start_is_zero: bool8 = start_slot > 0u64 && start_slot <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(
+            let start_is_zero: bool8 = start_slot > 0u64 && start_slot <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(
                 verdict,
                 start_slot - 1u64
             ) && |cverdict|::value_range_at(verdict, start_slot - 1u64).minimum == 0i128 && |cverdict|::value_range_at(verdict, start_slot - 1u64).maximum == 0i128;
-            let both_const: bool8 = start_slot > 0u64 && end_slot > 0u64 && start_slot <= |cverdict|::MAX_CHECKED_VALUES && end_slot <= |cverdict|::MAX_CHECKED_VALUES
+            let both_const: bool8 = start_slot > 0u64 && end_slot > 0u64 && start_slot <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && end_slot <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
                 && |cverdict|::range_known_at(verdict, start_slot - 1u64) && |cverdict|::range_known_at(verdict, end_slot - 1u64) && |cverdict|::value_range_at(
                 verdict,
                 start_slot - 1u64
@@ -5187,7 +5191,7 @@ machine collection_length_range_holds(
                         maximum
                     ) || |cp_shared|::fixed_array_len_within(program, facts, span.value_id, minimum, maximum)),
                 span.kind == WIN_SPAN_VALUE ->
-                    span.value_id > 0u32 && (span.value_id as u64) <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(
+                    span.value_id > 0u32 && (span.value_id as u64) <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(
                         verdict,
                         (span.value_id as u64) - 1u64
                     ) && |integer_bounds|::within(|cverdict|::value_range_at(verdict, (span.value_id as u64) - 1u64), minimum, maximum),
@@ -5395,7 +5399,7 @@ machine branch_proves_diff_eq_const(
     ) -> bool8 {
         let sub_id: u64 = |branch_bounds|::unique_immutable_init(program, sub_val) as u64;
         let const_id: u64 = const_val as u64;
-        let const_eq: bool8 = const_id > 0u64 && const_id <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, const_id - 1u64)
+        let const_eq: bool8 = const_id > 0u64 && const_id <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, const_id - 1u64)
             && |cverdict|::value_range_at(verdict, const_id - 1u64).minimum == (expected as i128) && |cverdict|::value_range_at(verdict, const_id - 1u64).maximum == (expected as i128);
         sub_id > 0u64 && sub_id <= program.insts.length && |lowered_program|::insts_at(program, sub_id - 1u64).op == |lowered_program|::OP_SUB
             && |lowered_program|::insts_at(program, sub_id - 1u64).imm_u64 == 0u64 && const_eq && same_window_bound(
@@ -5555,14 +5559,14 @@ machine branch_proves_multiple(
     {
         let mod_id: u64 = |branch_bounds|::unique_immutable_init(program, mod_val) as u64;
         let zero_id: u64 = zero_val as u64;
-        let is_zero: bool8 = zero_id > 0u64 && zero_id <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, zero_id - 1u64)
+        let is_zero: bool8 = zero_id > 0u64 && zero_id <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, zero_id - 1u64)
             && |cverdict|::value_range_at(verdict, zero_id - 1u64).minimum == 0i128 && |cverdict|::value_range_at(verdict, zero_id - 1u64).maximum == 0i128;
         let outcome: bool8 = match !is_zero || mod_id == 0u64 || mod_id > program.insts.length || |lowered_program|::insts_at(program, mod_id - 1u64).op != |lowered_program|::OP_MOD {
             true -> false,
             false -> {
                 let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, mod_id - 1u64);
                 let div_id: u64 = instruction.arg_b as u64;
-                let div_iv: |cverdict|::Interval = match div_id > 0u64 && div_id <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(
+                let div_iv: |cverdict|::Interval = match div_id > 0u64 && div_id <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(
                         verdict,
                         div_id - 1u64
                     ) {
@@ -5652,7 +5656,7 @@ machine branch_tightens_collection_len(
         len_on_left: bool8
     ) -> |cverdict|::Interval {
         let constant_value_id: u64 = const_val as u64;
-        let outcome: |cverdict|::Interval = match constant_value_id == 0u64 || constant_value_id > |cverdict|::MAX_CHECKED_VALUES || !|cverdict|::range_known_at(
+        let outcome: |cverdict|::Interval = match constant_value_id == 0u64 || constant_value_id > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT || !|cverdict|::range_known_at(
                 verdict,
                 constant_value_id - 1u64
             ) {

@@ -319,7 +319,7 @@ machine upper_param_arg_range(
                     let interval: |cverdict|::Interval = match {
                         is_length && |check_workspace|::inst_slot_in_window(workspace, argument_slot) ->
                             |check_workspace|::collection_length_at(workspace, argument_slot),
-                        !is_length && argument_slot < |cverdict|::MAX_CHECKED_VALUES -> |cverdict|::value_range_at(verdict, argument_slot),
+                        !is_length && argument_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT -> |cverdict|::value_range_at(verdict, argument_slot),
                         _ -> |cverdict|::Interval { .. }
                     };
                     match {
@@ -576,7 +576,7 @@ machine call_bound_param_min(
                 false -> {
                     let argument_value: u64 = |lowered_program|::args_at(program, argument_position) as u64;
                     let argument_slot: u64 = argument_value -| 1u64;
-                    match argument_value == 0u64 || argument_slot >= |cverdict|::MAX_CHECKED_VALUES {
+                    match argument_value == 0u64 || argument_slot >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                         true -> 0i128,
                         false -> {
                             let argument_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, argument_slot);
@@ -640,7 +640,7 @@ machine call_result_lower_param_range(
                             false -> {
                                 let argument_value: u64 = |lowered_program|::args_at(program, argument_position) as u64;
                                 let argument_slot: u64 = argument_value -| 1u64;
-                                match argument_value == 0u64 || argument_slot >= |cverdict|::MAX_CHECKED_VALUES {
+                                match argument_value == 0u64 || argument_slot >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                                     true -> acc,
                                     false -> {
                                         let argument_slot_interval: |cverdict|::Interval = |cverdict|::value_range_at(verdict, argument_slot);
@@ -746,7 +746,7 @@ machine proves_result_lower_bound(
             false -> {
                 let bound: |lowered_program|::ResultLowerBound = |lowered_program|::result_lower_bounds_at(program, found);
                 let value: u64 = value_id as u64;
-                match value == 0u64 || value >(program.inst_count as u64) || value > program.insts.length || value > |cverdict|::MAX_CHECKED_VALUES
+                match value == 0u64 || value >(program.inst_count as u64) || value > program.insts.length || value > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
                         || owner_slot >= program.machines.length {
                     true -> false,
                     false -> {
@@ -893,7 +893,7 @@ machine proves_result_lower_bound(
         requires limit <= program.result_lower_bounds.length
     {
         let a_id: u64 = arm_val as u64;
-        let outcome: bool8 = match a_id == 0u64 || a_id > program.insts.length || a_id > |cverdict|::MAX_CHECKED_VALUES {
+        let outcome: bool8 = match a_id == 0u64 || a_id > program.insts.length || a_id > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
             true -> false,
             false -> {
                 let arm_iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, a_id - 1u64);
@@ -1214,7 +1214,7 @@ machine proves_result_lower_bound(
         val_id: u32
     ) -> bool8 {
         let vid: u64 = val_id as u64;
-        let outcome: bool8 = match vid == 0u64 || vid > |cverdict|::MAX_CHECKED_VALUES {
+        let outcome: bool8 = match vid == 0u64 || vid > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
             true -> false,
             false -> {
                 let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, vid - 1u64);
@@ -1759,7 +1759,7 @@ machine proves_result(
                 |lowered_program|::EntryRange::Unrestricted -> true,
                 |lowered_program|::EntryRange::Bounded { minimum, maximum } -> {
                     let value: u64 = value_id as u64;
-                    match value > 0 && value <= program.inst_count as u64 && value <= program.insts.length && value <= |cverdict|::MAX_CHECKED_VALUES {
+                    match value > 0 && value <= program.inst_count as u64 && value <= program.insts.length && value <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                         false -> false,
                         true -> {
                             // Boolean and float comparisons already have checked
@@ -1859,7 +1859,7 @@ machine proves_upper_param_bound(
 ) -> bool8 {
     let value: u64 = value_id as u64;
     let owner: u64 = (machine_id as u64) -| 1u64;
-    let outcome: bool8 = match value == 0u64 || value >(program.inst_count as u64) || value > program.insts.length || value > |cverdict|::MAX_CHECKED_VALUES
+    let outcome: bool8 = match value == 0u64 || value >(program.inst_count as u64) || value > program.insts.length || value > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
             || machine_id == 0u32 || owner >= program.machines.length {
         true -> false,
         false -> {
@@ -2187,7 +2187,7 @@ machine addend_at_most_offset(
     offset: u64
 ) -> bool8 {
     let entry_index: u64 = val_id as u64;
-    let outcome: bool8 = match entry_index > 0u64 && entry_index <= (program.inst_count as u64) && entry_index <= |cverdict|::MAX_CHECKED_VALUES {
+    let outcome: bool8 = match entry_index > 0u64 && entry_index <= (program.inst_count as u64) && entry_index <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
         false -> false,
         true -> {
             let interval: |cverdict|::Interval = |cverdict|::value_range_at(verdict, entry_index - 1u64);
@@ -2305,7 +2305,7 @@ machine proves_exact_param_offset_bound(
             limit_off: u64
         ) -> u64 {
             let wide_value_id: u64 = val as u64;
-            let outcome: u64 = match wide_value_id > 0u64 && wide_value_id <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(
+            let outcome: u64 = match wide_value_id > 0u64 && wide_value_id <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(
                     verdict,
                     wide_value_id - 1u64
                 ) {
@@ -2367,7 +2367,7 @@ machine proves_exact_param_offset_bound(
                 false -> exact_const_le(verdict, arg_val, limit_off),
                 true -> {
                     let argument_value_id: u64 = arg_val as u64;
-                    match argument_value_id > 0u64 && argument_value_id <= |cverdict|::MAX_CHECKED_VALUES {
+                    match argument_value_id > 0u64 && argument_value_id <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                         false -> limit_off +| 1u64,
                         true -> {
                             let second_interval: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, argument_value_id - 1u64);
@@ -3735,10 +3735,8 @@ machine proves_upper_param_sentinel_bound(
                 let rhs: u64 = row.arg_b as u64;
                 let exact_ok: bool8 = row.op == |lowered_program|::OP_SUB && row.imm_u64 == 0u64 && (effective_id - 1u64) < |cverdict|::exact_arithmetic_proved_len(verdict)
                     && |cverdict|::exact_arithmetic_proved_at(verdict, effective_id - 1u64);
-                let pos_rhs: bool8 = rhs > 0u64 && rhs <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, rhs - 1u64) && |cverdict|::value_range_at(
-                    verdict,
-                    rhs - 1u64
-                ).minimum >= 1i128;
+                let pos_rhs: bool8 = rhs > 0u64 && rhs <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, rhs - 1u64)
+                    && |cverdict|::value_range_at(verdict, rhs - 1u64).minimum >= 1i128;
                 let lhs_matches: bool8 = match is_length {
                     false -> stable_or_param_local(program, row.arg_a) == param_local,
                     true -> {
@@ -3925,7 +3923,7 @@ machine proves_upper_param_sentinel_bound(
                 let top: u64 = count - 1u64;
                 let current: u32 = stack[top];
                 let current_id: u64 = current as u64;
-                match current_id == 0u64 || current_id >(program.inst_count as u64) || current_id > program.insts.length || current_id > |cverdict|::MAX_CHECKED_VALUES {
+                match current_id == 0u64 || current_id >(program.inst_count as u64) || current_id > program.insts.length || current_id > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                     true -> false,
                     false -> {
                         let interval: |cverdict|::Interval = |cverdict|::value_range_at(verdict, current_id - 1u64);
@@ -4504,10 +4502,8 @@ machine proves_upper_param_field_bound(
                     true -> false,
                     false -> {
                         let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, uid - 1u64);
-                        let is_zero: bool8 = uid <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, uid - 1u64) && |cverdict|::value_range_at(
-                            verdict,
-                            uid - 1u64
-                        ).minimum == 0i128 && |cverdict|::value_range_at(verdict, uid - 1u64).maximum == 0i128;
+                        let is_zero: bool8 = uid <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, uid - 1u64)
+                            && |cverdict|::value_range_at(verdict, uid - 1u64).minimum == 0i128 && |cverdict|::value_range_at(verdict, uid - 1u64).maximum == 0i128;
                         let is_field: bool8 = is_param_field_read(program, effective_value, param_local, field_zero, field_inner_one);
                         let is_exact_sub: bool8 = instruction.op == |lowered_program|::OP_SUB && instruction.imm_u64 == 0u64 && instruction.type_id == ret_ty
                             && instruction.arg_a != 0u32 && (uid - 1u64) < |cverdict|::exact_arithmetic_proved_len(verdict) && |cverdict|::exact_arithmetic_proved_at(
@@ -4644,10 +4640,8 @@ machine proves_all_result_bool_guards(
         false -> |lowered_program|::MAX_RESULT_BOOL_GUARDS
     };
     let value_slot: u64 = (value_id as u64) -| 1u64;
-    let is_false: bool8 = value_id > 0u32 && value_slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, value_slot) && |cverdict|::value_range_at(
-        verdict,
-        value_slot
-    ).minimum == 0i128 && |cverdict|::value_range_at(verdict, value_slot).maximum == 0i128;
+    let is_false: bool8 = value_id > 0u32 && value_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, value_slot)
+        && |cverdict|::value_range_at(verdict, value_slot).minimum == 0i128 && |cverdict|::value_range_at(verdict, value_slot).maximum == 0i128;
     transition {
         machine_id == 0u32 || limit == 0u64 || is_false -> true,
         block_local_slot >= workspace.dominators.length -> false,
@@ -6137,7 +6131,7 @@ machine byte_write_preserves_mask(
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
     let right_operand_slot: u64 = (rhs_id as u64) -| 1u64;
-    let outcome: bool8 = match (required_mask & (~|byte_predicates|::BP_ALL_MASK)) != 0u8 || rhs_id == 0u32 || right_operand_slot >= |cverdict|::MAX_CHECKED_VALUES
+    let outcome: bool8 = match (required_mask & (~|byte_predicates|::BP_ALL_MASK)) != 0u8 || rhs_id == 0u32 || right_operand_slot >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
             || !|cverdict|::range_known_at(verdict, right_operand_slot) {
         true -> false,
         false -> {
@@ -6681,7 +6675,7 @@ machine proves_ensures_field_bounds(
                             true -> {
                                 let argument_id: u32 = |lowered_program|::args_at(program, first_argument_position);
                                 let argument_slot: u64 = (argument_id as u64) -| 1u64;
-                                match argument_id > 0u32 && argument_slot < |cverdict|::MAX_CHECKED_VALUES {
+                                match argument_id > 0u32 && argument_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                                     false -> false,
                                     true -> {
                                         let argument_slot_interval: |cverdict|::Interval = |cverdict|::value_range_at(verdict, argument_slot);
@@ -7278,11 +7272,11 @@ machine proves_ensures_field_bounds(
                     true -> {
                         let lhs_slot: u64 = (instruction.arg_a as u64) -| 1u64;
                         let right_operand_slot: u64 = (instruction.arg_b as u64) -| 1u64;
-                        let rhs_is_pos: bool8 = instruction.arg_b > 0u32 && right_operand_slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(
+                        let rhs_is_pos: bool8 = instruction.arg_b > 0u32 && right_operand_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(
                             verdict,
                             right_operand_slot
                         ) && |cverdict|::value_range_at(verdict, right_operand_slot).minimum >= 1i128;
-                        let lhs_is_pos: bool8 = instruction.arg_a > 0u32 && lhs_slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(
+                        let lhs_is_pos: bool8 = instruction.arg_a > 0u32 && lhs_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(
                             verdict,
                             lhs_slot
                         ) && |cverdict|::value_range_at(verdict, lhs_slot).minimum >= 1i128;
@@ -8601,7 +8595,7 @@ machine proves_ensures_field_bounds(
                                     }
                                 },
                                 false -> {
-                                    let is_false: bool8 = effective_value_id <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(
+                                    let is_false: bool8 = effective_value_id <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(
                                         verdict,
                                         effective_value_id - 1u64
                                     ) && |cverdict|::value_range_at(verdict, effective_value_id - 1u64).minimum == 0i128 && |cverdict|::value_range_at(
@@ -8667,7 +8661,7 @@ machine proves_ensures_field_bounds(
             let slot: u64 = (val as u64) -| 1u64;
             let by_inst: bool8 = val > 0u32 && slot < program.insts.length && |lowered_program|::insts_at(program, slot).op == |lowered_program|::OP_CONST_UINT
                 && |lowered_program|::insts_at(program, slot).imm_u64 == expected;
-            let by_range: bool8 = val > 0u32 && slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, slot) && |cverdict|::value_range_at(
+            let by_range: bool8 = val > 0u32 && slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, slot) && |cverdict|::value_range_at(
                 verdict,
                 slot
             ).minimum == (expected as i128) && |cverdict|::value_range_at(verdict, slot).maximum == (expected as i128);
@@ -8795,7 +8789,7 @@ machine proves_ensures_field_bounds(
                     match {
                         slot < program.insts.length && |lowered_program|::insts_at(program, slot).op == |lowered_program|::OP_CONST_UINT ->
                             |lowered_program|::insts_at(program, slot).imm_u64 as i128,
-                        slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, slot) && |cverdict|::value_range_at(verdict, slot).minimum == |cverdict|::value_range_at(verdict, slot).maximum && |cverdict|::value_range_at(verdict, slot).minimum >= 0i128 ->
+                        slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, slot) && |cverdict|::value_range_at(verdict, slot).minimum == |cverdict|::value_range_at(verdict, slot).maximum && |cverdict|::value_range_at(verdict, slot).minimum >= 0i128 ->
                             |cverdict|::value_range_at(verdict, slot).minimum,
                         _ -> -1i128
                     }
@@ -10023,7 +10017,7 @@ machine proves_ensures_field_bounds(
                 };
                 let leaf: u32 = walk_struct_fields(program, block_idx, after_index, @bound.suffix_offsets, 0u64, bound.suffix_depth);
                 let leaf_slot: u64 = (leaf as u64) -| 1u64;
-                match leaf == 0u32 || leaf_slot >= |cverdict|::MAX_CHECKED_VALUES {
+                match leaf == 0u32 || leaf_slot >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                     true -> false,
                     false ->
                         match bound.value_param != 0u32 {
@@ -10115,7 +10109,7 @@ machine proves_ensures_field_bounds(
                         match !bound.has_index {
                             true -> {
                                 let right_operand_slot: u64 = (right_operand as u64) -| 1u64;
-                                right_operand > 0u32 && right_operand_slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(
+                                right_operand > 0u32 && right_operand_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(
                                     verdict,
                                     right_operand_slot
                                 ) && |lowered_program|::field_range_holds(
@@ -10572,7 +10566,7 @@ machine proves_ensures_field_bounds(
                 endpoint: bound.endpoint,
                 ..
             };
-            value_id > 0u32 && slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, slot) && |lowered_program|::field_range_holds(
+            value_id > 0u32 && slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, slot) && |lowered_program|::field_range_holds(
                 fb,
                 |cverdict|::value_range_at(verdict, slot).minimum,
                 |cverdict|::value_range_at(verdict, slot).maximum
@@ -10605,7 +10599,7 @@ machine proves_ensures_field_bounds(
                 bound: |lowered_program|::EnsuresFieldBound
             ) -> bool8 {
                 let pslot: u64 = (peer_val as u64) -| 1u64;
-                let outcome: bool8 = match yes == no || peer_val == 0u32 || pslot >= |cverdict|::MAX_CHECKED_VALUES || !|cverdict|::range_known_at(
+                let outcome: bool8 = match yes == no || peer_val == 0u32 || pslot >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT || !|cverdict|::range_known_at(
                         verdict,
                         pslot
                     ) {
@@ -11957,7 +11951,7 @@ machine proves_variant_guarded(
                 false -> {
                     let argument_value: u32 = |lowered_program|::args_at(program, argument_position);
                     let arg_slot: u64 = (argument_value as u64) -| 1u64;
-                    match argument_value == 0u32 || arg_slot >= |cverdict|::MAX_CHECKED_VALUES || !|cverdict|::range_known_at(verdict, arg_slot) {
+                    match argument_value == 0u32 || arg_slot >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT || !|cverdict|::range_known_at(verdict, arg_slot) {
                         true -> false,
                         false -> {
                             let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, arg_slot);
@@ -12053,8 +12047,10 @@ machine proves_variant_guarded(
             target: i128
         ) -> bool8 {
             let slot: u64 = (val_id as u64) -| 1u64;
-            val_id > 0u32 && slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, slot) && |cverdict|::value_range_at(verdict, slot).minimum == target
-                && |cverdict|::value_range_at(verdict, slot).maximum == target
+            val_id > 0u32 && slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, slot) && |cverdict|::value_range_at(
+                verdict,
+                slot
+            ).minimum == target && |cverdict|::value_range_at(verdict, slot).maximum == target
         }
 
         machine scan_eq_dom(
@@ -12171,13 +12167,13 @@ machine proves_variant_guarded(
                                 endpoint: bound.endpoint,
                                 ..
                             };
-                            let direct_ok: bool8 = leaf_slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, leaf_slot)
+                            let direct_ok: bool8 = leaf_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, leaf_slot)
                                 && |lowered_program|::field_range_holds(
                                 fb,
                                 |cverdict|::value_range_at(verdict, leaf_slot).minimum,
                                 |cverdict|::value_range_at(verdict, leaf_slot).maximum
                             );
-                            let eff_ok: bool8 = !direct_ok && eff_leaf > 0u32 && eff_slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(
+                            let eff_ok: bool8 = !direct_ok && eff_leaf > 0u32 && eff_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(
                                 verdict,
                                 eff_slot
                             ) && |lowered_program|::field_range_holds(
@@ -12197,7 +12193,7 @@ machine proves_variant_guarded(
                                         program,
                                         leaf_imm
                                     ) == bound.value_param || stable_or_param_local(program, eff_leaf) == bound.value_param;
-                                    let by_const_dom: bool8 = !same_param && leaf_slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(
+                                    let by_const_dom: bool8 = !same_param && leaf_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(
                                         verdict,
                                         leaf_slot
                                     ) && |cverdict|::value_range_at(verdict, leaf_slot).minimum == |cverdict|::value_range_at(verdict, leaf_slot).maximum
@@ -12316,8 +12312,10 @@ machine proves_variant_guarded(
             val: u32
         ) -> bool8 {
             let vslot: u64 = (val as u64) -| 1u64;
-            val != 0u32 && vslot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, vslot) && |cverdict|::value_range_at(verdict, vslot).minimum == 0i128
-                && |cverdict|::value_range_at(verdict, vslot).maximum == 0i128
+            val != 0u32 && vslot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, vslot) && |cverdict|::value_range_at(
+                verdict,
+                vslot
+            ).minimum == 0i128 && |cverdict|::value_range_at(verdict, vslot).maximum == 0i128
         }
 
         machine scan_zero_sub_branch(
@@ -12883,7 +12881,7 @@ public machine call_result_sum_bound_range(
         is_length: bool8
     ) -> |cverdict|::Interval {
         let value_id: u64 = val as u64;
-        let outcome: |cverdict|::Interval = match value_id == 0u64 || value_id > |cverdict|::MAX_CHECKED_VALUES {
+        let outcome: |cverdict|::Interval = match value_id == 0u64 || value_id > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
             true -> |cverdict|::Interval { .. },
             false ->
                 match is_length {
@@ -13014,21 +13012,21 @@ machine match_window_sub_offset(
                                 false -> {
                                     let width_b: u64 = diff_row.arg_a as u64;
                                     let rem_id: u64 = diff_row.arg_b as u64;
-                                    let wb_iv: |cverdict|::Interval = match width_b > 0u64 && width_b <= |cverdict|::MAX_CHECKED_VALUES {
+                                    let wb_iv: |cverdict|::Interval = match width_b > 0u64 && width_b <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                                         true -> |cverdict|::value_range_at(verdict, width_b - 1u64),
                                         false -> |cverdict|::Interval { .. }
                                     };
-                                    let rem_iv: |cverdict|::Interval = match rem_id > 0u64 && rem_id <= |cverdict|::MAX_CHECKED_VALUES {
+                                    let rem_iv: |cverdict|::Interval = match rem_id > 0u64 && rem_id <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                                         true -> |cverdict|::value_range_at(verdict, rem_id - 1u64),
                                         false -> |cverdict|::Interval { .. }
                                     };
                                     let wa_id: u64 = add_row.arg_b as u64;
                                     let wl_id: u64 = add_row.arg_a as u64;
-                                    let wa_iv: |cverdict|::Interval = match wa_id > 0u64 && wa_id <= |cverdict|::MAX_CHECKED_VALUES {
+                                    let wa_iv: |cverdict|::Interval = match wa_id > 0u64 && wa_id <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                                         true -> |cverdict|::value_range_at(verdict, wa_id - 1u64),
                                         false -> |cverdict|::Interval { .. }
                                     };
-                                    let wl_iv: |cverdict|::Interval = match wl_id > 0u64 && wl_id <= |cverdict|::MAX_CHECKED_VALUES {
+                                    let wl_iv: |cverdict|::Interval = match wl_id > 0u64 && wl_id <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                                         true -> |cverdict|::value_range_at(verdict, wl_id - 1u64),
                                         false -> |cverdict|::Interval { .. }
                                     };
@@ -13133,7 +13131,7 @@ machine window_sub_le_param(
             false -> {
                 let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, first_initializer_id - 1u64);
                 let bid: u64 = instruction.arg_b as u64;
-                let biv: |cverdict|::Interval = match bid > 0u64 && bid <= |cverdict|::MAX_CHECKED_VALUES {
+                let biv: |cverdict|::Interval = match bid > 0u64 && bid <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                     true -> |cverdict|::value_range_at(verdict, bid - 1u64),
                     false -> |cverdict|::Interval { .. }
                 };

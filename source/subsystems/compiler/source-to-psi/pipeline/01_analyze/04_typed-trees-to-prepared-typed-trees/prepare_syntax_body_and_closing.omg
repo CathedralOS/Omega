@@ -545,7 +545,7 @@ public machine close_applications(
         index: u64,
         prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
     )
-        requires cursor < |prepared_syntax_side_table|::MAX_SPECS && index <= |prepared_syntax_side_table|::MAX_SPEC_ARGS
+        requires cursor < |prepared_syntax_side_table|::MAX_SPECS && index <= |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT
     {
         let caller: u32 = |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, cursor);
         match index == 0 && caller > 0u32 && (caller as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && |prepared_syntax_side_table|::open_call_index_ready(prepared) {
@@ -600,8 +600,8 @@ public machine close_applications(
         index: u64,
         prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
     )
-        requires cursor < |prepared_syntax_side_table|::MAX_SPECS && index <= |prepared_syntax_side_table|::MAX_SPEC_ARGS
-        terminates by |prepared_syntax_side_table|::MAX_SPEC_ARGS - index
+        requires cursor < |prepared_syntax_side_table|::MAX_SPECS && index <= |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT
+        terminates by |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT - index
     {
         match {
             !|prepared_syntax_side_table|::is_ok(prepared) || index >= (prepared.open_count as u64) -> {},
@@ -770,7 +770,7 @@ machine caller_type(
     {
         let outcome: bool8 = match {
             remaining == 0 -> true,
-            index >= |prepared_syntax_side_table|::MAX_SPEC_ARGS || index >= specs.type_args.length || index >= (specs.type_args_count as u64) -> false,
+            index >= |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT || index >= specs.type_args.length || index >= (specs.type_args_count as u64) -> false,
             _ -> {
                 let arg_symbol: u32 = |prepared_syntax_side_table|::spec_type_args_get(specs, index);
                 let arg_slot: u64 = arg_symbol as u64;

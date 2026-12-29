@@ -829,7 +829,7 @@ machine establishes_path(
                                         true -> false,
                                         false -> {
                                             let arg_val: u64 = |lowered_program|::args_at(program, arg_pos) as u64;
-                                            match arg_val == 0u64 || arg_val > |checks|::MAX_CHECKED_VALUES || !|checks|::range_known_at(
+                                            match arg_val == 0u64 || arg_val > |checks|::CHECKED_VALUE_HANDLE_LIMIT || !|checks|::range_known_at(
                                                     verdict,
                                                     arg_val - 1u64
                                                 ) {
@@ -1183,7 +1183,7 @@ machine equal_values(
     let left: u64 = first as u64;
     let right: u64 = second as u64;
     let outcome: bool8 = match {
-        left == 0 || right == 0 || left > program.insts.length || right > program.insts.length || left > |checks|::MAX_CHECKED_VALUES || right > |checks|::MAX_CHECKED_VALUES ->
+        left == 0 || right == 0 || left > program.insts.length || right > program.insts.length || left > |checks|::CHECKED_VALUE_HANDLE_LIMIT || right > |checks|::CHECKED_VALUE_HANDLE_LIMIT ->
             false,
         _ -> {
             let original: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, left - 1);
@@ -1580,7 +1580,7 @@ machine ordered_relation_holds(
                                 false -> 0u32
                             };
                             let value_slot: u64 = (value as u64) -| 1u64;
-                            let zero_le_unsigned: bool8 = child_type != 0u32 && unsigned_carrier(pool, child_type) && value_slot < |checks|::MAX_CHECKED_VALUES
+                            let zero_le_unsigned: bool8 = child_type != 0u32 && unsigned_carrier(pool, child_type) && value_slot < |checks|::CHECKED_VALUE_HANDLE_LIMIT
                                 && |checks|::range_known_at(verdict, value_slot) && |checks|::value_range_at(verdict, value_slot).known && |checks|::value_range_at(
                                 verdict,
                                 value_slot
@@ -2060,7 +2060,7 @@ machine ordered_pair(
         verdict: @|checks|::CheckedProgramVerdict
     ) -> bool8 {
         let vslot: u64 = (val_id as u64) -| 1u64;
-        let is_zero: bool8 = val_id != 0u32 && vslot < |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, vslot) && |checks|::value_range_at(
+        let is_zero: bool8 = val_id != 0u32 && vslot < |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, vslot) && |checks|::value_range_at(
             verdict,
             vslot
         ).known && |checks|::value_range_at(verdict, vslot).minimum >= 0i128 && |checks|::value_range_at(verdict, vslot).maximum <= 0i128;
@@ -2473,7 +2473,7 @@ machine ordered_pair(
         verdict: @|checks|::CheckedProgramVerdict
     ) -> bool8 {
         let vslot: u64 = (val_id as u64) -| 1u64;
-        let is_zero: bool8 = val_id != 0u32 && vslot < |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, vslot) && |checks|::value_range_at(
+        let is_zero: bool8 = val_id != 0u32 && vslot < |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, vslot) && |checks|::value_range_at(
             verdict,
             vslot
         ).known && |checks|::value_range_at(verdict, vslot).minimum >= 0i128 && |checks|::value_range_at(verdict, vslot).maximum <= 0i128;
@@ -2608,7 +2608,7 @@ machine proves(
     verdict: @|checks|::CheckedProgramVerdict
 ) -> bool8 {
     let outcome: bool8 = match {
-        bound.depth == 0 || bound.depth > bound.offsets.length || value == 0 || value > |checks|::MAX_CHECKED_VALUES -> false,
+        bound.depth == 0 || bound.depth > bound.offsets.length || value == 0 || value > |checks|::CHECKED_VALUE_HANDLE_LIMIT -> false,
         bound.multiple != 0 ->
             !bound.upper && !bound.lower && !bound.strict && bound.sufficient_case == 0 && proves_multiple(bound.multiple, value, masks, bits, inst_base),
         _ -> proves_interval(bound, |checks|::value_range_at(verdict, value - 1))
@@ -2700,7 +2700,7 @@ public machine payload_established(
     let variant: u64 = inst.imm_u64;
     let outcome: bool8 = match {
         remaining == 0 -> true,
-        remaining > program.field_bounds.length || variant == 0 || variant > |types|::MAX_SYMBOLS -> false,
+        remaining > program.field_bounds.length || variant == 0 || variant > |types|::LOWERED_SYMBOL_HANDLE_LIMIT -> false,
         remaining == program.field_bound_count && |lowered_program|::field_bound_index_ready(program) -> {
             let owner: u32 = |types|::variant_owner_at(facts, variant - 1);
             scan_indexed(
@@ -2824,7 +2824,7 @@ machine restored_case(
         false -> false,
         true -> {
             let variant: u64 = instruction.imm_u64;
-            match variant > 0 && variant <= |types|::MAX_SYMBOLS && store.imm_u64 < (instruction.arg_b as u64) {
+            match variant > 0 && variant <= |types|::LOWERED_SYMBOL_HANDLE_LIMIT && store.imm_u64 < (instruction.arg_b as u64) {
                 false -> false,
                 true -> {
                     let owner: u32 = |types|::variant_owner_at(facts, variant - 1);
@@ -2925,8 +2925,8 @@ machine ordered_values(
     right: u64,
     verdict: @|checks|::CheckedProgramVerdict
 ) -> bool8 {
-    let outcome: bool8 = match left > 0 && right > 0 && left <= program.insts.length && right <= program.insts.length && left <= |checks|::MAX_CHECKED_VALUES
-            && right <= |checks|::MAX_CHECKED_VALUES {
+    let outcome: bool8 = match left > 0 && right > 0 && left <= program.insts.length && right <= program.insts.length && left <= |checks|::CHECKED_VALUE_HANDLE_LIMIT
+            && right <= |checks|::CHECKED_VALUE_HANDLE_LIMIT {
         false -> false,
         true -> {
             let first: |checks|::Interval = |checks|::value_range_at(verdict, left - 1);
@@ -2968,7 +2968,7 @@ machine payload_proves(
             let slot: u64 = (value as u64) -| 1;
             match {
                 value == 0 || value >= id -> false,
-                sibling == 0 -> slot < |checks|::MAX_CHECKED_VALUES && proves_interval(bound, |checks|::value_range_at(verdict, slot)),
+                sibling == 0 -> slot < |checks|::CHECKED_VALUE_HANDLE_LIMIT && proves_interval(bound, |checks|::value_range_at(verdict, slot)),
                 bound.lower || bound.upper || second >= end || second >= program.args.length || second >= program.arg_count -> false,
                 _ -> {
                     let other: u32 = match store.op == |lowered_program|::OP_FIELD_WRITE && store.imm_u64 == sibling -| 1 {

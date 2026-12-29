@@ -95,7 +95,7 @@ machine exact_singleton(
     id: u32
 ) -> SingletonConst {
     let index: u64 = id as u64;
-    let outcome: SingletonConst = match index > 0u64 && index <= |checks|::MAX_CHECKED_VALUES {
+    let outcome: SingletonConst = match index > 0u64 && index <= |checks|::CHECKED_VALUE_HANDLE_LIMIT {
         false -> SingletonConst { .. },
         true -> {
             let range: |checks|::Interval = |checks|::value_range_at(verdict, index - 1u64);
@@ -303,7 +303,7 @@ machine operand_with_mode(
     follow_local_init: bool8
 ) -> Operand {
     let index: u64 = id as u64;
-    let outcome: Operand = match index > 0 && index <= program.inst_count as u64 && index <= program.insts.length && index <= |checks|::MAX_CHECKED_VALUES {
+    let outcome: Operand = match index > 0 && index <= program.inst_count as u64 && index <= program.insts.length && index <= |checks|::CHECKED_VALUE_HANDLE_LIMIT {
         false -> Operand { .. },
         true -> {
             let slot: u64 = index - 1;
@@ -1237,7 +1237,7 @@ public machine payload_case(
 ) -> u32 {
     let subject: u64 = read.arg_a as u64;
     let outcome: u32 = match {
-        read.imm_u64 == 0 || read.imm_u64 > |types|::MAX_SYMBOLS || subject == 0 || subject > program.insts.length -> 0,
+        read.imm_u64 == 0 || read.imm_u64 > |types|::LOWERED_SYMBOL_HANDLE_LIMIT || subject == 0 || subject > program.insts.length -> 0,
         _ -> {
             let scalar_copy: bool8 = |types|::is_boolean_type(@facts.pool, read.type_id as u32) || (read.type_id >= |types|::TYPE_U8 && read.type_id <= |types|::TYPE_I64);
             match stable_subject(program, facts, branches, positive, negative, subject, unmodified, false, scalar_copy) && case_matches_dominator(
@@ -1386,7 +1386,7 @@ public machine payload_case(
     ) -> bool8 {
         let subject: u64 = read.arg_a as u64;
         let outcome: bool8 = match {
-            read.imm_u64 == 0 || read.imm_u64 > |types|::MAX_SYMBOLS || subject == 0 || subject > program.insts.length -> false,
+            read.imm_u64 == 0 || read.imm_u64 > |types|::LOWERED_SYMBOL_HANDLE_LIMIT || subject == 0 || subject > program.insts.length -> false,
             tested(program, facts, branches, negative, read.arg_a, read.imm_u64, negative.limit) -> false,
             tested(program, facts, branches, positive, read.arg_a, read.imm_u64, positive.limit) -> true,
             _ -> {

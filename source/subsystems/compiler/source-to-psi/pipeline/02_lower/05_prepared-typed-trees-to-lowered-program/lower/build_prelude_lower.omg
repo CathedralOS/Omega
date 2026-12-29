@@ -334,7 +334,7 @@ public machine ensure_prelude_stub(
         _ -> {
             let symbol_id: u32 = |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, spec_slot);
             let symbol_slot: u64 = (symbol_id -| 1u32) as u64;
-            match !is_synthetic_build_prelude_machine(resolved, prepared, symbol_id) || symbol_slot >= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS {
+            match !is_synthetic_build_prelude_machine(resolved, prepared, symbol_id) || symbol_slot >= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT {
                 true -> {},
                 false -> {
                     let signature_type: u32 = |typed_syntax_side_table|::sym_types_get(typed, symbol_slot);

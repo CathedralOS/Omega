@@ -893,7 +893,7 @@ machine param_field_bound_holds(
         false -> {
             let ctor_leaf: u32 = walk_ctor_leaf(program, block_idx, workspace, arg_val, @bound.offsets, bound.depth);
             let leaf_slot: u64 = (ctor_leaf as u64) -| 1u64;
-            let via_ctor: bool8 = match !bound.is_length && ctor_leaf != |lowered_program|::VALUE_NONE && leaf_slot < |cverdict|::MAX_CHECKED_VALUES
+            let via_ctor: bool8 = match !bound.is_length && ctor_leaf != |lowered_program|::VALUE_NONE && leaf_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
                     && leaf_slot < program.insts.length {
                 true -> {
                     let range_value: |cverdict|::Interval = narrow_ctor_leaf_range(

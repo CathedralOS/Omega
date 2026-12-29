@@ -22,7 +22,7 @@ machine apply_param_domain_bounds(
     param_sym: u32,
     param_slot: u64
 )
-    requires slot < 4294967294u64 && param_slot < |lowered_types|::MAX_SYMBOLS
+    requires slot < 4294967294u64 && param_slot < |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT
 {
     let domain_symbol: u32 = |lowered_types|::binding_domain_at(facts, param_slot);
     match domain_symbol > 0u32 {
@@ -152,7 +152,7 @@ machine init_local_states(
             };
             let parameter_symbol: u32 = |lowered_program|::locals_at(program, slot).sym_id;
             let parameter_slot: u64 = (parameter_symbol as u64) -| 1u64;
-            match |cverdict|::is_ok(verdict) && |lowered_program|::locals_at(program, slot).is_param && parameter_symbol > 0u32 && parameter_slot < |lowered_types|::MAX_SYMBOLS {
+            match |cverdict|::is_ok(verdict) && |lowered_program|::locals_at(program, slot).is_param && parameter_symbol > 0u32 && parameter_slot < |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
                 true -> apply_param_domain_bounds(program, facts, states, verdict, machine_idx, slot, width, parameter_symbol, parameter_slot),
                 false -> {}
             };

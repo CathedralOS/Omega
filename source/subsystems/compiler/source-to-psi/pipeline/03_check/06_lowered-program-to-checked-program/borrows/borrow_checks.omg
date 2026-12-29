@@ -183,7 +183,7 @@ machine exact_u64_index(
         value_id: u32
     ) -> ConstIndex {
         let wide: u64 = value_id as u64;
-        let outcome: ConstIndex = match wide > 0u64 && wide <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, wide - 1u64) {
+        let outcome: ConstIndex = match wide > 0u64 && wide <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, wide - 1u64) {
             false -> ConstIndex { known: false, value: 0u64 },
             true -> {
                 let interval: |cverdict|::Interval = |cverdict|::value_range_at(verdict, wide - 1u64);
@@ -211,7 +211,7 @@ machine distinct_indices(
     let const_distinct: bool8 = left_const.known && right_const.known && left_const.value != right_const.value;
     let first_wide: u64 = first_index as u64;
     let second_wide: u64 = second_index as u64;
-    let range_distinct: bool8 = match first_wide > 0u64 && second_wide > 0u64 && first_wide <= |cverdict|::MAX_CHECKED_VALUES && second_wide <= |cverdict|::MAX_CHECKED_VALUES
+    let range_distinct: bool8 = match first_wide > 0u64 && second_wide > 0u64 && first_wide <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && second_wide <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
             && |cverdict|::range_known_at(verdict, first_wide - 1u64) && |cverdict|::range_known_at(verdict, second_wide - 1u64) {
         false -> false,
         true -> {

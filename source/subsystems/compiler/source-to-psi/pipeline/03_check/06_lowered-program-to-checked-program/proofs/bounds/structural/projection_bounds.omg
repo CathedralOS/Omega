@@ -2582,7 +2582,10 @@ public machine guarded_field_length(
             let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, field_value_id - 1);
             let amount: u64 = instruction.arg_b as u64;
             match instruction.op == |lowered_program|::OP_SUB && instruction.type_id == |types|::TYPE_U64 && amount > 0 && amount < field_value_id
-                    && amount <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, amount - 1) && |checks|::value_range_at(verdict, amount - 1).minimum > 0i128 {
+                    && amount <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, amount - 1) && |checks|::value_range_at(
+                    verdict,
+                    amount - 1
+                ).minimum > 0i128 {
                 true -> |bounds|::unique_immutable_init(program, instruction.arg_a),
                 false -> 0u32
             }

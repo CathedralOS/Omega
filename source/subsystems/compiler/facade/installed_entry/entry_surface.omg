@@ -349,6 +349,51 @@ machine encode_with_params_small(
     )
 }
 
+machine sum_parameter_text_bytes(
+    row: @|methods|::Method,
+    index: u64,
+    total: u64
+) -> u64
+    requires index <= row.parameters.length
+    terminates by row.parameters.length - index
+{
+    let outcome: u64 = match index == row.parameters.length || index >= row.parameter_count {
+        true -> total,
+        false -> sum_parameter_text_bytes(row, index + 1u64, total +| |text|::text(@row.parameters[index]).length)
+    };
+    outcome
+}
+
+machine required_provider_pool_bytes(
+    path: @[u8],
+    application: @[u8],
+    calling: @|text|::Receiver,
+    entries: @|methods|::Entries
+) -> u64
+    requires entries.count == 2
+{
+    // Exact upper bound on interned provider name bytes across the two entry methods and 4 receivers.
+    let method_zero: u64 = |text|::text(@entries.items[0].requirement).length +| |text|::text(@entries.items[0].result).length +| sum_parameter_text_bytes(
+        @entries.items[0],
+        0u64,
+        0u64
+    );
+    let method_one: u64 = |text|::text(@entries.items[1].requirement).length +| |text|::text(@entries.items[1].result).length +| sum_parameter_text_bytes(
+        @entries.items[1],
+        0u64,
+        0u64
+    );
+    let owner_zero_len: u64 = |text|::text(@entries.items[0].owner).length;
+    let owner_one_len: u64 = |text|::text(@entries.items[1].owner).length;
+    let receiver_bytes: u64 = path.length +| application.length +| |text|::text(@calling.argument).length +| |text|::text(@calling.application).length +| 7u64 +| (owner_zero_len *| 2u64) +| (owner_one_len *| 2u64) +| 32u64;
+    let total: u64 = method_zero +| method_one +| receiver_bytes;
+    let outcome: u64 = match total > SURFACE_POOL_SMALL {
+        true -> total,
+        false -> SURFACE_POOL_SMALL
+    };
+    outcome
+}
+
 machine encode_with_params_large(
     path: @[u8],
     application: @[u8],
@@ -361,16 +406,23 @@ machine encode_with_params_large(
     requires entries.count == 2 && physical_parameter_count <= parameter_slots.length
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u64 = match |dynamic_buffer|::allocate_zeroed::<u64>(|identities|::MAX_PROVIDER_IDENTITIES) {
+    // 2 methods (req + result + params) + 4 receivers (2 names each) + 1 policy argument = 13 + parameter_slots.length.
+    let needed_ids: u64 = parameter_slots.length +| 16u64;
+    let id_capacity: u64 = match needed_ids > SURFACE_IDS_SMALL {
+        true -> needed_ids,
+        false -> SURFACE_IDS_SMALL
+    };
+    let pool_capacity: u64 = required_provider_pool_bytes(path, application, calling, entries);
+    let outcome: u64 = match |dynamic_buffer|::allocate_zeroed::<u64>(id_capacity) {
         |dynamic_buffer|::CreateOutcome::Failed -> 0u64,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as starts_raw } -> {
-            match |dynamic_buffer|::allocate_zeroed::<u64>(|identities|::MAX_PROVIDER_IDENTITIES) {
+            match |dynamic_buffer|::allocate_zeroed::<u64>(id_capacity) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u64>(move starts_raw);
                     0u64
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as lens_raw } -> {
-                    match |dynamic_buffer|::allocate_zeroed::<u8>(|identities|::MAX_PROVIDER_POOL_BYTES) {
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(pool_capacity) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<u64>(move lens_raw);
                             |dynamic_buffer|::release::<u64>(move starts_raw);

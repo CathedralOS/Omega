@@ -14,7 +14,7 @@ use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 
 // One-based specialization IDs and argument spans have u32 carriers.
 public const MAX_SPECS: u64 = 4294967295u64;
-public const MAX_SPEC_ARGS: u64 = 4294967295u64;
+public const SPEC_ARG_U32_LIMIT: u64 = 4294967295u64;
 const INITIAL_HASH_BUCKETS: u64 = 1024u64;
 
 public const SPEC_NONE: u32 = 0u32;
@@ -2067,7 +2067,7 @@ machine spec_type_args_match(
     const_vals: @[u64],
     offset: u64
 ) -> bool8
-    requires arg_start <= MAX_SPEC_ARGS && query_args.length <= MAX_SPEC_ARGS - arg_start && offset <= query_args.length
+    requires arg_start <= SPEC_ARG_U32_LIMIT && query_args.length <= SPEC_ARG_U32_LIMIT - arg_start && offset <= query_args.length
     terminates by query_args.length - offset
 {
     let stored_type_args: @[u32] = |dynamic_buffer|::as_slice::<u32>(@stored.type_args);
@@ -2088,7 +2088,7 @@ machine spec_type_args_match(
         const_vals: @[u64],
         offset: u64
     ) -> bool8
-        requires arg_start <= MAX_SPEC_ARGS && query_args.length <= MAX_SPEC_ARGS - arg_start && offset <= query_args.length
+        requires arg_start <= SPEC_ARG_U32_LIMIT && query_args.length <= SPEC_ARG_U32_LIMIT - arg_start && offset <= query_args.length
         terminates by query_args.length - offset
     {
         let outcome: bool8 = match offset < query_args.length {
@@ -2133,7 +2133,7 @@ machine copy_spec_type_args(
     const_vals: @[u64],
     offset: u64
 )
-    requires arg_start <= MAX_SPEC_ARGS && query_args.length <= MAX_SPEC_ARGS - arg_start && offset <= query_args.length
+    requires arg_start <= SPEC_ARG_U32_LIMIT && query_args.length <= SPEC_ARG_U32_LIMIT - arg_start && offset <= query_args.length
     terminates by query_args.length - offset
 {
     let stored_type_args: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stored.type_args);
@@ -2154,7 +2154,7 @@ machine copy_spec_type_args(
         const_vals: @[u64],
         offset: u64
     )
-        requires arg_start <= MAX_SPEC_ARGS && query_args.length <= MAX_SPEC_ARGS - arg_start && offset <= query_args.length
+        requires arg_start <= SPEC_ARG_U32_LIMIT && query_args.length <= SPEC_ARG_U32_LIMIT - arg_start && offset <= query_args.length
         terminates by query_args.length - offset
     {
         match offset < query_args.length {
@@ -2273,7 +2273,7 @@ machine find_application(
             false -> false,
             true -> {
                 let start: u64 = argument_starts[slot] as u64;
-                match start <= MAX_SPEC_ARGS && type_args.length <= MAX_SPEC_ARGS - start {
+                match start <= SPEC_ARG_U32_LIMIT && type_args.length <= SPEC_ARG_U32_LIMIT - start {
                     true -> spec_type_args_match(specs, start, type_args, structures, has_const, const_vals, 0u64),
                     false -> false
                 }
@@ -2458,7 +2458,7 @@ public machine register_specialization(
         _ -> {
             let slot: u64 = prepared.specs.count as u64;
             let argument_base: u64 = prepared.specs.type_args_count as u64;
-            match slot < MAX_SPECS && argument_base <= MAX_SPEC_ARGS && type_args.length <= MAX_SPEC_ARGS - argument_base {
+            match slot < MAX_SPECS && argument_base <= SPEC_ARG_U32_LIMIT && type_args.length <= SPEC_ARG_U32_LIMIT - argument_base {
                 false -> {
                     record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, template_symbol);
                     SPEC_NONE
@@ -3101,7 +3101,7 @@ public machine rebuild_open_call_index(
         limit: u64
     )
         reaches |virtual_memory|::OsPageMemory
-        requires slot <= limit && limit <= MAX_SPEC_ARGS
+        requires slot <= limit && limit <= SPEC_ARG_U32_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -3130,7 +3130,7 @@ public machine append_open_call(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = prepared.open_count as u64;
-    let outcome: bool8 = match slot < MAX_SPEC_ARGS {
+    let outcome: bool8 = match slot < SPEC_ARG_U32_LIMIT {
         false -> false,
         true -> {
             match |dynamic_buffer|::ensure_len_zeroed_in_place::<OpenCall>(@mutable prepared.open_calls, slot + 1u64) {

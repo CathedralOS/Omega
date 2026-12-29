@@ -547,7 +547,7 @@ public machine expect_stage06_last_range(
     expect_stage06_ok(workspace, source_text);
     let instruction_count: u64 = workspace.lowered.inst_count as u64;
     |test_helpers|::require_true(instruction_count > 0);
-    |test_helpers|::require_true(instruction_count <= |checked_verdict|::MAX_CHECKED_VALUES);
+    |test_helpers|::require_true(instruction_count <= |checked_verdict|::CHECKED_VALUE_HANDLE_LIMIT);
     let range: |checked_verdict|::Interval = |checked_verdict|::value_range_at(@workspace.verdict, instruction_count - 1);
     |test_helpers|::require_true(range.known && range.minimum == expected_low && range.maximum == expected_high);
 }

@@ -221,10 +221,8 @@ machine subtracts_unsigned_quotient(
         false -> {
             let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (rhs - 1u32) as u64);
             let divisor_ok: bool8 = row.op == |lowered_program|::OP_DIV && row.imm_u64 == 0u64 && row.type_id == inst.type_id && row.arg_b > 0u32
-                && (row.arg_b as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, (row.arg_b as u64) - 1u64) && |checks|::value_range_at(
-                verdict,
-                (row.arg_b as u64) - 1u64
-            ).minimum >= 1i128;
+                && (row.arg_b as u64) <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, (row.arg_b as u64) - 1u64)
+                && |checks|::value_range_at(verdict, (row.arg_b as u64) - 1u64).minimum >= 1i128;
             divisor_ok && same_sub_expr(program, facts, history, row.arg_a, inst.arg_a)
         }
     };
@@ -254,7 +252,7 @@ public machine tighten_by_branch(
         val: u32
     ) -> |checks|::Interval {
         let value_id: u64 = val as u64;
-        let outcome: |checks|::Interval = match value_id > 0u64 && value_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+        let outcome: |checks|::Interval = match value_id > 0u64 && value_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
                 verdict,
                 value_id - 1u64
             ) {
@@ -892,8 +890,10 @@ machine direct_value_at_most_upper(
         false -> {
             let immutable_initializer: u32 = |bounds|::unique_immutable_init(program, value);
             let slot: u64 = value_id - 1u64;
-            let zero_range: bool8 = slot < |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, slot) && |checks|::value_range_at(verdict, slot).minimum == 0i128
-                && |checks|::value_range_at(verdict, slot).maximum == 0i128;
+            let zero_range: bool8 = slot < |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, slot) && |checks|::value_range_at(
+                verdict,
+                slot
+            ).minimum == 0i128 && |checks|::value_range_at(verdict, slot).maximum == 0i128;
             let zero_value: bool8 = zero_range || is_zero_const(program, value) || is_zero_const(program, immutable_initializer);
             let exact_match: bool8 = matches_scalar_upper(program, value, upper_raw, upper_init, upper_local) || same_sub_expr(
                 program,
@@ -2043,7 +2043,7 @@ machine branch_proves_structural_le(
                 false -> {
                     let hrow: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, hid - 1u64);
                     let right_operand_one: bool8 = hrow.op == |lowered_program|::OP_SUB && hrow.type_id == inst.type_id && hrow.imm_u64 == 0u64
-                        && hrow.arg_b > 0u32 && (hrow.arg_b as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                        && hrow.arg_b > 0u32 && (hrow.arg_b as u64) <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
                         verdict,
                         (hrow.arg_b as u64) - 1u64
                     ) && |checks|::value_range_at(verdict, (hrow.arg_b as u64) - 1u64).minimum == 1i128 && |checks|::value_range_at(
@@ -2187,12 +2187,10 @@ machine midpoint_or_sum_sub_ordered(
             true -> false,
             false -> {
                 let hrow: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, hid - 1u64);
-                let div_by_two: bool8 = hrow.type_id == carrier && ((hrow.op == |lowered_program|::OP_DIV && hrow.arg_b > 0u32 && (hrow.arg_b as u64) <= |checks|::MAX_CHECKED_VALUES
+                let div_by_two: bool8 = hrow.type_id == carrier && ((hrow.op == |lowered_program|::OP_DIV && hrow.arg_b > 0u32 && (hrow.arg_b as u64) <= |checks|::CHECKED_VALUE_HANDLE_LIMIT
                     && |checks|::range_known_at(verdict, (hrow.arg_b as u64) - 1u64) && |checks|::value_range_at(verdict, (hrow.arg_b as u64) - 1u64).minimum >= 2i128)
-                    || (hrow.op == |lowered_program|::OP_SHR && hrow.arg_b > 0u32 && (hrow.arg_b as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
-                    verdict,
-                    (hrow.arg_b as u64) - 1u64
-                ) && |checks|::value_range_at(verdict, (hrow.arg_b as u64) - 1u64).minimum >= 1i128));
+                    || (hrow.op == |lowered_program|::OP_SHR && hrow.arg_b > 0u32 && (hrow.arg_b as u64) <= |checks|::CHECKED_VALUE_HANDLE_LIMIT
+                    && |checks|::range_known_at(verdict, (hrow.arg_b as u64) - 1u64) && |checks|::value_range_at(verdict, (hrow.arg_b as u64) - 1u64).minimum >= 1i128));
                 let sub_id: u64 = match div_by_two {
                     true -> |bounds|::unique_immutable_init(program, hrow.arg_a) as u64,
                     false -> 0u64
@@ -2212,8 +2210,10 @@ machine midpoint_or_sum_sub_ordered(
                             second_instruction.arg_b,
                             lo_val
                         );
-                        let subtraction_result_positive: bool8 = sub_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, sub_id - 1u64)
-                            && |checks|::value_range_at(verdict, sub_id - 1u64).minimum >= 1i128;
+                        let subtraction_result_positive: bool8 = sub_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
+                            verdict,
+                            sub_id - 1u64
+                        ) && |checks|::value_range_at(verdict, sub_id - 1u64).minimum >= 1i128;
                         let lo_lt_hi: bool8 = match subtraction_result_positive {
                             true -> true,
                             false -> {

@@ -104,7 +104,7 @@ public machine complete_stored_fields(
                             |typed_syntax_side_table|::pool_data_b_get(@typed.pool, slot) as u64,
                             |typed_syntax_side_table|::pool_data_c_get(@typed.pool, slot) as u64
                         ));
-                        match eligible && owner > 0 && owner <= resolved.symbol_count && (owner as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS
+                        match eligible && owner > 0 && owner <= resolved.symbol_count && (owner as u64) <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT
                                 && |typed_syntax_side_table|::data_parameters_get(typed, (owner - 1) as u64).arguments > 0 && |typed_syntax_side_table|::valid_data_application(
                                 typed,
                                 receiver
@@ -161,7 +161,7 @@ public machine complete_stored_fields(
         let slot: u64 = (member as u64) -| 1;
         match {
             member == |resolved_syntax_side_table|::SYMBOL_NONE || !|typed_syntax_side_table|::is_ok(typed) -> {},
-            remaining == 0 || slot >= |resolved_syntax_side_table|::MAX_SYMBOLS || slot >= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS ->
+            remaining == 0 || slot >= |resolved_syntax_side_table|::MAX_SYMBOLS || slot >= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT ->
                 |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, member, receiver),
             _ -> {
                 // Generic parameters and nested declarations store nothing here.

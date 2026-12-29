@@ -422,8 +422,8 @@ public machine extend_typed_side_table(
     let limit: u64 = resolved.symbol_count as u64;
     let kinds: @[u8] = |resolved_syntax_side_table|::symbol_kind_slice(resolved);
     let names: @[u32] = |resolved_syntax_side_table|::symbol_name_slice(resolved);
-    match first <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS && limit <= kinds.length
-            && limit <= names.length && |typed_syntax_side_table|::ensure_symbol_len(typed, limit) {
+    match first <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT
+            && limit <= kinds.length && limit <= names.length && |typed_syntax_side_table|::ensure_symbol_len(typed, limit) {
         true -> {
             // A dependency can introduce installed operations after initial typing.
             typed.sealed_primitives = resolved.primitives.sealed_primitives;
@@ -451,7 +451,7 @@ public machine extend_typed_side_table(
     )
         requires slot <= limit
             && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
-            && limit <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS
+            && limit <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT
             && limit <= kinds.length
             && limit <= names.length
         terminates by limit - slot
@@ -618,7 +618,7 @@ public machine get_sym_type(
         true -> |typed_syntax_side_table|::TYPE_NONE,
         false -> {
             let slot: u64 = (sym_id - 1u32) as u64;
-            match slot < |typed_syntax_side_table|::MAX_TYPED_SYMBOLS {
+            match slot < |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT {
                 true -> |typed_syntax_side_table|::sym_types_get(typed, slot),
                 false -> |typed_syntax_side_table|::TYPE_NONE
             }
@@ -636,7 +636,7 @@ public machine set_sym_type(
         true -> {},
         false -> {
             let slot: u64 = (sym_id - 1u32) as u64;
-            match slot < |typed_syntax_side_table|::MAX_TYPED_SYMBOLS {
+            match slot < |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT {
                 true -> {
                     |typed_syntax_side_table|::sym_types_set(typed, slot, type_id);
                 },
@@ -1919,7 +1919,7 @@ public machine unit_variant_argument_ok(
         |typed_syntax_side_table|::type_kind(@typed.pool, carrier) != |typed_syntax_side_table|::TY_KIND_DATA -> false,
         kind == |typed_syntax_side_table|::TY_KIND_DATA -> {
             let sym: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, argument);
-            sym > 0u32 && (sym as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS && |typed_syntax_side_table|::variant_owner_get(
+            sym > 0u32 && (sym as u64) <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT && |typed_syntax_side_table|::variant_owner_get(
                 typed,
                 (sym - 1u32) as u64
             ) != 0u32 && |typed_syntax_side_table|::variant_arity_get(typed, (sym - 1u32) as u64) == 0u32 && |resolved_syntax_side_table|::find_child_by_decl_and_kind(
@@ -1964,7 +1964,7 @@ machine value_argument_carrier_ok(
         kind == |typed_syntax_side_table|::TY_KIND_UNIT -> true,
         kind == |typed_syntax_side_table|::TY_KIND_DATA -> {
             let sym: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, argument);
-            match sym > 0u32 && (sym as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS && |typed_syntax_side_table|::variant_owner_get(
+            match sym > 0u32 && (sym as u64) <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT && |typed_syntax_side_table|::variant_owner_get(
                     typed,
                     (sym - 1u32) as u64
                 ) != 0u32 {
@@ -3109,7 +3109,7 @@ public machine type_type_alias(
                                         false -> {}
                                     };
                                     bind_callable(resolved, definition.expansion, target_type, alias_sym, false, definition.name.source_span.span, typed);
-                                    match alias_sym > 0 && (alias_sym as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS {
+                                    match alias_sym > 0 && (alias_sym as u64) <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT {
                                         true -> {
                                             let target: u32 = scalar_alias_target(tables, resolved, definition, target_type, typed);
                                             let providers: |implementation_values|::AliasTargets = |implementation_values|::alias_targets(
@@ -3253,7 +3253,7 @@ public machine type_domain_declaration(
         }
     );
     match {
-        symbol == 0 || (symbol as u64) > |typed_syntax_side_table|::MAX_TYPED_SYMBOLS ->
+        symbol == 0 || (symbol as u64) > |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, 0, 0),
         status != 0u8 ->
             |typed_syntax_side_table|::record_refusal(
@@ -4080,7 +4080,7 @@ public machine type_data_definition(
                             |resolved_syntax_side_table|::KIND_VARIANT
                         );
                         set_sym_type(typed, variant_symbol, data_ty);
-                        match variant_symbol > 0 && (variant_symbol as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS {
+                        match variant_symbol > 0 && (variant_symbol as u64) <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT {
                             true -> {
                                 let variant_slot: u64 = (variant_symbol - 1) as u64;
                                 |typed_syntax_side_table|::variant_owner_set(typed, variant_slot, data_sym);

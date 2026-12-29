@@ -86,7 +86,7 @@ machine set_type_if_absent(
     ty: u32
 ) {
     let slot: u64 = (sym -| 1u32) as u64;
-    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && ty != |typed_syntax_side_table|::TYPE_NONE && slot < |typed_syntax_side_table|::MAX_TYPED_SYMBOLS
+    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && ty != |typed_syntax_side_table|::TYPE_NONE && slot < |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT
             && |typed_syntax_side_table|::sym_types_get(typed, slot) == |typed_syntax_side_table|::TYPE_NONE {
         true -> {
             |typed_syntax_side_table|::sym_types_set(typed, slot, ty);
@@ -114,7 +114,7 @@ machine lookup_root_type(
 ) -> u32 {
     let symbol_id: u32 = lookup_root_symbol(resolved, name_text, |resolved_syntax_side_table|::NS_TYPE);
     let slot: u64 = (symbol_id -| 1u32) as u64;
-    transition symbol_id != |resolved_syntax_side_table|::SYMBOL_NONE && slot < |typed_syntax_side_table|::MAX_TYPED_SYMBOLS {
+    transition symbol_id != |resolved_syntax_side_table|::SYMBOL_NONE && slot < |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT {
         true -> |typed_syntax_side_table|::sym_types_get(typed, slot),
         false -> |typed_syntax_side_table|::TYPE_NONE
     }
@@ -325,7 +325,7 @@ machine seed_prelude_data_lifetimes(
     let prelude_flags: @[bool8] = |resolved_syntax_side_table|::build_prelude_data_slice(resolved);
     let kinds: @[u8] = |resolved_syntax_side_table|::symbol_kind_slice(resolved);
     let lifetime_counts: @[u32] = |resolved_syntax_side_table|::data_lifetime_count_slice(resolved);
-    transition limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS && limit <= kinds.length {
+    transition limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT && limit <= kinds.length {
         false -> {},
         true -> walk(prelude_flags, kinds, lifetime_counts, typed, 0u64, limit)
     }
@@ -340,7 +340,7 @@ machine seed_prelude_data_lifetimes(
     )
         requires slot <= limit
             && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
-            && limit <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS
+            && limit <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT
             && limit <= kinds.length
         terminates by limit - slot
     {
@@ -372,7 +372,7 @@ machine seed_prelude_variants(
     let declaration_indices: @[u32] = |resolved_syntax_side_table|::symbol_decl_index_slice(resolved);
     let parents: @[u32] = |resolved_syntax_side_table|::symbol_parent_slice(resolved);
     let prelude_flags: @[bool8] = |resolved_syntax_side_table|::build_prelude_data_slice(resolved);
-    transition limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS && limit <= kinds.length
+    transition limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT && limit <= kinds.length
             && limit <= declaration_indices.length && limit <= parents.length {
         false -> {},
         true -> walk(resolved, kinds, declaration_indices, parents, prelude_flags, typed, 0u64, limit)
@@ -390,7 +390,7 @@ machine seed_prelude_variants(
     )
         requires slot <= limit
             && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
-            && limit <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS
+            && limit <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT
             && limit <= kinds.length
             && limit <= decl_indices.length
             && limit <= parents.length
@@ -469,7 +469,7 @@ machine target_type(
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> u32 {
     let slot: u64 = (resolved.build_target -| 1u32) as u64;
-    transition resolved.build_target != |resolved_syntax_side_table|::SYMBOL_NONE && slot < |typed_syntax_side_table|::MAX_TYPED_SYMBOLS {
+    transition resolved.build_target != |resolved_syntax_side_table|::SYMBOL_NONE && slot < |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT {
         true -> |typed_syntax_side_table|::sym_types_get(typed, slot),
         false -> |typed_syntax_side_table|::TYPE_NONE
     }
@@ -1113,12 +1113,12 @@ machine seed_payload_type(
     let slot: u64 = (field -| 1u32) as u64;
     match {
         field == |resolved_syntax_side_table|::SYMBOL_NONE -> {},
-        slot >= |resolved_syntax_side_table|::MAX_SYMBOLS || slot >= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS ->
+        slot >= |resolved_syntax_side_table|::MAX_SYMBOLS || slot >= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, field, 0),
         _ -> {
             let parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, slot);
             let variant_slot: u64 = (parent -| 1u32) as u64;
-            match parent != |resolved_syntax_side_table|::SYMBOL_NONE && variant_slot < |typed_syntax_side_table|::MAX_TYPED_SYMBOLS {
+            match parent != |resolved_syntax_side_table|::SYMBOL_NONE && variant_slot < |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT {
                 false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, field, 0),
                 true -> {
                     let arity: u32 = |typed_syntax_side_table|::variant_arity_get(typed, variant_slot);

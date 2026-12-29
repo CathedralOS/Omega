@@ -404,8 +404,8 @@ machine call_bool_guard_difference_bound(
     ) -> bool8 {
         let step_id: u64 = step as u64;
         let local: u32 = |bounds|::stable_local(program, argument);
-        let outcome: bool8 = match step_id == 0u64 || step_id > |checks|::MAX_CHECKED_VALUES || argument == 0u32 || (value != argument && (local == 0u32
-                || local != |bounds|::stable_local(program, value))) {
+        let outcome: bool8 = match step_id == 0u64 || step_id > |checks|::CHECKED_VALUE_HANDLE_LIMIT || argument == 0u32 || (value != argument
+                && (local == 0u32 || local != |bounds|::stable_local(program, value))) {
             true -> false,
             false -> {
                 let distance: |checks|::Interval = |checks|::value_range_at(verdict, step_id - 1u64);
@@ -557,7 +557,7 @@ machine call_bool_guard_difference_bound(
         let u_slot: u64 = (arg_u as u64) -| 1u64;
         let u_range: |checks|::Interval = match {
             u_op.range.known -> u_op.range,
-            !param_is_length && arg_u > 0u32 && u_slot < |checks|::MAX_CHECKED_VALUES -> |checks|::value_range_at(verdict, u_slot),
+            !param_is_length && arg_u > 0u32 && u_slot < |checks|::CHECKED_VALUE_HANDLE_LIMIT -> |checks|::value_range_at(verdict, u_slot),
             _ -> |checks|::Interval { .. }
         };
         let upper_ok: bool8 = u_op.float_kind == |bounds|::FLOAT_NONE && u_op.delta == 0i128 && (want_upper_local == 0u32 || (u_op.local == want_upper_local
@@ -1991,10 +1991,8 @@ machine is_zero_uint_val(
     let by_const: bool8 = slot > 0u64 && slot <= program.insts.length && |lowered_program|::insts_at(program, slot - 1u64).op == |lowered_program|::OP_CONST_UINT
         && |lowered_program|::insts_at(program, slot - 1u64).imm_u64 == 0u64;
     let val_slot: u64 = value as u64;
-    let by_range: bool8 = val_slot > 0u64 && val_slot <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, val_slot - 1u64) && |checks|::value_range_at(
-        verdict,
-        val_slot - 1u64
-    ).minimum == 0i128 && |checks|::value_range_at(verdict, val_slot - 1u64).maximum == 0i128;
+    let by_range: bool8 = val_slot > 0u64 && val_slot <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, val_slot - 1u64)
+        && |checks|::value_range_at(verdict, val_slot - 1u64).minimum == 0i128 && |checks|::value_range_at(verdict, val_slot - 1u64).maximum == 0i128;
     by_const || by_range
 }
 
@@ -4003,7 +4001,7 @@ machine contracted_sub_upper_bound(
                     false -> DifferenceBound { .. },
                     true -> {
                         let uid: u64 = instruction.arg_a as u64;
-                        let urange: |checks|::Interval = match uid > 0u64 && uid <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                        let urange: |checks|::Interval = match uid > 0u64 && uid <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
                                 verdict,
                                 uid - 1u64
                             ) {

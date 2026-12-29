@@ -159,7 +159,7 @@ machine check_arg_list(
                 let owner_symbol: u32 = |lowered_types|::type_data_a(@facts.pool, record_type);
                 let schema: |lowered_program|::SourceRecord = match inst.op == |lowered_program|::OP_CASE_INIT {
                     true ->
-                        match inst.imm_u64 > 0u64 && inst.imm_u64 <= |lowered_types|::MAX_SYMBOLS {
+                        match inst.imm_u64 > 0u64 && inst.imm_u64 <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
                             true -> |lowered_program|::payload_for(program, owner_symbol, inst.imm_u64 as u32),
                             false -> |lowered_program|::SourceRecord::Absent
                         },
@@ -213,7 +213,7 @@ machine check_arg_list(
                 let value: u32 = |lowered_program|::args_at(program, at);
                 |ssa|::check_ssa_use(value, inst_id, block, machine_idx, block_idx, false, workspace, verdict);
                 let slot: u64 = (value as u64) -| 1;
-                match consumes && |cverdict|::is_ok(verdict) && slot < |lowered_program|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES {
+                match consumes && |cverdict|::is_ok(verdict) && slot < |lowered_program|::MAX_LOWERED_INSTS && slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                     true -> {
                         let shared: bool8 = formal_is_shared_reference(program, facts, inst, offset);
                         // A shared parameter may read through an exclusive reference
@@ -268,7 +268,7 @@ machine transfer_value(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires slot < |lowered_program|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES && block_local < 4294967294u64
+    requires slot < |lowered_program|::MAX_LOWERED_INSTS && slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && block_local < 4294967294u64
 {
     let source: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
     let kind: u8 = |lowered_types|::type_kind(@facts.pool, source.type_id as u32);
@@ -447,7 +447,7 @@ machine transfer_value(
         workspace: @mutable |check_workspace|::MachineCheckWorkspace,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     )
-        requires slot < |lowered_program|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES && block < 4294967294u64
+        requires slot < |lowered_program|::MAX_LOWERED_INSTS && slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && block < 4294967294u64
     {
         match position == 0 {
             true -> |cverdict|::set_moved_into_local(verdict, slot, instruction),
@@ -861,7 +861,7 @@ machine transfer_value(
         let owner_sym: u32 = |lowered_types|::type_data_a(@facts.pool, owner_type_id);
         let outcome: |lowered_program|::SourceRecord = match {
             variant == 0u64 -> |lowered_program|::record_for(program, owner_sym),
-            variant <= |lowered_types|::MAX_SYMBOLS && |lowered_types|::case_matches_subject(facts, variant as u32, owner_type_id) ->
+            variant <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && |lowered_types|::case_matches_subject(facts, variant as u32, owner_type_id) ->
                 |lowered_program|::payload_for(program, owner_sym, variant as u32),
             _ -> |lowered_program|::SourceRecord::Absent
         };

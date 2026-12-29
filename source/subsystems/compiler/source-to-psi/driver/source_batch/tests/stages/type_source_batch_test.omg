@@ -132,12 +132,12 @@ public machine test_typed_table_reuse_clears_declaration_policies()
     |types|::init_typed_side_table(@mutable typed);
     |test_helpers|::require_true(typed.initialized);
     check_empty(@typed, 0);
-    check_empty(@typed, |types|::MAX_TYPED_SYMBOLS - 1);
+    check_empty(@typed, |types|::TYPED_SYMBOL_HANDLE_LIMIT - 1);
     dirty(@mutable typed, 0);
-    dirty(@mutable typed, |types|::MAX_TYPED_SYMBOLS - 1);
+    dirty(@mutable typed, |types|::TYPED_SYMBOL_HANDLE_LIMIT - 1);
     |types|::init_typed_side_table(@mutable typed);
     check_empty(@typed, 0);
-    check_empty(@typed, |types|::MAX_TYPED_SYMBOLS - 1);
+    check_empty(@typed, |types|::TYPED_SYMBOL_HANDLE_LIMIT - 1);
 
     |types|::typed_syntax_side_table_release(move typed);
 
@@ -145,7 +145,7 @@ public machine test_typed_table_reuse_clears_declaration_policies()
         typed: @mutable |types|::TypedSyntaxSideTable,
         slot: u64
     )
-        requires slot < |types|::MAX_TYPED_SYMBOLS
+        requires slot < |types|::TYPED_SYMBOL_HANDLE_LIMIT
     {
         mutable updated_entry_0: |types|::PolicyOperator = |types|::policy_operators_get(typed, slot);
         updated_entry_0.owner = 1;
@@ -167,7 +167,7 @@ public machine test_typed_table_reuse_clears_declaration_policies()
         slot: u64
     )
         crashes? Trap
-        requires slot < |types|::MAX_TYPED_SYMBOLS
+        requires slot < |types|::TYPED_SYMBOL_HANDLE_LIMIT
     {
         |test_helpers|::require_true(|types|::policy_operators_get(typed, slot).owner == 0);
         |test_helpers|::require_true(|types|::policy_operators_get(typed, slot).right_owner == 0);
@@ -441,17 +441,17 @@ public machine test_type_shared_aliases_and_independent_roots()
     let first: u32 = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0);
     let second: u32 = |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 0);
     |test_helpers|::require_true(first > 0);
-    |test_helpers|::require_true((first as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    |test_helpers|::require_true((first as u64) <= |types|::TYPED_SYMBOL_HANDLE_LIMIT);
     |test_helpers|::require_true(second > 0);
-    |test_helpers|::require_true((second as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    |test_helpers|::require_true((second as u64) <= |types|::TYPED_SYMBOL_HANDLE_LIMIT);
     |test_helpers|::require_true(|types|::sym_types_get(@typed, (first - 1) as u64) == |types|::TYPE_U32);
     |test_helpers|::require_true(|types|::sym_types_get(@typed, (second - 1) as u64) == |types|::TYPE_U64);
     let field_value: u32 = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 1);
     let group: u32 = |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 1);
     |test_helpers|::require_true(field_value > 0);
-    |test_helpers|::require_true((field_value as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    |test_helpers|::require_true((field_value as u64) <= |types|::TYPED_SYMBOL_HANDLE_LIMIT);
     |test_helpers|::require_true(group > 0);
-    |test_helpers|::require_true((group as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    |test_helpers|::require_true((group as u64) <= |types|::TYPED_SYMBOL_HANDLE_LIMIT);
     |test_helpers|::require_true(|types|::type_kind(@typed.pool, |types|::sym_types_get(@typed, (field_value - 1) as u64)) == |types|::TY_KIND_MACHINE);
     |test_helpers|::require_true(|types|::type_kind(@typed.pool, |types|::sym_types_get(@typed, (group - 1) as u64)) == |types|::TY_KIND_MACHINE);
     |test_helpers|::require_true(|resolved_table|::machine_name_spans_get(@symbols, (field_value - 1) as u64).source_id == 0);
@@ -1348,11 +1348,11 @@ public machine test_runtime_callable_uses_keep_the_alias_ceiling()
     let via: u32 = child(@workspace.resolved, |resolved_table|::ROOT_SYMBOL, "via", |resolved_table|::KIND_MACHINE);
     let operation: u64 = child(@workspace.resolved, via, "op", |resolved_table|::KIND_PARAMETER) as u64;
     |test_helpers|::require_true(open_id > 0);
-    |test_helpers|::require_true(open_id <= |types|::MAX_TYPED_SYMBOLS);
+    |test_helpers|::require_true(open_id <= |types|::TYPED_SYMBOL_HANDLE_LIMIT);
     |test_helpers|::require_true(closed_id > 0);
-    |test_helpers|::require_true(closed_id <= |types|::MAX_TYPED_SYMBOLS);
+    |test_helpers|::require_true(closed_id <= |types|::TYPED_SYMBOL_HANDLE_LIMIT);
     |test_helpers|::require_true(operation > 0);
-    |test_helpers|::require_true(operation <= |types|::MAX_TYPED_SYMBOLS);
+    |test_helpers|::require_true(operation <= |types|::TYPED_SYMBOL_HANDLE_LIMIT);
     |test_helpers|::require_true(|types|::sym_types_get(@workspace.typed, open_id - 1) == |types|::sym_types_get(@workspace.typed, closed_id - 1));
     let first: |types|::CallableContract = |types|::callable_contracts_get(@workspace.typed, open_id - 1);
     let second: |types|::CallableContract = |types|::callable_contracts_get(@workspace.typed, closed_id - 1);
@@ -1471,7 +1471,7 @@ public machine test_proposition_as_callable_parameter()
 
     let identity: u32 = |resolved_table|::find_child_by_decl_and_kind(@resolved, |resolved_table|::ROOT_SYMBOL, 0, |resolved_table|::KIND_MACHINE);
     |test_helpers|::require_true(identity > 0);
-    |test_helpers|::require_true((identity as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    |test_helpers|::require_true((identity as u64) <= |types|::TYPED_SYMBOL_HANDLE_LIMIT);
     let signature: u32 = |types|::sym_types_get(@typed, (identity - 1) as u64);
     |test_helpers|::require_true(|types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE);
     |test_helpers|::require_true(typed.pool.args_count == 1);

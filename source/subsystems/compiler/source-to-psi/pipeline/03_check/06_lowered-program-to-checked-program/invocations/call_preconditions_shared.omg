@@ -118,9 +118,9 @@ machine scalar_range_via_call_or_mask(
                 row.op == |lowered_program|::OP_BIT_AND -> {
                     let a_slot: u64 = row.arg_a as u64;
                     let b_slot: u64 = row.arg_b as u64;
-                    let a_ok: bool8 = a_slot > 0u64 && a_slot <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, a_slot - 1u64)
+                    let a_ok: bool8 = a_slot > 0u64 && a_slot <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, a_slot - 1u64)
                         && |cverdict|::value_range_at(verdict, a_slot - 1u64).minimum >= 0i128 && |cverdict|::value_range_at(verdict, a_slot - 1u64).maximum <= maximum;
-                    let b_ok: bool8 = b_slot > 0u64 && b_slot <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, b_slot - 1u64)
+                    let b_ok: bool8 = b_slot > 0u64 && b_slot <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, b_slot - 1u64)
                         && |cverdict|::value_range_at(verdict, b_slot - 1u64).minimum >= 0i128 && |cverdict|::value_range_at(verdict, b_slot - 1u64).maximum <= maximum;
                     a_ok || b_ok
                 },
@@ -197,7 +197,7 @@ machine scalar_range_via_call_or_mask(
                         match row.is_length {
                             true -> |check_workspace|::collection_length_at(workspace, argument_slot - 1u64),
                             false ->
-                                match argument_slot <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, argument_slot - 1u64) {
+                                match argument_slot <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, argument_slot - 1u64) {
                                     true -> |cverdict|::value_range_at(verdict, argument_slot - 1u64),
                                     false -> |cverdict|::Interval { .. }
                                 }
@@ -497,7 +497,10 @@ machine cp_const_i128(
     value: u32
 ) -> CpInterval {
     let value_id: u64 = value as u64;
-    let outcome: CpInterval = match value_id > 0u64 && value_id <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, value_id - 1u64) {
+    let outcome: CpInterval = match value_id > 0u64 && value_id <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(
+            verdict,
+            value_id - 1u64
+        ) {
         true -> {
             let interval: |cverdict|::Interval = |cverdict|::value_range_at(verdict, value_id - 1u64);
             CpInterval {

@@ -518,7 +518,7 @@ machine measured(
     let length_slot: u64 = length_id as u64;
     let same_length_local: bool8 = limit.upper != 0u32 && length.op == |lowered_program|::OP_COLLECTION_LENGTH && length.type_id == |types|::TYPE_U64
         && |bounds|::stable_collection_local(program, facts, length.arg_a) == limit.upper;
-    let bounded_by_min: bool8 = limit.has_min_upper && length_slot > 0u64 && length_slot <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+    let bounded_by_min: bool8 = limit.has_min_upper && length_slot > 0u64 && length_slot <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
         verdict,
         length_slot - 1u64
     ) && |checks|::value_range_at(verdict, length_slot - 1u64).minimum >= 0i128 && |checks|::value_range_at(verdict, length_slot - 1u64).maximum <= limit.min_upper;
@@ -770,7 +770,10 @@ public machine field_plus_val_le_bound(
         true -> read.imm_u64 as u32,
         false -> 0u32
     };
-    let variant_ok: bool8 = variant == 0u32 || (lhs_init != 0u32 && lhs_slot < |checks|::MAX_CHECKED_VALUES && |checks|::payload_case_at(verdict, lhs_slot) == variant);
+    let variant_ok: bool8 = variant == 0u32 || (lhs_init != 0u32 && lhs_slot < |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::payload_case_at(
+        verdict,
+        lhs_slot
+    ) == variant);
     let outcome: FieldSumBoundTarget = match producer == 0u32 || rhs_val == 0u32 || !variant_ok {
         true -> FieldSumBoundTarget { .. },
         false -> {
@@ -829,7 +832,7 @@ public machine field_plus_val_le_bound(
         sub_is_length: bool8
     ) -> bool8 {
         let rhs_slot: u64 = (rhs_val as u64) -| 1u64;
-        let rhs_known: bool8 = rhs_val != 0u32 && rhs_slot < |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, rhs_slot);
+        let rhs_known: bool8 = rhs_val != 0u32 && rhs_slot < |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, rhs_slot);
         let rhs_iv: |checks|::Interval = match rhs_known {
             true -> |checks|::value_range_at(verdict, rhs_slot),
             false -> |checks|::Interval { .. }
@@ -852,7 +855,7 @@ public machine field_plus_val_le_bound(
             },
             false -> {
                 let sub_slot: u64 = (sub_arg as u64) -| 1u64;
-                let sub_known: bool8 = sub_arg != 0u32 && sub_slot < |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, sub_slot);
+                let sub_known: bool8 = sub_arg != 0u32 && sub_slot < |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, sub_slot);
                 let sub_iv: |checks|::Interval = match sub_known {
                     true -> |checks|::value_range_at(verdict, sub_slot),
                     false -> |checks|::Interval { .. }

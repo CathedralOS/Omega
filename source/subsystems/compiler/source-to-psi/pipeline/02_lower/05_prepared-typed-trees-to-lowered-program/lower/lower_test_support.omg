@@ -829,7 +829,7 @@ public machine set_symbol_type(
 {
     require_ok(symbol_id > 0u32);
     let symbol_slot: u64 = (symbol_id - 1u32) as u64;
-    require_ok(symbol_slot < |typed_syntax_side_table|::MAX_TYPED_SYMBOLS);
+    require_ok(symbol_slot < |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT);
     |typed_syntax_side_table|::sym_types_set(typed, symbol_slot, type_id);
 }
 

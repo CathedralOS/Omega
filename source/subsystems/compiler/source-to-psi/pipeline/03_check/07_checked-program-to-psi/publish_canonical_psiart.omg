@@ -854,7 +854,7 @@ machine direct_execution(
                 let symbol: u64 = |lowered_ir|::machines_at(program, remaining - 1).sym_id as u64;
                 let index: u64 = symbol -| 1;
                 match {
-                    symbol == 0 || index >= |typed_table|::MAX_SYMBOLS -> false,
+                    symbol == 0 || index >= |typed_table|::LOWERED_SYMBOL_HANDLE_LIMIT -> false,
                     _ -> {
                         let contract: |typed_table|::WaitingContract = |typed_table|::waiting_at(typed, index);
                         match {
@@ -931,7 +931,7 @@ machine direct_execution(
                                 let implementation_symbol: u64 = |lowered_ir|::machines_at(program, machine_id - 1).sym_id as u64;
                                 let impl_slot: u64 = implementation_symbol -| 1;
                                 match {
-                                    implementation_symbol == 0 || impl_slot >= |typed_table|::MAX_SYMBOLS -> false,
+                                    implementation_symbol == 0 || impl_slot >= |typed_table|::LOWERED_SYMBOL_HANDLE_LIMIT -> false,
                                     _ -> {
                                         let wait: |typed_table|::WaitingContract = |typed_table|::waiting_at(typed, impl_slot);
                                         wait.suspend_modality == |semantics|::MODALITY_NEVER && wait.block_modality == |semantics|::MODALITY_NEVER
@@ -955,7 +955,7 @@ machine matches_entry(
 ) -> bool8 {
     let key: u64 = symbol as u64;
     let outcome: bool8 = match {
-        key == 0 || key > |typed_table|::MAX_SYMBOLS -> false,
+        key == 0 || key > |typed_table|::LOWERED_SYMBOL_HANDLE_LIMIT -> false,
         unbound -> |typed_table|::declaration_at(@program.types, key - 1).default_entry,
         _ -> requested != 0 && |typed_table|::declaration_at(@program.types, key - 1).entry_name == requested
     };

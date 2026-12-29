@@ -1300,7 +1300,7 @@ public machine push_constant(
     symbol: u32,
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) {
-    transition symbol > 0 && symbol as u64 <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS {
+    transition symbol > 0 && symbol as u64 <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT {
         false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
         true ->
             push_item(

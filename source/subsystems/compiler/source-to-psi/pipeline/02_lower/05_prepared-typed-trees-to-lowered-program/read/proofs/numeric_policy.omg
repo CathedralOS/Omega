@@ -49,7 +49,7 @@ public machine establishes_entry(
             let parent: u64 = (owner as u64) -| 1;
             match {
                 owner == 0 || owner > resolved.symbol_count -> false,
-                parent >= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS -> false,
+                parent >= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT -> false,
                 _ -> |typed_syntax_side_table|::numeric_policy_modules_get(typed, parent)
             }
         }
