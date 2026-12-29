@@ -359,10 +359,12 @@ machine declare_machines(
                                         false -> scalars +| 1
                                     };
                                     let machine_symbol_slot: u64 = (lowered_machine.sym_id as u64) -| 1u64;
-                                    let machine_may_block: bool8 = lowered_machine.sym_id != 0u32 && |semantics|::modality_is_possible(|typed_table|::waiting_at(
-                                        typed,
-                                        machine_symbol_slot
-                                    ).block_modality);
+                                    let waiting_contract: |typed_table|::WaitingContract = match lowered_machine.sym_id != 0u32 {
+                                        true -> |typed_table|::waiting_at(typed, machine_symbol_slot),
+                                        false -> |typed_table|::WaitingContract { .. }
+                                    };
+                                    let machine_may_block: bool8 = |semantics|::modality_is_possible(waiting_contract.block_modality);
+                                    let machine_may_suspend: bool8 = |semantics|::modality_is_possible(waiting_contract.suspend_modality);
 
                                     let emitted_contract: |scalar_contracts|::EmittedContract = |scalar_contracts|::declare_requirements(
                                         program,
@@ -392,6 +394,7 @@ machine declare_machines(
                                                 package_key: |storage|::declaration_key(name_result, custody.package_key),
                                                 nested: name_result.nested,
                                                 callback: |storage|::callback_identity(argument, custody.package_key),
+                                                may_suspend: machine_may_suspend,
                                                 may_block: machine_may_block,
                                                 declared_must_crash: routes.guaranteed,
                                                 derived_termination: progress.derive_termination && !progress.may_diverge,

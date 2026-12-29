@@ -634,7 +634,7 @@ machine observes_place(
                 let row: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, cursor);
                 match {
                     row.op == |lowered_ir|::OP_PACKED_OPERATION -> no_later_non_packed_use(program, cursor + 1u64, ssa_id, remaining - 1u64),
-                    row.op == |lowered_ir|::OP_CALL || row.op == |lowered_ir|::OP_BOUNDARY_CALL ->
+                    row.op == |lowered_ir|::OP_CALL || row.op == |lowered_ir|::OP_BOUNDARY_CALL || row.op == |lowered_ir|::OP_REGISTER_ACCESS || row.op == |lowered_ir|::OP_DESCRIPTOR_OP ->
                         match args_contain_ssa(program, row.arg_b as u64, 0u64, row.imm_u64, ssa_id) {
                             true -> false,
                             false -> no_later_non_packed_use(program, cursor + 1u64, ssa_id, remaining - 1u64)

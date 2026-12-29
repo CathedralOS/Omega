@@ -1,33 +1,156 @@
-// Numeric boundaries retain the same FloatMeaning Identity as the checked
-// declaration. Value zero projects the result. Each subsequent projection
-// supplies one operand to the final FloatSemantics application.
+// Numeric boundaries retain their exact canonical Core scalar contracts:
+// FloatMeaning equations (formatted, unformatted minimum/maximum, cross-format
+// convert, and int-to-float from_integer), bidirectional IEEE comparisons and
+// boolean predicates, and float-to-integer conversions (FloatIntegerConversion
+// ensures, Exact preconditions, and Trapping guarded Trap crash routes).
+use {wire}/hashes/digest_encoder.omg as digest;
+use {wire}/numerics/carrier.omg as num_carrier;
 use {wire}/numerics/intrinsics.omg as ni;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as sfields;
+use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use codecs/sections/contracts/float_contracts.omg as catalogue;
 use codecs/sections/contracts/proof_and_crash_catalog.omg as tags;
 
-const IDENTITY: u8 = 23u8;
+const PROP_EQUAL: u8 = 4u8;
+const PROP_CONJUNCTION: u8 = 7u8;
+const PROP_IMPLICATION: u8 = 8u8;
+const PROP_DISJUNCTION: u8 = 10u8;
+const PROP_SCALAR_IEEE_CMP: u8 = 17u8;
+const PROP_FLOAT_INT_CONVERSION: u8 = 20u8;
+const PROP_IDENTITY: u8 = 23u8;
+
 const MEANING_CARRIER: u8 = 3u8;
 const MEANING_OPERAND: u8 = 4u8;
 const PROJECTION: u8 = 0u8;
 const APPLICATION: u8 = 1u8;
 const SCALAR_VALUE: u8 = 1u8;
-const FORMAT: u8 = 0u8;
-const MEANING: u8 = 1u8;
+const SCALAR_BOOL_LIT: u8 = 2u8;
+const SCALAR_FLOAT_LIT: u8 = 37u8;
+const OPERAND_FORMAT: u8 = 0u8;
+const OPERAND_MEANING: u8 = 1u8;
+const OPERAND_INTEGER: u8 = 2u8;
 
-public machine applies(
-    intrinsic: |ni|::NumericIntrinsic
+const CONV_DOMAIN_EXACT: u8 = 1u8;
+const CONV_DOMAIN_SATURATING: u8 = 3u8;
+const CONV_DOMAIN_TRAPPING: u8 = 4u8;
+const FIXED_ROW_CONVERT: u8 = 6u8;
+
+const F32_ZERO: u32 = 0x0000_0000u32;
+const F32_POS_INF: u32 = 0x7f80_0000u32;
+const F32_NEG_INF: u32 = 0xff80_0000u32;
+const F32_POS_MIN_NORMAL: u32 = 0x0080_0000u32;
+const F32_NEG_MIN_NORMAL: u32 = 0x8080_0000u32;
+const F32_NEG_ONE: u32 = 0xbf80_0000u32;
+
+const F64_ZERO: u64 = 0x0000_0000_0000_0000u64;
+const F64_POS_INF: u64 = 0x7ff0_0000_0000_0000u64;
+const F64_NEG_INF: u64 = 0xfff0_0000_0000_0000u64;
+const F64_POS_MIN_NORMAL: u64 = 0x0010_0000_0000_0000u64;
+const F64_NEG_MIN_NORMAL: u64 = 0x8010_0000_0000_0000u64;
+const F64_NEG_ONE: u64 = 0xbff0_0000_0000_0000u64;
+
+data FloatIntBounds [copy] {
+    valid: bool8;
+    upper_bits: u64;
+    lower_bits: u64;
+    lower_kind: u8;
+}
+
+machine supported_int_carrier(
+    carrier: |ni|::NumericType
 ) -> bool8 {
-    let signature: |ni|::NumericSignature = |ni|::numeric_intrinsic_signature(intrinsic);
+    carrier.kind == |ni|::NUMERIC_TYPE_INTEGER && (carrier.sign == |num_carrier|::SIGN_SIGNED || carrier.sign == |num_carrier|::SIGN_UNSIGNED)
+        && (carrier.width == 8u64 || carrier.width == 16u64 || carrier.width == 32u64 || carrier.width == 64u64)
+}
+
+machine wire_float_format(
+    carrier: |ni|::NumericType
+) -> u8 {
+    transition carrier.kind == |ni|::NUMERIC_TYPE_F64 {
+        true -> |places|::FLOAT_BINARY64,
+        false -> |places|::FLOAT_BINARY32
+    }
+}
+
+machine is_same_format_meaning(
+    intrinsic: |ni|::NumericIntrinsic,
+    signature: |ni|::NumericSignature
+) -> bool8 {
     let arity: u64 = signature.operand_count;
     let row: u8 = |catalogue|::semantic_row(intrinsic.kind, intrinsic.op_tag);
     let application: |catalogue|::Operation = |catalogue|::fixed(row);
     signature.valid && |ni|::numeric_type_is_float(signature.operand) && signature.result.kind == |ni|::NUMERIC_RES_PRIMITIVE && |ni|::numeric_type_eq(
         signature.operand,
         signature.result.primitive
-    ) && arity > 0 && arity <= 3 && application.formatted && application.result == |catalogue|::MEANING && (application.operands as u64) == arity
+    ) && arity > 0u64 && arity <= 3u64 && row < |catalogue|::FIXED_OPERATIONS && application.result == |catalogue|::MEANING && (application.operands as u64) == arity
+}
+
+machine is_float_comparison(
+    intrinsic: |ni|::NumericIntrinsic,
+    signature: |ni|::NumericSignature
+) -> bool8 {
+    signature.valid && intrinsic.kind == |ni|::INTRINSIC_FLOAT_BINARY && intrinsic.op_tag >= |ni|::PFLOAT_EQUAL && intrinsic.op_tag <= |ni|::PFLOAT_GREATER_OR_EQUAL
+        && signature.operand_count == 2u64 && signature.result.kind == |ni|::NUMERIC_RES_BOOLEAN && |ni|::numeric_type_is_float(signature.operand)
+}
+
+machine is_float_predicate(
+    intrinsic: |ni|::NumericIntrinsic,
+    signature: |ni|::NumericSignature
+) -> bool8 {
+    signature.valid && intrinsic.kind == |ni|::INTRINSIC_BUILTIN && intrinsic.op_tag >= |ni|::FLOAT_BUILTIN_IS_NAN && intrinsic.op_tag <= |ni|::FLOAT_BUILTIN_IS_SUBNORMAL
+        && signature.operand_count == 1u64 && signature.result.kind == |ni|::NUMERIC_RES_BOOLEAN && |ni|::numeric_type_is_float(signature.operand)
+}
+
+machine is_float_to_float_convert(
+    intrinsic: |ni|::NumericIntrinsic,
+    signature: |ni|::NumericSignature
+) -> bool8 {
+    signature.valid && intrinsic.kind == |ni|::INTRINSIC_CONVERSION && intrinsic.op_tag == CONV_DOMAIN_EXACT && |ni|::numeric_type_is_float(intrinsic.source)
+        && |ni|::numeric_type_is_float(intrinsic.target) && !|ni|::numeric_type_eq(intrinsic.source, intrinsic.target)
+}
+
+machine is_int_to_float_convert(
+    intrinsic: |ni|::NumericIntrinsic,
+    signature: |ni|::NumericSignature
+) -> bool8 {
+    signature.valid && intrinsic.kind == |ni|::INTRINSIC_CONVERSION && intrinsic.op_tag == CONV_DOMAIN_EXACT && supported_int_carrier(intrinsic.source)
+        && |ni|::numeric_type_is_float(intrinsic.target)
+}
+
+machine is_float_to_int_convert(
+    intrinsic: |ni|::NumericIntrinsic,
+    signature: |ni|::NumericSignature
+) -> bool8 {
+    signature.valid && intrinsic.kind == |ni|::INTRINSIC_CONVERSION && (intrinsic.op_tag == CONV_DOMAIN_EXACT || intrinsic.op_tag == CONV_DOMAIN_SATURATING
+        || intrinsic.op_tag == CONV_DOMAIN_TRAPPING) && |ni|::numeric_type_is_float(intrinsic.source) && supported_int_carrier(intrinsic.target)
+}
+
+public machine applies(
+    intrinsic: |ni|::NumericIntrinsic
+) -> bool8 {
+    let signature: |ni|::NumericSignature = |ni|::numeric_intrinsic_signature(intrinsic);
+    is_same_format_meaning(intrinsic, signature) || is_float_comparison(intrinsic, signature) || is_float_predicate(intrinsic, signature) || is_float_to_float_convert(
+        intrinsic,
+        signature
+    ) || is_int_to_float_convert(intrinsic, signature) || is_float_to_int_convert(intrinsic, signature)
+}
+
+public machine has_requires(
+    intrinsic: |ni|::NumericIntrinsic
+) -> bool8 {
+    let signature: |ni|::NumericSignature = |ni|::numeric_intrinsic_signature(intrinsic);
+    is_float_to_int_convert(intrinsic, signature) && intrinsic.op_tag == CONV_DOMAIN_EXACT
+}
+
+public machine has_trapping_crash_route(
+    intrinsic: |ni|::NumericIntrinsic
+) -> bool8 {
+    let signature: |ni|::NumericSignature = |ni|::numeric_intrinsic_signature(intrinsic);
+    is_float_to_int_convert(intrinsic, signature) && intrinsic.op_tag == CONV_DOMAIN_TRAPPING
 }
 
 public machine write(
@@ -36,17 +159,133 @@ public machine write(
     intrinsic: |ni|::NumericIntrinsic
 ) -> u8 {
     let signature: |ni|::NumericSignature = |ni|::numeric_intrinsic_signature(intrinsic);
+    let outcome: u8 = match {
+        is_same_format_meaning(intrinsic, signature) -> write_same_format_meaning(writer, bytes, intrinsic, signature),
+        is_float_comparison(intrinsic, signature) -> write_float_comparison_ensures(writer, bytes, intrinsic, signature),
+        is_float_predicate(intrinsic, signature) -> write_float_predicate_ensures(writer, bytes, intrinsic, signature),
+        is_float_to_float_convert(intrinsic, signature) -> write_float_convert_ensures(writer, bytes, intrinsic),
+        is_int_to_float_convert(intrinsic, signature) -> write_from_integer_ensures(writer, bytes, intrinsic),
+        is_float_to_int_convert(intrinsic, signature) -> write_float_to_int_ensures(writer, bytes, intrinsic),
+        _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+    };
+    outcome
+}
+
+public machine write_requires(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    intrinsic: |ni|::NumericIntrinsic
+) -> u8 {
+    let signature: |ni|::NumericSignature = |ni|::numeric_intrinsic_signature(intrinsic);
+    let outcome: u8 = match is_float_to_int_convert(intrinsic, signature) && intrinsic.op_tag == CONV_DOMAIN_EXACT {
+        false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        true -> {
+            let format: u8 = wire_float_format(intrinsic.source);
+            let bounds: FloatIntBounds = float_int_bounds(format, intrinsic.target);
+            match bounds.valid {
+                false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                true -> {
+                    let ok: bool8 = |wire|::write_len(writer, bytes, 3u64) == |codec|::CODEC_OK && write_single_row_ieee_cmp_val_val(
+                        writer,
+                        bytes,
+                        |sfields|::IEEE_CMP_EQUAL,
+                        format,
+                        1u64,
+                        1u64
+                    ) && write_single_row_ieee_cmp_val_lit(writer, bytes, |sfields|::IEEE_CMP_LESS_THAN, format, 1u64, bounds.upper_bits) && write_single_row_ieee_cmp_lit_val(
+                        writer,
+                        bytes,
+                        bounds.lower_kind,
+                        format,
+                        bounds.lower_bits,
+                        1u64
+                    );
+                    match ok {
+                        true -> |codec|::CODEC_OK,
+                        false -> |codec|::CODEC_ERR_UNEXPECTED_END
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine write_crash_routes(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    intrinsic: |ni|::NumericIntrinsic
+) -> u8 {
+    let signature: |ni|::NumericSignature = |ni|::numeric_intrinsic_signature(intrinsic);
+    let outcome: u8 = match is_float_to_int_convert(intrinsic, signature) && intrinsic.op_tag == CONV_DOMAIN_TRAPPING {
+        false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        true -> {
+            let format: u8 = wire_float_format(intrinsic.source);
+            let bounds: FloatIntBounds = float_int_bounds(format, intrinsic.target);
+            match bounds.valid {
+                false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                true -> {
+                    let fail_lower_kind: u8 = match bounds.lower_kind == |sfields|::IEEE_CMP_LESS_OR_EQUAL {
+                        true -> |sfields|::IEEE_CMP_LESS_THAN,
+                        false -> |sfields|::IEEE_CMP_LESS_OR_EQUAL
+                    };
+                    mutable pred_buf: [u8; 256];
+                    mutable pred_writer: |wire|::WireWriter = |wire|::writer_new();
+                    let encoded_ok: bool8 = |wire|::write_len(@mutable pred_writer, @mutable pred_buf[..], 4u64) == |codec|::CODEC_OK && write_ieee_cmp_val_val_row(
+                        @mutable pred_writer,
+                        @mutable pred_buf[..],
+                        |sfields|::IEEE_CMP_NOT_EQUAL,
+                        format,
+                        1u64,
+                        1u64
+                    ) && write_ieee_cmp_val_lit_row(@mutable pred_writer, @mutable pred_buf[..], fail_lower_kind, format, 1u64, bounds.lower_bits)
+                        && write_ieee_cmp_lit_val_row(
+                        @mutable pred_writer,
+                        @mutable pred_buf[..],
+                        |sfields|::IEEE_CMP_LESS_OR_EQUAL,
+                        format,
+                        bounds.upper_bits,
+                        1u64
+                    ) && |wire|::write_u8(@mutable pred_writer, @mutable pred_buf[..], PROP_DISJUNCTION) == |codec|::CODEC_OK && |wire|::write_len(
+                        @mutable pred_writer,
+                        @mutable pred_buf[..],
+                        3u64
+                    ) == |codec|::CODEC_OK && |wire|::write_u32(@mutable pred_writer, @mutable pred_buf[..], 0u32) == |codec|::CODEC_OK && |wire|::write_u32(
+                        @mutable pred_writer,
+                        @mutable pred_buf[..],
+                        1u32
+                    ) == |codec|::CODEC_OK && |wire|::write_u32(@mutable pred_writer, @mutable pred_buf[..], 2u32) == |codec|::CODEC_OK;
+                    match encoded_ok && pred_writer.offset <= pred_buf.length {
+                        false -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                        true -> {
+                            let buckets: [|routes|::Bucket; 1] = [|routes|::Bucket { cause: |decl_tags|::CRASH_CAUSE_TRAP, alternatives: |routes|::Alternatives::Predicates { count: 1u32 } }];
+                            |routes|::write(writer, bytes, @buckets[..], @pred_buf[..pred_writer.offset])
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// 1. Same-format FloatMeaning equations (formatted + unformatted min/max)
+// ---------------------------------------------------------------------------
+
+machine write_same_format_meaning(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    intrinsic: |ni|::NumericIntrinsic,
+    signature: |ni|::NumericSignature
+) -> u8 {
     let arity: u64 = signature.operand_count;
     let row: u8 = |catalogue|::semantic_row(intrinsic.kind, intrinsic.op_tag);
     let application: |catalogue|::Operation = |catalogue|::fixed(row);
-    let outcome: u8 = match {
-        !applies(intrinsic) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        arity == 0 || arity > 3 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        _ -> {
-            let format: u8 = match signature.operand.kind == |ni|::NUMERIC_TYPE_F64 {
-                true -> |places|::FLOAT_BINARY64,
-                false -> |places|::FLOAT_BINARY32
-            };
+    let outcome: u8 = match arity == 0u64 || arity > 3u64 || row >= |catalogue|::FIXED_OPERATIONS {
+        true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        false -> {
+            let format: u8 = wire_float_format(signature.operand);
             let projection: |catalogue|::Projection = |catalogue|::projection(format);
             match equation(writer, bytes, format, arity, projection, row, application) {
                 true -> |codec|::CODEC_OK,
@@ -66,24 +305,891 @@ machine equation(
     row: u8,
     apply: |catalogue|::Operation
 ) -> bool8
-    requires arity <= 3
+    requires arity <= 3u64
 {
-    // One postcondition, a one-node proposition table with arity + 2 values.
-    |wire|::write_len(writer, bytes, 1) == 0 && |wire|::write_len(writer, bytes, 1) == 0 && |wire|::write_u8(writer, bytes, IDENTITY) == 0 && |wire|::write_len(
-        writer,
-        bytes,
-        arity + 2
-    ) == 0 && projections(writer, bytes, format, arity, project, 0) && operand(writer, bytes, format, APPLICATION) && |wire|::write_u8(
+    let operand_count: u64 = match apply.formatted {
+        true -> arity + 1u64,
+        false -> arity
+    };
+    let head_ok: bool8 = |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK && |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK
+        && |wire|::write_u8(writer, bytes, PROP_IDENTITY) == |codec|::CODEC_OK && |wire|::write_len(writer, bytes, arity + 2u64) == |codec|::CODEC_OK
+        && projections(writer, bytes, format, arity, project, 0u64) && operand(writer, bytes, format, APPLICATION) && |wire|::write_u8(
         writer,
         bytes,
         |tags|::TAG_FLOAT_SEMANTIC_FIXED
-    ) == 0 && |wire|::write_u8(writer, bytes, row) == 0 && |wire|::write_u16(writer, bytes, |catalogue|::SEMANTIC_VERSION) == 0 && |wire|::write_bytes(
+    ) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, row) == |codec|::CODEC_OK && |wire|::write_u16(writer, bytes, |catalogue|::SEMANTIC_VERSION) == |codec|::CODEC_OK
+        && |wire|::write_bytes(writer, bytes, @apply.commitment[..]) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, format) == |codec|::CODEC_OK
+        && |wire|::write_len(writer, bytes, operand_count) == |codec|::CODEC_OK;
+    let format_ok: bool8 = match head_ok && apply.formatted {
+        true -> |wire|::write_u8(writer, bytes, OPERAND_FORMAT) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, format) == |codec|::CODEC_OK,
+        false -> head_ok
+    };
+    format_ok && arguments(writer, bytes, arity as u32, 1u32) && |wire|::write_u32(writer, bytes, 0u32) == |codec|::CODEC_OK && |wire|::write_u32(
         writer,
         bytes,
-        @apply.commitment[..]
-    ) == 0 && |wire|::write_u8(writer, bytes, format) == 0 && |wire|::write_len(writer, bytes, arity + 1) == 0 && |wire|::write_u8(writer, bytes, FORMAT) == 0
-        && |wire|::write_u8(writer, bytes, format) == 0 && arguments(writer, bytes, arity as u32, 1) && |wire|::write_u32(writer, bytes, 0) == 0
-        && |wire|::write_u32(writer, bytes, (arity + 1) as u32) == 0
+        (arity + 1u64) as u32
+    ) == |codec|::CODEC_OK
+}
+
+// ---------------------------------------------------------------------------
+// 2. FloatBinary comparisons (== != < <= > >= -> 2 canonical Implications)
+// ---------------------------------------------------------------------------
+
+machine write_float_comparison_ensures(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    intrinsic: |ni|::NumericIntrinsic,
+    signature: |ni|::NumericSignature
+) -> u8 {
+    let format: u8 = wire_float_format(signature.operand);
+    let cmp_kind: u8 = match intrinsic.op_tag {
+        |ni|::PFLOAT_EQUAL -> |sfields|::IEEE_CMP_EQUAL,
+        |ni|::PFLOAT_NOT_EQUAL -> |sfields|::IEEE_CMP_NOT_EQUAL,
+        |ni|::PFLOAT_LESS -> |sfields|::IEEE_CMP_LESS_THAN,
+        |ni|::PFLOAT_LESS_OR_EQUAL -> |sfields|::IEEE_CMP_LESS_OR_EQUAL,
+        |ni|::PFLOAT_GREATER -> |sfields|::IEEE_CMP_LESS_THAN,
+        |ni|::PFLOAT_GREATER_OR_EQUAL -> |sfields|::IEEE_CMP_LESS_OR_EQUAL,
+        _ -> 255u8
+    };
+    let reverse: bool8 = intrinsic.op_tag == |ni|::PFLOAT_GREATER || intrinsic.op_tag == |ni|::PFLOAT_GREATER_OR_EQUAL;
+    let left_id: u64 = match reverse {
+        true -> 2u64,
+        false -> 1u64
+    };
+    let right_id: u64 = match reverse {
+        true -> 1u64,
+        false -> 2u64
+    };
+    let outcome: u8 = match cmp_kind == 255u8 {
+        true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        false -> {
+            // Canonical clause order: row0 = Equal(4) precedes row0 = ScalarIeeeFloatComparison(17).
+            let ok: bool8 = |wire|::write_len(writer, bytes, 2u64) == |codec|::CODEC_OK && |wire|::write_len(writer, bytes, 3u64) == |codec|::CODEC_OK
+                && write_result_bool_true_row(writer, bytes, 3u64) && write_ieee_cmp_val_val_row(writer, bytes, cmp_kind, format, left_id, right_id)
+                && write_implication_row(writer, bytes, 0u32, 1u32) && |wire|::write_len(writer, bytes, 3u64) == |codec|::CODEC_OK && write_ieee_cmp_val_val_row(
+                writer,
+                bytes,
+                cmp_kind,
+                format,
+                left_id,
+                right_id
+            ) && write_result_bool_true_row(writer, bytes, 3u64) && write_implication_row(writer, bytes, 0u32, 1u32);
+            match ok {
+                true -> |codec|::CODEC_OK,
+                false -> |codec|::CODEC_ERR_UNEXPECTED_END
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// 3. Unary float boolean predicates (is_nan / is_finite / is_infinite / is_normal / is_subnormal)
+// ---------------------------------------------------------------------------
+
+machine write_float_predicate_ensures(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    intrinsic: |ni|::NumericIntrinsic,
+    signature: |ni|::NumericSignature
+) -> u8 {
+    let format: u8 = wire_float_format(signature.operand);
+    let zero_bits: u64 = match format == |places|::FLOAT_BINARY64 {
+        true -> F64_ZERO,
+        false -> F32_ZERO as u64
+    };
+    let pos_inf: u64 = match format == |places|::FLOAT_BINARY64 {
+        true -> F64_POS_INF,
+        false -> F32_POS_INF as u64
+    };
+    let neg_inf: u64 = match format == |places|::FLOAT_BINARY64 {
+        true -> F64_NEG_INF,
+        false -> F32_NEG_INF as u64
+    };
+    let pos_min: u64 = match format == |places|::FLOAT_BINARY64 {
+        true -> F64_POS_MIN_NORMAL,
+        false -> F32_POS_MIN_NORMAL as u64
+    };
+    let neg_min: u64 = match format == |places|::FLOAT_BINARY64 {
+        true -> F64_NEG_MIN_NORMAL,
+        false -> F32_NEG_MIN_NORMAL as u64
+    };
+    let outcome: u8 = match intrinsic.op_tag {
+        |ni|::FLOAT_BUILTIN_IS_NAN -> {
+            let ok: bool8 = |wire|::write_len(writer, bytes, 2u64) == |codec|::CODEC_OK && |wire|::write_len(writer, bytes, 3u64) == |codec|::CODEC_OK
+                && write_result_bool_true_row(writer, bytes, 2u64) && write_ieee_cmp_val_val_row(
+                writer,
+                bytes,
+                |sfields|::IEEE_CMP_NOT_EQUAL,
+                format,
+                1u64,
+                1u64
+            ) && write_implication_row(writer, bytes, 0u32, 1u32) && |wire|::write_len(writer, bytes, 3u64) == |codec|::CODEC_OK && write_ieee_cmp_val_val_row(
+                writer,
+                bytes,
+                |sfields|::IEEE_CMP_NOT_EQUAL,
+                format,
+                1u64,
+                1u64
+            ) && write_result_bool_true_row(writer, bytes, 2u64) && write_implication_row(writer, bytes, 0u32, 1u32);
+            match ok {
+                true -> |codec|::CODEC_OK,
+                false -> |codec|::CODEC_ERR_UNEXPECTED_END
+            }
+        },
+        |ni|::FLOAT_BUILTIN_IS_FINITE -> {
+            let ok: bool8 = |wire|::write_len(writer, bytes, 2u64) == |codec|::CODEC_OK
+                // Clause 0: (res == true) => (x < +Inf && -Inf < x)
+                && |wire|::write_len(writer, bytes, 5u64) == |codec|::CODEC_OK && write_result_bool_true_row(writer, bytes, 2u64) && write_ieee_cmp_val_lit_row(
+                writer,
+                bytes,
+                |sfields|::IEEE_CMP_LESS_THAN,
+                format,
+                1u64,
+                pos_inf
+            ) && write_ieee_cmp_lit_val_row(writer, bytes, |sfields|::IEEE_CMP_LESS_THAN, format, neg_inf, 1u64) && write_binary_combinator_row(
+                writer,
+                bytes,
+                PROP_CONJUNCTION,
+                1u32,
+                2u32
+            ) && write_implication_row(writer, bytes, 0u32, 3u32)
+                // Clause 1: (x < +Inf && -Inf < x) => (res == true)
+                && |wire|::write_len(writer, bytes, 5u64) == |codec|::CODEC_OK && write_ieee_cmp_val_lit_row(
+                writer,
+                bytes,
+                |sfields|::IEEE_CMP_LESS_THAN,
+                format,
+                1u64,
+                pos_inf
+            ) && write_ieee_cmp_lit_val_row(writer, bytes, |sfields|::IEEE_CMP_LESS_THAN, format, neg_inf, 1u64) && write_binary_combinator_row(
+                writer,
+                bytes,
+                PROP_CONJUNCTION,
+                0u32,
+                1u32
+            ) && write_result_bool_true_row(writer, bytes, 2u64) && write_implication_row(writer, bytes, 2u32, 3u32);
+            match ok {
+                true -> |codec|::CODEC_OK,
+                false -> |codec|::CODEC_ERR_UNEXPECTED_END
+            }
+        },
+        |ni|::FLOAT_BUILTIN_IS_INFINITE -> {
+            let ok: bool8 = |wire|::write_len(writer, bytes, 2u64) == |codec|::CODEC_OK
+                // Clause 0: (res == true) => (x == +Inf || x == -Inf)
+                && |wire|::write_len(writer, bytes, 5u64) == |codec|::CODEC_OK && write_result_bool_true_row(writer, bytes, 2u64) && write_ieee_cmp_val_lit_row(
+                writer,
+                bytes,
+                |sfields|::IEEE_CMP_EQUAL,
+                format,
+                1u64,
+                pos_inf
+            ) && write_ieee_cmp_val_lit_row(writer, bytes, |sfields|::IEEE_CMP_EQUAL, format, 1u64, neg_inf) && write_binary_combinator_row(
+                writer,
+                bytes,
+                PROP_DISJUNCTION,
+                1u32,
+                2u32
+            ) && write_implication_row(writer, bytes, 0u32, 3u32)
+                // Clause 1: (x == +Inf || x == -Inf) => (res == true)
+                && |wire|::write_len(writer, bytes, 5u64) == |codec|::CODEC_OK && write_ieee_cmp_val_lit_row(
+                writer,
+                bytes,
+                |sfields|::IEEE_CMP_EQUAL,
+                format,
+                1u64,
+                pos_inf
+            ) && write_ieee_cmp_val_lit_row(writer, bytes, |sfields|::IEEE_CMP_EQUAL, format, 1u64, neg_inf) && write_binary_combinator_row(
+                writer,
+                bytes,
+                PROP_DISJUNCTION,
+                0u32,
+                1u32
+            ) && write_result_bool_true_row(writer, bytes, 2u64) && write_implication_row(writer, bytes, 2u32, 3u32);
+            match ok {
+                true -> |codec|::CODEC_OK,
+                false -> |codec|::CODEC_ERR_UNEXPECTED_END
+            }
+        },
+        |ni|::FLOAT_BUILTIN_IS_NORMAL -> {
+            let ok: bool8 = |wire|::write_len(writer, bytes, 2u64) == |codec|::CODEC_OK
+                // Clause 0: (res == true) => ((x < +Inf && +min <= x) || (-Inf < x && x <= -min))
+                && |wire|::write_len(writer, bytes, 9u64) == |codec|::CODEC_OK && write_result_bool_true_row(writer, bytes, 2u64) && write_ieee_cmp_val_lit_row(
+                writer,
+                bytes,
+                |sfields|::IEEE_CMP_LESS_THAN,
+                format,
+                1u64,
+                pos_inf
+            ) && write_ieee_cmp_lit_val_row(writer, bytes, |sfields|::IEEE_CMP_LESS_OR_EQUAL, format, pos_min, 1u64) && write_binary_combinator_row(
+                writer,
+                bytes,
+                PROP_CONJUNCTION,
+                1u32,
+                2u32
+            ) && write_ieee_cmp_lit_val_row(writer, bytes, |sfields|::IEEE_CMP_LESS_THAN, format, neg_inf, 1u64) && write_ieee_cmp_val_lit_row(
+                writer,
+                bytes,
+                |sfields|::IEEE_CMP_LESS_OR_EQUAL,
+                format,
+                1u64,
+                neg_min
+            ) && write_binary_combinator_row(writer, bytes, PROP_CONJUNCTION, 4u32, 5u32) && write_binary_combinator_row(
+                writer,
+                bytes,
+                PROP_DISJUNCTION,
+                3u32,
+                6u32
+            ) && write_implication_row(writer, bytes, 0u32, 7u32)
+                // Clause 1: ((x < +Inf && +min <= x) || (-Inf < x && x <= -min)) => (res == true)
+                && |wire|::write_len(writer, bytes, 9u64) == |codec|::CODEC_OK && write_ieee_cmp_val_lit_row(
+                writer,
+                bytes,
+                |sfields|::IEEE_CMP_LESS_THAN,
+                format,
+                1u64,
+                pos_inf
+            ) && write_ieee_cmp_lit_val_row(writer, bytes, |sfields|::IEEE_CMP_LESS_OR_EQUAL, format, pos_min, 1u64) && write_binary_combinator_row(
+                writer,
+                bytes,
+                PROP_CONJUNCTION,
+                0u32,
+                1u32
+            ) && write_ieee_cmp_lit_val_row(writer, bytes, |sfields|::IEEE_CMP_LESS_THAN, format, neg_inf, 1u64) && write_ieee_cmp_val_lit_row(
+                writer,
+                bytes,
+                |sfields|::IEEE_CMP_LESS_OR_EQUAL,
+                format,
+                1u64,
+                neg_min
+            ) && write_binary_combinator_row(writer, bytes, PROP_CONJUNCTION, 3u32, 4u32) && write_binary_combinator_row(
+                writer,
+                bytes,
+                PROP_DISJUNCTION,
+                2u32,
+                5u32
+            ) && write_result_bool_true_row(writer, bytes, 2u64) && write_implication_row(writer, bytes, 6u32, 7u32);
+            match ok {
+                true -> |codec|::CODEC_OK,
+                false -> |codec|::CODEC_ERR_UNEXPECTED_END
+            }
+        },
+        |ni|::FLOAT_BUILTIN_IS_SUBNORMAL -> {
+            let ok: bool8 = |wire|::write_len(writer, bytes, 2u64) == |codec|::CODEC_OK
+                // Clause 0: (res == true) => ((x < 0.0 && -min < x) || (x < +min && 0.0 < x))
+                && |wire|::write_len(writer, bytes, 9u64) == |codec|::CODEC_OK && write_result_bool_true_row(writer, bytes, 2u64) && write_ieee_cmp_val_lit_row(
+                writer,
+                bytes,
+                |sfields|::IEEE_CMP_LESS_THAN,
+                format,
+                1u64,
+                zero_bits
+            ) && write_ieee_cmp_lit_val_row(writer, bytes, |sfields|::IEEE_CMP_LESS_THAN, format, neg_min, 1u64) && write_binary_combinator_row(
+                writer,
+                bytes,
+                PROP_CONJUNCTION,
+                1u32,
+                2u32
+            ) && write_ieee_cmp_val_lit_row(writer, bytes, |sfields|::IEEE_CMP_LESS_THAN, format, 1u64, pos_min) && write_ieee_cmp_lit_val_row(
+                writer,
+                bytes,
+                |sfields|::IEEE_CMP_LESS_THAN,
+                format,
+                zero_bits,
+                1u64
+            ) && write_binary_combinator_row(writer, bytes, PROP_CONJUNCTION, 4u32, 5u32) && write_binary_combinator_row(
+                writer,
+                bytes,
+                PROP_DISJUNCTION,
+                3u32,
+                6u32
+            ) && write_implication_row(writer, bytes, 0u32, 7u32)
+                // Clause 1: ((x < 0.0 && -min < x) || (x < +min && 0.0 < x)) => (res == true)
+                && |wire|::write_len(writer, bytes, 9u64) == |codec|::CODEC_OK && write_ieee_cmp_val_lit_row(
+                writer,
+                bytes,
+                |sfields|::IEEE_CMP_LESS_THAN,
+                format,
+                1u64,
+                zero_bits
+            ) && write_ieee_cmp_lit_val_row(writer, bytes, |sfields|::IEEE_CMP_LESS_THAN, format, neg_min, 1u64) && write_binary_combinator_row(
+                writer,
+                bytes,
+                PROP_CONJUNCTION,
+                0u32,
+                1u32
+            ) && write_ieee_cmp_val_lit_row(writer, bytes, |sfields|::IEEE_CMP_LESS_THAN, format, 1u64, pos_min) && write_ieee_cmp_lit_val_row(
+                writer,
+                bytes,
+                |sfields|::IEEE_CMP_LESS_THAN,
+                format,
+                zero_bits,
+                1u64
+            ) && write_binary_combinator_row(writer, bytes, PROP_CONJUNCTION, 3u32, 4u32) && write_binary_combinator_row(
+                writer,
+                bytes,
+                PROP_DISJUNCTION,
+                2u32,
+                5u32
+            ) && write_result_bool_true_row(writer, bytes, 2u64) && write_implication_row(writer, bytes, 6u32, 7u32);
+            match ok {
+                true -> |codec|::CODEC_OK,
+                false -> |codec|::CODEC_ERR_UNEXPECTED_END
+            }
+        },
+        _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// 4. Cross-format f32 <-> f64 convert (fixed catalog row 6)
+// ---------------------------------------------------------------------------
+
+machine write_float_convert_ensures(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    intrinsic: |ni|::NumericIntrinsic
+) -> u8 {
+    let source_format: u8 = wire_float_format(intrinsic.source);
+    let target_format: u8 = wire_float_format(intrinsic.target);
+    let source_proj: |catalogue|::Projection = |catalogue|::projection(source_format);
+    let target_proj: |catalogue|::Projection = |catalogue|::projection(target_format);
+    let apply: |catalogue|::Operation = |catalogue|::fixed(FIXED_ROW_CONVERT);
+    let ok: bool8 = |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK && |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK
+        && |wire|::write_u8(writer, bytes, PROP_IDENTITY) == |codec|::CODEC_OK && |wire|::write_len(writer, bytes, 3u64) == |codec|::CODEC_OK
+        && write_projection_value(writer, bytes, target_format, 2u64, target_proj) && write_projection_value(writer, bytes, source_format, 1u64, source_proj)
+        && operand(writer, bytes, target_format, APPLICATION) && |wire|::write_u8(writer, bytes, |tags|::TAG_FLOAT_SEMANTIC_FIXED) == |codec|::CODEC_OK
+        && |wire|::write_u8(writer, bytes, FIXED_ROW_CONVERT) == |codec|::CODEC_OK && |wire|::write_u16(writer, bytes, |catalogue|::SEMANTIC_VERSION) == |codec|::CODEC_OK
+        && |wire|::write_bytes(writer, bytes, @apply.commitment[..]) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, target_format) == |codec|::CODEC_OK
+        && |wire|::write_len(writer, bytes, 2u64) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, OPERAND_FORMAT) == |codec|::CODEC_OK
+        && |wire|::write_u8(writer, bytes, target_format) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, OPERAND_MEANING) == |codec|::CODEC_OK
+        && |wire|::write_u32(writer, bytes, 1u32) == |codec|::CODEC_OK && |wire|::write_u32(writer, bytes, 0u32) == |codec|::CODEC_OK && |wire|::write_u32(
+        writer,
+        bytes,
+        2u32
+    ) == |codec|::CODEC_OK;
+    transition ok {
+        true -> |codec|::CODEC_OK,
+        false -> |codec|::CODEC_ERR_UNEXPECTED_END
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Integer -> Float (from_integer)
+// ---------------------------------------------------------------------------
+
+machine write_from_integer_ensures(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    intrinsic: |ni|::NumericIntrinsic
+) -> u8 {
+    let target_format: u8 = wire_float_format(intrinsic.target);
+    let target_proj: |catalogue|::Projection = |catalogue|::projection(target_format);
+    let commitment: CommitmentResult = semantic_integer_commitment(|tags|::TAG_FLOAT_SEMANTIC_FROM_INTEGER, intrinsic.source);
+    let carrier_sign_byte: u8 = match intrinsic.source.sign == |num_carrier|::SIGN_SIGNED {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let outcome: u8 = match commitment.ok {
+        false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        true -> {
+            let ok: bool8 = |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK && |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK
+                && |wire|::write_u8(writer, bytes, PROP_IDENTITY) == |codec|::CODEC_OK && |wire|::write_len(writer, bytes, 2u64) == |codec|::CODEC_OK
+                && write_projection_value(writer, bytes, target_format, 2u64, target_proj) && operand(writer, bytes, target_format, APPLICATION)
+                && |wire|::write_u8(writer, bytes, |tags|::TAG_FLOAT_SEMANTIC_FROM_INTEGER) == |codec|::CODEC_OK && |wire|::write_u8(
+                writer,
+                bytes,
+                carrier_sign_byte
+            ) == |codec|::CODEC_OK && |wire|::write_u64(writer, bytes, intrinsic.source.width) == |codec|::CODEC_OK && |wire|::write_u16(
+                writer,
+                bytes,
+                |catalogue|::SEMANTIC_VERSION
+            ) == |codec|::CODEC_OK && |wire|::write_bytes(writer, bytes, @commitment.digest[..]) == |codec|::CODEC_OK && |wire|::write_u8(
+                writer,
+                bytes,
+                target_format
+            ) == |codec|::CODEC_OK && |wire|::write_len(writer, bytes, 2u64) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, OPERAND_FORMAT) == |codec|::CODEC_OK
+                && |wire|::write_u8(writer, bytes, target_format) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, OPERAND_INTEGER) == |codec|::CODEC_OK
+                && write_scalar_value_int(writer, bytes, 1u64, intrinsic.source) && |wire|::write_u32(writer, bytes, 0u32) == |codec|::CODEC_OK
+                && |wire|::write_u32(writer, bytes, 1u32) == |codec|::CODEC_OK;
+            match ok {
+                true -> |codec|::CODEC_OK,
+                false -> |codec|::CODEC_ERR_UNEXPECTED_END
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// 6. Float -> Integer (FloatIntegerConversion)
+// ---------------------------------------------------------------------------
+
+machine write_float_to_int_ensures(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    intrinsic: |ni|::NumericIntrinsic
+) -> u8 {
+    let source_format: u8 = wire_float_format(intrinsic.source);
+    let source_proj: |catalogue|::Projection = |catalogue|::projection(source_format);
+    let op_tag: u8 = match intrinsic.op_tag == CONV_DOMAIN_SATURATING {
+        true -> |tags|::TAG_FLOAT_SEMANTIC_TO_INTEGER_SATURATING,
+        false -> |tags|::TAG_FLOAT_SEMANTIC_TO_INTEGER_EXACT
+    };
+    let commitment: CommitmentResult = semantic_integer_commitment(op_tag, intrinsic.target);
+    let carrier_sign_byte: u8 = match intrinsic.target.sign == |num_carrier|::SIGN_SIGNED {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let outcome: u8 = match commitment.ok {
+        false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        true -> {
+            let ok: bool8 = |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK && |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK
+                && |wire|::write_u8(writer, bytes, PROP_FLOAT_INT_CONVERSION) == |codec|::CODEC_OK && write_scalar_value_float(
+                writer,
+                bytes,
+                1u64,
+                source_format
+            ) && write_scalar_value_int(writer, bytes, 2u64, intrinsic.target) && write_projection_contract(writer, bytes, source_proj) && |wire|::write_u8(
+                writer,
+                bytes,
+                op_tag
+            ) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, carrier_sign_byte) == |codec|::CODEC_OK && |wire|::write_u64(
+                writer,
+                bytes,
+                intrinsic.target.width
+            ) == |codec|::CODEC_OK && |wire|::write_u16(writer, bytes, |catalogue|::SEMANTIC_VERSION) == |codec|::CODEC_OK && |wire|::write_bytes(
+                writer,
+                bytes,
+                @commitment.digest[..]
+            ) == |codec|::CODEC_OK;
+            match ok {
+                true -> |codec|::CODEC_OK,
+                false -> |codec|::CODEC_ERR_UNEXPECTED_END
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Shared BLAKE3 contract identity commitment (`float_semantics.rs:1584-1654`)
+// ---------------------------------------------------------------------------
+
+data CommitmentResult {
+    ok: bool8;
+    digest: [u8; 32];
+}
+
+machine hash_fixed_integer_name(
+    enc: @mutable |digest|::DomainDigestEncoder,
+    carrier: |ni|::NumericType
+) -> bool8 {
+    let prefix: u8 = match carrier.sign == |num_carrier|::SIGN_SIGNED {
+        true -> 105u8,
+        false -> 117u8
+    };
+    |digest|::dde_byte(enc, prefix);
+    let ok: bool8 = match carrier.width {
+        8u64 -> {
+            |digest|::dde_raw(enc, "8");
+            true
+        },
+        16u64 -> {
+            |digest|::dde_raw(enc, "16");
+            true
+        },
+        32u64 -> {
+            |digest|::dde_raw(enc, "32");
+            true
+        },
+        64u64 -> {
+            |digest|::dde_raw(enc, "64");
+            true
+        },
+        _ -> false
+    };
+    ok
+}
+
+machine semantic_integer_commitment(
+    op_tag: u8,
+    carrier: |ni|::NumericType
+) -> CommitmentResult {
+    mutable enc: |digest|::DomainDigestEncoder;
+    |digest|::dde_init(@mutable enc, "psi-float-semantics-contract");
+    |digest|::dde_byte(@mutable enc, 0u8);
+    |digest|::dde_u16(@mutable enc, |catalogue|::SEMANTIC_VERSION);
+    |digest|::dde_raw(@mutable enc, "toolchain::FloatSemantics::");
+    let hashed: bool8 = match op_tag {
+        |tags|::TAG_FLOAT_SEMANTIC_FROM_INTEGER -> {
+            |digest|::dde_raw(@mutable enc, "from_integer");
+            |digest|::dde_byte(@mutable enc, 0u8);
+            |digest|::dde_raw(@mutable enc, "FloatFormat");
+            |digest|::dde_byte(@mutable enc, 0u8);
+            let width_ok: bool8 = hash_fixed_integer_name(@mutable enc, carrier);
+            |digest|::dde_byte(@mutable enc, 0u8);
+            |digest|::dde_raw(@mutable enc, "->FloatMeaning");
+            width_ok
+        },
+        |tags|::TAG_FLOAT_SEMANTIC_TO_INTEGER_EXACT -> {
+            |digest|::dde_raw(@mutable enc, "to_");
+            let width_ok_a: bool8 = hash_fixed_integer_name(@mutable enc, carrier);
+            |digest|::dde_byte(@mutable enc, 0u8);
+            |digest|::dde_raw(@mutable enc, "FloatMeaning");
+            |digest|::dde_byte(@mutable enc, 0u8);
+            |digest|::dde_raw(@mutable enc, "->");
+            let width_ok_b: bool8 = hash_fixed_integer_name(@mutable enc, carrier);
+            width_ok_a && width_ok_b
+        },
+        |tags|::TAG_FLOAT_SEMANTIC_TO_INTEGER_SATURATING -> {
+            |digest|::dde_raw(@mutable enc, "to_");
+            let width_ok_a: bool8 = hash_fixed_integer_name(@mutable enc, carrier);
+            |digest|::dde_raw(@mutable enc, "_saturating");
+            |digest|::dde_byte(@mutable enc, 0u8);
+            |digest|::dde_raw(@mutable enc, "FloatMeaning");
+            |digest|::dde_byte(@mutable enc, 0u8);
+            |digest|::dde_raw(@mutable enc, "->");
+            let width_ok_b: bool8 = hash_fixed_integer_name(@mutable enc, carrier);
+            width_ok_a && width_ok_b
+        },
+        _ -> false
+    };
+    let outcome: CommitmentResult = match hashed {
+        true -> CommitmentResult { ok: true, digest: |digest|::dde_finish(@enc) },
+        false -> CommitmentResult { .. }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Exact float-to-integer IEEE-754 bounds (`float_integer_conversions.rs:124`)
+// ---------------------------------------------------------------------------
+
+machine float_int_bounds(
+    format: u8,
+    target: |ni|::NumericType
+) -> FloatIntBounds {
+    let signed: bool8 = target.sign == |num_carrier|::SIGN_SIGNED;
+    let outcome: FloatIntBounds = match format == |places|::FLOAT_BINARY64 {
+        false ->
+            match signed {
+                true ->
+                    match target.width {
+                        8u64 ->
+                            FloatIntBounds {
+                                valid: true,
+                                upper_bits: 0x4300_0000u64,
+                                lower_bits: 0xc301_0000u64,
+                                lower_kind: |sfields|::IEEE_CMP_LESS_THAN
+                            },
+                        16u64 ->
+                            FloatIntBounds {
+                                valid: true,
+                                upper_bits: 0x4700_0000u64,
+                                lower_bits: 0xc700_0100u64,
+                                lower_kind: |sfields|::IEEE_CMP_LESS_THAN
+                            },
+                        32u64 ->
+                            FloatIntBounds {
+                                valid: true,
+                                upper_bits: 0x4f00_0000u64,
+                                lower_bits: 0xcf00_0000u64,
+                                lower_kind: |sfields|::IEEE_CMP_LESS_OR_EQUAL
+                            },
+                        64u64 ->
+                            FloatIntBounds {
+                                valid: true,
+                                upper_bits: 0x5f00_0000u64,
+                                lower_bits: 0xdf00_0000u64,
+                                lower_kind: |sfields|::IEEE_CMP_LESS_OR_EQUAL
+                            },
+                        _ -> FloatIntBounds { .. }
+                    },
+                false ->
+                    match target.width {
+                        8u64 ->
+                            FloatIntBounds {
+                                valid: true,
+                                upper_bits: 0x4380_0000u64,
+                                lower_bits: F32_NEG_ONE as u64,
+                                lower_kind: |sfields|::IEEE_CMP_LESS_THAN
+                            },
+                        16u64 ->
+                            FloatIntBounds {
+                                valid: true,
+                                upper_bits: 0x4780_0000u64,
+                                lower_bits: F32_NEG_ONE as u64,
+                                lower_kind: |sfields|::IEEE_CMP_LESS_THAN
+                            },
+                        32u64 ->
+                            FloatIntBounds {
+                                valid: true,
+                                upper_bits: 0x4f80_0000u64,
+                                lower_bits: F32_NEG_ONE as u64,
+                                lower_kind: |sfields|::IEEE_CMP_LESS_THAN
+                            },
+                        64u64 ->
+                            FloatIntBounds {
+                                valid: true,
+                                upper_bits: 0x5f80_0000u64,
+                                lower_bits: F32_NEG_ONE as u64,
+                                lower_kind: |sfields|::IEEE_CMP_LESS_THAN
+                            },
+                        _ -> FloatIntBounds { .. }
+                    }
+            },
+        true ->
+            match signed {
+                true ->
+                    match target.width {
+                        8u64 ->
+                            FloatIntBounds {
+                                valid: true,
+                                upper_bits: 0x4060_0000_0000_0000u64,
+                                lower_bits: 0xc060_2000_0000_0000u64,
+                                lower_kind: |sfields|::IEEE_CMP_LESS_THAN
+                            },
+                        16u64 ->
+                            FloatIntBounds {
+                                valid: true,
+                                upper_bits: 0x40e0_0000_0000_0000u64,
+                                lower_bits: 0xc0e0_0020_0000_0000u64,
+                                lower_kind: |sfields|::IEEE_CMP_LESS_THAN
+                            },
+                        32u64 ->
+                            FloatIntBounds {
+                                valid: true,
+                                upper_bits: 0x41e0_0000_0000_0000u64,
+                                lower_bits: 0xc1e0_0000_0020_0000u64,
+                                lower_kind: |sfields|::IEEE_CMP_LESS_THAN
+                            },
+                        64u64 ->
+                            FloatIntBounds {
+                                valid: true,
+                                upper_bits: 0x43e0_0000_0000_0000u64,
+                                lower_bits: 0xc3e0_0000_0000_0000u64,
+                                lower_kind: |sfields|::IEEE_CMP_LESS_OR_EQUAL
+                            },
+                        _ -> FloatIntBounds { .. }
+                    },
+                false ->
+                    match target.width {
+                        8u64 ->
+                            FloatIntBounds {
+                                valid: true,
+                                upper_bits: 0x4070_0000_0000_0000u64,
+                                lower_bits: F64_NEG_ONE,
+                                lower_kind: |sfields|::IEEE_CMP_LESS_THAN
+                            },
+                        16u64 ->
+                            FloatIntBounds {
+                                valid: true,
+                                upper_bits: 0x40f0_0000_0000_0000u64,
+                                lower_bits: F64_NEG_ONE,
+                                lower_kind: |sfields|::IEEE_CMP_LESS_THAN
+                            },
+                        32u64 ->
+                            FloatIntBounds {
+                                valid: true,
+                                upper_bits: 0x41f0_0000_0000_0000u64,
+                                lower_bits: F64_NEG_ONE,
+                                lower_kind: |sfields|::IEEE_CMP_LESS_THAN
+                            },
+                        64u64 ->
+                            FloatIntBounds {
+                                valid: true,
+                                upper_bits: 0x43f0_0000_0000_0000u64,
+                                lower_bits: F64_NEG_ONE,
+                                lower_kind: |sfields|::IEEE_CMP_LESS_THAN
+                            },
+                        _ -> FloatIntBounds { .. }
+                    }
+            }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Low-level postorder term & proposition row writers
+// ---------------------------------------------------------------------------
+
+machine write_scalar_value_float(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    value_id: u64,
+    format: u8
+) -> bool8 {
+    |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, SCALAR_VALUE) == |codec|::CODEC_OK && |wire|::write_id(
+        writer,
+        bytes,
+        value_id
+    ) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, |places|::SCALAR_IEEE_FLOAT) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, format) == |codec|::CODEC_OK
+}
+
+machine write_scalar_value_int(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    value_id: u64,
+    carrier: |ni|::NumericType
+) -> bool8 {
+    let wire_sign: u8 = match carrier.sign == |num_carrier|::SIGN_SIGNED {
+        true -> |places|::INT_WIRE_SIGNED,
+        false -> |places|::INT_WIRE_UNSIGNED
+    };
+    let width_u16: u16 = match carrier.width <= 65535u64 {
+        true -> carrier.width as u16,
+        false -> 0u16
+    };
+    width_u16 != 0u16 && |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, SCALAR_VALUE) == |codec|::CODEC_OK
+        && |wire|::write_id(writer, bytes, value_id) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, |places|::SCALAR_INTEGER) == |codec|::CODEC_OK
+        && |wire|::write_u8(writer, bytes, wire_sign) == |codec|::CODEC_OK && |wire|::write_u16(writer, bytes, width_u16) == |codec|::CODEC_OK
+}
+
+machine write_scalar_float_lit(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    format: u8,
+    bits: u64
+) -> bool8 {
+    let head_ok: bool8 = |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, SCALAR_FLOAT_LIT) == |codec|::CODEC_OK
+        && |wire|::write_u8(writer, bytes, format) == |codec|::CODEC_OK;
+    let outcome: bool8 = match !head_ok {
+        true -> false,
+        false ->
+            match format == |places|::FLOAT_BINARY64 {
+                true -> |wire|::write_u64(writer, bytes, bits) == |codec|::CODEC_OK,
+                false ->
+                    match bits <= 4294967295u64 {
+                        true -> |wire|::write_u32(writer, bytes, bits as u32) == |codec|::CODEC_OK,
+                        false -> false
+                    }
+            }
+    };
+    outcome
+}
+
+machine write_result_bool_true_row(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    result_value_id: u64
+) -> bool8 {
+    |wire|::write_u8(writer, bytes, PROP_EQUAL) == |codec|::CODEC_OK && |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK && |wire|::write_u8(
+        writer,
+        bytes,
+        SCALAR_VALUE
+    ) == |codec|::CODEC_OK && |wire|::write_id(writer, bytes, result_value_id) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, |places|::SCALAR_BOOLEAN) == |codec|::CODEC_OK
+        && |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, SCALAR_BOOL_LIT) == |codec|::CODEC_OK
+        && |wire|::write_bool(writer, bytes, true) == |codec|::CODEC_OK
+}
+
+machine write_ieee_cmp_val_val_row(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    cmp_kind: u8,
+    format: u8,
+    left_id: u64,
+    right_id: u64
+) -> bool8 {
+    |wire|::write_u8(writer, bytes, PROP_SCALAR_IEEE_CMP) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, cmp_kind) == |codec|::CODEC_OK
+        && |wire|::write_u8(writer, bytes, format) == |codec|::CODEC_OK && write_scalar_value_float(writer, bytes, left_id, format) && write_scalar_value_float(
+        writer,
+        bytes,
+        right_id,
+        format
+    )
+}
+
+machine write_ieee_cmp_val_lit_row(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    cmp_kind: u8,
+    format: u8,
+    left_id: u64,
+    right_bits: u64
+) -> bool8 {
+    |wire|::write_u8(writer, bytes, PROP_SCALAR_IEEE_CMP) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, cmp_kind) == |codec|::CODEC_OK
+        && |wire|::write_u8(writer, bytes, format) == |codec|::CODEC_OK && write_scalar_value_float(writer, bytes, left_id, format) && write_scalar_float_lit(
+        writer,
+        bytes,
+        format,
+        right_bits
+    )
+}
+
+machine write_ieee_cmp_lit_val_row(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    cmp_kind: u8,
+    format: u8,
+    left_bits: u64,
+    right_id: u64
+) -> bool8 {
+    |wire|::write_u8(writer, bytes, PROP_SCALAR_IEEE_CMP) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, cmp_kind) == |codec|::CODEC_OK
+        && |wire|::write_u8(writer, bytes, format) == |codec|::CODEC_OK && write_scalar_float_lit(writer, bytes, format, left_bits) && write_scalar_value_float(
+        writer,
+        bytes,
+        right_id,
+        format
+    )
+}
+
+machine write_single_row_ieee_cmp_val_val(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    cmp_kind: u8,
+    format: u8,
+    left_id: u64,
+    right_id: u64
+) -> bool8 {
+    |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK && write_ieee_cmp_val_val_row(writer, bytes, cmp_kind, format, left_id, right_id)
+}
+
+machine write_single_row_ieee_cmp_val_lit(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    cmp_kind: u8,
+    format: u8,
+    left_id: u64,
+    right_bits: u64
+) -> bool8 {
+    |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK && write_ieee_cmp_val_lit_row(writer, bytes, cmp_kind, format, left_id, right_bits)
+}
+
+machine write_single_row_ieee_cmp_lit_val(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    cmp_kind: u8,
+    format: u8,
+    left_bits: u64,
+    right_id: u64
+) -> bool8 {
+    |wire|::write_len(writer, bytes, 1u64) == |codec|::CODEC_OK && write_ieee_cmp_lit_val_row(writer, bytes, cmp_kind, format, left_bits, right_id)
+}
+
+machine write_implication_row(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    premise_row: u32,
+    conclusion_row: u32
+) -> bool8 {
+    |wire|::write_u8(writer, bytes, PROP_IMPLICATION) == |codec|::CODEC_OK && |wire|::write_u32(writer, bytes, premise_row) == |codec|::CODEC_OK
+        && |wire|::write_u32(writer, bytes, conclusion_row) == |codec|::CODEC_OK
+}
+
+machine write_binary_combinator_row(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    combinator_tag: u8,
+    first_row: u32,
+    second_row: u32
+) -> bool8 {
+    |wire|::write_u8(writer, bytes, combinator_tag) == |codec|::CODEC_OK && |wire|::write_len(writer, bytes, 2u64) == |codec|::CODEC_OK && |wire|::write_u32(
+        writer,
+        bytes,
+        first_row
+    ) == |codec|::CODEC_OK && |wire|::write_u32(writer, bytes, second_row) == |codec|::CODEC_OK
 }
 
 machine operand(
@@ -92,8 +1198,31 @@ machine operand(
     format: u8,
     kind: u8
 ) -> bool8 {
-    |wire|::write_u8(writer, bytes, MEANING_CARRIER) == 0 && |wire|::write_u8(writer, bytes, format) == 0 && |wire|::write_u8(writer, bytes, MEANING_OPERAND) == 0
-        && |wire|::write_u8(writer, bytes, kind) == 0
+    |wire|::write_u8(writer, bytes, MEANING_CARRIER) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, format) == |codec|::CODEC_OK && |wire|::write_u8(
+        writer,
+        bytes,
+        MEANING_OPERAND
+    ) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, kind) == |codec|::CODEC_OK
+}
+
+machine write_projection_contract(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    project: |catalogue|::Projection
+) -> bool8 {
+    |wire|::write_u16(writer, bytes, project.format) == |codec|::CODEC_OK && |wire|::write_u8(writer, bytes, project.operation) == |codec|::CODEC_OK
+        && |wire|::write_u8(writer, bytes, project.operation) == |codec|::CODEC_OK && |wire|::write_u16(writer, bytes, |catalogue|::PROJECTION_VERSION) == |codec|::CODEC_OK
+        && |wire|::write_bytes(writer, bytes, @project.commitment[..]) == |codec|::CODEC_OK
+}
+
+machine write_projection_value(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    format: u8,
+    value_id: u64,
+    project: |catalogue|::Projection
+) -> bool8 {
+    operand(writer, bytes, format, PROJECTION) && write_scalar_value_float(writer, bytes, value_id, format) && write_projection_contract(writer, bytes, project)
 }
 
 machine projections(
@@ -104,23 +1233,17 @@ machine projections(
     project: |catalogue|::Projection,
     index: u64
 ) -> bool8
-    requires arity <= 3, index <= arity + 1
-    terminates by arity + 1 - index
+    requires arity <= 3u64, index <= arity + 1u64
+    terminates by arity + 1u64 - index
 {
-    let value: u64 = match index == 0 {
-        true -> arity + 1,
+    let value: u64 = match index == 0u64 {
+        true -> arity + 1u64,
         false -> index
     };
     let outcome: bool8 = match {
         index > arity -> true,
-        !operand(writer, bytes, format, PROJECTION) -> false,
-        // The scalar source is itself a single-node term table.
-        |wire|::write_len(writer, bytes, 1) != 0 || |wire|::write_u8(writer, bytes, SCALAR_VALUE) != 0 || |wire|::write_id(writer, bytes, value) != 0 -> false,
-        |wire|::write_u8(writer, bytes, |places|::SCALAR_IEEE_FLOAT) != 0 || |wire|::write_u8(writer, bytes, format) != 0 -> false,
-        |wire|::write_u16(writer, bytes, project.format) != 0 || |wire|::write_u8(writer, bytes, project.operation) != 0 || |wire|::write_u8(writer, bytes, project.operation) != 0 ->
-            false,
-        |wire|::write_u16(writer, bytes, |catalogue|::PROJECTION_VERSION) != 0 || |wire|::write_bytes(writer, bytes, @project.commitment[..]) != 0 -> false,
-        _ -> projections(writer, bytes, format, arity, project, index + 1)
+        !write_projection_value(writer, bytes, format, value, project) -> false,
+        _ -> projections(writer, bytes, format, arity, project, index + 1u64)
     };
     outcome
 }
@@ -131,13 +1254,13 @@ machine arguments(
     arity: u32,
     index: u32
 ) -> bool8
-    requires arity <= 3, index <= arity + 1
-    terminates by arity + 1 - index
+    requires arity <= 3u32, index <= arity + 1u32
+    terminates by arity + 1u32 - index
 {
     let outcome: bool8 = match {
         index > arity -> true,
-        |wire|::write_u8(writer, bytes, MEANING) != 0 || |wire|::write_u32(writer, bytes, index) != 0 -> false,
-        _ -> arguments(writer, bytes, arity, index + 1)
+        |wire|::write_u8(writer, bytes, OPERAND_MEANING) != |codec|::CODEC_OK || |wire|::write_u32(writer, bytes, index) != |codec|::CODEC_OK -> false,
+        _ -> arguments(writer, bytes, arity, index + 1u32)
     };
     outcome
 }

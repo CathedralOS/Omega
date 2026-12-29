@@ -2,9 +2,12 @@
 // sections following `root_service_reach` in `module_wire.rs` (lines 200-207)
 // both individually and sequentially via `decode_access_and_calling_catalogs`.
 
+use {wire}/numerics/carrier.omg as num_carrier;
 use {wire}/numerics/intrinsics.omg as numeric_intrinsics;
+use codecs/sections/calling/access_and_calling/float_equation.omg as float_eq;
 use codecs/sections/calling/boundary_execution.omg as execution;
 use codecs/sections/calling/access_and_calling_catalog.omg as catalog;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as prop_reader;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
@@ -2063,4 +2066,361 @@ public machine test_boundary_crash_mask_encode_roundtrip_and_refusal()
         @empty_u64[..]
     );
     |support|::require_true(bad_status == |codec|::CODEC_ERR_INVALID_TAG && writer.offset == total_bytes);
+}
+
+public machine test_float_numeric_boundary_contracts_positive_and_negative()
+    satisfies AccessAndCallingCatalogTests::run
+    crashes? Trap
+{
+    let f32_wire: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_IEEE_FLOAT,
+        sub_tag: |places|::FLOAT_BINARY32,
+        ..
+    };
+    let f64_wire: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_IEEE_FLOAT,
+        sub_tag: |places|::FLOAT_BINARY64,
+        ..
+    };
+    let bool_wire: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN, .. };
+    let i32_wire: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_SIGNED,
+        width_bits: 32u16,
+        ..
+    };
+    let i64_wire: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_SIGNED,
+        width_bits: 64u16,
+        ..
+    };
+    let u32_wire: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 32u16,
+        ..
+    };
+
+    // 1. FloatBinary comparisons (== != < <= > >=) on f32 and f64 -> 2 canonical Implications each.
+    check_binary_cmp(|numeric_intrinsics|::PFLOAT_EQUAL, |numeric_intrinsics|::FLOAT_FORMAT_F32, f32_wire, bool_wire);
+    check_binary_cmp(|numeric_intrinsics|::PFLOAT_NOT_EQUAL, |numeric_intrinsics|::FLOAT_FORMAT_F32, f32_wire, bool_wire);
+    check_binary_cmp(|numeric_intrinsics|::PFLOAT_LESS, |numeric_intrinsics|::FLOAT_FORMAT_F32, f32_wire, bool_wire);
+    check_binary_cmp(|numeric_intrinsics|::PFLOAT_LESS_OR_EQUAL, |numeric_intrinsics|::FLOAT_FORMAT_F32, f32_wire, bool_wire);
+    check_binary_cmp(|numeric_intrinsics|::PFLOAT_GREATER, |numeric_intrinsics|::FLOAT_FORMAT_F32, f32_wire, bool_wire);
+    check_binary_cmp(|numeric_intrinsics|::PFLOAT_GREATER_OR_EQUAL, |numeric_intrinsics|::FLOAT_FORMAT_F32, f32_wire, bool_wire);
+    check_binary_cmp(|numeric_intrinsics|::PFLOAT_EQUAL, |numeric_intrinsics|::FLOAT_FORMAT_F64, f64_wire, bool_wire);
+    check_binary_cmp(|numeric_intrinsics|::PFLOAT_NOT_EQUAL, |numeric_intrinsics|::FLOAT_FORMAT_F64, f64_wire, bool_wire);
+    check_binary_cmp(|numeric_intrinsics|::PFLOAT_LESS, |numeric_intrinsics|::FLOAT_FORMAT_F64, f64_wire, bool_wire);
+    check_binary_cmp(|numeric_intrinsics|::PFLOAT_LESS_OR_EQUAL, |numeric_intrinsics|::FLOAT_FORMAT_F64, f64_wire, bool_wire);
+    check_binary_cmp(|numeric_intrinsics|::PFLOAT_GREATER, |numeric_intrinsics|::FLOAT_FORMAT_F64, f64_wire, bool_wire);
+    check_binary_cmp(|numeric_intrinsics|::PFLOAT_GREATER_OR_EQUAL, |numeric_intrinsics|::FLOAT_FORMAT_F64, f64_wire, bool_wire);
+
+    // 2. Unformatted same-format builtins (minimum, maximum) on f32 and f64 -> 1 DeclarationIdentity.
+    check_roundtrip(
+        |numeric_intrinsics|::numeric_intrinsic_builtin(|numeric_intrinsics|::FLOAT_BUILTIN_MINIMUM, |numeric_intrinsics|::FLOAT_FORMAT_F32),
+        2u64,
+        f32_wire,
+        f32_wire,
+        0u64,
+        1u64,
+        false
+    );
+    check_roundtrip(
+        |numeric_intrinsics|::numeric_intrinsic_builtin(|numeric_intrinsics|::FLOAT_BUILTIN_MAXIMUM, |numeric_intrinsics|::FLOAT_FORMAT_F64),
+        2u64,
+        f64_wire,
+        f64_wire,
+        0u64,
+        1u64,
+        false
+    );
+
+    // 3. Unary float boolean predicates (is_nan, is_finite, is_infinite, is_normal, is_subnormal) -> 2 Implications.
+    check_unary_pred(|numeric_intrinsics|::FLOAT_BUILTIN_IS_NAN, |numeric_intrinsics|::FLOAT_FORMAT_F32, f32_wire, bool_wire);
+    check_unary_pred(|numeric_intrinsics|::FLOAT_BUILTIN_IS_FINITE, |numeric_intrinsics|::FLOAT_FORMAT_F32, f32_wire, bool_wire);
+    check_unary_pred(|numeric_intrinsics|::FLOAT_BUILTIN_IS_INFINITE, |numeric_intrinsics|::FLOAT_FORMAT_F32, f32_wire, bool_wire);
+    check_unary_pred(|numeric_intrinsics|::FLOAT_BUILTIN_IS_NORMAL, |numeric_intrinsics|::FLOAT_FORMAT_F32, f32_wire, bool_wire);
+    check_unary_pred(|numeric_intrinsics|::FLOAT_BUILTIN_IS_SUBNORMAL, |numeric_intrinsics|::FLOAT_FORMAT_F32, f32_wire, bool_wire);
+    check_unary_pred(|numeric_intrinsics|::FLOAT_BUILTIN_IS_NAN, |numeric_intrinsics|::FLOAT_FORMAT_F64, f64_wire, bool_wire);
+    check_unary_pred(|numeric_intrinsics|::FLOAT_BUILTIN_IS_FINITE, |numeric_intrinsics|::FLOAT_FORMAT_F64, f64_wire, bool_wire);
+    check_unary_pred(|numeric_intrinsics|::FLOAT_BUILTIN_IS_INFINITE, |numeric_intrinsics|::FLOAT_FORMAT_F64, f64_wire, bool_wire);
+    check_unary_pred(|numeric_intrinsics|::FLOAT_BUILTIN_IS_NORMAL, |numeric_intrinsics|::FLOAT_FORMAT_F64, f64_wire, bool_wire);
+    check_unary_pred(|numeric_intrinsics|::FLOAT_BUILTIN_IS_SUBNORMAL, |numeric_intrinsics|::FLOAT_FORMAT_F64, f64_wire, bool_wire);
+
+    // 4. Cross-format float conversions (f32 <-> f64) -> 1 DeclarationIdentity (fixed row 6).
+    check_roundtrip(
+        |numeric_intrinsics|::numeric_intrinsic_conversion(|numeric_intrinsics|::numeric_type_f32(), |numeric_intrinsics|::numeric_type_f64(), 1u8),
+        1u64,
+        f32_wire,
+        f64_wire,
+        0u64,
+        1u64,
+        false
+    );
+    check_roundtrip(
+        |numeric_intrinsics|::numeric_intrinsic_conversion(|numeric_intrinsics|::numeric_type_f64(), |numeric_intrinsics|::numeric_type_f32(), 1u8),
+        1u64,
+        f64_wire,
+        f32_wire,
+        0u64,
+        1u64,
+        false
+    );
+
+    // 5. Int -> Float conversions (`from_integer`) -> 1 DeclarationIdentity with BLAKE3 commitment.
+    check_roundtrip(
+        |numeric_intrinsics|::numeric_intrinsic_conversion(
+            |numeric_intrinsics|::numeric_type_integer(|num_carrier|::SIGN_SIGNED, 32u64),
+            |numeric_intrinsics|::numeric_type_f64(),
+            1u8
+        ),
+        1u64,
+        i32_wire,
+        f64_wire,
+        0u64,
+        1u64,
+        false
+    );
+    check_roundtrip(
+        |numeric_intrinsics|::numeric_intrinsic_conversion(
+            |numeric_intrinsics|::numeric_type_integer(|num_carrier|::SIGN_UNSIGNED, 32u64),
+            |numeric_intrinsics|::numeric_type_f32(),
+            1u8
+        ),
+        1u64,
+        u32_wire,
+        f32_wire,
+        0u64,
+        1u64,
+        false
+    );
+
+    // 6. Float -> Int conversions: Exact (3 requires + 1 ensure), Saturating (0 requires + 1 ensure), Trapping (guarded Trap + 1 ensure).
+    check_roundtrip(
+        |numeric_intrinsics|::numeric_intrinsic_conversion(
+            |numeric_intrinsics|::numeric_type_f64(),
+            |numeric_intrinsics|::numeric_type_integer(|num_carrier|::SIGN_SIGNED, 32u64),
+            1u8
+        ),
+        1u64,
+        f64_wire,
+        i32_wire,
+        3u64,
+        1u64,
+        false
+    );
+    check_roundtrip(
+        |numeric_intrinsics|::numeric_intrinsic_conversion(
+            |numeric_intrinsics|::numeric_type_f64(),
+            |numeric_intrinsics|::numeric_type_integer(|num_carrier|::SIGN_SIGNED, 64u64),
+            3u8
+        ),
+        1u64,
+        f64_wire,
+        i64_wire,
+        0u64,
+        1u64,
+        false
+    );
+    check_roundtrip(
+        |numeric_intrinsics|::numeric_intrinsic_conversion(
+            |numeric_intrinsics|::numeric_type_f32(),
+            |numeric_intrinsics|::numeric_type_integer(|num_carrier|::SIGN_SIGNED, 32u64),
+            4u8
+        ),
+        1u64,
+        f32_wire,
+        i32_wire,
+        0u64,
+        1u64,
+        true
+    );
+    check_roundtrip(
+        |numeric_intrinsics|::numeric_intrinsic_conversion(
+            |numeric_intrinsics|::numeric_type_f64(),
+            |numeric_intrinsics|::numeric_type_integer(|num_carrier|::SIGN_UNSIGNED, 32u64),
+            4u8
+        ),
+        1u64,
+        f64_wire,
+        u32_wire,
+        0u64,
+        1u64,
+        true
+    );
+
+    // 7. Fail-closed negative twins: invalid domain, invalid width, classify, and out-of-order clauses.
+    let bad_wrapping: |numeric_intrinsics|::NumericIntrinsic = |numeric_intrinsics|::numeric_intrinsic_conversion(
+        |numeric_intrinsics|::numeric_type_f64(),
+        |numeric_intrinsics|::numeric_type_integer(|num_carrier|::SIGN_SIGNED, 32u64),
+        2u8
+    );
+    let bad_width: |numeric_intrinsics|::NumericIntrinsic = |numeric_intrinsics|::numeric_intrinsic_conversion(
+        |numeric_intrinsics|::numeric_type_f64(),
+        |numeric_intrinsics|::numeric_type_integer(|num_carrier|::SIGN_SIGNED, 24u64),
+        1u8
+    );
+    let classify_f64: |numeric_intrinsics|::NumericIntrinsic = |numeric_intrinsics|::numeric_intrinsic_builtin(
+        |numeric_intrinsics|::FLOAT_BUILTIN_CLASSIFY,
+        |numeric_intrinsics|::FLOAT_FORMAT_F64
+    );
+    |support|::require_true(!|float_eq|::applies(bad_wrapping) && !|float_eq|::has_requires(bad_wrapping) && !|float_eq|::has_trapping_crash_route(bad_wrapping));
+    |support|::require_true(!|float_eq|::applies(bad_width) && !|float_eq|::has_requires(bad_width));
+    |support|::require_true(!|float_eq|::applies(classify_f64));
+    mutable err_buf: [u8; 64];
+    mutable err_wr: |wire|::WireWriter = |wire|::writer_new();
+    |support|::require_true(|float_eq|::write(@mutable err_wr, @mutable err_buf[..], bad_wrapping) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    |support|::require_true(|float_eq|::write_requires(@mutable err_wr, @mutable err_buf[..], bad_wrapping) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    |support|::require_true(|float_eq|::write_crash_routes(@mutable err_wr, @mutable err_buf[..], bad_wrapping) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+
+    // Tampered clause order negative twin: swapping the two Implications of `Float::greater` fails Set ordering.
+    mutable cmp_buf: [u8; 256];
+    mutable cmp_wr: |wire|::WireWriter = |wire|::writer_new();
+    let greater_f64: |numeric_intrinsics|::NumericIntrinsic = |numeric_intrinsics|::numeric_intrinsic_float_binary(
+        |numeric_intrinsics|::PFLOAT_GREATER,
+        |numeric_intrinsics|::FLOAT_FORMAT_F64
+    );
+    |support|::require_ok(|float_eq|::write(@mutable cmp_wr, @mutable cmp_buf[..], greater_f64));
+    let cmp_len: u64 = cmp_wr.offset;
+    |support|::require_true(cmp_len > 12u64 && cmp_len <= cmp_buf.length);
+    // Split at the midpoint of the two equal-sized Implications and swap them.
+    let payload_len: u64 = cmp_len - 4u64;
+    let half: u64 = payload_len / 2u64;
+    |support|::require_true(half * 2u64 == payload_len);
+    mutable swapped: [u8; 256];
+    swapped[0] = cmp_buf[0];
+    swapped[1] = cmp_buf[1];
+    swapped[2] = cmp_buf[2];
+    swapped[3] = cmp_buf[3];
+    copy_range(@mutable swapped[..], 4u64, @cmp_buf[..], 4u64 + half, half, 0u64);
+    copy_range(@mutable swapped[..], 4u64 + half, @cmp_buf[..], 4u64, half, 0u64);
+    mutable bad_rd: |wire|::WireReader = |wire|::reader_new();
+    let bad_set: |wire|::ReadU64Result = |prop_reader|::read_list(@mutable bad_rd, @swapped[..cmp_len], |prop_reader|::ListKind::Set);
+    |support|::require_true(bad_set.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+
+    machine copy_range(
+        dst: @mutable [u8],
+        dst_start: u64,
+        src: @[u8],
+        src_start: u64,
+        count: u64,
+        index: u64
+    )
+        requires index <= count && dst_start <= dst.length && count <= dst.length - dst_start && src_start <= src.length && count <= src.length - src_start
+        terminates by count - index
+    {
+        match index < count {
+            true -> {
+                dst[dst_start + index] = src[src_start + index];
+                copy_range(dst, dst_start, src, src_start, count, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine check_binary_cmp(
+        op_tag: u8,
+        format: u8,
+        param_wire: |places|::ScalarTypeWire,
+        bool_wire: |places|::ScalarTypeWire
+    )
+        crashes? Trap
+    {
+        let intrinsic: |numeric_intrinsics|::NumericIntrinsic = |numeric_intrinsics|::numeric_intrinsic_float_binary(op_tag, format);
+        check_roundtrip(intrinsic, 2u64, param_wire, bool_wire, 0u64, 2u64, false);
+    }
+
+    machine check_unary_pred(
+        builtin_tag: u8,
+        format: u8,
+        param_wire: |places|::ScalarTypeWire,
+        bool_wire: |places|::ScalarTypeWire
+    )
+        crashes? Trap
+    {
+        let intrinsic: |numeric_intrinsics|::NumericIntrinsic = |numeric_intrinsics|::numeric_intrinsic_builtin(builtin_tag, format);
+        check_roundtrip(intrinsic, 1u64, param_wire, bool_wire, 0u64, 2u64, false);
+    }
+
+    machine check_roundtrip(
+        intrinsic: |numeric_intrinsics|::NumericIntrinsic,
+        arity: u64,
+        param_wire: |places|::ScalarTypeWire,
+        result_wire: |places|::ScalarTypeWire,
+        expected_requires: u64,
+        expected_ensures: u64,
+        expect_crash: bool8
+    )
+        requires arity == 1u64 || arity == 2u64
+        crashes? Trap
+    {
+        |support|::require_true(|float_eq|::applies(intrinsic));
+        |support|::require_true(|float_eq|::has_requires(intrinsic) == (expected_requires > 0u64));
+        |support|::require_true(|float_eq|::has_trapping_crash_route(intrinsic) == expect_crash);
+        mutable source: |catalog|::BoundarySource;
+        source.present = true;
+        source.service_declaration = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        source.source.contract = source.service_declaration;
+        source.source.callable = 1u32;
+        source.source.
+
+        machine = 2u32;
+
+        source.source.state = 3u32;
+        source.source.semantic_declaration = 4u32;
+        source.source.parameter_count = arity;
+        source.source.result_type = 5u32;
+        source.execution.tag = |execution|::NUMERIC_PRIMITIVE;
+        source.numeric_intrinsic = |numeric_intrinsics|::OptNumericIntrinsic { some: true, value: intrinsic };
+        let header: |catalog|::BoundaryMachineMinimalWire = |catalog|::BoundaryMachineMinimalWire {
+            boundary_id: 1u64,
+            identity: 1u32,
+            owner: 2u32,
+            role: |catalog|::BOUNDARY_ROLE_CALLABLE,
+            requirement_kind: |catalog|::BOUNDARY_REQUIREMENT_MACHINE,
+            completion: |catalog|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+            unconditional_termination: true,
+            result: |catalog|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_SCALAR, scalar_type: result_wire, .. },
+            ..
+        };
+        let types: [u32; 2] = [5u32, 5u32];
+        let order: [u8; 2] = [
+            |catalog|::PARAMETER_KIND_SCALAR,
+            |catalog|::PARAMETER_KIND_SCALAR
+        ];
+        let params: [|places|::ScalarTypeWire; 2] = [param_wire, param_wire];
+        let structs: [|catalog|::BoundaryStructuralParamWire; 0] = [];
+        let reqs: [|catalog|::BoundaryDomainReqWire; 0] = [];
+        let reach: [u64; 0] = [];
+        mutable buffer: [u8; 2048];
+        mutable writer: |wire|::WireWriter = |wire|::writer_new();
+        |support|::require_ok(|catalog|::encode_boundary_machine_minimal(
+            @mutable writer,
+            @mutable buffer[..],
+            @header,
+            @source,
+            @types[..arity],
+            @order[..arity],
+            @params[..arity],
+            @structs[..],
+            @reqs[..],
+            @reach[..],
+            @reach[..],
+            @reach[..]
+        ));
+        let size: u64 = writer.offset;
+        |support|::require_true(size > 0u64 && size <= buffer.length);
+        mutable row: |catalog|::BoundaryMachineRow;
+        |support|::require_ok(|catalog|::decode_boundary_machine(@buffer[..size], @mutable row));
+        |support|::require_true(row.has_numeric_intrinsic && row.has_contract_clauses && row.has_crash_routes == expect_crash);
+        |support|::require_true(row.predicates.requires_start < row.predicates.requires_end && row.predicates.ensures_start < row.predicates.ensures_end);
+        |support|::require_true(row.predicates.requires_end <= size && row.predicates.ensures_end <= size);
+        mutable req_rd: |wire|::WireReader = |wire|::WireReader { offset: row.predicates.requires_start };
+        let req_list: |wire|::ReadU64Result = |prop_reader|::read_list(@mutable req_rd, @buffer[..row.predicates.requires_end], |prop_reader|::ListKind::Set);
+        |support|::require_true(req_list.status == |codec|::CODEC_OK && req_list.value == expected_requires && req_rd.offset == row.predicates.requires_end);
+        mutable ens_rd: |wire|::WireReader = |wire|::WireReader { offset: row.predicates.ensures_start };
+        let ens_list: |wire|::ReadU64Result = |prop_reader|::read_list(@mutable ens_rd, @buffer[..row.predicates.ensures_end], |prop_reader|::ListKind::Set);
+        |support|::require_true(ens_list.status == |codec|::CODEC_OK && ens_list.value == expected_ensures && ens_rd.offset == row.predicates.ensures_end);
+    }
 }
