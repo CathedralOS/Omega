@@ -432,10 +432,6 @@ impl<'artifact> TerminalExecution<'artifact> {
                     .iter()
                     .any(|field| field.argument_index == index)
                 || inputs
-                    .boolean_fields
-                    .iter()
-                    .any(|field| field.argument_index == index)
-                || inputs
                     .primitive_values
                     .iter()
                     .any(|value| value.argument_index == index)

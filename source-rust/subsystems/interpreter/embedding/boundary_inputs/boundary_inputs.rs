@@ -33,9 +33,7 @@ use crate::boundary::structural_inputs::access_views::TerminalAccessViewEstablis
 use crate::boundary::structural_inputs::byte_arrays::TerminalStructuralByteArrayValue;
 use crate::boundary::structural_inputs::scalar_fields::TerminalStructuralScalarFieldValue;
 use crate::boundary::values::StructuralRuntimePlace;
-use crate::boundary::values::{
-    TerminalStructuralBooleanFieldValue, TerminalStructuralPrimitiveValue, TerminalStructuralValue,
-};
+use crate::boundary::values::{TerminalStructuralPrimitiveValue, TerminalStructuralValue};
 use crate::embedding::program::AdmittedTerminalProgram;
 use crate::engine::custody::{bind_structural_primitive_values, verified_structural_place};
 use crate::engine::execution::TerminalExecution;
@@ -73,7 +71,6 @@ pub struct TerminalStructuralInputs<'input> {
     pub zero_initialized_scalar_overrides: &'input [TerminalStructuralScalarFieldValue],
     pub established_erased_fields: &'input [TerminalEstablishedErasedField],
     pub scalar_fields: &'input [TerminalStructuralScalarFieldValue],
-    pub boolean_fields: &'input [TerminalStructuralBooleanFieldValue],
     pub primitive_values: &'input [TerminalStructuralPrimitiveValue],
     pub byte_arrays: &'input [TerminalStructuralByteArrayValue],
     pub access_view_establishments: &'input [TerminalAccessViewEstablishment],

@@ -245,17 +245,10 @@ public machine bi_type_contents_mark_non_requiring_slice(
 public machine bi_validate_structural_input_indices(
     argument_count: u64,
     scalar_fields: @[|access_views_and_initialization|::ArgumentFieldRef],
-    boolean_fields: @[|access_views_and_initialization|::ArgumentFieldRef],
     primitive_value_arguments: @[u64],
     byte_array_arguments: @[u64]
 ) -> |access_views_and_initialization|::InputIndexValidationResult {
-    |access_views_and_initialization|::validate_structural_input_indices(
-        argument_count,
-        scalar_fields,
-        boolean_fields,
-        primitive_value_arguments,
-        byte_array_arguments
-    )
+    |access_views_and_initialization|::validate_structural_input_indices(argument_count, scalar_fields, primitive_value_arguments, byte_array_arguments)
 }
 
 public machine bi_entry_scratch_acquire(

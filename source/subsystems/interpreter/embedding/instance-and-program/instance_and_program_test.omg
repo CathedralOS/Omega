@@ -1086,7 +1086,7 @@ public machine test_component_binding_admission_lookup_prepare_and_invoke()
     |support|::expect(|components|::classify_component_invoke(mismatch_spec).status == |components|::CBIND_ERR_SNAPSHOT_MISMATCH);
 }
 
-public machine test_program_execution_trust_context_scalar_inputs_and_field_remap()
+public machine test_program_execution_trust_context_scalar_inputs()
     satisfies InterpreterEmbeddingInstanceAndProgramTests::run
     crashes? Trap
 {
@@ -1135,10 +1135,6 @@ public machine test_program_execution_trust_context_scalar_inputs_and_field_rema
     mutable already_evaluated: |execution|::ScalarApplicationInputsCheck = application_check;
     already_evaluated.application_already_evaluated = true;
     |support|::expect(|execution|::validate_scalar_application_inputs(already_evaluated, @supplies_exact[..], 1u64, @expected[..], 1u64) == |execution|::EXEC_ERR_UNSUPPORTED_VARIANT);
-
-    |support|::expect(|execution|::remap_start_execution_field_error(|execution|::FIELD_ERR_SCALAR_FIELD_INVALID, true) == |execution|::FIELD_ERR_BOOLEAN_FIELD_INVALID);
-    |support|::expect(|execution|::remap_start_execution_field_error(|execution|::FIELD_ERR_SCALAR_FIELD_INVALID, false) == |execution|::FIELD_ERR_SCALAR_FIELD_INVALID);
-    |support|::expect(|execution|::remap_start_execution_field_error(|execution|::FIELD_ERR_OTHER, true) == |execution|::FIELD_ERR_OTHER);
 }
 
 public machine test_wired_all_instance_and_program_entrypoints()
@@ -1217,31 +1213,6 @@ public machine test_storage_observation_zeroed_byte_array_support()
     let leaf_zeroed: |observation|::ByteLeafObservationOutcome = |observation|::observe_byte_array_leaf_storage(false, 0u64, true, 64u64, false);
     |support|::expect(leaf_zeroed.status == |observation|::OBS_OK && leaf_zeroed.is_zeroed_view && leaf_zeroed.byte_length == 64u64);
     |support|::expect(|observation|::observe_byte_array_leaf_storage(false, 0u64, false, 0u64, false).status == |observation|::OBS_ERR_OPAQUE_CONTENTS);
-}
-
-public machine test_entry_scalar_and_boolean_field_merge_and_error_attribution()
-    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
-    crashes? Trap
-{
-    let scalars: [|execution|::EntryScalarFieldSpec; 1] = [|execution|::EntryScalarFieldSpec { argument_index: 0u64, field_id: 1u64, is_boolean: false, value: 42u64 }];
-    let booleans: [|execution|::EntryBooleanFieldSpec; 1] = [|execution|::EntryBooleanFieldSpec { argument_index: 0u64, field_id: 2u64, value: true }];
-
-    mutable merged: [|execution|::EntryScalarFieldSpec; 2];
-    let outcome: |execution|::MergeEntryFieldsResult = |instance_and_program|::iap_merge_entry_scalar_fields(@scalars[..], @booleans[..], @mutable merged[..]);
-    |support|::expect(outcome.ok && outcome.written == 2u64);
-    |support|::expect(merged[0u64].field_id == 1u64 && !merged[0u64].is_boolean && merged[0u64].value == 42u64);
-    |support|::expect(merged[1u64].field_id == 2u64 && merged[1u64].is_boolean && merged[1u64].value == 1u64);
-
-    |support|::expect(|instance_and_program|::iap_classify_scalar_field_argument_error(|execution|::FIELD_ERR_SCALAR_FIELD_INVALID, 0u64, 1u64, @booleans[..]) == |execution|::FIELD_ERR_SCALAR_FIELD_INVALID);
-    |support|::expect(|instance_and_program|::iap_classify_scalar_field_argument_error(|execution|::FIELD_ERR_SCALAR_FIELD_INVALID, 0u64, 2u64, @booleans[..]) == |execution|::FIELD_ERR_BOOLEAN_FIELD_INVALID);
-    |support|::expect(|instance_and_program|::iap_classify_scalar_field_argument_error(|execution|::FIELD_ERR_OTHER, 0u64, 2u64, @booleans[..]) == |execution|::FIELD_ERR_OTHER);
-
-    let tiny_result: |execution|::MergeEntryFieldsResult = |instance_and_program|::iap_merge_entry_scalar_fields(
-        @scalars[..],
-        @booleans[..],
-        @mutable merged[0u64..1u64]
-    );
-    |support|::expect(!tiny_result.ok && tiny_result.written == 0u64);
 }
 
 public machine test_instance_and_program_enum_overlay_and_observation_hardening()

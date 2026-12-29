@@ -17,16 +17,6 @@ pub(crate) fn validate(inputs: TerminalStructuralInputs<'_>) -> Result<(), Termi
             );
         }
     }
-    for field in inputs.boolean_fields {
-        if field.argument_index as usize >= argument_count {
-            return Err(
-                TerminalInterpretError::StructuralBooleanFieldArgumentInvalid {
-                    argument_index: field.argument_index,
-                    field: field.field,
-                },
-            );
-        }
-    }
     for value in inputs.primitive_values {
         if value.argument_index as usize >= argument_count {
             return Err(TerminalInterpretError::StructuralPrimitiveValueInvalid {
@@ -117,14 +107,6 @@ pub(crate) fn validate(inputs: TerminalStructuralInputs<'_>) -> Result<(), Termi
             }
         }
         if !has_overlap {
-            for field in inputs.boolean_fields {
-                if overlaps(field.argument_index, &field.path)? {
-                    has_overlap = true;
-                    break;
-                }
-            }
-        }
-        if !has_overlap {
             for value in inputs.primitive_values {
                 if overlaps(value.argument_index, &[])? {
                     has_overlap = true;
@@ -157,7 +139,8 @@ pub(crate) fn validate(inputs: TerminalStructuralInputs<'_>) -> Result<(), Termi
 
 #[test]
 fn projected_initializer_checks_the_field_path_and_root_identity() {
-    use crate::boundary::values::{TerminalStructuralBooleanFieldValue, TerminalStructuralValue};
+    use crate::boundary::structural_inputs::scalar_fields::TerminalStructuralScalarFieldValue;
+    use crate::boundary::values::{TerminalScalarValue, TerminalStructuralValue};
     use semantic_vocabulary::{StructuralFieldId, StructuralTypeId};
     use terminal_psi::StructuralPathSegment::{FixedIndex, Referent};
     let value = |opaque_identity, path| TerminalStructuralValue {
@@ -174,11 +157,11 @@ fn projected_initializer_checks_the_field_path_and_root_identity() {
                 value(identity, vec![Referent]),
             ],
             zero_initialized_arguments: &[0],
-            boolean_fields: &[TerminalStructuralBooleanFieldValue {
+            scalar_fields: &[TerminalStructuralScalarFieldValue {
                 argument_index: 1,
                 path: vec![FixedIndex(index)],
                 field: StructuralFieldId::new(1).unwrap(),
-                value: true,
+                value: TerminalScalarValue::Boolean(true),
             }],
             ..Default::default()
         })
@@ -196,8 +179,7 @@ fn out_of_range_field_primitive_and_byte_array_indices_are_rejected() {
     use crate::TerminalStructuralByteArrayValue;
     use crate::boundary::structural_inputs::scalar_fields::TerminalStructuralScalarFieldValue;
     use crate::boundary::values::{
-        TerminalScalarValue, TerminalStructuralBooleanFieldValue, TerminalStructuralPrimitiveValue,
-        TerminalStructuralValue,
+        TerminalScalarValue, TerminalStructuralPrimitiveValue, TerminalStructuralValue,
     };
     use semantic_vocabulary::{StructuralFieldId, StructuralTypeId};
 
@@ -225,25 +207,6 @@ fn out_of_range_field_primitive_and_byte_array_indices_are_rejected() {
         Err(
             TerminalInterpretError::StructuralScalarFieldArgumentInvalid {
                 argument_index: 5,
-                field: field_id,
-            }
-        )
-    );
-    assert_eq!(
-        validate(TerminalStructuralInputs {
-            arguments: std::slice::from_ref(&argument),
-            zero_initialized_arguments: &[0],
-            boolean_fields: &[TerminalStructuralBooleanFieldValue {
-                argument_index: 3,
-                path: Vec::new(),
-                field: field_id,
-                value: false,
-            }],
-            ..Default::default()
-        }),
-        Err(
-            TerminalInterpretError::StructuralBooleanFieldArgumentInvalid {
-                argument_index: 3,
                 field: field_id,
             }
         )

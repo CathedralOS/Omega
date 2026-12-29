@@ -78,20 +78,3 @@ public machine iap_admit_observation_root(
 ) -> |storage_observation|::ObservationRootAdmitResult {
     |storage_observation|::admit_observation_root(instance_closed, root_kind, execution_result_kind, has_unparked_host_call, borrowed_indices, argument_index)
 }
-
-public machine iap_merge_entry_scalar_fields(
-    scalar_fields: @[|program_execution|::EntryScalarFieldSpec],
-    boolean_fields: @[|program_execution|::EntryBooleanFieldSpec],
-    out: @mutable [|program_execution|::EntryScalarFieldSpec]
-) -> |program_execution|::MergeEntryFieldsResult {
-    |program_execution|::merge_entry_scalar_fields(scalar_fields, boolean_fields, out)
-}
-
-public machine iap_classify_scalar_field_argument_error(
-    field_error_kind: u32,
-    argument_index: u64,
-    field_id: u64,
-    boolean_fields: @[|program_execution|::EntryBooleanFieldSpec]
-) -> u32 {
-    |program_execution|::classify_scalar_field_argument_error(field_error_kind, argument_index, field_id, boolean_fields)
-}

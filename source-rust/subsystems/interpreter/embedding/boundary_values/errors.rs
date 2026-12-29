@@ -146,10 +146,6 @@ pub enum TerminalInterpretError {
         argument_index: u32,
         field: StructuralFieldId,
     },
-    StructuralBooleanFieldArgumentInvalid {
-        argument_index: u32,
-        field: StructuralFieldId,
-    },
     StructuralBooleanFieldMissing {
         source: PlaceId,
         field: StructuralFieldId,
@@ -348,7 +344,6 @@ impl TerminalInterpretError {
             | other @ Self::StructuralIdentityExhausted
             | other @ Self::StructuralScalarFieldMissing { .. }
             | other @ Self::StructuralScalarFieldArgumentInvalid { .. }
-            | other @ Self::StructuralBooleanFieldArgumentInvalid { .. }
             | other @ Self::StructuralBooleanFieldMissing { .. }
             | other @ Self::BoundaryQualificationMissing { .. }
             | other @ Self::ClaimTransferMismatch
@@ -492,7 +487,6 @@ impl std::fmt::Display for TerminalInterpretError {
             | other @ Self::StructuralIdentityExhausted
             | other @ Self::StructuralScalarFieldMissing { .. }
             | other @ Self::StructuralScalarFieldArgumentInvalid { .. }
-            | other @ Self::StructuralBooleanFieldArgumentInvalid { .. }
             | other @ Self::StructuralBooleanFieldMissing { .. }
             | other @ Self::BoundaryQualificationMissing { .. }
             | other @ Self::ClaimTransferMismatch
