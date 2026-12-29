@@ -178,6 +178,10 @@ pub(crate) struct JudgmentStack {
 }
 
 impl JudgmentStack {
+    #[inline]
+    pub(crate) fn term_stack_mut(&mut self) -> &mut Vec<TermHandle> {
+        &mut self.spines.args
+    }
     pub(crate) fn new() -> Self {
         Self::default()
     }

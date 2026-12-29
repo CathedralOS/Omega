@@ -144,8 +144,9 @@ impl VerifiedGoalTable {
         if !knowledge.can_verify_hint_directly(graph) {
             return None;
         }
+        let shards = self.shards.get()?;
         let goal_hash = Self::hash_prop(goal);
-        let shard = &self.init_shards()[goal_shard(goal_hash)];
+        let shard = &shards[goal_shard(goal_hash)];
         let Ok(entries) = shard.lock() else {
             return None;
         };
@@ -1781,8 +1782,15 @@ pub(crate) fn decide_indexed_with_arrivals(
         }
         if !matches!(&goal, Proposition::Conjunction(_))
             && shared_index.can_verify_hint_directly(graph)
-            && let Some((selected, proof)) =
-                try_direct_atomic_proof(context, &shared_index, graph, tables, point, &goal)?
+            && let Some((selected, proof)) = try_direct_atomic_proof(
+                context,
+                &shared_index,
+                graph,
+                tables,
+                obligation,
+                point,
+                &goal,
+            )?
         {
             return verify_and_finish(goal, selected, proof);
         }
@@ -1899,8 +1907,8 @@ pub(crate) fn decide_indexed_with_arrivals(
                             ));
                         }
                         let mut combined_proof = ProofEvidenceEnvelope {
-                            identity: semantic_vocabulary::EvidenceIdentity::new(1)
-                                .expect("nonzero identity"),
+                            identity: semantic_vocabulary::EvidenceIdentity::new(obligation.get())
+                                .expect("obligation identities are nonzero"),
                             proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
                             proof: proof_admission::ProofNode {
                                 conclusion: arm_goal.clone(),
@@ -2103,6 +2111,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                         &shared_index,
                         graph,
                         tables,
+                        obligation,
                         point,
                         arm_goal,
                     )?
@@ -2255,8 +2264,8 @@ pub(crate) fn decide_indexed_with_arrivals(
                     ));
                 }
                 let combined_proof = ProofEvidenceEnvelope {
-                    identity: semantic_vocabulary::EvidenceIdentity::new(1)
-                        .expect("nonzero identity"),
+                    identity: semantic_vocabulary::EvidenceIdentity::new(obligation.get())
+                        .expect("obligation identities are nonzero"),
                     proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
                     proof: proof_admission::ProofNode {
                         conclusion: goal.clone(),
@@ -3283,8 +3292,41 @@ fn decide_indexed_discharged_inner(
     let pass_one_context_identical =
         verified_goals.is_some_and(|table| table.pass_one_context_identical());
     let candidate_seal = proofs.and_then(|proofs| proofs.candidate(id, obligation, &goal));
-    // When recording, consult already verified goals before adding another
-    // premise-free certificate. The cold path omits those redundant rows.
+    // When recording an unretained hypothesis-free certificate, match the cold
+    // immediate `is_zero_premise_primitive` path: omit if `verified_goals`
+    // already holds it, otherwise verify immediately so later same-goal
+    // obligations in the batch hit `verified_goals` instead of re-searching.
+    if let (Some(proofs), Some(seal)) = (proofs, candidate_seal)
+        && seal.has_no_hypotheses()
+        && proofs.records_output()
+        && matches!(seal_mode, EvidenceMode::None)
+    {
+        knowledge.check_bad_rows(graph, tables, id, concerns, point)?;
+        let shared = knowledge.shared_handle();
+        if shared.can_verify_hint_directly(graph) {
+            if let Some(verified_goals) = verified_goals
+                && verified_goals
+                    .lookup_direct(&shared, graph, tables, point, &goal, false)
+                    .is_some()
+            {
+                return Ok(BatchedObligationOutcome::Immediate(Discharged::Verified));
+            }
+            if let Some(discharged) = proofs.verify_candidate(
+                context,
+                id,
+                obligation,
+                &goal,
+                seal,
+                None,
+                None,
+                seal_mode,
+                verified_goals,
+                false,
+            ) {
+                return Ok(BatchedObligationOutcome::Immediate(discharged));
+            }
+        }
+    }
     if let (Some(proofs), Some(seal)) = (proofs, candidate_seal)
         && seal.has_no_hypotheses()
         && !(proofs.records_output() && matches!(seal_mode, EvidenceMode::None))
@@ -3294,6 +3336,11 @@ fn decide_indexed_discharged_inner(
             && let Some(discharged) =
                 proofs.try_reuse_pass_one_empty_candidate(id, obligation, &goal, seal, seal_mode)
         {
+            if matches!(seal_mode, EvidenceMode::None)
+                && let Some(verified_goals) = verified_goals
+            {
+                verified_goals.insert(goal, Vec::new(), Vec::new());
+            }
             return Ok(BatchedObligationOutcome::Immediate(discharged));
         }
         if defer_cert {
@@ -3329,6 +3376,14 @@ fn decide_indexed_discharged_inner(
         let mut post_opt_direct_missed = false;
         let mut direct_checked_all = false;
         if defer_cert && shared_index.can_verify_hint_directly(graph) {
+            if matches!(seal_mode, EvidenceMode::None)
+                && let Some(verified_goals) = verified_goals
+                && verified_goals
+                    .lookup_direct(&shared_index, graph, tables, point, &goal, false)
+                    .is_some()
+            {
+                return Ok(BatchedObligationOutcome::Immediate(Discharged::Verified));
+            }
             if let Some(seal) = candidate_seal {
                 if pass_one_context_identical
                     && let Some(discharged) = proofs.try_reuse_pass_one_candidate_direct(
@@ -3343,6 +3398,12 @@ fn decide_indexed_discharged_inner(
                         seal_mode,
                     )?
                 {
+                    if matches!(seal_mode, EvidenceMode::None)
+                        && let Some(verified_goals) = verified_goals
+                        && let Ok(decoded) = seal.decode_hypotheses_and_oracle()
+                    {
+                        verified_goals.insert(goal, decoded.assumptions, decoded.axioms);
+                    }
                     return Ok(BatchedObligationOutcome::Immediate(discharged));
                 }
                 if !candidate_decoded {
@@ -3392,7 +3453,8 @@ fn decide_indexed_discharged_inner(
                 }
                 post_opt_direct_missed = true;
             }
-            if let Some((parts, _)) = decoded_candidate.as_ref()
+            if !proofs.records_output()
+                && let Some((parts, _)) = decoded_candidate.as_ref()
                 && let Some(pending) = proofs.prepare_decoded_grafted_candidate_for_batch_direct(
                     obligation,
                     point,
@@ -3568,7 +3630,9 @@ fn decide_indexed_discharged_inner(
     {
         return Ok(BatchedObligationOutcome::Immediate(Discharged::Verified));
     }
-    if let Some(proofs) = proofs
+    let mark_search_deferred = !shared_index.can_verify_hint_directly(graph);
+    if !mark_search_deferred
+        && let Some(proofs) = proofs
         && candidate_seal.is_none()
         && post_opt_seal.is_none()
     {
@@ -3768,9 +3832,15 @@ fn decide_indexed_discharged_inner(
     if !matches!(seal_mode, EvidenceMode::Retained) && shared_index.can_verify_hint_directly(graph)
     {
         if !matches!(&goal, Proposition::Conjunction(_)) {
-            if let Some((selected, proof)) =
-                try_direct_atomic_proof(context, &shared_index, graph, tables, point, &goal)?
-            {
+            if let Some((selected, proof)) = try_direct_atomic_proof(
+                context,
+                &shared_index,
+                graph,
+                tables,
+                obligation,
+                point,
+                &goal,
+            )? {
                 return finish_verify(goal, selected, proof);
             }
         } else if let Proposition::Conjunction(parts) = &goal
@@ -3876,8 +3946,8 @@ fn decide_indexed_discharged_inner(
                     ));
                 }
                 let combined_proof = ProofEvidenceEnvelope {
-                    identity: semantic_vocabulary::EvidenceIdentity::new(1)
-                        .expect("nonzero identity"),
+                    identity: semantic_vocabulary::EvidenceIdentity::new(obligation.get())
+                        .expect("obligation identities are nonzero"),
                     proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
                     proof: proof_admission::ProofNode {
                         conclusion: goal.clone(),
@@ -4063,6 +4133,13 @@ fn decide_indexed_discharged_inner(
         {
             return Ok(BatchedObligationOutcome::Immediate(Discharged::Verified));
         }
+    }
+    if mark_search_deferred
+        && let Some(proofs) = proofs
+        && candidate_seal.is_none()
+        && post_opt_seal.is_none()
+    {
+        proofs.search();
     }
     match available {
         NarrowedKnowledge::Narrowed(narrowed) => {
@@ -4731,6 +4808,7 @@ fn try_direct_atomic_proof<'t>(
     shared_index: &'t SharedKnowledgeIndex,
     graph: &Graph,
     tables: &'t MachineTables,
+    obligation: ObligationId,
     point: ProgramPoint,
     goal: &Proposition,
 ) -> Checked<
@@ -4750,7 +4828,8 @@ fn try_direct_atomic_proof<'t>(
                 axioms: Vec::new(),
             },
             ProofEvidenceEnvelope {
-                identity: semantic_vocabulary::EvidenceIdentity::new(1).expect("nonzero identity"),
+                identity: semantic_vocabulary::EvidenceIdentity::new(obligation.get())
+                    .expect("obligation identities are nonzero"),
                 proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
                 proof: build_zero_premise_node(goal, prim),
             },
@@ -4809,7 +4888,8 @@ fn try_direct_atomic_proof<'t>(
         return Ok(Some((
             hyps,
             ProofEvidenceEnvelope {
-                identity: semantic_vocabulary::EvidenceIdentity::new(1).expect("nonzero identity"),
+                identity: semantic_vocabulary::EvidenceIdentity::new(obligation.get())
+                    .expect("obligation identities are nonzero"),
                 proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
                 proof: proof_node,
             },
@@ -4865,8 +4945,8 @@ fn try_direct_atomic_proof<'t>(
                     axioms: combined_axioms,
                 },
                 ProofEvidenceEnvelope {
-                    identity: semantic_vocabulary::EvidenceIdentity::new(1)
-                        .expect("nonzero identity"),
+                    identity: semantic_vocabulary::EvidenceIdentity::new(obligation.get())
+                        .expect("obligation identities are nonzero"),
                     proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
                     proof: proof_node,
                 },

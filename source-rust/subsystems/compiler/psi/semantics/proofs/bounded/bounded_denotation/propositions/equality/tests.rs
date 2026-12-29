@@ -973,3 +973,71 @@ fn value_equality_transport_rewrites_port_and_model_specific_written_and_rejects
         "PortWritten must not transport into ModelSpecificWritten"
     );
 }
+
+#[test]
+fn transport_chaining_and_non_chaining_equations_verify_and_refuse_wrong_twin() {
+    use crate::accept_proof_evidence;
+    use semantic_vocabulary::{IntegerValue, PropositionContext, ValueId};
+    let unsigned_u64 = unsigned_type(64);
+    let first_id = ValueId::new(1).unwrap();
+    let second_id = ValueId::new(2).unwrap();
+    let third_id = ValueId::new(3).unwrap();
+    let fourth_id = ValueId::new(4).unwrap();
+    let first = ScalarTerm::value(first_id, ScalarType::Integer(unsigned_u64));
+    let second = ScalarTerm::value(second_id, ScalarType::Integer(unsigned_u64));
+    let third = ScalarTerm::value(third_id, ScalarType::Integer(unsigned_u64));
+    let fourth = ScalarTerm::value(fourth_id, ScalarType::Integer(unsigned_u64));
+    let integer_literal =
+        |value: u128| ScalarTerm::integer(unsigned_u64, IntegerValue::Unsigned(value)).unwrap();
+    let context = PropositionContext::from_value_types([
+        (first_id, ScalarType::Integer(unsigned_u64)),
+        (second_id, ScalarType::Integer(unsigned_u64)),
+        (third_id, ScalarType::Integer(unsigned_u64)),
+        (fourth_id, ScalarType::Integer(unsigned_u64)),
+    ])
+    .unwrap();
+
+    // Positive twin (multi-hop chaining equations: first == second == third == 7, fourth == first).
+    let eq_first_second = Proposition::Equal(first.clone(), second.clone());
+    let eq_second_third = Proposition::Equal(second.clone(), third.clone());
+    let eq_third_seven = Proposition::Equal(third.clone(), integer_literal(7));
+    let eq_fourth_first = Proposition::Equal(fourth.clone(), first.clone());
+    let goal = Proposition::LessOrEqual(fourth.clone(), integer_literal(10));
+    let premise = Proposition::LessOrEqual(integer_literal(7), integer_literal(10));
+    let assumptions = vec![
+        eq_first_second.clone(),
+        eq_second_third.clone(),
+        eq_third_seven.clone(),
+        eq_fourth_first.clone(),
+        premise.clone(),
+    ];
+    let proof = transport_proof(
+        goal.clone(),
+        assumption_proof(premise.clone(), 4),
+        vec![
+            Arc::new(assumption_proof(eq_first_second.clone(), 0)),
+            Arc::new(assumption_proof(eq_second_third.clone(), 1)),
+            Arc::new(assumption_proof(eq_third_seven.clone(), 2)),
+            Arc::new(assumption_proof(eq_fourth_first.clone(), 3)),
+        ],
+    );
+    accept_proof_evidence(&context, &goal, &assumptions, &[], &proof)
+        .expect("chaining multi-hop transport must verify");
+
+    // Negative twin: tighter bound `fourth <= 6` with premise `7 <= 10` must fail closed.
+    let wrong_goal = Proposition::LessOrEqual(fourth.clone(), integer_literal(6));
+    let wrong_proof = transport_proof(
+        wrong_goal.clone(),
+        assumption_proof(premise, 4),
+        vec![
+            Arc::new(assumption_proof(eq_first_second, 0)),
+            Arc::new(assumption_proof(eq_second_third, 1)),
+            Arc::new(assumption_proof(eq_third_seven, 2)),
+            Arc::new(assumption_proof(eq_fourth_first, 3)),
+        ],
+    );
+    assert!(
+        accept_proof_evidence(&context, &wrong_goal, &assumptions, &[], &wrong_proof).is_err(),
+        "wrong transported goal must be rejected"
+    );
+}

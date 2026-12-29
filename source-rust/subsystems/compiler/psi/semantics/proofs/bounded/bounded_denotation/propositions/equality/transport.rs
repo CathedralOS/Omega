@@ -1836,17 +1836,47 @@ impl Denotation {
                 if (closed_mask & (1u8 << equation_index)) != 0 {
                     continue;
                 }
-                let mut rewrite_budget = (*remaining_budget).min(MAX_ELABORATION_NODES / 4);
-                let Some((expanded_term, mut replacements)) = self.expand_equations_with_scratch(
-                    equations[equation_index].to,
-                    &closed_equations[..closed_len],
-                    &mut rewrite_budget,
-                    scratch_seen,
-                    scratch_replacements,
-                )?
-                else {
+                let rhs = equations[equation_index].to;
+                if matches!(
+                    self.arena.get_ref(rhs),
+                    Term::Constant { .. }
+                        | Term::Variable(_)
+                        | Term::Sort(_)
+                        | Term::Two
+                        | Term::Empty
+                ) && !closed_equations[..closed_len]
+                    .iter()
+                    .any(|eq| eq.from == rhs)
+                {
                     continue;
+                }
+                let mut rewrite_budget = (*remaining_budget).min(MAX_ELABORATION_NODES / 4);
+                let (expanded_term, mut replacements) = if closed_len == 0 {
+                    (rhs, Vec::new())
+                } else {
+                    let Some(res) = self.expand_equations_with_scratch(
+                        rhs,
+                        &closed_equations[..closed_len],
+                        &mut rewrite_budget,
+                        scratch_seen,
+                        scratch_replacements,
+                    )?
+                    else {
+                        continue;
+                    };
+                    res
                 };
+                if matches!(
+                    self.arena.get_ref(expanded_term),
+                    Term::Constant { .. }
+                        | Term::Variable(_)
+                        | Term::Sort(_)
+                        | Term::Two
+                        | Term::Empty
+                ) && !self.is_closed_literal(expanded_term)
+                {
+                    continue;
+                }
                 let Some((normalized_term, normalization_replacements)) = self
                     .normalize_transport_term_with_scratch(
                         expanded_term,
@@ -2041,6 +2071,40 @@ impl Denotation {
         self.expand_equations_with_scratch(statement, eqs, rem, &mut reachable, &mut memo)
     }
 
+    fn mark_eq_froms_in_term(&self, root: TermHandle, eqs: &[Equation], mask: &mut u64) {
+        let mut inline_stack = [TermHandle::invalid(); 32];
+        inline_stack[0] = root;
+        let mut inline_len = 1usize;
+        let mut overflow = Vec::new();
+        while let Some(handle) = if let Some(top) = overflow.pop() {
+            Some(top)
+        } else if inline_len > 0 {
+            inline_len -= 1;
+            Some(inline_stack[inline_len])
+        } else {
+            None
+        } {
+            for (index, eq) in eqs.iter().enumerate() {
+                if eq.from == handle {
+                    *mask |= 1u64 << index;
+                }
+            }
+            if self.is_closed_literal(handle) {
+                continue;
+            }
+            if let Some((cs, len, _)) = Self::term_children(self.arena.get_ref(handle)) {
+                for &child_term in &cs[..len] {
+                    if overflow.is_empty() && inline_len < inline_stack.len() {
+                        inline_stack[inline_len] = child_term;
+                        inline_len += 1;
+                    } else {
+                        overflow.push(child_term);
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn expand_equations_with_scratch(
         &mut self,
         mut statement: TermHandle,
@@ -2053,9 +2117,58 @@ impl Denotation {
             return Ok(Some((statement, Vec::new())));
         }
         let mut reps = Vec::new();
-        let mut missed_mask = 0u64;
         reachable.clear();
         self.collect_reachable_handles(statement, reachable);
+        if eqs.len() <= 64 {
+            let mut pending_mask = 0u64;
+            let mut compound_from_mask = 0u64;
+            for (index, eq) in eqs.iter().enumerate() {
+                let bit = 1u64 << index;
+                if !matches!(self.arena.get_ref(eq.from), Term::Constant { .. }) {
+                    compound_from_mask |= bit;
+                }
+                if reachable.contains(eq.from.arena_index()) {
+                    pending_mask |= bit;
+                }
+            }
+            for _ in 0..=eqs.len() {
+                if pending_mask == 0 {
+                    return Ok(Some((statement, reps)));
+                }
+                let mut changed = false;
+                for eq_index in (0..eqs.len()).rev() {
+                    let bit = 1u64 << eq_index;
+                    if (pending_mask & bit) == 0 {
+                        continue;
+                    }
+                    pending_mask &= !bit;
+                    let eq = eqs[eq_index];
+                    memo.clear();
+                    let Some((next, context)) =
+                        self.replacement_context_memo(statement, eq, 0, rem, memo)?
+                    else {
+                        return Ok(None);
+                    };
+                    if next != statement {
+                        reps.push(Replacement {
+                            equation: eq,
+                            context,
+                        });
+                        statement = next;
+                        changed = true;
+                        pending_mask |= compound_from_mask;
+                        if !self.is_closed_literal(eq.to) {
+                            self.mark_eq_froms_in_term(eq.to, eqs, &mut pending_mask);
+                        }
+                    }
+                }
+                if !changed || pending_mask == 0 {
+                    return Ok(Some((statement, reps)));
+                }
+            }
+            return Ok(None);
+        }
+        let mut missed_mask = 0u64;
         for _ in 0..=eqs.len() {
             let mut changed = false;
             for (eq_index, &eq) in eqs.iter().enumerate().rev() {
@@ -2084,18 +2197,7 @@ impl Denotation {
                     missed_mask |= 1u64 << eq_index;
                 }
             }
-            // One sweep exhausts substitutions of open constants by literals.
-            // Each rewrite replaces every occurrence, rebuilding a parent
-            // cannot create a constant, and no literal contains an open
-            // constant. The cumulative reachability set still contains the
-            // old handles, so another sweep would build unused motives.
-            if !changed
-                || eqs.iter().all(|equation| {
-                    matches!(self.arena.get_ref(equation.from), Term::Constant { .. })
-                        && !self.has_closed_math_value(equation.from)
-                        && self.is_closed_literal(equation.to)
-                })
-            {
+            if !changed {
                 return Ok(Some((statement, reps)));
             }
         }

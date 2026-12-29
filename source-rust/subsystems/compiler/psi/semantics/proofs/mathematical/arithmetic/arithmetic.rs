@@ -1379,12 +1379,13 @@ impl CheckedIntegerPrefix {
         }
         let roots = context.iter().copied().chain([term, expected]);
         Ok(
-            crate::signature::declaration_assumption_closure_count_beyond_prefix_delta(
+            crate::signature::declaration_assumption_closure_count_beyond_prefix_delta_with_scratch(
                 arena,
                 extra_declarations,
                 roots,
                 self.frozen.len(),
                 self.signature.len(),
+                scratch,
             ),
         )
     }
