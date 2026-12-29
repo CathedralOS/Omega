@@ -407,7 +407,7 @@ impl Denotation {
                 || pow2 == Some(decl_pos)
         };
         if !matches!(
-            *self.arena.get_ref(term),
+            self.arena.node(term).owned(&self.arena),
             Term::Constant { .. }
                 | Term::Apply { .. }
                 | Term::Fst { .. }

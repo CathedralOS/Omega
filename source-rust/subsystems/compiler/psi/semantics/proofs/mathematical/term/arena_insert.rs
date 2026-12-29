@@ -129,7 +129,7 @@ impl TermArena {
                 Ok(existing) => return existing,
                 Err(slot) => slot,
             };
-            let local_len = self.terms.storage_slice().len();
+            let local_len = self.local_terms.len();
             if let (Some(first_summary), Some(second_summary)) = (
                 self.gen1_summary_raw(first_index, local_len),
                 self.gen1_summary_raw(second_index, local_len),
@@ -147,11 +147,17 @@ impl TermArena {
                         empty_slot,
                     );
                 } else {
-                    let local_terms = self.terms.storage_slice();
-                    let full_hash = local_terms[(result_index - base_len - 1) as usize].fast_hash();
+                    let local_terms = &self.local_terms;
+                    let columns = super::arena_prefix::LevelColumns {
+                        base: self.base.as_deref(),
+                        constants: &self.local_constant_levels,
+                        complex: &self.local_complex_levels,
+                    };
+                    let full_hash =
+                        local_terms[(result_index - base_len - 1) as usize].stored_hash(columns);
                     self.intern
                         .insert_unique(full_hash, result_index, |entry_index| {
-                            local_terms[(entry_index - base_len - 1) as usize].fast_hash()
+                            local_terms[(entry_index - base_len - 1) as usize].stored_hash(columns)
                         });
                 }
                 let combined = first_summary.combine_gen1(second_summary, second_binders);
@@ -333,25 +339,25 @@ impl TermArena {
                         && let Some(existing) = base.intern.find(hash, |entry_index| {
                             matches!(
                                 base.terms[(entry_index - 1) as usize],
-                                Term::Id {
+                                super::KernelTerm::Id {
                                     ty: node_ty,
                                     left: node_left,
                                     right: node_right,
-                                } if node_ty == ty && node_left == left && node_right == right
+                                } if node_ty.handle()==ty && node_left.handle()==left && node_right.handle()==right
                             )
                         })
                     {
                         return existing;
                     }
-                    let local_terms = self.terms.storage_slice();
+                    let local_terms = &self.local_terms;
                     let empty_slot = match self.intern.find_or_slot(hash, |entry_index| {
                         matches!(
                             local_terms[(entry_index - base_len - 1) as usize],
-                            Term::Id {
+                            super::KernelTerm::Id {
                                 ty: node_ty,
                                 left: node_left,
                                 right: node_right,
-                            } if node_ty == ty && node_left == left && node_right == right
+                            } if node_ty.handle()==ty && node_left.handle()==left && node_right.handle()==right
                         )
                     }) {
                         Ok(existing) => return existing,
@@ -367,20 +373,26 @@ impl TermArena {
                         && left.generation() == 1
                         && right.generation() == 1
                     {
-                        let local_len = self.terms.storage_slice().len();
+                        let local_len = self.local_terms.len();
                         if let (Some(ts), Some(ls), Some(rs)) = (
                             self.gen1_summary_raw(ty_idx, local_len),
                             self.gen1_summary_raw(left_idx, local_len),
                             self.gen1_summary_raw(right_idx, local_len),
                         ) {
                             let handle = self.push_term(term);
-                            let local_terms = self.terms.storage_slice();
+                            let local_terms = &self.local_terms;
+                            let columns = super::arena_prefix::LevelColumns {
+                                base: self.base.as_deref(),
+                                constants: &self.local_constant_levels,
+                                complex: &self.local_complex_levels,
+                            };
                             self.intern.insert_at_or_grow(
                                 hash,
                                 handle.arena_index(),
                                 empty_slot,
                                 |entry_index| {
-                                    local_terms[(entry_index - base_len - 1) as usize].fast_hash()
+                                    local_terms[(entry_index - base_len - 1) as usize]
+                                        .stored_hash(columns)
                                 },
                             );
                             let combined = ts.combine_gen1(ls, 0).combine_gen1(rs, 0);
@@ -475,9 +487,10 @@ impl TermArena {
                         }
                         let hash = term.fast_hash();
                         let base_len = self.base_len;
-                        let local_terms = self.terms.storage_slice();
+                        let local_terms = &self.local_terms;
                         match self.intern.find_or_slot(hash, |entry_index| {
-                            local_terms[(entry_index - base_len - 1) as usize].fast_eq(&term)
+                            local_terms[(entry_index - base_len - 1) as usize]
+                                .stored_eq(&term, self.columns())
                         }) {
                             Ok(existing) => return existing,
                             Err(empty) => empty_intern_slot = empty,
@@ -523,14 +536,15 @@ impl TermArena {
                     if let Some(base) = &self.base
                         && term.all_children_within(base_len)
                         && let Some(existing) = base.intern.find(hash, |entry_index| {
-                            base.terms[(entry_index - 1) as usize].fast_eq(&term)
+                            base.terms[(entry_index - 1) as usize].stored_eq(&term, self.columns())
                         })
                     {
                         return existing;
                     }
-                    let local_terms = self.terms.storage_slice();
+                    let local_terms = &self.local_terms;
                     match self.intern.find_or_slot(hash, |entry_index| {
-                        local_terms[(entry_index - base_len - 1) as usize].fast_eq(&term)
+                        local_terms[(entry_index - base_len - 1) as usize]
+                            .stored_eq(&term, self.columns())
                     }) {
                         Ok(existing) => return existing,
                         Err(empty) => empty_intern_slot = empty,
@@ -553,15 +567,22 @@ impl TermArena {
         let handle = self.push_term(term);
         if self.all_valid_and_interned {
             let base_len = self.base_len;
-            let local_terms = self.terms.storage_slice();
+            let local_terms = &self.local_terms;
+            let columns = super::arena_prefix::LevelColumns {
+                base: self.base.as_deref(),
+                constants: &self.local_constant_levels,
+                complex: &self.local_complex_levels,
+            };
             let hash = precomputed_hash.unwrap_or_else(|| {
-                local_terms[(handle.arena_index() - base_len - 1) as usize].fast_hash()
+                local_terms[(handle.arena_index() - base_len - 1) as usize].stored_hash(columns)
             });
             self.intern.insert_at_or_grow(
                 hash,
                 handle.arena_index(),
                 empty_intern_slot,
-                |entry_index| local_terms[(entry_index - base_len - 1) as usize].fast_hash(),
+                |entry_index| {
+                    local_terms[(entry_index - base_len - 1) as usize].stored_hash(columns)
+                },
             );
         }
         let summary = match (required, has_level_params, has_constants) {
@@ -593,7 +614,7 @@ impl TermArena {
         }
         let local_index = (entry_index - base_len) as usize;
         if self.all_valid_and_interned {
-            if child.generation() != 1 || local_index > self.terms.storage_slice().len() {
+            if child.generation() != 1 || local_index > self.local_terms.len() {
                 return Err(());
             }
             let entry = self
@@ -609,16 +630,7 @@ impl TermArena {
     #[cold]
     #[inline(never)]
     fn child_summary_slow(&self, child: TermHandle) -> Result<Option<(u32, bool, bool)>, ()> {
-        let entry_index = child.arena_index();
-        let base_len = self.base_len;
-        if self
-            .terms
-            .try_get(TermHandle::from_parts(
-                entry_index - base_len,
-                child.generation(),
-            ))
-            .is_none()
-        {
+        if self.try_node(child).is_none() {
             return Err(());
         }
         Ok(self.raw_binding_summary(child))

@@ -6,6 +6,7 @@ use super::compared::resume_compared;
 use super::inferred_frames::resume_inferred_frame;
 use super::operations::{StepOutcome, step_operation, try_infer_known};
 use super::*;
+use crate::KernelTerm;
 
 pub(super) fn drive_in_context(
     arena: &mut TermArena,
@@ -67,14 +68,15 @@ pub(super) fn try_infer_trivial_leaf(
     term: TermHandle,
 ) -> Option<TermHandle> {
     match arena.node(term) {
-        Term::Constant {
+        KernelTerm::Constant {
             declaration,
-            levels,
-        } if levels.is_empty() => {
-            let decl = context.signature().get(*declaration)?;
+            levels_len: 0,
+            ..
+        } => {
+            let decl = context.signature().get(declaration)?;
             (decl.level_arity == 0).then_some(decl.ty)
         }
-        &Term::Variable(index) => {
+        KernelTerm::Variable(index) => {
             let distance = index.checked_add(1)?;
             let position = context
                 .bindings
@@ -83,37 +85,36 @@ pub(super) fn try_infer_trivial_leaf(
             let stored = context.bindings[position];
             (arena.required_bindings(stored) == Some(0)).then_some(stored)
         }
-        Term::TwoZero | Term::TwoOne => Some(arena.insert_two()),
-        Term::Two => Some(arena.insert_type_zero()),
-        Term::Empty => Some(arena.insert_strict_zero()),
-        Term::Sort(
-            Sort::Type(crate::term::Level::Constant(level))
-            | Sort::Strict(crate::term::Level::Constant(level)),
-        ) if *level < u32::MAX => {
+        KernelTerm::TwoZero | KernelTerm::TwoOne => Some(arena.insert_two()),
+        KernelTerm::Two => Some(arena.insert_type_zero()),
+        KernelTerm::Empty => Some(arena.insert_strict_zero()),
+        KernelTerm::Sort(
+            crate::KernelSort::TypeConst(level) | crate::KernelSort::StrictConst(level),
+        ) if level < u32::MAX => {
             let next = level + 1;
             Some(arena.insert(Term::Sort(Sort::Type(crate::term::Level::Constant(next)))))
         }
-        Term::Dummy
-        | Term::Sort(_)
-        | Term::Pi { .. }
-        | Term::Lambda { .. }
-        | Term::Apply { .. }
-        | Term::Sigma { .. }
-        | Term::Pair { .. }
-        | Term::Fst { .. }
-        | Term::Snd { .. }
-        | Term::CaseTwo { .. }
-        | Term::Id { .. }
-        | Term::Refl { .. }
-        | Term::IdElim { .. }
-        | Term::EmptyElim { .. }
-        | Term::Squash { .. }
-        | Term::SquashIntro { .. }
-        | Term::SquashElim { .. }
-        | Term::Box { .. }
-        | Term::BoxIntro { .. }
-        | Term::BoxElim { .. }
-        | Term::Constant { .. } => None,
+        KernelTerm::Dummy
+        | KernelTerm::Sort(_)
+        | KernelTerm::Pi { .. }
+        | KernelTerm::Lambda { .. }
+        | KernelTerm::Apply { .. }
+        | KernelTerm::Sigma { .. }
+        | KernelTerm::Pair { .. }
+        | KernelTerm::Fst { .. }
+        | KernelTerm::Snd { .. }
+        | KernelTerm::CaseTwo { .. }
+        | KernelTerm::Id { .. }
+        | KernelTerm::Refl { .. }
+        | KernelTerm::IdElim { .. }
+        | KernelTerm::EmptyElim { .. }
+        | KernelTerm::Squash { .. }
+        | KernelTerm::SquashIntro { .. }
+        | KernelTerm::SquashElim { .. }
+        | KernelTerm::Box { .. }
+        | KernelTerm::BoxIntro { .. }
+        | KernelTerm::BoxElim { .. }
+        | KernelTerm::Constant { .. } => None,
     }
 }
 
@@ -139,37 +140,38 @@ pub(super) fn advance_apply_spine(
     let mut non_base_scope: Option<InferenceScope> = None;
     while (state.next_arg as usize) < state.args_len as usize {
         let argument_position = start + state.next_arg as usize;
-        let (raw_domain, codomain) = if let Term::Pi { domain, codomain } = *arena.node(raw_type) {
-            (domain, codomain)
-        } else {
-            let applied = &spines.args[state.applied_base as usize..argument_position];
-            let flushed = if applied.is_empty() {
-                raw_type
+        let (raw_domain, codomain) =
+            if let KernelTerm::Pi { domain, codomain } = arena.node(raw_type) {
+                (domain.handle(), codomain)
             } else {
-                instantiate(arena, raw_type, applied)
-            };
-            let head = weak_head_normalize(arena, context.signature(), flushed, budget)?;
-            let Term::Pi { domain, codomain } = *arena.node(head) else {
-                let mut function = state.spine_root;
-                for _ in 0..(end - argument_position) {
-                    if let Term::Apply {
-                        function: inner, ..
-                    } = *arena.node(function)
-                    {
-                        function = inner;
-                    } else {
-                        break;
+                let applied = &spines.args[state.applied_base as usize..argument_position];
+                let flushed = if applied.is_empty() {
+                    raw_type
+                } else {
+                    instantiate(arena, raw_type, applied)
+                };
+                let head = weak_head_normalize(arena, context.signature(), flushed, budget)?;
+                let KernelTerm::Pi { domain, codomain } = arena.node(head) else {
+                    let mut function = state.spine_root;
+                    for _ in 0..(end - argument_position) {
+                        if let KernelTerm::Apply {
+                            function: inner, ..
+                        } = arena.node(function)
+                        {
+                            function = inner.handle();
+                        } else {
+                            break;
+                        }
                     }
-                }
-                spines.truncate(start);
-                return Err(CoreError::NotAFunction {
-                    function,
-                    actual_type: head,
-                });
+                    spines.truncate(start);
+                    return Err(CoreError::NotAFunction {
+                        function,
+                        actual_type: head,
+                    });
+                };
+                state.applied_base = argument_position as u32;
+                (domain.handle(), codomain)
             };
-            state.applied_base = argument_position as u32;
-            (domain, codomain)
-        };
         let applied = &spines.args[state.applied_base as usize..argument_position];
         let expected_domain = if applied.is_empty() {
             raw_domain
@@ -177,8 +179,11 @@ pub(super) fn advance_apply_spine(
             instantiate(arena, raw_domain, applied)
         };
         let argument = spines.args[argument_position];
-        if matches!(arena.node(argument), Term::Pair { .. }) {
-            pending.push(Pending::ApplySpinePair { state, codomain });
+        if matches!(arena.node(argument), KernelTerm::Pair { .. }) {
+            pending.push(Pending::ApplySpinePair {
+                state,
+                codomain: codomain.handle(),
+            });
             return Ok(StepOutcome::Next(Operation::CheckFormed {
                 term: argument,
                 expected: expected_domain,
@@ -201,18 +206,18 @@ pub(super) fn advance_apply_spine(
                 };
             if let Some(arg_ty) = known_argument_type {
                 if arg_ty == expected_domain {
-                    raw_type = codomain;
+                    raw_type = codomain.handle();
                     state.next_arg += 1;
                     continue;
                 }
                 if let Some(shared_type) = try_infer_trivial_leaf(arena, context, expected_domain)
-                    && matches!(arena.node(shared_type), Term::Sort(_))
+                    && matches!(arena.node(shared_type), KernelTerm::Sort(_))
                 {
                     let query = comparison::Query::ordinary(arg_ty, expected_domain, shared_type);
                     pending.push(Pending::Compared(Compared::SpineArgument {
                         state,
                         domain: expected_domain,
-                        codomain,
+                        codomain: codomain.handle(),
                         argument_type: arg_ty,
                     }));
                     return Ok(StepOutcome::Next(Operation::Convert(query)));
@@ -220,7 +225,7 @@ pub(super) fn advance_apply_spine(
                 pending.push(Pending::ApplySpineDomain {
                     state,
                     domain: expected_domain,
-                    codomain,
+                    codomain: codomain.handle(),
                     argument_type: arg_ty,
                 });
                 return Ok(StepOutcome::Next(Operation::Infer(expected_domain)));
@@ -229,7 +234,7 @@ pub(super) fn advance_apply_spine(
         pending.push(Pending::ApplySpineArg {
             state,
             domain: expected_domain,
-            codomain,
+            codomain: codomain.handle(),
         });
         return Ok(StepOutcome::Next(Operation::Infer(argument)));
     }
@@ -533,8 +538,8 @@ fn drive_loop(
                         if context.has_checked_environment()
                             && let Some(motive_ty) =
                                 try_infer_known(arena, context, inferred_types, elimination.motive)
-                            && let Term::Pi { domain, codomain } = *arena.node(motive_ty)
-                            && domain == elimination.ty
+                            && let KernelTerm::Pi { domain, codomain } = arena.node(motive_ty)
+                            && domain == elimination.ty.into()
                         {
                             match super::compared::finish_motive_match(
                                 arena,
@@ -542,8 +547,8 @@ fn drive_loop(
                                 pending,
                                 spines,
                                 elimination.motive,
-                                domain,
-                                codomain,
+                                domain.handle(),
+                                codomain.handle(),
                                 use_idx,
                                 budget,
                             )? {

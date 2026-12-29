@@ -25,6 +25,7 @@
 // engine; `context_lookup_tests.rs` and `inference_reuse_tests.rs` test
 // De Bruijn lookup bounds and scope-aware inference caching.
 
+use crate::KernelTerm;
 use crate::conversion::{Budget, InlineLevels, weak_head_normalize};
 use crate::signature::Signature;
 use crate::substitution::{instantiate_levels, shift};
@@ -262,12 +263,12 @@ fn inferred_sort(
     inferred: TermHandle,
     budget: &mut Budget,
 ) -> Result<Sort, CoreError> {
-    if let Term::Sort(sort) = arena.node(inferred) {
-        return Ok(sort.clone());
+    if let KernelTerm::Sort(sort) = arena.node(inferred) {
+        return Ok(arena.sort_of(sort));
     }
     let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
-    if let Term::Sort(sort) = arena.node(head) {
-        Ok(sort.clone())
+    if let KernelTerm::Sort(sort) = arena.node(head) {
+        Ok(arena.sort_of(sort))
     } else {
         Err(CoreError::NotASort {
             term,
@@ -286,11 +287,11 @@ fn inferred_sort_handle(
     inferred: TermHandle,
     budget: &mut Budget,
 ) -> Result<TermHandle, CoreError> {
-    if matches!(arena.node(inferred), Term::Sort(_)) {
+    if matches!(arena.node(inferred), KernelTerm::Sort(_)) {
         return Ok(inferred);
     }
     let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
-    if matches!(arena.node(head), Term::Sort(_)) {
+    if matches!(arena.node(head), KernelTerm::Sort(_)) {
         Ok(head)
     } else {
         Err(CoreError::NotASort {
@@ -310,11 +311,11 @@ fn inferred_sort_is_strict(
     inferred: TermHandle,
     budget: &mut Budget,
 ) -> Result<bool, CoreError> {
-    if let Term::Sort(sort) = arena.node(inferred) {
+    if let KernelTerm::Sort(sort) = arena.node(inferred) {
         return Ok(sort.is_strict());
     }
     let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
-    if let Term::Sort(sort) = arena.node(head) {
+    if let KernelTerm::Sort(sort) = arena.node(head) {
         Ok(sort.is_strict())
     } else {
         Err(CoreError::NotASort {
@@ -331,32 +332,32 @@ pub fn infer_type(
     budget: &mut Budget,
 ) -> Result<TermHandle, CoreError> {
     match arena.node(term) {
-        Term::Pi { .. }
-        | Term::Sigma { .. }
-        | Term::Squash { .. }
-        | Term::Box { .. }
-        | Term::Lambda { .. }
-        | Term::Apply { .. }
-        | Term::Pair { .. }
-        | Term::Fst { .. }
-        | Term::Snd { .. }
-        | Term::Id { .. }
-        | Term::Refl { .. }
-        | Term::SquashIntro { .. }
-        | Term::BoxIntro { .. }
-        | Term::EmptyElim { .. }
-        | Term::CaseTwo { .. }
-        | Term::BoxElim { .. }
-        | Term::SquashElim { .. }
-        | Term::IdElim { .. } => judgments::infer(arena, context, term, budget),
-        Term::Dummy
-        | Term::Variable(_)
-        | Term::Sort(_)
-        | Term::Two
-        | Term::TwoZero
-        | Term::TwoOne
-        | Term::Empty
-        | Term::Constant { .. } => infer_leaf_type(arena, context, term),
+        KernelTerm::Pi { .. }
+        | KernelTerm::Sigma { .. }
+        | KernelTerm::Squash { .. }
+        | KernelTerm::Box { .. }
+        | KernelTerm::Lambda { .. }
+        | KernelTerm::Apply { .. }
+        | KernelTerm::Pair { .. }
+        | KernelTerm::Fst { .. }
+        | KernelTerm::Snd { .. }
+        | KernelTerm::Id { .. }
+        | KernelTerm::Refl { .. }
+        | KernelTerm::SquashIntro { .. }
+        | KernelTerm::BoxIntro { .. }
+        | KernelTerm::EmptyElim { .. }
+        | KernelTerm::CaseTwo { .. }
+        | KernelTerm::BoxElim { .. }
+        | KernelTerm::SquashElim { .. }
+        | KernelTerm::IdElim { .. } => judgments::infer(arena, context, term, budget),
+        KernelTerm::Dummy
+        | KernelTerm::Variable(_)
+        | KernelTerm::Sort(_)
+        | KernelTerm::Two
+        | KernelTerm::TwoZero
+        | KernelTerm::TwoOne
+        | KernelTerm::Empty
+        | KernelTerm::Constant { .. } => infer_leaf_type(arena, context, term),
     }
 }
 
@@ -366,50 +367,54 @@ fn infer_leaf_type(
     term: TermHandle,
 ) -> Result<TermHandle, CoreError> {
     match arena.node(term) {
-        Term::Dummy => Err(CoreError::DummyTerm),
-        &Term::Variable(index) => context
-            .lookup(arena, index)
-            .ok_or(CoreError::UnboundVariable {
-                index,
-                context_depth: context.len(),
-            }),
-        Term::Sort(sort) => {
-            let level_ref = match sort {
+        KernelTerm::Dummy => Err(CoreError::DummyTerm),
+        KernelTerm::Variable(index) => {
+            context
+                .lookup(arena, index)
+                .ok_or(CoreError::UnboundVariable {
+                    index,
+                    context_depth: context.len(),
+                })
+        }
+        KernelTerm::Sort(sort) => {
+            let level_ref = match arena.sort_of(sort) {
                 Sort::Type(level) | Sort::Strict(level) => level,
             };
-            check_level(context.level_arity(), level_ref)?;
+            check_level(context.level_arity(), &level_ref)?;
             let level = level_ref
                 .clone()
                 .successor()
                 .ok_or(CoreError::LevelOverflow)?;
             Ok(arena.insert(Term::Sort(Sort::Type(level))))
         }
-        Term::Pi { .. }
-        | Term::Sigma { .. }
-        | Term::Squash { .. }
-        | Term::Box { .. }
-        | Term::Lambda { .. }
-        | Term::Apply { .. }
-        | Term::Pair { .. }
-        | Term::Fst { .. }
-        | Term::Snd { .. }
-        | Term::Id { .. }
-        | Term::Refl { .. }
-        | Term::SquashIntro { .. }
-        | Term::BoxIntro { .. }
-        | Term::EmptyElim { .. }
-        | Term::CaseTwo { .. }
-        | Term::BoxElim { .. }
-        | Term::SquashElim { .. }
-        | Term::IdElim { .. } => unreachable!("constructor inference owns these nodes"),
-        Term::Two => Ok(arena.insert(Term::Sort(Sort::Type(Level::Constant(0))))),
-        Term::TwoZero | Term::TwoOne => Ok(arena.insert(Term::Two)),
-        Term::Empty => Ok(arena.insert(Term::Sort(Sort::Strict(Level::Constant(0))))),
-        Term::Constant {
+        KernelTerm::Pi { .. }
+        | KernelTerm::Sigma { .. }
+        | KernelTerm::Squash { .. }
+        | KernelTerm::Box { .. }
+        | KernelTerm::Lambda { .. }
+        | KernelTerm::Apply { .. }
+        | KernelTerm::Pair { .. }
+        | KernelTerm::Fst { .. }
+        | KernelTerm::Snd { .. }
+        | KernelTerm::Id { .. }
+        | KernelTerm::Refl { .. }
+        | KernelTerm::SquashIntro { .. }
+        | KernelTerm::BoxIntro { .. }
+        | KernelTerm::EmptyElim { .. }
+        | KernelTerm::CaseTwo { .. }
+        | KernelTerm::BoxElim { .. }
+        | KernelTerm::SquashElim { .. }
+        | KernelTerm::IdElim { .. } => unreachable!("constructor inference owns these nodes"),
+        KernelTerm::Two => Ok(arena.insert(Term::Sort(Sort::Type(Level::Constant(0))))),
+        KernelTerm::TwoZero | KernelTerm::TwoOne => Ok(arena.insert(Term::Two)),
+        KernelTerm::Empty => Ok(arena.insert(Term::Sort(Sort::Strict(Level::Constant(0))))),
+        KernelTerm::Constant {
             declaration,
-            levels,
+            levels_start,
+            levels_len,
         } => {
-            let index = *declaration;
+            let levels = arena.constant_levels(levels_start, levels_len);
+            let index = declaration;
             let signature = context.signature();
             let Some(declaration) = signature.get(index) else {
                 return Err(CoreError::UnknownDeclaration {

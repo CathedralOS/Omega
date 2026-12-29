@@ -55,7 +55,7 @@ impl TermSyntaxTable {
                 return None;
             }
             let (entry_hash, handle) = self.entries[(entry - 1) as usize];
-            if entry_hash == hash && arena.node(handle).fast_eq(term) {
+            if entry_hash == hash && arena.node(handle).stored_eq(term, arena.columns()) {
                 return Some(handle);
             }
             slot = (slot + 1) & mask;
@@ -373,7 +373,7 @@ pub(super) fn share_proof_evidence_in_place(
             changed |= children[index] != child;
         }
         let shared = if changed {
-            let term = node.with_children(&children[..slots.len()]);
+            let term = node.with_children(arena, &children[..slots.len()]);
             let hash = term.fast_hash();
             if let Some(existing) = syntax.find(arena, &term, hash) {
                 existing
@@ -383,8 +383,9 @@ pub(super) fn share_proof_evidence_in_place(
                 inserted
             }
         } else {
+            let node = node.owned(arena);
             let hash = node.fast_hash();
-            if let Some(existing) = syntax.find(arena, node, hash) {
+            if let Some(existing) = syntax.find(arena, &node, hash) {
                 existing
             } else {
                 syntax.insert(hash, handle);
@@ -499,7 +500,7 @@ impl<'arena> ImportedTerms<'arena> {
                 for (index, (child, _)) in slots.iter().enumerate() {
                     children[index] = self.mapped[child.arena_index() as usize];
                 }
-                let term = node.with_children(&children[..slots.len()]);
+                let term = node.with_children(source, &children[..slots.len()]);
                 let imported = if self.arena.is_all_valid_and_interned() {
                     // Interned destination arenas already deduplicate by syntax in O(1).
                     self.arena.insert(term)

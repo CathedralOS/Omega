@@ -1,3 +1,5 @@
+use crate::KernelTerm;
+use crate::TermId;
 // Capture-avoiding De Bruijn shifting, substitution, telescope instantiation, and universe-level instantiation over `TermArena`.
 
 use std::cell::RefCell;
@@ -159,8 +161,8 @@ pub fn universe_parameter_arity(arena: &TermArena, roots: &[TermHandle]) -> u32 
         // slot. A stale sibling cannot hide the current node behind a bit.
         // Dummy contributes no syntax; the kernel still rejects it wherever
         // this query's result is used to form a judgment.
-        let node = arena.get(term);
-        if matches!(node, Term::Dummy) {
+        let node = arena.node(term);
+        if matches!(node, KernelTerm::Dummy) {
             continue;
         }
         let position = term.arena_index() as usize;
@@ -174,36 +176,42 @@ pub fn universe_parameter_arity(arena: &TermArena, roots: &[TermHandle]) -> u32 
         }
         seen[word] |= bit;
         match &node {
-            Term::Sort(sort) => arity = arity.max(sort.level_ref().parameter_arity()),
-            Term::Constant { levels, .. } => {
-                for level in levels {
+            KernelTerm::Sort(sort) => {
+                arity = arity.max(arena.columns().with_level(*sort, Level::parameter_arity))
+            }
+            KernelTerm::Constant {
+                levels_start,
+                levels_len,
+                ..
+            } => {
+                for level in arena.constant_levels(*levels_start, *levels_len) {
                     arity = arity.max(level.parameter_arity());
                 }
             }
-            Term::Dummy
-            | Term::Variable(_)
-            | Term::Pi { .. }
-            | Term::Lambda { .. }
-            | Term::Apply { .. }
-            | Term::Sigma { .. }
-            | Term::Pair { .. }
-            | Term::Fst { .. }
-            | Term::Snd { .. }
-            | Term::Two
-            | Term::TwoZero
-            | Term::TwoOne
-            | Term::CaseTwo { .. }
-            | Term::Id { .. }
-            | Term::Refl { .. }
-            | Term::IdElim { .. }
-            | Term::Empty
-            | Term::EmptyElim { .. }
-            | Term::Squash { .. }
-            | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
-            | Term::Box { .. }
-            | Term::BoxIntro { .. }
-            | Term::BoxElim { .. } => {}
+            KernelTerm::Dummy
+            | KernelTerm::Variable(_)
+            | KernelTerm::Pi { .. }
+            | KernelTerm::Lambda { .. }
+            | KernelTerm::Apply { .. }
+            | KernelTerm::Sigma { .. }
+            | KernelTerm::Pair { .. }
+            | KernelTerm::Fst { .. }
+            | KernelTerm::Snd { .. }
+            | KernelTerm::Two
+            | KernelTerm::TwoZero
+            | KernelTerm::TwoOne
+            | KernelTerm::CaseTwo { .. }
+            | KernelTerm::Id { .. }
+            | KernelTerm::Refl { .. }
+            | KernelTerm::IdElim { .. }
+            | KernelTerm::Empty
+            | KernelTerm::EmptyElim { .. }
+            | KernelTerm::Squash { .. }
+            | KernelTerm::SquashIntro { .. }
+            | KernelTerm::SquashElim { .. }
+            | KernelTerm::Box { .. }
+            | KernelTerm::BoxIntro { .. }
+            | KernelTerm::BoxElim { .. } => {}
         }
         for (child, _) in node.subterms().iter() {
             if arena.has_level_params(child) != Some(false) {
@@ -263,11 +271,12 @@ impl Remapping<'_> {
         shifted_argument: &mut [Option<TermHandle>; 8],
     ) -> Result<TermHandle, u32> {
         Ok(match (self, arena.node(term)) {
-            (Self::Shift { amount }, Term::Variable(index)) if *index >= scope => {
+            (Self::Shift { amount }, KernelTerm::Variable(index)) if index >= scope => {
                 let index = index.checked_add(amount).expect("variable shift overflow");
                 arena.insert_variable(index)
             }
-            (Self::Substitute { argument }, Term::Variable(index)) => match index.cmp(&scope) {
+            (Self::Substitute { argument }, KernelTerm::Variable(index)) => match index.cmp(&scope)
+            {
                 std::cmp::Ordering::Equal => {
                     if scope == 0 || arena.required_bindings(argument) == Some(0) {
                         return Ok(argument);
@@ -288,10 +297,10 @@ impl Remapping<'_> {
                 }
                 std::cmp::Ordering::Less => term,
             },
-            (Self::Instantiate { arguments }, Term::Variable(index)) if *index >= scope => {
+            (Self::Instantiate { arguments }, KernelTerm::Variable(index)) if index >= scope => {
                 let count = u32::try_from(arguments.len())
                     .expect("a telescope fits the variable index width");
-                let free = *index - scope;
+                let free = index - scope;
                 if free < count {
                     let argument = arguments[(count - 1 - free) as usize];
                     if scope == 0 || arena.required_bindings(argument) == Some(0) {
@@ -300,32 +309,35 @@ impl Remapping<'_> {
                         shift(arena, argument, 0, scope)
                     }
                 } else {
-                    arena.insert_variable(*index - count)
+                    arena.insert_variable(index - count)
                 }
             }
-            (Self::Levels { arguments }, Term::Sort(sort)) => {
-                let old_level = sort.level_ref();
-                if old_level.parameter_arity() == 0 {
+            (Self::Levels { arguments }, KernelTerm::Sort(sort)) => {
+                let Some(level) = arena.columns().with_level(sort, |level| {
+                    (level.parameter_arity() != 0).then(|| instantiate_level(level, arguments))
+                }) else {
                     return Ok(term);
-                }
-                let level = instantiate_level(old_level, arguments)?;
-                let sort = match sort {
-                    Sort::Type(_) => Sort::Type(level),
-                    Sort::Strict(_) => Sort::Strict(level),
+                };
+                let sort = if sort.is_strict() {
+                    Sort::Strict(level?)
+                } else {
+                    Sort::Type(level?)
                 };
                 arena.insert(Term::Sort(sort))
             }
             (
                 Self::Levels { arguments },
-                Term::Constant {
+                KernelTerm::Constant {
                     declaration,
-                    levels,
+                    levels_start,
+                    levels_len,
                 },
             ) => {
+                let levels = arena.constant_levels(levels_start, levels_len);
                 if levels.iter().all(|level| level.parameter_arity() == 0) {
                     return Ok(term);
                 }
-                let declaration = *declaration;
+
                 let levels = levels
                     .iter()
                     .map(|level| instantiate_level(level, arguments))
@@ -348,11 +360,12 @@ impl Remapping<'_> {
         shifted_argument: &mut Vec<Option<TermHandle>>,
     ) -> Result<TermHandle, u32> {
         Ok(match (self, arena.node(term)) {
-            (Self::Shift { amount }, Term::Variable(index)) if *index >= scope => {
+            (Self::Shift { amount }, KernelTerm::Variable(index)) if index >= scope => {
                 let index = index.checked_add(amount).expect("variable shift overflow");
                 arena.insert_variable(index)
             }
-            (Self::Substitute { argument }, Term::Variable(index)) => match index.cmp(&scope) {
+            (Self::Substitute { argument }, KernelTerm::Variable(index)) => match index.cmp(&scope)
+            {
                 std::cmp::Ordering::Equal => {
                     if scope == 0 || arena.required_bindings(argument) == Some(0) {
                         return Ok(argument);
@@ -374,10 +387,10 @@ impl Remapping<'_> {
                 }
                 std::cmp::Ordering::Less => term,
             },
-            (Self::Instantiate { arguments }, Term::Variable(index)) if *index >= scope => {
+            (Self::Instantiate { arguments }, KernelTerm::Variable(index)) if index >= scope => {
                 let count = u32::try_from(arguments.len())
                     .expect("a telescope fits the variable index width");
-                let free = *index - scope;
+                let free = index - scope;
                 if free < count {
                     let argument = arguments[(count - 1 - free) as usize];
                     if scope == 0 || arena.required_bindings(argument) == Some(0) {
@@ -386,32 +399,35 @@ impl Remapping<'_> {
                         shift(arena, argument, 0, scope)
                     }
                 } else {
-                    arena.insert_variable(*index - count)
+                    arena.insert_variable(index - count)
                 }
             }
-            (Self::Levels { arguments }, Term::Sort(sort)) => {
-                let old_level = sort.level_ref();
-                if old_level.parameter_arity() == 0 {
+            (Self::Levels { arguments }, KernelTerm::Sort(sort)) => {
+                let Some(level) = arena.columns().with_level(sort, |level| {
+                    (level.parameter_arity() != 0).then(|| instantiate_level(level, arguments))
+                }) else {
                     return Ok(term);
-                }
-                let level = instantiate_level(old_level, arguments)?;
-                let sort = match sort {
-                    Sort::Type(_) => Sort::Type(level),
-                    Sort::Strict(_) => Sort::Strict(level),
+                };
+                let sort = if sort.is_strict() {
+                    Sort::Strict(level?)
+                } else {
+                    Sort::Type(level?)
                 };
                 arena.insert(Term::Sort(sort))
             }
             (
                 Self::Levels { arguments },
-                Term::Constant {
+                KernelTerm::Constant {
                     declaration,
-                    levels,
+                    levels_start,
+                    levels_len,
                 },
             ) => {
+                let levels = arena.constant_levels(levels_start, levels_len);
                 if levels.iter().all(|level| level.parameter_arity() == 0) {
                     return Ok(term);
                 }
-                let declaration = *declaration;
+
                 let levels = levels
                     .iter()
                     .map(|level| instantiate_level(level, arguments))
@@ -437,19 +453,20 @@ const INITIAL_DAG_TABLE_SLOTS: usize = 1024;
 
 #[derive(Clone, Copy)]
 struct DagTableSlot {
-    term: TermHandle,
+    term: TermId,
     scope: u32,
-    result: TermHandle,
+    result: TermId,
 }
 
 impl DagTableSlot {
     const EMPTY: Self = Self {
-        term: TermHandle::invalid(),
+        term: TermId(0),
         scope: 0,
-        result: TermHandle::invalid(),
+        result: TermId(0),
     };
 }
 
+const _: () = assert!(std::mem::size_of::<DagTableSlot>() == 12);
 /// Flat power-of-2 open-addressed DAG remap table with O(dirty) resets
 /// and growable doubling (zero hard caps, zero `HashMap`/`BTreeMap`).
 ///
@@ -485,7 +502,7 @@ impl DirtyDagTable {
     #[inline]
     fn reset(&mut self) {
         for &slot_index in &self.dirty {
-            self.slots[slot_index as usize].term = TermHandle::invalid();
+            self.slots[slot_index as usize].term = TermId(0);
         }
         self.dirty.clear();
     }
@@ -496,11 +513,11 @@ impl DirtyDagTable {
         let mut slot_index = Self::hash_slot(term, scope, self.shift);
         loop {
             let slot = self.slots[slot_index];
-            if slot.term.arena_index() == 0 {
+            if slot.term.0 == 0 {
                 return None;
             }
-            if slot.term == term && slot.scope == scope {
-                return Some(slot.result);
+            if slot.term == TermId::from(term) && slot.scope == scope {
+                return Some(slot.result.handle());
             }
             slot_index = (slot_index + 1) & mask;
         }
@@ -515,17 +532,17 @@ impl DirtyDagTable {
         let mut slot_index = Self::hash_slot(term, scope, self.shift);
         loop {
             let slot = &mut self.slots[slot_index];
-            if slot.term.arena_index() == 0 {
+            if slot.term.0 == 0 {
                 *slot = DagTableSlot {
-                    term,
+                    term: term.into(),
                     scope,
-                    result,
+                    result: result.into(),
                 };
                 self.dirty.push(slot_index as u32);
                 return;
             }
-            if slot.term == term && slot.scope == scope {
-                slot.result = result;
+            if slot.term == TermId::from(term) && slot.scope == scope {
+                slot.result = result.into();
                 return;
             }
             slot_index = (slot_index + 1) & mask;
@@ -545,8 +562,8 @@ impl DirtyDagTable {
         let mut next_slots = vec![DagTableSlot::EMPTY; new_capacity];
         for dirty_entry in &mut self.dirty {
             let entry = self.slots[*dirty_entry as usize];
-            let mut slot_index = Self::hash_slot(entry.term, entry.scope, new_shift);
-            while next_slots[slot_index].term.arena_index() != 0 {
+            let mut slot_index = Self::hash_slot(entry.term.handle(), entry.scope, new_shift);
+            while next_slots[slot_index].term.0 != 0 {
                 slot_index = (slot_index + 1) & mask;
             }
             next_slots[slot_index] = entry;
@@ -645,34 +662,44 @@ enum BinaryKind {
 }
 
 #[inline]
-fn binary_children(node: &Term) -> Option<(BinaryKind, TermHandle, TermHandle, u32)> {
-    match *node {
-        Term::Apply { function, argument } => Some((BinaryKind::Apply, function, argument, 0)),
-        Term::Pi { domain, codomain } => Some((BinaryKind::Pi, domain, codomain, 1)),
-        Term::Lambda { domain, body } => Some((BinaryKind::Lambda, domain, body, 1)),
-        Term::Refl { ty, value } => Some((BinaryKind::Refl, ty, value, 0)),
-        Term::Sigma { domain, codomain } => Some((BinaryKind::Sigma, domain, codomain, 1)),
-        Term::Pair { first, second } => Some((BinaryKind::Pair, first, second, 0)),
-        Term::Dummy
-        | Term::Variable(_)
-        | Term::Sort(_)
-        | Term::Fst { .. }
-        | Term::Snd { .. }
-        | Term::Two
-        | Term::TwoZero
-        | Term::TwoOne
-        | Term::CaseTwo { .. }
-        | Term::Id { .. }
-        | Term::IdElim { .. }
-        | Term::Empty
-        | Term::EmptyElim { .. }
-        | Term::Squash { .. }
-        | Term::SquashIntro { .. }
-        | Term::SquashElim { .. }
-        | Term::Box { .. }
-        | Term::BoxIntro { .. }
-        | Term::BoxElim { .. }
-        | Term::Constant { .. } => None,
+fn binary_children(node: KernelTerm) -> Option<(BinaryKind, TermHandle, TermHandle, u32)> {
+    match node {
+        KernelTerm::Apply { function, argument } => {
+            Some((BinaryKind::Apply, function.handle(), argument.handle(), 0))
+        }
+        KernelTerm::Pi { domain, codomain } => {
+            Some((BinaryKind::Pi, domain.handle(), codomain.handle(), 1))
+        }
+        KernelTerm::Lambda { domain, body } => {
+            Some((BinaryKind::Lambda, domain.handle(), body.handle(), 1))
+        }
+        KernelTerm::Refl { ty, value } => Some((BinaryKind::Refl, ty.handle(), value.handle(), 0)),
+        KernelTerm::Sigma { domain, codomain } => {
+            Some((BinaryKind::Sigma, domain.handle(), codomain.handle(), 1))
+        }
+        KernelTerm::Pair { first, second } => {
+            Some((BinaryKind::Pair, first.handle(), second.handle(), 0))
+        }
+        KernelTerm::Dummy
+        | KernelTerm::Variable(_)
+        | KernelTerm::Sort(_)
+        | KernelTerm::Fst { .. }
+        | KernelTerm::Snd { .. }
+        | KernelTerm::Two
+        | KernelTerm::TwoZero
+        | KernelTerm::TwoOne
+        | KernelTerm::CaseTwo { .. }
+        | KernelTerm::Id { .. }
+        | KernelTerm::IdElim { .. }
+        | KernelTerm::Empty
+        | KernelTerm::EmptyElim { .. }
+        | KernelTerm::Squash { .. }
+        | KernelTerm::SquashIntro { .. }
+        | KernelTerm::SquashElim { .. }
+        | KernelTerm::Box { .. }
+        | KernelTerm::BoxIntro { .. }
+        | KernelTerm::BoxElim { .. }
+        | KernelTerm::Constant { .. } => None,
     }
 }
 
@@ -862,7 +889,9 @@ fn remap(
                 *slot = mapped;
             }
             return Ok(if changed {
-                let rebuilt = arena.node(root).with_children(&children[..root_count]);
+                let rebuilt = arena
+                    .node(root)
+                    .with_children(arena, &children[..root_count]);
                 arena.insert(rebuilt)
             } else {
                 root
@@ -1115,87 +1144,87 @@ fn remap(
                 }
             }
             Work::Finish { term, scope } => {
-                let result = match *arena.node(term) {
-                    Term::Apply { function, argument } => {
+                let result = match arena.node(term) {
+                    KernelTerm::Apply { function, argument } => {
                         values_len -= 2;
                         let c0 = values[values_len];
                         let c1 = values[values_len + 1];
-                        if c0 == function && c1 == argument {
+                        if c0 == function.handle() && c1 == argument.handle() {
                             term
                         } else {
                             arena.insert_apply(c0, c1)
                         }
                     }
-                    Term::Pi { domain, codomain } => {
+                    KernelTerm::Pi { domain, codomain } => {
                         values_len -= 2;
                         let c0 = values[values_len];
                         let c1 = values[values_len + 1];
-                        if c0 == domain && c1 == codomain {
+                        if c0 == domain.handle() && c1 == codomain.handle() {
                             term
                         } else {
                             arena.insert_pi(c0, c1)
                         }
                     }
-                    Term::Lambda { domain, body } => {
+                    KernelTerm::Lambda { domain, body } => {
                         values_len -= 2;
                         let c0 = values[values_len];
                         let c1 = values[values_len + 1];
-                        if c0 == domain && c1 == body {
+                        if c0 == domain.handle() && c1 == body.handle() {
                             term
                         } else {
                             arena.insert_lambda(c0, c1)
                         }
                     }
-                    Term::Refl { ty, value } => {
+                    KernelTerm::Refl { ty, value } => {
                         values_len -= 2;
                         let c0 = values[values_len];
                         let c1 = values[values_len + 1];
-                        if c0 == ty && c1 == value {
+                        if c0 == ty.handle() && c1 == value.handle() {
                             term
                         } else {
                             arena.insert_refl(c0, c1)
                         }
                     }
-                    Term::Sigma { domain, codomain } => {
+                    KernelTerm::Sigma { domain, codomain } => {
                         values_len -= 2;
                         let c0 = values[values_len];
                         let c1 = values[values_len + 1];
-                        if c0 == domain && c1 == codomain {
+                        if c0 == domain.handle() && c1 == codomain.handle() {
                             term
                         } else {
                             arena.insert_sigma(c0, c1)
                         }
                     }
-                    Term::Pair { first, second } => {
+                    KernelTerm::Pair { first, second } => {
                         values_len -= 2;
                         let c0 = values[values_len];
                         let c1 = values[values_len + 1];
-                        if c0 == first && c1 == second {
+                        if c0 == first.handle() && c1 == second.handle() {
                             term
                         } else {
                             arena.insert_pair(c0, c1)
                         }
                     }
-                    Term::Dummy
-                    | Term::Variable(_)
-                    | Term::Sort(_)
-                    | Term::Fst { .. }
-                    | Term::Snd { .. }
-                    | Term::Two
-                    | Term::TwoZero
-                    | Term::TwoOne
-                    | Term::CaseTwo { .. }
-                    | Term::Id { .. }
-                    | Term::IdElim { .. }
-                    | Term::Empty
-                    | Term::EmptyElim { .. }
-                    | Term::Squash { .. }
-                    | Term::SquashIntro { .. }
-                    | Term::SquashElim { .. }
-                    | Term::Box { .. }
-                    | Term::BoxIntro { .. }
-                    | Term::BoxElim { .. }
-                    | Term::Constant { .. } => {
+                    KernelTerm::Dummy
+                    | KernelTerm::Variable(_)
+                    | KernelTerm::Sort(_)
+                    | KernelTerm::Fst { .. }
+                    | KernelTerm::Snd { .. }
+                    | KernelTerm::Two
+                    | KernelTerm::TwoZero
+                    | KernelTerm::TwoOne
+                    | KernelTerm::CaseTwo { .. }
+                    | KernelTerm::Id { .. }
+                    | KernelTerm::IdElim { .. }
+                    | KernelTerm::Empty
+                    | KernelTerm::EmptyElim { .. }
+                    | KernelTerm::Squash { .. }
+                    | KernelTerm::SquashIntro { .. }
+                    | KernelTerm::SquashElim { .. }
+                    | KernelTerm::Box { .. }
+                    | KernelTerm::BoxIntro { .. }
+                    | KernelTerm::BoxElim { .. }
+                    | KernelTerm::Constant { .. } => {
                         let node = arena.node(term);
                         let slots = node.subterms();
                         let count = slots.len();
@@ -1210,7 +1239,7 @@ fn remap(
                             children[index] = new;
                         }
                         if changed {
-                            let rebuilt = node.with_children(&children[..count]);
+                            let rebuilt = node.with_children(arena, &children[..count]);
                             arena.insert(rebuilt)
                         } else {
                             term
@@ -1227,69 +1256,69 @@ fn remap(
             Work::FinishBinarySecondPreserved { term, scope } => {
                 values_len -= 1;
                 let c0 = values[values_len];
-                let result = match *arena.node(term) {
-                    Term::Apply { function, argument } => {
-                        if c0 == function {
+                let result = match arena.node(term) {
+                    KernelTerm::Apply { function, argument } => {
+                        if c0 == function.handle() {
                             term
                         } else {
-                            arena.insert_apply(c0, argument)
+                            arena.insert_apply(c0, argument.handle())
                         }
                     }
-                    Term::Pi { domain, codomain } => {
-                        if c0 == domain {
+                    KernelTerm::Pi { domain, codomain } => {
+                        if c0 == domain.handle() {
                             term
                         } else {
-                            arena.insert_pi(c0, codomain)
+                            arena.insert_pi(c0, codomain.handle())
                         }
                     }
-                    Term::Lambda { domain, body } => {
-                        if c0 == domain {
+                    KernelTerm::Lambda { domain, body } => {
+                        if c0 == domain.handle() {
                             term
                         } else {
-                            arena.insert_lambda(c0, body)
+                            arena.insert_lambda(c0, body.handle())
                         }
                     }
-                    Term::Refl { ty, value } => {
-                        if c0 == ty {
+                    KernelTerm::Refl { ty, value } => {
+                        if c0 == ty.handle() {
                             term
                         } else {
-                            arena.insert_refl(c0, value)
+                            arena.insert_refl(c0, value.handle())
                         }
                     }
-                    Term::Sigma { domain, codomain } => {
-                        if c0 == domain {
+                    KernelTerm::Sigma { domain, codomain } => {
+                        if c0 == domain.handle() {
                             term
                         } else {
-                            arena.insert_sigma(c0, codomain)
+                            arena.insert_sigma(c0, codomain.handle())
                         }
                     }
-                    Term::Pair { first, second } => {
-                        if c0 == first {
+                    KernelTerm::Pair { first, second } => {
+                        if c0 == first.handle() {
                             term
                         } else {
-                            arena.insert_pair(c0, second)
+                            arena.insert_pair(c0, second.handle())
                         }
                     }
-                    Term::Dummy
-                    | Term::Variable(_)
-                    | Term::Sort(_)
-                    | Term::Fst { .. }
-                    | Term::Snd { .. }
-                    | Term::Two
-                    | Term::TwoZero
-                    | Term::TwoOne
-                    | Term::CaseTwo { .. }
-                    | Term::Id { .. }
-                    | Term::IdElim { .. }
-                    | Term::Empty
-                    | Term::EmptyElim { .. }
-                    | Term::Squash { .. }
-                    | Term::SquashIntro { .. }
-                    | Term::SquashElim { .. }
-                    | Term::Box { .. }
-                    | Term::BoxIntro { .. }
-                    | Term::BoxElim { .. }
-                    | Term::Constant { .. } => {
+                    KernelTerm::Dummy
+                    | KernelTerm::Variable(_)
+                    | KernelTerm::Sort(_)
+                    | KernelTerm::Fst { .. }
+                    | KernelTerm::Snd { .. }
+                    | KernelTerm::Two
+                    | KernelTerm::TwoZero
+                    | KernelTerm::TwoOne
+                    | KernelTerm::CaseTwo { .. }
+                    | KernelTerm::Id { .. }
+                    | KernelTerm::IdElim { .. }
+                    | KernelTerm::Empty
+                    | KernelTerm::EmptyElim { .. }
+                    | KernelTerm::Squash { .. }
+                    | KernelTerm::SquashIntro { .. }
+                    | KernelTerm::SquashElim { .. }
+                    | KernelTerm::Box { .. }
+                    | KernelTerm::BoxIntro { .. }
+                    | KernelTerm::BoxElim { .. }
+                    | KernelTerm::Constant { .. } => {
                         unreachable!("FinishBinarySecondPreserved only covers binary nodes")
                     }
                 };
@@ -1431,81 +1460,81 @@ fn remap_with_scratch_loop(
                 }
             }
             Work::Finish { term, scope } => {
-                let result = match *arena.node(term) {
-                    Term::Apply { function, argument } => {
+                let result = match arena.node(term) {
+                    KernelTerm::Apply { function, argument } => {
                         let c1 = scratch.values.pop().expect("second child result");
                         let c0 = scratch.values.pop().expect("first child result");
-                        if c0 == function && c1 == argument {
+                        if c0 == function.handle() && c1 == argument.handle() {
                             term
                         } else {
                             arena.insert_apply(c0, c1)
                         }
                     }
-                    Term::Pi { domain, codomain } => {
+                    KernelTerm::Pi { domain, codomain } => {
                         let c1 = scratch.values.pop().expect("second child result");
                         let c0 = scratch.values.pop().expect("first child result");
-                        if c0 == domain && c1 == codomain {
+                        if c0 == domain.handle() && c1 == codomain.handle() {
                             term
                         } else {
                             arena.insert_pi(c0, c1)
                         }
                     }
-                    Term::Lambda { domain, body } => {
+                    KernelTerm::Lambda { domain, body } => {
                         let c1 = scratch.values.pop().expect("second child result");
                         let c0 = scratch.values.pop().expect("first child result");
-                        if c0 == domain && c1 == body {
+                        if c0 == domain.handle() && c1 == body.handle() {
                             term
                         } else {
                             arena.insert_lambda(c0, c1)
                         }
                     }
-                    Term::Refl { ty, value } => {
+                    KernelTerm::Refl { ty, value } => {
                         let c1 = scratch.values.pop().expect("second child result");
                         let c0 = scratch.values.pop().expect("first child result");
-                        if c0 == ty && c1 == value {
+                        if c0 == ty.handle() && c1 == value.handle() {
                             term
                         } else {
                             arena.insert_refl(c0, c1)
                         }
                     }
-                    Term::Sigma { domain, codomain } => {
+                    KernelTerm::Sigma { domain, codomain } => {
                         let c1 = scratch.values.pop().expect("second child result");
                         let c0 = scratch.values.pop().expect("first child result");
-                        if c0 == domain && c1 == codomain {
+                        if c0 == domain.handle() && c1 == codomain.handle() {
                             term
                         } else {
                             arena.insert_sigma(c0, c1)
                         }
                     }
-                    Term::Pair { first, second } => {
+                    KernelTerm::Pair { first, second } => {
                         let c1 = scratch.values.pop().expect("second child result");
                         let c0 = scratch.values.pop().expect("first child result");
-                        if c0 == first && c1 == second {
+                        if c0 == first.handle() && c1 == second.handle() {
                             term
                         } else {
                             arena.insert_pair(c0, c1)
                         }
                     }
-                    Term::Dummy
-                    | Term::Variable(_)
-                    | Term::Sort(_)
-                    | Term::Fst { .. }
-                    | Term::Snd { .. }
-                    | Term::Two
-                    | Term::TwoZero
-                    | Term::TwoOne
-                    | Term::CaseTwo { .. }
-                    | Term::Id { .. }
-                    | Term::IdElim { .. }
-                    | Term::Empty
-                    | Term::EmptyElim { .. }
-                    | Term::Squash { .. }
-                    | Term::SquashIntro { .. }
-                    | Term::SquashElim { .. }
-                    | Term::Box { .. }
-                    | Term::BoxIntro { .. }
-                    | Term::BoxElim { .. }
-                    | Term::Constant { .. } => {
+                    KernelTerm::Dummy
+                    | KernelTerm::Variable(_)
+                    | KernelTerm::Sort(_)
+                    | KernelTerm::Fst { .. }
+                    | KernelTerm::Snd { .. }
+                    | KernelTerm::Two
+                    | KernelTerm::TwoZero
+                    | KernelTerm::TwoOne
+                    | KernelTerm::CaseTwo { .. }
+                    | KernelTerm::Id { .. }
+                    | KernelTerm::IdElim { .. }
+                    | KernelTerm::Empty
+                    | KernelTerm::EmptyElim { .. }
+                    | KernelTerm::Squash { .. }
+                    | KernelTerm::SquashIntro { .. }
+                    | KernelTerm::SquashElim { .. }
+                    | KernelTerm::Box { .. }
+                    | KernelTerm::BoxIntro { .. }
+                    | KernelTerm::BoxElim { .. }
+                    | KernelTerm::Constant { .. } => {
                         let node = arena.node(term);
                         let slots = node.subterms();
                         let count = slots.len();
@@ -1519,7 +1548,7 @@ fn remap_with_scratch_loop(
                             children[index] = new;
                         }
                         if changed {
-                            let rebuilt = node.with_children(&children[..count]);
+                            let rebuilt = node.with_children(arena, &children[..count]);
                             arena.insert(rebuilt)
                         } else {
                             term
@@ -1531,69 +1560,69 @@ fn remap_with_scratch_loop(
             }
             Work::FinishBinarySecondPreserved { term, scope } => {
                 let c0 = scratch.values.pop().expect("first child result");
-                let result = match *arena.node(term) {
-                    Term::Apply { function, argument } => {
-                        if c0 == function {
+                let result = match arena.node(term) {
+                    KernelTerm::Apply { function, argument } => {
+                        if c0 == function.handle() {
                             term
                         } else {
-                            arena.insert_apply(c0, argument)
+                            arena.insert_apply(c0, argument.handle())
                         }
                     }
-                    Term::Pi { domain, codomain } => {
-                        if c0 == domain {
+                    KernelTerm::Pi { domain, codomain } => {
+                        if c0 == domain.handle() {
                             term
                         } else {
-                            arena.insert_pi(c0, codomain)
+                            arena.insert_pi(c0, codomain.handle())
                         }
                     }
-                    Term::Lambda { domain, body } => {
-                        if c0 == domain {
+                    KernelTerm::Lambda { domain, body } => {
+                        if c0 == domain.handle() {
                             term
                         } else {
-                            arena.insert_lambda(c0, body)
+                            arena.insert_lambda(c0, body.handle())
                         }
                     }
-                    Term::Refl { ty, value } => {
-                        if c0 == ty {
+                    KernelTerm::Refl { ty, value } => {
+                        if c0 == ty.handle() {
                             term
                         } else {
-                            arena.insert_refl(c0, value)
+                            arena.insert_refl(c0, value.handle())
                         }
                     }
-                    Term::Sigma { domain, codomain } => {
-                        if c0 == domain {
+                    KernelTerm::Sigma { domain, codomain } => {
+                        if c0 == domain.handle() {
                             term
                         } else {
-                            arena.insert_sigma(c0, codomain)
+                            arena.insert_sigma(c0, codomain.handle())
                         }
                     }
-                    Term::Pair { first, second } => {
-                        if c0 == first {
+                    KernelTerm::Pair { first, second } => {
+                        if c0 == first.handle() {
                             term
                         } else {
-                            arena.insert_pair(c0, second)
+                            arena.insert_pair(c0, second.handle())
                         }
                     }
-                    Term::Dummy
-                    | Term::Variable(_)
-                    | Term::Sort(_)
-                    | Term::Fst { .. }
-                    | Term::Snd { .. }
-                    | Term::Two
-                    | Term::TwoZero
-                    | Term::TwoOne
-                    | Term::CaseTwo { .. }
-                    | Term::Id { .. }
-                    | Term::IdElim { .. }
-                    | Term::Empty
-                    | Term::EmptyElim { .. }
-                    | Term::Squash { .. }
-                    | Term::SquashIntro { .. }
-                    | Term::SquashElim { .. }
-                    | Term::Box { .. }
-                    | Term::BoxIntro { .. }
-                    | Term::BoxElim { .. }
-                    | Term::Constant { .. } => {
+                    KernelTerm::Dummy
+                    | KernelTerm::Variable(_)
+                    | KernelTerm::Sort(_)
+                    | KernelTerm::Fst { .. }
+                    | KernelTerm::Snd { .. }
+                    | KernelTerm::Two
+                    | KernelTerm::TwoZero
+                    | KernelTerm::TwoOne
+                    | KernelTerm::CaseTwo { .. }
+                    | KernelTerm::Id { .. }
+                    | KernelTerm::IdElim { .. }
+                    | KernelTerm::Empty
+                    | KernelTerm::EmptyElim { .. }
+                    | KernelTerm::Squash { .. }
+                    | KernelTerm::SquashIntro { .. }
+                    | KernelTerm::SquashElim { .. }
+                    | KernelTerm::Box { .. }
+                    | KernelTerm::BoxIntro { .. }
+                    | KernelTerm::BoxElim { .. }
+                    | KernelTerm::Constant { .. } => {
                         unreachable!("FinishBinarySecondPreserved only covers binary nodes")
                     }
                 };

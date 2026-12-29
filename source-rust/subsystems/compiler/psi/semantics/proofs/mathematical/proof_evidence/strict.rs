@@ -4,6 +4,7 @@
 //! logical use must expose only Strict conclusions, without extracting a
 //! relevant value from a Strict premise.
 
+use crate::KernelTerm;
 use crate::proof_evidence::{
     ProofEvidenceJudgment, ProofEvidenceScratch,
     verify_mathematical_proof_evidence_returning_signature, verify_proof_evidence_judgment,
@@ -81,7 +82,7 @@ fn context_independent(
             pending.extend(node.children().map(|child| (child, false)));
             continue;
         }
-        let extent = if let Term::Variable(index) = node {
+        let extent = if let KernelTerm::Variable(index) = node {
             let next = index
                 .checked_add(1)
                 .ok_or(StrictProofEvidenceError::ContextOverflow)?;

@@ -400,7 +400,7 @@ impl Denotation {
         {
             out.push(term);
         }
-        if let Some((cs, len, _)) = Self::term_children(self.arena.get_ref(term)) {
+        if let Some((cs, len, _)) = Self::term_children(&self.arena.node(term).owned(&self.arena)) {
             for &child_term in &cs[..len] {
                 self.collect_goal_subterms(child_term, out, budget);
             }
@@ -1397,7 +1397,7 @@ impl Denotation {
                 continue;
             }
             let is_unk = |term| {
-                matches!(*self.arena.get_ref(term), Term::Constant { declaration: d, .. }
+                matches!(self.arena.node(term).owned(&self.arena), Term::Constant { declaration: d, .. }
                 if !self.tables.closed_math_values.contains(d)
                     && self.declarations.get(d as usize).is_some_and(|decl| decl.body.is_none()))
             };
@@ -1782,7 +1782,9 @@ impl Denotation {
             if self.is_closed_literal(handle) {
                 continue;
             }
-            if let Some((cs, len, _)) = Self::term_children(self.arena.get_ref(handle)) {
+            if let Some((cs, len, _)) =
+                Self::term_children(&self.arena.node(handle).owned(&self.arena))
+            {
                 for &child_term in &cs[..len] {
                     if overflow.is_empty() && inline_len < inline_stack.len() {
                         inline_stack[inline_len] = child_term;
@@ -1838,7 +1840,7 @@ impl Denotation {
                 }
                 let rhs = equations[equation_index].to;
                 if matches!(
-                    self.arena.get_ref(rhs),
+                    &self.arena.node(rhs).owned(&self.arena),
                     Term::Constant { .. }
                         | Term::Variable(_)
                         | Term::Sort(_)
@@ -1867,7 +1869,7 @@ impl Denotation {
                     res
                 };
                 if matches!(
-                    self.arena.get_ref(expanded_term),
+                    &self.arena.node(expanded_term).owned(&self.arena),
                     Term::Constant { .. }
                         | Term::Variable(_)
                         | Term::Sort(_)
@@ -1969,7 +1971,7 @@ impl Denotation {
                     continue;
                 }
                 if let Some((children, child_len, _)) =
-                    Self::term_children(self.arena.get_ref(handle))
+                    Self::term_children(&self.arena.node(handle).owned(&self.arena))
                 {
                     for &child in &children[..child_len] {
                         traversal_stack.push(child);
@@ -2092,7 +2094,9 @@ impl Denotation {
             if self.is_closed_literal(handle) {
                 continue;
             }
-            if let Some((cs, len, _)) = Self::term_children(self.arena.get_ref(handle)) {
+            if let Some((cs, len, _)) =
+                Self::term_children(&self.arena.node(handle).owned(&self.arena))
+            {
                 for &child_term in &cs[..len] {
                     if overflow.is_empty() && inline_len < inline_stack.len() {
                         inline_stack[inline_len] = child_term;
@@ -2124,7 +2128,10 @@ impl Denotation {
             let mut compound_from_mask = 0u64;
             for (index, eq) in eqs.iter().enumerate() {
                 let bit = 1u64 << index;
-                if !matches!(self.arena.get_ref(eq.from), Term::Constant { .. }) {
+                if !matches!(
+                    &self.arena.node(eq.from).owned(&self.arena),
+                    Term::Constant { .. }
+                ) {
                     compound_from_mask |= bit;
                 }
                 if reachable.contains(eq.from.arena_index()) {
@@ -2254,7 +2261,10 @@ impl Denotation {
             *remaining_budget = next_budget;
             return Ok(Some((original_term, original_term)));
         }
-        let (kind, children, child_count, binds_variable) = match *self.arena.get_ref(original_term)
+        let (kind, children, child_count, binds_variable) = match self
+            .arena
+            .node(original_term)
+            .owned(&self.arena)
         {
             Term::Variable(variable_position) => {
                 let Some(next_budget) = remaining_budget.checked_sub(1) else {
@@ -2315,9 +2325,9 @@ impl Denotation {
                     return Ok(None);
                 };
                 *remaining_budget = next_budget;
-                let Some(decomposed) =
-                    Self::term_children_with_kind(self.arena.get_ref(original_term))
-                else {
+                let Some(decomposed) = Self::term_children_with_kind(
+                    &self.arena.node(original_term).owned(&self.arena),
+                ) else {
                     return Ok(None);
                 };
                 decomposed

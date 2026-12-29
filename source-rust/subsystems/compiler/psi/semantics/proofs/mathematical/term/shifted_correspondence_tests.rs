@@ -33,9 +33,9 @@ fn a_binder_cycle_is_not_correspondence_at_any_offset() {
     let mut arena = TermArena::new();
     let two = arena.insert(Term::Two);
     let cyclic = arena.insert(Term::Dummy);
-    *arena.terms.get_mut(cyclic) = Term::Lambda {
-        domain: two,
-        body: cyclic,
+    arena.local_terms[cyclic.arena_index() as usize - 1] = super::KernelTerm::Lambda {
+        domain: two.into(),
+        body: cyclic.into(),
     };
     for amount in [0, 1] {
         assert!(!arena.structurally_equal_shifted(cyclic, cyclic, amount));
@@ -79,9 +79,9 @@ fn shifted_and_dag_equality_spill_beyond_inline_limit() {
             body: deep_cycle,
         });
     }
-    *arena.terms.get_mut(cyclic) = Term::Lambda {
-        domain: two,
-        body: deep_cycle,
+    arena.local_terms[cyclic.arena_index() as usize - 1] = super::KernelTerm::Lambda {
+        domain: two.into(),
+        body: deep_cycle.into(),
     };
     assert!(!arena.structurally_equal_shifted(deep_cycle, deep_cycle, 0));
     assert!(!arena.structurally_equal_shifted(deep_cycle, deep_cycle, 1));

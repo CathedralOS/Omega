@@ -4,6 +4,7 @@
 
 use super::operations::StepOutcome;
 use super::*;
+use crate::KernelTerm;
 
 pub(super) fn combine_formation_sorts(
     arena: &mut TermArena,
@@ -13,24 +14,22 @@ pub(super) fn combine_formation_sorts(
 ) -> TermHandle {
     let (domain_sort_val, codomain_sort_val) =
         match (arena.node(domain_sort), arena.node(codomain_sort)) {
-            (Term::Sort(ds), Term::Sort(cs)) => (ds, cs),
+            (KernelTerm::Sort(ds), KernelTerm::Sort(cs)) => (ds, cs),
             _ => unreachable!("inferred_sort_handle yields a Sort term"),
         };
     if let (
-        Sort::Type(crate::term::Level::Constant(dl))
-        | Sort::Strict(crate::term::Level::Constant(dl)),
-        Sort::Type(crate::term::Level::Constant(cl))
-        | Sort::Strict(crate::term::Level::Constant(cl)),
+        crate::KernelSort::TypeConst(dl) | crate::KernelSort::StrictConst(dl),
+        crate::KernelSort::TypeConst(cl) | crate::KernelSort::StrictConst(cl),
     ) = (domain_sort_val, codomain_sort_val)
     {
-        let max_level = (*dl).max(*cl);
+        let max_level = dl.max(cl);
         let is_strict = match formation {
             Formation::Pi => codomain_sort_val.is_strict(),
             Formation::Sigma => domain_sort_val.is_strict() && codomain_sort_val.is_strict(),
         };
-        if max_level == *cl && is_strict == codomain_sort_val.is_strict() {
+        if max_level == cl && is_strict == codomain_sort_val.is_strict() {
             codomain_sort
-        } else if max_level == *dl && is_strict == domain_sort_val.is_strict() {
+        } else if max_level == dl && is_strict == domain_sort_val.is_strict() {
             domain_sort
         } else {
             let level = crate::term::Level::Constant(max_level);
@@ -44,7 +43,10 @@ pub(super) fn combine_formation_sorts(
     } else {
         let domain_strict = domain_sort_val.is_strict();
         let codomain_strict = codomain_sort_val.is_strict();
-        let level = domain_sort_val.level().maximum(codomain_sort_val.level());
+        let level = arena
+            .sort_of(domain_sort_val)
+            .level()
+            .maximum(arena.sort_of(codomain_sort_val).level());
         let is_strict = match formation {
             Formation::Pi => codomain_strict,
             Formation::Sigma => domain_strict && codomain_strict,
@@ -132,23 +134,26 @@ pub(super) fn resume_inferred_frame(
         }
         Pending::ApplyFunction { function, argument } => {
             let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
-            let Term::Pi { domain, codomain } = *arena.node(head) else {
+            let KernelTerm::Pi { domain, codomain } = arena.node(head) else {
                 return Err(CoreError::NotAFunction {
                     function,
                     actual_type: head,
                 });
             };
-            if matches!(arena.node(argument), Term::Pair { .. }) {
-                pending.push(Pending::ApplyPair { argument, codomain });
+            if matches!(arena.node(argument), KernelTerm::Pair { .. }) {
+                pending.push(Pending::ApplyPair {
+                    argument,
+                    codomain: codomain.handle(),
+                });
                 return Ok(StepOutcome::Next(Operation::CheckFormed {
                     term: argument,
-                    expected: domain,
+                    expected: domain.handle(),
                     sort: None,
                 }));
             } else {
                 pending.push(Pending::ApplyArgument {
-                    domain,
-                    codomain,
+                    domain: domain.handle(),
+                    codomain: codomain.handle(),
                     argument,
                 });
                 return Ok(StepOutcome::Next(Operation::Infer(argument)));
@@ -266,17 +271,17 @@ pub(super) fn resume_inferred_frame(
         }
         Pending::Projection { is_first, pair } => {
             let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
-            let Term::Sigma { domain, codomain } = *arena.node(head) else {
+            let KernelTerm::Sigma { domain, codomain } = arena.node(head) else {
                 return Err(CoreError::NotAPair {
                     pair,
                     actual_type: head,
                 });
             };
             inferred = if is_first {
-                domain
+                domain.handle()
             } else {
                 let projected = arena.insert(Term::Fst { pair });
-                substitute(arena, codomain, projected)
+                substitute(arena, codomain.handle(), projected)
             };
         }
         Pending::IdentityProof {
@@ -286,11 +291,11 @@ pub(super) fn resume_inferred_frame(
             proof,
         } => {
             let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
-            let Term::Id {
+            let KernelTerm::Id {
                 ty,
                 left: fixed,
                 right: recorded,
-            } = *arena.node(head)
+            } = arena.node(head)
             else {
                 return Err(CoreError::NotAnIdentity {
                     proof,
@@ -302,13 +307,16 @@ pub(super) fn resume_inferred_frame(
                 base,
                 endpoint,
                 proof,
-                ty,
-                fixed,
+                ty: ty.handle(),
+                fixed: fixed.handle(),
             });
-            pending.push(Pending::IdentityEndpoint { elim, recorded });
+            pending.push(Pending::IdentityEndpoint {
+                elim,
+                recorded: recorded.handle(),
+            });
             return Ok(StepOutcome::Next(Operation::CheckFormed {
                 term: endpoint,
-                expected: ty,
+                expected: ty.handle(),
                 sort: None,
             }));
         }
@@ -341,25 +349,33 @@ pub(super) fn resume_inferred_frame(
             use_idx,
         } => {
             let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
-            let Term::Pi { domain, codomain } = *arena.node(head) else {
+            let KernelTerm::Pi { domain, codomain } = arena.node(head) else {
                 return Err(CoreError::NotAFunction {
                     function: motive,
                     actual_type: head,
                 });
             };
-            if context.has_checked_environment() && domain == scrutinee_type {
+            if context.has_checked_environment() && domain == scrutinee_type.into() {
                 return super::compared::finish_motive_match(
-                    arena, context, pending, spines, motive, domain, codomain, use_idx, budget,
+                    arena,
+                    context,
+                    pending,
+                    spines,
+                    motive,
+                    domain.handle(),
+                    codomain.handle(),
+                    use_idx,
+                    budget,
                 );
             }
             pending.push(Pending::MotiveDomain {
                 motive,
-                domain,
-                codomain,
+                domain: domain.handle(),
+                codomain: codomain.handle(),
                 scrutinee_type,
                 use_idx,
             });
-            return Ok(StepOutcome::Next(Operation::Infer(domain)));
+            return Ok(StepOutcome::Next(Operation::Infer(domain.handle())));
         }
         Pending::MotiveDomain {
             motive,
@@ -390,14 +406,14 @@ pub(super) fn resume_inferred_frame(
             scrutinee,
         } => {
             let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
-            let Term::Box { ty: payload } = *arena.node(head) else {
+            let KernelTerm::Box { ty: payload } = arena.node(head) else {
                 return Err(CoreError::NotABox {
                     scrutinee,
                     actual_type: head,
                 });
             };
             let use_idx = spines.push_motive_use(MotiveUse::Box {
-                payload,
+                payload: payload.handle(),
                 body,
                 scrutinee,
             });
@@ -414,7 +430,7 @@ pub(super) fn resume_inferred_frame(
             scrutinee,
         } => {
             let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
-            let Term::Squash { ty: carrier } = *arena.node(head) else {
+            let KernelTerm::Squash { ty: carrier } = arena.node(head) else {
                 return Err(CoreError::NotASquash {
                     scrutinee,
                     actual_type: head,
@@ -423,7 +439,7 @@ pub(super) fn resume_inferred_frame(
             pending.push(Pending::SquashTarget {
                 proposition,
                 function,
-                carrier,
+                carrier: carrier.handle(),
             });
             return Ok(StepOutcome::Next(Operation::Infer(proposition)));
         }
@@ -445,7 +461,14 @@ pub(super) fn resume_inferred_frame(
         }
         Pending::IdentityDomain { ty, use_kind } => {
             let sort = inferred_sort_handle(arena, context, ty, inferred, budget)?;
-            if matches!(arena.node(sort), Term::Sort(Sort::Strict(_))) {
+            if matches!(
+                arena.node(sort),
+                KernelTerm::Sort(
+                    crate::KernelSort::StrictConst(_)
+                        | crate::KernelSort::StrictParam(_)
+                        | crate::KernelSort::StrictComplex(_)
+                )
+            ) {
                 return Err(CoreError::StrictIdentityDomain { domain: ty });
             }
             match use_kind {
@@ -469,7 +492,14 @@ pub(super) fn resume_inferred_frame(
         }
         Pending::LayerDomain { layer, ty, value } => {
             let sort = inferred_sort_handle(arena, context, ty, inferred, budget)?;
-            let is_strict = matches!(arena.node(sort), Term::Sort(Sort::Strict(_)));
+            let is_strict = matches!(
+                arena.node(sort),
+                KernelTerm::Sort(
+                    crate::KernelSort::StrictConst(_)
+                        | crate::KernelSort::StrictParam(_)
+                        | crate::KernelSort::StrictComplex(_)
+                )
+            );
             match (&layer, is_strict) {
                 (Layer::Squash, true) => {
                     return Err(CoreError::StrictSquashDomain { domain: ty });

@@ -20,6 +20,7 @@
 // data shapes into these raw declaration blocks; this module only owns the
 // kernel admission check, canonical recursor type synthesis, and iota rule.
 
+use crate::KernelTerm;
 use std::sync::Arc;
 
 use super::conversion::{Budget, weak_head_normalize};
@@ -101,8 +102,8 @@ fn contains_any_inductive(arena: &TermArena, root: TermHandle, base: u32, num_mu
             continue;
         }
         let node = arena.node(term);
-        if let Term::Constant { declaration, .. } = node {
-            if *declaration >= base && *declaration < end {
+        if let KernelTerm::Constant { declaration, .. } = node {
+            if declaration >= base && declaration < end {
                 return true;
             }
         } else {
@@ -114,9 +115,9 @@ fn contains_any_inductive(arena: &TermArena, root: TermHandle, base: u32, num_mu
 
 fn unwind_app(arena: &TermArena, mut term: TermHandle) -> (TermHandle, Vec<TermHandle>) {
     let mut arguments = Vec::new();
-    while let Term::Apply { function, argument } = *arena.node(term) {
-        arguments.push(argument);
-        term = function;
+    while let KernelTerm::Apply { function, argument } = arena.node(term) {
+        arguments.push(argument.handle());
+        term = function.handle();
     }
     arguments.reverse();
     (term, arguments)
@@ -137,16 +138,20 @@ fn check_inductive_head(
     wrong_head_error: CoreError,
 ) -> Result<(usize, Vec<TermHandle>), CoreError> {
     let (head, arguments) = unwind_app(arena, term);
-    let Term::Constant {
+    let KernelTerm::Constant {
         declaration,
-        levels,
+        levels_start,
+        levels_len,
     } = arena.node(head)
     else {
         return Err(wrong_head_error);
     };
-    let declaration = *declaration;
+
     let end = base.saturating_add(num_mutual);
-    if declaration < base || declaration >= end || !levels_match_identity(levels, level_arity) {
+    if declaration < base
+        || declaration >= end
+        || !levels_match_identity(arena.constant_levels(levels_start, levels_len), level_arity)
+    {
         return Err(wrong_head_error);
     }
     let matched_m = (declaration - base) as usize;
@@ -162,7 +167,7 @@ fn check_inductive_head(
     for (p, &arg) in arguments[..parameter_count].iter().enumerate() {
         let expected_var = (depth_after_parameters + (parameter_count - 1 - p)) as u32;
         let argument_whnf = weak_head_normalize(arena, signature, arg, budget)?;
-        if !matches!(arena.node(argument_whnf), Term::Variable(v) if *v == expected_var) {
+        if !matches!(arena.node(argument_whnf), KernelTerm::Variable(v) if v == expected_var) {
             return Err(CoreError::InductiveParameterMismatch);
         }
     }
@@ -245,46 +250,54 @@ pub(crate) fn check_inductive_block(
             loop {
                 let head = weak_head_normalize(arena, context.signature(), current, budget)?;
                 match arena.node(head) {
-                    Term::Pi { domain, codomain } => {
-                        let domain = *domain;
-                        let codomain = *codomain;
-                        binders.push(domain);
-                        context = context.extend(domain);
-                        current = codomain;
+                    KernelTerm::Pi { domain, codomain } => {
+                        binders.push(domain.handle());
+                        context = context.extend(domain.handle());
+                        current = codomain.handle();
                     }
-                    Term::Sort(Sort::Type(level)) => {
+                    KernelTerm::Sort(
+                        sort @ (crate::KernelSort::TypeConst(_)
+                        | crate::KernelSort::TypeParam(_)
+                        | crate::KernelSort::TypeComplex(_)),
+                    ) => {
                         if binders.len() < parameter_count {
                             return Err(CoreError::InductiveParameterMismatch);
                         }
-                        let level = level.clone();
+                        let level = arena.sort_of(sort).level();
                         let index_types = binders.split_off(parameter_count);
                         return Ok((binders, index_types, level));
                     }
-                    Term::Sort(Sort::Strict(_))
-                    | Term::Dummy
-                    | Term::Variable(_)
-                    | Term::Lambda { .. }
-                    | Term::Apply { .. }
-                    | Term::Sigma { .. }
-                    | Term::Pair { .. }
-                    | Term::Fst { .. }
-                    | Term::Snd { .. }
-                    | Term::Two
-                    | Term::TwoZero
-                    | Term::TwoOne
-                    | Term::CaseTwo { .. }
-                    | Term::Id { .. }
-                    | Term::Refl { .. }
-                    | Term::IdElim { .. }
-                    | Term::Empty
-                    | Term::EmptyElim { .. }
-                    | Term::Squash { .. }
-                    | Term::SquashIntro { .. }
-                    | Term::SquashElim { .. }
-                    | Term::Box { .. }
-                    | Term::BoxIntro { .. }
-                    | Term::BoxElim { .. }
-                    | Term::Constant { .. } => return Err(CoreError::InductiveSortNotRelevant),
+                    KernelTerm::Sort(
+                        crate::KernelSort::StrictConst(_)
+                        | crate::KernelSort::StrictParam(_)
+                        | crate::KernelSort::StrictComplex(_),
+                    )
+                    | KernelTerm::Dummy
+                    | KernelTerm::Variable(_)
+                    | KernelTerm::Lambda { .. }
+                    | KernelTerm::Apply { .. }
+                    | KernelTerm::Sigma { .. }
+                    | KernelTerm::Pair { .. }
+                    | KernelTerm::Fst { .. }
+                    | KernelTerm::Snd { .. }
+                    | KernelTerm::Two
+                    | KernelTerm::TwoZero
+                    | KernelTerm::TwoOne
+                    | KernelTerm::CaseTwo { .. }
+                    | KernelTerm::Id { .. }
+                    | KernelTerm::Refl { .. }
+                    | KernelTerm::IdElim { .. }
+                    | KernelTerm::Empty
+                    | KernelTerm::EmptyElim { .. }
+                    | KernelTerm::Squash { .. }
+                    | KernelTerm::SquashIntro { .. }
+                    | KernelTerm::SquashElim { .. }
+                    | KernelTerm::Box { .. }
+                    | KernelTerm::BoxIntro { .. }
+                    | KernelTerm::BoxElim { .. }
+                    | KernelTerm::Constant { .. } => {
+                        return Err(CoreError::InductiveSortNotRelevant);
+                    }
                 }
             }
         })()
@@ -374,7 +387,7 @@ pub(crate) fn check_inductive_block(
             let mut current = ctor_declaration.ty;
             for &expected_param in &parameter_types {
                 let head = weak_head_normalize(arena, context.signature(), current, budget)?;
-                let Term::Pi { domain, codomain } = *arena.node(head) else {
+                let KernelTerm::Pi { domain, codomain } = arena.node(head) else {
                     return Err(CoreError::InductiveParameterMismatch);
                 };
                 let parameter_sort = infer_sort(arena, &context, expected_param, budget)?;
@@ -382,7 +395,7 @@ pub(crate) fn check_inductive_block(
                 let same = convert_retaining(
                     arena,
                     &context,
-                    domain,
+                    domain.handle(),
                     expected_param,
                     sort_term,
                     budget,
@@ -392,7 +405,7 @@ pub(crate) fn check_inductive_block(
                     return Err(CoreError::InductiveParameterMismatch);
                 }
                 context = context.extend(expected_param);
-                current = codomain;
+                current = codomain.handle();
             }
 
             // Peel constructor fields, checking predicativity and mutual strict positivity.
@@ -400,7 +413,7 @@ pub(crate) fn check_inductive_block(
             let mut recursive_fields = Vec::new();
             loop {
                 let head = weak_head_normalize(arena, context.signature(), current, budget)?;
-                let Term::Pi { domain, codomain } = *arena.node(head) else {
+                let KernelTerm::Pi { domain, codomain } = arena.node(head) else {
                     let (_, output_indices) = check_inductive_head(
                         arena,
                         context.signature(),
@@ -424,30 +437,34 @@ pub(crate) fn check_inductive_block(
                 };
 
                 // Universe predicativity check: field sort level must be <= level(I_{target_m}).
-                let field_sort = infer_sort(arena, &context, domain, budget)?;
+                let field_sort = infer_sort(arena, &context, domain.handle(), budget)?;
                 if !level_leq(field_sort.level_ref(), target_level) {
                     return Err(CoreError::InductiveUniverseViolation);
                 }
 
                 // Mutual strict positivity check.
                 let field_index = field_types.len();
-                if contains_any_inductive(arena, domain, base, num_mutual) {
+                if contains_any_inductive(arena, domain.handle(), base, num_mutual) {
                     let mut arg_binders = Vec::new();
                     let mut field_ctx = context.clone();
                     let mut field_cur = domain;
                     loop {
-                        let fh =
-                            weak_head_normalize(arena, field_ctx.signature(), field_cur, budget)?;
-                        if let Term::Pi {
+                        let fh = weak_head_normalize(
+                            arena,
+                            field_ctx.signature(),
+                            field_cur.handle(),
+                            budget,
+                        )?;
+                        if let KernelTerm::Pi {
                             domain: arg_dom,
                             codomain: arg_cod,
-                        } = *arena.node(fh)
+                        } = arena.node(fh)
                         {
-                            if contains_any_inductive(arena, arg_dom, base, num_mutual) {
+                            if contains_any_inductive(arena, arg_dom.handle(), base, num_mutual) {
                                 return Err(CoreError::NonStrictlyPositiveOccurrence);
                             }
-                            arg_binders.push(arg_dom);
-                            field_ctx = field_ctx.extend(arg_dom);
+                            arg_binders.push(arg_dom.handle());
+                            field_ctx = field_ctx.extend(arg_dom.handle());
                             field_cur = arg_cod;
                         } else {
                             let (rec_m, index_args) = check_inductive_head(
@@ -478,9 +495,9 @@ pub(crate) fn check_inductive_block(
                     }
                 }
 
-                field_types.push(domain);
-                context = context.extend(domain);
-                current = codomain;
+                field_types.push(domain.handle());
+                context = context.extend(domain.handle());
+                current = codomain.handle();
             }
         })()
         .map_err(|error| SignatureCheckError {
@@ -814,11 +831,11 @@ pub(crate) fn match_constructor(
 ) -> Option<(usize, Vec<TermHandle>)> {
     let mut head = major_whnf;
     let mut argument_count = 0usize;
-    while let Term::Apply { function, .. } = *arena.node(head) {
+    while let KernelTerm::Apply { function, .. } = arena.node(head) {
         argument_count += 1;
-        head = function;
+        head = function.handle();
     }
-    let Term::Constant { declaration, .. } = *arena.node(head) else {
+    let KernelTerm::Constant { declaration, .. } = arena.node(head) else {
         return None;
     };
     let cinfo = signature.get_constructor(declaration)?;
@@ -833,11 +850,11 @@ pub(crate) fn match_constructor(
     let mut fields = Vec::with_capacity(cinfo.num_fields);
     let mut current = major_whnf;
     for _ in 0..cinfo.num_fields {
-        let Term::Apply { function, argument } = *arena.node(current) else {
+        let KernelTerm::Apply { function, argument } = arena.node(current) else {
             unreachable!("verified application spine length");
         };
-        fields.push(argument);
-        current = function;
+        fields.push(argument.handle());
+        current = function.handle();
     }
     fields.reverse();
     Some((cinfo.constructor_index, fields))
@@ -865,10 +882,10 @@ fn instantiate_under(
     }
     let mut result = instantiate(arena, wrapped, arguments);
     for _ in 0..depth {
-        let Term::Lambda { body, .. } = *arena.node(result) else {
+        let KernelTerm::Lambda { body, .. } = arena.node(result) else {
             unreachable!("instantiate preserves outer lambda binders");
         };
-        result = body;
+        result = body.handle();
     }
     result
 }
@@ -1057,9 +1074,9 @@ pub fn declare_mutual_inductive_family(
     for (m, &ind_ty) in inductive_tys.iter().enumerate() {
         let mut binders = Vec::new();
         let mut current = ind_ty;
-        while let Term::Pi { domain, codomain } = *arena.node(current) {
-            binders.push(domain);
-            current = codomain;
+        while let KernelTerm::Pi { domain, codomain } = arena.node(current) {
+            binders.push(domain.handle());
+            current = codomain.handle();
         }
         let split_count = param_count.min(binders.len());
         let index_types = binders.split_off(split_count);
@@ -1074,27 +1091,27 @@ pub fn declare_mutual_inductive_family(
     for &(target_inductive, ctor_ty) in constructors {
         let mut current = ctor_ty;
         for _ in 0..split {
-            if let Term::Pi { codomain, .. } = *arena.node(current) {
-                current = codomain;
+            if let KernelTerm::Pi { codomain, .. } = arena.node(current) {
+                current = codomain.handle();
             }
         }
         let mut field_types = Vec::new();
         let mut recursive_fields = Vec::new();
-        while let Term::Pi { domain, codomain } = *arena.node(current) {
+        while let KernelTerm::Pi { domain, codomain } = arena.node(current) {
             let field_index = field_types.len();
-            if contains_any_inductive(arena, domain, base, nm as u32) {
+            if contains_any_inductive(arena, domain.handle(), base, nm as u32) {
                 let mut arg_binders = Vec::new();
                 let mut fcur = domain;
-                while let Term::Pi {
+                while let KernelTerm::Pi {
                     domain: ad,
                     codomain: ac,
-                } = *arena.node(fcur)
+                } = arena.node(fcur.handle())
                 {
-                    arg_binders.push(ad);
+                    arg_binders.push(ad.handle());
                     fcur = ac;
                 }
-                let (head, arguments) = unwind_app(arena, fcur);
-                let rec_m = if let Term::Constant { declaration, .. } = *arena.node(head)
+                let (head, arguments) = unwind_app(arena, fcur.handle());
+                let rec_m = if let KernelTerm::Constant { declaration, .. } = arena.node(head)
                     && declaration >= base
                     && declaration < base + nm as u32
                 {
@@ -1114,8 +1131,8 @@ pub fn declare_mutual_inductive_family(
                     index_args,
                 });
             }
-            field_types.push(domain);
-            current = codomain;
+            field_types.push(domain.handle());
+            current = codomain.handle();
         }
         let (_, arguments) = unwind_app(arena, current);
         let output_indices = if arguments.len() >= split {

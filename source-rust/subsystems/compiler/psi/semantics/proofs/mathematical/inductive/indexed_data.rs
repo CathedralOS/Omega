@@ -278,12 +278,12 @@ impl SchemeArena {
                 let end = (*start as usize) + (*len as usize);
                 for parameter in &self.parameters[*start as usize..end] {
                     let actual = self.lower(*parameter, arena, scope)?;
-                    let Term::Lambda { body, .. } = arena.get(result) else {
+                    let crate::KernelTerm::Lambda { body, .. } = arena.node(result) else {
                         return Err(IndexedDataError::Malformed(
                             "a field domain is not a function of every parameter",
                         ));
                     };
-                    result = substitute(arena, body, actual);
+                    result = substitute(arena, body.handle(), actual);
                 }
                 return Ok(result);
             }
@@ -377,10 +377,10 @@ fn result_sort_level(
     let mut type_term = infer_type(arena, context, function, &mut budget)?;
     loop {
         let head = weak_head_normalize(arena, context.signature(), type_term, &mut budget)?;
-        if let Term::Pi { codomain, .. } = arena.get(head) {
-            type_term = codomain;
-        } else if let Term::Sort(sort) = arena.get(head) {
-            return Ok(sort.level());
+        if let crate::KernelTerm::Pi { codomain, .. } = arena.node(head) {
+            type_term = codomain.handle();
+        } else if let crate::KernelTerm::Sort(sort) = arena.node(head) {
+            return Ok(arena.sort_of(sort).level());
         } else {
             return Err(IndexedDataError::Malformed(
                 "a field domain or constraint does not return a universe",

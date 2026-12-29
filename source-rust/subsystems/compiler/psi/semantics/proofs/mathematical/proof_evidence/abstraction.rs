@@ -4,6 +4,7 @@
 //! constants. Turn explicitly selected assumptions into ordinary Pi/Lambda
 //! binders, retaining every independent assumption and checking both judgments.
 
+use crate::KernelTerm;
 use crate::proof_evidence::{
     ProofEvidenceJudgment, ProofEvidenceScratch,
     verify_mathematical_proof_evidence_returning_signature, verify_proof_evidence_judgment,
@@ -142,11 +143,11 @@ fn depends_on_selected(
             pending.extend(node.children().map(|child| (child, false)));
             continue;
         }
-        let dependent = if let Term::Constant { declaration, .. } = node {
+        let dependent = if let KernelTerm::Constant { declaration, .. } = node {
             *declarations
-                .get(*declaration as usize)
+                .get(declaration as usize)
                 .ok_or(CoreError::UnknownDeclaration {
-                    declaration: *declaration,
+                    declaration,
                     signature_len: declarations.len(),
                 })?
         } else {
@@ -222,12 +223,13 @@ impl<'a> Rewriter<'a> {
                         continue;
                     }
                     let node = self.arena.try_node(handle).ok_or(CoreError::DummyTerm)?;
-                    if let Term::Constant {
+                    if let KernelTerm::Constant {
                         declaration,
-                        levels,
+                        levels_start,
+                        levels_len,
                     } = node
                     {
-                        let declaration = *declaration;
+                        let levels = self.arena.constant_levels(levels_start, levels_len);
                         let binding = self.bindings.get(declaration as usize).ok_or(
                             CoreError::UnknownDeclaration {
                                 declaration,
@@ -243,7 +245,7 @@ impl<'a> Rewriter<'a> {
                                 }
                                 Term::Constant {
                                     declaration: mapped,
-                                    levels: levels.clone(),
+                                    levels: levels.to_vec(),
                                 }
                             }
                             Binding::Bound(ordinal) => {
@@ -269,7 +271,7 @@ impl<'a> Rewriter<'a> {
                                     }
                                     .into());
                                 }
-                                let levels = levels.clone();
+                                let levels = levels.to_vec();
                                 let body = crate::instantiate_levels(self.arena, body, &levels)
                                     .map_err(|index| CoreError::UnboundLevelParameter {
                                         index,
@@ -316,7 +318,7 @@ impl<'a> Rewriter<'a> {
                         .zip(rewritten.iter())
                         .any(|((child, _), &new_child)| child != new_child);
                     let result = if changed {
-                        let rebuilt = node.with_children(rewritten);
+                        let rebuilt = node.with_children(self.arena, rewritten);
                         self.arena.insert(rebuilt)
                     } else {
                         original
@@ -754,15 +756,15 @@ pub fn abstract_judgment_type(
     let mut ty = abstracted.proof_evidence.term;
     let mut domains = Vec::with_capacity(count);
     for _ in 0..count {
-        let Term::Lambda { domain, body } = *arena.node(ty) else {
+        let KernelTerm::Lambda { domain, body } = arena.node(ty) else {
             return Err(ProofEvidenceAbstractionError::Kernel(CoreError::DummyTerm));
         };
         domains.push(domain);
-        ty = body;
+        ty = body.handle();
     }
     for domain in domains.into_iter().rev() {
         ty = arena.insert(Term::Pi {
-            domain,
+            domain: domain.handle(),
             codomain: ty,
         });
     }

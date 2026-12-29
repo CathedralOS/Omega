@@ -4,6 +4,7 @@
 
 use super::operations::StepOutcome;
 use super::*;
+use crate::KernelTerm;
 
 pub(super) fn finish_identity_motive(
     arena: &mut TermArena,
@@ -17,50 +18,62 @@ pub(super) fn finish_identity_motive(
     context.bindings.truncate(prefix);
     let head = weak_head_normalize(arena, context.signature(), motive_codomain, budget)?;
     match arena.node(head) {
-        Term::Sort(Sort::Type(_)) => {}
-        Term::Sort(Sort::Strict(_)) => {
+        KernelTerm::Sort(
+            crate::KernelSort::TypeConst(_)
+            | crate::KernelSort::TypeParam(_)
+            | crate::KernelSort::TypeComplex(_),
+        ) => {}
+        KernelTerm::Sort(
+            crate::KernelSort::StrictConst(_)
+            | crate::KernelSort::StrictParam(_)
+            | crate::KernelSort::StrictComplex(_),
+        ) => {
             return Err(CoreError::StrictIdentityMotiveCodomain {
                 codomain: motive_codomain,
             });
         }
-        Term::Dummy
-        | Term::Variable(_)
-        | Term::Pi { .. }
-        | Term::Lambda { .. }
-        | Term::Apply { .. }
-        | Term::Sigma { .. }
-        | Term::Pair { .. }
-        | Term::Fst { .. }
-        | Term::Snd { .. }
-        | Term::Two
-        | Term::TwoZero
-        | Term::TwoOne
-        | Term::CaseTwo { .. }
-        | Term::Id { .. }
-        | Term::Refl { .. }
-        | Term::IdElim { .. }
-        | Term::Empty
-        | Term::EmptyElim { .. }
-        | Term::Squash { .. }
-        | Term::SquashIntro { .. }
-        | Term::SquashElim { .. }
-        | Term::Box { .. }
-        | Term::BoxIntro { .. }
-        | Term::BoxElim { .. }
-        | Term::Constant { .. } => {
+        KernelTerm::Dummy
+        | KernelTerm::Variable(_)
+        | KernelTerm::Pi { .. }
+        | KernelTerm::Lambda { .. }
+        | KernelTerm::Apply { .. }
+        | KernelTerm::Sigma { .. }
+        | KernelTerm::Pair { .. }
+        | KernelTerm::Fst { .. }
+        | KernelTerm::Snd { .. }
+        | KernelTerm::Two
+        | KernelTerm::TwoZero
+        | KernelTerm::TwoOne
+        | KernelTerm::CaseTwo { .. }
+        | KernelTerm::Id { .. }
+        | KernelTerm::Refl { .. }
+        | KernelTerm::IdElim { .. }
+        | KernelTerm::Empty
+        | KernelTerm::EmptyElim { .. }
+        | KernelTerm::Squash { .. }
+        | KernelTerm::SquashIntro { .. }
+        | KernelTerm::SquashElim { .. }
+        | KernelTerm::Box { .. }
+        | KernelTerm::BoxIntro { .. }
+        | KernelTerm::BoxElim { .. }
+        | KernelTerm::Constant { .. } => {
             return Err(CoreError::IdentityMotiveCodomainNotAUniverse {
                 codomain: motive_codomain,
             });
         }
     }
     let refl = arena.insert_refl(elimination.ty, elimination.fixed);
-    let (base_type, result_type) = if let Term::Lambda { body: outer, .. } =
-        *arena.node(elimination.motive)
-        && let Term::Lambda { body: inner, .. } = *arena.node(outer)
+    let (base_type, result_type) = if let KernelTerm::Lambda { body: outer, .. } =
+        arena.node(elimination.motive)
+        && let KernelTerm::Lambda { body: inner, .. } = arena.node(outer.handle())
     {
         (
-            instantiate(arena, inner, &[elimination.fixed, refl]),
-            instantiate(arena, inner, &[elimination.endpoint, elimination.proof]),
+            instantiate(arena, inner.handle(), &[elimination.fixed, refl]),
+            instantiate(
+                arena,
+                inner.handle(),
+                &[elimination.endpoint, elimination.proof],
+            ),
         )
     } else {
         let at_fixed = arena.insert_apply(elimination.motive, elimination.fixed);
@@ -93,10 +106,10 @@ pub(super) fn finish_motive_match(
     match spines.motive_uses[use_index as usize] {
         MotiveUse::Identity(elim) => {
             let elimination = spines.eliminations[elim as usize];
-            let Term::Pi {
+            let KernelTerm::Pi {
                 domain: proof_domain,
                 codomain: motive_codomain,
-            } = *arena.node(head)
+            } = arena.node(head)
             else {
                 return Err(CoreError::IdentityMotiveCodomainNotAFunction { codomain });
             };
@@ -110,26 +123,26 @@ pub(super) fn finish_motive_match(
                 left: shifted_fixed,
                 right: bound,
             });
-            if context.has_checked_environment() && proof_domain == expected_domain {
+            if context.has_checked_environment() && proof_domain == expected_domain.into() {
                 return finish_identity_motive(
                     arena,
                     context,
                     pending,
                     elimination,
-                    motive_codomain,
+                    motive_codomain.handle(),
                     prefix,
                     budget,
                 );
             }
             let frame_index = spines.push_identity_motive(IdentityMotiveFrame {
                 elim,
-                proof_domain,
-                motive_codomain,
+                proof_domain: proof_domain.handle(),
+                motive_codomain: motive_codomain.handle(),
                 expected_domain,
                 prefix,
             });
             pending.push(Pending::IdentityMotiveDomain(frame_index));
-            Ok(StepOutcome::Next(Operation::Infer(proof_domain)))
+            Ok(StepOutcome::Next(Operation::Infer(proof_domain.handle())))
         }
         MotiveUse::Two {
             zero_branch,
@@ -137,35 +150,43 @@ pub(super) fn finish_motive_match(
             scrutinee,
         } => {
             match arena.node(head) {
-                Term::Sort(Sort::Type(_)) => {}
-                Term::Sort(Sort::Strict(_)) => {
+                KernelTerm::Sort(
+                    crate::KernelSort::TypeConst(_)
+                    | crate::KernelSort::TypeParam(_)
+                    | crate::KernelSort::TypeComplex(_),
+                ) => {}
+                KernelTerm::Sort(
+                    crate::KernelSort::StrictConst(_)
+                    | crate::KernelSort::StrictParam(_)
+                    | crate::KernelSort::StrictComplex(_),
+                ) => {
                     return Err(CoreError::StrictCaseMotiveCodomain { codomain });
                 }
-                Term::Dummy
-                | Term::Variable(_)
-                | Term::Pi { .. }
-                | Term::Lambda { .. }
-                | Term::Apply { .. }
-                | Term::Sigma { .. }
-                | Term::Pair { .. }
-                | Term::Fst { .. }
-                | Term::Snd { .. }
-                | Term::Two
-                | Term::TwoZero
-                | Term::TwoOne
-                | Term::CaseTwo { .. }
-                | Term::Id { .. }
-                | Term::Refl { .. }
-                | Term::IdElim { .. }
-                | Term::Empty
-                | Term::EmptyElim { .. }
-                | Term::Squash { .. }
-                | Term::SquashIntro { .. }
-                | Term::SquashElim { .. }
-                | Term::Box { .. }
-                | Term::BoxIntro { .. }
-                | Term::BoxElim { .. }
-                | Term::Constant { .. } => {
+                KernelTerm::Dummy
+                | KernelTerm::Variable(_)
+                | KernelTerm::Pi { .. }
+                | KernelTerm::Lambda { .. }
+                | KernelTerm::Apply { .. }
+                | KernelTerm::Sigma { .. }
+                | KernelTerm::Pair { .. }
+                | KernelTerm::Fst { .. }
+                | KernelTerm::Snd { .. }
+                | KernelTerm::Two
+                | KernelTerm::TwoZero
+                | KernelTerm::TwoOne
+                | KernelTerm::CaseTwo { .. }
+                | KernelTerm::Id { .. }
+                | KernelTerm::Refl { .. }
+                | KernelTerm::IdElim { .. }
+                | KernelTerm::Empty
+                | KernelTerm::EmptyElim { .. }
+                | KernelTerm::Squash { .. }
+                | KernelTerm::SquashIntro { .. }
+                | KernelTerm::SquashElim { .. }
+                | KernelTerm::Box { .. }
+                | KernelTerm::BoxIntro { .. }
+                | KernelTerm::BoxElim { .. }
+                | KernelTerm::Constant { .. } => {
                     return Err(CoreError::CaseMotiveCodomainNotAUniverse { codomain });
                 }
             }
@@ -189,7 +210,7 @@ pub(super) fn finish_motive_match(
             body,
             scrutinee,
         } => {
-            if !matches!(arena.node(head), Term::Sort(_)) {
+            if !matches!(arena.node(head), KernelTerm::Sort(_)) {
                 return Err(CoreError::BoxMotiveCodomainNotAUniverse { codomain });
             }
             let body_type = box_body_type(arena, payload, motive);

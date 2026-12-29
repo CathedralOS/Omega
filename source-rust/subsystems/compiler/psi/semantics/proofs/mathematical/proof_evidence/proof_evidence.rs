@@ -245,13 +245,13 @@ pub fn proof_evidence_type_signature_prefix(
             continue;
         }
         visited[word] |= bit;
-        if let crate::Term::Constant { declaration, .. } = node {
-            let index = *declaration as usize;
+        if let crate::KernelTerm::Constant { declaration, .. } = node {
+            let index = declaration as usize;
             let row = proof_evidence
                 .signature
                 .get(index)
                 .ok_or(CoreError::UnknownDeclaration {
-                    declaration: *declaration,
+                    declaration,
                     signature_len: proof_evidence.signature.len(),
                 })?;
             required = required.max(index + 1);

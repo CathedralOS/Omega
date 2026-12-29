@@ -2,7 +2,7 @@ use std::hash::{Hash, Hasher};
 
 use crate::substitution::FastHasher;
 
-use super::{Level, Sort, Term, TermHandle};
+use super::{Level, Term, TermHandle};
 
 #[inline]
 pub(super) fn mix64(accumulator: u64, value: u64) -> u64 {
@@ -22,188 +22,77 @@ pub(super) fn handle_bits(handle: TermHandle) -> u64 {
     u64::from(handle.arena_index()) | (u64::from(handle.generation()) << 32)
 }
 
-impl Term {
-    #[inline]
-    pub(crate) fn fast_hash(&self) -> u64 {
-        let raw = match self {
-            Term::Apply { function, argument } => {
-                mix64(mix64(5, handle_bits(*function)), handle_bits(*argument))
-            }
-            Term::Pi { domain, codomain } => {
-                mix64(mix64(3, handle_bits(*domain)), handle_bits(*codomain))
-            }
-            Term::Lambda { domain, body } => {
-                mix64(mix64(4, handle_bits(*domain)), handle_bits(*body))
-            }
-            Term::Sigma { domain, codomain } => {
-                mix64(mix64(6, handle_bits(*domain)), handle_bits(*codomain))
-            }
-            Term::Pair { first, second } => {
-                mix64(mix64(7, handle_bits(*first)), handle_bits(*second))
-            }
-            Term::Fst { pair } => mix64(8, handle_bits(*pair)),
-            Term::Snd { pair } => mix64(9, handle_bits(*pair)),
-            Term::Id { ty, left, right } => mix64(
-                mix64(mix64(14, handle_bits(*ty)), handle_bits(*left)),
-                handle_bits(*right),
-            ),
-            Term::Refl { ty, value } => mix64(mix64(15, handle_bits(*ty)), handle_bits(*value)),
-            Term::IdElim {
-                motive,
-                base,
-                endpoint,
-                proof,
-            } => mix64(
-                mix64(
-                    mix64(mix64(16, handle_bits(*motive)), handle_bits(*base)),
-                    handle_bits(*endpoint),
-                ),
-                handle_bits(*proof),
-            ),
-            Term::CaseTwo {
-                motive,
-                zero_branch,
-                one_branch,
-                scrutinee,
-            } => mix64(
-                mix64(
-                    mix64(mix64(13, handle_bits(*motive)), handle_bits(*zero_branch)),
-                    handle_bits(*one_branch),
-                ),
-                handle_bits(*scrutinee),
-            ),
-            Term::EmptyElim { ty, scrutinee } => {
-                mix64(mix64(18, handle_bits(*ty)), handle_bits(*scrutinee))
-            }
-            Term::Squash { ty } => mix64(19, handle_bits(*ty)),
-            Term::SquashIntro { ty, value } => {
-                mix64(mix64(20, handle_bits(*ty)), handle_bits(*value))
-            }
-            Term::SquashElim {
-                proposition,
-                function,
-                scrutinee,
-            } => mix64(
-                mix64(mix64(21, handle_bits(*proposition)), handle_bits(*function)),
-                handle_bits(*scrutinee),
-            ),
-            Term::Box { ty } => mix64(22, handle_bits(*ty)),
-            Term::BoxIntro { ty, value } => mix64(mix64(23, handle_bits(*ty)), handle_bits(*value)),
-            Term::BoxElim {
-                motive,
-                body,
-                scrutinee,
-            } => mix64(
-                mix64(mix64(24, handle_bits(*motive)), handle_bits(*body)),
-                handle_bits(*scrutinee),
-            ),
-            Term::Variable(index) => mix64(1, u64::from(*index)),
-            Term::Sort(Sort::Type(Level::Constant(level))) => mix64(2, u64::from(*level)),
-            Term::Sort(Sort::Strict(Level::Constant(level))) => mix64(26, u64::from(*level)),
-            Term::Constant {
-                declaration,
-                levels,
-            } if levels.is_empty() => mix64(25, u64::from(*declaration)),
-            Term::Dummy
-            | Term::Two
-            | Term::TwoZero
-            | Term::TwoOne
-            | Term::Empty
-            | Term::Sort(Sort::Type(_) | Sort::Strict(_))
-            | Term::Constant { .. } => self.fast_hash_slow(),
-        };
-        finalize_hash(raw)
+// Hash the syntax, never a side-table offset. In particular, a newly inserted
+// constant and its frozen copy must probe the same bucket after rehashing.
+pub(super) fn constant_hash(declaration: u32, levels: &[Level]) -> u64 {
+    let seed = mix64(25, u64::from(declaration));
+    if levels.is_empty() {
+        return seed;
     }
+    let mut hasher = FastHasher::default();
+    levels.hash(&mut hasher);
+    mix64(seed, hasher.finish())
+}
 
-    #[inline(never)]
-    fn fast_hash_slow(&self) -> u64 {
-        let mut hasher = FastHasher::default();
-        self.hash(&mut hasher);
-        hasher.finish()
+pub(super) fn sort_hash(strict: bool, level: &Level) -> u64 {
+    let tag = if strict { 26 } else { 2 };
+    if let Level::Constant(value) = level {
+        return mix64(tag, u64::from(*value));
     }
+    let mut hasher = FastHasher::default();
+    level.hash(&mut hasher);
+    mix64(tag, hasher.finish())
+}
 
-    #[inline]
-    pub(crate) fn fast_eq(&self, other: &Term) -> bool {
-        match (self, other) {
-            (
-                Term::Apply {
-                    function: f1,
-                    argument: a1,
-                },
-                Term::Apply {
-                    function: f2,
-                    argument: a2,
-                },
-            ) => f1 == f2 && a1 == a2,
-            (
-                Term::Pi {
-                    domain: d1,
-                    codomain: c1,
-                },
-                Term::Pi {
-                    domain: d2,
-                    codomain: c2,
-                },
-            ) => d1 == d2 && c1 == c2,
-            (
-                Term::Lambda {
-                    domain: d1,
-                    body: b1,
-                },
-                Term::Lambda {
-                    domain: d2,
-                    body: b2,
-                },
-            ) => d1 == d2 && b1 == b2,
-            (
-                Term::Sigma {
-                    domain: d1,
-                    codomain: c1,
-                },
-                Term::Sigma {
-                    domain: d2,
-                    codomain: c2,
-                },
-            ) => d1 == d2 && c1 == c2,
-            (
-                Term::Pair {
-                    first: f1,
-                    second: s1,
-                },
-                Term::Pair {
-                    first: f2,
-                    second: s2,
-                },
-            ) => f1 == f2 && s1 == s2,
-            (
-                Term::Id {
-                    ty: t1,
-                    left: l1,
-                    right: r1,
-                },
-                Term::Id {
-                    ty: t2,
-                    left: l2,
-                    right: r2,
-                },
-            ) => t1 == t2 && l1 == l2 && r1 == r2,
-            (Term::Refl { ty: t1, value: v1 }, Term::Refl { ty: t2, value: v2 }) => {
-                t1 == t2 && v1 == v2
+macro_rules! syntax_hash {
+    ($($tag:literal $variant:ident { $($field:ident => $packed:ident : $binders:expr),* $(,)? })+) => {
+        impl Term {
+            #[inline]
+            pub(crate) fn fast_hash(&self) -> u64 {
+                hashing::finalize_hash(match self {
+                    $(Self::$variant { $($field),* } => {
+                        let hash = $tag;
+                        $(let hash = hashing::mix64(hash, hashing::handle_bits(*$field));)*
+                        hash
+                    },)+
+                    Self::Variable(index) => hashing::mix64(1, u64::from(*index)),
+                    Self::Sort(sort) => hashing::sort_hash(sort.is_strict(), sort.level_ref()),
+                    Self::Constant { declaration, levels } => hashing::constant_hash(*declaration, levels),
+                    Self::Dummy => 0,
+                    Self::Two => 10,
+                    Self::TwoZero => 11,
+                    Self::TwoOne => 12,
+                    Self::Empty => 17,
+                })
             }
-            (
-                Term::Constant {
-                    declaration: d1,
-                    levels: l1,
-                },
-                Term::Constant {
-                    declaration: d2,
-                    levels: l2,
-                },
-            ) if l1.is_empty() && l2.is_empty() => d1 == d2,
-            _ => self == other,
         }
-    }
 
+        impl KernelTerm {
+            #[inline]
+            pub(crate) fn stored_hash(self, columns: arena_prefix::LevelColumns) -> u64 {
+                hashing::finalize_hash(match self {
+                    $(Self::$variant { $($packed),* } => {
+                        let hash = $tag;
+                        $(let hash = hashing::mix64(hash, hashing::handle_bits($packed.handle()));)*
+                        hash
+                    },)+
+                    Self::Variable(index) => hashing::mix64(1, u64::from(index)),
+                    Self::Sort(sort) => columns.with_level(sort, |level| hashing::sort_hash(sort.is_strict(), level)),
+                    Self::Constant { declaration, levels_start, levels_len } =>
+                        hashing::constant_hash(declaration, columns.constant_levels(levels_start, levels_len)),
+                    Self::Dummy => 0,
+                    Self::Two => 10,
+                    Self::TwoZero => 11,
+                    Self::TwoOne => 12,
+                    Self::Empty => 17,
+                })
+            }
+        }
+    };
+}
+pub(super) use syntax_hash;
+
+impl Term {
     /// True when every child `TermHandle` has `arena_index() <= limit`.
     /// When `false`, this term cannot exist inside a frozen prefix of length `limit`.
     #[inline]

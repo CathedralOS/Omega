@@ -1271,10 +1271,10 @@ impl GenericPlainData {
         recursor_levels.push(Level::Parameter(0));
         let mut body = instantiate_levels(arena, recursor_type, &recursor_levels).ok()?;
         for _ in 0..self.parameters {
-            let Term::Pi { codomain, .. } = arena.get(body) else {
+            let crate::KernelTerm::Pi { codomain, .. } = arena.node(body) else {
                 return None;
             };
-            body = codomain;
+            body = codomain.handle();
         }
         let ty = instantiate(arena, body, arguments);
         let value = at(arena, generic + 1 + self.cases() as u32, recursor_levels);
