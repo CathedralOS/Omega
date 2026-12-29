@@ -10,13 +10,13 @@ checkpoints, page adoption and root publication stay beside those structures.
 | `SyntaxTreeTables.items` | [declarations/mod.rs](declarations/mod.rs): item variants, their table and root handles; adjacent files own machines, data, domains, conformances, generic parameters, capabilities and proof declarations |
 | `SyntaxTreeTables.expressions` | [expressions/values.rs](expressions/values.rs): expression rows and their table; [display.rs](expressions/values/display.rs) formats diagnostic names and [float_spelling.rs](expressions/float_spelling.rs) retains authored floats |
 | `SyntaxTreeTables.statements` | [statements/control_flow.rs](statements/control_flow.rs): executable statements and transitions; [assembly.rs](statements/assembly.rs) owns assembly records |
-| `SyntaxTreeTables.type_references` | [types/mod.rs](types/mod.rs): type syntax and constraints. [preparation.rs](types/preparation.rs) owns expanded occurrences, normalized constant operands and their declaration origins |
+| `SyntaxTreeTables.type_references` | [types/mod.rs](types/mod.rs): type syntax and constraints |
 | `SyntaxTreeTables.text` | [text/owner.rs](text/owner.rs): retained source pages; [identifiers.rs](text/identifiers.rs) defines names and paths that refer to them |
 | `ParsedSource`, `ParsedSources`, `ParsedUnit` | [files/parsed.rs](files/parsed.rs): source/root associations and standalone reusable parses |
 | Nested data header renaming | [declarations/nested_header.rs](declarations/nested_header.rs): copy-on-change binder/lifetime renaming for hoisted nested `data` headers |
 | Logical equality and page identity | [storage/equality.rs](storage/equality.rs), [relocation.rs](storage/relocation.rs), [paged_tables.rs](storage/paged_tables.rs) |
 | Dense side-table indexing | [storage/side_table.rs](storage/side_table.rs): `SyntaxTableCounts`, `DenseHandleIndex`, `DenseSyntaxIndex`, `DenseSideTable`, and `DenseSentinelTable` for additive downstream passes |
-| Constant declarations | [constants.rs](declarations/constants.rs) keeps the parsed initializer. [constant_preparation.rs](declarations/constant_preparation.rs) records the materialized value and obligations for that occurrence when resolution needs them. |
+| Constant declarations | [constants.rs](declarations/constants.rs): parsed `const` declaration syntax and initializer handles |
 
 The [parser](../../pipeline/00_ingest/01_tokens-to-syntax-trees/src/parser.rs) produces this
 representation. [Symbol resolution](../../pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees)

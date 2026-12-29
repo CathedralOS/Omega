@@ -509,11 +509,13 @@ impl SourceMap {
         })
     }
 
+    #[cfg(test)]
     fn returned_product_of(&self, occurrence: SourceSpan) -> Option<&ReturnedBuildProduct> {
         let file = self.file_at(occurrence)?;
         self.returned_product_for_file(file)
     }
 
+    #[cfg(test)]
     pub(crate) fn describes_own_product(
         &self,
         reference: SourceSpan,
