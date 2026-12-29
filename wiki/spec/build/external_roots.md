@@ -20,6 +20,31 @@ Installation discharges the [default synchronization obligation](../language/con
 
 The validated provider plan stays bound to the root's normalized identity and provider execution; execution rejects any second independently supplied plan. Drift in entry, reach, provider, resource realization, installed occurrence, or boundary commitment rejects. Compact fingerprints are report coordinates only; exact facts and strong identities stay available for replay.
 
+## Exclusive state during an installation
+
+An installation may lend mutable state exclusively to one designated operation
+while other entries can run. Admission must prove that only that operation
+and its authorized reborrows can access the exclusive region for the lifetime
+of the loan. The installer may forward the loan to its destination. It must
+keep the backing live and stable and cannot retain a competing access path.
+
+Check the actual arguments and selected bodies for this installation. Follow
+references, slices, captured values and provider calls transitively, including
+accesses possible during preemption or reentry. A shared context may expose
+disjoint storage. A path from that context to even a read-only view of the
+exclusive region violates the loan. Distinct parameter names or types alone
+do not establish separation. Reject an unresolved access or alias.
+
+The installation record must retain enough evidence to replay the separation
+check for the same operation, callbacks and storage. No derived loan may
+escape its authorized lifetime. A refused installation must leave no
+published entry or retained loan. After publication, reuse requires the end
+of the exclusive loan and quiescence of every entry that could still access
+the storage. A nonreturning operation keeps its live obligations.
+
+See [interrupt work state](interrupt_obligations.md#interrupt-work-state)
+for the x86 interrupt scope.
+
 ## Secondary-processor startup
 
 Cathedral or another consumer package owns processor discovery and startup sequencing—requests, acknowledgements, retries, and cancellation—using ordinary machines and boundary providers, with no AP-specific syntax or compiler-owned boot driver. The compiler builds the entry code and verifies its calling, installation, stack, state, and lifetime contracts; hardware behavior that code cannot prove remains an explicit admitted boundary assumption.
