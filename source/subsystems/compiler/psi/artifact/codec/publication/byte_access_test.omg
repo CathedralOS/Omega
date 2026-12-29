@@ -24,6 +24,15 @@ use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_wire_terminator_wire}/terminator_wire.omg as twire;
 use integer_evidence.omg as evidence;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use publication/retained_product.omg;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
+use publication/closed_module.omg;
+use inspection/scalar_inspection.omg;
+use inspection/retained_layouts.omg as retained;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as rec_inputs;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/verification/operation_evidence.omg;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 
 public trait ByteAccessTests {
     machine run(
@@ -1834,4 +1843,278 @@ public machine test_wave2_nested_record_raw_field_bound_ensures_twins(
     // Negative twin: dropping caller's raw_require must fail closed when proving probe's ensures via sum.
     buffers.input.machines[1].raw_require_count = 0u32;
     require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+}
+
+data ByteAccessInspectWorkspace {
+    identities: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
+    scratch: |scalar_inspection|::InspectionWorkspace;
+    blocks: [|scalar|::ScalarBlock; 16];
+    block_parameters: [|scalar|::ScalarValue; 16];
+    block_literals: [u8; 4096];
+    record_inputs: [|rec_inputs|::Input; 16];
+    proof_rows: [[u64; 4]; 16];
+    runtime_indices: [|scalar|::RuntimeIndex; 16];
+    record_results: [|rec_inputs|::RecordResult; 16];
+    declaration_scratch: [u8; 4096];
+    goals: [|operation_evidence|::GoalLink; 64];
+    type_ids: [u32; 64];
+    graph_rows: [|scope|::GraphMachine; 16];
+    retained_places: [|retained|::Place; 64];
+    retained_fields: [|retained|::Field; 64];
+    retained_keys: [u64; 256];
+    retained_domains: [|retained|::DomainRow; 64];
+    retained_clauses: [|conditions|::Comparison; 64];
+}
+
+data NativeInspectSummary [copy] {
+    program_ok: bool8;
+    unsupported_shape: bool8;
+    machine_count: u64;
+    slot0_entry_requires: bool8;
+    slot1_entry_requires: bool8;
+}
+
+machine inspect_published_program_native(
+    buffers: @mutable |fixture|::PublishTestBufs,
+    artifact_byte_length: u64
+) -> NativeInspectSummary
+    requires artifact_byte_length <= buffers.artifact.length
+{
+    mutable workspace: ByteAccessInspectWorkspace;
+    let status: |scalar_inspection|::InspectionStatus = |scalar_inspection|::inspect_program(
+        @buffers.artifact[0u64..artifact_byte_length],
+        |closed_module|::default_load_limits(),
+        "",
+        @mutable buffers.machines[..],
+        @mutable buffers.parameters[..],
+        @mutable buffers.operations[..],
+        @mutable buffers.arguments[..],
+        @mutable workspace.blocks[..],
+        @mutable workspace.block_parameters[..],
+        @mutable workspace.block_literals[..],
+        @mutable workspace.record_inputs[..],
+        @mutable workspace.proof_rows[..],
+        @mutable workspace.runtime_indices[..],
+        @mutable workspace.record_results[..],
+        true,
+        @mutable workspace.identities[..],
+        @mutable workspace.scratch,
+        @mutable workspace.declaration_scratch[..],
+        @mutable workspace.goals[..],
+        @mutable workspace.type_ids[..],
+        @mutable workspace.graph_rows[..],
+        @mutable workspace.retained_places[..],
+        @mutable workspace.retained_fields[..],
+        @mutable workspace.retained_keys[..],
+        @mutable workspace.retained_domains[..],
+        @mutable workspace.retained_clauses[..]
+    );
+    NativeInspectSummary {
+        program_ok: status in |scalar_inspection|::InspectionStatus::Program,
+        unsupported_shape: status in |scalar_inspection|::InspectionStatus::UnsupportedShape,
+        machine_count: workspace.scratch.graph.count,
+        slot0_entry_requires: workspace.graph_rows[0].entry_requires,
+        slot1_entry_requires: workspace.graph_rows[1].entry_requires
+    }
+}
+
+public machine test_raw_require_entry_requires_and_stage10_native_inspection_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
+    let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+
+    // Positive twin: entry machine (id=1, raw_require_count=0) calls helper (id=2,
+    // contract_require_count=0, raw_require_count=1: `param 1 <= 9u64`) with `7u64`.
+    // Section 3 must set `entry_requires == true` for helper from `raw_require_count`
+    // so Stage 10 native inspection (`machine_row.entry_requires == (body.requirements.count != 0)`) admits it.
+    |canon|::reset_publish_input(@mutable buffers.input);
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let n_entry: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::entry");
+    let n_helper: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::helper");
+    buffers.input.params[0] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        ..
+    };
+    buffers.input.param_count = 1u64;
+    buffers.input.args[0] = 1u64;
+    buffers.input.arg_count = 1u64;
+    buffers.input.ops[0] = |scalar|::integer_constant(1u64, |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty }, 7u64, 0u64);
+    buffers.input.ops[1] = |scalar|::ScalarOperation {
+        id: 2u64,
+        kind: |scalar|::SCALAR_CALL,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        callee: 2u64,
+        argument_start: 0u64,
+        argument_count: 1u64,
+        ..
+    };
+    buffers.input.ops[1].requirements.first = 1u64;
+    buffers.input.ops[1].requirements.count = 1u64;
+    buffers.input.op_count = 2u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 2u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 2u64 },
+        ..
+    };
+    buffers.input.blocks.rows[1] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 2u64,
+        op_count: 0u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 1u64 },
+        ..
+    };
+    buffers.input.blocks.count = 2u64;
+    mutable raw_payload: |evidence|::Payload;
+    raw_payload.cursor = |codec_bytes|::WriteResult { ok: true, next_pos: 0u64 };
+    require_ok(|evidence|::encode_scalar_contract_prop(
+        @mutable raw_payload,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_value_id: 1u64,
+            right_literal: 9i128,
+            carrier: u64_ty,
+            ..
+        }
+    ));
+    let raw_len: u64 = raw_payload.cursor.next_pos;
+    require_ok(raw_len > 0u64 && raw_len <= raw_payload.bytes.length);
+    require_ok(|canon|::push_unique_machine_raw_require(@mutable buffers.input, 0u64, @raw_payload.bytes[..raw_len]));
+    buffers.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        promises: wave2_promises(true, 0u8),
+        id: 1u64,
+        name_start: n_entry,
+        name_len: 11u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        ..
+    };
+    buffers.input.machines[1] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        promises: wave2_promises(true, 0u8),
+        id: 2u64,
+        name_start: n_helper,
+        name_len: 12u64,
+        first_param: 0u64,
+        param_count: 1u64,
+        first_block: 1u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        first_raw_require: 0u32,
+        raw_require_count: 1u32,
+        ..
+    };
+    buffers.input.machine_count = 2u64;
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    require_ok(published.ok && published.written > 35u64 && published.written <= buffers.artifact.length);
+    let inspected: NativeInspectSummary = inspect_published_program_native(buffers, published.written);
+    require_ok(inspected.program_ok && inspected.machine_count == 2u64 && !inspected.slot0_entry_requires && inspected.slot1_entry_requires);
+
+    // Negative twin 1: selecting helper (raw_require_count == 1, contract_require_count == 0) as entry
+    // must surface `entry_requires == true` on the entry callable and fail closed at Stage 10.
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 2u64 };
+    let entry_req_pub: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    require_ok(entry_req_pub.ok && entry_req_pub.written > 35u64 && entry_req_pub.written <= buffers.artifact.length);
+    let entry_req_inspected: NativeInspectSummary = inspect_published_program_native(buffers, entry_req_pub.written);
+    require_ok(!entry_req_inspected.program_ok && entry_req_inspected.unsupported_shape);
+
+    // Negative twin 2: violating helper's `raw_require` (`10u64 <= 9u64`) at the call site must fail closed at Stage 10.
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    buffers.input.ops[0] = |scalar|::integer_constant(1u64, |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty }, 10u64, 0u64);
+    let bad_arg_pub: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    require_ok(bad_arg_pub.ok && bad_arg_pub.written > 35u64 && bad_arg_pub.written <= buffers.artifact.length);
+    let bad_arg_inspected: NativeInspectSummary = inspect_published_program_native(buffers, bad_arg_pub.written);
+    require_ok(!bad_arg_inspected.program_ok && bad_arg_inspected.unsupported_shape);
+}
+
+public machine test_retained_product_copy_declarations_raw_requires_and_callables_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |canon|::reset_publish_input(@mutable buffers.input);
+    let raw_prop: [u8; 4] = [35u8, 2u8, 5u8, 0xAAu8];
+    require_ok(|canon|::push_machine_raw_require(@mutable buffers.input, @raw_prop[..]));
+    buffers.input.callable_contracts[0] = |canon|::PublishedCallableContract {
+        id: 7u64,
+        identity_start: 0u64,
+        identity_len: 4u64,
+        first_scalar_param: 0u64,
+        scalar_param_count: 1u64,
+        result: |scalar|::unsigned_type(64u16),
+        terminates: true,
+        ..
+    };
+    buffers.input.callable_contract_count = 1u64;
+    buffers.input.callable_contract_params[0] = |scalar|::ScalarValue { id: 3u64, scalar_type: |scalar|::unsigned_type(64u16) };
+    buffers.input.callable_contract_param_count = 1u64;
+    buffers.input.callable_descriptors[0] = |canon|::PublishedMachineDescriptor {
+        id: 11u64,
+        contract_id: 7u64,
+        machine_id: 1u64,
+        origin_start: 4u64,
+        origin_len: 6u64
+    };
+    buffers.input.callable_descriptor_count = 1u64;
+
+    mutable target_storage: |test_storage|::TestPublishInputStorage;
+    mutable target: |canon|::CanonicalPublishInput = |test_storage|::bind_test_input(@mutable target_storage);
+    |canon|::reset_publish_input(@mutable target);
+    require_ok(|retained_product|::copy_declarations(@buffers.input, @mutable target, 0u64));
+    require_ok(target.machine_require_byte_count == 4u64 && target.machine_require_bytes[0] == 35u8 && target.machine_require_bytes[3] == 0xAAu8);
+    require_ok(target.machine_require_span_count == 1u64 && target.machine_require_spans[0].start == 0u64 && target.machine_require_spans[0].len == 4u64);
+    require_ok(target.callable_contract_count == 1u64 && target.callable_contracts[0].id == 7u64 && target.callable_contracts[0].terminates);
+    require_ok(target.callable_contract_param_count == 1u64 && target.callable_contract_params[0].id == 3u64);
+    require_ok(target.callable_descriptor_count == 1u64 && target.callable_descriptors[0].id == 11u64 && target.callable_descriptors[0].contract_id == 7u64);
+
+    // Negative twins: undersized target slice for any of the 5 retained pools must fail closed.
+    mutable empty_bytes: [u8; 1];
+    mutable empty_spans: [|entry_wire|::ByteSpan; 1];
+    mutable empty_contracts: [|canon|::PublishedCallableContract; 1];
+    mutable empty_params: [|scalar|::ScalarValue; 1];
+    mutable empty_descs: [|canon|::PublishedMachineDescriptor; 1];
+
+    mutable short_bytes_target: |canon|::CanonicalPublishInput = |test_storage|::bind_test_input(@mutable target_storage);
+    short_bytes_target.machine_require_bytes = @mutable empty_bytes[0u64..0u64];
+    require_ok(!|retained_product|::copy_declarations(@buffers.input, @mutable short_bytes_target, 0u64));
+
+    mutable short_spans_target: |canon|::CanonicalPublishInput = |test_storage|::bind_test_input(@mutable target_storage);
+    short_spans_target.machine_require_spans = @mutable empty_spans[0u64..0u64];
+    require_ok(!|retained_product|::copy_declarations(@buffers.input, @mutable short_spans_target, 0u64));
+
+    mutable short_contracts_target: |canon|::CanonicalPublishInput = |test_storage|::bind_test_input(@mutable target_storage);
+    short_contracts_target.callable_contracts = @mutable empty_contracts[0u64..0u64];
+    require_ok(!|retained_product|::copy_declarations(@buffers.input, @mutable short_contracts_target, 0u64));
+
+    mutable short_params_target: |canon|::CanonicalPublishInput = |test_storage|::bind_test_input(@mutable target_storage);
+    short_params_target.callable_contract_params = @mutable empty_params[0u64..0u64];
+    require_ok(!|retained_product|::copy_declarations(@buffers.input, @mutable short_params_target, 0u64));
+
+    mutable short_descs_target: |canon|::CanonicalPublishInput = |test_storage|::bind_test_input(@mutable target_storage);
+    short_descs_target.callable_descriptors = @mutable empty_descs[0u64..0u64];
+    require_ok(!|retained_product|::copy_declarations(@buffers.input, @mutable short_descs_target, 0u64));
 }

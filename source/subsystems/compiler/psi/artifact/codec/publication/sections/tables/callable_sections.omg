@@ -36,7 +36,7 @@ machine proof_callable(
                 may_suspend: spec.may_suspend,
                 may_block: spec.may_block,
                 local_terminates: scratch.local_terminates[ordinal],
-                entry_requires: spec.contract_require_count != 0
+                entry_requires: spec.contract_require_count != 0 || spec.raw_require_count != 0
             }
         },
         at >= scratch.checked_boundary_count || at >= scratch.checked_boundaries.length -> ProofCallable { .. },
@@ -52,6 +52,7 @@ machine proof_callable(
                         may_suspend: boundary.source.may_suspend,
                         may_block: boundary.source.may_block,
                         local_terminates: boundary.unconditional_termination,
+                        entry_requires: boundary.scalar_require_count != 0,
                         ..
                     }
                 }

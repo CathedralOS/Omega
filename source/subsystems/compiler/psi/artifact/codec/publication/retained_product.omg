@@ -13,6 +13,7 @@ use {psi_artifact_wire}/codecs/sections/structure/target_record_writer.omg as se
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {psi_publication_records}/machine_provenance.omg as provenance;
 use {wire}/codec_bytes.omg as bytes;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 
 machine copy_rows<Row [copy]>(
     source: @[Row],
@@ -90,7 +91,7 @@ public machine bind(
     outcome
 }
 
-machine copy_declarations(
+public machine copy_declarations(
     source: @|canon|::CanonicalPublishInput,
     target: @mutable |canon|::CanonicalPublishInput,
     required: u64
@@ -121,6 +122,11 @@ machine copy_declarations(
     target.evidence_payload_len = source.evidence_payload_len;
     target.contract_require_count = source.contract_require_count;
     target.contract_ensure_count = source.contract_ensure_count;
+    target.machine_require_byte_count = source.machine_require_byte_count;
+    target.machine_require_span_count = source.machine_require_span_count;
+    target.callable_contract_count = source.callable_contract_count;
+    target.callable_contract_param_count = source.callable_contract_param_count;
+    target.callable_descriptor_count = source.callable_descriptor_count;
     copy_rows::<|canon|::PublishedMachineSpec>(@source.machines[..], @mutable target.machines[..], source.machine_count) && copy_rows::<|canon|::PublishedParameter>(
         @source.params[..],
         @mutable target.params[..],
@@ -184,6 +190,20 @@ machine copy_declarations(
         @mutable target.contract_requires[..],
         source.contract_require_count
     ) && copy_rows::<|evidence|::ScalarContractProp>(@source.contract_ensures[..], @mutable target.contract_ensures[..], source.contract_ensure_count)
+        && copy_bytes(@source.machine_require_bytes[..], @mutable target.machine_require_bytes[..], source.machine_require_byte_count) && copy_rows::<|entry_wire|::ByteSpan>(
+        @source.machine_require_spans[..],
+        @mutable target.machine_require_spans[..],
+        source.machine_require_span_count
+    ) && copy_rows::<|canon|::PublishedCallableContract>(@source.callable_contracts[..], @mutable target.callable_contracts[..], source.callable_contract_count)
+        && copy_rows::<|scalar|::ScalarValue>(
+        @source.callable_contract_params[..],
+        @mutable target.callable_contract_params[..],
+        source.callable_contract_param_count
+    ) && copy_rows::<|canon|::PublishedMachineDescriptor>(
+        @source.callable_descriptors[..],
+        @mutable target.callable_descriptors[..],
+        source.callable_descriptor_count
+    )
 }
 
 machine copy_layouts(
