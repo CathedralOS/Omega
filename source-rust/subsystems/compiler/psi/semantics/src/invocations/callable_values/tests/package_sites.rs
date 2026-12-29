@@ -49,6 +49,196 @@ fn declaration(id: u64, field_type: StructuralFieldType) -> StructuralFieldDecla
     }
 }
 
+fn parameter_place(slot: u64, position: u32) -> StructuralPlaceDeclaration {
+    StructuralPlaceDeclaration {
+        id: place(slot),
+        kind: StructuralPlaceKind::Parameter { position },
+    }
+}
+
+fn result_place(
+    slot: u64,
+    producer: u64,
+    structural_type: StructuralTypeId,
+) -> StructuralPlaceDeclaration {
+    StructuralPlaceDeclaration {
+        id: place(slot),
+        kind: StructuralPlaceKind::OperationResult {
+            producer: operation_id(producer),
+            structural_type,
+        },
+    }
+}
+
+fn register_parameter_places(machine: &mut TerminalMachine) {
+    let entries: Vec<_> = machine
+        .contract
+        .structural_parameters
+        .iter()
+        .map(|parameter| parameter_place(parameter.place.get(), parameter.position))
+        .collect();
+    machine.structural_places.extend(entries);
+}
+
+fn register_structural_order_and_places(machine: &mut TerminalMachine, slots: &[u64]) {
+    for (position, &slot) in slots.iter().enumerate() {
+        machine
+            .parameter_order
+            .push(BoundaryParameterKind::Structural);
+        machine
+            .structural_places
+            .push(parameter_place(slot, position as u32));
+    }
+}
+
+fn package_site(
+    machine: MachineId,
+    operation: u64,
+    event: TerminalPackageEvent,
+) -> TerminalPackageSite {
+    TerminalPackageSite {
+        machine,
+        operation: operation_id(operation),
+        event,
+    }
+}
+
+fn record_type(
+    type_id: u64,
+    fields: Vec<StructuralFieldDeclaration>,
+) -> terminal_psi::StructuralTypeDeclaration {
+    let mut row = byte_view_descriptor(type_id, None);
+    row.shape = StructuralTypeShape::Record {
+        fields,
+        storage: StructuralRecordStorage::Packed,
+    };
+    row
+}
+
+fn reference_type(
+    type_id: u64,
+    referent: StructuralTypeId,
+    access: StructuralAccess,
+) -> terminal_psi::StructuralTypeDeclaration {
+    let mut row = byte_view_descriptor(type_id, Some(access));
+    row.shape = StructuralTypeShape::Reference { referent, access };
+    row
+}
+
+fn fixed_array_type(
+    type_id: u64,
+    element: StructuralTypeId,
+    length: u64,
+) -> terminal_psi::StructuralTypeDeclaration {
+    let mut row = byte_view_descriptor(type_id, None);
+    row.shape = StructuralTypeShape::FixedArray {
+        element,
+        length: terminal_psi::ArrayExtent::Literal(length),
+    };
+    row
+}
+
+fn replace_store_operation(
+    operation: u64,
+    destination: PlaceId,
+    target_field: Option<StructuralFieldId>,
+    source: PlaceId,
+) -> Operation {
+    Operation::unsuspended(
+        operation_id(operation),
+        OperationResult::Unit,
+        O::StoreStructuralField {
+            streaming: false,
+            destination,
+            path: Vec::new(),
+            field: target_field,
+            disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
+            value: StructuralArgument::whole(source, StructuralAccess::Owned),
+        },
+    )
+}
+
+fn scalar_field_store_operation(
+    operation: u64,
+    destination: PlaceId,
+    target_field: StructuralFieldId,
+    source_value: ValueId,
+) -> Operation {
+    Operation::unsuspended(
+        operation_id(operation),
+        OperationResult::Unit,
+        O::StructuralScalarFieldStore {
+            destination,
+            path: Vec::new(),
+            field: target_field,
+            value: source_value,
+            range_obligation: None,
+        },
+    )
+}
+
+fn prepend_path_segment(
+    path: &[StructuralPathSegment],
+    prefix: StructuralPathSegment,
+) -> Vec<StructuralPathSegment> {
+    let mut updated = Vec::with_capacity(path.len() + 1);
+    updated.push(prefix);
+    updated.extend(path.iter().cloned());
+    updated
+}
+
+fn insert_operation_at(
+    operations: &mut terminal_psi::SlabRange<Operation>,
+    index: usize,
+    operation: Operation,
+) {
+    let mut updated = Vec::with_capacity(operations.len() + 1);
+    updated.extend(operations[..index].iter().cloned());
+    updated.push(operation);
+    updated.extend(operations[index..].iter().cloned());
+    *operations = updated.into();
+}
+
+fn resolve_reader_callback<'p>(
+    projected: impl Into<CallableValueView<'p>>,
+    machine: MachineId,
+    position: (BlockId, u32),
+    root: PlaceId,
+) -> CallableValuePossibilities {
+    resolve_callable_value(
+        projected,
+        CallableValueQuery::Storage {
+            machine,
+            position,
+            location: DescriptorLocation {
+                root,
+                path: vec![DescriptorPathSegment::Field(field(2))],
+            },
+            contract: callable(1),
+        },
+    )
+    .unwrap()
+}
+
+fn switch_second_projection_to_opening_one(program: &mut TerminalModule) {
+    let operation = &mut program.machines[0].blocks[0].operations[1];
+    let O::StructuralLeafCopy { source, .. } = &mut operation.kind else {
+        panic!("expected StructuralLeafCopy at operation 1");
+    };
+    *source = place(2);
+    if let Some(output) = operation.result.structural_mut() {
+        output.structural_type = ty(9);
+    }
+    program.machines[0].structural_places[3].kind = StructuralPlaceKind::OperationResult {
+        producer: operation_id(2),
+        structural_type: ty(9),
+    };
+    program.execution.packages.sites[1].event = TerminalPackageEvent::Project {
+        opening: 1,
+        field: field(2),
+    };
+}
+
 fn readers() -> TerminalModule {
     let mut program = module();
     program.execution.callables.descriptors.clear();
@@ -74,24 +264,20 @@ fn readers() -> TerminalModule {
         };
         program.types.structural_types.push(row);
     }
-    let mut reference = byte_view_descriptor(6, Some(StructuralAccess::MutableBorrow));
-    reference.shape = StructuralTypeShape::Reference {
-        referent: ty(1),
-        access: StructuralAccess::MutableBorrow,
-    };
-    program.types.structural_types.push(reference);
-    let mut reader = byte_view_descriptor(7, None);
-    reader.shape = StructuralTypeShape::Record {
-        fields: vec![
+    program
+        .types
+        .structural_types
+        .push(reference_type(6, ty(1), StructuralAccess::MutableBorrow));
+    program.types.structural_types.push(record_type(
+        7,
+        vec![
             declaration(1, StructuralFieldType::Structural(ty(6))),
             declaration(
                 2,
                 StructuralFieldType::Scalar(ScalarType::Callable(callable(1))),
             ),
         ],
-        storage: StructuralRecordStorage::Packed,
-    };
-    program.types.structural_types.push(reader);
+    ));
     let mut consumer = machine(1);
     consumer.structural_parameters = vec![param(1, ty(7)), param(2, ty(7))];
     let mut selected = value(1);
@@ -138,19 +324,19 @@ fn readers() -> TerminalModule {
             })
             .collect(),
         sites: vec![
-            TerminalPackageSite {
-                machine: machine_id(1),
-                operation: operation_id(1),
-                event: TerminalPackageEvent::Project {
+            package_site(
+                machine_id(1),
+                1,
+                TerminalPackageEvent::Project {
                     opening: 0,
                     field: field(2),
                 },
-            },
-            TerminalPackageSite {
-                machine: machine_id(1),
-                operation: operation_id(2),
-                event: TerminalPackageEvent::Invoke { opening: 0 },
-            },
+            ),
+            package_site(
+                machine_id(1),
+                2,
+                TerminalPackageEvent::Invoke { opening: 0 },
+            ),
         ],
     };
     program
@@ -179,17 +365,13 @@ fn hidden_reference_requires_a_live_unambiguous_tail() {
 
     let mut program = readers();
     record_fields(&mut program, ty(7))[0].field_type = StructuralFieldType::Structural(ty(8));
-    let mut payload = byte_view_descriptor(8, None);
-    payload.shape = StructuralTypeShape::Record {
-        fields: vec![declaration(3, StructuralFieldType::Structural(ty(6)))],
-        storage: StructuralRecordStorage::Packed,
-    };
-    let mut array = byte_view_descriptor(9, None);
-    array.shape = StructuralTypeShape::FixedArray {
-        element: ty(7),
-        length: terminal_psi::ArrayExtent::Literal(2),
-    };
-    program.types.structural_types.extend([payload, array]);
+    program.types.structural_types.extend([
+        record_type(
+            8,
+            vec![declaration(3, StructuralFieldType::Structural(ty(6)))],
+        ),
+        fixed_array_type(9, ty(7), 2),
+    ]);
     let path = [
         FixedIndex(1),
         Field(TerminalIdentityIndex(1)),
@@ -214,31 +396,12 @@ fn hidden_reference_requires_a_live_unambiguous_tail() {
 fn a_closed_callback_preserves_an_unpassed_exclusive_input() {
     let mut module = readers();
     let machine = &mut module.machines[0];
-    for parameter in &machine.contract.structural_parameters {
-        machine.structural_places.push(StructuralPlaceDeclaration {
-            id: parameter.place,
-            kind: StructuralPlaceKind::Parameter {
-                position: parameter.position,
-            },
-        });
-    }
+    register_parameter_places(machine);
     let after_call = (machine.entry, 2);
     let caller = machine.id;
     let field_path = vec![DescriptorPathSegment::Field(field(2))];
     let program = terminal_callable_values(&module).unwrap();
-    let right = resolve_callable_value(
-        &program,
-        CallableValueQuery::Storage {
-            machine: caller,
-            position: after_call,
-            location: DescriptorLocation {
-                root: place(2),
-                path: field_path.clone(),
-            },
-            contract: callable(1),
-        },
-    )
-    .unwrap();
+    let right = resolve_reader_callback(&program, caller, after_call, place(2));
     assert_eq!(
         right.inputs,
         vec![CallableFormalInput {
@@ -282,14 +445,7 @@ fn a_case_edge_exposes_only_the_reader_it_forwards_to_a_mutating_callback() {
         callback.scalar_type = ScalarType::Callable(callable(6));
         machine.contract.parameters = vec![callback];
         machine.contract.structural_parameters.push(param(3, ty(8)));
-        for formal in &machine.contract.structural_parameters {
-            machine.structural_places.push(StructuralPlaceDeclaration {
-                id: formal.place,
-                kind: StructuralPlaceKind::Parameter {
-                    position: formal.position,
-                },
-            });
-        }
+        register_parameter_places(machine);
 
         let arm = BlockId::new(2).unwrap();
         let alias = place(4);
@@ -339,19 +495,7 @@ fn a_case_edge_exposes_only_the_reader_it_forwards_to_a_mutating_callback() {
         machine.blocks.push(target);
 
         let program = terminal_callable_values(&module).unwrap();
-        let right = resolve_callable_value(
-            &program,
-            CallableValueQuery::Storage {
-                machine: machine_id(1),
-                position: (arm, 1),
-                location: DescriptorLocation {
-                    root: place(2),
-                    path: vec![DescriptorPathSegment::Field(field(2))],
-                },
-                contract: callable(1),
-            },
-        )
-        .unwrap();
+        let right = resolve_reader_callback(&program, machine_id(1), (arm, 1), place(2));
         if forwarded == place(2) {
             assert!(!right.unresolved_ceilings.is_empty(), "{right:?}");
         } else {
@@ -366,22 +510,11 @@ fn package_value_queries_keep_the_origin_of_each_callback() {
     let mut program = readers();
     add_two_constructions(&mut program);
     let entry = &mut program.machines[0];
-    for parameter in &entry.contract.structural_parameters {
-        entry.structural_places.push(StructuralPlaceDeclaration {
-            id: parameter.place,
-            kind: StructuralPlaceKind::Parameter {
-                position: parameter.position,
-            },
-        });
-    }
+    register_parameter_places(entry);
     for (slot, producer) in [(5, 3), (6, 4)] {
-        entry.structural_places.push(StructuralPlaceDeclaration {
-            id: place(slot),
-            kind: StructuralPlaceKind::OperationResult {
-                producer: operation_id(producer),
-                structural_type: ty(7),
-            },
-        });
+        entry
+            .structural_places
+            .push(result_place(slot, producer, ty(7)));
     }
     let boundary = (entry.entry, entry.blocks[0].operations.len() as u32);
     let body = entry.id;
@@ -408,19 +541,7 @@ fn package_value_queries_keep_the_origin_of_each_callback() {
         }]
     );
     for (index, slot) in [5, 6].into_iter().enumerate() {
-        let initialized = resolve_callable_value(
-            &projected,
-            CallableValueQuery::Storage {
-                machine: body,
-                position: boundary,
-                location: DescriptorLocation {
-                    root: place(slot),
-                    path: field_path.clone(),
-                },
-                contract: callable(1),
-            },
-        )
-        .unwrap();
+        let initialized = resolve_reader_callback(&projected, body, boundary, place(slot));
         assert_eq!(
             initialized.inputs,
             vec![CallableFormalInput {
@@ -583,13 +704,13 @@ fn add_two_constructions(program: &mut TerminalModule) {
                 ],
             },
         ));
-        program.execution.packages.sites.push(TerminalPackageSite {
-            machine: m.id,
-            operation,
-            event: TerminalPackageEvent::Construct {
+        program.execution.packages.sites.push(package_site(
+            m.id,
+            3 + i as u64,
+            TerminalPackageEvent::Construct {
                 witnesses: vec![ty(concrete)],
             },
-        });
+        ));
     }
 }
 
@@ -619,33 +740,17 @@ fn package_sites_construct_two_instances_and_reject_crossed_callback() {
 fn package_sites_only_retires_a_saved_descriptor_after_its_subject_changes() {
     let make = |destination| {
         let mut program = readers();
-        let m = &mut program.machines[0];
+        let machine = &mut program.machines[0];
         let mut replacement = param(3, ty(7));
         replacement.access = StructuralAccess::Owned;
-        m.structural_parameters.push(replacement);
-        for (slot, position) in [(1, 0), (2, 1), (3, 2)] {
-            m.parameter_order.push(BoundaryParameterKind::Structural);
-            m.structural_places.push(StructuralPlaceDeclaration {
-                id: place(slot),
-                kind: StructuralPlaceKind::Parameter { position },
-            });
-        }
-        m.blocks[0].operations[1].id = operation_id(3);
+        machine.structural_parameters.push(replacement);
+        register_structural_order_and_places(machine, &[1, 2, 3]);
+        machine.blocks[0].operations[1].id = operation_id(3);
         program.execution.packages.sites[1].operation = operation_id(3);
-        m.blocks[0].operations.insert(
+        insert_operation_at(
+            &mut machine.blocks[0].operations,
             1,
-            Operation::unsuspended(
-                operation_id(2),
-                OperationResult::Unit,
-                O::StoreStructuralField {
-                    streaming: false,
-                    destination: place(destination),
-                    path: vec![],
-                    field: None,
-                    disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
-                    value: StructuralArgument::whole(place(3), StructuralAccess::Owned),
-                },
-            ),
+            replace_store_operation(2, place(destination), None, place(3)),
         );
         program
     };
@@ -679,46 +784,33 @@ fn shared_pair_projections() -> TerminalModule {
         ],
         storage: StructuralRecordStorage::Packed,
     };
-    let m = &mut program.machines[0];
-    m.blocks[0].operations.clear();
+    let machine = &mut program.machines[0];
+    machine.blocks[0].operations.clear();
     program.execution.packages.sites.clear();
     // Both references are copied from the same incoming pair.
-    for i in [1, 2] {
-        m.parameter_order.push(BoundaryParameterKind::Structural);
-        m.structural_places.push(StructuralPlaceDeclaration {
-            id: place(i),
-            kind: StructuralPlaceKind::Parameter {
-                position: (i - 1) as u32,
-            },
-        });
-    }
-    for i in [1, 2] {
-        let op = operation_id(i);
-        m.blocks[0].operations.push(Operation::unsuspended(
-            op,
-            result(i + 2, ty(8)),
+    register_structural_order_and_places(machine, &[1, 2]);
+    for field_index in [1, 2] {
+        machine.blocks[0].operations.push(Operation::unsuspended(
+            operation_id(field_index),
+            result(field_index + 2, ty(8)),
             O::StructuralLeafCopy {
                 source: place(1),
                 path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(
-                    i as u32,
+                    field_index as u32,
                 ))],
             },
         ));
-        m.structural_places.push(StructuralPlaceDeclaration {
-            id: place(i + 2),
-            kind: StructuralPlaceKind::OperationResult {
-                producer: op,
-                structural_type: ty(8),
-            },
-        });
-        program.execution.packages.sites.push(TerminalPackageSite {
-            machine: m.id,
-            operation: op,
-            event: TerminalPackageEvent::Project {
+        machine
+            .structural_places
+            .push(result_place(field_index + 2, field_index, ty(8)));
+        program.execution.packages.sites.push(package_site(
+            machine.id,
+            field_index,
+            TerminalPackageEvent::Project {
                 opening: 0,
-                field: field(i),
+                field: field(field_index),
             },
-        });
+        ));
     }
     program
 }
@@ -813,21 +905,9 @@ fn only_a_move_can_use_the_checked_owner_substitution() {
 fn a_field_read_through_an_alias_must_reach_its_recorded_package() {
     let mut program = readers();
     program.machines[0].structural_places = vec![
-        StructuralPlaceDeclaration {
-            id: place(1),
-            kind: StructuralPlaceKind::Parameter { position: 0 },
-        },
-        StructuralPlaceDeclaration {
-            id: place(2),
-            kind: StructuralPlaceKind::Parameter { position: 1 },
-        },
-        StructuralPlaceDeclaration {
-            id: place(3),
-            kind: StructuralPlaceKind::OperationResult {
-                producer: operation_id(3),
-                structural_type: ty(8),
-            },
-        },
+        parameter_place(1, 0),
+        parameter_place(2, 1),
+        result_place(3, 3, ty(8)),
     ]
     .into();
     let mut descriptor = byte_view_descriptor(8, None);
@@ -841,8 +921,9 @@ fn a_field_read_through_an_alias_must_reach_its_recorded_package() {
         unreachable!()
     };
     *source = place(3);
-    path.insert(0, StructuralPathSegment::Referent);
-    operations.insert(
+    *path = prepend_path_segment(path, StructuralPathSegment::Referent);
+    insert_operation_at(
+        operations,
         0,
         Operation::unsuspended(
             operation_id(3),
@@ -885,20 +966,14 @@ fn repacked_shared_pair() -> TerminalModule {
             fields: initializers,
         },
     ));
-    m.structural_places.push(StructuralPlaceDeclaration {
-        id: place(5),
-        kind: StructuralPlaceKind::OperationResult {
-            producer: operation_id(3),
-            structural_type: ty(7),
-        },
-    });
-    program.execution.packages.sites.push(TerminalPackageSite {
-        machine: m.id,
-        operation: operation_id(3),
-        event: TerminalPackageEvent::Construct {
+    m.structural_places.push(result_place(5, 3, ty(7)));
+    program.execution.packages.sites.push(package_site(
+        m.id,
+        3,
+        TerminalPackageEvent::Construct {
             witnesses: vec![ty(2)],
         },
-    });
+    ));
     program
 }
 
@@ -906,43 +981,23 @@ fn repacked_shared_pair() -> TerminalModule {
 fn package_sites_repack_only_references_from_the_same_live_opening() {
     let mut program = repacked_shared_pair();
     check_package_sites(&program).expect("two shared references from one package may be repacked");
-    let op = &mut program.machines[0].blocks[0].operations[1];
-    if let O::StructuralLeafCopy { source, .. } = &mut op.kind {
-        *source = place(2);
-    }
-    if let Some(result) = op.result.structural_mut() {
-        result.structural_type = ty(9);
-    }
-    program.machines[0].structural_places[3].kind = StructuralPlaceKind::OperationResult {
-        producer: operation_id(2),
-        structural_type: ty(9),
-    };
-    program.execution.packages.sites[1].event = TerminalPackageEvent::Project {
-        opening: 1,
-        field: field(2),
-    };
+    switch_second_projection_to_opening_one(&mut program);
     assert!(check_package_sites(&program).is_err());
 }
 
 #[test]
 fn package_sites_reborrow_the_same_state_through_a_saved_callback() {
     let mut program = readers();
-    let m = &mut program.machines[0];
-    for (i, position) in [(1, 0), (2, 1)] {
-        m.parameter_order.push(BoundaryParameterKind::Structural);
-        m.structural_places.push(StructuralPlaceDeclaration {
-            id: place(i),
-            kind: StructuralPlaceKind::Parameter { position },
-        });
-    }
-    let mut again = m.blocks[0].operations[1].clone();
+    let machine = &mut program.machines[0];
+    register_structural_order_and_places(machine, &[1, 2]);
+    let mut again = machine.blocks[0].operations[1].clone();
     again.id = operation_id(3);
-    m.blocks[0].operations.push(again);
-    program.execution.packages.sites.push(TerminalPackageSite {
-        machine: m.id,
-        operation: operation_id(3),
-        event: TerminalPackageEvent::Invoke { opening: 0 },
-    });
+    machine.blocks[0].operations.push(again);
+    program.execution.packages.sites.push(package_site(
+        machine.id,
+        3,
+        TerminalPackageEvent::Invoke { opening: 0 },
+    ));
     check_package_sites(&program)
         .expect("fresh reborrows preserve the stored callback and reference");
 }
@@ -950,27 +1005,21 @@ fn package_sites_reborrow_the_same_state_through_a_saved_callback() {
 #[test]
 fn dependent_store_requires_a_projected_reference_from_its_destination_opening() {
     let mut module = shared_pair_projections();
-    let m = &mut module.machines[0];
-    m.blocks[0].operations.push(Operation::unsuspended(
-        operation_id(3),
-        OperationResult::Unit,
-        O::StoreStructuralField {
-            streaming: false,
-            destination: place(1),
-            path: vec![],
-            field: Some(field(1)),
-            disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
-            value: StructuralArgument::whole(place(4), StructuralAccess::Owned),
-        },
+    let machine = &mut module.machines[0];
+    machine.blocks[0].operations.push(replace_store_operation(
+        3,
+        place(1),
+        Some(field(1)),
+        place(4),
     ));
-    let site = TerminalPackageSite {
-        machine: m.id,
-        operation: operation_id(3),
-        event: TerminalPackageEvent::Store {
+    let site = package_site(
+        machine.id,
+        3,
+        TerminalPackageEvent::Store {
             opening: 0,
             field: field(1),
         },
-    };
+    );
     assert!(
         check_package_sites(&module).is_err(),
         "a missing receipt is refused"
@@ -996,26 +1045,13 @@ fn dependent_store_requires_a_projected_reference_from_its_destination_opening()
         machine
             .parameter_order
             .push(BoundaryParameterKind::Structural);
-        machine.structural_places.push(StructuralPlaceDeclaration {
-            id: place(5),
-            kind: StructuralPlaceKind::Parameter { position: 2 },
-        });
+        machine.structural_places.push(parameter_place(5, 2));
         machine.blocks[0].operations[2].id = operation_id(4);
         deferred.execution.packages.sites[2].operation = operation_id(4);
-        machine.blocks[0].operations.insert(
+        insert_operation_at(
+            &mut machine.blocks[0].operations,
             2,
-            Operation::unsuspended(
-                operation_id(3),
-                OperationResult::Unit,
-                O::StoreStructuralField {
-                    streaming: false,
-                    destination,
-                    path: vec![],
-                    field: None,
-                    disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
-                    value: StructuralArgument::whole(place(5), StructuralAccess::Owned),
-                },
-            ),
+            replace_store_operation(3, destination, None, place(5)),
         );
         assert_eq!(
             check_package_sites(&deferred).is_ok(),
@@ -1032,25 +1068,7 @@ fn dependent_store_requires_a_projected_reference_from_its_destination_opening()
     *destination = place(2);
     assert!(check_package_sites(&wrong).is_err());
     let mut wrong = module;
-    let O::StructuralLeafCopy { source, .. } = &mut wrong.machines[0].blocks[0].operations[1].kind
-    else {
-        unreachable!()
-    };
-    *source = place(2);
-    if let Some(output) = wrong.machines[0].blocks[0].operations[1]
-        .result
-        .structural_mut()
-    {
-        output.structural_type = ty(9);
-    }
-    wrong.machines[0].structural_places[3].kind = StructuralPlaceKind::OperationResult {
-        producer: operation_id(2),
-        structural_type: ty(9),
-    };
-    wrong.execution.packages.sites[1].event = TerminalPackageEvent::Project {
-        opening: 1,
-        field: field(2),
-    };
+    switch_second_projection_to_opening_one(&mut wrong);
     assert!(check_package_sites(&wrong).is_err());
 }
 
@@ -1127,17 +1145,7 @@ fn repeated_reader_with_output() -> TerminalModule {
     }
     let machine = &mut program.machines[0];
     machine.structural_parameters.push(param(3, output));
-    for i in [1, 2, 3] {
-        machine
-            .parameter_order
-            .push(BoundaryParameterKind::Structural);
-        machine.structural_places.push(StructuralPlaceDeclaration {
-            id: place(i),
-            kind: StructuralPlaceKind::Parameter {
-                position: (i - 1) as u32,
-            },
-        });
-    }
+    register_structural_order_and_places(machine, &[1, 2, 3]);
     let call = &mut machine.blocks[0].operations[1];
     let O::CallMachine {
         structural_arguments,
@@ -1153,11 +1161,11 @@ fn repeated_reader_with_output() -> TerminalModule {
     let mut again = call.clone();
     again.id = operation_id(3);
     machine.blocks[0].operations.push(again);
-    program.execution.packages.sites.push(TerminalPackageSite {
-        machine: machine.id,
-        operation: operation_id(3),
-        event: TerminalPackageEvent::Invoke { opening: 0 },
-    });
+    program.execution.packages.sites.push(package_site(
+        machine.id,
+        3,
+        TerminalPackageEvent::Invoke { opening: 0 },
+    ));
     program
 }
 
@@ -1269,11 +1277,6 @@ fn canonical_package_access_checks_each_owner_and_the_observed_field() {
     program.execution.packages.sites.clear();
     program.execution.packages.openings.clear();
     program.machines[0].blocks[0].operations.truncate(1);
-    let mut readers = byte_view_descriptor(9, None);
-    readers.shape = StructuralTypeShape::FixedArray {
-        element: ty(7),
-        length: terminal_psi::ArrayExtent::Literal(2),
-    };
     let case = semantic_vocabulary::StructuralCaseId::new(1).unwrap();
     let mut choice = byte_view_descriptor(10, None);
     choice.shape = StructuralTypeShape::Sum {
@@ -1284,18 +1287,17 @@ fn canonical_package_access_checks_each_owner_and_the_observed_field() {
             fields: vec![declaration(5, StructuralFieldType::Structural(ty(7)))],
         }],
     };
-    let mut wrapper = byte_view_descriptor(11, None);
-    wrapper.shape = StructuralTypeShape::Record {
-        fields: vec![
-            declaration(3, StructuralFieldType::Structural(ty(9))),
-            declaration(4, StructuralFieldType::Structural(ty(10))),
-        ],
-        storage: StructuralRecordStorage::Packed,
-    };
-    program
-        .types
-        .structural_types
-        .extend([readers, choice, wrapper]);
+    program.types.structural_types.extend([
+        fixed_array_type(9, ty(7), 2),
+        choice,
+        record_type(
+            11,
+            vec![
+                declaration(3, StructuralFieldType::Structural(ty(9))),
+                declaration(4, StructuralFieldType::Structural(ty(10))),
+            ],
+        ),
+    ]);
     program.machines[0].structural_parameters[0].structural_type = ty(11);
     let mut check = |operation| {
         program.machines[0].blocks[0].operations[0].kind = operation;
@@ -1345,25 +1347,19 @@ fn package_witness_search_follows_sparse_cycles_across_words() {
     let sparse = ty(1_000_003);
     let types = &mut program.types.structural_types;
     for identity in 9..=128 {
-        let mut row = byte_view_descriptor(identity, None);
-        row.shape = StructuralTypeShape::Record {
-            fields: vec![],
-            storage: StructuralRecordStorage::Packed,
-        };
-        types.push(row);
+        types.push(record_type(identity, Vec::new()));
     }
-    let mut cycle = byte_view_descriptor(129, None);
-    cycle.id = sparse;
-    cycle.shape = StructuralTypeShape::Record {
-        fields: vec![
+    let mut cycle = record_type(
+        129,
+        vec![
             declaration(
                 1,
                 StructuralFieldType::Scalar(ScalarType::Callable(callable(1))),
             ),
             declaration(2, StructuralFieldType::Structural(ty(65))),
         ],
-        storage: StructuralRecordStorage::Packed,
-    };
+    );
+    cycle.id = sparse;
     types.push(cycle);
     let contract = &mut program.execution.callables.contracts[0];
     contract.structural_parameters = vec![param(1, sparse), param(2, ty(64))];
@@ -1400,12 +1396,10 @@ fn package_sites_keep_a_fixed_reader_index_across_a_scalar_output_write() {
     program.machines[0]
         .parameter_order
         .push(BoundaryParameterKind::Scalar);
-    let mut readers = byte_view_descriptor(9, None);
-    readers.shape = StructuralTypeShape::FixedArray {
-        element: ty(7),
-        length: terminal_psi::ArrayExtent::Literal(2),
-    };
-    program.types.structural_types.push(readers);
+    program
+        .types
+        .structural_types
+        .push(fixed_array_type(9, ty(7), 2));
     program.machines[0].structural_parameters[0].structural_type = ty(9);
     let indexed = |selector: StructuralPathSegment| {
         let mut indexed = program.clone();
@@ -1415,16 +1409,20 @@ fn package_sites_keep_a_fixed_reader_index_across_a_scalar_output_write() {
             .push(selector.clone());
         for operation in &mut indexed.machines[0].blocks[0].operations {
             match &mut operation.kind {
-                O::PrimitiveScalarRead { path, .. } => path.insert(0, selector.clone()),
+                O::PrimitiveScalarRead { path, .. } => {
+                    *path = prepend_path_segment(path, selector.clone());
+                }
                 O::CallMachine {
                     structural_arguments,
                     ..
                 } => {
-                    let mut path = structural_arguments[0].path.to_vec();
-                    path.insert(0, selector.clone());
-                    structural_arguments[0].path = path.into();
+                    structural_arguments[0].path =
+                        prepend_path_segment(&structural_arguments[0].path, selector.clone())
+                            .into();
                 }
-                _ => unreachable!(),
+                unexpected => {
+                    panic!("unexpected operation kind in indexed reader test: {unexpected:?}")
+                }
             }
         }
         indexed
@@ -1468,8 +1466,9 @@ fn a_saved_callback_survives_a_field_write_that_preserves_its_package_witness() 
         StructuralFieldType::Scalar(ScalarType::Boolean),
     ));
     program.execution.packages.sites.remove(1);
-    let ops = &mut program.machines[0].blocks[0].operations;
-    ops.insert(
+    let operations = &mut program.machines[0].blocks[0].operations;
+    insert_operation_at(
+        operations,
         1,
         Operation::unsuspended(
             operation_id(2),
@@ -1480,17 +1479,7 @@ fn a_saved_callback_survives_a_field_write_that_preserves_its_package_witness() 
             O::BooleanConstant { value: true },
         ),
     );
-    ops[2] = Operation::unsuspended(
-        operation_id(3),
-        OperationResult::Unit,
-        O::StructuralScalarFieldStore {
-            destination: place(1),
-            path: vec![],
-            field: field(4),
-            value: value(2).id,
-            range_obligation: None,
-        },
-    );
+    operations[2] = scalar_field_store_operation(3, place(1), field(4), value(2).id);
     check_package_sites(&program).expect("the independent tag cannot replace the package witness");
     let O::StructuralScalarFieldStore {
         field: target,
@@ -1560,14 +1549,8 @@ fn a_saved_callback_at_a_join_requires_both_paths_to_keep_the_same_package() {
     check_package_sites(&program)
         .expect("the saved callback survives a checked field update on one path");
 
-    program.machines[0].blocks[2].operations[0].kind = O::StoreStructuralField {
-        streaming: false,
-        destination: place(1),
-        path: vec![],
-        field: None,
-        value: StructuralArgument::whole(place(2), StructuralAccess::Owned),
-        disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
-    };
+    program.machines[0].blocks[2].operations[0].kind =
+        replace_store_operation(0, place(1), None, place(2)).kind;
     assert!(
         check_package_sites(&program).is_err(),
         "a whole-package replacement cannot claim the old field Store receipt"
@@ -1591,31 +1574,13 @@ fn callback_field_assignment() -> TerminalModule {
         StructuralFieldType::Scalar(ScalarType::Callable(callable(1))),
     ));
     let machine = &mut program.machines[0];
-    for position in 0..2 {
-        machine
-            .parameter_order
-            .push(BoundaryParameterKind::Structural);
-        machine.structural_places.push(StructuralPlaceDeclaration {
-            id: place(u64::from(position) + 1),
-            kind: StructuralPlaceKind::Parameter { position },
-        });
-    }
+    register_structural_order_and_places(machine, &[1, 2]);
     let operations = &mut program.machines[0].blocks[0].operations;
     let O::PrimitiveScalarRead { path, .. } = &mut operations[0].kind else {
         unreachable!()
     };
     *path = vec![StructuralPathSegment::Field(TerminalIdentityIndex(3))];
-    operations[1] = Operation::unsuspended(
-        operation_id(2),
-        OperationResult::Unit,
-        O::StructuralScalarFieldStore {
-            destination: place(1),
-            path: vec![],
-            field: field(2),
-            value: value(1).id,
-            range_obligation: None,
-        },
-    );
+    operations[1] = scalar_field_store_operation(2, place(1), field(2), value(1).id);
     let sites = &mut program.execution.packages.sites;
     sites[0].event = TerminalPackageEvent::Project {
         opening: 0,
@@ -1863,24 +1828,24 @@ fn a_consuming_descriptor_replays_its_nominal_owner_and_custody() {
     primitive.types.structural_types[3].shape =
         StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
     assert!(!admitted(&primitive));
-    let mut changed = program.clone();
-    changed.types.structural_domains[2].identity = wrong_placement;
-    assert!(!admitted(&changed));
-    let mut changed = program.clone();
-    changed.types.structural_domains[2].establishment_routes = None;
-    assert!(!admitted(&changed));
-    let mut changed = program.clone();
-    changed.types.structural_types[concrete].identity = wrong_application;
-    assert!(!admitted(&changed));
-    let mut changed = program.clone();
-    changed.types.structural_types[concrete].declaration_identity = provider;
-    assert!(!admitted(&changed));
-    let mut changed = program.clone();
-    changed.types.structural_types[concrete].owns_linear_claim = false;
-    assert!(!admitted(&changed));
-    let mut changed = program;
-    changed.types.structural_types[concrete].multiplicity = StructuralMultiplicity::Unrestricted;
-    assert!(!admitted(&changed));
+    let assert_rejected = |mutate: &dyn Fn(&mut TerminalModule)| {
+        let mut changed = program.clone();
+        mutate(&mut changed);
+        assert!(!admitted(&changed));
+    };
+    assert_rejected(&|changed| changed.types.structural_domains[2].identity = wrong_placement);
+    assert_rejected(&|changed| changed.types.structural_domains[2].establishment_routes = None);
+    assert_rejected(&|changed| {
+        changed.types.structural_types[concrete].identity = wrong_application
+    });
+    assert_rejected(&|changed| {
+        changed.types.structural_types[concrete].declaration_identity = provider
+    });
+    assert_rejected(&|changed| changed.types.structural_types[concrete].owns_linear_claim = false);
+    assert_rejected(&|changed| {
+        changed.types.structural_types[concrete].multiplicity =
+            StructuralMultiplicity::Unrestricted;
+    });
 }
 
 mod uniform_fields;
@@ -1892,10 +1857,7 @@ fn a_call_can_change_a_local_readers_lender_without_overwriting_a_neighboring_ca
     let reader = ty(7);
     let mut examine = machine(2);
     examine.structural_parameters = vec![param(1, reader)];
-    examine.structural_places.push(StructuralPlaceDeclaration {
-        id: place(1),
-        kind: StructuralPlaceKind::Parameter { position: 0 },
-    });
+    register_parameter_places(&mut examine);
     program.machines.push(examine);
     let envelope = program.execution.callables.contracts[0].envelope.clone();
     program
@@ -1911,29 +1873,22 @@ fn a_call_can_change_a_local_readers_lender_without_overwriting_a_neighboring_ca
 
     let entry = &mut program.machines[0];
     entry.structural_parameters.truncate(2);
-    for parameter in &entry.contract.structural_parameters {
-        entry.structural_places.push(StructuralPlaceDeclaration {
-            id: parameter.place,
-            kind: StructuralPlaceKind::Parameter {
-                position: parameter.position,
-            },
-        });
-    }
+    register_parameter_places(entry);
     let mut prepared = Vec::new();
-    for i in 0..2 {
-        let state = 7 + i;
-        let reference = 3 + i;
-        for (slot, id, carrier, kind) in [
+    for instance_index in 0..2 {
+        let state = 7 + instance_index;
+        let reference = 3 + instance_index;
+        for (slot, operation_number, carrier, kind) in [
             (
                 state,
-                10 + 2 * i,
-                ty(4 + i),
-                O::EstablishRecord { fields: vec![] },
+                10 + 2 * instance_index,
+                ty(4 + instance_index),
+                O::EstablishRecord { fields: Vec::new() },
             ),
             (
                 reference,
-                11 + 2 * i,
-                ty(8 + i),
+                11 + 2 * instance_index,
+                ty(8 + instance_index),
                 O::EstablishReference {
                     source: StructuralArgument::whole(
                         place(state),
@@ -1944,25 +1899,17 @@ fn a_call_can_change_a_local_readers_lender_without_overwriting_a_neighboring_ca
             ),
         ] {
             prepared.push(Operation::unsuspended(
-                operation_id(id),
+                operation_id(operation_number),
                 result(slot, carrier),
                 kind,
             ));
-            entry.structural_places.push(StructuralPlaceDeclaration {
-                id: place(slot),
-                kind: StructuralPlaceKind::OperationResult {
-                    producer: operation_id(id),
-                    structural_type: carrier,
-                },
-            });
+            entry
+                .structural_places
+                .push(result_place(slot, operation_number, carrier));
         }
-        entry.structural_places.push(StructuralPlaceDeclaration {
-            id: place(5 + i),
-            kind: StructuralPlaceKind::OperationResult {
-                producer: operation_id(3 + i),
-                structural_type: reader,
-            },
-        });
+        entry
+            .structural_places
+            .push(result_place(5 + instance_index, 3 + instance_index, reader));
     }
     entry.blocks[0].operations.edit_vec(|operations| {
         operations.splice(2..2, prepared);
@@ -1989,19 +1936,7 @@ fn a_call_can_change_a_local_readers_lender_without_overwriting_a_neighboring_ca
         }
         let projected = terminal_callable_values(&program).unwrap();
         for slot in [5, 6] {
-            let found = resolve_callable_value(
-                &projected,
-                CallableValueQuery::Storage {
-                    machine: machine_id(1),
-                    position: cut,
-                    location: DescriptorLocation {
-                        root: place(slot),
-                        path: vec![DescriptorPathSegment::Field(field(2))],
-                    },
-                    contract: callable(1),
-                },
-            )
-            .unwrap();
+            let found = resolve_reader_callback(&projected, machine_id(1), cut, place(slot));
             if slot == 6 && !broad_callback {
                 assert_eq!(
                     found.inputs,
@@ -2029,13 +1964,11 @@ fn stored_callable_read_through_runtime_element_borrow_resolves_without_invalid_
         element: ty(7),
         access: Some(StructuralAccess::MutableBorrow),
     };
-    let mut reader_ref = byte_view_descriptor(9, Some(StructuralAccess::MutableBorrow));
-    reader_ref.shape = StructuralTypeShape::Reference {
-        referent: ty(7),
-        access: StructuralAccess::MutableBorrow,
-    };
     program.types.structural_types.push(slice);
-    program.types.structural_types.push(reader_ref);
+    program
+        .types
+        .structural_types
+        .push(reference_type(9, ty(7), StructuralAccess::MutableBorrow));
 
     let mut consumer = machine(1);
     let unsigned = ScalarType::Integer(
@@ -2050,20 +1983,7 @@ fn stored_callable_read_through_runtime_element_borrow_resolves_without_invalid_
         BoundaryParameterKind::Structural,
         BoundaryParameterKind::Scalar,
     ];
-    consumer.structural_places = vec![
-        StructuralPlaceDeclaration {
-            id: place(1),
-            kind: StructuralPlaceKind::Parameter { position: 0 },
-        },
-        StructuralPlaceDeclaration {
-            id: place(2),
-            kind: StructuralPlaceKind::OperationResult {
-                producer: operation_id(1),
-                structural_type: ty(9),
-            },
-        },
-    ]
-    .into();
+    consumer.structural_places = vec![parameter_place(1, 0), result_place(2, 1, ty(9))].into();
     let borrow = Operation::unsuspended(
         operation_id(1),
         result(2, ty(9)),
@@ -2105,14 +2025,14 @@ fn stored_callable_read_through_runtime_element_borrow_resolves_without_invalid_
         },
         witnesses: vec![ty(2)],
     }];
-    program.execution.packages.sites = vec![TerminalPackageSite {
-        machine: machine_id(1),
-        operation: operation_id(2),
-        event: TerminalPackageEvent::Project {
+    program.execution.packages.sites = vec![package_site(
+        machine_id(1),
+        2,
+        TerminalPackageEvent::Project {
             opening: 0,
             field: field(2),
         },
-    }];
+    )];
 
     let projected = terminal_callable_values(&program).unwrap();
     let found = resolve_callable_value(

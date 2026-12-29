@@ -8,61 +8,378 @@ fn id<T: arena::NumericId>(raw: u64) -> T {
     T::new(raw).unwrap()
 }
 
+fn structural_parameter(
+    place: u64,
+    position: u32,
+    structural_type: u64,
+    multiplicity: terminal_psi::StructuralMultiplicity,
+    access: StructuralAccess,
+) -> terminal_psi::StructuralParameterDeclaration {
+    terminal_psi::StructuralParameterDeclaration {
+        place: id(place),
+        position,
+        structural_type: id(structural_type),
+        multiplicity,
+        access,
+        qualifications: Vec::new().into(),
+        projected_qualifications: Vec::new().into(),
+        additional_input_qualifications: Vec::new().into(),
+    }
+}
+
+fn affine_parameter(
+    place: u64,
+    position: u32,
+    structural_type: u64,
+    access: StructuralAccess,
+) -> terminal_psi::StructuralParameterDeclaration {
+    structural_parameter(
+        place,
+        position,
+        structural_type,
+        terminal_psi::StructuralMultiplicity::Affine,
+        access,
+    )
+}
+
+fn parameter_place(place: u64, position: u32) -> terminal_psi::StructuralPlaceDeclaration {
+    terminal_psi::StructuralPlaceDeclaration {
+        id: id(place),
+        kind: StructuralPlaceKind::Parameter { position },
+    }
+}
+
+fn block_parameter_place(
+    place: u64,
+    block: u64,
+    position: u32,
+) -> terminal_psi::StructuralPlaceDeclaration {
+    terminal_psi::StructuralPlaceDeclaration {
+        id: id(place),
+        kind: StructuralPlaceKind::BlockParameter {
+            block: id(block),
+            position,
+        },
+    }
+}
+
+fn operation_result_place(
+    place: u64,
+    producer: u64,
+    structural_type: StructuralTypeId,
+) -> terminal_psi::StructuralPlaceDeclaration {
+    terminal_psi::StructuralPlaceDeclaration {
+        id: id(place),
+        kind: StructuralPlaceKind::OperationResult {
+            producer: id(producer),
+            structural_type,
+        },
+    }
+}
+
+fn jump_terminator(
+    edge: u64,
+    target: u64,
+    structural_arguments: Vec<StructuralArgument>,
+) -> terminal_psi::Terminator {
+    terminal_psi::Terminator::Jump {
+        edge: id(edge),
+        target: id(target),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: structural_arguments.into(),
+        cleanup_actions: Vec::new().into(),
+    }
+}
+
+fn return_unit_terminator(
+    edge: u64,
+    cleanup_actions: Vec<TerminalAffineCleanupAction>,
+) -> terminal_psi::Terminator {
+    terminal_psi::Terminator::ReturnUnit {
+        edge: id(edge),
+        cleanup_actions: cleanup_actions.into(),
+    }
+}
+
+fn plain_return_unit(edge: u64) -> terminal_psi::Terminator {
+    return_unit_terminator(edge, Vec::new())
+}
+
+fn successor_edge(
+    edge: u64,
+    target: u64,
+    structural_arguments: Vec<StructuralArgument>,
+) -> terminal_psi::SuccessorEdge {
+    terminal_psi::SuccessorEdge {
+        edge: id(edge),
+        target: id(target),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: structural_arguments.into(),
+        cleanup_actions: Vec::new().into(),
+    }
+}
+
+fn case_successor_edge(
+    edge: u64,
+    target: u64,
+    case: u64,
+    structural_arguments: Vec<StructuralArgument>,
+) -> terminal_psi::StructuralCaseSuccessorEdge {
+    terminal_psi::StructuralCaseSuccessorEdge {
+        edge: id(edge),
+        target: id(target),
+        case: id(case),
+        payload_fields: Vec::new(),
+        structural_arguments,
+        cleanup_actions: Vec::new().into(),
+    }
+}
+
+fn plain_machine(
+    contract: terminal_psi::MachineContract,
+    structural_places: Vec<terminal_psi::StructuralPlaceDeclaration>,
+    blocks: Vec<terminal_psi::Block>,
+) -> TerminalMachine {
+    TerminalMachine {
+        assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
+        id: id(1),
+        attachment: None,
+        ranked_scc: None,
+        structural_places: structural_places.into(),
+        call_formations: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
+        entry: id(1),
+        blocks: blocks.into(),
+        contract,
+    }
+}
+
+fn structural_operation_result(
+    place: u64,
+    structural_type: StructuralTypeId,
+    multiplicity: terminal_psi::StructuralMultiplicity,
+    claims: Vec<terminal_psi::StructuralResultClaimBinding>,
+) -> terminal_psi::OperationResult {
+    terminal_psi::OperationResult::Structural(terminal_psi::SlabItem::new(
+        terminal_psi::StructuralOperationResult {
+            place: id(place),
+            structural_type,
+            multiplicity,
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            qualification_establishments: Vec::new().into(),
+            claims: claims.into(),
+        },
+    ))
+}
+
+fn case_declaration(
+    case_id: u64,
+    identity: u32,
+    fields: Vec<terminal_psi::StructuralFieldDeclaration>,
+) -> terminal_psi::StructuralCaseDeclaration {
+    terminal_psi::StructuralCaseDeclaration {
+        declaration_identity: Default::default(),
+        id: id(case_id),
+        identity: terminal_psi::TerminalIdentityIndex(identity),
+        fields,
+    }
+}
+
+fn call_unit_operation(
+    operation_id: u64,
+    callee: u64,
+    structural_arguments: Vec<StructuralArgument>,
+    claim_transfers: Vec<terminal_psi::ClaimTransfer>,
+) -> terminal_psi::Operation {
+    terminal_psi::Operation::unsuspended(
+        id(operation_id),
+        terminal_psi::OperationResult::Unit,
+        terminal_psi::OperationKind::CallUnit {
+            callee: id(callee),
+            arguments: Vec::new().into(),
+            erased_arguments: Vec::new().into(),
+            erased_proof_arguments: Vec::new().into(),
+            structural_arguments: structural_arguments.into(),
+            claim_transfers: claim_transfers.into(),
+            requirement_obligations: Vec::new().into(),
+            crash_continuations: Vec::new().into(),
+        },
+    )
+}
+
+fn boolean_value_declaration(value_id: u64) -> terminal_psi::ValueDeclaration {
+    terminal_psi::ValueDeclaration {
+        id: id(value_id),
+        scalar_type: semantic_vocabulary::ScalarType::Boolean,
+        qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+    }
+}
+
+fn prepend_boolean_parameter(machine: &mut TerminalMachine, value_id: u64) {
+    machine
+        .contract
+        .parameters
+        .push(boolean_value_declaration(value_id));
+    let mut updated_order = Vec::with_capacity(machine.contract.parameter_order.len() + 1);
+    updated_order.push(terminal_psi::BoundaryParameterKind::Scalar);
+    updated_order.extend(machine.contract.parameter_order.iter().copied());
+    machine.contract.parameter_order = updated_order;
+}
+
+fn work_state_with(regions: Vec<RegionHandle>, active: Vec<PlaceId>) -> WorkState {
+    WorkState {
+        regions,
+        active,
+        ..WorkState::default()
+    }
+}
+
+fn single_available_work_state(place: PlaceId) -> WorkState {
+    work_state_with(vec![RegionHandle::WHOLE_AVAILABLE], vec![place])
+}
+
+fn discard_residual_action(
+    place: PlaceId,
+    path: Vec<StructuralPathSegment>,
+    structural_type: u64,
+) -> TerminalAffineCleanupAction {
+    TerminalAffineCleanupAction::DiscardResidual(terminal_psi::StructuralAffineDiscard {
+        place,
+        path,
+        structural_type: id(structural_type),
+    })
+}
+
+fn nominal_cleanup_selection(
+    declaration: terminal_psi::TerminalIdentityIndex,
+    cleanup_machine: u64,
+) -> terminal_psi::NominalCleanupSelection {
+    terminal_psi::NominalCleanupSelection {
+        declaration: terminal_psi::NominalDeclarationIdentity::new(declaration),
+        cleanup_machine: Some(id(cleanup_machine)),
+        authorized_consumers: vec![id(cleanup_machine)],
+    }
+}
+
+fn field_segment(identity: u32) -> StructuralPathSegment {
+    StructuralPathSegment::Field(terminal_psi::TerminalIdentityIndex(identity))
+}
+
+fn case_segment(case_id: u64) -> StructuralPathSegment {
+    StructuralPathSegment::Case(id(case_id))
+}
+
+fn claim_binding(
+    claim: u64,
+    path: Vec<StructuralPathSegment>,
+) -> terminal_psi::StructuralResultClaimBinding {
+    terminal_psi::StructuralResultClaimBinding {
+        claim: id(claim),
+        path: path.into(),
+    }
+}
+
+fn entry_claim(claim: u64, input: u64) -> terminal_psi::EntryClaim {
+    terminal_psi::EntryClaim {
+        claim: id(claim),
+        input: id(input),
+        path: Vec::new().into(),
+    }
+}
+
+fn record_fields_mut(
+    declaration: &mut StructuralTypeDeclaration,
+) -> &mut Vec<terminal_psi::StructuralFieldDeclaration> {
+    let StructuralTypeShape::Record { fields, .. } = &mut declaration.shape else {
+        panic!("expected record structural type")
+    };
+    fields
+}
+
+fn single_machine_module(
+    types: &[StructuralTypeDeclaration],
+    machine: TerminalMachine,
+) -> terminal_psi::TerminalModule {
+    let mut module = terminal_psi::TerminalModule::for_entry(id(1));
+    module.types.structural_types = types.to_vec();
+    module.machines = vec![machine];
+    module
+}
+
+fn edge_cleanup_actions(plan: &Plan, edge_id: u64) -> &[TerminalAffineCleanupAction] {
+    plan.cleanup
+        .iter()
+        .find(|(edge, _)| *edge == id(edge_id))
+        .map_or(&[][..], |(_, actions)| actions.as_slice())
+}
+
+fn release_reference_operation(
+    operation_id: u64,
+    source: PlaceId,
+    path: Vec<StructuralPathSegment>,
+) -> terminal_psi::Operation {
+    terminal_psi::Operation::unsuspended(
+        id(operation_id),
+        terminal_psi::OperationResult::Unit,
+        terminal_psi::OperationKind::ReleaseReference { source, path },
+    )
+}
+
+fn assert_violation<T: std::fmt::Debug>(result: Result<T, Error>, expected_detail: &str) {
+    assert!(
+        matches!(&result, Err(Error::Violation { detail, .. }) if *detail == expected_detail),
+        "expected Error::Violation({expected_detail:?}), got {result:?}"
+    );
+}
+
+fn assert_malformed<T: std::fmt::Debug>(result: Result<T, Error>, expected_detail: &str) {
+    assert!(
+        matches!(&result, Err(Error::Malformed { detail, .. }) if *detail == expected_detail),
+        "expected Error::Malformed({expected_detail:?}), got {result:?}"
+    );
+}
+
 fn transferring(
     sources: &[StructuralTypeId],
     destinations: &[StructuralTypeId],
     arguments: Vec<StructuralArgument>,
 ) -> TerminalMachine {
-    use terminal_psi::{
-        Block, BoundaryParameterKind, MachineContract, StructuralParameterDeclaration,
-        StructuralPlaceDeclaration, Terminator,
-    };
-    let parameter = |place, position, structural_type| StructuralParameterDeclaration {
-        place,
-        position,
-        structural_type,
-        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-        access: StructuralAccess::Owned,
-        qualifications: Vec::new().into(),
-        projected_qualifications: Vec::new().into(),
-        additional_input_qualifications: Vec::new().into(),
-    };
+    use terminal_psi::{Block, BoundaryParameterKind, MachineContract};
     let mut contract = MachineContract::empty(id(1));
     contract.structural_parameters = sources
         .iter()
         .enumerate()
-        .map(|(position, ty)| parameter(id(position as u64 + 1), position as u32, *ty))
+        .map(|(position, structural_type)| {
+            affine_parameter(
+                position as u64 + 1,
+                position as u32,
+                structural_type.get(),
+                StructuralAccess::Owned,
+            )
+        })
         .collect();
     contract.parameter_order = vec![BoundaryParameterKind::Structural; sources.len()];
-    let entry = Block::plain(
-        id(1),
-        Vec::new(),
-        Terminator::Jump {
-            edge: id(1),
-            target: id(2),
-            arguments: Vec::new().into(),
-            erased_arguments: Vec::new().into(),
-            erased_proof_arguments: Vec::new().into(),
-            structural_arguments: arguments.into(),
-            cleanup_actions: Vec::new().into(),
-        },
-    );
-    let mut target = Block::plain(
-        id(2),
-        Vec::new(),
-        Terminator::ReturnUnit {
-            edge: id(2),
-            cleanup_actions: Vec::new().into(),
-        },
-    );
+    let entry = Block::plain(id(1), Vec::new(), jump_terminator(1, 2, arguments));
+    let mut target = Block::plain(id(2), Vec::new(), plain_return_unit(2));
     target.structural_parameters = destinations
         .iter()
         .enumerate()
-        .map(|(position, ty)| {
-            parameter(
-                id((sources.len() + position) as u64 + 1),
+        .map(|(position, structural_type)| {
+            affine_parameter(
+                (sources.len() + position) as u64 + 1,
                 position as u32,
-                *ty,
+                structural_type.get(),
+                StructuralAccess::Owned,
             )
         })
         .collect();
@@ -70,38 +387,12 @@ fn transferring(
         contract
             .structural_parameters
             .iter()
-            .map(|parameter| StructuralPlaceDeclaration {
-                id: parameter.place,
-                kind: StructuralPlaceKind::Parameter {
-                    position: parameter.position,
-                },
-            })
+            .map(|parameter| parameter_place(parameter.place.get(), parameter.position))
             .chain(target.structural_parameters.iter().map(|parameter| {
-                StructuralPlaceDeclaration {
-                    id: parameter.place,
-                    kind: StructuralPlaceKind::BlockParameter {
-                        block: id(2),
-                        position: parameter.position,
-                    },
-                }
+                block_parameter_place(parameter.place.get(), 2, parameter.position)
             }))
             .collect();
-    TerminalMachine {
-        assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
-        assembly_verbatim: false,
-        id: id(1),
-        attachment: None,
-        ranked_scc: None,
-        structural_places,
-        call_formations: Default::default(),
-        block_entry_claims: Default::default(),
-        loan_completions: Default::default(),
-        content_identity_reshuffles: Default::default(),
-        content_partition_compositions: Default::default(),
-        entry: id(1),
-        blocks: vec![entry, target].into(),
-        contract,
-    }
+    plain_machine(contract, structural_places, vec![entry, target])
 }
 
 #[test]
@@ -139,10 +430,7 @@ fn a_successor_can_reborrow_a_stored_view_into_a_canonical_header() {
 fn field_argument(field: u32) -> StructuralArgument {
     StructuralArgument {
         place: id(1),
-        path: vec![StructuralPathSegment::Field(
-            terminal_psi::TerminalIdentityIndex(field),
-        )]
-        .into(),
+        path: vec![field_segment(field)].into(),
         access: StructuralAccess::Owned,
     }
 }
@@ -164,9 +452,8 @@ fn transfer_only_types(linear: bool) -> [StructuralTypeDeclaration; 3] {
 
 fn returning_relay(linear: bool) -> TerminalMachine {
     use terminal_psi::{
-        EntryClaim, StructuralMultiplicity, StructuralPlaceDeclaration,
-        StructuralResultClaimBinding, StructuralResultDeclaration, TerminalMachineResult,
-        Terminator,
+        StructuralMultiplicity, StructuralPlaceDeclaration, StructuralResultDeclaration,
+        TerminalMachineResult, Terminator,
     };
     let mut machine = transferring(
         &[id(3)],
@@ -193,20 +480,9 @@ fn returning_relay(linear: bool) -> TerminalMachine {
         kind: StructuralPlaceKind::Result,
     });
     let returned_claims = if linear {
-        machine.contract.entry_claims.push(EntryClaim {
-            claim: id(1),
-            input: id(1),
-            path: Vec::new().into(),
-        });
-        machine.block_entry_claims.push(EntryClaim {
-            claim: id(2),
-            input: id(2),
-            path: Vec::new().into(),
-        });
-        vec![StructuralResultClaimBinding {
-            claim: id(2),
-            path: [].into(),
-        }]
+        machine.contract.entry_claims.push(entry_claim(1, 1));
+        machine.block_entry_claims.push(entry_claim(2, 2));
+        vec![claim_binding(2, Vec::new())]
     } else {
         Vec::new()
     };
@@ -246,58 +522,34 @@ fn declared_multiplicity_does_not_infer_an_intrinsic_root_claim() {
 #[test]
 fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
     use terminal_psi::{
-        Operation, OperationKind as Op, OperationResult, StructuralCaseDeclaration,
-        StructuralOperationResult, StructuralPlaceDeclaration,
-        StructuralResultClaimBinding as Binding, TerminalAccessorKind as Kind,
-        TerminalIdentityIndex as Identity,
+        Operation, OperationKind as Op, OperationResult, StructuralResultClaimBinding as Binding,
+        TerminalAccessorKind as Kind,
     };
     let mut types = transfer_only_types(false);
     types[2].owns_linear_claim = true;
     types[2].multiplicity = terminal_psi::StructuralMultiplicity::Linear;
     let with_token = types[1].shape.direct_fields().unwrap()[0].clone();
     let guarded = vec![
-        StructuralPathSegment::Case(id(1)),
+        case_segment(1),
         StructuralPathSegment::Field(with_token.identity),
     ];
     types[1].shape = StructuralTypeShape::Sum {
         cases: vec![
-            StructuralCaseDeclaration {
-                id: id(1),
-                identity: Identity(8),
-                fields: vec![with_token],
-                declaration_identity: Default::default(),
-            },
-            StructuralCaseDeclaration {
-                id: id(2),
-                identity: Identity(9),
-                fields: vec![],
-                declaration_identity: Default::default(),
-            },
+            case_declaration(1, 8, vec![with_token]),
+            case_declaration(2, 9, Vec::new()),
         ],
+    };
+    let result = |place, claims| {
+        structural_operation_result(place, types[1].id, types[1].multiplicity, claims)
     };
     let empty = Operation::unsuspended(
         id(2),
-        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
-            place: id(3),
-            structural_type: types[1].id,
-            multiplicity: types[1].multiplicity,
-            qualifications: vec![].into(),
-            projected_qualifications: vec![].into(),
-            additional_input_qualifications: vec![].into(),
-            qualification_establishments: vec![].into(),
-            claims: vec![].into(),
-        })),
+        result(3, Vec::new()),
         Op::EstablishStructuralCase {
             result_case: id(2),
-            fields: vec![],
+            fields: Vec::new(),
         },
     );
-    let result = |place, claims| {
-        let mut result = empty.result.structural().unwrap().clone();
-        result.place = place;
-        result.claims = claims;
-        OperationResult::Structural(terminal_psi::SlabItem::new(result))
-    };
     let call = |ordinal, result, replacement: bool| {
         let mut structural_arguments = vec![StructuralArgument::whole(
             id(1),
@@ -320,20 +572,13 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
     };
     let original = call(
         1,
-        result(
-            id(2),
-            vec![Binding {
-                claim: id(11),
-                path: guarded.clone().into(),
-            }]
-            .into(),
-        ),
+        result(2, vec![claim_binding(11, guarded.clone())]),
         false,
     );
     let refill = call(3, OperationResult::Unit, true);
     let verify = |reported| {
-        let recovered = call(4, result(id(4), reported), false);
-        let mut machine = transferring(&[types[0].id], &[], vec![]);
+        let recovered = call(4, result(4, reported), false);
+        let mut machine = transferring(&[types[0].id], &[], Vec::new());
         machine.contract.structural_parameters[0].access = StructuralAccess::MutableBorrow;
         machine.blocks[0].operations = vec![
             original.clone(),
@@ -343,13 +588,9 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
         ]
         .into();
         for (place, producer) in [(2, 1), (3, 2), (4, 4)] {
-            machine.structural_places.push(StructuralPlaceDeclaration {
-                id: id(place),
-                kind: StructuralPlaceKind::OperationResult {
-                    producer: id(producer),
-                    structural_type: types[1].id,
-                },
-            });
+            machine
+                .structural_places
+                .push(operation_result_place(place, producer, types[1].id));
         }
         let (mut flow, mut state) =
             claims::Flow::new(&machine, &types, claims::Mode::Verify, |op| {
@@ -390,44 +631,23 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
             true,
         )
     };
-    verify(vec![].into()).unwrap();
-    assert!(matches!(
-        verify(
-            vec![Binding {
-                claim: id(12),
-                path: guarded.into()
-            }]
-            .into()
-        ),
-        Err(Error::Malformed {
-            detail: "operation result claims do not match transported custody",
-            ..
-        })
-    ));
+    verify(Vec::new()).unwrap();
+    assert_malformed(
+        verify(vec![claim_binding(12, guarded)]),
+        "operation result claims do not match transported custody",
+    );
 }
 
 #[test]
 fn provider_returns_match_borrowed_paths_across_machine_local_claim_ids() {
-    use terminal_psi::{StructuralPathSegment as Path, StructuralResultClaimBinding as Binding};
+    use terminal_psi::StructuralPathSegment as Path;
     let mut caller = [
-        Binding {
-            claim: id(7),
-            path: vec![Path::Case(id(2))].into(),
-        },
-        Binding {
-            claim: id(9),
-            path: vec![Path::FixedIndex(3)].into(),
-        },
+        claim_binding(7, vec![case_segment(2)]),
+        claim_binding(9, vec![Path::FixedIndex(3)]),
     ];
     let provider = [
-        Binding {
-            claim: id(1),
-            path: caller[0].path.clone(),
-        },
-        Binding {
-            claim: id(4),
-            path: caller[1].path.clone(),
-        },
+        claim_binding(1, caller[0].path.to_vec()),
+        claim_binding(4, caller[1].path.to_vec()),
     ];
     for _ in 0..2 {
         assert!(crate::result_claim_bindings_match_returns(
@@ -487,25 +707,16 @@ fn ordered_return_claims_still_require_unique_paths_and_increasing_claims() {
 
 #[test]
 fn return_claim_masks_reset_and_cover_word_boundaries() {
-    use terminal_psi::{StructuralPathSegment as Path, StructuralResultClaimBinding as Binding};
+    use terminal_psi::StructuralPathSegment as Path;
     for count in [64, 65] {
         let mut catalogue = (1..count)
             .map(|case| vec![Path::Case(id(case))])
             .collect::<Vec<_>>();
         let required = vec![Path::FixedIndex(0)];
         catalogue.push(required.clone());
-        let optional = Binding {
-            claim: id(1),
-            path: catalogue[0].clone().into(),
-        };
-        let mandatory = Binding {
-            claim: id(2),
-            path: required.clone().into(),
-        };
-        let duplicate = Binding {
-            claim: id(3),
-            path: required.into(),
-        };
+        let optional = claim_binding(1, catalogue[0].clone());
+        let mandatory = claim_binding(2, required.clone());
+        let duplicate = claim_binding(3, required);
         let both = [optional.clone(), mandatory.clone()];
         let repeated = [mandatory.clone(), duplicate];
         for _ in 0..2 {
@@ -615,10 +826,7 @@ fn affine_parents_retain_exact_linear_siblings_and_active_case_claims() {
         ),
         Err(crate::ResultClaimCatalogError::NonStaticOwnedPath)
     );
-    let collapsed = [terminal_psi::StructuralResultClaimBinding {
-        claim: id(9),
-        path: [].into(),
-    }];
+    let collapsed = [claim_binding(9, Vec::new())];
     assert_eq!(
         crate::validate_result_claim_catalog(
             types.iter(),
@@ -641,26 +849,13 @@ fn affine_parents_retain_exact_linear_siblings_and_active_case_claims() {
     let fields = types[1].shape.direct_fields().unwrap().to_vec();
     types[1].shape = StructuralTypeShape::Sum {
         cases: vec![
-            terminal_psi::StructuralCaseDeclaration {
-                declaration_identity: Default::default(),
-                id: id(1),
-                identity: terminal_psi::TerminalIdentityIndex(8),
-                fields: vec![fields[0].clone()],
-            },
-            terminal_psi::StructuralCaseDeclaration {
-                declaration_identity: Default::default(),
-                id: id(2),
-                identity: terminal_psi::TerminalIdentityIndex(9),
-                fields: Vec::new(),
-            },
+            case_declaration(1, 8, vec![fields[0].clone()]),
+            case_declaration(2, 9, Vec::new()),
         ],
     };
     let claim_types = crate::owned_structure::ClaimTypes::new(&types).unwrap();
-    let active = vec![StructuralPathSegment::Case(id(1)), siblings[0][0].clone()];
-    let guarded = [terminal_psi::StructuralResultClaimBinding {
-        claim: id(1),
-        path: active.clone().into(),
-    }];
+    let active = vec![case_segment(1), siblings[0][0].clone()];
+    let guarded = [claim_binding(1, active.clone())];
     crate::validate_result_claim_catalog(types.iter(), id(2), &guarded, [guarded.as_slice(), &[]])
         .unwrap();
     assert_eq!(
@@ -727,7 +922,7 @@ fn complete_linear_and_nondroppable_values_can_relay_and_return_without_cleanup(
 
 #[test]
 fn a_complete_linear_call_transfers_custody_once_without_implicit_disposal() {
-    use terminal_psi::{ClaimTransfer, Operation, OperationKind, OperationResult, Terminator};
+    use terminal_psi::{ClaimTransfer, Operation, OperationKind, OperationResult};
     let types = transfer_only_types(true);
     let mut machine = returning_relay(true);
     machine.contract.result = terminal_psi::TerminalMachineResult::Unit;
@@ -735,10 +930,7 @@ fn a_complete_linear_call_transfers_custody_once_without_implicit_disposal() {
         machine.structural_places.pop().unwrap().kind,
         StructuralPlaceKind::Result
     ));
-    machine.blocks[1].terminator = Terminator::ReturnUnit {
-        edge: id(2),
-        cleanup_actions: Vec::new().into(),
-    };
+    machine.blocks[1].terminator = plain_return_unit(2);
     let owner = StructuralArgument::whole(id(2), StructuralAccess::Owned);
     let transfer = ClaimTransfer {
         claim: id(2),
@@ -746,16 +938,7 @@ fn a_complete_linear_call_transfers_custody_once_without_implicit_disposal() {
         path: Vec::new().into(),
     };
     for kind in [
-        OperationKind::CallUnit {
-            callee: id(2),
-            arguments: Vec::new().into(),
-            erased_arguments: Vec::new().into(),
-            erased_proof_arguments: Vec::new().into(),
-            structural_arguments: vec![owner.clone()].into(),
-            claim_transfers: vec![transfer.clone()].into(),
-            requirement_obligations: Vec::new().into(),
-            crash_continuations: Vec::new().into(),
-        },
+        call_unit_operation(1, 2, vec![owner.clone()], vec![transfer.clone()]).kind,
         OperationKind::CallMachine {
             callee: id(1),
             contract: id(1),
@@ -782,37 +965,21 @@ fn a_complete_linear_call_transfers_custody_once_without_implicit_disposal() {
 
 #[test]
 fn diagnosing_a_second_move_requires_the_same_owned_field() {
-    use terminal_psi::{
-        Operation, OperationKind, OperationResult, StructuralMultiplicity,
-        StructuralOperationResult, StructuralPlaceDeclaration,
-    };
-    let moved = |op, field, output| {
+    use terminal_psi::{Operation, OperationKind, OperationResult, StructuralMultiplicity};
+    let moved = |operation_id, field, output| {
         Operation::unsuspended(
-            id(op),
-            OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
-                place: id(output),
-                structural_type: id(2),
-                multiplicity: StructuralMultiplicity::Affine,
-                qualifications: Vec::new().into(),
-                projected_qualifications: Vec::new().into(),
-                additional_input_qualifications: Vec::new().into(),
-                qualification_establishments: Vec::new().into(),
-                claims: Vec::new().into(),
-            })),
+            id(operation_id),
+            structural_operation_result(output, id(2), StructuralMultiplicity::Affine, Vec::new()),
             OperationKind::MoveStructuralValue {
                 source: field_argument(field),
             },
         )
     };
     let mut machine = transferring(&[id(1)], &[], Vec::new());
-    for (op, output) in [(1, 2), (2, 3)] {
-        machine.structural_places.push(StructuralPlaceDeclaration {
-            id: id(output),
-            kind: StructuralPlaceKind::OperationResult {
-                producer: id(op),
-                structural_type: id(2),
-            },
-        });
+    for (operation_id, output) in [(1, 2), (2, 3)] {
+        machine
+            .structural_places
+            .push(operation_result_place(output, operation_id, id(2)));
     }
     let mut module = terminal_psi::TerminalModule::for_entry(id(1));
     module.types.structural_types = reconvergence_types().to_vec();
@@ -829,35 +996,29 @@ fn diagnosing_a_second_move_requires_the_same_owned_field() {
     module.types.structural_types[1].multiplicity = StructuralMultiplicity::Unrestricted;
     assert_eq!(diagnosed(&module, &machine), None);
     module.types.structural_types[1].multiplicity = StructuralMultiplicity::Affine;
-    machine.blocks[0].operations.insert(
-        1,
-        Operation::unsuspended(
-            id(3),
-            OperationResult::Unit,
-            OperationKind::StoreStructuralField {
-                streaming: false,
-                disposition: StructuralStoreDisposition::Vacant,
-                destination: id(1),
-                path: Vec::new(),
-                field: Some(id(1)),
-                value: field_argument(2),
-            },
-        ),
+    let refill_store = Operation::unsuspended(
+        id(3),
+        OperationResult::Unit,
+        OperationKind::StoreStructuralField {
+            streaming: false,
+            disposition: StructuralStoreDisposition::Vacant,
+            destination: id(1),
+            path: Vec::new(),
+            field: Some(id(1)),
+            value: field_argument(2),
+        },
     );
+    machine.blocks[0].operations = vec![moved(1, 1, 2), refill_store, moved(2, 1, 3)].into();
     assert_eq!(diagnosed(&module, &machine), None);
 }
 
 #[test]
 fn an_unread_linear_value_survives_an_internal_edge_to_a_crash() {
-    use terminal_psi::{EntryClaim, StructuralMultiplicity, Terminator};
+    use terminal_psi::{StructuralMultiplicity, Terminator};
     let types = transfer_only_types(true);
     let mut machine = transferring(&[id(3)], &[], Vec::new());
     machine.contract.structural_parameters[0].multiplicity = StructuralMultiplicity::Linear;
-    machine.contract.entry_claims.push(EntryClaim {
-        claim: id(1),
-        input: id(1),
-        path: Vec::new().into(),
-    });
+    machine.contract.entry_claims.push(entry_claim(1, 1));
     machine.blocks[1].terminator = Terminator::Crash {
         edge: id(2),
         cause: terminal_psi::CrashCause::Trap,
@@ -905,13 +1066,10 @@ fn a_returned_value_settles_its_claim_only_when_the_return_transfers_it() {
     };
     flow.successor(&mut claims, &machine, *target, structural_arguments)
         .unwrap();
-    assert!(matches!(
+    assert_violation(
         claims.require_empty_return(),
-        Err(Error::Violation {
-            detail: "a normal return leaves an untransferred logical claim",
-            ..
-        })
-    ));
+        "a normal return leaves an untransferred logical claim",
+    );
     flow.terminal(&mut claims, &machine.blocks[1].terminator, true)
         .unwrap();
     claims.require_empty_return().unwrap();
@@ -927,10 +1085,7 @@ fn a_normal_return_cannot_forget_a_transfer_only_value() {
             machine.structural_places.pop().unwrap().kind,
             StructuralPlaceKind::Result
         ));
-        machine.blocks[1].terminator = terminal_psi::Terminator::ReturnUnit {
-            edge: id(2),
-            cleanup_actions: Vec::new().into(),
-        };
+        machine.blocks[1].terminator = plain_return_unit(2);
         // A linear value is the program's error; an affine value with no
         // disposition is a limit of this check.
         let planned = plan(&machine, &types);
@@ -940,20 +1095,17 @@ fn a_normal_return_cannot_forget_a_transfer_only_value() {
                 "{planned:?}"
             );
         } else {
-            assert!(matches!(
+            assert_violation(
                 planned,
-                Err(Error::Violation {
-                    detail: "normal edge cannot implicitly dispose storage without an authorized disposition",
-                    ..
-                })
-            ));
+                "normal edge cannot implicitly dispose storage without an authorized disposition",
+            );
         }
     }
 }
 
 #[test]
 fn partial_moves_cannot_retire_an_intrinsic_linear_claim_even_after_all_fields_move() {
-    use terminal_psi::{EntryClaim, StructuralMultiplicity};
+    use terminal_psi::StructuralMultiplicity;
     let mut types = transfer_only_types(true);
     types[1].owns_linear_claim = true;
     types[2].owns_linear_claim = false;
@@ -965,40 +1117,24 @@ fn partial_moves_cannot_retire_an_intrinsic_linear_claim_even_after_all_fields_m
         let destinations = vec![id(3); fields.len()];
         let mut machine = transferring(&[id(2)], &destinations, fields);
         machine.contract.structural_parameters[0].multiplicity = StructuralMultiplicity::Linear;
-        machine.contract.entry_claims.push(EntryClaim {
-            claim: id(1),
-            input: id(1),
-            path: Vec::new().into(),
-        });
+        machine.contract.entry_claims.push(entry_claim(1, 1));
         for parameter in &mut machine.blocks[1].structural_parameters {
             parameter.multiplicity = StructuralMultiplicity::Affine;
         }
-        assert!(
-            matches!(
-                plan(&machine, &types),
-                Err(Error::Violation {
-                    detail: "normal edge cannot implicitly dispose storage without an authorized disposition",
-                    ..
-                })
-            ),
-            "moving fields cannot settle the independent root obligation"
+        assert_violation(
+            plan(&machine, &types),
+            "normal edge cannot implicitly dispose storage without an authorized disposition",
         );
     }
 }
 
 #[test]
 fn a_partial_record_disposes_its_remaining_field_only_when_authorized() {
-    use terminal_psi::{StructuralAffineDiscard, StructuralFieldType, TerminalIdentityIndex};
+    use terminal_psi::StructuralFieldType;
 
     let mut types = reconvergence_types();
-    let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
-        unreachable!()
-    };
-    fields[0].field_type = StructuralFieldType::Structural(id(3));
-    let StructuralTypeShape::Record { fields, .. } = &mut types[1].shape else {
-        unreachable!()
-    };
-    fields.clear();
+    record_fields_mut(&mut types[0])[0].field_type = StructuralFieldType::Structural(id(3));
+    record_fields_mut(&mut types[1]).clear();
     for index in [0, 2] {
         types[index].no_code_affine_cleanup = false;
         types[index].descriptor_cleanup = false;
@@ -1013,11 +1149,7 @@ fn a_partial_record_disposes_its_remaining_field_only_when_authorized() {
     assert_eq!(
         analysis.dispose(id(1), residual, 1).unwrap(),
         vec![
-            TerminalAffineCleanupAction::DiscardResidual(StructuralAffineDiscard {
-                place: id(1),
-                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(2))],
-                structural_type: id(2),
-            }),
+            discard_residual_action(id(1), vec![field_segment(2)], 2),
             TerminalAffineCleanupAction::RetireHome(id(1)),
         ]
     );
@@ -1025,13 +1157,10 @@ fn a_partial_record_disposes_its_remaining_field_only_when_authorized() {
     let retained = analysis
         .regions
         .set_static(RegionHandle::WHOLE_AVAILABLE, &[field(2)], false);
-    assert!(matches!(
+    assert_violation(
         analysis.dispose(id(1), retained, 1),
-        Err(Error::Violation {
-            detail: "normal edge cannot implicitly dispose storage without an authorized disposition",
-            ..
-        })
-    ));
+        "normal edge cannot implicitly dispose storage without an authorized disposition",
+    );
 }
 
 /// Moving an unfinished constructor into its destination must preserve the
@@ -1042,36 +1171,19 @@ fn a_partial_record_disposes_its_remaining_field_only_when_authorized() {
 fn a_direct_initialization_store_transfers_the_omitted_field_to_the_destination() {
     use terminal_psi::{
         Operation, OperationKind, OperationResult, RecordFieldInitializer, RecordFieldValue,
-        StructuralAffineDiscard, StructuralMultiplicity, StructuralOperationResult,
-        StructuralPlaceDeclaration, Terminator,
+        StructuralMultiplicity,
     };
 
     let types = reconvergence_types();
     let mut machine = transferring(&[id(1), id(2), id(2)], &[], vec![]);
     machine.blocks.truncate(1);
-    machine.blocks[0].terminator = Terminator::ReturnUnit {
-        edge: id(1),
-        cleanup_actions: vec![].into(),
-    };
-    machine.structural_places.push(StructuralPlaceDeclaration {
-        id: id(4),
-        kind: StructuralPlaceKind::OperationResult {
-            producer: id(1),
-            structural_type: id(1),
-        },
-    });
+    machine.blocks[0].terminator = plain_return_unit(1);
+    machine
+        .structural_places
+        .push(operation_result_place(4, 1, id(1)));
     let aggregate = Operation::unsuspended(
         id(1),
-        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
-            place: id(4),
-            structural_type: id(1),
-            multiplicity: StructuralMultiplicity::Affine,
-            qualifications: vec![].into(),
-            projected_qualifications: vec![].into(),
-            additional_input_qualifications: vec![].into(),
-            qualification_establishments: vec![].into(),
-            claims: vec![].into(),
-        })),
+        structural_operation_result(4, id(1), StructuralMultiplicity::Affine, Vec::new()),
         OperationKind::EstablishRecord {
             fields: vec![
                 RecordFieldInitializer {
@@ -1129,12 +1241,7 @@ fn a_direct_initialization_store_transfers_the_omitted_field_to_the_destination(
     assert!(unfilled.unavailable.iter().any(|u| u.place == id(1)
         && u.site == Site::Edge(id(1))
         && u.reason == UnavailableReason::Uninitialized));
-    let actions = unfilled
-        .cleanup
-        .iter()
-        .find(|(edge, _)| *edge == id(1))
-        .unwrap()
-        .1
+    let actions = edge_cleanup_actions(&unfilled, 1)
         .iter()
         .filter(|action| action.place() == id(1))
         .cloned()
@@ -1142,13 +1249,7 @@ fn a_direct_initialization_store_transfers_the_omitted_field_to_the_destination(
     assert_eq!(
         actions,
         vec![
-            TerminalAffineCleanupAction::DiscardResidual(StructuralAffineDiscard {
-                place: id(1),
-                path: vec![StructuralPathSegment::Field(
-                    terminal_psi::TerminalIdentityIndex(2)
-                )],
-                structural_type: id(2),
-            }),
+            discard_residual_action(id(1), vec![field_segment(2)], 2),
             TerminalAffineCleanupAction::RetireHome(id(1)),
         ]
     );
@@ -1323,13 +1424,10 @@ fn successor_values_are_captured_before_source_cleanup_and_destination_binding()
     borrowed_source.contract.structural_parameters[0].access = StructuralAccess::SharedBorrow;
     borrowed_source.contract.structural_parameters[0].multiplicity =
         terminal_psi::StructuralMultiplicity::Unrestricted;
-    assert!(matches!(
+    assert_violation(
         plan(&borrowed_source, &types),
-        Err(Error::Violation {
-            detail: "owned extraction from borrowed storage",
-            ..
-        })
-    ));
+        "owned extraction from borrowed storage",
+    );
     let mut foreign = types.to_vec();
     let mut same_layout = foreign[2].clone();
     same_layout.id = id(4);
@@ -1360,15 +1458,8 @@ fn borrowed_backedge(access: StructuralAccess) -> TerminalMachine {
         parameter.access = access;
         parameter.multiplicity = terminal_psi::StructuralMultiplicity::Unrestricted;
     }
-    machine.blocks[1].terminator = terminal_psi::Terminator::Jump {
-        edge: id(2),
-        target: id(2),
-        arguments: Vec::new().into(),
-        erased_arguments: Vec::new().into(),
-        erased_proof_arguments: Vec::new().into(),
-        structural_arguments: vec![StructuralArgument::whole(id(2), access)].into(),
-        cleanup_actions: Vec::new().into(),
-    };
+    machine.blocks[1].terminator =
+        jump_terminator(2, 2, vec![StructuralArgument::whole(id(2), access)]);
     machine
 }
 
@@ -1459,9 +1550,7 @@ fn a_borrowed_successor_preserves_the_sources_exact_logical_claim() {
 
 #[test]
 fn a_borrowed_successor_keeps_its_owned_backing_until_the_last_use() {
-    use terminal_psi::{
-        Block, Operation, OperationKind, OperationResult, StructuralMultiplicity, Terminator,
-    };
+    use terminal_psi::{Block, StructuralMultiplicity};
     let types = reconvergence_types();
     let mut machine = transferring(
         &[id(3)],
@@ -1474,36 +1563,16 @@ fn a_borrowed_successor_keeps_its_owned_backing_until_the_last_use() {
     let target = &mut machine.blocks[1];
     target.structural_parameters[0].access = StructuralAccess::SharedBorrow;
     target.structural_parameters[0].multiplicity = StructuralMultiplicity::Unrestricted;
-    let observation = Operation::unsuspended(
-        id(1),
-        OperationResult::Unit,
-        OperationKind::CallUnit {
-            callee: id(2),
-            arguments: Vec::new().into(),
-            erased_arguments: Vec::new().into(),
-            erased_proof_arguments: Vec::new().into(),
-            structural_arguments: vec![StructuralArgument::whole(
-                id(2),
-                StructuralAccess::SharedBorrow,
-            )]
-            .into(),
-            claim_transfers: Vec::new().into(),
-            requirement_obligations: Vec::new().into(),
-            crash_continuations: Vec::new().into(),
-        },
+    let observation = call_unit_operation(
+        1,
+        2,
+        vec![StructuralArgument::whole(
+            id(2),
+            StructuralAccess::SharedBorrow,
+        )],
+        Vec::new(),
     );
-    let finish = std::mem::replace(
-        &mut target.terminator,
-        Terminator::Jump {
-            edge: id(3),
-            target: id(3),
-            arguments: Vec::new().into(),
-            erased_arguments: Vec::new().into(),
-            erased_proof_arguments: Vec::new().into(),
-            structural_arguments: Vec::new().into(),
-            cleanup_actions: Vec::new().into(),
-        },
-    );
+    let finish = std::mem::replace(&mut target.terminator, jump_terminator(3, 3, Vec::new()));
     let mut later = Block::plain(id(3), Vec::new(), finish);
     later.operations.push(observation);
     machine.blocks.push(later);
@@ -1540,30 +1609,24 @@ fn a_borrowed_successor_keeps_its_owned_backing_until_the_last_use() {
 #[test]
 fn a_backedge_keeps_candidate_and_backing_uses_live_until_their_definition() {
     use crate::reference_ends::{Candidate, Candidates};
-    use terminal_psi::{Block, Operation, OperationKind, OperationResult, Terminator};
+    use terminal_psi::{Block, Operation, OperationKind, OperationResult};
 
     let mut machine = transferring(&[id(3), id(3)], &[id(3)], Vec::new());
-    let jump = |edge, target, places: &[u64]| Terminator::Jump {
-        edge: id(edge),
-        target: id(target),
-        arguments: Vec::new().into(),
-        erased_arguments: Vec::new().into(),
-        erased_proof_arguments: Vec::new().into(),
-        structural_arguments: places
-            .iter()
-            .map(|&place| StructuralArgument::whole(id(place), StructuralAccess::Owned))
-            .collect(),
-        cleanup_actions: Vec::new().into(),
+    let jump = |edge, target, places: &[u64]| {
+        jump_terminator(
+            edge,
+            target,
+            places
+                .iter()
+                .map(|&place| StructuralArgument::whole(id(place), StructuralAccess::Owned))
+                .collect(),
+        )
     };
     machine.blocks[0].terminator = jump(1, 2, &[1]);
     machine.blocks[1].terminator = jump(2, 3, &[]);
     machine.blocks[1].operations.push(Operation::unsuspended(
         id(1),
-        OperationResult::Scalar(terminal_psi::ValueDeclaration {
-            id: id(1),
-            scalar_type: semantic_vocabulary::ScalarType::Boolean,
-            qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
-        }),
+        OperationResult::Scalar(boolean_value_declaration(1)),
         OperationKind::BooleanConstant { value: true },
     ));
     machine
@@ -1595,80 +1658,37 @@ fn a_backedge_keeps_candidate_and_backing_uses_live_until_their_definition() {
 
 #[test]
 fn a_dead_borrowed_header_can_rejoin_a_path_that_never_entered_it() {
-    use terminal_psi::{
-        Block, BoundaryParameterKind, Operation, OperationKind, OperationResult, SuccessorEdge,
-        Terminator, ValueDeclaration,
-    };
+    use terminal_psi::{Block, Terminator};
     let types = reconvergence_types();
     let mut machine = borrowed_backedge(StructuralAccess::SharedBorrow);
-    machine.contract.parameters.push(ValueDeclaration {
-        id: id(1),
-        scalar_type: semantic_vocabulary::ScalarType::Boolean,
-        qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
-    });
-    machine
-        .contract
-        .parameter_order
-        .insert(0, BoundaryParameterKind::Scalar);
-    let edge = |raw, target, structural_arguments| SuccessorEdge {
-        edge: id(raw),
-        target: id(target),
-        arguments: Vec::new().into(),
-        erased_arguments: Vec::new().into(),
-        erased_proof_arguments: Vec::new().into(),
-        structural_arguments,
-        cleanup_actions: Vec::new().into(),
-    };
+    prepend_boolean_parameter(&mut machine, 1);
     machine.blocks[0].terminator = Terminator::Conditional {
         condition: id(1),
-        when_true: edge(
+        when_true: successor_edge(
             1,
             2,
             vec![StructuralArgument::whole(
                 id(1),
                 StructuralAccess::SharedBorrow,
-            )]
-            .into(),
+            )],
         )
         .into(),
-        when_false: edge(2, 3, Vec::new().into()).into(),
+        when_false: successor_edge(2, 3, Vec::new()).into(),
     };
-    let use_header = Operation::unsuspended(
-        id(1),
-        OperationResult::Unit,
-        OperationKind::CallUnit {
-            callee: id(2),
-            arguments: Vec::new().into(),
-            erased_arguments: Vec::new().into(),
-            erased_proof_arguments: Vec::new().into(),
-            structural_arguments: vec![StructuralArgument::whole(
-                id(2),
-                StructuralAccess::SharedBorrow,
-            )]
-            .into(),
-            claim_transfers: Vec::new().into(),
-            requirement_obligations: Vec::new().into(),
-            crash_continuations: Vec::new().into(),
-        },
+    let use_header = call_unit_operation(
+        1,
+        2,
+        vec![StructuralArgument::whole(
+            id(2),
+            StructuralAccess::SharedBorrow,
+        )],
+        Vec::new(),
     );
     machine.blocks[1].operations.push(use_header.clone());
-    machine.blocks[1].terminator = Terminator::Jump {
-        edge: id(3),
-        target: id(3),
-        arguments: Vec::new().into(),
-        erased_arguments: Vec::new().into(),
-        erased_proof_arguments: Vec::new().into(),
-        structural_arguments: Vec::new().into(),
-        cleanup_actions: Vec::new().into(),
-    };
-    machine.blocks.push(Block::plain(
-        id(3),
-        Vec::new(),
-        Terminator::ReturnUnit {
-            edge: id(4),
-            cleanup_actions: Vec::new().into(),
-        },
-    ));
+    machine.blocks[1].terminator = jump_terminator(3, 3, Vec::new());
+    machine
+        .blocks
+        .push(Block::plain(id(3), Vec::new(), plain_return_unit(4)));
     let planned = plan(&machine, &types)
         .expect("the dead borrowed name is not an ownership obligation at the join");
     assert!(planned.unavailable.is_empty());
@@ -1751,32 +1771,19 @@ fn borrowed_successors_cannot_strengthen_actual_access_even_for_copyable_storage
 
 #[test]
 fn borrowed_address_names_and_their_contained_descriptors_have_independent_liveness() {
-    use terminal_psi::{Operation, OperationKind, OperationResult, Terminator};
     let mut types = reconvergence_types();
     let mut machine = borrowed_backedge(StructuralAccess::MutableBorrow);
-    machine.blocks[1].operations.push(Operation::unsuspended(
-        id(1),
-        OperationResult::Unit,
-        OperationKind::CallUnit {
-            callee: id(2),
-            arguments: Vec::new().into(),
-            erased_arguments: Vec::new().into(),
-            erased_proof_arguments: Vec::new().into(),
-            structural_arguments: vec![StructuralArgument::whole(
-                id(2),
-                StructuralAccess::MutableBorrow,
-            )]
-            .into(),
-            claim_transfers: Vec::new().into(),
-            requirement_obligations: Vec::new().into(),
-            crash_continuations: Vec::new().into(),
-        },
+    machine.blocks[1].operations.push(call_unit_operation(
+        1,
+        2,
+        vec![StructuralArgument::whole(
+            id(2),
+            StructuralAccess::MutableBorrow,
+        )],
+        Vec::new(),
     ));
     let forwarding = machine.blocks[1].terminator.clone();
-    machine.blocks[1].terminator = Terminator::ReturnUnit {
-        edge: id(2),
-        cleanup_actions: Vec::new().into(),
-    };
+    machine.blocks[1].terminator = plain_return_unit(2);
     let names = borrowed_address_liveness(&machine, &types).unwrap();
     assert!(names.is_address_header(id(2)));
     assert_eq!(names.is_live(id(2), (id(2), 0)), Some(true));
@@ -1876,14 +1883,8 @@ fn a_successor_keeps_the_transferred_field_out_of_its_sources_disposal() {
             (
                 id(1),
                 vec![
-                    TerminalAffineCleanupAction::DiscardResidual(
-                        terminal_psi::StructuralAffineDiscard {
-                            place: id(1),
-                            path: field_argument(4).path.to_vec(),
-                            structural_type: id(3),
-                        }
-                    ),
-                    TerminalAffineCleanupAction::RetireHome(id(1))
+                    discard_residual_action(id(1), field_argument(4).path.to_vec(), 3),
+                    TerminalAffineCleanupAction::RetireHome(id(1)),
                 ]
             ),
             (id(2), vec![TerminalAffineCleanupAction::DiscardRoot(id(2))]),
@@ -1893,7 +1894,7 @@ fn a_successor_keeps_the_transferred_field_out_of_its_sources_disposal() {
 
 #[test]
 fn a_backedge_captures_both_swapped_owners_before_rebinding_their_names() {
-    use terminal_psi::{Block, BoundaryParameterKind, SuccessorEdge, Terminator, ValueDeclaration};
+    use terminal_psi::{Block, Terminator};
     let types = reconvergence_types();
     let mut machine = transferring(
         &[id(3), id(3)],
@@ -1903,46 +1904,23 @@ fn a_backedge_captures_both_swapped_owners_before_rebinding_their_names() {
             StructuralArgument::whole(id(2), StructuralAccess::Owned),
         ],
     );
-    machine.contract.parameters.push(ValueDeclaration {
-        id: id(1),
-        scalar_type: semantic_vocabulary::ScalarType::Boolean,
-        qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
-    });
-    machine
-        .contract
-        .parameter_order
-        .insert(0, BoundaryParameterKind::Scalar);
-    let edge = |raw, target, structural_arguments| SuccessorEdge {
-        edge: id(raw),
-        target: id(target),
-        arguments: Vec::new().into(),
-        erased_arguments: Vec::new().into(),
-        erased_proof_arguments: Vec::new().into(),
-        structural_arguments,
-        cleanup_actions: Vec::new().into(),
-    };
+    prepend_boolean_parameter(&mut machine, 1);
     machine.blocks[1].terminator = Terminator::Conditional {
         condition: id(1),
-        when_true: edge(
+        when_true: successor_edge(
             2,
             2,
             vec![
                 StructuralArgument::whole(id(4), StructuralAccess::Owned),
                 StructuralArgument::whole(id(3), StructuralAccess::Owned),
-            ]
-            .into(),
+            ],
         )
         .into(),
-        when_false: edge(3, 3, Vec::new().into()).into(),
+        when_false: successor_edge(3, 3, Vec::new()).into(),
     };
-    machine.blocks.push(Block::plain(
-        id(3),
-        Vec::new(),
-        Terminator::ReturnUnit {
-            edge: id(4),
-            cleanup_actions: Vec::new().into(),
-        },
-    ));
+    machine
+        .blocks
+        .push(Block::plain(id(3), Vec::new(), plain_return_unit(4)));
     let planned = plan(&machine, &types).unwrap();
     assert!(planned.unavailable.is_empty());
     assert_eq!(
@@ -1985,7 +1963,7 @@ fn fixed_window_requires_each_selected_element_to_be_available() {
         AffineSegment::Static(field(1)),
         AffineSegment::Window { start: 1, end: 3 },
     ];
-    let index = |i| [field(1), Segment::FixedIndex(i)];
+    let index = |element_index| [field(1), Segment::FixedIndex(element_index)];
     let mut record = RegionHandle::WHOLE_AVAILABLE;
     record = pool.set_static(record, &index(3), false);
     assert!(pool.available_with(record, &window, &mut static_index_relation));
@@ -2108,7 +2086,7 @@ fn a_join_owns_only_what_every_arrival_still_owns() {
 #[test]
 fn a_component_partition_keeps_fields_live_without_recreating_the_wrapper() {
     let mut pool = RegionPool::default();
-    let field = |raw| Segment::Field(id(raw));
+    // Uses top-level `field`.
     let mut region = RegionHandle::WHOLE_AVAILABLE;
     region = pool.partition(region, &[]);
     assert!(!pool.available_static(region, &[]));
@@ -2127,24 +2105,12 @@ fn a_component_partition_keeps_fields_live_without_recreating_the_wrapper() {
     assert!(!pool.same_partitions(region, RegionHandle::WHOLE_AVAILABLE));
     let active = vec![id(1)];
     assert!(
-        WorkState {
-            erased_sources: Default::default(),
-            regions: vec![region],
-            active: active.clone(),
-            claims: Default::default(),
-            residents: Default::default(),
-        }
-        .meet_in(
-            &WorkState {
-                erased_sources: Default::default(),
-                regions: vec![RegionHandle::WHOLE_AVAILABLE],
-                active,
-                claims: Default::default(),
-                residents: Default::default(),
-            },
-            &mut pool,
-        )
-        .is_err()
+        work_state_with(vec![region], active.clone())
+            .meet_in(
+                &work_state_with(vec![RegionHandle::WHOLE_AVAILABLE], active),
+                &mut pool,
+            )
+            .is_err()
     );
 }
 
@@ -2157,9 +2123,7 @@ fn inline_borrowed_component_cleanup_requires_the_declared_carrier() {
     let mut types = reconvergence_types();
     types[1].shape = StructuralTypeShape::ByteSequence(descriptor);
     for carrier in [Some(id(2)), None, Some(id(3))] {
-        let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
-            unreachable!()
-        };
+        let fields = record_fields_mut(&mut types[0]);
         fields.truncate(1);
         fields[0].field_type = terminal_psi::StructuralFieldType::ByteSequence(descriptor);
         fields[0].inline_carrier = carrier;
@@ -2173,16 +2137,7 @@ fn inline_borrowed_component_cleanup_requires_the_declared_carrier() {
         let result = analysis.dispose_components(id(1), id(1), region, Vec::new(), 1, &mut actions);
         if carrier == Some(id(2)) {
             result.unwrap();
-            assert_eq!(
-                actions,
-                [TerminalAffineCleanupAction::DiscardResidual(
-                    terminal_psi::StructuralAffineDiscard {
-                        place: id(1),
-                        path,
-                        structural_type: id(2)
-                    }
-                )]
-            );
+            assert_eq!(actions, [discard_residual_action(id(1), path, 2)]);
         } else {
             assert!(result.is_err());
             assert!(actions.is_empty());
@@ -2193,11 +2148,7 @@ fn inline_borrowed_component_cleanup_requires_the_declared_carrier() {
 #[test]
 fn ended_nominal_wrapper_disposes_only_remaining_components_in_reverse_order() {
     let mut types = reconvergence_types();
-    types[0].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
-        declaration: terminal_psi::NominalDeclarationIdentity::new(types[0].identity),
-        cleanup_machine: Some(id(9)),
-        authorized_consumers: vec![id(9)],
-    });
+    types[0].nominal_cleanup = Some(nominal_cleanup_selection(types[0].identity, 9));
     types[0].no_code_affine_cleanup = false;
     types[0].descriptor_cleanup = false;
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
@@ -2205,23 +2156,20 @@ fn ended_nominal_wrapper_disposes_only_remaining_components_in_reverse_order() {
     let mut region = analysis
         .regions
         .partition(RegionHandle::WHOLE_AVAILABLE, &[]);
+    let fields = types[0].shape.direct_fields().unwrap();
     assert_eq!(
         analysis.dispose(id(1), region, 2).unwrap(),
         vec![
-            TerminalAffineCleanupAction::DiscardResidual(terminal_psi::StructuralAffineDiscard {
-                place: id(1),
-                path: vec![StructuralPathSegment::Field(
-                    types[0].shape.direct_fields().unwrap()[1].identity
-                )],
-                structural_type: id(2),
-            }),
-            TerminalAffineCleanupAction::DiscardResidual(terminal_psi::StructuralAffineDiscard {
-                place: id(1),
-                path: vec![StructuralPathSegment::Field(
-                    types[0].shape.direct_fields().unwrap()[0].identity
-                )],
-                structural_type: id(2),
-            }),
+            discard_residual_action(
+                id(1),
+                vec![StructuralPathSegment::Field(fields[1].identity)],
+                2
+            ),
+            discard_residual_action(
+                id(1),
+                vec![StructuralPathSegment::Field(fields[0].identity)],
+                2
+            ),
             TerminalAffineCleanupAction::RetireHome(id(1)),
         ]
     );
@@ -2299,7 +2247,7 @@ pub(super) fn owned_analysis<'a>(
         borrowed_headers: Vec::new(),
         roots: vec![Some(Root {
             lexical_cleanup: false,
-            structural_type: StructuralTypeId::new(1).unwrap(),
+            structural_type: id(1),
             owned: true,
             affine: true,
             multiplicity: terminal_psi::StructuralMultiplicity::Affine,
@@ -2329,21 +2277,14 @@ pub(super) fn owned_analysis<'a>(
 
 #[test]
 fn an_invalid_last_use_path_keeps_its_scheduled_operation() {
-    use terminal_psi::{Operation, OperationKind, OperationResult};
-
     let types = reconvergence_types();
     let place = id(1);
     let operation = id(1);
     let mut machine = transferring(&[id(1)], &[], Vec::new());
     let block = machine.entry;
-    machine.blocks[0].operations.push(Operation::unsuspended(
-        operation,
-        OperationResult::Unit,
-        OperationKind::ReleaseReference {
-            source: place,
-            path: Vec::new(),
-        },
-    ));
+    machine.blocks[0]
+        .operations
+        .push(release_reference_operation(1, place, Vec::new()));
     let argument = StructuralArgument {
         place,
         path: vec![StructuralPathSegment::FixedIndex(7)].into(),
@@ -2356,13 +2297,7 @@ fn an_invalid_last_use_path_keeps_its_scheduled_operation() {
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
     analysis.reference_candidates = Some(&candidates);
-    let state = WorkState {
-        erased_sources: Default::default(),
-        regions: vec![RegionHandle::WHOLE_AVAILABLE],
-        active: vec![place],
-        claims: Default::default(),
-        residents: Default::default(),
-    };
+    let state = single_available_work_state(place);
     let live = LiveBits::empty_for_blocks(0);
     let result = analysis.walk(
         &machine,
@@ -2380,33 +2315,17 @@ fn an_invalid_last_use_path_keeps_its_scheduled_operation() {
 
 #[test]
 fn a_reference_release_consumes_only_the_owned_descriptor() {
-    use terminal_psi::{
-        Operation, OperationKind, OperationResult, StructuralTypeShape,
-        TerminalIdentityIndex as Identity,
-    };
+    use terminal_psi::StructuralTypeShape;
     let mut types = reconvergence_types();
     types[1].shape = StructuralTypeShape::Reference {
-        referent: StructuralTypeId::new(3).unwrap(),
+        referent: id(3),
         access: StructuralAccess::MutableBorrow,
     };
-    let place = PlaceId::new(1).unwrap();
+    let place = id(1);
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
-    let mut state = WorkState {
-        erased_sources: Default::default(),
-        regions: vec![RegionHandle::WHOLE_AVAILABLE],
-        active: vec![place],
-        claims: Default::default(),
-        residents: Default::default(),
-    };
-    let release = Operation::unsuspended(
-        OperationId::new(1).unwrap(),
-        OperationResult::Unit,
-        OperationKind::ReleaseReference {
-            source: place,
-            path: vec![StructuralPathSegment::Field(Identity(1))],
-        },
-    );
+    let mut state = single_available_work_state(place);
+    let release = release_reference_operation(1, place, vec![field_segment(1)]);
     analysis.operation(&mut state, &release, true).unwrap();
     let region = state.regions[0];
     assert!(region.is_some());
@@ -2415,16 +2334,12 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
     assert_eq!(
         analysis.dispose(place, region, 1).unwrap(),
         [
-            TerminalAffineCleanupAction::DiscardResidual(terminal_psi::StructuralAffineDiscard {
-                place,
-                path: vec![StructuralPathSegment::Field(Identity(2))],
-                structural_type: StructuralTypeId::new(2).unwrap(),
-            }),
+            discard_residual_action(place, vec![field_segment(2)], 2),
             TerminalAffineCleanupAction::RetireHome(place),
         ]
     );
     let mut repeated = release.clone();
-    repeated.id = OperationId::new(2).unwrap();
+    repeated.id = id(2);
     analysis.operation(&mut state, &repeated, true).unwrap();
     assert!(
         matches!(analysis.plan.unavailable.as_slice(), [Unavailable {site: Site::Operation(id), place: found, ..}]
@@ -2433,21 +2348,12 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
     let borrowed_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut borrowed = owned_analysis(&borrowed_type_index);
     borrowed.roots[0].as_mut().unwrap().owned = false;
-    let mut borrowed_state = WorkState {
-        erased_sources: Default::default(),
-        regions: vec![RegionHandle::WHOLE_AVAILABLE],
-        active: Vec::new(),
-        claims: Default::default(),
-        residents: Default::default(),
-    };
+    let mut borrowed_state = work_state_with(vec![RegionHandle::WHOLE_AVAILABLE], Vec::new());
     let before = borrowed_state.clone();
-    assert!(matches!(
+    assert_violation(
         borrowed.operation(&mut borrowed_state, &release, true),
-        Err(Error::Violation {
-            detail: "owned extraction from borrowed storage",
-            ..
-        })
-    ));
+        "owned extraction from borrowed storage",
+    );
     assert_eq!(borrowed_state, before);
 }
 
@@ -2461,15 +2367,7 @@ fn partitioned_linear_wrappers_keep_remaining_component_dispositions() {
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&declarations);
     let mut analysis = owned_analysis(&analysis_type_index);
     analysis.roots[0].as_mut().unwrap().multiplicity = terminal_psi::StructuralMultiplicity::Linear;
-    analysis.dispositions.fill(None);
-    prepare_disposition(
-        &declarations,
-        None,
-        id(1),
-        analysis.dispositions.as_dense_mut(),
-        &mut vec![permissions::DispositionState::default(); declarations.len()],
-    )
-    .unwrap();
+    analysis.dispositions = prepared_dispositions(&declarations);
     let partitioned = analysis
         .regions
         .partition(RegionHandle::WHOLE_AVAILABLE, &[]);
@@ -2499,15 +2397,7 @@ fn partitioned_linear_wrappers_keep_remaining_component_dispositions() {
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&declarations);
     let mut analysis = owned_analysis(&analysis_type_index);
     analysis.roots[0].as_mut().unwrap().multiplicity = terminal_psi::StructuralMultiplicity::Linear;
-    analysis.dispositions.fill(None);
-    prepare_disposition(
-        &declarations,
-        None,
-        id(1),
-        analysis.dispositions.as_dense_mut(),
-        &mut vec![permissions::DispositionState::default(); declarations.len()],
-    )
-    .unwrap();
+    analysis.dispositions = prepared_dispositions(&declarations);
     assert!(
         analysis.dispose(id(1), partitioned, 8).is_err(),
         "partitioning the parent cannot silently consume an intact linear child"
@@ -2540,48 +2430,25 @@ fn a_qualification_belongs_to_the_reference_backing_only_after_dereference() {
 
 #[test]
 fn nominal_reference_components_end_only_after_the_wrapper_is_decomposed() {
-    use terminal_psi::{Operation, OperationKind, OperationResult, TerminalIdentityIndex};
-
     let mut types = reconvergence_types();
-    types[0].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
-        declaration: terminal_psi::NominalDeclarationIdentity::new(types[0].identity),
-        cleanup_machine: Some(id(9)),
-        authorized_consumers: vec![id(9)],
-    });
+    types[0].nominal_cleanup = Some(nominal_cleanup_selection(types[0].identity, 9));
     types[1].shape = StructuralTypeShape::Reference {
         referent: id(3),
         access: StructuralAccess::MutableBorrow,
     };
     let place = id(1);
     let at = (id(1), 0);
-    let release = Operation::unsuspended(
-        id(1),
-        OperationResult::Unit,
-        OperationKind::ReleaseReference {
-            source: place,
-            path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))],
-        },
-    );
+    let release = release_reference_operation(1, place, vec![field_segment(1)]);
     let candidates = crate::reference_ends::Candidates::from([(
         at,
         vec![crate::reference_ends::Candidate {
-            argument: StructuralArgument {
-                place,
-                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))].into(),
-                access: StructuralAccess::Owned,
-            },
+            argument: field_argument(1),
         }],
     )]);
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
     analysis.reference_candidates = Some(&candidates);
-    let mut state = WorkState {
-        erased_sources: Default::default(),
-        regions: vec![RegionHandle::WHOLE_AVAILABLE],
-        active: vec![place],
-        claims: Default::default(),
-        residents: Default::default(),
-    };
+    let mut state = single_available_work_state(place);
     let before = state.clone();
     analysis
         .end_references(&mut state, at, Site::Operation(release.id))
@@ -2591,13 +2458,10 @@ fn nominal_reference_components_end_only_after_the_wrapper_is_decomposed() {
         "automatic release must retain the intact wrapper"
     );
     assert!(analysis.plan.reference_ends.is_empty());
-    assert!(matches!(
+    assert_violation(
         analysis.operation(&mut state, &release, true),
-        Err(Error::Violation {
-            detail: "reference release crosses an intact nominal wrapper",
-            ..
-        })
-    ));
+        "reference release crosses an intact nominal wrapper",
+    );
     assert_eq!(
         state, before,
         "forged explicit release must not vacate a field"
@@ -2626,20 +2490,14 @@ fn a_reference_observation_needs_its_descriptor_without_owning_its_backing() {
 
     let mut types = reconvergence_types();
     types[0].shape = StructuralTypeShape::Reference {
-        referent: StructuralTypeId::new(2).unwrap(),
+        referent: id(2),
         access: StructuralAccess::MutableBorrow,
     };
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
-    let place = PlaceId::new(1).unwrap();
-    let site = Site::Operation(OperationId::new(1).unwrap());
-    let mut state = WorkState {
-        erased_sources: Default::default(),
-        regions: vec![RegionHandle::WHOLE_AVAILABLE],
-        active: vec![place],
-        claims: Default::default(),
-        residents: Default::default(),
-    };
+    let place = id(1);
+    let site = Site::Operation(id(1));
+    let mut state = single_available_work_state(place);
     let mut argument = StructuralArgument {
         place,
         path: vec![
@@ -2687,7 +2545,6 @@ fn a_reference_observation_needs_its_descriptor_without_owning_its_backing() {
 
 #[test]
 fn a_partly_moved_arrival_discards_only_the_nested_remainder_at_a_join() {
-    use terminal_psi::{StructuralPathSegment, TerminalIdentityIndex};
     // One arrival transferred selected.first; the other transferred
     // selected whole. Equalizing their retained owner must discard only
     // selected.second, leaving the sibling subtree and moved value alone.
@@ -2701,21 +2558,16 @@ fn a_partly_moved_arrival_discards_only_the_nested_remainder_at_a_join() {
     let whole = analysis
         .regions
         .set_static(RegionHandle::WHOLE_AVAILABLE, &[field(1)], false);
-    let place = PlaceId::new(1).unwrap();
+    let place = id(1);
     let actions = analysis
         .equalize(place, partial, whole, 1)
         .expect("the partial arrival has one exact no-code residual");
     assert_eq!(
         actions,
-        [TerminalAffineCleanupAction::DiscardResidual(
-            terminal_psi::StructuralAffineDiscard {
-                place,
-                path: vec![
-                    StructuralPathSegment::Field(TerminalIdentityIndex(1)),
-                    StructuralPathSegment::Field(TerminalIdentityIndex(4)),
-                ],
-                structural_type: StructuralTypeId::new(3).unwrap(),
-            },
+        [discard_residual_action(
+            place,
+            vec![field_segment(1), field_segment(4)],
+            3
         )]
     );
     assert!(analysis.equalize(place, partial, whole, 0).is_err());
@@ -2729,47 +2581,40 @@ fn a_partly_moved_arrival_discards_only_the_nested_remainder_at_a_join() {
 
 #[test]
 fn reconvergence_scopes_keep_reverse_declaration_order_across_regions() {
-    use terminal_psi::{
-        StructuralPathSegment as Path, StructuralTypeShape, TerminalIdentityIndex as Identity,
-    };
+    use terminal_psi::TerminalIdentityIndex as Identity;
     let mut types = reconvergence_types();
-    let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
-        unreachable!()
-    };
+    let fields = record_fields_mut(&mut types[0]);
     let mut third = fields[1].clone();
-    third.id = StructuralFieldId::new(5).unwrap();
+    third.id = id(5);
     fields[0].identity = Identity(9);
     fields[1].identity = Identity(2);
     third.identity = Identity(5);
     fields.push(third);
-    let moved = vec![vec![Path::Field(Identity(9)), Path::Field(Identity(3))]];
+    let moved = vec![vec![field_segment(9), field_segment(3)]];
     let mut scopes: Vec<_> = [9, 2, 5]
-        .map(|identity| vec![Path::Field(Identity(identity))])
+        .map(|identity| vec![field_segment(identity)])
         .into_iter()
         .collect();
     scopes.sort_unstable();
-    let root = StructuralTypeId::new(1).unwrap();
+    let root = id(1);
     let residuals =
         crate::partial_affine_residuals_in_regions(&types, root, &moved, &scopes, 3).unwrap();
     assert_eq!(
         residuals
             .iter()
-            .map(|(path, ty)| (path.clone(), ty.get()))
+            .map(|(path, structural_type)| (path.clone(), structural_type.get()))
             .collect::<Vec<_>>(),
         [
-            (vec![Path::Field(Identity(5))], 2),
-            (vec![Path::Field(Identity(2))], 2),
-            (vec![Path::Field(Identity(9)), Path::Field(Identity(4))], 3),
+            (vec![field_segment(5)], 2),
+            (vec![field_segment(2)], 2),
+            (vec![field_segment(9), field_segment(4)], 3),
         ]
     );
     assert!(crate::partial_affine_residuals_in_regions(&types, root, &moved, &scopes, 2).is_none());
-    let sibling = vec![vec![Path::Field(Identity(2))]];
+    let sibling = vec![vec![field_segment(2)]];
     assert_eq!(
         crate::partial_affine_residuals_in_regions(&types, root, &moved, &sibling, 1).unwrap(),
-        [(
-            vec![Path::Field(Identity(2))],
-            StructuralTypeId::new(2).unwrap()
-        ),]
+        [(vec![field_segment(2)], id(2)),]
     );
 }
 
@@ -2777,12 +2622,12 @@ fn reconvergence_scopes_keep_reverse_declaration_order_across_regions() {
 fn direct_array_moves_keep_high_indices_and_reverse_order() {
     use terminal_psi::{ArrayExtent, StructuralPathSegment as Path, StructuralTypeShape};
     let mut types = reconvergence_types();
-    let element = StructuralTypeId::new(2).unwrap();
+    let element = id(2);
     types[0].shape = StructuralTypeShape::FixedArray {
         element,
         length: ArrayExtent::Literal(64),
     };
-    let root = StructuralTypeId::new(1).unwrap();
+    let root = id(1);
     let moved = [vec![Path::FixedIndex(1)]];
     let scope = [0, 1, 2, 63].map(|index| vec![Path::FixedIndex(index)]);
     let expected = [63, 2, 0].map(|index| (vec![Path::FixedIndex(index)], element));
@@ -2845,18 +2690,15 @@ fn a_scoped_array_partition_does_not_enumerate_untouched_elements() {
     };
     let mut types = reconvergence_types();
     types[0].shape = StructuralTypeShape::FixedArray {
-        element: StructuralTypeId::new(2).unwrap(),
+        element: id(2),
         length: ArrayExtent::Literal(u64::MAX),
     };
-    let root = StructuralTypeId::new(1).unwrap();
+    let root = id(1);
     let moved = vec![vec![Path::FixedIndex(1), Path::Field(Identity(3))]];
     let selected = vec![vec![Path::FixedIndex(1)]];
     assert_eq!(
         crate::partial_affine_residuals_in_regions(&types, root, &moved, &selected, 1).unwrap(),
-        [(
-            vec![Path::FixedIndex(1), Path::Field(Identity(4))],
-            StructuralTypeId::new(3).unwrap()
-        ),]
+        [(vec![Path::FixedIndex(1), Path::Field(Identity(4))], id(3)),]
     );
     let high_index = u64::MAX - 1;
     let field_at = |index, field| vec![Path::FixedIndex(index), Path::Field(Identity(field))];
@@ -2887,54 +2729,44 @@ fn a_scoped_array_partition_does_not_enumerate_untouched_elements() {
 
 #[test]
 fn vacancy_requires_exact_or_complete_disjoint_coverage() {
-    use terminal_psi::{StructuralPathSegment as Path, TerminalIdentityIndex as Identity};
+    use terminal_psi::StructuralPathSegment as Path;
 
     let types = reconvergence_types();
-    let root = StructuralTypeId::new(1).unwrap();
-    let field_path = |identity| Path::Field(Identity(identity));
+    let root = id(1);
     let vacant = |missing: &[Vec<Path>], region: &[Path]| {
         crate::structural_region_is_vacant(&types, root, missing, region, &|_, _| false)
     };
     let missing = [
-        vec![field_path(1)],
-        vec![field_path(2), field_path(3)],
-        vec![field_path(2), field_path(4)],
+        vec![field_segment(1)],
+        vec![field_segment(2), field_segment(3)],
+        vec![field_segment(2), field_segment(4)],
     ];
     assert!(vacant(&missing, &[]));
     assert!(!vacant(&missing[..2], &[]));
-    assert!(vacant(&missing, &[field_path(1)]));
-    assert!(vacant(&missing, &[field_path(2)]));
-    assert!(!vacant(&missing[..2], &[field_path(2)]));
-    assert!(!vacant(&missing, &[field_path(1), field_path(3)]));
-    assert!(!vacant(&missing, &[field_path(9)]));
-    let overlapping = [Vec::new(), vec![field_path(1)]];
-    assert!(!vacant(&overlapping, &[field_path(1)]));
+    assert!(vacant(&missing, &[field_segment(1)]));
+    assert!(vacant(&missing, &[field_segment(2)]));
+    assert!(!vacant(&missing[..2], &[field_segment(2)]));
+    assert!(!vacant(&missing, &[field_segment(1), field_segment(3)]));
+    assert!(!vacant(&missing, &[field_segment(9)]));
+    let overlapping = [Vec::new(), vec![field_segment(1)]];
+    assert!(!vacant(&overlapping, &[field_segment(1)]));
     assert!(vacant(&overlapping, &[]));
 }
 
 #[test]
 fn nested_vacancy_uses_case_evidence_for_the_receiving_path() {
-    use semantic_vocabulary::StructuralCaseId;
-    use terminal_psi::{
-        StructuralCaseDeclaration, StructuralPathSegment as Path, StructuralTypeShape,
-        TerminalIdentityIndex as Identity,
-    };
+    use terminal_psi::StructuralTypeShape;
     let mut types = reconvergence_types();
-    let selected = StructuralCaseId::new(1).unwrap();
+    let selected = id(1);
     types[1].shape = StructuralTypeShape::Mixed {
         fields: types[1].shape.direct_fields().unwrap().to_vec(),
-        cases: vec![StructuralCaseDeclaration {
-            declaration_identity: Default::default(),
-            id: selected,
-            identity: Identity(10),
-            fields: Vec::new(),
-        }],
+        cases: vec![case_declaration(1, 10, Vec::new())],
     };
-    let root = StructuralTypeId::new(1).unwrap();
-    let region = [Path::Field(Identity(1))];
+    let root = id(1);
+    let region = [field_segment(1)];
     let missing = [
-        vec![Path::Field(Identity(1)), Path::Field(Identity(3))],
-        vec![Path::Field(Identity(1)), Path::Field(Identity(4))],
+        vec![field_segment(1), field_segment(3)],
+        vec![field_segment(1), field_segment(4)],
     ];
     assert!(!crate::structural_region_is_vacant(
         &types,
@@ -2964,83 +2796,52 @@ fn rebuilt_children_cannot_be_erased_as_an_absent_ancestor() {
         .regions
         .set_static(partial, &[field(1), field(3)], true);
     assert!(matches!(
-        analysis.equalize(
-            PlaceId::new(1).unwrap(),
-            partial,
-            RegionHandle::WHOLE_VACANT,
-            2
-        ),
+        analysis.equalize(id(1), partial, RegionHandle::WHOLE_VACANT, 2),
         Err(Error::Unsupported { .. })
     ));
 }
 
 #[test]
 fn a_common_field_scope_does_not_require_or_invent_payload_membership() {
-    use semantic_vocabulary::StructuralCaseId;
     use terminal_psi::{
-        StructuralCaseDeclaration, StructuralPathSegment as Path, StructuralTypeShape,
-        TerminalIdentityIndex as Identity,
+        StructuralPathSegment as Path, StructuralTypeShape, TerminalIdentityIndex as Identity,
     };
     let mut types = reconvergence_types();
     let fields = types[0].shape.direct_fields().unwrap().to_vec();
     let mut second_payload = fields[1].clone();
-    second_payload.id = StructuralFieldId::new(5).unwrap();
+    second_payload.id = id(5);
     second_payload.identity = Identity(5);
     types[0].shape = StructuralTypeShape::Mixed {
         fields: vec![fields[0].clone()],
         cases: vec![
-            StructuralCaseDeclaration {
-                declaration_identity: Default::default(),
-                id: StructuralCaseId::new(1).unwrap(),
-                identity: Identity(10),
-                fields: vec![fields[1].clone()],
-            },
-            StructuralCaseDeclaration {
-                declaration_identity: Default::default(),
-                id: StructuralCaseId::new(2).unwrap(),
-                identity: Identity(11),
-                fields: vec![second_payload],
-            },
+            case_declaration(1, 10, vec![fields[1].clone()]),
+            case_declaration(2, 11, vec![second_payload]),
         ],
     };
-    let root = StructuralTypeId::new(1).unwrap();
-    let common = vec![vec![Path::Field(Identity(1))]];
+    let root = id(1);
+    let common = vec![vec![field_segment(1)]];
     let missing: Vec<Vec<Path>> = Vec::new();
     assert_eq!(
         crate::partial_affine_residuals_in_regions(&types, root, &missing, &common, 1).unwrap(),
-        [(
-            vec![Path::Field(Identity(1))],
-            StructuralTypeId::new(2).unwrap()
-        ),]
+        [(vec![field_segment(1)], id(2))]
     );
-    let payload = vec![vec![
-        Path::Case(StructuralCaseId::new(1).unwrap()),
-        Path::Field(Identity(2)),
-    ]];
+    let payload = vec![vec![case_segment(1), field_segment(2)]];
     assert!(
         crate::partial_affine_residuals_in_regions(&types, root, &missing, &payload, 1).is_none(),
         "a receiving scope does not establish its payload case"
     );
-    let moved = vec![vec![
-        Path::Case(StructuralCaseId::new(1).unwrap()),
-        Path::Field(Identity(2)),
-        Path::Field(Identity(3)),
-    ]];
+    let moved = vec![vec![case_segment(1), field_segment(2), field_segment(3)]];
     assert_eq!(
         crate::partial_affine_residuals_in_regions(&types, root, &moved, &payload, 1).unwrap(),
         [(
-            vec![
-                Path::Case(StructuralCaseId::new(1).unwrap()),
-                Path::Field(Identity(2)),
-                Path::Field(Identity(4))
-            ],
-            StructuralTypeId::new(3).unwrap()
-        ),]
+            vec![case_segment(1), field_segment(2), field_segment(4)],
+            id(3)
+        )]
     );
 
     // Payload and common fields share the same nested record shape.
     // Their cleanup paths must stay distinct and preserve payload-first order.
-    let selected = Path::Case(StructuralCaseId::new(1).unwrap());
+    let selected = case_segment(1);
     let combined_scope = [payload[0].clone(), common[0].clone()];
     let reversed_scope = [common[0].clone(), payload[0].clone()];
     let overlapping_scope = [payload[0].clone(), moved[0].clone()];
@@ -3050,11 +2851,8 @@ fn a_common_field_scope_does_not_require_or_invent_payload_membership() {
             crate::partial_affine_residuals_in_regions(&types, root, &moved, &invalid, 3).is_none()
         );
     }
-    let combined_moves = [
-        moved[0].clone(),
-        vec![Path::Field(Identity(1)), Path::Field(Identity(3))],
-    ];
-    let leaf = StructuralTypeId::new(3).unwrap();
+    let combined_moves = [moved[0].clone(), vec![field_segment(1), field_segment(3)]];
+    let leaf = id(3);
     assert_eq!(
         crate::partial_affine_residuals_in_regions(
             &types,
@@ -3066,35 +2864,22 @@ fn a_common_field_scope_does_not_require_or_invent_payload_membership() {
         .unwrap(),
         [
             (
-                vec![
-                    selected.clone(),
-                    Path::Field(Identity(2)),
-                    Path::Field(Identity(4))
-                ],
+                vec![selected.clone(), field_segment(2), field_segment(4)],
                 leaf
             ),
-            (
-                vec![Path::Field(Identity(1)), Path::Field(Identity(4))],
-                leaf
-            ),
+            (vec![field_segment(1), field_segment(4)], leaf),
         ]
     );
     let repeated = [
         moved[0].clone(),
-        vec![selected, Path::Field(Identity(2)), Path::Field(Identity(4))],
+        vec![selected, field_segment(2), field_segment(4)],
     ];
     assert!(
         crate::partial_affine_residuals_in_regions(&types, root, &repeated, &payload, 0)
             .unwrap()
             .is_empty()
     );
-    let conflicting = [
-        payload[0].clone(),
-        vec![
-            Path::Case(StructuralCaseId::new(2).unwrap()),
-            Path::Field(Identity(5)),
-        ],
-    ];
+    let conflicting = [payload[0].clone(), vec![case_segment(2), field_segment(5)]];
     assert!(crate::partial_affine_residuals(&types, root, &conflicting, 2).is_none());
     // A different case may occupy the same storage even after an exact match.
     assert!(!crate::structural_region_is_vacant(
@@ -3108,33 +2893,23 @@ fn a_common_field_scope_does_not_require_or_invent_payload_membership() {
 
 #[test]
 fn whole_and_nested_field_scopes_preserve_reverse_declaration_order() {
-    use terminal_psi::{
-        StructuralPathSegment as Path, StructuralTypeShape, TerminalIdentityIndex as Identity,
-    };
     let mut types = reconvergence_types();
-    let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
-        unreachable!()
-    };
-    fields.reverse();
-    let root = StructuralTypeId::new(1).unwrap();
-    let field_path = |identity| Path::Field(Identity(identity));
+    record_fields_mut(&mut types[0]).reverse();
+    let root = id(1);
     let selected = [
-        vec![field_path(1)],
-        vec![field_path(2), field_path(3)],
-        vec![field_path(2), field_path(4)],
+        vec![field_segment(1)],
+        vec![field_segment(2), field_segment(3)],
+        vec![field_segment(2), field_segment(4)],
     ];
-    let moved = [vec![field_path(2), field_path(4)]];
+    let moved = [vec![field_segment(2), field_segment(4)]];
     assert_eq!(
         crate::partial_affine_residuals_in_regions(&types, root, &moved, &selected, 2).unwrap(),
-        [
-            (selected[0].clone(), StructuralTypeId::new(2).unwrap()),
-            (selected[1].clone(), StructuralTypeId::new(3).unwrap()),
-        ]
+        [(selected[0].clone(), id(2)), (selected[1].clone(), id(3)),]
     );
     assert!(
         crate::partial_affine_residuals_in_regions(&types, root, &moved, &selected, 1).is_none()
     );
-    let whole = [vec![field_path(1)], vec![field_path(2)]];
+    let whole = [vec![field_segment(1)], vec![field_segment(2)]];
     assert!(
         crate::partial_affine_residuals_in_regions(&types, root, &whole, &selected, 0)
             .unwrap()
@@ -3146,15 +2921,12 @@ fn whole_and_nested_field_scopes_preserve_reverse_declaration_order() {
 fn scoped_cleanup_does_not_inspect_an_unrequested_erased_field() {
     use terminal_psi::{
         BindingRelevance, StructuralFieldDeclaration, StructuralFieldType,
-        StructuralPathSegment as Path, StructuralTypeShape, TerminalIdentityIndex as Identity,
+        StructuralPathSegment as Path, TerminalIdentityIndex as Identity,
     };
     let mut types = reconvergence_types();
-    let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
-        unreachable!()
-    };
-    fields.push(StructuralFieldDeclaration {
+    record_fields_mut(&mut types[0]).push(StructuralFieldDeclaration {
         declaration_identity: Default::default(),
-        id: StructuralFieldId::new(5).unwrap(),
+        id: id(5),
         identity: Identity(50),
         relevance: BindingRelevance::Erased,
         field_type: StructuralFieldType::Erased {
@@ -3164,7 +2936,7 @@ fn scoped_cleanup_does_not_inspect_an_unrequested_erased_field() {
         storage: None,
         inline_carrier: None,
     });
-    let root = StructuralTypeId::new(1).unwrap();
+    let root = id(1);
     let moved = vec![vec![Path::Field(Identity(1)), Path::Field(Identity(3))]];
     let selected = vec![vec![Path::Field(Identity(1))]];
     assert_eq!(
@@ -3172,7 +2944,7 @@ fn scoped_cleanup_does_not_inspect_an_unrequested_erased_field() {
             .expect("an unrelated erased field is outside the cleanup scope"),
         [(
             vec![Path::Field(Identity(1)), Path::Field(Identity(4))],
-            StructuralTypeId::new(3).unwrap()
+            id(3)
         ),]
     );
     let erased = vec![vec![Path::Field(Identity(50))]];
@@ -3199,13 +2971,14 @@ fn a_bundle_checks_type_permissions_on_first_use_and_refuses_as_a_walk_alone() {
     let mut types = reconvergence_types();
     // A copyable parent whose fields hold affine records.
     types[0].multiplicity = terminal_psi::StructuralMultiplicity::Unrestricted;
-    let mut module = terminal_psi::TerminalModule::for_entry(id(1));
-    module.types.structural_types = types.to_vec();
-    module.machines = vec![transferring(
-        &[id(3)],
-        &[id(3)],
-        vec![StructuralArgument::whole(id(1), StructuralAccess::Owned)],
-    )];
+    let mut module = single_machine_module(
+        &types,
+        transferring(
+            &[id(3)],
+            &[id(3)],
+            vec![StructuralArgument::whole(id(1), StructuralAccess::Owned)],
+        ),
+    );
     let analyses = crate::ModuleAnalyses::new(&module).unwrap();
     assert!(analyses.type_permissions.get().is_none());
     let alone = MachineAffine::new(&module, id(1))
@@ -3297,9 +3070,7 @@ fn one_walk_with_claims_answers_verify_and_verify_claims_alone() {
     let mut outcomes = Vec::new();
     let mut stops = Vec::new();
     for (types, machine) in cases {
-        let mut module = terminal_psi::TerminalModule::for_entry(id(1));
-        module.types.structural_types = types.to_vec();
-        module.machines = vec![machine];
+        let module = single_machine_module(&types, machine);
         let walks = MachineAffine::new(&module, id(1)).unwrap();
         let machine = &module.machines[0];
         let types = &module.types.structural_types;
@@ -3336,13 +3107,10 @@ fn one_walk_with_claims_answers_verify_and_verify_claims_alone() {
 
 #[test]
 fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
-    use semantic_vocabulary::{StructuralCaseId, StructuralPlaceKind};
     use terminal_psi::{
-        Block, BoundaryParameterKind, MachineContract, Operation, OperationKind, OperationResult,
-        StructuralCaseDeclaration, StructuralCaseSuccessorEdge, StructuralMultiplicity,
-        StructuralOperationResult, StructuralParameterDeclaration, StructuralPlaceDeclaration,
-        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex as Identity,
-        TerminalModule, Terminator,
+        Block, BoundaryParameterKind, MachineContract, Operation, OperationKind,
+        StructuralMultiplicity, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityIndex as Identity, Terminator,
     };
 
     let base = reconvergence_types()[2].clone();
@@ -3351,18 +3119,8 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
         identity: Identity(1),
         shape: StructuralTypeShape::Sum {
             cases: vec![
-                StructuralCaseDeclaration {
-                    declaration_identity: Default::default(),
-                    id: StructuralCaseId::new(1).unwrap(),
-                    identity: Identity(10),
-                    fields: Vec::new(),
-                },
-                StructuralCaseDeclaration {
-                    declaration_identity: Default::default(),
-                    id: StructuralCaseId::new(2).unwrap(),
-                    identity: Identity(11),
-                    fields: Vec::new(),
-                },
+                case_declaration(1, 10, Vec::new()),
+                case_declaration(2, 11, Vec::new()),
             ],
         },
         ..base.clone()
@@ -3373,17 +3131,6 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
         ..base
     };
 
-    let param = |place, position, structural_type, access| StructuralParameterDeclaration {
-        place,
-        position,
-        structural_type,
-        multiplicity: StructuralMultiplicity::Affine,
-        access,
-        qualifications: Vec::new().into(),
-        projected_qualifications: Vec::new().into(),
-        additional_input_qualifications: Vec::new().into(),
-    };
-
     // Block 1 jumps to Block 2 without mentioning `value` (place 2).
     // Block 2's only use of `value` is forwarding it on Case 1 of a StructuralCase
     // terminator to Block 3; Case 2 goes to Block 4 (returns Unit).
@@ -3392,65 +3139,21 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
     let build_machine = |consume_before_jump: bool| {
         let mut contract = MachineContract::empty(id(1));
         contract.structural_parameters = vec![
-            param(id(1), 0, id(1), StructuralAccess::Owned),
-            param(id(2), 1, id(2), StructuralAccess::Owned),
+            affine_parameter(1, 0, 1, StructuralAccess::Owned),
+            affine_parameter(2, 1, 2, StructuralAccess::Owned),
         ];
-        contract.parameter_order = vec![
-            BoundaryParameterKind::Structural,
-            BoundaryParameterKind::Structural,
-        ];
+        contract.parameter_order = vec![BoundaryParameterKind::Structural; 2];
         let mut places = vec![
-            StructuralPlaceDeclaration {
-                id: id(1),
-                kind: StructuralPlaceKind::Parameter { position: 0 },
-            },
-            StructuralPlaceDeclaration {
-                id: id(2),
-                kind: StructuralPlaceKind::Parameter { position: 1 },
-            },
-            StructuralPlaceDeclaration {
-                id: id(3),
-                kind: StructuralPlaceKind::BlockParameter {
-                    block: id(3),
-                    position: 0,
-                },
-            },
+            parameter_place(1, 0),
+            parameter_place(2, 1),
+            block_parameter_place(3, 3, 0),
         ];
-        let mut block1 = Block::plain(
-            id(1),
-            Vec::new(),
-            Terminator::Jump {
-                edge: id(1),
-                target: id(2),
-                arguments: Vec::new().into(),
-                erased_arguments: Vec::new().into(),
-                erased_proof_arguments: Vec::new().into(),
-                structural_arguments: Vec::new().into(),
-                cleanup_actions: Vec::new().into(),
-            },
-        );
+        let mut block1 = Block::plain(id(1), Vec::new(), jump_terminator(1, 2, Vec::new()));
         if consume_before_jump {
-            places.push(StructuralPlaceDeclaration {
-                id: id(4),
-                kind: StructuralPlaceKind::OperationResult {
-                    producer: id(1),
-                    structural_type: id(2),
-                },
-            });
+            places.push(operation_result_place(4, 1, id(2)));
             block1.operations.push(Operation::unsuspended(
                 id(1),
-                OperationResult::Structural(terminal_psi::SlabItem::new(
-                    StructuralOperationResult {
-                        place: id(4),
-                        structural_type: id(2),
-                        multiplicity: StructuralMultiplicity::Affine,
-                        qualifications: Vec::new().into(),
-                        projected_qualifications: Vec::new().into(),
-                        additional_input_qualifications: Vec::new().into(),
-                        qualification_establishments: Vec::new().into(),
-                        claims: Vec::new().into(),
-                    },
-                )),
+                structural_operation_result(4, id(2), StructuralMultiplicity::Affine, Vec::new()),
                 OperationKind::MoveStructuralValue {
                     source: StructuralArgument::whole(id(2), StructuralAccess::Owned),
                 },
@@ -3463,64 +3166,24 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
                 source: id(1),
                 path: Vec::new(),
                 cases: vec![
-                    StructuralCaseSuccessorEdge {
-                        edge: id(2),
-                        target: id(3),
-                        case: StructuralCaseId::new(1).unwrap(),
-                        payload_fields: Vec::new(),
-                        structural_arguments: vec![StructuralArgument::whole(
-                            id(2),
-                            StructuralAccess::Owned,
-                        )],
-                        cleanup_actions: Vec::new().into(),
-                    },
-                    StructuralCaseSuccessorEdge {
-                        edge: id(3),
-                        target: id(4),
-                        case: StructuralCaseId::new(2).unwrap(),
-                        payload_fields: Vec::new(),
-                        structural_arguments: Vec::new(),
-                        cleanup_actions: Vec::new().into(),
-                    },
+                    case_successor_edge(
+                        2,
+                        3,
+                        1,
+                        vec![StructuralArgument::whole(id(2), StructuralAccess::Owned)],
+                    ),
+                    case_successor_edge(3, 4, 2, Vec::new()),
                 ],
             },
         );
-        let mut block3 = Block::plain(
-            id(3),
-            Vec::new(),
-            Terminator::ReturnUnit {
-                edge: id(4),
-                cleanup_actions: Vec::new().into(),
-            },
-        );
-        block3.structural_parameters = vec![param(id(3), 0, id(2), StructuralAccess::Owned)].into();
-        let block4 = Block::plain(
-            id(4),
-            Vec::new(),
-            Terminator::ReturnUnit {
-                edge: id(5),
-                cleanup_actions: Vec::new().into(),
-            },
-        );
-        let mut module = TerminalModule::for_entry(id(1));
-        module.types.structural_types = vec![sum_type.clone(), value_type.clone()];
-        module.machines = vec![TerminalMachine {
-            assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
-            assembly_verbatim: false,
-            id: id(1),
-            attachment: None,
-            ranked_scc: None,
-            contract,
-            structural_places: places.into(),
-            call_formations: Default::default(),
-            block_entry_claims: Default::default(),
-            loan_completions: Default::default(),
-            content_identity_reshuffles: Default::default(),
-            content_partition_compositions: Default::default(),
-            entry: id(1),
-            blocks: vec![block1, block2, block3, block4].into(),
-        }];
-        module
+        let mut block3 = Block::plain(id(3), Vec::new(), plain_return_unit(4));
+        block3.structural_parameters =
+            vec![affine_parameter(3, 0, 2, StructuralAccess::Owned)].into();
+        let block4 = Block::plain(id(4), Vec::new(), plain_return_unit(5));
+        single_machine_module(
+            &[sum_type.clone(), value_type.clone()],
+            plain_machine(contract, places, vec![block1, block2, block3, block4]),
+        )
     };
 
     // Positive twin: `value` (place 2) survives edge 1 untouched, transfers on
@@ -3532,32 +3195,17 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
         "unexpected unavailable: {:?}",
         planned.unavailable
     );
-    let edge1_cleanup = planned
-        .cleanup
-        .iter()
-        .find(|(edge, _)| *edge == id(1))
-        .map(|(_, actions)| actions.as_slice())
-        .unwrap_or(&[]);
+    let edge1_cleanup = edge_cleanup_actions(&planned, 1);
     assert!(
         edge1_cleanup.is_empty(),
         "edge 1 must not dispose place 2 before StructuralCase forwards it: {edge1_cleanup:?}"
     );
-    let edge2_cleanup = planned
-        .cleanup
-        .iter()
-        .find(|(edge, _)| *edge == id(2))
-        .map(|(_, actions)| actions.as_slice())
-        .unwrap_or(&[]);
+    let edge2_cleanup = edge_cleanup_actions(&planned, 2);
     assert!(
         !edge2_cleanup.iter().any(|action| action.place() == id(2)),
         "Case 1 transfers place 2 rather than disposing it: {edge2_cleanup:?}"
     );
-    let edge3_cleanup = planned
-        .cleanup
-        .iter()
-        .find(|(edge, _)| *edge == id(3))
-        .map(|(_, actions)| actions.as_slice())
-        .unwrap_or(&[]);
+    let edge3_cleanup = edge_cleanup_actions(&planned, 3);
     assert!(
         edge3_cleanup.iter().any(|action| action.place() == id(2)),
         "Case 2 must dispose place 2 when it does not forward it: {edge3_cleanup:?}"
@@ -3580,12 +3228,9 @@ fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
 
 #[test]
 fn structural_case_arm_keeps_forwarded_borrowed_address_live() {
-    use semantic_vocabulary::{StructuralCaseId, StructuralPlaceKind};
     use terminal_psi::{
-        Block, BoundaryParameterKind, MachineContract, StructuralCaseDeclaration,
-        StructuralCaseSuccessorEdge, StructuralParameterDeclaration, StructuralPlaceDeclaration,
-        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex as Identity,
-        Terminator,
+        Block, BoundaryParameterKind, MachineContract, StructuralTypeDeclaration,
+        StructuralTypeShape, TerminalIdentityIndex as Identity, Terminator,
     };
 
     let base = reconvergence_types()[2].clone();
@@ -3593,12 +3238,7 @@ fn structural_case_arm_keeps_forwarded_borrowed_address_live() {
         id: id(1),
         identity: Identity(1),
         shape: StructuralTypeShape::Sum {
-            cases: vec![StructuralCaseDeclaration {
-                declaration_identity: Default::default(),
-                id: StructuralCaseId::new(1).unwrap(),
-                identity: Identity(10),
-                fields: Vec::new(),
-            }],
+            cases: vec![case_declaration(1, 10, Vec::new())],
         },
         ..base.clone()
     };
@@ -3607,42 +3247,24 @@ fn structural_case_arm_keeps_forwarded_borrowed_address_live() {
         identity: Identity(2),
         ..base
     };
-    let param = |place, position, structural_type, access| StructuralParameterDeclaration {
-        place,
-        position,
-        structural_type,
-        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-        access,
-        qualifications: Vec::new().into(),
-        projected_qualifications: Vec::new().into(),
-        additional_input_qualifications: Vec::new().into(),
-    };
 
     let mut contract = MachineContract::empty(id(1));
     contract.structural_parameters = vec![
-        param(id(1), 0, id(1), StructuralAccess::Owned),
-        param(id(2), 1, id(2), StructuralAccess::MutableBorrow),
+        affine_parameter(1, 0, 1, StructuralAccess::Owned),
+        affine_parameter(2, 1, 2, StructuralAccess::MutableBorrow),
     ];
-    contract.parameter_order = vec![
-        BoundaryParameterKind::Structural,
-        BoundaryParameterKind::Structural,
-    ];
+    contract.parameter_order = vec![BoundaryParameterKind::Structural; 2];
     let block1 = Block::plain(
         id(1),
         Vec::new(),
-        Terminator::Jump {
-            edge: id(1),
-            target: id(2),
-            arguments: Vec::new().into(),
-            erased_arguments: Vec::new().into(),
-            erased_proof_arguments: Vec::new().into(),
-            structural_arguments: vec![StructuralArgument::whole(
+        jump_terminator(
+            1,
+            2,
+            vec![StructuralArgument::whole(
                 id(2),
                 StructuralAccess::MutableBorrow,
-            )]
-            .into(),
-            cleanup_actions: Vec::new().into(),
-        },
+            )],
+        ),
     );
     let mut block2 = Block::plain(
         id(2),
@@ -3650,71 +3272,32 @@ fn structural_case_arm_keeps_forwarded_borrowed_address_live() {
         Terminator::StructuralCase {
             source: id(1),
             path: Vec::new(),
-            cases: vec![StructuralCaseSuccessorEdge {
-                edge: id(2),
-                target: id(3),
-                case: StructuralCaseId::new(1).unwrap(),
-                payload_fields: Vec::new(),
-                structural_arguments: vec![StructuralArgument::whole(
+            cases: vec![case_successor_edge(
+                2,
+                3,
+                1,
+                vec![StructuralArgument::whole(
                     id(3),
                     StructuralAccess::MutableBorrow,
                 )],
-                cleanup_actions: Vec::new().into(),
-            }],
+            )],
         },
     );
     block2.structural_parameters =
-        vec![param(id(3), 0, id(2), StructuralAccess::MutableBorrow)].into();
-    let mut block3 = Block::plain(
-        id(3),
-        Vec::new(),
-        Terminator::ReturnUnit {
-            edge: id(3),
-            cleanup_actions: Vec::new().into(),
-        },
-    );
+        vec![affine_parameter(3, 0, 2, StructuralAccess::MutableBorrow)].into();
+    let mut block3 = Block::plain(id(3), Vec::new(), plain_return_unit(3));
     block3.structural_parameters =
-        vec![param(id(4), 0, id(2), StructuralAccess::MutableBorrow)].into();
-    let machine = TerminalMachine {
-        assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
-        assembly_verbatim: false,
-        id: id(1),
-        attachment: None,
-        ranked_scc: None,
+        vec![affine_parameter(4, 0, 2, StructuralAccess::MutableBorrow)].into();
+    let machine = plain_machine(
         contract,
-        structural_places: vec![
-            StructuralPlaceDeclaration {
-                id: id(1),
-                kind: StructuralPlaceKind::Parameter { position: 0 },
-            },
-            StructuralPlaceDeclaration {
-                id: id(2),
-                kind: StructuralPlaceKind::Parameter { position: 1 },
-            },
-            StructuralPlaceDeclaration {
-                id: id(3),
-                kind: StructuralPlaceKind::BlockParameter {
-                    block: id(2),
-                    position: 0,
-                },
-            },
-            StructuralPlaceDeclaration {
-                id: id(4),
-                kind: StructuralPlaceKind::BlockParameter {
-                    block: id(3),
-                    position: 0,
-                },
-            },
-        ]
-        .into(),
-        call_formations: Default::default(),
-        block_entry_claims: Default::default(),
-        loan_completions: Default::default(),
-        content_identity_reshuffles: Default::default(),
-        content_partition_compositions: Default::default(),
-        entry: id(1),
-        blocks: vec![block1, block2, block3].into(),
-    };
+        vec![
+            parameter_place(1, 0),
+            parameter_place(2, 1),
+            block_parameter_place(3, 2, 0),
+            block_parameter_place(4, 3, 0),
+        ],
+        vec![block1, block2, block3],
+    );
     let types = [sum_type, borrowed_type];
     let liveness = borrowed_address_liveness(&machine, &types).unwrap();
     assert!(liveness.is_address_header(id(3)));
@@ -3728,10 +3311,8 @@ fn structural_case_arm_keeps_forwarded_borrowed_address_live() {
 #[test]
 fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post_join_use() {
     use terminal_psi::{
-        Block, BoundaryParameterKind, MachineContract, Operation, OperationKind, OperationResult,
-        StructuralMultiplicity, StructuralParameterDeclaration, StructuralPlaceDeclaration,
-        StructuralTypeShape, SuccessorEdge, TerminalIdentityIndex as Identity, Terminator,
-        ValueDeclaration,
+        Block, BoundaryParameterKind, MachineContract, StructuralMultiplicity, StructuralTypeShape,
+        Terminator,
     };
 
     let mut types = reconvergence_types();
@@ -3744,97 +3325,39 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
     types[2].multiplicity = StructuralMultiplicity::Unrestricted;
 
     let mut contract = MachineContract::empty(id(1));
-    contract.parameters = vec![ValueDeclaration {
-        id: id(1),
-        scalar_type: semantic_vocabulary::ScalarType::Boolean,
-        qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
-    }];
-    contract.structural_parameters = vec![StructuralParameterDeclaration {
-        place: id(1),
-        position: 1,
-        structural_type: id(1),
-        multiplicity: StructuralMultiplicity::Unrestricted,
-        access: StructuralAccess::Owned,
-        qualifications: Vec::new().into(),
-        projected_qualifications: Vec::new().into(),
-        additional_input_qualifications: Vec::new().into(),
-    }];
+    contract.parameters = vec![boolean_value_declaration(1)];
+    contract.structural_parameters = vec![structural_parameter(
+        1,
+        1,
+        1,
+        StructuralMultiplicity::Unrestricted,
+        StructuralAccess::Owned,
+    )];
     contract.parameter_order = vec![
         BoundaryParameterKind::Scalar,
         BoundaryParameterKind::Structural,
     ];
-    let edge = |raw, target| SuccessorEdge {
-        edge: id(raw),
-        target: id(target),
-        arguments: Vec::new().into(),
-        erased_arguments: Vec::new().into(),
-        erased_proof_arguments: Vec::new().into(),
-        structural_arguments: Vec::new().into(),
-        cleanup_actions: Vec::new().into(),
-    };
-    let field_path = vec![StructuralPathSegment::Field(Identity(1))];
+    let field_path = vec![field_segment(1)];
     let block1 = Block::plain(
         id(1),
         Vec::new(),
         Terminator::Conditional {
             condition: id(1),
-            when_true: edge(1, 2).into(),
-            when_false: edge(2, 3).into(),
+            when_true: successor_edge(1, 2, Vec::new()).into(),
+            when_false: successor_edge(2, 3, Vec::new()).into(),
         },
     );
-    let mut block2 = Block::plain(
-        id(2),
-        Vec::new(),
-        Terminator::Jump {
-            edge: id(3),
-            target: id(3),
-            arguments: Vec::new().into(),
-            erased_arguments: Vec::new().into(),
-            erased_proof_arguments: Vec::new().into(),
-            structural_arguments: Vec::new().into(),
-            cleanup_actions: Vec::new().into(),
-        },
-    );
-    block2.operations.push(Operation::unsuspended(
-        id(1),
-        OperationResult::Unit,
-        OperationKind::ReleaseReference {
-            source: id(1),
-            path: field_path.clone(),
-        },
-    ));
-    let block3 = Block::plain(
-        id(3),
-        Vec::new(),
-        Terminator::ReturnUnit {
-            edge: id(4),
-            cleanup_actions: Vec::new().into(),
-        },
-    );
-    let machine = TerminalMachine {
-        assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
-        assembly_verbatim: false,
-        id: id(1),
-        attachment: None,
-        ranked_scc: None,
+    let mut block2 = Block::plain(id(2), Vec::new(), jump_terminator(3, 3, Vec::new()));
+    block2
+        .operations
+        .push(release_reference_operation(1, id(1), field_path.clone()));
+    let block3 = Block::plain(id(3), Vec::new(), plain_return_unit(4));
+    let machine = plain_machine(
         contract,
-        structural_places: vec![StructuralPlaceDeclaration {
-            id: id(1),
-            kind: StructuralPlaceKind::Parameter { position: 1 },
-        }]
-        .into(),
-        call_formations: Default::default(),
-        block_entry_claims: Default::default(),
-        loan_completions: Default::default(),
-        content_identity_reshuffles: Default::default(),
-        content_partition_compositions: Default::default(),
-        entry: id(1),
-        blocks: vec![block1, block2, block3].into(),
-    };
-
-    let mut module = terminal_psi::TerminalModule::for_entry(id(1));
-    module.types.structural_types = types.to_vec();
-    module.machines = vec![machine];
+        vec![parameter_place(1, 1)],
+        vec![block1, block2, block3],
+    );
+    let mut module = single_machine_module(&types, machine);
 
     // Positive: releasing a reference field of an Unrestricted root on one
     // branch reconciles the join frontier when the join does not read it.
@@ -3853,8 +3376,10 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
                     edge: at,
                     cleanup_actions,
                     ..
-                } if at == edge => {
-                    *cleanup_actions = actions.clone().into();
+                } => {
+                    if at == edge {
+                        *cleanup_actions = actions.clone().into();
+                    }
                 }
                 Terminator::Conditional {
                     when_true,
@@ -3868,7 +3393,9 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
                         when_false.cleanup_actions = actions.clone().into();
                     }
                 }
-                _ => {}
+                unexpected => {
+                    panic!("unexpected terminator in join reconciliation test: {unexpected:?}")
+                }
             }
         }
     }
@@ -3876,17 +3403,10 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
 
     // Negative twin: using the released field after the join must still be
     // rejected as unavailable.
-    let post_join_use = OperationId::new(2).unwrap();
+    let post_join_use = id(2);
     module.machines[0].blocks[2]
         .operations
-        .push(Operation::unsuspended(
-            post_join_use,
-            OperationResult::Unit,
-            OperationKind::ReleaseReference {
-                source: id(1),
-                path: field_path,
-            },
-        ));
+        .push(release_reference_operation(2, id(1), field_path));
     let negative = plan_in(&module, id(1))
         .expect("analysis should complete and record the post-join unavailability");
     assert!(
@@ -3906,86 +3426,63 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
 #[test]
 fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
     use terminal_psi::{
-        Block, BoundaryParameterKind, Operation, OperationKind, OperationResult,
-        StructuralMultiplicity, StructuralOperationResult, StructuralPlaceDeclaration,
-        SuccessorEdge, Terminator, ValueDeclaration,
+        Block, BoundaryParameterKind, Operation, OperationKind, StructuralMultiplicity, Terminator,
     };
 
     let mut types = reconvergence_types();
     let value_type = types[2].id;
     types[2].multiplicity = StructuralMultiplicity::Unrestricted;
     let mut machine = transferring(&[], &[], vec![]);
-    machine.contract.parameters.push(ValueDeclaration {
-        id: id(1),
-        scalar_type: semantic_vocabulary::ScalarType::Boolean,
-        qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
-    });
+    machine
+        .contract
+        .parameters
+        .push(boolean_value_declaration(1));
     machine
         .contract
         .parameter_order
         .push(BoundaryParameterKind::Scalar);
     let place = id(1);
-    machine.structural_places.push(StructuralPlaceDeclaration {
-        id: place,
-        kind: StructuralPlaceKind::OperationResult {
-            producer: id(1),
-            structural_type: value_type,
-        },
-    });
-    let edge = |number, target| SuccessorEdge {
-        edge: id(number),
-        target: id(target),
-        arguments: vec![].into(),
-        erased_arguments: vec![].into(),
-        erased_proof_arguments: vec![].into(),
-        structural_arguments: vec![].into(),
-        cleanup_actions: vec![].into(),
-    };
+    machine
+        .structural_places
+        .push(operation_result_place(1, 1, value_type));
     let retire = TerminalAffineCleanupAction::RetireHome(place);
-    let finish = |number| Terminator::ReturnUnit {
-        edge: id(number),
-        cleanup_actions: vec![retire.clone()].into(),
-    };
     machine.blocks = vec![
         Block::plain(
             id(1),
-            vec![],
+            Vec::new(),
             Terminator::Conditional {
                 condition: id(1),
-                when_true: edge(1, 2).into(),
-                when_false: edge(2, 3).into(),
+                when_true: successor_edge(1, 2, Vec::new()).into(),
+                when_false: successor_edge(2, 3, Vec::new()).into(),
             },
         ),
-        Block::plain(id(2), vec![], finish(3)),
-        Block::plain(id(3), vec![], finish(4)),
+        Block::plain(
+            id(2),
+            Vec::new(),
+            return_unit_terminator(3, vec![retire.clone()]),
+        ),
+        Block::plain(
+            id(3),
+            Vec::new(),
+            return_unit_terminator(4, vec![retire.clone()]),
+        ),
     ]
     .into();
     machine.blocks[1].operations.push(Operation::unsuspended(
         id(1),
-        OperationResult::Structural(terminal_psi::SlabItem::new(StructuralOperationResult {
-            place,
-            structural_type: value_type,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: vec![].into(),
-            projected_qualifications: vec![].into(),
-            additional_input_qualifications: vec![].into(),
-            qualification_establishments: vec![].into(),
-            claims: vec![].into(),
-        })),
-        OperationKind::EstablishRecord { fields: vec![] },
+        structural_operation_result(
+            1,
+            value_type,
+            StructuralMultiplicity::Unrestricted,
+            Vec::new(),
+        ),
+        OperationKind::EstablishRecord { fields: Vec::new() },
     ));
 
     let planned = plan(&machine, &types).unwrap();
     assert!(planned.scheduled_roots.contains(place));
-    let actions = |edge| {
-        planned
-            .cleanup
-            .iter()
-            .find(|(at, _)| *at == id(edge))
-            .map_or(&[][..], |(_, actions)| actions.as_slice())
-    };
-    assert_eq!(actions(3), &[retire]);
-    assert!(actions(4).is_empty());
+    assert_eq!(edge_cleanup_actions(&planned, 3), &[retire]);
+    assert!(edge_cleanup_actions(&planned, 4).is_empty());
     assert!(verify(&machine, &types).is_err());
     let (_, skipped_cleanup) = machine.blocks[2]
         .terminator
@@ -4044,19 +3541,13 @@ fn cleanup_checks_every_root_before_reporting_an_edge_mismatch() {
 #[test]
 fn qualified_root_allows_whole_nominal_cleanup_but_refuses_component_cleanup() {
     let mut types = reconvergence_types();
-    types[0].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
-        declaration: terminal_psi::NominalDeclarationIdentity::new(types[0].identity),
-        cleanup_machine: Some(id(9)),
-        authorized_consumers: vec![id(9)],
-    });
+    types[0].nominal_cleanup = Some(nominal_cleanup_selection(types[0].identity, 9));
     types[0].no_code_affine_cleanup = false;
     types[0].descriptor_cleanup = false;
 
-    let mut module = terminal_psi::TerminalModule::for_entry(id(1));
-    module.types.structural_types = types.to_vec();
-    let mut cleanup = transferring(&[id(1)], &[], vec![]);
+    let mut cleanup = transferring(&[id(1)], &[], Vec::new());
     cleanup.id = id(9);
-    module.machines.push(cleanup);
+    let module = single_machine_module(&types, cleanup);
 
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
@@ -4099,16 +3590,7 @@ fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_ref
 
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
-    analysis.dispositions = permissions::DispositionTable::from_dense(vec![Some(
-        prepare_disposition(
-            &types,
-            None,
-            id(1),
-            &mut vec![None; types.len()],
-            &mut vec![permissions::DispositionState::default(); types.len()],
-        )
-        .unwrap(),
-    )]);
+    analysis.dispositions = prepared_dispositions(&types);
     assert_eq!(
         analysis
             .dispose(id(1), RegionHandle::WHOLE_AVAILABLE, 2)
@@ -4120,16 +3602,7 @@ fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_ref
     let linear_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut linear = owned_analysis(&linear_type_index);
     linear.roots[0].as_mut().unwrap().multiplicity = terminal_psi::StructuralMultiplicity::Linear;
-    linear.dispositions = permissions::DispositionTable::from_dense(vec![Some(
-        prepare_disposition(
-            &types,
-            None,
-            id(1),
-            &mut vec![None; types.len()],
-            &mut vec![permissions::DispositionState::default(); types.len()],
-        )
-        .unwrap(),
-    )]);
+    linear.dispositions = prepared_dispositions(&types);
     assert!(matches!(
         linear.dispose(id(1), RegionHandle::WHOLE_AVAILABLE, 2),
         Err(Error::Unconsumed { .. })
@@ -4137,16 +3610,16 @@ fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_ref
 }
 
 fn prepared_dispositions(types: &[StructuralTypeDeclaration]) -> permissions::DispositionTable<'_> {
-    let mut rows = vec![None; types.len()];
+    let mut table = permissions::DispositionTable::from_dense(vec![None; types.len()]);
     prepare_disposition(
         types,
         None,
         id(1),
-        &mut rows,
+        table.as_dense_mut(),
         &mut vec![permissions::DispositionState::default(); types.len()],
     )
     .unwrap();
-    permissions::DispositionTable::from_dense(rows)
+    table
 }
 
 #[test]
@@ -4157,13 +3630,10 @@ fn trivial_fields_cannot_authorize_discard_of_an_intact_transfer_only_record() {
     let type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&type_index);
     analysis.dispositions = prepared_dispositions(&types);
-    assert!(matches!(
+    assert_violation(
         analysis.dispose(id(1), RegionHandle::WHOLE_AVAILABLE, 4),
-        Err(Error::Violation {
-            detail: "normal edge cannot implicitly dispose storage without an authorized disposition",
-            ..
-        })
-    ));
+        "normal edge cannot implicitly dispose storage without an authorized disposition",
+    );
 }
 
 #[test]
@@ -4184,20 +3654,8 @@ fn affine_type_parameter_component_allows_residual_discard_while_linear_componen
             .dispose(id(1), RegionHandle::WHOLE_AVAILABLE, 4)
             .unwrap(),
         vec![
-            TerminalAffineCleanupAction::DiscardResidual(terminal_psi::StructuralAffineDiscard {
-                place: id(1),
-                path: vec![StructuralPathSegment::Field(
-                    terminal_psi::TerminalIdentityIndex(2),
-                )],
-                structural_type: StructuralTypeId::new(2).unwrap(),
-            }),
-            TerminalAffineCleanupAction::DiscardResidual(terminal_psi::StructuralAffineDiscard {
-                place: id(1),
-                path: vec![StructuralPathSegment::Field(
-                    terminal_psi::TerminalIdentityIndex(1),
-                )],
-                structural_type: StructuralTypeId::new(2).unwrap(),
-            }),
+            discard_residual_action(id(1), vec![field_segment(2)], 2),
+            discard_residual_action(id(1), vec![field_segment(1)], 2),
             TerminalAffineCleanupAction::RetireHome(id(1)),
         ]
     );
@@ -4266,32 +3724,19 @@ fn silent_retirement_preserves_an_erased_source_only_on_every_arrival() {
 #[test]
 fn component_cleanup_transfers_only_the_qualifications_inside_its_owned_subject() {
     let mut types = reconvergence_types();
-    let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
-        unreachable!()
-    };
+    let fields = record_fields_mut(&mut types[0]);
     fields[1].field_type = terminal_psi::StructuralFieldType::Structural(id(3));
     let first = fields[0].identity;
     let payload = types[1].shape.direct_fields().unwrap()[0].clone();
     types[1].shape = StructuralTypeShape::Sum {
-        cases: vec![terminal_psi::StructuralCaseDeclaration {
-            id: id(1),
-            identity: terminal_psi::TerminalIdentityIndex(8),
-            fields: vec![payload],
-            declaration_identity: Default::default(),
-        }],
+        cases: vec![case_declaration(1, 8, vec![payload])],
     };
-    types[1].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
-        declaration: terminal_psi::NominalDeclarationIdentity::new(types[1].identity),
-        cleanup_machine: Some(id(9)),
-        authorized_consumers: vec![id(9)],
-    });
+    types[1].nominal_cleanup = Some(nominal_cleanup_selection(types[1].identity, 9));
     types[1].no_code_affine_cleanup = false;
     types[1].descriptor_cleanup = false;
-    let mut module = terminal_psi::TerminalModule::for_entry(id(1));
     let mut cleanup = transferring(&[id(2)], &[], Vec::new());
     cleanup.id = id(9);
-    module.machines.push(cleanup);
-    module.types.structural_types = types.to_vec();
+    let module = single_machine_module(&types, cleanup);
 
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
@@ -4319,32 +3764,22 @@ fn component_cleanup_transfers_only_the_qualifications_inside_its_owned_subject(
         .unwrap()
         .decomposition
         .protect(Some(vec![Segment::Field(id(2))]));
-    assert!(matches!(
+    assert_violation(
         analysis.dispose(id(1), opened, 2),
-        Err(Error::Violation {
-            detail: "component cleanup cannot settle a surviving qualified field",
-            ..
-        })
-    ));
+        "component cleanup cannot settle a surviving qualified field",
+    );
 }
 
 #[test]
 fn missing_module_handoffs_and_borrowed_window_join_violations_classify_precisely() {
     // 1. Nominal disposition checked without a module is a malformed handoff.
     let mut types = reconvergence_types();
-    types[0].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
-        declaration: terminal_psi::NominalDeclarationIdentity::new(types[0].identity),
-        cleanup_machine: Some(id(9)),
-        authorized_consumers: vec![id(9)],
-    });
+    types[0].nominal_cleanup = Some(nominal_cleanup_selection(types[0].identity, 9));
     let machine = transferring(&[id(1)], &[], Vec::new());
-    assert!(matches!(
+    assert_malformed(
         plan(&machine, &types),
-        Err(Error::Malformed {
-            detail: "nominal disposition requires its exact module",
-            ..
-        })
-    ));
+        "nominal disposition requires its exact module",
+    );
 
     // 2. Checking a fenced call while a borrowed window is open without a module is malformed.
     let plain_types = reconvergence_types();
@@ -4366,55 +3801,20 @@ fn missing_module_handoffs_and_borrowed_window_join_violations_classify_precisel
     ));
 
     // 3. Arrivals that disagree on an open window in borrowed storage violate ownership.md.
-    use terminal_psi::{Block, SuccessorEdge, Terminator};
+    use terminal_psi::{Block, Terminator};
     let mut join_machine = transferring(&[id(1)], &[id(2)], Vec::new());
     join_machine.contract.structural_parameters[0].access = StructuralAccess::MutableBorrow;
     join_machine.contract.structural_parameters[0].multiplicity =
         terminal_psi::StructuralMultiplicity::Unrestricted;
-    let edge = |raw, target, structural_arguments| SuccessorEdge {
-        edge: id(raw),
-        target: id(target),
-        arguments: Vec::new().into(),
-        erased_arguments: Vec::new().into(),
-        erased_proof_arguments: Vec::new().into(),
-        structural_arguments,
-        cleanup_actions: Vec::new().into(),
-    };
     join_machine.blocks[0].terminator = Terminator::Conditional {
         condition: id(1),
-        when_true: edge(
-            1,
-            2,
-            vec![StructuralArgument {
-                place: id(1),
-                path: vec![StructuralPathSegment::Field(
-                    terminal_psi::TerminalIdentityIndex(1),
-                )]
-                .into(),
-                access: StructuralAccess::Owned,
-            }]
-            .into(),
-        )
-        .into(),
-        when_false: edge(2, 3, Vec::new().into()).into(),
+        when_true: successor_edge(1, 2, vec![field_argument(1)]).into(),
+        when_false: successor_edge(2, 3, Vec::new()).into(),
     };
-    join_machine.blocks[1].terminator = Terminator::Jump {
-        edge: id(3),
-        target: id(3),
-        arguments: Vec::new().into(),
-        erased_arguments: Vec::new().into(),
-        erased_proof_arguments: Vec::new().into(),
-        structural_arguments: Vec::new().into(),
-        cleanup_actions: Vec::new().into(),
-    };
-    join_machine.blocks.push(Block::plain(
-        id(3),
-        Vec::new(),
-        Terminator::ReturnUnit {
-            edge: id(4),
-            cleanup_actions: Vec::new().into(),
-        },
-    ));
+    join_machine.blocks[1].terminator = jump_terminator(3, 3, Vec::new());
+    join_machine
+        .blocks
+        .push(Block::plain(id(3), Vec::new(), plain_return_unit(4)));
     let joined = plan(&join_machine, &plain_types);
     assert!(
         matches!(
@@ -4432,14 +3832,7 @@ fn missing_module_handoffs_and_borrowed_window_join_violations_classify_precisel
 fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
     use terminal_psi::{Operation, OperationKind, OperationResult, TerminalModule};
 
-    let make_op = |raw, kind| Operation {
-        id: id(raw),
-        kind,
-        result: OperationResult::Unit,
-        required_contract: None,
-        static_reach_binding: None,
-        suspension_crossing: None,
-    };
+    let make_operation = |raw, kind| Operation::unsuspended(id(raw), OperationResult::Unit, kind);
 
     let types = reconvergence_types();
     let mut module = TerminalModule::declarations();
@@ -4454,53 +3847,37 @@ fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
     analysis.body = Some(&module.machines[0]);
     let mut state = WorkState::default();
     state.regions.push(RegionHandle::WHOLE_AVAILABLE);
-    let borrowed_decompose = make_op(
+    let borrowed_decompose = make_operation(
         10,
         OperationKind::DecomposeStructuralValue {
-            subject: StructuralArgument {
-                place: id(1),
-                path: Vec::new().into(),
-                access: StructuralAccess::MutableBorrow,
-            },
+            subject: StructuralArgument::whole(id(1), StructuralAccess::MutableBorrow),
         },
     );
-    assert!(matches!(
+    assert_violation(
         analysis.operation(&mut state, &borrowed_decompose, true),
-        Err(Error::Violation {
-            detail: "nominal decomposition requires owned storage without a borrow crossing",
-            ..
-        })
-    ));
+        "nominal decomposition requires owned storage without a borrow crossing",
+    );
 
     // 2. Decomposing an already-moved (vacated) owned value rejects as Violation.
-    let mut moved_state = WorkState::default();
-    moved_state.regions.push(RegionHandle::WHOLE_VACANT);
-    let owned_decompose = make_op(
+    let mut moved_state = work_state_with(vec![RegionHandle::WHOLE_VACANT], Vec::new());
+    let owned_decompose = make_operation(
         11,
         OperationKind::DecomposeStructuralValue {
-            subject: StructuralArgument {
-                place: id(1),
-                path: Vec::new().into(),
-                access: StructuralAccess::Owned,
-            },
+            subject: StructuralArgument::whole(id(1), StructuralAccess::Owned),
         },
     );
-    assert!(matches!(
+    assert_violation(
         analysis.operation(&mut moved_state, &owned_decompose, true),
-        Err(Error::Violation {
-            detail: "decomposition source is not a complete live value",
-            ..
-        })
-    ));
+        "decomposition source is not a complete live value",
+    );
 
     // 3. MoveStructuralField on a shared (non-owned, non-exclusive) tracked root rejects as Violation.
     let shared_analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut shared_analysis = owned_analysis(&shared_analysis_type_index);
     shared_analysis.roots[0].as_mut().unwrap().owned = false;
     shared_analysis.roots[0].as_mut().unwrap().exclusive = false;
-    let mut shared_state = WorkState::default();
-    shared_state.regions.push(RegionHandle::WHOLE_AVAILABLE);
-    let move_field = make_op(
+    let mut shared_state = work_state_with(vec![RegionHandle::WHOLE_AVAILABLE], Vec::new());
+    let move_field = make_operation(
         12,
         OperationKind::MoveStructuralField {
             source: id(1),
@@ -4508,29 +3885,20 @@ fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
             field: None,
         },
     );
-    assert!(matches!(
+    assert_violation(
         shared_analysis.operation(&mut shared_state, &move_field, true),
-        Err(Error::Violation {
-            detail: "a borrowed move requires its incoming mutable loan",
-            ..
-        })
-    ));
+        "a borrowed move requires its incoming mutable loan",
+    );
 
     // 4. MoveStructuralField on an owned root without a Referent crossing is Malformed.
-    let mut owned_window_state = WorkState::default();
-    owned_window_state
-        .regions
-        .push(RegionHandle::WHOLE_AVAILABLE);
-    assert!(matches!(
+    let mut owned_window_state = work_state_with(vec![RegionHandle::WHOLE_AVAILABLE], Vec::new());
+    assert_malformed(
         analysis.operation(&mut owned_window_state, &move_field, true),
-        Err(Error::Malformed {
-            detail: "an owned storage window requires an exclusive reference crossing",
-            ..
-        })
-    ));
+        "an owned storage window requires an exclusive reference crossing",
+    );
 
     // 5. MoveStructuralField with a Referent path on an undeclared place is Malformed.
-    let missing_carrier_move = make_op(
+    let missing_carrier_move = make_operation(
         13,
         OperationKind::MoveStructuralField {
             source: id(99),
@@ -4538,22 +3906,16 @@ fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
             field: None,
         },
     );
-    assert!(matches!(
+    assert_malformed(
         analysis.operation(&mut owned_window_state, &missing_carrier_move, true),
-        Err(Error::Malformed {
-            detail: "a borrowed extraction has no reference carrier type",
-            ..
-        })
-    ));
+        "a borrowed extraction has no reference carrier type",
+    );
 
     // 6. dispose_components with an absent nominal cleanup target is Malformed.
     let mut cleanup_types = types.clone();
     cleanup_types[0].no_code_affine_cleanup = false;
-    cleanup_types[0].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
-        declaration: terminal_psi::NominalDeclarationIdentity::new(cleanup_types[0].identity),
-        cleanup_machine: Some(id(99)),
-        authorized_consumers: vec![id(99)],
-    });
+    cleanup_types[0].nominal_cleanup =
+        Some(nominal_cleanup_selection(cleanup_types[0].identity, 99));
     let mut cleanup_module = TerminalModule::declarations();
     cleanup_module.types.structural_types = cleanup_types.to_vec();
     cleanup_module.machines.push(machine);
@@ -4562,20 +3924,17 @@ fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
     let mut cleanup_analysis = owned_analysis(&cleanup_analysis_type_index);
     cleanup_analysis.module = Some(&cleanup_module);
     let mut actions = Vec::new();
-    assert!(matches!(
+    assert_malformed(
         cleanup_analysis.dispose_components(
             id(1),
             id(1),
             RegionHandle::WHOLE_AVAILABLE,
             Vec::new(),
             4,
-            &mut actions
+            &mut actions,
         ),
-        Err(Error::Malformed {
-            detail: "owned cleanup target is absent",
-            ..
-        })
-    ));
+        "owned cleanup target is absent",
+    );
 }
 
 #[test]
@@ -4601,31 +3960,25 @@ fn claim_custody_splits_open_vacancies_and_stable_discards_classify_as_violation
         path: vec![StructuralPathSegment::Field(field_one)].into(),
         access: StructuralAccess::Owned,
     };
-    assert!(matches!(
+    assert_violation(
         flow.successor(&mut state, &machine, id(2), &[sub_field]),
-        Err(Error::Violation {
-            detail: "a projected move would split an intrinsic logical claim",
-            ..
-        })
-    ));
+        "a projected move would split an intrinsic logical claim",
+    );
 
     // 2. Stable Read targeting a local field holding a resident claim -> Violation.
-    let boundary_op = Operation {
-        id: id(20),
-        kind: OperationKind::BoundaryCall {
+    let boundary_op = Operation::unsuspended(
+        id(20),
+        OperationResult::Unit,
+        OperationKind::BoundaryCall {
             boundary: id(1),
             arguments: Vec::new().into(),
             structural_arguments: Vec::new().into(),
             completion_receipts: Vec::new().into(),
             requirement_obligations: Vec::new().into(),
         },
-        result: OperationResult::Unit,
-        required_contract: None,
-        static_reach_binding: None,
-        suspension_crossing: None,
-    };
+    );
     let whole_local = StructuralArgument::whole(id(1), StructuralAccess::Owned);
-    assert!(matches!(
+    assert_violation(
         flow.placed(
             &mut state,
             &boundary_op,
@@ -4637,11 +3990,8 @@ fn claim_custody_splits_open_vacancies_and_stable_discards_classify_as_violation
             },
             true,
         ),
-        Err(Error::Violation {
-            detail: "stable access would copy or discard a resident logical claim",
-            ..
-        })
-    ));
+        "stable access would copy or discard a resident logical claim",
+    );
 
     // 3. Runtime-indexed stable Take inside an array field whose enclosing record owns an
     //    intrinsic logical claim -> Violation.
@@ -4657,27 +4007,25 @@ fn claim_custody_splits_open_vacancies_and_stable_discards_classify_as_violation
         .into(),
         access: StructuralAccess::Owned,
     };
-    assert!(matches!(
+    let indexed_custody = claims::FieldCustody::Local {
+        resident: &indexed_argument,
+        incoming: false,
+        indexed: Some(claims::IndexedField {
+            length: 1,
+            structural_type: id(2),
+            multiplicity: terminal_psi::StructuralMultiplicity::Linear,
+        }),
+    };
+    assert_violation(
         flow.placed(
             &mut state,
             &boundary_op,
             TerminalAccessorKind::Take,
-            claims::FieldCustody::Local {
-                resident: &indexed_argument,
-                incoming: false,
-                indexed: Some(claims::IndexedField {
-                    length: 1,
-                    structural_type: id(2),
-                    multiplicity: terminal_psi::StructuralMultiplicity::Linear,
-                }),
-            },
+            indexed_custody,
             true,
         ),
-        Err(Error::Violation {
-            detail: "a runtime-indexed transfer would split an intrinsic logical claim",
-            ..
-        })
-    ));
+        "a runtime-indexed transfer would split an intrinsic logical claim",
+    );
 
     // 4. Opening a runtime-indexed vacancy on an unsplit array and returning normally -> Violation.
     let mut array_types = transfer_only_types(true);
@@ -4687,18 +4035,12 @@ fn claim_custody_splits_open_vacancies_and_stable_discards_classify_as_violation
         length: terminal_psi::ArrayExtent::Literal(2),
     };
     let mut take_op = boundary_op;
-    take_op.result = OperationResult::Structural(terminal_psi::SlabItem::new(
-        terminal_psi::StructuralOperationResult {
-            place: id(2),
-            structural_type: id(3),
-            multiplicity: terminal_psi::StructuralMultiplicity::Linear,
-            qualifications: Vec::new().into(),
-            projected_qualifications: Vec::new().into(),
-            additional_input_qualifications: Vec::new().into(),
-            qualification_establishments: Vec::new().into(),
-            claims: Vec::new().into(),
-        },
-    ));
+    take_op.result = structural_operation_result(
+        2,
+        id(3),
+        terminal_psi::StructuralMultiplicity::Linear,
+        Vec::new(),
+    );
     let mut array_machine = transferring(&[id(1)], &[id(3)], Vec::new());
     array_machine.blocks[0].operations.push(take_op.clone());
     let (mut array_flow, mut array_state) =
@@ -4723,13 +4065,10 @@ fn claim_custody_splits_open_vacancies_and_stable_discards_classify_as_violation
             true,
         )
         .expect("runtime-indexed take of a linear array element opens a tracked vacancy");
-    assert!(matches!(
+    assert_violation(
         array_state.require_empty_return(),
-        Err(Error::Violation {
-            detail: "a normal return leaves a runtime-indexed vacancy open",
-            ..
-        })
-    ));
+        "a normal return leaves a runtime-indexed vacancy open",
+    );
 }
 
 #[test]
@@ -4797,43 +4136,23 @@ fn only_carried_residences_must_agree_before_successor_binding() {
 
 #[test]
 fn multi_case_sum_vacancy_requires_every_declared_case_moved_out() {
-    use semantic_vocabulary::StructuralCaseId;
-    use terminal_psi::{
-        StructuralCaseDeclaration, StructuralPathSegment as Path, StructuralTypeShape,
-        TerminalIdentityIndex as Identity,
-    };
+    use terminal_psi::{StructuralTypeShape, TerminalIdentityIndex as Identity};
 
     let mut types = reconvergence_types();
     let fields = types[0].shape.direct_fields().unwrap().to_vec();
     let mut second_payload = fields[1].clone();
-    second_payload.id = StructuralFieldId::new(5).unwrap();
+    second_payload.id = id(5);
     second_payload.identity = Identity(5);
     let mut third_payload = fields[1].clone();
-    third_payload.id = StructuralFieldId::new(6).unwrap();
+    third_payload.id = id(6);
     third_payload.identity = Identity(6);
 
-    let first_case = StructuralCaseDeclaration {
-        declaration_identity: Default::default(),
-        id: StructuralCaseId::new(1).unwrap(),
-        identity: Identity(10),
-        fields: vec![fields[1].clone()],
-    };
-    let second_case = StructuralCaseDeclaration {
-        declaration_identity: Default::default(),
-        id: StructuralCaseId::new(2).unwrap(),
-        identity: Identity(11),
-        fields: vec![second_payload],
-    };
-    let root = StructuralTypeId::new(1).unwrap();
+    let first_case = case_declaration(1, 10, vec![fields[1].clone()]);
+    let second_case = case_declaration(2, 11, vec![second_payload]);
+    let root = id(1);
     let moved_both = vec![
-        vec![
-            Path::Case(StructuralCaseId::new(1).unwrap()),
-            Path::Field(Identity(2)),
-        ],
-        vec![
-            Path::Case(StructuralCaseId::new(2).unwrap()),
-            Path::Field(Identity(5)),
-        ],
+        vec![case_segment(1), field_segment(2)],
+        vec![case_segment(2), field_segment(5)],
     ];
 
     // Moving the sole payload field out of every declared case vacates the sum.
@@ -4853,12 +4172,7 @@ fn multi_case_sum_vacancy_requires_every_declared_case_moved_out() {
         cases: vec![
             first_case.clone(),
             second_case.clone(),
-            StructuralCaseDeclaration {
-                declaration_identity: Default::default(),
-                id: StructuralCaseId::new(3).unwrap(),
-                identity: Identity(12),
-                fields: vec![third_payload],
-            },
+            case_declaration(3, 12, vec![third_payload]),
         ],
     };
     assert!(!crate::structural_region_is_vacant(
@@ -4871,16 +4185,7 @@ fn multi_case_sum_vacancy_requires_every_declared_case_moved_out() {
 
     // A nullary/unit case has no moved payload and keeps the sum non-vacant.
     types[0].shape = StructuralTypeShape::Sum {
-        cases: vec![
-            first_case,
-            second_case,
-            StructuralCaseDeclaration {
-                declaration_identity: Default::default(),
-                id: StructuralCaseId::new(3).unwrap(),
-                identity: Identity(13),
-                fields: Vec::new(),
-            },
-        ],
+        cases: vec![first_case, second_case, case_declaration(3, 13, Vec::new())],
     };
     assert!(!crate::structural_region_is_vacant(
         &types,
