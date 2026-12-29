@@ -20,8 +20,7 @@ public data Catalog [copy] {
     case Refused;
 }
 
-const PROFILES_SMALL: u64 = 16u64;
-const PROFILES_MEDIUM: u64 = 128u64;
+const PROFILES_INLINE: u64 = 32u64;
 
 machine inspect_in(
     command: Command,
@@ -69,7 +68,7 @@ machine inspect_in(
     outcome
 }
 
-machine inspect_small(
+machine inspect_inline(
     command: Command,
     path: @[u8],
     source: @[u8],
@@ -78,20 +77,7 @@ machine inspect_small(
 ) -> Catalog
     reaches |process|::StandardError
 {
-    mutable machines: [|declarations|::Name; PROFILES_SMALL];
-    inspect_in(command, path, source, page, @mutable machines[..], names)
-}
-
-machine inspect_medium(
-    command: Command,
-    path: @[u8],
-    source: @[u8],
-    page: @|declarations|::Page,
-    names: @mutable [|discovery|::Name]
-) -> Catalog
-    reaches |process|::StandardError
-{
-    mutable machines: [|declarations|::Name; PROFILES_MEDIUM];
+    mutable machines: [|declarations|::Name; PROFILES_INLINE];
     inspect_in(command, path, source, page, @mutable machines[..], names)
 }
 
@@ -127,10 +113,9 @@ public machine inspect(
     reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
     let count: u64 = page.roots.count;
-    transition {
-        count <= PROFILES_SMALL -> inspect_small(command, path, source, page, names),
-        count <= PROFILES_MEDIUM -> inspect_medium(command, path, source, page, names),
-        _ -> inspect_large(command, path, source, page, names, count)
+    transition count <= PROFILES_INLINE {
+        true -> inspect_inline(command, path, source, page, names),
+        false -> inspect_large(command, path, source, page, names, count)
     }
 }
 
@@ -191,7 +176,7 @@ machine select_initial_in(
     outcome
 }
 
-machine select_initial_small(
+machine select_initial_inline(
     command: Command,
     path: @[u8],
     source: @[u8],
@@ -201,21 +186,7 @@ machine select_initial_small(
 ) -> bool8
     reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
-    mutable names: [|discovery|::Name; PROFILES_SMALL];
-    select_initial_in(command, path, source, page, requested, @mutable names[..], entries)
-}
-
-machine select_initial_medium(
-    command: Command,
-    path: @[u8],
-    source: @[u8],
-    page: @|declarations|::Page,
-    requested: @[u8],
-    entries: @mutable |planner|::EntryDeclarations
-) -> bool8
-    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
-{
-    mutable names: [|discovery|::Name; PROFILES_MEDIUM];
+    mutable names: [|discovery|::Name; PROFILES_INLINE];
     select_initial_in(command, path, source, page, requested, @mutable names[..], entries)
 }
 
@@ -261,10 +232,9 @@ public machine select_initial(
     reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
     let count: u64 = page.roots.count;
-    transition {
-        count <= PROFILES_SMALL -> select_initial_small(command, path, source, page, requested, entries),
-        count <= PROFILES_MEDIUM -> select_initial_medium(command, path, source, page, requested, entries),
-        _ -> select_initial_large(command, path, source, page, requested, entries, count)
+    transition count <= PROFILES_INLINE {
+        true -> select_initial_inline(command, path, source, page, requested, entries),
+        false -> select_initial_large(command, path, source, page, requested, entries, count)
     }
 }
 

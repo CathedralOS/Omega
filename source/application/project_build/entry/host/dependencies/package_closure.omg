@@ -1196,10 +1196,8 @@ public machine retain(
     }
 }
 
-const VALIDATE_PACKAGES_SMALL: u64 = 32u64;
-const VALIDATE_EDGES_SMALL: u64 = 128u64;
-const VALIDATE_PACKAGES_MEDIUM: u64 = 256u64;
-const VALIDATE_EDGES_MEDIUM: u64 = 2048u64;
+const VALIDATE_PACKAGES_INLINE: u64 = 32u64;
+const VALIDATE_EDGES_INLINE: u64 = 128u64;
 
 machine validate_closure_in(
     result: @Closure,
@@ -1239,29 +1237,16 @@ machine validate_closure_in(
     outcome
 }
 
-machine validate_closure_small(
+machine validate_closure_inline(
     result: @Closure,
     buffers: @ClosureBuffers,
     role: u8
 ) -> Status {
-    mutable offsets: [u64; VALIDATE_PACKAGES_SMALL + 1u64];
-    mutable targets: [u64; VALIDATE_EDGES_SMALL];
-    mutable inbound: [u64; VALIDATE_PACKAGES_SMALL];
-    mutable visited: [bool8; VALIDATE_PACKAGES_SMALL];
-    mutable stack: [u64; VALIDATE_PACKAGES_SMALL];
-    validate_closure_in(result, buffers, role, @mutable offsets[..], @mutable targets[..], @mutable inbound[..], @mutable visited[..], @mutable stack[..])
-}
-
-machine validate_closure_medium(
-    result: @Closure,
-    buffers: @ClosureBuffers,
-    role: u8
-) -> Status {
-    mutable offsets: [u64; VALIDATE_PACKAGES_MEDIUM + 1u64];
-    mutable targets: [u64; VALIDATE_EDGES_MEDIUM];
-    mutable inbound: [u64; VALIDATE_PACKAGES_MEDIUM];
-    mutable visited: [bool8; VALIDATE_PACKAGES_MEDIUM];
-    mutable stack: [u64; VALIDATE_PACKAGES_MEDIUM];
+    mutable offsets: [u64; VALIDATE_PACKAGES_INLINE + 1u64];
+    mutable targets: [u64; VALIDATE_EDGES_INLINE];
+    mutable inbound: [u64; VALIDATE_PACKAGES_INLINE];
+    mutable visited: [bool8; VALIDATE_PACKAGES_INLINE];
+    mutable stack: [u64; VALIDATE_PACKAGES_INLINE];
     validate_closure_in(result, buffers, role, @mutable offsets[..], @mutable targets[..], @mutable inbound[..], @mutable visited[..], @mutable stack[..])
 }
 
@@ -1401,8 +1386,7 @@ public machine validate(
             Status::Invalid,
         result.count == 0 || result.count > buffers.packages.length || result.length > buffers.edges.length || result.used > buffers.aliases.length ->
             Status::Invalid,
-        result.count <= VALIDATE_PACKAGES_SMALL && result.length <= VALIDATE_EDGES_SMALL -> validate_closure_small(@$result, buffers, role),
-        result.count <= VALIDATE_PACKAGES_MEDIUM && result.length <= VALIDATE_EDGES_MEDIUM -> validate_closure_medium(@$result, buffers, role),
+        result.count <= VALIDATE_PACKAGES_INLINE && result.length <= VALIDATE_EDGES_INLINE -> validate_closure_inline(@$result, buffers, role),
         _ -> validate_closure_large(@$result, buffers, role)
     };
     result.status = state;

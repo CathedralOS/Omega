@@ -97,12 +97,9 @@ machine mark_deferred(
     };
 }
 
-const PROJECT_ROOTS_SMALL: u64 = 32u64;
-const PROJECT_FILES_SMALL: u64 = 64u64;
-const PROJECT_PACKAGES_SMALL: u64 = 32u64;
-const PROJECT_ROOTS_MEDIUM: u64 = 128u64;
-const PROJECT_FILES_MEDIUM: u64 = 512u64;
-const PROJECT_PACKAGES_MEDIUM: u64 = 256u64;
+const PROJECT_ROOTS_INLINE: u64 = 32u64;
+const PROJECT_FILES_INLINE: u64 = 64u64;
+const PROJECT_PACKAGES_INLINE: u64 = 32u64;
 
 machine project_in(
     plan: @|planner|::ValidatedBuildPlan,
@@ -274,7 +271,7 @@ machine directory_root(
     outcome
 }
 
-machine project_small(
+machine project_inline(
     plan: @|planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers,
     children: @|children|::Workspace,
@@ -290,46 +287,9 @@ machine project_small(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable roots: [|custody|::TextSpan; PROJECT_ROOTS_SMALL];
-    mutable generations: [u32; PROJECT_FILES_SMALL];
-    mutable deferred: [bool8; PROJECT_PACKAGES_SMALL];
-    project_in(
-        plan,
-        plan_buffers,
-        children,
-        catalog,
-        bytes,
-        inventory,
-        entry,
-        inputs,
-        page_additional,
-        scratch,
-        product_pool,
-        @mutable roots[..],
-        @mutable generations[..],
-        @mutable deferred[..]
-    )
-}
-
-machine project_medium(
-    plan: @|planner|::ValidatedBuildPlan,
-    plan_buffers: @|planner|::DynamicPlanBuffers,
-    children: @|children|::Workspace,
-    catalog: |libraries|::Catalog,
-    bytes: @[u8],
-    inventory: @[|member|::Entry],
-    entry: @|syntax|::ParsedText,
-    inputs: @mutable |sources|::Workspace,
-    page_additional: @mutable |packed|::Block,
-    scratch: @mutable |page_slabs|::Scratch,
-    product_pool: @mutable [u8]
-) -> |pages|::Result
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    mutable roots: [|custody|::TextSpan; PROJECT_ROOTS_MEDIUM];
-    mutable generations: [u32; PROJECT_FILES_MEDIUM];
-    mutable deferred: [bool8; PROJECT_PACKAGES_MEDIUM];
+    mutable roots: [|custody|::TextSpan; PROJECT_ROOTS_INLINE];
+    mutable generations: [u32; PROJECT_FILES_INLINE];
+    mutable deferred: [bool8; PROJECT_PACKAGES_INLINE];
     project_in(
         plan,
         plan_buffers,
@@ -468,12 +428,9 @@ machine project(
     let files: u64 = inputs.prepared.file_count;
     let slots: u64 = plan.dependency_count;
     let package_count: u64 = inputs.requests.package_count;
-    transition {
-        slots <= PROJECT_ROOTS_SMALL && files <= PROJECT_FILES_SMALL && package_count <= PROJECT_PACKAGES_SMALL ->
-            project_small(plan, plan_buffers, children, catalog, bytes, inventory, entry, inputs, page_additional, scratch, product_pool),
-        slots <= PROJECT_ROOTS_MEDIUM && files <= PROJECT_FILES_MEDIUM && package_count <= PROJECT_PACKAGES_MEDIUM ->
-            project_medium(plan, plan_buffers, children, catalog, bytes, inventory, entry, inputs, page_additional, scratch, product_pool),
-        _ ->
+    transition slots <= PROJECT_ROOTS_INLINE && files <= PROJECT_FILES_INLINE && package_count <= PROJECT_PACKAGES_INLINE {
+        true -> project_inline(plan, plan_buffers, children, catalog, bytes, inventory, entry, inputs, page_additional, scratch, product_pool),
+        false ->
             project_large(
                 plan,
                 plan_buffers,
