@@ -1,0 +1,222 @@
+// Scoped positive and fail-closed negative twins for hosted `DirectoryHost`
+// path confinement, Darwin/Windows flag and error translation, and canonical
+// stat and dirent packing.
+use {system}/filesystem/live_directory.omg as live;
+
+trait LiveDirectoryTests {
+    machine contracts()
+        reaches none
+        crashes? Trap;
+}
+
+machine fail_trap()
+    crashes? Trap
+{
+    crash Trap;
+}
+
+machine pass_ok()
+    reaches none
+{
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> pass_ok(),
+        false -> fail_trap()
+    }
+}
+
+machine read_le_u16(
+    bytes: @[u8],
+    offset: u64
+) -> u16
+    requires bytes.length >= 2u64, offset <= bytes.length - 2u64
+{
+    (bytes[offset] as u16) | ((bytes[offset + 1u64] as u16) << 8u16)
+}
+
+machine read_le_u32(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires bytes.length >= 4u64, offset <= bytes.length - 4u64
+{
+    (bytes[offset] as u32) | ((bytes[offset + 1u64] as u32) << 8u32) | ((bytes[offset + 2u64] as u32) << 16u32) | ((bytes[offset + 3u64] as u32) << 24u32)
+}
+
+machine read_le_u64(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires bytes.length >= 8u64, offset <= bytes.length - 8u64
+{
+    (bytes[offset] as u64) | ((bytes[offset + 1u64] as u64) << 8u64) | ((bytes[offset + 2u64] as u64) << 16u64) | ((bytes[offset + 3u64] as u64) << 24u64) | ((bytes[offset + 4u64] as u64) << 32u64) | ((bytes[offset + 5u64] as u64) << 40u64) | ((bytes[offset + 6u64] as u64) << 48u64) | ((bytes[offset + 7u64] as u64) << 56u64)
+}
+
+machine confined_paths_positive_and_negative_twins()
+    satisfies LiveDirectoryTests::contracts
+    reaches none
+    crashes? Trap
+{
+    let nested: [u8; 13] = "sub/dir/a.txt";
+    let single: [u8; 1] = ".";
+    let with_dot: [u8; 6] = "./file";
+    check(|live|::is_confined_relative_path(@nested[..], false));
+    check(|live|::is_confined_relative_path(@nested[..], true));
+    check(|live|::is_confined_relative_path(@single[..], false));
+    check(|live|::is_confined_relative_path(@with_dot[..], true));
+
+    let empty: [u8; 0] = [];
+    let abs_path: [u8; 4] = "/etc";
+    let escape_head: [u8; 9] = "../secret";
+    let escape_mid: [u8; 10] = "a/../b.txt";
+    let escape_tail: [u8; 4] = "a/..";
+    let double_slash: [u8; 4] = "a//b";
+    let trailing_slash: [u8; 4] = "sub/";
+    let embedded_nul: [u8; 4] = [97u8, 0u8, 98u8, 99u8];
+    let win_backslash: [u8; 5] = [97u8, 92u8, 98u8, 46u8, 99u8];
+    let win_drive: [u8; 6] = "C:file";
+    let win_ads: [u8; 8] = "file:ads";
+    check(!|live|::is_confined_relative_path(@empty[..], false));
+    check(!|live|::is_confined_relative_path(@abs_path[..], false));
+    check(!|live|::is_confined_relative_path(@escape_head[..], false));
+    check(!|live|::is_confined_relative_path(@escape_mid[..], false));
+    check(!|live|::is_confined_relative_path(@escape_tail[..], false));
+    check(!|live|::is_confined_relative_path(@double_slash[..], false));
+    check(!|live|::is_confined_relative_path(@trailing_slash[..], false));
+    check(!|live|::is_confined_relative_path(@embedded_nul[..], false));
+    check(!|live|::is_confined_relative_path(@win_backslash[..], true));
+    check(!|live|::is_confined_relative_path(@win_drive[..], true));
+    check(!|live|::is_confined_relative_path(@win_ads[..], true));
+
+    let valid_name: [u8; 9] = "child.omg";
+    let parent_dots: [u8; 2] = "..";
+    let slash_name: [u8; 3] = "a/b";
+    check(|live|::is_single_confined_name(@valid_name[..], false));
+    check(|live|::is_single_confined_name(@valid_name[..], true));
+    check(!|live|::is_single_confined_name(@empty[..], false));
+    check(!|live|::is_single_confined_name(@single[..], false));
+    check(!|live|::is_single_confined_name(@parent_dots[..], false));
+    check(!|live|::is_single_confined_name(@slash_name[..], false));
+    check(!|live|::is_single_confined_name(@win_backslash[..], true));
+    check(!|live|::is_single_confined_name(@win_ads[..], true));
+
+    mutable term_buf: [u8; 4096];
+    term_buf[0u64] = 97u8;
+    term_buf[1u64] = 98u8;
+    term_buf[2u64] = 0u8;
+    check(|live|::terminated_length(@term_buf) == 2u64);
+}
+
+machine darwin_and_windows_flag_and_errno_twins()
+    satisfies LiveDirectoryTests::contracts
+    reaches none
+    crashes? Trap
+{
+    let darwin_rw_create: i32 = |live|::translate_linux_open_flags_to_darwin(2u32 | 64u32 | 512u32);
+    check(darwin_rw_create == (2 | 512 | 1024 | 256 | 16777216));
+    check(|live|::translate_linux_open_flags_to_darwin(0u32) == (256 | 16777216));
+    check(|live|::translate_linux_open_flags_to_darwin(3u32) == -22);
+    check(|live|::translate_linux_open_flags_to_darwin(8388608u32) == -95);
+
+    let win_create_excl: |live|::WindowsOpenPlan = |live|::translate_linux_open_flags_to_windows(1u32 | 64u32 | 128u32 | 512u32);
+    check(win_create_excl.error == 0);
+    check(win_create_excl.create_disposition == 2u32);
+    check(win_create_excl.truncate);
+    check(!win_create_excl.directory_only);
+
+    let win_dir: |live|::WindowsOpenPlan = |live|::translate_linux_open_flags_to_windows(65536u32);
+    check(win_dir.error == 0);
+    check(win_dir.directory_only);
+    check(win_dir.create_disposition == 1u32);
+    check((win_dir.create_options & 1u32) != 0u32);
+
+    check(|live|::translate_linux_open_flags_to_windows(65536u32 | 1u32).error == -21);
+    check(|live|::translate_linux_open_flags_to_windows(3u32).error == -22);
+    check(|live|::translate_linux_open_flags_to_windows(8388608u32).error == -95);
+
+    check(|live|::darwin_errno_to_linux(-62) == -40);
+    check(|live|::darwin_errno_to_linux(-66) == -39);
+    check(|live|::darwin_errno_to_linux(-35) == -11);
+    check(|live|::darwin_errno_to_linux(7) == 7);
+    check(|live|::windows_error_to_linux(2u32) == -2);
+    check(|live|::windows_error_to_linux(5u32) == -13);
+    check(|live|::windows_error_to_linux(183u32) == -17);
+    check(|live|::windows_error_to_linux(1921u32) == -40);
+    check(|live|::windows_error_to_linux(99999u32) == -5);
+}
+
+machine windows_stat_and_dirent_twins()
+    satisfies LiveDirectoryTests::contracts
+    reaches none
+    crashes? Trap
+{
+    mutable stat_bytes: [u8; 144];
+    let ts: u64 = 116444736000000000u64 + 1000000005u64;
+    |live|::encode_canonical_stat_from_windows(42u64, 999u64, 16u32, 2u32, 4096, ts, ts, ts, @mutable stat_bytes);
+    check(read_le_u64(@stat_bytes[..], 0u64) == 42u64);
+    check(read_le_u64(@stat_bytes[..], 8u64) == 999u64);
+    check(read_le_u64(@stat_bytes[..], 16u64) == 2u64);
+    check(read_le_u32(@stat_bytes[..], 24u64) == 16877u32);
+    check(read_le_u64(@stat_bytes[..], 48u64) == 4096u64);
+    check(read_le_u64(@stat_bytes[..], 72u64) == 100u64);
+    check(read_le_u64(@stat_bytes[..], 80u64) == 500u64);
+
+    |live|::encode_canonical_stat_from_windows(7u64, 11u64, 1u32, 1u32, -5, 0u64, 0u64, 0u64, @mutable stat_bytes);
+    check(read_le_u32(@stat_bytes[..], 24u64) == 33060u32);
+    check(read_le_u64(@stat_bytes[..], 48u64) == 0u64);
+    check(read_le_u64(@stat_bytes[..], 72u64) == 0u64);
+
+    mutable dirent_buf: [u8; 64];
+    let entry_name: [u8; 9] = "hello.txt";
+    let reclen: u64 = |live|::encode_posix_dirent_entry(77u64, 8u8, @entry_name[..], @mutable dirent_buf[..], 0u64);
+    check(reclen == 32u64);
+    check(read_le_u64(@dirent_buf[..], 0u64) == 77u64);
+    check(read_le_u16(@dirent_buf[..], 16u64) == 32u16);
+    check(dirent_buf[18u64] == 8u8);
+    check(dirent_buf[19u64] == 104u8);
+    check(dirent_buf[28u64] == 0u8);
+
+    mutable tiny_buf: [u8; 24];
+    let empty_name: [u8; 0] = [];
+    let nul_name: [u8; 3] = [97u8, 0u8, 98u8];
+    check(|live|::encode_posix_dirent_entry(77u64, 8u8, @entry_name[..], @mutable tiny_buf[..], 0u64) == 0u64);
+    check(|live|::encode_posix_dirent_entry(77u64, 8u8, @empty_name[..], @mutable dirent_buf[..], 0u64) == 0u64);
+    check(|live|::encode_posix_dirent_entry(77u64, 8u8, @nul_name[..], @mutable dirent_buf[..], 0u64) == 0u64);
+}
+
+machine dirent_nonzero_offset_and_full_buffer_twins()
+    satisfies LiveDirectoryTests::contracts
+    reaches none
+    crashes? Trap
+{
+    // Positive twin: pack two consecutive dirent records at offset 0 and offset first_len.
+    mutable buf: [u8; 96];
+    let first: [u8; 3] = "dir";
+    let second: [u8; 8] = "leaf.omg";
+    let first_len: u64 = |live|::encode_posix_dirent_entry(10u64, 4u8, @first[..], @mutable buf[..], 0u64);
+    check(first_len == 24u64);
+    let second_len: u64 = |live|::encode_posix_dirent_entry(20u64, 8u8, @second[..], @mutable buf[..], 24u64);
+    check(second_len == 32u64);
+    check(read_le_u64(@buf[..], 24u64) == 20u64);
+    check(read_le_u64(@buf[..], 32u64) == 56u64);
+    check(buf[42u64] == 8u8);
+    check(buf[43u64] == 108u8);
+
+    // Negative twin: insufficient remaining tail at non-zero offset fails closed (returns 0).
+    check(|live|::encode_posix_dirent_entry(30u64, 8u8, @second[..], @mutable buf[..], 80u64) == 0u64);
+
+    // Positive + negative twins for Darwin/Windows flag edge bits (O_APPEND, O_NONBLOCK, O_SYNC, O_DSYNC).
+    let darwin_sync: i32 = |live|::translate_linux_open_flags_to_darwin(1u32 | 1024u32 | 2048u32 | 4096u32 | 1048576u32);
+    check(darwin_sync == (1 | 8 | 4 | 4194304 | 128 | 256 | 16777216));
+    let win_sync: |live|::WindowsOpenPlan = |live|::translate_linux_open_flags_to_windows(2u32 | 64u32 | 1048576u32);
+    check(win_sync.error == 0);
+    check(win_sync.create_disposition == 3u32);
+    check((win_sync.create_options & 2u32) != 0u32);
+    check(|live|::translate_linux_open_flags_to_windows(65536u32 | 64u32).error == -21);
+}

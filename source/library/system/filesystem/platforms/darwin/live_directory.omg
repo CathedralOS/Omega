@@ -1,0 +1,601 @@
+// Hosted Darwin `DirectoryHost` provider (`macos_x86_64`, `macos_arm64`).
+// Walks every path component beneath an anchored directory descriptor using
+// `openat(..., O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)` so relative
+// paths, symlinks, and `..` components can never escape the held root.
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+use filesystem/filesystem_host.omg as paths;
+use filesystem/live_directory.omg as live;
+use filesystem/platforms/darwin/filesystem_abi.omg as darwin_abi;
+use filesystem/platforms/posix/filesystem_adapter.omg as adapter;
+use filesystem/platforms/posix/filesystem_host.omg as posix;
+
+// Fixed-arity Darwin libSystem symbols (using `___openat` instead of variadic
+// `_openat` so Apple arm64 passes `mode` in a register cleanly).
+public boundary trait DarwinDirectoryIo {
+    machine c_openat_create(
+        dirfd: i32,
+        path: @[u8; 4096],
+        flags: i32,
+        mode: u16
+    ) -> i32
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation;
+
+    machine c_mkdirat(
+        dirfd: i32,
+        path: @[u8; 4096],
+        mode: u16
+    ) -> i32
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation;
+
+    machine c_renameat(
+        olddirfd: i32,
+        from: @[u8; 4096],
+        newdirfd: i32,
+        to: @[u8; 4096]
+    ) -> i32
+        reaches |filesystem_authority|::FilesystemNamespaceMutation;
+}
+
+// Darwin O_RDONLY (0) | O_DIRECTORY (0x100000) | O_CLOEXEC (0x1000000)
+const DARWIN_OPEN_ANCHOR_FLAGS: i32 = 17825792;
+// Darwin O_RDONLY (0) | O_DIRECTORY (0x100000) | O_NOFOLLOW (0x0100) | O_CLOEXEC (0x1000000)
+const DARWIN_OPEN_DIR_NOFOLLOW_FLAGS: i32 = 17826048;
+// Darwin AT_SYMLINK_NOFOLLOW (0x0020)
+const DARWIN_AT_SYMLINK_NOFOLLOW: i32 = 32;
+// Darwin AT_REMOVEDIR (0x0080)
+const DARWIN_AT_REMOVEDIR: i32 = 128;
+
+machine normalize_darwin_i32(
+    outcome: i32
+) -> i32 {
+    let result: i32 = match outcome < 0 {
+        false -> outcome,
+        true -> {
+            let code: i64 = |numeric|::widen_i32_to_i64(|adapter|::posix_errno());
+            let negative: i32 = match code > 0 && code <= 2147483647 {
+                true -> |numeric|::narrow_i64_to_i32_wrapping(0 - code),
+                false -> -5
+            };
+            |live|::darwin_errno_to_linux(negative)
+        }
+    };
+    result
+}
+
+machine normalize_darwin_i64(
+    outcome: i64
+) -> i64 {
+    let result: i64 = match outcome < 0 {
+        false -> outcome,
+        true -> {
+            let mapped: i32 = match outcome >= -2147483647 {
+                true -> |live|::darwin_errno_to_linux(outcome as i32),
+                false -> -5
+            };
+            mapped as i64
+        }
+    };
+    result
+}
+
+machine check_darwin_fd_kind(
+    fd: i32,
+    require_directory: bool8
+) -> i32
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+{
+    mutable context: |adapter|::PosixFilesystem;
+    let status: i32 = |posix|::PosixFilesystemHost::read_file_metadata(fd, @mutable context.stat_buf);
+    let outcome: i32 = match status < 0 {
+        true -> |live|::darwin_errno_to_linux(status),
+        false -> {
+            let kind: |adapter|::PosixDirectoryKind = |posix|::PosixFilesystemTarget::decode_directory_kind(@mutable context);
+            match {
+                kind in |adapter|::PosixDirectoryKind::Other -> (-13),
+                require_directory && !(kind in |adapter|::PosixDirectoryKind::Directory) -> (-20),
+                _ -> 0
+            }
+        }
+    };
+    outcome
+}
+
+data ResolvedParent [copy] {
+    parent_fd: i32;
+    owned_parent: bool8;
+    leaf_start: u64;
+    leaf_end: u64;
+}
+
+machine next_slash(
+    path: @[u8],
+    index: u64
+) -> u64
+    requires index <= path.length
+    ensures result >= index, result <= path.length
+    terminates by path.length - index
+{
+    transition {
+        index == path.length || path[index] == 47u8 -> index,
+        _ -> next_slash(path, index + 1u64)
+    }
+}
+
+machine close_if_owned(
+    fd: i32,
+    owned: bool8
+) -> bool8 {
+    let closed: bool8 = match owned && fd >= 0 {
+        true -> {
+            _ = |posix|::PosixFilesystemHost::close(fd);
+            true
+        },
+        false -> false
+    };
+    closed
+}
+
+// Walk all intermediate components strictly beneath `root` using O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC.
+machine walk_confined_parent(
+    root: i32,
+    relative: @[u8],
+    current_fd: i32,
+    owned_current: bool8,
+    offset: u64
+) -> ResolvedParent
+    requires offset <= relative.length
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    terminates by relative.length - offset
+{
+    let slash: u64 = next_slash(relative, offset);
+    let outcome: ResolvedParent = match slash == relative.length {
+        true -> ResolvedParent {
+                parent_fd: current_fd,
+                owned_parent: owned_current,
+                leaf_start: offset,
+                leaf_end: slash
+            },
+        false -> {
+            let component: @[u8] = @relative[offset..slash];
+            match component.length == 1u64 && component[0u64] == 46u8 {
+                true -> walk_confined_parent(root, relative, current_fd, owned_current, slash + 1u64),
+                false -> {
+                    let child: i32 = |posix|::PosixFilesystemHost::open_at(current_fd, component, DARWIN_OPEN_DIR_NOFOLLOW_FLAGS);
+                    _ = close_if_owned(current_fd, owned_current);
+                    match child < 0 {
+                        true -> ResolvedParent {
+                                parent_fd: |live|::darwin_errno_to_linux(child),
+                                owned_parent: false,
+                                leaf_start: 0u64,
+                                leaf_end: 0u64
+                            },
+                        false -> walk_confined_parent(root, relative, child, true, slash + 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine darwin_anchor_root(
+    path: @[u8]
+) -> i32
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+{
+    let outcome: i32 = match {
+        path.length == 0u64 || !|bytes|::no_nul(path) -> (-22),
+        path.length >= 4096u64 -> (-36),
+        _ -> {
+            let fd: i32 = |posix|::PosixFilesystemHost::open(path as + |paths|::Path, DARWIN_OPEN_ANCHOR_FLAGS);
+            match fd < 0 {
+                true -> |live|::darwin_errno_to_linux(fd),
+                false -> {
+                    let verified: i32 = check_darwin_fd_kind(fd, true);
+                    match verified < 0 {
+                        true -> {
+                            _ = |posix|::PosixFilesystemHost::close(fd);
+                            verified
+                        },
+                        false -> fd
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine darwin_open_confined(
+    root: i32,
+    relative: @[u8],
+    flags: u32,
+    mode: u32
+) -> i32
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+{
+    let darwin_flags: i32 = |live|::translate_linux_open_flags_to_darwin(flags);
+    let outcome: i32 = match {
+        root < 0 -> (-22),
+        relative.length >= 4096u64 -> (-36),
+        !|live|::is_confined_relative_path(relative, false) -> (-22),
+        darwin_flags < 0 -> darwin_flags,
+        _ -> {
+            let parent: ResolvedParent = walk_confined_parent(root, relative, root, false, 0u64);
+            match parent.parent_fd < 0 || parent.leaf_start > relative.length || parent.leaf_end > relative.length || parent.leaf_start >= parent.leaf_end {
+                true -> {
+                    _ = close_if_owned(parent.parent_fd, parent.owned_parent);
+                    match parent.parent_fd < 0 {
+                        true -> parent.parent_fd,
+                        false -> (-22)
+                    }
+                },
+                false -> {
+                    let leaf: @[u8] = @relative[parent.leaf_start..parent.leaf_end];
+                    let creating: bool8 = (flags & 64u32) != 0u32;
+                    let opened: i32 = match creating {
+                        true -> {
+                            mutable terminated: [u8; 4096];
+                            let fits: bool8 = |posix|::posix_terminated_path(leaf, @mutable terminated[..]);
+                            match fits {
+                                true ->
+                                    normalize_darwin_i32(DarwinDirectoryIo::c_openat_create(
+                                        parent.parent_fd,
+                                        @terminated,
+                                        darwin_flags,
+                                        |numeric|::narrow_u32_to_u16_wrapping(mode & 4095u32)
+                                    )),
+                                false -> (-36)
+                            }
+                        },
+                        false -> |live|::darwin_errno_to_linux(|posix|::PosixFilesystemHost::open_at(parent.parent_fd, leaf, darwin_flags))
+                    };
+                    _ = close_if_owned(parent.parent_fd, parent.owned_parent);
+                    match opened < 0 {
+                        true -> opened,
+                        false -> {
+                            let require_dir: bool8 = (flags & 65536u32) != 0u32;
+                            let checked: i32 = check_darwin_fd_kind(opened, require_dir);
+                            match checked < 0 {
+                                true -> {
+                                    _ = |posix|::PosixFilesystemHost::close(opened);
+                                    checked
+                                },
+                                false -> opened
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine darwin_inspect_confined(
+    root: i32,
+    relative: @[u8]
+) -> i32
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+{
+    let outcome: i32 = match {
+        root < 0 -> (-22),
+        relative.length >= 4096u64 -> (-36),
+        !|live|::is_confined_relative_path(relative, false) -> (-22),
+        _ -> {
+            let parent: ResolvedParent = walk_confined_parent(root, relative, root, false, 0u64);
+            match parent.parent_fd < 0 || parent.leaf_start > relative.length || parent.leaf_end > relative.length || parent.leaf_start >= parent.leaf_end {
+                true -> {
+                    _ = close_if_owned(parent.parent_fd, parent.owned_parent);
+                    match parent.parent_fd < 0 {
+                        true -> parent.parent_fd,
+                        false -> (-22)
+                    }
+                },
+                false -> {
+                    let leaf: @[u8] = @relative[parent.leaf_start..parent.leaf_end];
+                    mutable context: |adapter|::PosixFilesystem;
+                    let status: i32 = |posix|::PosixFilesystemHost::read_metadata_at(
+                        parent.parent_fd,
+                        leaf,
+                        @mutable context.stat_buf,
+                        DARWIN_AT_SYMLINK_NOFOLLOW
+                    );
+                    _ = close_if_owned(parent.parent_fd, parent.owned_parent);
+                    match status < 0 {
+                        true -> |live|::darwin_errno_to_linux(status),
+                        false -> {
+                            let kind: |adapter|::PosixDirectoryKind = |posix|::PosixFilesystemTarget::decode_directory_kind(@mutable context);
+                            match kind in |adapter|::PosixDirectoryKind::Other {
+                                true -> (-13),
+                                false -> 0
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine darwin_metadata_at_confined(
+    root: i32,
+    relative: @[u8],
+    flags: i32,
+    out: @mutable [u8; 144]
+) -> i32
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+{
+    let outcome: i32 = match {
+        root < 0 -> (-22),
+        flags != 0 && flags != 256 -> (-22),
+        relative.length >= 4096u64 -> (-36),
+        !|live|::is_confined_relative_path(relative, false) -> (-22),
+        _ -> {
+            let parent: ResolvedParent = walk_confined_parent(root, relative, root, false, 0u64);
+            match parent.parent_fd < 0 || parent.leaf_start > relative.length || parent.leaf_end > relative.length || parent.leaf_start >= parent.leaf_end {
+                true -> {
+                    _ = close_if_owned(parent.parent_fd, parent.owned_parent);
+                    match parent.parent_fd < 0 {
+                        true -> parent.parent_fd,
+                        false -> (-22)
+                    }
+                },
+                false -> {
+                    let leaf: @[u8] = @relative[parent.leaf_start..parent.leaf_end];
+                    // Always use AT_SYMLINK_NOFOLLOW so confined metadata never traverses an escape symlink.
+                    let status: i32 = |posix|::PosixFilesystemHost::read_metadata_at(parent.parent_fd, leaf, out, DARWIN_AT_SYMLINK_NOFOLLOW);
+                    _ = close_if_owned(parent.parent_fd, parent.owned_parent);
+                    |live|::darwin_errno_to_linux(status)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public Darwin satisfies |live|::DirectoryHost {
+    machine anchor(
+        path: @[u8]
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        darwin_anchor_root(path)
+    }
+
+    machine open(
+        root: i32,
+        relative: @[u8],
+        flags: u32,
+        mode: u32
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        darwin_open_confined(root, relative, flags, mode)
+    }
+
+    machine inspect(
+        root: i32,
+        relative: @[u8]
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        darwin_inspect_confined(root, relative)
+    }
+
+    machine read(
+        file_descriptor: i32,
+        output: @mutable [u8]
+    ) -> i64
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead
+    {
+        let outcome: i64 = match file_descriptor < 0 {
+            true -> -9,
+            false -> normalize_darwin_i64(|posix|::PosixFilesystemHost::read(file_descriptor, output, output.length))
+        };
+        outcome
+    }
+
+    machine write(
+        file_descriptor: i32,
+        input: @[u8]
+    ) -> i64
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentWrite
+    {
+        let outcome: i64 = match file_descriptor < 0 {
+            true -> -9,
+            false -> normalize_darwin_i64(|posix|::PosixFilesystemHost::write(file_descriptor, input))
+        };
+        outcome
+    }
+
+    machine close(
+        file_descriptor: i32
+    ) -> i32
+        reaches none
+    {
+        let outcome: i32 = match file_descriptor < 0 {
+            true -> -9,
+            false -> |live|::darwin_errno_to_linux(|posix|::PosixFilesystemHost::close(file_descriptor))
+        };
+        outcome
+    }
+
+    machine create_directory(
+        parent: i32,
+        name: @[u8; 4096],
+        mode: i32
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let length: u64 = |live|::terminated_length(name);
+        let outcome: i32 = match {
+            parent < 0 -> (-22),
+            length == 4096u64 -> (-36),
+            !|live|::is_single_confined_name(@name[..length], false) -> (-22),
+            _ -> normalize_darwin_i32(DarwinDirectoryIo::c_mkdirat(parent, name, |numeric|::narrow_i32_to_u16_wrapping(mode & 4095)))
+        };
+        outcome
+    }
+
+    machine rename_entry(
+        source: i32,
+        from: @[u8; 4096],
+        destination: i32,
+        to: @[u8; 4096]
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let from_len: u64 = |live|::terminated_length(from);
+        let to_len: u64 = |live|::terminated_length(to);
+        let outcome: i32 = match {
+            source < 0 || destination < 0 -> (-22),
+            from_len == 4096u64 || to_len == 4096u64 -> (-36),
+            !|live|::is_single_confined_name(@from[..from_len], false) || !|live|::is_single_confined_name(@to[..to_len], false) -> (-22),
+            _ -> normalize_darwin_i32(DarwinDirectoryIo::c_renameat(source, from, destination, to))
+        };
+        outcome
+    }
+
+    machine remove_entry(
+        parent: i32,
+        name: @[u8],
+        flags: i32
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let outcome: i32 = match {
+            parent < 0 -> (-22),
+            flags != 0 && flags != 512 -> (-22),
+            !|live|::is_single_confined_name(name, false) -> (-22),
+            _ -> {
+                let darwin_flags: i32 = match flags == 512 {
+                    true -> DARWIN_AT_REMOVEDIR,
+                    false -> 0
+                };
+                |live|::darwin_errno_to_linux(|posix|::PosixFilesystemHost::unlink_at(parent, name, darwin_flags))
+            }
+        };
+        outcome
+    }
+
+    machine seek(
+        file_descriptor: i32,
+        offset: i64,
+        whence: i32
+    ) -> i64
+        blocks?
+        reaches none
+    {
+        let outcome: i64 = match file_descriptor < 0 {
+            true -> -9,
+            false -> normalize_darwin_i64(|posix|::PosixFilesystemHost::seek(file_descriptor, offset, whence))
+        };
+        outcome
+    }
+
+    machine permissions(
+        file_descriptor: i32,
+        mode: u32
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataMutation
+    {
+        let outcome: i32 = match file_descriptor < 0 {
+            true -> -9,
+            false -> |live|::darwin_errno_to_linux(|posix|::PosixFilesystemHost::set_file_permissions(file_descriptor, mode & 4095u32))
+        };
+        outcome
+    }
+
+    machine enumerate(
+        file_descriptor: i32,
+        output_buffer: @mutable [u8]
+    ) -> i64
+        blocks?
+        reaches |filesystem_authority|::DirectoryEnumeration
+    {
+        let outcome: i64 = match file_descriptor < 0 {
+            true -> -9,
+            false -> {
+                mutable position: i64 = 0;
+                normalize_darwin_i64(|posix|::PosixFilesystemHost::read_dir(file_descriptor, output_buffer, output_buffer.length, @mutable position))
+            }
+        };
+        outcome
+    }
+
+    machine same_directory(
+        held: i32,
+        current: i32
+    ) -> bool8
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let outcome: bool8 = match held < 0 || current < 0 {
+            true -> false,
+            false -> {
+                mutable left_ctx: |adapter|::PosixFilesystem;
+                mutable right_ctx: |adapter|::PosixFilesystem;
+                let left_ok: bool8 = |posix|::PosixFilesystemHost::read_file_metadata(held, @mutable left_ctx.stat_buf) == 0;
+                let right_ok: bool8 = |posix|::PosixFilesystemHost::read_file_metadata(current, @mutable right_ctx.stat_buf) == 0;
+                match left_ok && right_ok {
+                    false -> false,
+                    true -> {
+                        let left_kind: |adapter|::PosixDirectoryKind = |posix|::PosixFilesystemTarget::decode_directory_kind(@mutable left_ctx);
+                        let right_kind: |adapter|::PosixDirectoryKind = |posix|::PosixFilesystemTarget::decode_directory_kind(@mutable right_ctx);
+                        let left_stat: @|darwin_abi|::DarwinStat = @left_ctx.stat_buf as @|darwin_abi|::DarwinStat;
+                        let right_stat: @|darwin_abi|::DarwinStat = @right_ctx.stat_buf as @|darwin_abi|::DarwinStat;
+                        (left_kind in |adapter|::PosixDirectoryKind::Directory) && (right_kind in |adapter|::PosixDirectoryKind::Directory) && left_stat.dev == right_stat.dev
+                            && left_stat.ino == right_stat.ino
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine metadata_size(
+    ) -> u64
+        reaches none
+    {
+        144u64
+    }
+
+    machine metadata(
+        file_descriptor: i32,
+        output: @mutable [u8; 144]
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let outcome: i32 = match file_descriptor < 0 {
+            true -> -9,
+            false -> |live|::darwin_errno_to_linux(|posix|::PosixFilesystemHost::read_file_metadata(file_descriptor, output))
+        };
+        outcome
+    }
+
+    machine metadata_at(
+        root: i32,
+        relative: @[u8],
+        flags: i32,
+        output: @mutable [u8; 144]
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        darwin_metadata_at_confined(root, relative, flags, output)
+    }
+}

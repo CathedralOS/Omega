@@ -1,6 +1,8 @@
 use build_bindings.omg as bind;
 use filesystem/live_directory.omg as live;
 use filesystem/platforms/linux/live_directory.omg as linux;
+use filesystem/platforms/darwin/live_directory.omg as darwin_live;
+use filesystem/platforms/windows/live_directory.omg as windows_live;
 use filesystem/platforms/linux/mapping_io.omg as linux_mapping_io;
 use filesystem/platforms/darwin/mapping_io.omg as darwin_mapping_io;
 use filesystem/platforms/windows/mapping_io.omg as windows_mapping_io;
@@ -15,10 +17,84 @@ machine configure(
 ) {
     Build::select_provider::<|live|::DirectoryHost, |linux|::Linux>(builder, linux_x86_64);
     Build::select_provider::<|live|::DirectoryHost, |linux|::Linux>(builder, linux_arm64);
-    Build::select_provider::<|live|::DirectoryHost, |live|::Unavailable>(builder, macos_x86_64);
-    Build::select_provider::<|live|::DirectoryHost, |live|::Unavailable>(builder, macos_arm64);
-    Build::select_provider::<|live|::DirectoryHost, |live|::Unavailable>(builder, windows_x86_64);
-    Build::select_provider::<|live|::DirectoryHost, |live|::Unavailable>(builder, windows_arm64);
+    Build::select_provider::<|live|::DirectoryHost, |darwin_live|::Darwin>(builder, macos_x86_64);
+    Build::select_provider::<|live|::DirectoryHost, |darwin_live|::Darwin>(builder, macos_arm64);
+    Build::select_provider::<|live|::DirectoryHost, |windows_live|::Windows>(builder, windows_x86_64);
+    Build::select_provider::<|live|::DirectoryHost, |windows_live|::Windows>(builder, windows_arm64);
+    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_openat_create>(builder, macos_x86_64, |bind|::libsystem_symbol::<9>("___openat"));
+    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_openat_create>(builder, macos_arm64, |bind|::libsystem_symbol::<9>("___openat"));
+    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_mkdirat>(builder, macos_x86_64, |bind|::libsystem_symbol::<8>("_mkdirat"));
+    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_mkdirat>(builder, macos_arm64, |bind|::libsystem_symbol::<8>("_mkdirat"));
+    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_renameat>(builder, macos_x86_64, |bind|::libsystem_symbol::<9>("_renameat"));
+    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_renameat>(builder, macos_arm64, |bind|::libsystem_symbol::<9>("_renameat"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_create_file>(builder, windows_x86_64, |bind|::ntdll_export::<12>("NtCreateFile"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_create_file>(builder, windows_arm64, |bind|::ntdll_export::<12>("NtCreateFile"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_create_directory>(builder, windows_x86_64, |bind|::ntdll_export::<12>("NtCreateFile"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_create_directory>(builder, windows_arm64, |bind|::ntdll_export::<12>("NtCreateFile"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_open_for_namespace>(builder, windows_x86_64, |bind|::ntdll_export::<12>("NtCreateFile"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_open_for_namespace>(builder, windows_arm64, |bind|::ntdll_export::<12>("NtCreateFile"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_set_rename>(builder, windows_x86_64, |bind|::ntdll_export::<20>("NtSetInformationFile"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_set_rename>(builder, windows_arm64, |bind|::ntdll_export::<20>("NtSetInformationFile"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_query_directory>(builder, windows_x86_64, |bind|::ntdll_export::<20>("NtQueryDirectoryFile"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_query_directory>(builder, windows_arm64, |bind|::ntdll_export::<20>("NtQueryDirectoryFile"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::status_to_error>(builder, windows_x86_64, |bind|::ntdll_export::<21>("RtlNtStatusToDosError"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::status_to_error>(builder, windows_arm64, |bind|::ntdll_export::<21>("RtlNtStatusToDosError"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::create_file_root>(builder, windows_x86_64, |bind|::kernel32_export::<11>("CreateFileW"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::create_file_root>(builder, windows_arm64, |bind|::kernel32_export::<11>("CreateFileW"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::query_basic>(
+        builder,
+        windows_x86_64,
+        |bind|::kernel32_export::<28>("GetFileInformationByHandleEx")
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::query_basic>(builder, windows_arm64, |bind|::kernel32_export::<28>("GetFileInformationByHandleEx"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::query_standard>(
+        builder,
+        windows_x86_64,
+        |bind|::kernel32_export::<28>("GetFileInformationByHandleEx")
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::query_standard>(
+        builder,
+        windows_arm64,
+        |bind|::kernel32_export::<28>("GetFileInformationByHandleEx")
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::query_file_id>(
+        builder,
+        windows_x86_64,
+        |bind|::kernel32_export::<28>("GetFileInformationByHandleEx")
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::query_file_id>(
+        builder,
+        windows_arm64,
+        |bind|::kernel32_export::<28>("GetFileInformationByHandleEx")
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_basic>(builder, windows_x86_64, |bind|::kernel32_export::<26>("SetFileInformationByHandle"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_basic>(builder, windows_arm64, |bind|::kernel32_export::<26>("SetFileInformationByHandle"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_end_of_file>(
+        builder,
+        windows_x86_64,
+        |bind|::kernel32_export::<26>("SetFileInformationByHandle")
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_end_of_file>(
+        builder,
+        windows_arm64,
+        |bind|::kernel32_export::<26>("SetFileInformationByHandle")
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_disposition>(
+        builder,
+        windows_x86_64,
+        |bind|::kernel32_export::<26>("SetFileInformationByHandle")
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_disposition>(
+        builder,
+        windows_arm64,
+        |bind|::kernel32_export::<26>("SetFileInformationByHandle")
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_file_pointer>(builder, windows_x86_64, |bind|::kernel32_export::<16>("SetFilePointerEx"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_file_pointer>(builder, windows_arm64, |bind|::kernel32_export::<16>("SetFilePointerEx"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::close_handle>(builder, windows_x86_64, |bind|::kernel32_export::<11>("CloseHandle"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::close_handle>(builder, windows_arm64, |bind|::kernel32_export::<11>("CloseHandle"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::last_error>(builder, windows_x86_64, |bind|::kernel32_export::<12>("GetLastError"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::last_error>(builder, windows_arm64, |bind|::kernel32_export::<12>("GetLastError"));
     Build::select_provider::<|mapping|::NativeMapping, |linux_map|::X86Provider>(builder, linux_x86_64);
     Build::bind_native::<|linux_mapping_io|::X86Io::map>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 9 });
     Build::bind_native::<|linux_mapping_io|::WritableX86Io::map_shared>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 9 });

@@ -1,0 +1,1425 @@
+// Hosted Windows `DirectoryHost` provider (`windows_x86_64`, `windows_arm64`).
+// Uses handle-relative `NtCreateFile` with `OBJ_DONT_REPARSE` and
+// `FILE_OPEN_REPARSE_POINT` so path resolution, creation, rename, removal, and
+// metadata queries stay strictly confined beneath the anchored directory handle
+// without ever following symlinks, junctions, or `..` escapes.
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+use filesystem/live_directory.omg as live;
+use filesystem/platforms/windows/raw/transfer.omg;
+use text/platforms/windows/utf8.omg;
+
+domain[u16; 4096]::WinDirComponent requires self [4095] == 0;
+
+public data WinDirIoStatus [copy] {
+    status: i64;
+    information: u64;
+}
+
+public data WinDirUnicodeString<'scope>
+    requires length > 0 && length <= 8190 && length % 2 == 0 && capacity == 8192
+{
+    length: u16;
+    capacity: u16;
+    padding: u32;
+    buffer: @'scope [u16; 4096] in WinDirComponent;
+}
+
+// 4160 = OBJ_CASE_INSENSITIVE (0x40) | OBJ_DONT_REPARSE (0x1000).
+public data WinDirObjectAttributes<'scope>
+    requires length == 48 && root > 0 && attributes == 4160 && security == 0 && quality == 0
+{
+    length: u32;
+    padding: u32;
+    root: i64;
+    name: @'scope WinDirUnicodeString<'scope>;
+    attributes: u32;
+    name_padding: u32;
+    security: u64;
+    quality: u64;
+}
+
+public data WinDirBasicInfo [copy] {
+    creation_ticks: u64;
+    access_ticks: u64;
+    write_ticks: u64;
+    change_ticks: u64;
+    attributes: u32;
+    padding: u32;
+}
+
+public data WinDirStandardInfo [copy] {
+    allocation_size: i64;
+    length: i64;
+    links: u32;
+    delete_pending: u8;
+    directory: u8;
+    padding: [u8; 2];
+}
+
+public data WinDirFileIdInfo [copy] {
+    volume_serial_number: u64;
+    file_id_low: u64;
+    file_id_high: u64;
+}
+
+public data WinDirEndOfFileInfo [copy] {
+    end_of_file: i64;
+}
+
+public data WinDirDispositionInfo [copy] {
+    delete: u8;
+}
+
+// FILE_RENAME_INFORMATION for 64-bit Windows (`NtSetInformationFile`, class 10).
+public data WinDirRenameInfo {
+    replace_if_exists: u8;
+    padding: [u8; 7];
+    root_directory: i64;
+    file_name_length: u32;
+    file_name: [u16; 4096];
+}
+
+// FILE_DIRECTORY_INFORMATION for `NtQueryDirectoryFile` (class 1, 8256 bytes).
+public data WinDirEntryInfo {
+    control: u64;
+    creation: u64;
+    access: u64;
+    write: u64;
+    change: u64;
+    length: i64;
+    allocation: i64;
+    attributes: u32;
+    name_bytes: u32;
+    characters: [u16; 4096];
+}
+
+public boundary trait WindowsDirectoryIo {
+    machine create_file_root(
+        path: @[u16; 4096] in WinDirComponent,
+        desired_access: u32,
+        share_mode: u32,
+        security: u64,
+        disposition: u32,
+        flags: u32,
+        template: u64
+    ) -> i64
+        requires security == 0 && disposition == 3 && flags == 33554432 && template == 0
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery;
+
+    machine nt_create_file<'scope>(
+        output: @mutable i64,
+        desired_access: u32,
+        object_attributes: @WinDirObjectAttributes<'scope>,
+        io_status: @mutable WinDirIoStatus,
+        allocation_size: u64,
+        file_attributes: u32,
+        share_access: u32,
+        create_disposition: u32,
+        create_options: u32,
+        ea_buffer: u64,
+        ea_length: u32
+    ) -> i32
+        requires allocation_size == 0 && share_access == 7 && ea_buffer == 0 && ea_length == 0
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery;
+
+    machine nt_create_directory<'scope>(
+        output: @mutable i64,
+        desired_access: u32,
+        object_attributes: @WinDirObjectAttributes<'scope>,
+        io_status: @mutable WinDirIoStatus,
+        allocation_size: u64,
+        file_attributes: u32,
+        share_access: u32,
+        create_disposition: u32,
+        create_options: u32,
+        ea_buffer: u64,
+        ea_length: u32
+    ) -> i32
+        requires allocation_size == 0 && share_access == 7 && create_disposition == 2 && ea_buffer == 0 && ea_length == 0
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation;
+
+    machine nt_open_for_namespace<'scope>(
+        output: @mutable i64,
+        desired_access: u32,
+        object_attributes: @WinDirObjectAttributes<'scope>,
+        io_status: @mutable WinDirIoStatus,
+        allocation_size: u64,
+        file_attributes: u32,
+        share_access: u32,
+        create_disposition: u32,
+        create_options: u32,
+        ea_buffer: u64,
+        ea_length: u32
+    ) -> i32
+        requires desired_access == 1114240 && allocation_size == 0 && share_access == 7 && create_disposition == 1 && ea_buffer == 0 && ea_length == 0
+        blocks?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation;
+
+    machine query_basic(
+        handle: i64,
+        information_class: u32,
+        output: @mutable WinDirBasicInfo,
+        size: u32
+    ) -> i32
+        requires handle > 0 && information_class == 0 && size == 40
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery;
+
+    machine query_standard(
+        handle: i64,
+        information_class: u32,
+        output: @mutable WinDirStandardInfo,
+        size: u32
+    ) -> i32
+        requires handle > 0 && information_class == 1 && size == 24
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery;
+
+    machine query_file_id(
+        handle: i64,
+        information_class: u32,
+        output: @mutable WinDirFileIdInfo,
+        size: u32
+    ) -> i32
+        requires handle > 0 && information_class == 18 && size == 24
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery;
+
+    machine set_basic(
+        handle: i64,
+        information_class: u32,
+        input: @WinDirBasicInfo,
+        size: u32
+    ) -> i32
+        requires handle > 0 && information_class == 0 && size == 40
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataMutation;
+
+    machine set_end_of_file(
+        handle: i64,
+        information_class: u32,
+        input: @WinDirEndOfFileInfo,
+        size: u32
+    ) -> i32
+        requires handle > 0 && information_class == 6 && size == 8
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation;
+
+    machine set_disposition(
+        handle: i64,
+        information_class: u32,
+        input: @WinDirDispositionInfo,
+        size: u32
+    ) -> i32
+        requires handle > 0 && information_class == 4 && input.delete == 1 && size == 1
+        blocks?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation;
+
+    machine nt_set_rename(
+        handle: i64,
+        io_status: @mutable WinDirIoStatus,
+        input: @WinDirRenameInfo,
+        length: u32,
+        information_class: u32
+    ) -> i32
+        requires handle > 0 && information_class == 10 && length >= 22 && length <= 8212
+        blocks?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation;
+
+    machine nt_query_directory(
+        handle: i64,
+        event: u64,
+        apc_routine: u64,
+        apc_context: u64,
+        io_status: @mutable WinDirIoStatus,
+        output: @mutable WinDirEntryInfo,
+        length: u32,
+        information_class: u32,
+        single_entry: u8,
+        file_name: u64,
+        restart_scan: u8
+    ) -> i32
+        requires handle > 0
+            && event == 0
+            && apc_routine == 0
+            && apc_context == 0
+            && length == 8256
+            && information_class == 1
+            && single_entry == 1
+            && file_name == 0
+            && restart_scan <= 1
+        blocks?
+        reaches |filesystem_authority|::DirectoryEnumeration;
+
+    machine set_file_pointer(
+        handle: i64,
+        distance: i64,
+        new_pointer: @mutable i64,
+        move_method: u32
+    ) -> i32
+        requires handle > 0 && move_method <= 2
+        blocks?
+        reaches none;
+
+    machine close_handle(
+        handle: i64
+    ) -> i32
+        requires handle > 0
+        reaches none;
+
+    machine status_to_error(
+        status: i32
+    ) -> u32
+        reaches none;
+
+    machine last_error(
+    ) -> u32
+        reaches none;
+}
+
+// STATUS_NO_MORE_FILES (0x80000006) as signed i32.
+const NT_STATUS_NO_MORE_FILES: i32 = -2147483642;
+// STATUS_NO_SUCH_FILE (0xC000000F) as signed i32.
+const NT_STATUS_NO_SUCH_FILE: i32 = -1073741809;
+// STATUS_OBJECT_NAME_COLLISION (0xC0000035) as signed i32.
+const NT_STATUS_OBJECT_NAME_COLLISION: i32 = -1073741771;
+// STATUS_STOPPED_ON_SYMLINK (0x8000002D) as signed i32.
+const NT_STATUS_STOPPED_ON_SYMLINK: i32 = -2147483603;
+// STATUS_REPARSE_POINT_ENCOUNTERED (0xC000050B) as signed i32.
+const NT_STATUS_REPARSE_POINT_ENCOUNTERED: i32 = -1073740533;
+// STATUS_NOT_A_DIRECTORY (0xC0000103) as signed i32.
+const NT_STATUS_NOT_A_DIRECTORY: i32 = -1073741565;
+// STATUS_FILE_IS_A_DIRECTORY (0xC00000BA) as signed i32.
+const NT_STATUS_FILE_IS_A_DIRECTORY: i32 = -1073741638;
+// STATUS_DIRECTORY_NOT_EMPTY (0xC0000101) as signed i32.
+const NT_STATUS_DIRECTORY_NOT_EMPTY: i32 = -1073741567;
+// STATUS_ACCESS_DENIED (0xC0000022) as signed i32.
+const NT_STATUS_ACCESS_DENIED: i32 = -1073741790;
+// STATUS_OBJECT_NAME_NOT_FOUND (0xC0000034) as signed i32.
+const NT_STATUS_OBJECT_NAME_NOT_FOUND: i32 = -1073741772;
+// STATUS_OBJECT_PATH_NOT_FOUND (0xC000003A) as signed i32.
+const NT_STATUS_OBJECT_PATH_NOT_FOUND: i32 = -1073741766;
+
+// SYNCHRONIZE (0x100000) | FILE_LIST_DIRECTORY (0x1) | FILE_TRAVERSE (0x20) | FILE_READ_ATTRIBUTES (0x80)
+const WIN_DIR_TRAVERSE_ACCESS: u32 = 1048737u32;
+// FILE_DIRECTORY_FILE (0x1) | FILE_SYNCHRONOUS_IO_NONALERT (0x20) | FILE_OPEN_REPARSE_POINT (0x200000)
+const WIN_DIR_OPEN_OPTIONS: u32 = 2097185u32;
+
+machine ntstatus_to_linux(
+    status: i32
+) -> i32
+    reaches none
+{
+    let outcome: i32 = match {
+        status >= 0 -> 0,
+        status == NT_STATUS_STOPPED_ON_SYMLINK || status == NT_STATUS_REPARSE_POINT_ENCOUNTERED -> (-40),
+        status == NT_STATUS_NOT_A_DIRECTORY -> (-20),
+        status == NT_STATUS_FILE_IS_A_DIRECTORY -> (-21),
+        status == NT_STATUS_DIRECTORY_NOT_EMPTY -> (-39),
+        status == NT_STATUS_OBJECT_NAME_COLLISION -> (-17),
+        status == NT_STATUS_ACCESS_DENIED -> (-13),
+        status == NT_STATUS_OBJECT_NAME_NOT_FOUND || status == NT_STATUS_OBJECT_PATH_NOT_FOUND -> (-2),
+        _ -> |live|::windows_error_to_linux(WindowsDirectoryIo::status_to_error(status))
+    };
+    outcome
+}
+
+machine last_win32_error_to_linux(
+) -> i32
+    reaches none
+{
+    |live|::windows_error_to_linux(WindowsDirectoryIo::last_error())
+}
+
+machine normalize_transfer_i64(
+    outcome: i64
+) -> i64
+    reaches none
+{
+    let result: i64 = match outcome >= 0 {
+        true -> outcome,
+        false -> {
+            let positive_code: u32 = match outcome > - 4294967295 {
+                true -> |numeric|::narrow_i64_to_u32_wrapping(0 - outcome),
+                false -> 0u32
+            };
+            |live|::windows_error_to_linux(positive_code) as i64
+        }
+    };
+    result
+}
+
+// Convert a positive Windows kernel HANDLE into the `i32` descriptor domain.
+// Process file handles are 4-byte aligned indices <= 16,777,216; fail closed
+// and release the handle if a handle ever exceeds `i32::MAX`.
+machine narrow_handle_to_fd(
+    handle: i64
+) -> i32
+    reaches none
+{
+    let outcome: i32 = match handle > 0 && handle <= 2147483647 {
+        true -> |numeric|::narrow_i64_to_i32_wrapping(handle),
+        false -> {
+            _ = close_if_owned_handle(handle, true);
+            (-24)
+        }
+    };
+    outcome
+}
+
+machine close_if_owned_handle(
+    handle: i64,
+    owned: bool8
+) -> bool8
+    reaches none
+{
+    let closed: bool8 = match owned && handle > 0 {
+        true -> {
+            _ = WindowsDirectoryIo::close_handle(handle);
+            true
+        },
+        false -> false
+    };
+    closed
+}
+
+machine next_slash_windows(
+    path: @[u8],
+    index: u64
+) -> u64
+    requires index <= path.length
+    ensures result >= index, result <= path.length
+    terminates by path.length - index
+{
+    transition {
+        index == path.length || path[index] == 47u8 -> index,
+        _ -> next_slash_windows(path, index + 1u64)
+    }
+}
+
+machine copy_utf16_units(
+    source: @[u16; 4096],
+    destination: @mutable [u16; 4096],
+    count: u64,
+    index: u64
+) -> bool8
+    requires count <= 4096u64, index <= count
+    terminates by count - index
+{
+    let done: bool8 = match index == count {
+        true -> true,
+        false -> {
+            destination[index] = source[index];
+            copy_utf16_units(source, destination, count, index + 1u64)
+        }
+    };
+    done
+}
+
+// Open one single confined component directly beneath `parent_handle` using
+// `NtCreateFile` with `OBJ_DONT_REPARSE` and `FILE_OPEN_REPARSE_POINT`.
+machine nt_open_component(
+    parent_handle: i64,
+    component: @[u8],
+    desired_access: u32,
+    file_attributes: u32,
+    create_disposition: u32,
+    create_options: u32
+) -> i64
+    requires parent_handle > 0
+    blocks?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+{
+    mutable wide: [u16; 4096];
+    let unit_count: i64 = |utf8|::to_terminated_utf16(component, @mutable wide[..]);
+    let outcome: i64 = match unit_count <= 1 || unit_count > 4096 {
+        true -> -22,
+        false -> {
+            let char_units: u64 = (unit_count - 1) as u64;
+            let byte_length: u64 = char_units * 2u64;
+            match byte_length < 2u64 || byte_length > 8190u64 || (byte_length % 2u64) != 0u64 || wide[4095u64] != 0u16 {
+                true -> -36,
+                false -> {
+                    let byte_len_u16: u16 = byte_length as u16;
+                    let qualified_wide: [u16; 4096] in WinDirComponent = wide as + WinDirComponent;
+                    let unicode: WinDirUnicodeString = WinDirUnicodeString {
+                        length: byte_len_u16,
+                        capacity: 8192u16,
+                        padding: 0u32,
+                        buffer: @qualified_wide
+                    };
+                    let object_attributes: WinDirObjectAttributes = WinDirObjectAttributes {
+                        length: 48u32,
+                        padding: 0u32,
+                        root: parent_handle,
+                        name: @unicode,
+                        attributes: 4160u32,
+                        name_padding: 0u32,
+                        security: 0u64,
+                        quality: 0u64
+                    };
+                    mutable opened_handle: i64 = 0;
+                    mutable io_status: WinDirIoStatus;
+                    let nt_status: i32 = blocks? WindowsDirectoryIo::nt_create_file(
+                        @mutable opened_handle,
+                        desired_access,
+                        @object_attributes,
+                        @mutable io_status,
+                        0u64,
+                        file_attributes,
+                        7u32,
+                        create_disposition,
+                        create_options,
+                        0u64,
+                        0u32
+                    );
+                    match nt_status < 0 {
+                        true -> ntstatus_to_linux(nt_status) as i64,
+                        false ->
+                            match opened_handle > 0 {
+                                true -> opened_handle,
+                                false -> -5
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine nt_create_directory_component(
+    parent_handle: i64,
+    component: @[u8],
+    file_attributes: u32
+) -> i64
+    requires parent_handle > 0
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
+    mutable wide: [u16; 4096];
+    let unit_count: i64 = |utf8|::to_terminated_utf16(component, @mutable wide[..]);
+    let outcome: i64 = match unit_count <= 1 || unit_count > 4096 {
+        true -> -22,
+        false -> {
+            let char_units: u64 = (unit_count - 1) as u64;
+            let byte_length: u64 = char_units * 2u64;
+            match byte_length < 2u64 || byte_length > 8190u64 || (byte_length % 2u64) != 0u64 || wide[4095u64] != 0u16 {
+                true -> -36,
+                false -> {
+                    let byte_len_u16: u16 = byte_length as u16;
+                    let qualified_wide: [u16; 4096] in WinDirComponent = wide as + WinDirComponent;
+                    let unicode: WinDirUnicodeString = WinDirUnicodeString {
+                        length: byte_len_u16,
+                        capacity: 8192u16,
+                        padding: 0u32,
+                        buffer: @qualified_wide
+                    };
+                    let object_attributes: WinDirObjectAttributes = WinDirObjectAttributes {
+                        length: 48u32,
+                        padding: 0u32,
+                        root: parent_handle,
+                        name: @unicode,
+                        attributes: 4160u32,
+                        name_padding: 0u32,
+                        security: 0u64,
+                        quality: 0u64
+                    };
+                    mutable opened_handle: i64 = 0;
+                    mutable io_status: WinDirIoStatus;
+                    let nt_status: i32 = blocks? WindowsDirectoryIo::nt_create_directory(
+                        @mutable opened_handle,
+                        1048704u32,
+                        @object_attributes,
+                        @mutable io_status,
+                        0u64,
+                        file_attributes,
+                        7u32,
+                        2u32,
+                        WIN_DIR_OPEN_OPTIONS,
+                        0u64,
+                        0u32
+                    );
+                    match nt_status < 0 {
+                        true -> ntstatus_to_linux(nt_status) as i64,
+                        false ->
+                            match opened_handle > 0 {
+                                true -> opened_handle,
+                                false -> -5
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine nt_open_namespace_component(
+    parent_handle: i64,
+    component: @[u8],
+    create_options: u32
+) -> i64
+    requires parent_handle > 0
+    blocks?
+    reaches |filesystem_authority|::FilesystemNamespaceMutation
+{
+    mutable wide: [u16; 4096];
+    let unit_count: i64 = |utf8|::to_terminated_utf16(component, @mutable wide[..]);
+    let outcome: i64 = match unit_count <= 1 || unit_count > 4096 {
+        true -> -22,
+        false -> {
+            let char_units: u64 = (unit_count - 1) as u64;
+            let byte_length: u64 = char_units * 2u64;
+            match byte_length < 2u64 || byte_length > 8190u64 || (byte_length % 2u64) != 0u64 || wide[4095u64] != 0u16 {
+                true -> -36,
+                false -> {
+                    let byte_len_u16: u16 = byte_length as u16;
+                    let qualified_wide: [u16; 4096] in WinDirComponent = wide as + WinDirComponent;
+                    let unicode: WinDirUnicodeString = WinDirUnicodeString {
+                        length: byte_len_u16,
+                        capacity: 8192u16,
+                        padding: 0u32,
+                        buffer: @qualified_wide
+                    };
+                    let object_attributes: WinDirObjectAttributes = WinDirObjectAttributes {
+                        length: 48u32,
+                        padding: 0u32,
+                        root: parent_handle,
+                        name: @unicode,
+                        attributes: 4160u32,
+                        name_padding: 0u32,
+                        security: 0u64,
+                        quality: 0u64
+                    };
+                    mutable opened_handle: i64 = 0;
+                    mutable io_status: WinDirIoStatus;
+                    let nt_status: i32 = blocks? WindowsDirectoryIo::nt_open_for_namespace(
+                        @mutable opened_handle,
+                        1114240u32,
+                        @object_attributes,
+                        @mutable io_status,
+                        0u64,
+                        128u32,
+                        7u32,
+                        1u32,
+                        create_options,
+                        0u64,
+                        0u32
+                    );
+                    match nt_status < 0 {
+                        true -> ntstatus_to_linux(nt_status) as i64,
+                        false ->
+                            match opened_handle > 0 {
+                                true -> opened_handle,
+                                false -> -5
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data WinResolvedParent [copy] {
+    parent_handle: i64;
+    owned_parent: bool8;
+    leaf_start: u64;
+    leaf_end: u64;
+}
+
+machine walk_windows_parent(
+    relative: @[u8],
+    current_handle: i64,
+    owned_current: bool8,
+    offset: u64
+) -> WinResolvedParent
+    requires current_handle > 0, offset <= relative.length
+    blocks?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    terminates by relative.length - offset
+{
+    let slash: u64 = next_slash_windows(relative, offset);
+    let outcome: WinResolvedParent = match slash == relative.length {
+        true -> WinResolvedParent {
+                parent_handle: current_handle,
+                owned_parent: owned_current,
+                leaf_start: offset,
+                leaf_end: slash
+            },
+        false -> {
+            let component: @[u8] = @relative[offset..slash];
+            match component.length == 1u64 && component[0u64] == 46u8 {
+                true -> blocks? walk_windows_parent(relative, current_handle, owned_current, slash + 1u64),
+                false -> {
+                    let child: i64 = blocks? nt_open_component(current_handle, component, WIN_DIR_TRAVERSE_ACCESS, 16u32, 1u32, WIN_DIR_OPEN_OPTIONS);
+                    _ = close_if_owned_handle(current_handle, owned_current);
+                    match child <= 0 {
+                        true -> WinResolvedParent {
+                                parent_handle: child,
+                                owned_parent: false,
+                                leaf_start: 0u64,
+                                leaf_end: 0u64
+                            },
+                        false -> {
+                            mutable basic: WinDirBasicInfo;
+                            let queried: i32 = blocks? WindowsDirectoryIo::query_basic(child, 0u32, @mutable basic, 40u32);
+                            match queried == 0 || (basic.attributes & 1024u32) != 0u32 || (basic.attributes & 16u32) == 0u32 {
+                                true -> {
+                                    _ = WindowsDirectoryIo::close_handle(child);
+                                    let err: i64 = match {
+                                        queried == 0 -> last_win32_error_to_linux() as i64,
+                                        (basic.attributes & 1024u32) != 0u32 -> -40,
+                                        _ -> -20
+                                    };
+                                    WinResolvedParent {
+                                        parent_handle: err,
+                                        owned_parent: false,
+                                        leaf_start: 0u64,
+                                        leaf_end: 0u64
+                                    }
+                                },
+                                false -> blocks? walk_windows_parent(relative, child, true, slash + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine query_handle_canonical_stat(
+    handle: i64,
+    out: @mutable [u8; 144]
+) -> i32
+    requires handle > 0
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+{
+    mutable basic: WinDirBasicInfo;
+    mutable standard: WinDirStandardInfo;
+    mutable file_id: WinDirFileIdInfo;
+    let basic_ok: i32 = blocks? WindowsDirectoryIo::query_basic(handle, 0u32, @mutable basic, 40u32);
+    let standard_ok: i32 = match basic_ok != 0 {
+        true -> blocks? WindowsDirectoryIo::query_standard(handle, 1u32, @mutable standard, 24u32),
+        false -> 0
+    };
+    let id_ok: i32 = match standard_ok != 0 {
+        true -> blocks? WindowsDirectoryIo::query_file_id(handle, 18u32, @mutable file_id, 24u32),
+        false -> 0
+    };
+    let outcome: i32 = match id_ok == 0 {
+        true -> last_win32_error_to_linux(),
+        false -> {
+            |live|::encode_canonical_stat_from_windows(
+                file_id.volume_serial_number,
+                file_id.file_id_low,
+                basic.attributes,
+                standard.links,
+                standard.length,
+                basic.access_ticks,
+                basic.write_ticks,
+                basic.change_ticks,
+                out
+            );
+            0
+        }
+    };
+    outcome
+}
+
+data Utf16DecodeStep [copy] {
+    valid: bool8;
+    next_in: u64;
+    next_out: u64;
+}
+
+machine encode_utf8_scalar(
+    scalar: u32,
+    out: @mutable [u8; 4096],
+    out_offset: u64
+) -> i64
+    requires out_offset <= 4096u64
+    reaches none
+{
+    let outcome: i64 = match {
+        scalar == 0u32 || scalar > 1114111u32 -> -1,
+        scalar < 128u32 ->
+            match out_offset < 4096u64 {
+                true -> {
+                    out[out_offset] = scalar as u8;
+                    (out_offset + 1u64) as i64
+                },
+                false -> -1
+            },
+        scalar < 2048u32 ->
+            match out_offset <= 4094u64 {
+                true -> {
+                    out[out_offset] = (192u32 | (scalar >> 6u32)) as u8;
+                    out[out_offset + 1u64] = (128u32 | (scalar & 63u32)) as u8;
+                    (out_offset + 2u64) as i64
+                },
+                false -> -1
+            },
+        scalar < 65536u32 ->
+            match out_offset <= 4093u64 {
+                true -> {
+                    out[out_offset] = (224u32 | (scalar >> 12u32)) as u8;
+                    out[out_offset + 1u64] = (128u32 | ((scalar >> 6u32) & 63u32)) as u8;
+                    out[out_offset + 2u64] = (128u32 | (scalar & 63u32)) as u8;
+                    (out_offset + 3u64) as i64
+                },
+                false -> -1
+            },
+        _ ->
+            match out_offset <= 4092u64 {
+                true -> {
+                    out[out_offset] = (240u32 | (scalar >> 18u32)) as u8;
+                    out[out_offset + 1u64] = (128u32 | ((scalar >> 12u32) & 63u32)) as u8;
+                    out[out_offset + 2u64] = (128u32 | ((scalar >> 6u32) & 63u32)) as u8;
+                    out[out_offset + 3u64] = (128u32 | (scalar & 63u32)) as u8;
+                    (out_offset + 4u64) as i64
+                },
+                false -> -1
+            }
+    };
+    outcome
+}
+
+machine decode_utf16_step(
+    units: @[u16; 4096],
+    unit_count: u64,
+    in_offset: u64,
+    out: @mutable [u8; 4096],
+    out_offset: u64
+) -> Utf16DecodeStep
+    requires unit_count <= 4096u64, in_offset < unit_count, out_offset <= 4096u64
+    reaches none
+{
+    let first: u16 = units[in_offset];
+    let outcome: Utf16DecodeStep = match {
+        first >= 55296u16 && first <= 56319u16 ->
+            match in_offset + 1u64 < unit_count {
+                false -> Utf16DecodeStep { valid: false, next_in: 0u64, next_out: 0u64 },
+                true -> {
+                    let second: u16 = units[in_offset + 1u64];
+                    match second >= 56320u16 && second <= 57343u16 {
+                        false -> Utf16DecodeStep { valid: false, next_in: 0u64, next_out: 0u64 },
+                        true -> {
+                            let scalar: u32 = 65536u32 + (((first - 55296u16) as u32) << 10u32) + ((second - 56320u16) as u32);
+                            let written: i64 = encode_utf8_scalar(scalar, out, out_offset);
+                            match written < 0 {
+                                true -> Utf16DecodeStep { valid: false, next_in: 0u64, next_out: 0u64 },
+                                false -> Utf16DecodeStep {
+                                        valid: true,
+                                        next_in: in_offset + 2u64,
+                                        next_out: written as u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            },
+        first >= 56320u16 && first <= 57343u16 -> Utf16DecodeStep { valid: false, next_in: 0u64, next_out: 0u64 },
+        _ -> {
+            let written: i64 = encode_utf8_scalar(first as u32, out, out_offset);
+            match written < 0 {
+                true -> Utf16DecodeStep { valid: false, next_in: 0u64, next_out: 0u64 },
+                false -> Utf16DecodeStep {
+                        valid: true,
+                        next_in: in_offset + 1u64,
+                        next_out: written as u64
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine utf16_to_utf8(
+    units: @[u16; 4096],
+    unit_count: u64,
+    in_offset: u64,
+    out: @mutable [u8; 4096],
+    out_offset: u64
+) -> i64
+    requires unit_count <= 4096u64, in_offset <= unit_count, out_offset <= 4096u64
+    reaches none
+    terminates by unit_count - in_offset
+{
+    let outcome: i64 = match in_offset == unit_count {
+        true -> out_offset as i64,
+        false -> {
+            let step: Utf16DecodeStep = decode_utf16_step(units, unit_count, in_offset, out, out_offset);
+            match step.valid && step.next_in > in_offset && step.next_in <= unit_count && step.next_out <= 4096u64 {
+                true -> utf16_to_utf8(units, unit_count, step.next_in, out, step.next_out),
+                false -> -1
+            }
+        }
+    };
+    outcome
+}
+
+public Windows satisfies |live|::DirectoryHost {
+    machine anchor(
+        path: @[u8]
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let outcome: i32 = match {
+            path.length == 0u64 || !|bytes|::no_nul(path) -> (-22),
+            path.length >= 4096u64 -> (-36),
+            _ -> {
+                mutable wide: [u16; 4096];
+                let unit_count: i64 = |utf8|::to_terminated_utf16(path, @mutable wide[..]);
+                match unit_count <= 1 || unit_count > 4096 || wide[4095u64] != 0u16 {
+                    true -> (-22),
+                    false -> {
+                        let qualified: [u16; 4096] in WinDirComponent = wide as + WinDirComponent;
+                        let handle: i64 = blocks? WindowsDirectoryIo::create_file_root(@qualified, WIN_DIR_TRAVERSE_ACCESS, 7u32, 0u64, 3u32, 33554432u32, 0u64);
+                        match handle <= 0 {
+                            true -> last_win32_error_to_linux(),
+                            false -> {
+                                mutable basic: WinDirBasicInfo;
+                                let ok: i32 = blocks? WindowsDirectoryIo::query_basic(handle, 0u32, @mutable basic, 40u32);
+                                match ok == 0 || (basic.attributes & 16u32) == 0u32 {
+                                    true -> {
+                                        _ = WindowsDirectoryIo::close_handle(handle);
+                                        match ok == 0 {
+                                            true -> last_win32_error_to_linux(),
+                                            false -> (-20)
+                                        }
+                                    },
+                                    false -> narrow_handle_to_fd(handle)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine open(
+        root: i32,
+        relative: @[u8],
+        flags: u32,
+        mode: u32
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let plan: |live|::WindowsOpenPlan = |live|::translate_linux_open_flags_to_windows(flags);
+        let outcome: i32 = match {
+            root <= 0 -> (-22),
+            relative.length >= 4096u64 -> (-36),
+            !|live|::is_confined_relative_path(relative, true) -> (-22),
+            plan.error < 0 -> plan.error,
+            _ -> {
+                let root_handle: i64 = root as i64;
+                let parent: WinResolvedParent = blocks? walk_windows_parent(relative, root_handle, false, 0u64);
+                match parent.parent_handle <= 0 || parent.leaf_start > relative.length || parent.leaf_end > relative.length || parent.leaf_start >= parent.leaf_end {
+                    true -> {
+                        _ = close_if_owned_handle(parent.parent_handle, parent.owned_parent);
+                        match parent.parent_handle < 0 {
+                            true -> |numeric|::narrow_i64_to_i32_wrapping(parent.parent_handle),
+                            false -> (-22)
+                        }
+                    },
+                    false -> {
+                        let leaf: @[u8] = @relative[parent.leaf_start..parent.leaf_end];
+                        let create_attrs: u32 = match {
+                            plan.directory_only -> 16u32,
+                            (mode & 128u32) == 0u32 && (flags & 64u32) != 0u32 -> 1u32,
+                            _ -> 128u32
+                        };
+                        let opened: i64 = blocks? nt_open_component(
+                            parent.parent_handle,
+                            leaf,
+                            plan.desired_access,
+                            create_attrs,
+                            plan.create_disposition,
+                            plan.create_options
+                        );
+                        _ = close_if_owned_handle(parent.parent_handle, parent.owned_parent);
+                        match opened <= 0 {
+                            true -> |numeric|::narrow_i64_to_i32_wrapping(opened),
+                            false -> {
+                                mutable basic: WinDirBasicInfo;
+                                let queried: i32 = blocks? WindowsDirectoryIo::query_basic(opened, 0u32, @mutable basic, 40u32);
+                                let is_reparse: bool8 = queried != 0 && (basic.attributes & 1024u32) != 0u32;
+                                let is_dir: bool8 = queried != 0 && (basic.attributes & 16u32) != 0u32;
+                                match {
+                                    queried == 0 -> {
+                                        _ = WindowsDirectoryIo::close_handle(opened);
+                                        last_win32_error_to_linux()
+                                    },
+                                    is_reparse -> {
+                                        _ = WindowsDirectoryIo::close_handle(opened);
+                                        (-40)
+                                    },
+                                    plan.directory_only && !is_dir -> {
+                                        _ = WindowsDirectoryIo::close_handle(opened);
+                                        (-20)
+                                    },
+                                    plan.truncate && !is_dir -> {
+                                        let eof_info: WinDirEndOfFileInfo = WinDirEndOfFileInfo { end_of_file: 0 };
+                                        let truncated: i32 = blocks? WindowsDirectoryIo::set_end_of_file(opened, 6u32, @eof_info, 8u32);
+                                        match truncated == 0 {
+                                            true -> {
+                                                _ = WindowsDirectoryIo::close_handle(opened);
+                                                last_win32_error_to_linux()
+                                            },
+                                            false -> narrow_handle_to_fd(opened)
+                                        }
+                                    },
+                                    _ -> narrow_handle_to_fd(opened)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine inspect(
+        root: i32,
+        relative: @[u8]
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let outcome: i32 = match {
+            root <= 0 -> (-22),
+            relative.length >= 4096u64 -> (-36),
+            !|live|::is_confined_relative_path(relative, true) -> (-22),
+            _ -> {
+                let parent: WinResolvedParent = blocks? walk_windows_parent(relative, root as i64, false, 0u64);
+                match parent.parent_handle <= 0 || parent.leaf_start > relative.length || parent.leaf_end > relative.length || parent.leaf_start >= parent.leaf_end {
+                    true -> {
+                        _ = close_if_owned_handle(parent.parent_handle, parent.owned_parent);
+                        match parent.parent_handle < 0 {
+                            true -> |numeric|::narrow_i64_to_i32_wrapping(parent.parent_handle),
+                            false -> (-22)
+                        }
+                    },
+                    false -> {
+                        let leaf: @[u8] = @relative[parent.leaf_start..parent.leaf_end];
+                        // SYNCHRONIZE (0x100000) | FILE_READ_ATTRIBUTES (0x80) = 1048704
+                        let opened: i64 = blocks? nt_open_component(parent.parent_handle, leaf, 1048704u32, 128u32, 1u32, 2097184u32);
+                        _ = close_if_owned_handle(parent.parent_handle, parent.owned_parent);
+                        match opened <= 0 {
+                            true -> |numeric|::narrow_i64_to_i32_wrapping(opened),
+                            false -> {
+                                mutable basic: WinDirBasicInfo;
+                                let queried: i32 = blocks? WindowsDirectoryIo::query_basic(opened, 0u32, @mutable basic, 40u32);
+                                _ = WindowsDirectoryIo::close_handle(opened);
+                                match {
+                                    queried == 0 -> last_win32_error_to_linux(),
+                                    (basic.attributes & 1024u32) != 0u32 -> (-40),
+                                    _ -> 0
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine read(
+        file_descriptor: i32,
+        output: @mutable [u8]
+    ) -> i64
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead
+    {
+        let outcome: i64 = match file_descriptor <= 0 {
+            true -> -9,
+            false -> normalize_transfer_i64(blocks? |transfer|::windows_filesystem_native_read_file(file_descriptor as u64, output, output.length))
+        };
+        outcome
+    }
+
+    machine write(
+        file_descriptor: i32,
+        input: @[u8]
+    ) -> i64
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentWrite
+    {
+        let outcome: i64 = match file_descriptor <= 0 {
+            true -> -9,
+            false -> normalize_transfer_i64(blocks? |transfer|::windows_filesystem_native_write_file(file_descriptor as u64, input))
+        };
+        outcome
+    }
+
+    machine close(
+        file_descriptor: i32
+    ) -> i32
+        reaches none
+    {
+        let outcome: i32 = match file_descriptor <= 0 {
+            true -> -9,
+            false ->
+                match WindowsDirectoryIo::close_handle(file_descriptor as i64) == 0 {
+                    true -> last_win32_error_to_linux(),
+                    false -> 0
+                }
+        };
+        outcome
+    }
+
+    machine create_directory(
+        parent: i32,
+        name: @[u8; 4096],
+        mode: i32
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let length: u64 = |live|::terminated_length(name);
+        let outcome: i32 = match {
+            parent <= 0 -> (-22),
+            length == 4096u64 -> (-36),
+            !|live|::is_single_confined_name(@name[..length], true) -> (-22),
+            _ -> {
+                let attrs: u32 = match (mode & 128) == 0 {
+                    true -> 17u32,
+                    false -> 16u32
+                };
+                let created: i64 = blocks? nt_create_directory_component(parent as i64, @name[..length], attrs);
+                match created <= 0 {
+                    true -> |numeric|::narrow_i64_to_i32_wrapping(created),
+                    false -> {
+                        _ = WindowsDirectoryIo::close_handle(created);
+                        0
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine rename_entry(
+        source: i32,
+        from: @[u8; 4096],
+        destination: i32,
+        to: @[u8; 4096]
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let from_len: u64 = |live|::terminated_length(from);
+        let to_len: u64 = |live|::terminated_length(to);
+        let outcome: i32 = match {
+            source <= 0 || destination <= 0 -> (-22),
+            from_len == 4096u64 || to_len == 4096u64 -> (-36),
+            !|live|::is_single_confined_name(@from[..from_len], true) || !|live|::is_single_confined_name(@to[..to_len], true) -> (-22),
+            _ -> {
+                // SYNCHRONIZE (0x100000) | DELETE (0x10000) | FILE_READ_ATTRIBUTES (0x80) = 1114240
+                let opened: i64 = blocks? nt_open_namespace_component(source as i64, @from[..from_len], 2097184u32);
+                match opened <= 0 {
+                    true -> |numeric|::narrow_i64_to_i32_wrapping(opened),
+                    false -> {
+                        mutable target_wide: [u16; 4096];
+                        let target_units: i64 = |utf8|::to_terminated_utf16(@to[..to_len], @mutable target_wide[..]);
+                        let result: i32 = match target_units <= 1 || target_units > 4096 {
+                            true -> (-22),
+                            false -> {
+                                let char_units: u64 = (target_units - 1) as u64;
+                                let byte_len: u64 = char_units * 2u64;
+                                match byte_len == 0u64 || byte_len > 8190u64 {
+                                    true -> (-36),
+                                    false -> {
+                                        let byte_len_u32: u32 = byte_len as u32;
+                                        mutable info: WinDirRenameInfo;
+                                        info.replace_if_exists = 1u8;
+                                        info.root_directory = destination as i64;
+                                        info.file_name_length = byte_len_u32;
+                                        _ = copy_utf16_units(@target_wide, @mutable info.file_name, char_units, 0u64);
+                                        mutable io_status: WinDirIoStatus;
+                                        let total_length: u32 = 20u32 + byte_len_u32;
+                                        let nt_status: i32 = blocks? WindowsDirectoryIo::nt_set_rename(opened, @mutable io_status, @info, total_length, 10u32);
+                                        ntstatus_to_linux(nt_status)
+                                    }
+                                }
+                            }
+                        };
+                        _ = WindowsDirectoryIo::close_handle(opened);
+                        result
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine remove_entry(
+        parent: i32,
+        name: @[u8],
+        flags: i32
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let outcome: i32 = match {
+            parent <= 0 -> (-22),
+            flags != 0 && flags != 512 -> (-22),
+            !|live|::is_single_confined_name(name, true) -> (-22),
+            _ -> {
+                let want_dir: bool8 = flags == 512;
+                let open_options: u32 = match want_dir {
+                    true -> 2097185u32,
+                    false -> 2097248u32
+                };
+                // SYNCHRONIZE (0x100000) | DELETE (0x10000) | FILE_READ_ATTRIBUTES (0x80) = 1114240
+                let opened: i64 = blocks? nt_open_namespace_component(parent as i64, name, open_options);
+                match opened <= 0 {
+                    true -> |numeric|::narrow_i64_to_i32_wrapping(opened),
+                    false -> {
+                        let disposition: WinDirDispositionInfo = WinDirDispositionInfo { delete: 1u8 };
+                        let disposed: i32 = blocks? WindowsDirectoryIo::set_disposition(opened, 4u32, @disposition, 1u32);
+                        let closed: i32 = WindowsDirectoryIo::close_handle(opened);
+                        match {
+                            disposed == 0 -> last_win32_error_to_linux(),
+                            closed == 0 -> last_win32_error_to_linux(),
+                            _ -> 0
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine seek(
+        file_descriptor: i32,
+        offset: i64,
+        whence: i32
+    ) -> i64
+        blocks?
+        reaches none
+    {
+        let outcome: i64 = match {
+            file_descriptor <= 0 -> -9,
+            whence < 0 || whence > 2 -> -22,
+            _ -> {
+                mutable position: i64 = 0;
+                let ok: i32 = blocks? WindowsDirectoryIo::set_file_pointer(file_descriptor as i64, offset, @mutable position, whence as u32);
+                match ok == 0 {
+                    true -> last_win32_error_to_linux() as i64,
+                    false -> position
+                }
+            }
+        };
+        outcome
+    }
+
+    machine permissions(
+        file_descriptor: i32,
+        mode: u32
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataMutation
+    {
+        let outcome: i32 = match file_descriptor <= 0 {
+            true -> -9,
+            false -> {
+                let handle: i64 = file_descriptor as i64;
+                // Set FILE_ATTRIBUTE_READONLY (1) when owner-write bit is cleared,
+                // or FILE_ATTRIBUTE_NORMAL (128) to clear read-only; Windows
+                // preserves FILE_ATTRIBUTE_DIRECTORY on directory handles and
+                // leaves zeroed timestamps unchanged.
+                let updated_attrs: u32 = match (mode & 128u32) == 0u32 {
+                    true -> 1u32,
+                    false -> 128u32
+                };
+                let update: WinDirBasicInfo = WinDirBasicInfo {
+                    creation_ticks: 0u64,
+                    access_ticks: 0u64,
+                    write_ticks: 0u64,
+                    change_ticks: 0u64,
+                    attributes: updated_attrs,
+                    padding: 0u32
+                };
+                let updated: i32 = blocks? WindowsDirectoryIo::set_basic(handle, 0u32, @update, 40u32);
+                match updated == 0 {
+                    true -> last_win32_error_to_linux(),
+                    false -> 0
+                }
+            }
+        };
+        outcome
+    }
+
+    machine enumerate(
+        file_descriptor: i32,
+        output_buffer: @mutable [u8]
+    ) -> i64
+        blocks?
+        reaches |filesystem_authority|::DirectoryEnumeration
+    {
+        let outcome: i64 = match {
+            file_descriptor <= 0 -> -9,
+            output_buffer.length < 24u64 -> -22,
+            _ -> {
+                mutable io_status: WinDirIoStatus;
+                mutable entry: WinDirEntryInfo;
+                let nt_status: i32 = blocks? WindowsDirectoryIo::nt_query_directory(
+                    file_descriptor as i64,
+                    0u64,
+                    0u64,
+                    0u64,
+                    @mutable io_status,
+                    @mutable entry,
+                    8256u32,
+                    1u32,
+                    1u8,
+                    0u64,
+                    0u8
+                );
+                match {
+                    nt_status == NT_STATUS_NO_MORE_FILES || nt_status == NT_STATUS_NO_SUCH_FILE -> 0,
+                    nt_status < 0 -> ntstatus_to_linux(nt_status) as i64,
+                    entry.name_bytes == 0u32 || (entry.name_bytes % 2u32) != 0u32 || entry.name_bytes > 8192u32 -> -5,
+                    _ -> {
+                        let unit_count: u64 = (entry.name_bytes / 2u32) as u64;
+                        mutable utf8_name: [u8; 4096];
+                        let utf8_len: i64 = utf16_to_utf8(@entry.characters, unit_count, 0u64, @mutable utf8_name, 0u64);
+                        match utf8_len <= 0 || utf8_len > 4095 {
+                            true -> -5,
+                            false -> {
+                                let entry_type: u8 = match {
+                                    (entry.attributes & 1024u32) != 0u32 -> 10u8,
+                                    (entry.attributes & 16u32) != 0u32 -> 4u8,
+                                    _ -> 8u8
+                                };
+                                let written: u64 = |live|::encode_posix_dirent_entry(1u64, entry_type, @utf8_name[..(utf8_len as u64)], output_buffer, 0u64);
+                                match written == 0u64 || written > 65535u64 {
+                                    true -> -22,
+                                    false -> written as i64
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine same_directory(
+        held: i32,
+        current: i32
+    ) -> bool8
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let outcome: bool8 = match held <= 0 || current <= 0 {
+            true -> false,
+            false -> {
+                let held_handle: i64 = held as i64;
+                let current_handle: i64 = current as i64;
+                mutable held_basic: WinDirBasicInfo;
+                mutable current_basic: WinDirBasicInfo;
+                mutable held_id: WinDirFileIdInfo;
+                mutable current_id: WinDirFileIdInfo;
+                let ok1: i32 = blocks? WindowsDirectoryIo::query_basic(held_handle, 0u32, @mutable held_basic, 40u32);
+                let ok2: i32 = match ok1 != 0 {
+                    true -> blocks? WindowsDirectoryIo::query_basic(current_handle, 0u32, @mutable current_basic, 40u32),
+                    false -> 0
+                };
+                let ok3: i32 = match ok2 != 0 {
+                    true -> blocks? WindowsDirectoryIo::query_file_id(held_handle, 18u32, @mutable held_id, 24u32),
+                    false -> 0
+                };
+                let ok4: i32 = match ok3 != 0 {
+                    true -> blocks? WindowsDirectoryIo::query_file_id(current_handle, 18u32, @mutable current_id, 24u32),
+                    false -> 0
+                };
+                ok4 != 0 && (held_basic.attributes & 16u32) != 0u32 && (current_basic.attributes & 16u32) != 0u32 && held_id.volume_serial_number == current_id.volume_serial_number
+                    && held_id.file_id_low == current_id.file_id_low && held_id.file_id_high == current_id.file_id_high
+            }
+        };
+        outcome
+    }
+
+    machine metadata_size(
+    ) -> u64
+        reaches none
+    {
+        144u64
+    }
+
+    machine metadata(
+        file_descriptor: i32,
+        output: @mutable [u8; 144]
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let outcome: i32 = match file_descriptor <= 0 {
+            true -> -9,
+            false -> blocks? query_handle_canonical_stat(file_descriptor as i64, output)
+        };
+        outcome
+    }
+
+    machine metadata_at(
+        root: i32,
+        relative: @[u8],
+        flags: i32,
+        output: @mutable [u8; 144]
+    ) -> i32
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let outcome: i32 = match {
+            root <= 0 -> (-22),
+            flags != 0 && flags != 256 -> (-22),
+            relative.length >= 4096u64 -> (-36),
+            !|live|::is_confined_relative_path(relative, true) -> (-22),
+            _ -> {
+                let parent: WinResolvedParent = blocks? walk_windows_parent(relative, root as i64, false, 0u64);
+                match parent.parent_handle <= 0 || parent.leaf_start > relative.length || parent.leaf_end > relative.length || parent.leaf_start >= parent.leaf_end {
+                    true -> {
+                        _ = close_if_owned_handle(parent.parent_handle, parent.owned_parent);
+                        match parent.parent_handle < 0 {
+                            true -> |numeric|::narrow_i64_to_i32_wrapping(parent.parent_handle),
+                            false -> (-22)
+                        }
+                    },
+                    false -> {
+                        let leaf: @[u8] = @relative[parent.leaf_start..parent.leaf_end];
+                        let opened: i64 = blocks? nt_open_component(parent.parent_handle, leaf, 1048704u32, 128u32, 1u32, 2097184u32);
+                        _ = close_if_owned_handle(parent.parent_handle, parent.owned_parent);
+                        match opened <= 0 {
+                            true -> |numeric|::narrow_i64_to_i32_wrapping(opened),
+                            false -> {
+                                let status: i32 = blocks? query_handle_canonical_stat(opened, output);
+                                _ = WindowsDirectoryIo::close_handle(opened);
+                                status
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
