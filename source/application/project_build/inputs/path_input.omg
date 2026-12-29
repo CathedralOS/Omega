@@ -439,7 +439,7 @@ machine checked_directory(
     outcome
 }
 
-const INLINE_ENTRY_CAP: u64 = 4096u64;
+const INLINE_ENTRY_BYTES: u64 = 4096u64;
 
 machine copy_inline_bytes(
     destination: @mutable [u8],
@@ -617,14 +617,14 @@ machine verify_multifile_reuse(
                             |filesystem|::Permissions::Default -> 0u8,
                             |filesystem|::Permissions::Readonly { .. } -> 0u8
                         };
-                        mutable inline_buf: [u8; INLINE_ENTRY_CAP];
-                        match blocks? |input|::read_chunk(file, @mutable inline_buf[..], INLINE_ENTRY_CAP) {
+                        mutable inline_buf: [u8; INLINE_ENTRY_BYTES];
+                        match blocks? |input|::read_chunk(file, @mutable inline_buf[..], INLINE_ENTRY_BYTES) {
                             |filesystem|::IoResult::Error { .. } -> {
                                 _ = blocks? |filesystem|::Filesystem::close(file);
                                 false
                             },
                             |filesystem|::IoResult::Ok { count } -> {
-                                match count < INLINE_ENTRY_CAP {
+                                match count < INLINE_ENTRY_BYTES {
                                     true -> {
                                         _ = blocks? |filesystem|::Filesystem::close(file);
                                         |digest|::dde_bytes(encoder, name);
@@ -641,18 +641,18 @@ machine verify_multifile_reuse(
                                             |input|::Allocation::Ready { buffer as owned } -> {
                                                 mutable staging: |input|::Buffer = move owned;
                                                 let staging_slice: @mutable [u8] = |input|::as_mut_slice(@mutable staging);
-                                                match staging_slice.length >= INLINE_ENTRY_CAP {
+                                                match staging_slice.length >= INLINE_ENTRY_BYTES {
                                                     false -> {
                                                         |input|::release(move staging);
                                                         _ = blocks? |filesystem|::Filesystem::close(file);
                                                         false
                                                     },
                                                     true -> {
-                                                        copy_inline_bytes(staging_slice, @inline_buf[..INLINE_ENTRY_CAP], 0u64);
+                                                        copy_inline_bytes(staging_slice, @inline_buf[..INLINE_ENTRY_BYTES], 0u64);
                                                         let loaded: |input|::Result = blocks? |input|::read_to_end(
                                                             file,
                                                             move staging,
-                                                            INLINE_ENTRY_CAP,
+                                                            INLINE_ENTRY_BYTES,
                                                             18446744073709551615u64
                                                         );
                                                         _ = blocks? |filesystem|::Filesystem::close(file);
@@ -907,14 +907,14 @@ machine load_entry(
     let outcome: Result = match blocks? |input|::open(entry) {
         |filesystem|::OpenResult::Error { .. } -> Result::InvalidSource { reason: |batch|::BatchResult::InvalidSource },
         |filesystem|::OpenResult::Ok { file } -> {
-            mutable inline_source: [u8; INLINE_ENTRY_CAP];
-            match blocks? |input|::read_chunk(file, @mutable inline_source[..], INLINE_ENTRY_CAP) {
+            mutable inline_source: [u8; INLINE_ENTRY_BYTES];
+            match blocks? |input|::read_chunk(file, @mutable inline_source[..], INLINE_ENTRY_BYTES) {
                 |filesystem|::IoResult::Error { .. } -> {
                     _ = blocks? |filesystem|::Filesystem::close(file);
                     Result::InvalidSource { reason: |batch|::BatchResult::InvalidSource }
                 },
                 |filesystem|::IoResult::Ok { count } -> {
-                    match count < INLINE_ENTRY_CAP {
+                    match count < INLINE_ENTRY_BYTES {
                         true -> {
                             _ = blocks? |filesystem|::Filesystem::close(file);
                             blocks? process_entry_bytes(
@@ -945,18 +945,18 @@ machine load_entry(
                                 |input|::Allocation::Ready { buffer as owned } -> {
                                     mutable staging: |input|::Buffer = move owned;
                                     let staging_slice: @mutable [u8] = |input|::as_mut_slice(@mutable staging);
-                                    match staging_slice.length >= INLINE_ENTRY_CAP {
+                                    match staging_slice.length >= INLINE_ENTRY_BYTES {
                                         false -> {
                                             |input|::release(move staging);
                                             _ = blocks? |filesystem|::Filesystem::close(file);
                                             Result::InvalidSource { reason: |batch|::BatchResult::PageCapacity }
                                         },
                                         true -> {
-                                            copy_inline_bytes(staging_slice, @inline_source[..INLINE_ENTRY_CAP], 0u64);
+                                            copy_inline_bytes(staging_slice, @inline_source[..INLINE_ENTRY_BYTES], 0u64);
                                             let loaded: |input|::Result = blocks? |input|::read_to_end(
                                                 file,
                                                 move staging,
-                                                INLINE_ENTRY_CAP,
+                                                INLINE_ENTRY_BYTES,
                                                 18446744073709551615u64
                                             );
                                             _ = blocks? |filesystem|::Filesystem::close(file);

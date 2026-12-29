@@ -62,8 +62,7 @@ machine append<'a>(
     outcome
 }
 
-const DISCOVER_ENTRIES_SMALL: u64 = 32u64;
-const DISCOVER_ENTRIES_MEDIUM: u64 = 128u64;
+const DISCOVER_ENTRIES_INLINE: u64 = 32u64;
 
 machine discover_page_in(
     source: @[u8],
@@ -79,7 +78,7 @@ machine discover_page_in(
     |tests|::project_page(result, @entries[..], output)
 }
 
-machine discover_page_small(
+machine discover_page_inline(
     source: @[u8],
     parsed_scratch: @|syntax|::ParsedText,
     binding: @|resolution|::ResolvedPage,
@@ -88,20 +87,7 @@ machine discover_page_small(
     product: @|frontend|::Stage06Workspace,
     output: @mutable [|tests|::Entry]
 ) -> |tests|::Discovery {
-    mutable entries: [|driver|::Entry; DISCOVER_ENTRIES_SMALL];
-    discover_page_in(source, parsed_scratch, binding, types, facts, product, @mutable entries[..], output)
-}
-
-machine discover_page_medium(
-    source: @[u8],
-    parsed_scratch: @|syntax|::ParsedText,
-    binding: @|resolution|::ResolvedPage,
-    types: @|typing|::TypedPage,
-    facts: @|prep|::PreparedPage,
-    product: @|frontend|::Stage06Workspace,
-    output: @mutable [|tests|::Entry]
-) -> |tests|::Discovery {
-    mutable entries: [|driver|::Entry; DISCOVER_ENTRIES_MEDIUM];
+    mutable entries: [|driver|::Entry; DISCOVER_ENTRIES_INLINE];
     discover_page_in(source, parsed_scratch, binding, types, facts, product, @mutable entries[..], output)
 }
 
@@ -158,12 +144,9 @@ machine discover_page<'a>(
                 _ -> {
                     let source: @[u8] = @pages.pool[body.start..body.start + body.len];
                     let root_count: u64 = parsed_scratch.roots.count;
-                    match {
-                        root_count <= DISCOVER_ENTRIES_SMALL ->
-                            discover_page_small(source, @$parsed_scratch, @pages.bindings[page - 1], @types, @facts, product, output),
-                        root_count <= DISCOVER_ENTRIES_MEDIUM ->
-                            discover_page_medium(source, @$parsed_scratch, @pages.bindings[page - 1], @types, @facts, product, output),
-                        _ -> discover_page_large(source, @$parsed_scratch, @pages.bindings[page - 1], @types, @facts, product, output)
+                    match root_count <= DISCOVER_ENTRIES_INLINE {
+                        true -> discover_page_inline(source, @$parsed_scratch, @pages.bindings[page - 1], @types, @facts, product, output),
+                        false -> discover_page_large(source, @$parsed_scratch, @pages.bindings[page - 1], @types, @facts, product, output)
                     }
                 }
             }

@@ -298,7 +298,7 @@ machine init_row_perm_loop(
     count: u64,
     index: u64
 )
-    requires count <= 512 && count <= order.length && count <= position_of_original_index.length && count <= original_index_at_position.length && index <= count
+    requires count <= 256 && count <= order.length && count <= position_of_original_index.length && count <= original_index_at_position.length && index <= count
     terminates by count - index
 {
     match index == count {
@@ -321,7 +321,7 @@ machine apply_row_perm_loop(
     count: u64,
     index: u64
 )
-    requires count <= 512
+    requires count <= 256
         && count <= rows.length
         && count <= order.length
         && count <= position_of_original_index.length
@@ -362,22 +362,63 @@ machine apply_row_perm_loop(
     };
 }
 
-machine sort_rows_stable(
+machine insert_row_stable_loop(
+    rows: @mutable [|policy|::AuthoredFormationRow],
+    position: u64
+)
+    requires position < rows.length
+    terminates by position
+{
+    match position == 0u64 {
+        true -> {},
+        false -> {
+            let previous: u64 = position - 1u64;
+            match |policy|::occurrence_key_less(rows[position].occurrence, rows[previous].occurrence) {
+                false -> {},
+                true -> {
+                    let temporary: |policy|::AuthoredFormationRow = rows[previous];
+                    rows[previous] = rows[position];
+                    rows[position] = temporary;
+                    insert_row_stable_loop(rows, previous)
+                }
+            }
+        }
+    };
+}
+
+machine sort_rows_stable_fallback_loop(
+    rows: @mutable [|policy|::AuthoredFormationRow],
+    index: u64
+)
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match index >= rows.length {
+        true -> {},
+        false -> {
+            insert_row_stable_loop(rows, index);
+            sort_rows_stable_fallback_loop(rows, index + 1u64)
+        }
+    };
+}
+
+public machine sort_rows_stable(
     rows: @mutable [|policy|::AuthoredFormationRow]
 ) {
     let count: u64 = rows.length;
     match {
-        count <= 1 || count > 512 -> {},
+        count <= 1u64 -> {},
         rows_non_decreasing(@rows[..], 0) -> {},
-        _ -> {
-            mutable order: [u16; 512];
-            mutable position_of_original_index: [u16; 512];
-            mutable original_index_at_position: [u16; 512];
+        count <= 256u64 -> {
+            mutable order: [u16; 256];
+            mutable position_of_original_index: [u16; 256];
+            mutable original_index_at_position: [u16; 256];
             init_row_perm_loop(@mutable order[..], @mutable position_of_original_index[..], @mutable original_index_at_position[..], count, 0);
             heapify_row_order_loop(@rows[..], @mutable order[..count], count, count / 2);
             heapsort_row_order_extract_loop(@rows[..], @mutable order[..count], count);
             apply_row_perm_loop(rows, @order[..], @mutable position_of_original_index[..], @mutable original_index_at_position[..], count, 0);
-        }
+        },
+        _ -> sort_rows_stable_fallback_loop(rows, 1u64)
     };
 }
 
@@ -519,8 +560,7 @@ machine finalize_admission(
     outcome
 }
 
-const ADMIT_ROWS_SMALL: u64 = 16u64;
-const ADMIT_ROWS_MEDIUM: u64 = 128u64;
+const ADMIT_ROWS_INLINE: u64 = 16u64;
 
 machine admit_single_page_in(
     session: @|installed|::Session,
@@ -581,7 +621,7 @@ machine admit_single_page_in(
     outcome
 }
 
-machine admit_single_page_small(
+machine admit_single_page_inline(
     session: @|installed|::Session,
     group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
@@ -596,44 +636,8 @@ machine admit_single_page_small(
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission {
-    mutable rows: [|policy|::AuthoredFormationRow; ADMIT_ROWS_SMALL];
-    mutable events: [|policy|::ExecutedDeclarationEvent; ADMIT_ROWS_SMALL];
-    admit_single_page_in(
-        session,
-        group_names,
-        build_pool,
-        build,
-        roots,
-        resolved,
-        typed,
-        product_pool,
-        file,
-        product,
-        binding,
-        page,
-        output,
-        @mutable rows[..],
-        @mutable events[..]
-    )
-}
-
-machine admit_single_page_medium(
-    session: @|installed|::Session,
-    group_names: @|retained_inputs|::CompanionNames,
-    build_pool: @[u8],
-    build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    product_pool: @[u8],
-    file: @|custody|::SourceFile,
-    product: @|frontend|::Stage06Workspace,
-    binding: @|resolution|::ResolvedPage,
-    page: @|typing|::TypedPage,
-    output: @mutable [|policy|::AdmittedTestGroupRow]
-) -> |policy|::DeclarationAdmission {
-    mutable rows: [|policy|::AuthoredFormationRow; ADMIT_ROWS_MEDIUM];
-    mutable events: [|policy|::ExecutedDeclarationEvent; ADMIT_ROWS_MEDIUM];
+    mutable rows: [|policy|::AuthoredFormationRow; ADMIT_ROWS_INLINE];
+    mutable events: [|policy|::ExecutedDeclarationEvent; ADMIT_ROWS_INLINE];
     admit_single_page_in(
         session,
         group_names,
@@ -726,12 +730,9 @@ machine admit_single_page(
     reaches |virtual_memory|::OsPageMemory
 {
     let total_count: u64 = session.groups.count;
-    transition {
-        total_count <= ADMIT_ROWS_SMALL ->
-            admit_single_page_small(session, group_names, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output),
-        total_count <= ADMIT_ROWS_MEDIUM ->
-            admit_single_page_medium(session, group_names, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output),
-        _ -> admit_single_page_large(session, group_names, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output)
+    transition total_count <= ADMIT_ROWS_INLINE {
+        true -> admit_single_page_inline(session, group_names, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output),
+        false -> admit_single_page_large(session, group_names, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output)
     }
 }
 
@@ -808,7 +809,7 @@ machine admit_pages_in<'a>(
     outcome
 }
 
-machine admit_pages_small<'a>(
+machine admit_pages_inline<'a>(
     session: @|installed|::Session,
     group_names: @|retained_inputs|::CompanionNames,
     build_pool: @[u8],
@@ -826,50 +827,8 @@ machine admit_pages_small<'a>(
     indices: @[u64],
     parsed_scratch: @mutable |source_syntax|::ParsedText
 ) -> |policy|::DeclarationAdmission {
-    mutable rows: [|policy|::AuthoredFormationRow; ADMIT_ROWS_SMALL];
-    mutable events: [|policy|::ExecutedDeclarationEvent; ADMIT_ROWS_SMALL];
-    admit_pages_in(
-        session,
-        group_names,
-        build_pool,
-        build,
-        roots,
-        resolved,
-        typed,
-        product_pool,
-        file,
-        product,
-        binding,
-        page,
-        output,
-        input,
-        indices,
-        parsed_scratch,
-        @mutable rows[..],
-        @mutable events[..]
-    )
-}
-
-machine admit_pages_medium<'a>(
-    session: @|installed|::Session,
-    group_names: @|retained_inputs|::CompanionNames,
-    build_pool: @[u8],
-    build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    product_pool: @[u8],
-    file: @|custody|::SourceFile,
-    product: @|frontend|::Stage06Workspace,
-    binding: @|resolution|::ResolvedPage,
-    page: @|typing|::TypedPage,
-    output: @mutable [|policy|::AdmittedTestGroupRow],
-    input: |product_pages|::Input<'a>,
-    indices: @[u64],
-    parsed_scratch: @mutable |source_syntax|::ParsedText
-) -> |policy|::DeclarationAdmission {
-    mutable rows: [|policy|::AuthoredFormationRow; ADMIT_ROWS_MEDIUM];
-    mutable events: [|policy|::ExecutedDeclarationEvent; ADMIT_ROWS_MEDIUM];
+    mutable rows: [|policy|::AuthoredFormationRow; ADMIT_ROWS_INLINE];
+    mutable events: [|policy|::ExecutedDeclarationEvent; ADMIT_ROWS_INLINE];
     admit_pages_in(
         session,
         group_names,
@@ -974,9 +933,9 @@ public machine admit_pages<'a>(
     reaches |virtual_memory|::OsPageMemory
 {
     let total_count: u64 = session.groups.count;
-    transition {
-        total_count <= ADMIT_ROWS_SMALL ->
-            admit_pages_small(
+    transition total_count <= ADMIT_ROWS_INLINE {
+        true ->
+            admit_pages_inline(
                 session,
                 group_names,
                 build_pool,
@@ -994,26 +953,7 @@ public machine admit_pages<'a>(
                 indices,
                 parsed_scratch
             ),
-        total_count <= ADMIT_ROWS_MEDIUM ->
-            admit_pages_medium(
-                session,
-                group_names,
-                build_pool,
-                build,
-                roots,
-                resolved,
-                typed,
-                product_pool,
-                file,
-                product,
-                binding,
-                page,
-                output,
-                input,
-                indices,
-                parsed_scratch
-            ),
-        _ ->
+        false ->
             admit_pages_large(
                 session,
                 group_names,

@@ -16,6 +16,7 @@ use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/filesystem/mapping.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {system}/console/stderr.omg;
 use {system}/console/console.omg;
@@ -310,8 +311,7 @@ public machine native_path(
     path
 }
 
-const PUBLISH_PATH_SMALL: u64 = 512u64;
-const PUBLISH_PATH_MEDIUM: u64 = 4096u64;
+const PUBLISH_PATH_INLINE_BYTES: u64 = 1024u64;
 
 machine open_and_map_pending(
     pending: @[u8],
@@ -390,7 +390,7 @@ machine prepare_mapped_in(
     move outcome
 }
 
-machine prepare_mapped_small(
+machine prepare_mapped_inline(
     directory: @[u8],
     size: u64
 ) -> MappedExecutableResult
@@ -401,13 +401,14 @@ machine prepare_mapped_small(
     crashes? Trap
     crashes? Abort
 {
-    mutable temporary: [u8; PUBLISH_PATH_SMALL];
+    mutable temporary: [u8; PUBLISH_PATH_INLINE_BYTES];
     blocks? prepare_mapped_in(directory, size, @mutable temporary[..])
 }
 
-machine prepare_mapped_medium(
+machine prepare_mapped_dynamic(
     directory: @[u8],
-    size: u64
+    size: u64,
+    bound: u64
 ) -> MappedExecutableResult
     requires size > 0 && size <= 9223372036854775807u64
     reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
@@ -416,23 +417,16 @@ machine prepare_mapped_medium(
     crashes? Trap
     crashes? Abort
 {
-    mutable temporary: [u8; PUBLISH_PATH_MEDIUM];
-    blocks? prepare_mapped_in(directory, size, @mutable temporary[..])
-}
-
-machine prepare_mapped_large(
-    directory: @[u8],
-    size: u64
-) -> MappedExecutableResult
-    requires size > 0 && size <= 9223372036854775807u64
-    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    mutable temporary: [u8; 16896];
-    blocks? prepare_mapped_in(directory, size, @mutable temporary[..])
+    let outcome: MappedExecutableResult = match |dynamic_buffer|::allocate_zeroed::<u8>(bound) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> MappedExecutableResult::Failed,
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as owned_temporary } -> {
+            mutable temporary: |dynamic_buffer|::DynamicBuffer<u8> = move owned_temporary;
+            let result: MappedExecutableResult = blocks? prepare_mapped_in(directory, size, |dynamic_buffer|::as_mut_slice::<u8>(@mutable temporary));
+            |dynamic_buffer|::release::<u8>(move temporary);
+            move result
+        }
+    };
+    move outcome
 }
 
 public machine prepare_mapped_executable(
@@ -452,10 +446,9 @@ public machine prepare_mapped_executable(
                 true -> {
                     let directory: @[u8] = @row.storage[..directory_end];
                     let bound: u64 = directory.length +| 64u64;
-                    match {
-                        bound <= PUBLISH_PATH_SMALL -> blocks? prepare_mapped_small(directory, size),
-                        bound <= PUBLISH_PATH_MEDIUM -> blocks? prepare_mapped_medium(directory, size),
-                        _ -> blocks? prepare_mapped_large(directory, size)
+                    match bound <= PUBLISH_PATH_INLINE_BYTES {
+                        true -> blocks? prepare_mapped_inline(directory, size),
+                        false -> blocks? prepare_mapped_dynamic(directory, size, bound)
                     }
                 }
             },
@@ -488,34 +481,31 @@ machine remove_pending_in(
     };
 }
 
-machine remove_pending_small(
+machine remove_pending_inline(
     directory: @[u8]
 )
     reaches |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
 {
-    mutable temporary: [u8; PUBLISH_PATH_SMALL];
+    mutable temporary: [u8; PUBLISH_PATH_INLINE_BYTES];
     blocks? remove_pending_in(directory, @mutable temporary[..]);
 }
 
-machine remove_pending_medium(
-    directory: @[u8]
+machine remove_pending_dynamic(
+    directory: @[u8],
+    bound: u64
 )
-    reaches |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
 {
-    mutable temporary: [u8; PUBLISH_PATH_MEDIUM];
-    blocks? remove_pending_in(directory, @mutable temporary[..]);
-}
-
-machine remove_pending_large(
-    directory: @[u8]
-)
-    reaches |filesystem_authority|::FilesystemNamespaceMutation
-    blocks?
-{
-    mutable temporary: [u8; 16896];
-    blocks? remove_pending_in(directory, @mutable temporary[..]);
+    match |dynamic_buffer|::allocate_zeroed::<u8>(bound) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {},
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as owned_temporary } -> {
+            mutable temporary: |dynamic_buffer|::DynamicBuffer<u8> = move owned_temporary;
+            blocks? remove_pending_in(directory, |dynamic_buffer|::as_mut_slice::<u8>(@mutable temporary));
+            |dynamic_buffer|::release::<u8>(move temporary);
+        }
+    };
 }
 
 // Unmap, close, and unlink `.omega-program.pending` on retry or refusal.
@@ -538,10 +528,9 @@ public machine discard_mapped_executable(
                 true -> {
                     let directory: @[u8] = @row.storage[..directory_end];
                     let bound: u64 = directory.length +| 64u64;
-                    match {
-                        bound <= PUBLISH_PATH_SMALL -> blocks? remove_pending_small(directory),
-                        bound <= PUBLISH_PATH_MEDIUM -> blocks? remove_pending_medium(directory),
-                        _ -> blocks? remove_pending_large(directory)
+                    match bound <= PUBLISH_PATH_INLINE_BYTES {
+                        true -> blocks? remove_pending_inline(directory),
+                        false -> blocks? remove_pending_dynamic(directory, bound)
                     };
                 },
                 false -> {}
@@ -691,7 +680,7 @@ machine install_mapped_in(
     outcome
 }
 
-machine install_mapped_small(
+machine install_mapped_inline(
     directory: @[u8],
     leaf: @[u8],
     target: u8,
@@ -707,19 +696,21 @@ machine install_mapped_small(
     crashes? Trap
     crashes? Abort
 {
-    mutable temporary: [u8; PUBLISH_PATH_SMALL];
-    mutable destination: [u8; PUBLISH_PATH_SMALL];
+    mutable temporary: [u8; PUBLISH_PATH_INLINE_BYTES];
+    mutable destination: [u8; PUBLISH_PATH_INLINE_BYTES];
     blocks? install_mapped_in(directory, leaf, target, move output, length, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
 }
 
-machine install_mapped_medium(
+machine install_mapped_dynamic(
+    row: @Directory,
     directory: @[u8],
     leaf: @[u8],
     target: u8,
     output: MappedExecutable,
     length: u64,
     wit_length: u64,
-    from_saved: bool8
+    from_saved: bool8,
+    bound: u64
 ) -> bool8
     requires length > 0 && length <= 9223372036854775807u64 && wit_length <= length
     reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
@@ -728,30 +719,39 @@ machine install_mapped_medium(
     crashes? Trap
     crashes? Abort
 {
-    mutable temporary: [u8; PUBLISH_PATH_MEDIUM];
-    mutable destination: [u8; PUBLISH_PATH_MEDIUM];
-    blocks? install_mapped_in(directory, leaf, target, move output, length, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
-}
-
-machine install_mapped_large(
-    directory: @[u8],
-    leaf: @[u8],
-    target: u8,
-    output: MappedExecutable,
-    length: u64,
-    wit_length: u64,
-    from_saved: bool8
-) -> bool8
-    requires length > 0 && length <= 9223372036854775807u64 && wit_length <= length
-    reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    mutable temporary: [u8; 16896];
-    mutable destination: [u8; 16896];
-    blocks? install_mapped_in(directory, leaf, target, move output, length, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(bound) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+            blocks? discard_mapped_executable(row, move output);
+            false
+        },
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as owned_temporary } ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(bound) {
+                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move owned_temporary);
+                    blocks? discard_mapped_executable(row, move output);
+                    false
+                },
+                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as owned_destination } -> {
+                    mutable temporary: |dynamic_buffer|::DynamicBuffer<u8> = move owned_temporary;
+                    mutable destination: |dynamic_buffer|::DynamicBuffer<u8> = move owned_destination;
+                    let ok: bool8 = blocks? install_mapped_in(
+                        directory,
+                        leaf,
+                        target,
+                        move output,
+                        length,
+                        wit_length,
+                        from_saved,
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable temporary),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable destination)
+                    );
+                    |dynamic_buffer|::release::<u8>(move destination);
+                    |dynamic_buffer|::release::<u8>(move temporary);
+                    ok
+                }
+            }
+    };
+    outcome
 }
 
 public machine install_mapped_executable(
@@ -779,10 +779,9 @@ public machine install_mapped_executable(
                     let directory: @[u8] = @row.storage[..directory_end];
                     let leaf: @[u8] = native_leaf(row);
                     let bound: u64 = directory.length +| leaf.length +| 64u64;
-                    match {
-                        bound <= PUBLISH_PATH_SMALL -> blocks? install_mapped_small(directory, leaf, row.target, move output, length, wit_length, from_saved),
-                        bound <= PUBLISH_PATH_MEDIUM -> blocks? install_mapped_medium(directory, leaf, row.target, move output, length, wit_length, from_saved),
-                        _ -> blocks? install_mapped_large(directory, leaf, row.target, move output, length, wit_length, from_saved)
+                    match bound <= PUBLISH_PATH_INLINE_BYTES {
+                        true -> blocks? install_mapped_inline(directory, leaf, row.target, move output, length, wit_length, from_saved),
+                        false -> blocks? install_mapped_dynamic(row, directory, leaf, row.target, move output, length, wit_length, from_saved, bound)
                     }
                 }
             },
@@ -827,7 +826,7 @@ public machine publish_psi(
                                 false -> blocks? ensure_parent(@path[..parts.parent_end])
                             };
                             match ready {
-                                true -> blocks? validate_paths(@pending[..end.next_pos], path, false, artifact, 0),
+                                true -> blocks? validate_paths(@pending[..end.next_pos], path, false, artifact),
                                 false -> false
                             }
                         },
@@ -876,26 +875,19 @@ machine validate_paths(
     pending: @[u8],
     path: @[u8],
     executable: bool8,
-    image: @[u8],
-    wit_length: u64
+    image: @[u8]
 ) -> bool8
     reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
 {
     let outcome: bool8 = match {
-        !|bytes|::no_nul(pending) || !|bytes|::no_nul(path) || wit_length > image.length -> false,
+        !|bytes|::no_nul(pending) || !|bytes|::no_nul(path) -> false,
         _ -> {
             let staged: bool8 = blocks? stage(pending, executable, image);
             match staged {
                 false -> false,
-                true -> {
-                    let ready: bool8 = match wit_length != 0 {
-                        true -> blocks? publish_wit(path, @image[image.length - wit_length..]),
-                        false -> true
-                    };
-                    blocks? finish(pending, path, ready)
-                }
+                true -> blocks? finish(pending, path, true)
             }
         }
     };
@@ -928,7 +920,7 @@ machine publish_wit_in(
     outcome
 }
 
-machine publish_wit_small(
+machine publish_wit_inline(
     path: @[u8],
     wit: @[u8]
 ) -> bool8
@@ -936,50 +928,58 @@ machine publish_wit_small(
     blocks?
     terminates?
 {
-    mutable companion: [u8; PUBLISH_PATH_SMALL];
-    mutable staging: [u8; PUBLISH_PATH_SMALL + 8u64];
+    mutable companion: [u8; PUBLISH_PATH_INLINE_BYTES];
+    mutable staging: [u8; PUBLISH_PATH_INLINE_BYTES + 8u64];
     blocks? publish_wit_in(path, wit, @mutable companion[..], @mutable staging[..])
 }
 
-machine publish_wit_medium(
+machine publish_wit_dynamic(
     path: @[u8],
-    wit: @[u8]
+    wit: @[u8],
+    bound: u64
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
 {
-    mutable companion: [u8; PUBLISH_PATH_MEDIUM];
-    mutable staging: [u8; PUBLISH_PATH_MEDIUM + 8u64];
-    blocks? publish_wit_in(path, wit, @mutable companion[..], @mutable staging[..])
-}
-
-machine publish_wit_large(
-    path: @[u8],
-    wit: @[u8]
-) -> bool8
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
-    blocks?
-    terminates?
-{
-    mutable companion: [u8; 16896];
-    mutable staging: [u8; 16904];
-    blocks? publish_wit_in(path, wit, @mutable companion[..], @mutable staging[..])
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(bound) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as owned_companion } ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(bound +| 8u64) {
+                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move owned_companion);
+                    false
+                },
+                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as owned_staging } -> {
+                    mutable companion: |dynamic_buffer|::DynamicBuffer<u8> = move owned_companion;
+                    mutable staging: |dynamic_buffer|::DynamicBuffer<u8> = move owned_staging;
+                    let ok: bool8 = blocks? publish_wit_in(
+                        path,
+                        wit,
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable companion),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable staging)
+                    );
+                    |dynamic_buffer|::release::<u8>(move staging);
+                    |dynamic_buffer|::release::<u8>(move companion);
+                    ok
+                }
+            }
+    };
+    outcome
 }
 
 machine publish_wit(
     path: @[u8],
     wit: @[u8]
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
 {
     let bound: u64 = path.length +| 64u64;
-    transition {
-        bound <= PUBLISH_PATH_SMALL -> blocks? publish_wit_small(path, wit),
-        bound <= PUBLISH_PATH_MEDIUM -> blocks? publish_wit_medium(path, wit),
-        _ -> blocks? publish_wit_large(path, wit)
+    transition bound <= PUBLISH_PATH_INLINE_BYTES {
+        true -> blocks? publish_wit_inline(path, wit),
+        false -> blocks? publish_wit_dynamic(path, wit, bound)
     }
 }
 
@@ -1005,7 +1005,29 @@ machine install_companion(
     outcome
 }
 
-machine publish_sidecar(
+machine publish_sidecar_in(
+    directory: @[u8],
+    windows: bool8,
+    final_leaf: @[u8],
+    pending_leaf: @[u8],
+    contents: @[u8],
+    destination: @mutable [u8],
+    staging: @mutable [u8]
+) -> bool8
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    let final_name: |names|::WriteNameResult = |output|::build_directory_path("", directory, final_leaf, windows, destination);
+    let pending_name: |names|::WriteNameResult = |output|::build_directory_path("", directory, pending_leaf, windows, staging);
+    transition final_name.ok && final_name.len > 0 && final_name.len <= destination.length && pending_name.ok && pending_name.len > 0 && pending_name.len <= staging.length
+            && contents.length > 0 {
+        false -> false,
+        true -> blocks? install_companion(@staging[..pending_name.len], @destination[..final_name.len], contents)
+    }
+}
+
+machine publish_sidecar_inline(
     directory: @[u8],
     windows: bool8,
     final_leaf: @[u8],
@@ -1016,15 +1038,54 @@ machine publish_sidecar(
     blocks?
     terminates?
 {
-    mutable destination: [u8; 16896];
-    mutable staging: [u8; 16904];
-    let final_name: |names|::WriteNameResult = |output|::build_directory_path("", directory, final_leaf, windows, @mutable destination[..]);
-    let pending_name: |names|::WriteNameResult = |output|::build_directory_path("", directory, pending_leaf, windows, @mutable staging[..]);
-    transition final_name.ok && final_name.len > 0 && final_name.len <= destination.length && pending_name.ok && pending_name.len > 0 && pending_name.len <= staging.length
-            && contents.length > 0 {
-        false -> false,
-        true -> blocks? install_companion(@staging[..pending_name.len], @destination[..final_name.len], contents)
-    }
+    mutable destination: [u8; PUBLISH_PATH_INLINE_BYTES];
+    mutable staging: [u8; PUBLISH_PATH_INLINE_BYTES + 8u64];
+    blocks? publish_sidecar_in(directory, windows, final_leaf, pending_leaf, contents, @mutable destination[..], @mutable staging[..])
+}
+
+machine publish_sidecar(
+    directory: @[u8],
+    windows: bool8,
+    final_leaf: @[u8],
+    pending_leaf: @[u8],
+    contents: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    let bound: u64 = directory.length +| final_leaf.length +| pending_leaf.length +| 32u64;
+    let outcome: bool8 = match bound <= PUBLISH_PATH_INLINE_BYTES {
+        true -> blocks? publish_sidecar_inline(directory, windows, final_leaf, pending_leaf, contents),
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(bound) {
+                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as owned_destination } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(bound +| 8u64) {
+                        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move owned_destination);
+                            false
+                        },
+                        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as owned_staging } -> {
+                            mutable destination: |dynamic_buffer|::DynamicBuffer<u8> = move owned_destination;
+                            mutable staging: |dynamic_buffer|::DynamicBuffer<u8> = move owned_staging;
+                            let ok: bool8 = blocks? publish_sidecar_in(
+                                directory,
+                                windows,
+                                final_leaf,
+                                pending_leaf,
+                                contents,
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable destination),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable staging)
+                            );
+                            |dynamic_buffer|::release::<u8>(move staging);
+                            |dynamic_buffer|::release::<u8>(move destination);
+                            ok
+                        }
+                    }
+            }
+    };
+    outcome
 }
 
 // Atomically stage and install the `omega-symbols.tsv` sidecar beside the
@@ -1035,7 +1096,7 @@ public machine publish_symbols_sidecar(
     windows: bool8,
     symbols_tsv: @[u8]
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
 {
@@ -1050,7 +1111,7 @@ public machine publish_components_sidecar(
     windows: bool8,
     components_tsv: @[u8]
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
     blocks?
     terminates?
 {

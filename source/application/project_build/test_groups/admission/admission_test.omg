@@ -1165,3 +1165,95 @@ machine check_direct_selection(
     let app: |frontend|::ApplicationPublication = |frontend|::publish_checked_application("main", 2, product_ws, @mutable publication, @mutable bytes[..]);
     check(app.ok && app.written > 0 && |fixture|::published_symbol(product_ws, app.entry_machine_id) == machine_symbol(product_ws, "main"));
 }
+
+machine fill_descending_rows(
+    rows: @mutable [|policy|::AuthoredFormationRow],
+    index: u64
+)
+    requires rows.length <= 1000u64 && index <= rows.length
+    terminates by rows.length - index
+{
+    match index == rows.length {
+        true -> {},
+        false -> {
+            let group_key: u64 = (rows.length - 1u64 - index) / 2u64;
+            rows[index] = |policy|::AuthoredFormationRow {
+                occurrence: |policy|::DeclarationOccurrenceKey {
+                    source_id: 1u64,
+                    span_start: group_key * 10u64,
+                    span_end: group_key * 10u64 + 4u64
+                },
+                author_symbol_id: index + 1u64,
+                ..
+            };
+            fill_descending_rows(rows, index + 1u64)
+        }
+    };
+}
+
+machine verify_sorted_rows_stable(
+    rows: @[|policy|::AuthoredFormationRow],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match rows.length <= 1u64 || index >= rows.length - 1u64 {
+        true -> true,
+        false -> {
+            let left: |policy|::AuthoredFormationRow = rows[index];
+            let right: |policy|::AuthoredFormationRow = rows[index + 1u64];
+            let in_order: bool8 = !|policy|::occurrence_key_less(right.occurrence, left.occurrence);
+            let same_key: bool8 = !|policy|::occurrence_key_less(left.occurrence, right.occurrence) && in_order;
+            let stable_ok: bool8 = !same_key || left.author_symbol_id < right.author_symbol_id;
+            match in_order && stable_ok {
+                false -> false,
+                true -> verify_sorted_rows_stable(rows, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public trait AdmissionSortTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        terminates?
+        crashes? Trap;
+}
+
+public machine test_sort_rows_stable_past_legacy_512_cap()
+    satisfies AdmissionSortTests::run
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    // Positive twin: 540 rows (> legacy 512 hard cap, also > 256 inline fast path)
+    // sort stably in non-decreasing occurrence order preserving original tie order.
+    match |dynamic_buffer|::allocate_zeroed::<|policy|::AuthoredFormationRow>(540u64) {
+        |dynamic_buffer|::CreateOutcome::<|policy|::AuthoredFormationRow>::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::<|policy|::AuthoredFormationRow>::Ok { buffer as owned_rows } -> {
+            mutable rows_buf: |dynamic_buffer|::DynamicBuffer<|policy|::AuthoredFormationRow> = move owned_rows;
+            let rows_slice: @mutable [|policy|::AuthoredFormationRow] = |dynamic_buffer|::as_mut_slice::<|policy|::AuthoredFormationRow>(@mutable rows_buf);
+            check(rows_slice.length == 540u64);
+            fill_descending_rows(rows_slice, 0u64);
+            check(!verify_sorted_rows_stable(@rows_slice[..], 0u64));
+            |admission|::sort_rows_stable(rows_slice);
+            check(verify_sorted_rows_stable(@rows_slice[..], 0u64));
+            check(rows_slice[0u64].occurrence.span_start == 0u64);
+            check(rows_slice[0u64].author_symbol_id == 539u64);
+            check(rows_slice[1u64].occurrence.span_start == 0u64);
+            check(rows_slice[1u64].author_symbol_id == 540u64);
+            check(rows_slice[539u64].occurrence.span_start == 2690u64);
+
+            // Negative twin: tampering a tie pair breaks stability verification.
+            let swapped: |policy|::AuthoredFormationRow = rows_slice[0u64];
+            rows_slice[0u64] = rows_slice[1u64];
+            rows_slice[1u64] = swapped;
+            check(!verify_sorted_rows_stable(@rows_slice[..], 0u64));
+            |dynamic_buffer|::release::<|policy|::AuthoredFormationRow>(move rows_buf);
+        }
+    };
+}
