@@ -12,17 +12,27 @@ data PoolCursor [copy] {
     used: u64;
 }
 
+data RecoveryScratch {
+    packages: [|source_closure_wire|::WirePackageEntry; 8];
+    authored: [|source_closure_wire|::WireAuthoredUse; 8];
+    services: [|source_closure_wire|::WireSpan; 8];
+    edges: [|source_closure_wire|::WireEdgeEntry; 8];
+    catalogs: [|source_closure_wire|::WireCatalogDependency; 4];
+    pool: [u8; 2048];
+}
+
 machine assert_true(
     condition: bool8
 )
     crashes? Trap
+    ensures condition
 {
-    transition condition {
+    match condition {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine copy_bytes_loop(
@@ -52,17 +62,9 @@ machine bytes32_from_slice(
 {
     assert_true(text.length <= 32u64);
     mutable output: |text_framing|::Bytes32 = |text_framing|::empty_bytes32();
-    let result: |text_framing|::Bytes32 = match text.length <= 32u64 {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            copy_bytes_loop(@mutable output.bytes[..], 0u64, text, 0u64);
-            output.len = text.length;
-            output
-        }
-    };
-    result
+    copy_bytes_loop(@mutable output.bytes[..], 0u64, text, 0u64);
+    output.len = text.length;
+    output
 }
 
 machine reader_from_slice(
@@ -70,17 +72,10 @@ machine reader_from_slice(
 ) -> |text_framing|::ReaderState
     crashes? Trap
 {
+    assert_true(text.length <= 160u64);
     mutable buffer: [u8; 160] = |text_framing|::zero160();
-    let result: |text_framing|::ReaderState = match text.length <= 160u64 {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            copy_bytes_loop(@mutable buffer[..], 0u64, text, 0u64);
-            |text_framing|::reader_new(buffer, text.length, 160u64, 512u64)
-        }
-    };
-    result
+    copy_bytes_loop(@mutable buffer[..], 0u64, text, 0u64);
+    |text_framing|::reader_new(buffer, text.length, 160u64, 512u64)
 }
 
 machine append_pool_bytes(
@@ -91,17 +86,10 @@ machine append_pool_bytes(
     crashes? Trap
 {
     let start: u64 = cursor.used;
-    let outcome: |source_closure_wire|::WireSpan = match start <= pool.length && source.length <= pool.length - start {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            copy_bytes_loop(pool, start, source, 0u64);
-            cursor.used = start + source.length;
-            |source_closure_wire|::WireSpan { offset: start, length: source.length }
-        }
-    };
-    outcome
+    assert_true(start <= pool.length && source.length <= pool.length - start);
+    copy_bytes_loop(pool, start, source, 0u64);
+    cursor.used = start + source.length;
+    |source_closure_wire|::WireSpan { offset: start, length: source.length }
 }
 
 machine slices_equal_loop(
@@ -154,40 +142,26 @@ machine span_matches(
 machine make_digest(
     seed: u8
 ) -> [u8; 32] {
-    [
-        seed,
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        16u8,
-        17u8,
-        18u8,
-        19u8,
-        20u8,
-        21u8,
-        22u8,
-        23u8,
-        24u8,
-        25u8,
-        26u8,
-        27u8,
-        28u8,
-        29u8,
-        30u8,
-        31u8
-    ]
+    mutable digest: [u8; 32] = zero_value::<[u8; 32]>();
+    digest[0u64] = seed;
+    fill_tail(@mutable digest[..], 1u64);
+    digest
+
+    machine fill_tail(
+        bytes: @mutable [u8],
+        index: u64
+    )
+        requires bytes.length == 32u64 && index <= 32u64
+        terminates by 32u64 - index
+    {
+        match index < 32u64 {
+            false -> {},
+            true -> {
+                bytes[index] = index as u8;
+                fill_tail(bytes, index + 1u64)
+            }
+        };
+    }
 }
 
 machine standard_wire_limits(
@@ -251,28 +225,15 @@ machine splice_replace_bytes(
     ensures result <= destination.length
     crashes? Trap
 {
-    let outcome: u64 = match cut_start <= cut_end && cut_end <= source.length && cut_start <= destination.length && replacement.length <= destination.length - cut_start {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            let after_replacement: u64 = cut_start + replacement.length;
-            let tail_length: u64 = source.length - cut_end;
-            match after_replacement <= destination.length && tail_length <= destination.length - after_replacement && after_replacement <= 4096u64
-                    && tail_length <= 4096u64 {
-                false -> {
-                    crash Trap;
-                },
-                true -> {
-                    copy_bytes_loop(destination, 0u64, @source[0u64..cut_start], 0u64);
-                    copy_bytes_loop(destination, cut_start, replacement, 0u64);
-                    copy_bytes_loop(destination, after_replacement, @source[cut_end..source.length], 0u64);
-                    after_replacement + tail_length
-                }
-            }
-        }
-    };
-    outcome
+    assert_true(cut_start <= cut_end && cut_end <= source.length && cut_start <= destination.length && replacement.length <= destination.length - cut_start);
+    let after_replacement: u64 = cut_start + replacement.length;
+    let tail_length: u64 = source.length - cut_end;
+    assert_true(after_replacement <= destination.length && tail_length <= destination.length - after_replacement && after_replacement <= 4096u64
+        && tail_length <= 4096u64);
+    copy_bytes_loop(destination, 0u64, @source[0u64..cut_start], 0u64);
+    copy_bytes_loop(destination, cut_start, replacement, 0u64);
+    copy_bytes_loop(destination, after_replacement, @source[cut_end..source.length], 0u64);
+    after_replacement + tail_length
 }
 
 machine mutate_byte_at(
@@ -282,68 +243,79 @@ machine mutate_byte_at(
 )
     crashes? Trap
 {
-    match position < buffer.length {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            buffer[position] = value;
-        }
-    };
+    assert_true(position < buffer.length);
+    buffer[position] = value;
+}
+
+machine recover_v8_into(
+    wire: @[u8],
+    limits: |source_closure_wire|::WireLimits,
+    scratch: @mutable RecoveryScratch
+) -> |source_closure_wire|::SourceClosureRecoveryResult
+    ensures result.pool_used <= 2048u64
+{
+    |source_closure_wire|::recover_and_verify_source_closure_v8(
+        wire,
+        limits,
+        @mutable scratch.packages[0u64..4u64],
+        @mutable scratch.authored[..],
+        @mutable scratch.services[..],
+        @mutable scratch.edges[0u64..4u64],
+        @mutable scratch.pool[..]
+    )
+}
+
+machine recover_v8_catalog_into(
+    wire: @[u8],
+    limits: |source_closure_wire|::WireLimits,
+    scratch: @mutable RecoveryScratch,
+    pool_limit: u64
+) -> |source_closure_wire|::SourceClosureCatalogRecoveryResult
+    requires pool_limit <= 2048u64
+    ensures result.pool_used <= pool_limit
+{
+    |source_closure_wire|::recover_and_verify_source_closure_v8_with_catalog(
+        wire,
+        limits,
+        @mutable scratch.packages[..],
+        @mutable scratch.authored[..],
+        @mutable scratch.services[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.catalogs[..],
+        @mutable scratch.pool[0u64..pool_limit]
+    )
 }
 
 machine recover_v8_status(
     wire: @[u8],
     limits: |source_closure_wire|::WireLimits
 ) -> u64 {
-    mutable packages: [|source_closure_wire|::WirePackageEntry; 4] = zero_value::<[|source_closure_wire|::WirePackageEntry; 4]>();
-    mutable authored: [|source_closure_wire|::WireAuthoredUse; 8] = zero_value::<[|source_closure_wire|::WireAuthoredUse; 8]>();
-    mutable services: [|source_closure_wire|::WireSpan; 8] = zero_value::<[|source_closure_wire|::WireSpan; 8]>();
-    mutable edges: [|source_closure_wire|::WireEdgeEntry; 4] = zero_value::<[|source_closure_wire|::WireEdgeEntry; 4]>();
-    mutable pool: [u8; 2048] = zero_value::<[u8; 2048]>();
-    let recovered: |source_closure_wire|::SourceClosureRecoveryResult = |source_closure_wire|::recover_and_verify_source_closure_v8(
-        wire,
-        limits,
-        @mutable packages[..],
-        @mutable authored[..],
-        @mutable services[..],
-        @mutable edges[..],
-        @mutable pool[..]
-    );
-    recovered.status
+    mutable scratch: RecoveryScratch = zero_value::<RecoveryScratch>();
+    recover_v8_into(wire, limits, @mutable scratch).status
 }
 
 machine check_reencode_matches(
     original: @[u8],
     header: @|source_closure_wire|::WireSubjectHeader,
-    packages: @[|source_closure_wire|::WirePackageEntry],
-    authored: @[|source_closure_wire|::WireAuthoredUse],
-    services: @[|source_closure_wire|::WireSpan],
-    edges: @[|source_closure_wire|::WireEdgeEntry],
-    pool: @[u8]
+    scratch: @RecoveryScratch,
+    pool_used: u64
 )
     crashes? Trap
 {
-    match header.package_count <= packages.length && header.authored_count <= authored.length && header.service_count <= services.length && header.edge_count <= edges.length {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            mutable reencoded_buffer: [u8; 4096] = zero_value::<[u8; 4096]>();
-            let write_result: |source_closure_wire|::SourceClosureEncodeResult = |source_closure_wire|::encode_source_closure_v8(
-                header,
-                @packages[0u64..header.package_count],
-                @authored[0u64..header.authored_count],
-                @services[0u64..header.service_count],
-                @edges[0u64..header.edge_count],
-                pool,
-                4096u64,
-                @mutable reencoded_buffer[..]
-            );
-            assert_true(write_result.status == |source_closure_wire|::SCW_OK);
-            assert_true(slices_equal(original, @reencoded_buffer[0u64..write_result.written]));
-        }
-    };
+    assert_true(header.package_count <= 8u64 && header.authored_count <= 8u64 && header.service_count <= 8u64 && header.edge_count <= 8u64 && pool_used <= 2048u64);
+    mutable reencoded_buffer: [u8; 4096] = zero_value::<[u8; 4096]>();
+    let write_result: |source_closure_wire|::SourceClosureEncodeResult = |source_closure_wire|::encode_source_closure_v8(
+        header,
+        @scratch.packages[0u64..header.package_count],
+        @scratch.authored[0u64..header.authored_count],
+        @scratch.services[0u64..header.service_count],
+        @scratch.edges[0u64..header.edge_count],
+        @scratch.pool[0u64..pool_used],
+        4096u64,
+        @mutable reencoded_buffer[..]
+    );
+    assert_true(write_result.status == |source_closure_wire|::SCW_OK);
+    assert_true(slices_equal(original, @reencoded_buffer[0u64..write_result.written]));
 }
 
 machine check_service_partition(
@@ -357,38 +329,61 @@ machine check_service_partition(
 {
     let old_rows: @[u8] = "service \"svc.alpha\"\nservice \"svc.beta\"";
     let offset: u64 = find_pattern(original, old_rows);
-    match old_rows.length <= original.length - offset {
-        false -> {
-            crash Trap;
-        },
+    assert_true(old_rows.length <= original.length - offset);
+    mutable changed: [u8; 4096] = zero_value::<[u8; 4096]>();
+    let length: u64 = splice_replace_bytes(original, offset, offset + old_rows.length, rows, @mutable changed[..]);
+    let wire: @[u8] = @changed[..length];
+    mutable scratch: RecoveryScratch = zero_value::<RecoveryScratch>();
+    let recovered: |source_closure_wire|::SourceClosureRecoveryResult = recover_v8_into(wire, limits, @mutable scratch);
+    assert_true(recovered.status == expected_status);
+    match expected_status == |source_closure_wire|::SCW_OK {
+        false -> {},
         true -> {
-            mutable changed: [u8; 4096] = zero_value::<[u8; 4096]>();
-            let length: u64 = splice_replace_bytes(original, offset, offset + old_rows.length, rows, @mutable changed[..]);
-            let wire: @[u8] = @changed[..length];
-            mutable packages: [|source_closure_wire|::WirePackageEntry; 4] = zero_value::<[|source_closure_wire|::WirePackageEntry; 4]>();
-            mutable authored: [|source_closure_wire|::WireAuthoredUse; 4] = zero_value::<[|source_closure_wire|::WireAuthoredUse; 4]>();
-            mutable services: [|source_closure_wire|::WireSpan; 4] = zero_value::<[|source_closure_wire|::WireSpan; 4]>();
-            mutable edges: [|source_closure_wire|::WireEdgeEntry; 4] = zero_value::<[|source_closure_wire|::WireEdgeEntry; 4]>();
-            mutable pool: [u8; 2048] = zero_value::<[u8; 2048]>();
-            let recovered: |source_closure_wire|::SourceClosureRecoveryResult = |source_closure_wire|::recover_and_verify_source_closure_v8(
-                wire,
-                limits,
-                @mutable packages[..],
-                @mutable authored[..],
-                @mutable services[..],
-                @mutable edges[..],
-                @mutable pool[..]
-            );
-            assert_true(recovered.status == expected_status);
-            match expected_status == |source_closure_wire|::SCW_OK {
-                false -> {},
-                true -> {
-                    assert_true(authored[0u64].service_count == 2u64 && authored[0u64].deferred_service_count == expected_deferred);
-                    check_reencode_matches(wire, @recovered.header, @packages[..], @authored[..], @services[..], @edges[..], @pool[..recovered.pool_used]);
-                }
-            };
+            assert_true(scratch.authored[0u64].service_count == 2u64 && scratch.authored[0u64].deferred_service_count == expected_deferred);
+            check_reencode_matches(wire, @recovered.header, @scratch, recovered.pool_used);
         }
     };
+}
+
+machine make_workspace_source(
+    name: |source_closure_wire|::WireSpan,
+    lineage: |source_closure_wire|::WireLineage,
+    content_seed: u8
+) -> |source_closure_wire|::WireResolvedSource {
+    |source_closure_wire|::WireResolvedSource {
+        key: |source_closure_wire|::WirePackageKey { name: name, lineage: lineage },
+        resolution: |source_closure_wire|::WireResolution {
+            kind: |source_closure_wire|::RES_WORKSPACE,
+            content: make_digest(content_seed),
+            ..
+        }
+    }
+}
+
+machine make_bundled_source(
+    name: |source_closure_wire|::WireSpan,
+    lineage: |source_closure_wire|::WireLineage,
+    content_seed: u8
+) -> |source_closure_wire|::WireResolvedSource {
+    |source_closure_wire|::WireResolvedSource {
+        key: |source_closure_wire|::WirePackageKey { name: name, lineage: lineage },
+        resolution: |source_closure_wire|::WireResolution {
+            kind: |source_closure_wire|::RES_BUNDLED,
+            content: make_digest(content_seed),
+            ..
+        }
+    }
+}
+
+machine expect_request_write_error(
+    record: |source_and_requests|::DepRequestRecord,
+    expected_error: u64
+)
+    crashes? Trap
+{
+    mutable writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
+    |source_and_requests|::write_request(@mutable writer, record);
+    assert_true(writer.err == expected_error && writer.position == 0u64);
 }
 
 public machine test_writer_coalesced_runs_verifying_and_escapes()
@@ -397,36 +392,33 @@ public machine test_writer_coalesced_runs_verifying_and_escapes()
 {
     mutable writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
     let label: |text_framing|::Bytes32 = bytes32_from_slice("name");
-    let ascii6: |text_framing|::Bytes32 = bytes32_from_slice("kernel");
-    |text_framing|::writer_row1(@mutable writer, label, ascii6);
+    let ascii_name: |text_framing|::Bytes32 = bytes32_from_slice("kernel");
+    |text_framing|::writer_row1(@mutable writer, label, ascii_name);
     assert_true(|text_framing|::writer_finish(@mutable writer) == |text_framing|::ERR_OK);
     // "name \"kernel\"\n" => 14 bytes; 5 append calls (coalesced "kernel").
     assert_true(writer.position == 14u64 && writer.append_calls == 5u64);
 
     // Verifying writer accepts identical canonical output and rejects mutations.
-    mutable verify_ok: |text_framing|::WriterState = |text_framing|::writer_verifying(160u64, writer.buf, writer.position, 512u64);
-    |text_framing|::writer_row1(@mutable verify_ok, label, ascii6);
-    assert_true(|text_framing|::writer_finish(@mutable verify_ok) == |text_framing|::ERR_OK);
+    mutable verify_valid: |text_framing|::WriterState = |text_framing|::writer_verifying(160u64, writer.buf, writer.position, 512u64);
+    |text_framing|::writer_row1(@mutable verify_valid, label, ascii_name);
+    assert_true(|text_framing|::writer_finish(@mutable verify_valid) == |text_framing|::ERR_OK);
 
-    mutable verify_bad: |text_framing|::WriterState = |text_framing|::writer_verifying(160u64, writer.buf, writer.position, 512u64);
-    |text_framing|::writer_row1(@mutable verify_bad, label, label);
-    assert_true(|text_framing|::writer_finish(@mutable verify_bad) == |text_framing|::ERR_NOT_CANONICAL);
+    mutable verify_invalid: |text_framing|::WriterState = |text_framing|::writer_verifying(160u64, writer.buf, writer.position, 512u64);
+    |text_framing|::writer_row1(@mutable verify_invalid, label, label);
+    assert_true(|text_framing|::writer_finish(@mutable verify_invalid) == |text_framing|::ERR_NOT_CANONICAL);
 
     // Escaped value: a"b\c\n (6 bytes -> "a\"b\\c\x0a" = 11 escaped bytes)
     mutable escape_writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
     let raw_escaped_slice: [u8; 6] = [97u8, 34u8, 98u8, 92u8, 99u8, 10u8];
     let raw_escaped: |text_framing|::Bytes32 = bytes32_from_slice(@raw_escaped_slice[..]);
     |text_framing|::writer_row1(@mutable escape_writer, label, raw_escaped);
-    assert_true(|text_framing|::writer_finish(@mutable escape_writer) == |text_framing|::ERR_OK);
-    assert_true(escape_writer.position == 19u64);
+    assert_true(|text_framing|::writer_finish(@mutable escape_writer) == |text_framing|::ERR_OK && escape_writer.position == 19u64);
 
     mutable escape_reader: |text_framing|::ReaderState = |text_framing|::reader_new(escape_writer.buf, escape_writer.position, 160u64, 512u64);
     assert_true(|text_framing|::reader_expect(@mutable escape_reader, label) == |text_framing|::ERR_OK);
     let bytes_result: |text_framing|::BytesResult = |text_framing|::reader_bytes(@mutable escape_reader, 32u64);
-    assert_true(bytes_result.err == |text_framing|::ERR_OK);
-    assert_true(|text_framing|::bytes32_eq(bytes_result.bytes, raw_escaped));
-    assert_true(escape_reader.pass2_decodes == 6u64);
-    assert_true(|text_framing|::reader_finish(@mutable escape_reader) == |text_framing|::ERR_OK);
+    assert_true(bytes_result.err == |text_framing|::ERR_OK && |text_framing|::bytes32_eq(bytes_result.bytes, raw_escaped));
+    assert_true(escape_reader.pass2_decodes == 6u64 && |text_framing|::reader_finish(@mutable escape_reader) == |text_framing|::ERR_OK);
 }
 
 public machine test_reader_fast_copy_and_single_pass_number()
@@ -435,28 +427,25 @@ public machine test_reader_fast_copy_and_single_pass_number()
 {
     mutable writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
     let label: |text_framing|::Bytes32 = bytes32_from_slice("name");
-    let ascii6: |text_framing|::Bytes32 = bytes32_from_slice("kernel");
+    let ascii_name: |text_framing|::Bytes32 = bytes32_from_slice("kernel");
     let packages_label: |text_framing|::Bytes32 = bytes32_from_slice("pkgs");
-    |text_framing|::writer_row1(@mutable writer, label, ascii6);
+    |text_framing|::writer_row1(@mutable writer, label, ascii_name);
     |text_framing|::writer_number(@mutable writer, packages_label, 42u64);
     assert_true(|text_framing|::writer_finish(@mutable writer) == |text_framing|::ERR_OK);
 
     mutable reader: |text_framing|::ReaderState = |text_framing|::reader_new(writer.buf, writer.position, 160u64, 512u64);
     assert_true(|text_framing|::reader_expect(@mutable reader, label) == |text_framing|::ERR_OK);
     let item_value: |text_framing|::BytesResult = |text_framing|::reader_bytes(@mutable reader, 32u64);
-    assert_true(item_value.err == |text_framing|::ERR_OK && |text_framing|::bytes32_eq(item_value.bytes, ascii6));
-    assert_true(reader.pass2_decodes == 0u64);
+    assert_true(item_value.err == |text_framing|::ERR_OK && |text_framing|::bytes32_eq(item_value.bytes, ascii_name) && reader.pass2_decodes == 0u64);
 
     assert_true(|text_framing|::reader_expect(@mutable reader, packages_label) == |text_framing|::ERR_OK);
     let number: |text_framing|::NumberResult = |text_framing|::reader_number(@mutable reader, 100u64);
-    assert_true(number.err == |text_framing|::ERR_OK && number.value == 42u64);
-    assert_true(|text_framing|::reader_finish(@mutable reader) == |text_framing|::ERR_OK);
+    assert_true(number.err == |text_framing|::ERR_OK && number.value == 42u64 && |text_framing|::reader_finish(@mutable reader) == |text_framing|::ERR_OK);
 
-    // Single-pass number error precedence: non-digit after overflow -> ERR_INVALID_COUNT.
+    // Single-pass number error precedence and remaining framing checks.
     mutable bad_number_reader: |text_framing|::ReaderState = reader_from_slice("99999999999x");
     assert_true(|text_framing|::reader_number(@mutable bad_number_reader, 1000u64).err == |text_framing|::ERR_INVALID_COUNT);
 
-    // Remaining framing check: count=50 with only 1 byte left -> ERR_COUNT_REMAINING.
     mutable remaining_reader: |text_framing|::ReaderState = reader_from_slice("50\n");
     assert_true(|text_framing|::reader_count(@mutable remaining_reader, 100u64).err == |text_framing|::ERR_COUNT_REMAINING);
 
@@ -464,17 +453,16 @@ public machine test_reader_fast_copy_and_single_pass_number()
     mutable borrow_reader: |text_framing|::ReaderState = |text_framing|::reader_new(writer.buf, writer.position, 160u64, 0u64);
     assert_true(|text_framing|::reader_expect(@mutable borrow_reader, label) == |text_framing|::ERR_OK);
     let borrowed: |text_framing|::BytesResult = |text_framing|::reader_borrowed_or_owned_bytes(@mutable borrow_reader, 32u64);
-    assert_true(borrowed.err == |text_framing|::ERR_OK && |text_framing|::bytes32_eq(borrowed.bytes, ascii6));
+    assert_true(borrowed.err == |text_framing|::ERR_OK && |text_framing|::bytes32_eq(borrowed.bytes, ascii_name));
     assert_true(borrow_reader.budget_used == 0u64 && borrow_reader.pass2_decodes == 0u64);
 
-    // Oversized reader_new and writer_verifying fail closed instead of clamping to 160.
+    // Oversized reader_new, writer_verifying, and Bytes32.len fail closed.
     assert_true(|text_framing|::reader_new(writer.buf, 161u64, 160u64, 512u64).err == |text_framing|::ERR_RECORD_LIMIT);
     assert_true(|text_framing|::writer_verifying(160u64, writer.buf, 161u64, 512u64).err == |text_framing|::ERR_RECORD_LIMIT);
 
-    // Oversized Bytes32.len (> 32) fails closed in writer_append_b32.
-    mutable bad_len_writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
-    |text_framing|::writer_append_b32(@mutable bad_len_writer, |text_framing|::Bytes32 { bytes: label.bytes, len: 33u64 });
-    assert_true(bad_len_writer.err == |text_framing|::ERR_RECORD_LIMIT);
+    mutable bad_length_writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
+    |text_framing|::writer_append_b32(@mutable bad_length_writer, |text_framing|::Bytes32 { bytes: label.bytes, len: 33u64 });
+    assert_true(bad_length_writer.err == |text_framing|::ERR_RECORD_LIMIT);
 
     // ASCII form-feed (\x0c) is accepted as whitespace and numbers > 1e9 parse up to u64::MAX.
     let form_feed_u32: [u8; 11] = [
@@ -545,8 +533,10 @@ public machine test_source_resolution_and_request_roundtrip()
     let git_resolution_read: |source_and_requests|::ReadResolutionResult = |source_and_requests|::read_resolution(@mutable git_reader);
     assert_true(git_resolution_read.err == |text_framing|::ERR_OK && git_resolution_read.kind == |source_and_requests|::RES_GIT);
     let git_request_read: |source_and_requests|::ReadDepRequestResult = |source_and_requests|::read_request(@mutable git_reader, 32u64);
-    assert_true(git_request_read.err == |text_framing|::ERR_OK && git_request_read.record.kind == |source_and_requests|::REQ_GIT);
-    assert_true(|text_framing|::bytes32_eq(git_request_read.record.field_b, git_request.field_b));
+    assert_true(git_request_read.err == |text_framing|::ERR_OK && git_request_read.record.kind == |source_and_requests|::REQ_GIT && |text_framing|::bytes32_eq(
+        git_request_read.record.field_b,
+        git_request.field_b
+    ));
 
     // Unknown resolution kind and unknown request kind fail closed.
     mutable invalid_resolution_writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
@@ -555,13 +545,10 @@ public machine test_source_resolution_and_request_roundtrip()
         |source_and_requests|::ResolutionRecord { kind: 99u64, content: [18u8, 52u8, 171u8, 205u8], .. }
     );
     assert_true(invalid_resolution_writer.err == |text_framing|::ERR_UNEXPECTED_FIELD);
-
-    mutable invalid_request_writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
-    |source_and_requests|::write_request(
-        @mutable invalid_request_writer,
-        |source_and_requests|::DepRequestRecord { kind: 99u64, field_a: bytes32_from_slice("lib1"), .. }
+    expect_request_write_error(
+        |source_and_requests|::DepRequestRecord { kind: 99u64, field_a: bytes32_from_slice("lib1"), .. },
+        |text_framing|::ERR_UNEXPECTED_FIELD
     );
-    assert_true(invalid_request_writer.err == |text_framing|::ERR_UNEXPECTED_FIELD);
 
     // Invalid hex in resolution row is rejected with ERR_INVALID_HEX.
     mutable bad_hex_buffer: [u8; 160] = writer.buf;
@@ -581,30 +568,22 @@ public machine test_source_closure_v8_wire_encode_recover_and_verify()
     let special_raw: [u8; 7] = [108u8, 105u8, 98u8, 34u8, 92u8, 97u8, 10u8];
     let special_name: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, @special_raw[..]);
     let core_name: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "core");
-    let member_dir: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "member_dir");
+    let member_directory: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "member_dir");
     let git_host: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "example.com");
     let git_path: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "org/repo");
-    let git_rev: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "refs/heads/main");
+    let git_revision: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "refs/heads/main");
     let commit_hex: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "0123456789abcdef0123456789abcdef01234567");
     let tree_hex: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "fedcba9876543210fedcba9876543210fedcba98");
-    let svc_alpha: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "svc.alpha");
-    let svc_beta: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "svc.beta");
+    let service_alpha: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "svc.alpha");
+    let service_beta: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "svc.beta");
     assert_true(pool_cursor.used <= 1024u64);
 
-    let ws_lineage: |source_closure_wire|::WireLineage = |source_closure_wire|::WireLineage {
+    let workspace_lineage: |source_closure_wire|::WireLineage = |source_closure_wire|::WireLineage {
         kind: |source_closure_wire|::LINEAGE_WORKSPACE,
         digest: make_digest(170u8),
         ..
     };
-    let app_key: |source_closure_wire|::WirePackageKey = |source_closure_wire|::WirePackageKey { name: app_name, lineage: ws_lineage };
-    let application_source: |source_closure_wire|::WireResolvedSource = |source_closure_wire|::WireResolvedSource {
-        key: app_key,
-        resolution: |source_closure_wire|::WireResolution {
-            kind: |source_closure_wire|::RES_WORKSPACE,
-            content: make_digest(187u8),
-            ..
-        }
-    };
+    let application_source: |source_closure_wire|::WireResolvedSource = make_workspace_source(app_name, workspace_lineage, 187u8);
     let git_resolution: |source_closure_wire|::WireResolution = |source_closure_wire|::WireResolution {
         kind: |source_closure_wire|::RES_GIT,
         commit_hex: commit_hex,
@@ -629,7 +608,7 @@ public machine test_source_closure_v8_wire_encode_recover_and_verify()
     let git_dependency_request: |source_closure_wire|::WireDepRequest = |source_closure_wire|::WireDepRequest {
         kind: |source_closure_wire|::DEP_REQ_GIT,
         field_a: git_path,
-        field_b: git_rev,
+        field_b: git_revision,
         selection_kind: |source_closure_wire|::SEL_NAMED,
         selection_name: special_name,
         has_alias: true,
@@ -641,7 +620,7 @@ public machine test_source_closure_v8_wire_encode_recover_and_verify()
         ..
     };
 
-    let services: [|source_closure_wire|::WireSpan; 2] = [svc_alpha, svc_beta];
+    let services: [|source_closure_wire|::WireSpan; 2] = [service_alpha, service_beta];
     let authored: [|source_closure_wire|::WireAuthoredUse; 2] = [
         |source_closure_wire|::WireAuthoredUse {
             request: git_dependency_request,
@@ -669,18 +648,18 @@ public machine test_source_closure_v8_wire_encode_recover_and_verify()
         |source_closure_wire|::WirePackageEntry {
             source: library_source,
             nav_kind: |source_closure_wire|::NAV_MEMBER,
-            nav_member: member_dir,
+            nav_member: member_directory,
             product_offset: 2u64,
             build_offset: 2u64,
             ..
         }
     ];
-    let edges: [|source_closure_wire|::WireEdgeEntry; 1] = [|source_closure_wire|::WireEdgeEntry { requester: app_key, purpose: |source_closure_wire|::PURPOSE_PRODUCT, ordinal: 0u64, request: git_dependency_request, resolved_alias: core_name, selected: library_source }];
+    let edges: [|source_closure_wire|::WireEdgeEntry; 1] = [|source_closure_wire|::WireEdgeEntry { requester: application_source.key, purpose: |source_closure_wire|::PURPOSE_PRODUCT, ordinal: 0u64, request: git_dependency_request, resolved_alias: core_name, selected: library_source }];
     let root: |source_closure_wire|::WireRootSelection = |source_closure_wire|::WireRootSelection {
         role: |source_closure_wire|::ROLE_APPLICATION,
         request_kind: |source_closure_wire|::ROOT_REQ_WORKSPACE_MEMBER,
-        field_a: member_dir,
-        workspace_lineage: ws_lineage,
+        field_a: member_directory,
+        workspace_lineage: workspace_lineage,
         source_context: make_digest(221u8),
         selected: application_source,
         ..
@@ -705,177 +684,140 @@ public machine test_source_closure_v8_wire_encode_recover_and_verify()
         4096u64,
         @mutable wire_buffer[..]
     );
-    assert_true(encode_result.status == |source_closure_wire|::SCW_OK);
-    match encode_result.written > 0u64 {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            let original: @[u8] = @wire_buffer[0u64..encode_result.written];
-            let limits: |source_closure_wire|::WireLimits = standard_wire_limits(4096u64);
-            mutable recovered_packages: [|source_closure_wire|::WirePackageEntry; 4] = zero_value::<[|source_closure_wire|::WirePackageEntry; 4]>();
-            mutable recovered_authored: [|source_closure_wire|::WireAuthoredUse; 8] = zero_value::<[|source_closure_wire|::WireAuthoredUse; 8]>();
-            mutable recovered_services: [|source_closure_wire|::WireSpan; 8] = zero_value::<[|source_closure_wire|::WireSpan; 8]>();
-            mutable recovered_edges: [|source_closure_wire|::WireEdgeEntry; 4] = zero_value::<[|source_closure_wire|::WireEdgeEntry; 4]>();
-            mutable recovered_pool: [u8; 2048] = zero_value::<[u8; 2048]>();
+    assert_true(encode_result.status == |source_closure_wire|::SCW_OK && encode_result.written > 0u64);
+    let original: @[u8] = @wire_buffer[0u64..encode_result.written];
+    let limits: |source_closure_wire|::WireLimits = standard_wire_limits(4096u64);
 
-            let record: |source_closure_wire|::SourceClosureRecoveryResult = |source_closure_wire|::recover_and_verify_source_closure_v8(
-                original,
-                limits,
-                @mutable recovered_packages[..],
-                @mutable recovered_authored[..],
-                @mutable recovered_services[..],
-                @mutable recovered_edges[..],
-                @mutable recovered_pool[..]
-            );
-            assert_true(record.status == |source_closure_wire|::SCW_OK);
-            assert_true(record.header.target_id == |source_closure_wire|::TARGET_LINUX_X86_64 && record.header.root.role == |source_closure_wire|::ROLE_APPLICATION);
-            assert_true(record.header.root.request_kind == |source_closure_wire|::ROOT_REQ_WORKSPACE_MEMBER);
-            assert_true(record.header.package_count == 2u64 && record.header.authored_count == 2u64 && record.header.service_count == 2u64 && record.header.edge_count == 1u64);
-            assert_true(span_matches(@recovered_pool[0u64..record.pool_used], recovered_packages[0u64].source.key.name, "app"));
-            assert_true(span_matches(@recovered_pool[0u64..record.pool_used], recovered_packages[1u64].source.key.name, @special_raw[..]));
-            assert_true(recovered_packages[1u64].source.key.lineage.kind == |source_closure_wire|::LINEAGE_GIT_HTTPS && recovered_packages[1u64].source.key.lineage.has_port
-                && recovered_packages[1u64].source.key.lineage.port == 8443u16);
-            assert_true(span_matches(@recovered_pool[0u64..record.pool_used], recovered_edges[0u64].resolved_alias, "core"));
+    mutable scratch: RecoveryScratch = zero_value::<RecoveryScratch>();
+    let record: |source_closure_wire|::SourceClosureRecoveryResult = recover_v8_into(original, limits, @mutable scratch);
+    assert_true(record.status == |source_closure_wire|::SCW_OK && record.header.target_id == |source_closure_wire|::TARGET_LINUX_X86_64 && record.header.root.role == |source_closure_wire|::ROLE_APPLICATION);
+    assert_true(record.header.root.request_kind == |source_closure_wire|::ROOT_REQ_WORKSPACE_MEMBER);
+    assert_true(record.header.package_count == 2u64 && record.header.authored_count == 2u64 && record.header.service_count == 2u64 && record.header.edge_count == 1u64);
+    assert_true(span_matches(@scratch.pool[0u64..record.pool_used], scratch.packages[0u64].source.key.name, "app"));
+    assert_true(span_matches(@scratch.pool[0u64..record.pool_used], scratch.packages[1u64].source.key.name, @special_raw[..]));
+    assert_true(scratch.packages[1u64].source.key.lineage.kind == |source_closure_wire|::LINEAGE_GIT_HTTPS && scratch.packages[1u64].source.key.lineage.has_port
+        && scratch.packages[1u64].source.key.lineage.port == 8443u16);
+    assert_true(span_matches(@scratch.pool[0u64..record.pool_used], scratch.edges[0u64].resolved_alias, "core"));
+    check_reencode_matches(original, @record.header, @scratch, record.pool_used);
 
-            check_reencode_matches(
-                original,
-                @record.header,
-                @recovered_packages[..],
-                @recovered_authored[..],
-                @recovered_services[..],
-                @recovered_edges[..],
-                @recovered_pool[0u64..record.pool_used]
-            );
+    check_service_partition(original, limits, "service \"svc.beta\"\ndeferred-service \"svc.alpha\"", |source_closure_wire|::SCW_OK, 1u64);
+    check_service_partition(original, limits, "deferred-service \"svc.alpha\"\ndeferred-service \"svc.beta\"", |source_closure_wire|::SCW_OK, 2u64);
+    check_service_partition(original, limits, "deferred-service \"svc.alpha\"\nservice \"svc.beta\"", |source_closure_wire|::SCW_ERR_INVALID_FRAMING, 0u64);
+    check_service_partition(
+        original,
+        limits,
+        "deferred-service \"svc.beta\"\ndeferred-service \"svc.alpha\"",
+        |source_closure_wire|::SCW_ERR_SERVICE_ORDER,
+        0u64
+    );
+    check_service_partition(
+        original,
+        limits,
+        "deferred-service \"svc.beta\"\ndeferred-service \"svc.beta\"",
+        |source_closure_wire|::SCW_ERR_SERVICE_ORDER,
+        0u64
+    );
+    check_service_partition(original, limits, "service \"svc.alpha\"\ndeferred-service \"\"", |source_closure_wire|::SCW_ERR_SERVICE_ORDER, 0u64);
 
-            check_service_partition(original, limits, "service \"svc.beta\"\ndeferred-service \"svc.alpha\"", |source_closure_wire|::SCW_OK, 1u64);
-            check_service_partition(original, limits, "deferred-service \"svc.alpha\"\ndeferred-service \"svc.beta\"", |source_closure_wire|::SCW_OK, 2u64);
-            check_service_partition(
-                original,
-                limits,
-                "deferred-service \"svc.alpha\"\nservice \"svc.beta\"",
-                |source_closure_wire|::SCW_ERR_INVALID_FRAMING,
-                0u64
-            );
-            check_service_partition(
-                original,
-                limits,
-                "deferred-service \"svc.beta\"\ndeferred-service \"svc.alpha\"",
-                |source_closure_wire|::SCW_ERR_SERVICE_ORDER,
-                0u64
-            );
-            check_service_partition(
-                original,
-                limits,
-                "deferred-service \"svc.beta\"\ndeferred-service \"svc.beta\"",
-                |source_closure_wire|::SCW_ERR_SERVICE_ORDER,
-                0u64
-            );
-            check_service_partition(original, limits, "service \"svc.alpha\"\ndeferred-service \"\"", |source_closure_wire|::SCW_ERR_SERVICE_ORDER, 0u64);
+    // Negative 1: record byte limit exceeded -> SCW_ERR_RECORD_LIMIT.
+    assert_true(recover_v8_status(original, standard_wire_limits(encode_result.written - 1u64)) == |source_closure_wire|::SCW_ERR_RECORD_LIMIT);
 
-            // Negative 1: record byte limit exceeded -> SCW_ERR_RECORD_LIMIT.
-            assert_true(recover_v8_status(original, standard_wire_limits(encode_result.written - 1u64)) == |source_closure_wire|::SCW_ERR_RECORD_LIMIT);
+    // Negative 2: unsupported version ("omega-source-closure 7") -> SCW_ERR_UNSUPPORTED_VERSION.
+    mutable mutated_wire: [u8; 4096] = wire_buffer;
+    assert_true(mutated_wire[21u64] == 56u8);
+    mutated_wire[21u64] = 55u8;
+    assert_true(recover_v8_status(@mutated_wire[0u64..encode_result.written], limits) == |source_closure_wire|::SCW_ERR_UNSUPPORTED_VERSION);
 
-            // Negative 2: unsupported version ("omega-source-closure 7") -> SCW_ERR_UNSUPPORTED_VERSION.
-            mutable mutated_wire: [u8; 4096] = wire_buffer;
-            assert_true(mutated_wire[21u64] == 56u8);
-            mutated_wire[21u64] = 55u8;
-            assert_true(recover_v8_status(@mutated_wire[0u64..encode_result.written], limits) == |source_closure_wire|::SCW_ERR_UNSUPPORTED_VERSION);
+    // Negative 3: unknown target profile -> SCW_ERR_UNKNOWN_TARGET.
+    mutated_wire = wire_buffer;
+    let target_position: u64 = find_pattern(@mutated_wire[0u64..encode_result.written], "linux_x86_64");
+    assert_true(target_position < encode_result.written);
+    mutate_byte_at(@mutable mutated_wire[..], target_position + 11u64, 53u8);
+    assert_true(recover_v8_status(@mutated_wire[0u64..encode_result.written], limits) == |source_closure_wire|::SCW_ERR_UNKNOWN_TARGET);
 
-            // Negative 3: unknown target profile -> SCW_ERR_UNKNOWN_TARGET.
-            mutated_wire = wire_buffer;
-            let target_position: u64 = find_pattern(@mutated_wire[0u64..encode_result.written], "linux_x86_64");
-            assert_true(target_position < encode_result.written);
-            mutate_byte_at(@mutable mutated_wire[..], target_position + 11u64, 53u8);
-            assert_true(recover_v8_status(@mutated_wire[0u64..encode_result.written], limits) == |source_closure_wire|::SCW_ERR_UNKNOWN_TARGET);
+    // Negative 4-6: non-canonical whitespace, non-canonical escape, trailing token after `end`.
+    mutable spliced_wire: [u8; 4096] = zero_value::<[u8; 4096]>();
+    let whitespace_length: u64 = splice_replace_bytes(original, 21u64, 21u64, " ", @mutable spliced_wire[..]);
+    assert_true(recover_v8_status(@spliced_wire[0u64..whitespace_length], limits) == |source_closure_wire|::SCW_ERR_NOT_CANONICAL);
 
-            // Negative 4: non-canonical extra whitespace -> SCW_ERR_NOT_CANONICAL.
-            mutable spliced_wire: [u8; 4096] = zero_value::<[u8; 4096]>();
-            let whitespace_length: u64 = splice_replace_bytes(original, 21u64, 21u64, " ", @mutable spliced_wire[..]);
-            assert_true(recover_v8_status(@spliced_wire[0u64..whitespace_length], limits) == |source_closure_wire|::SCW_ERR_NOT_CANONICAL);
+    let quoted_app_position: u64 = find_pattern(original, "\"app\"");
+    assert_true(quoted_app_position < encode_result.written);
+    let escape_length: u64 = splice_replace_bytes(original, quoted_app_position + 1u64, quoted_app_position + 2u64, "\\x61", @mutable spliced_wire[..]);
+    assert_true(recover_v8_status(@spliced_wire[0u64..escape_length], limits) == |source_closure_wire|::SCW_ERR_NOT_CANONICAL);
 
-            // Negative 5: non-canonical escape ("\x61pp" instead of "app") -> SCW_ERR_NOT_CANONICAL.
-            let quoted_app_position: u64 = find_pattern(original, "\"app\"");
-            assert_true(quoted_app_position < encode_result.written);
-            let escape_length: u64 = splice_replace_bytes(original, quoted_app_position + 1u64, quoted_app_position + 2u64, "\\x61", @mutable spliced_wire[..]);
-            assert_true(recover_v8_status(@spliced_wire[0u64..escape_length], limits) == |source_closure_wire|::SCW_ERR_NOT_CANONICAL);
+    let trailing_length: u64 = splice_replace_bytes(original, encode_result.written, encode_result.written, "extra\n", @mutable spliced_wire[..]);
+    assert_true(recover_v8_status(@spliced_wire[0u64..trailing_length], limits) == |source_closure_wire|::SCW_ERR_INVALID_FRAMING);
 
-            // Negative 6: trailing token after `end` -> SCW_ERR_INVALID_FRAMING.
-            let trailing_length: u64 = splice_replace_bytes(original, encode_result.written, encode_result.written, "extra\n", @mutable spliced_wire[..]);
-            assert_true(recover_v8_status(@spliced_wire[0u64..trailing_length], limits) == |source_closure_wire|::SCW_ERR_INVALID_FRAMING);
-
-            // Negative 7: lineage/resolution mismatch during encode -> SCW_ERR_RESOLUTION_LINEAGE_MISMATCH.
-            mutable scratch_wire: [u8; 4096] = zero_value::<[u8; 4096]>();
-            mutable mismatch_root: |source_closure_wire|::WireRootSelection = root;
-            mismatch_root.selected = |source_closure_wire|::WireResolvedSource { key: app_key, resolution: git_resolution };
-            let mismatch_header: |source_closure_wire|::WireSubjectHeader = |source_closure_wire|::WireSubjectHeader {
-                target_id: |source_closure_wire|::TARGET_LINUX_X86_64,
-                root: mismatch_root,
-                ..
-            };
-            assert_true(|source_closure_wire|::encode_source_closure_v8(
-                @mismatch_header,
-                @packages[0u64..0u64],
-                @authored[0u64..0u64],
-                @services[0u64..0u64],
-                @edges[0u64..0u64],
-                @pool[..],
-                4096u64,
-                @mutable scratch_wire[..]
-            ).status == |source_closure_wire|::SCW_ERR_RESOLUTION_LINEAGE_MISMATCH);
-
-            // Negative 8: git scp lineage with non-empty port -> SCW_ERR_INVALID_FRAMING on encode and decode.
-            mutable bad_scp_root: |source_closure_wire|::WireRootSelection = root;
-            bad_scp_root.selected = |source_closure_wire|::WireResolvedSource {
-                key: |source_closure_wire|::WirePackageKey {
-                    name: app_name,
-                    lineage: |source_closure_wire|::WireLineage {
-                        kind: |source_closure_wire|::LINEAGE_GIT_SCP,
-                        field_b: git_host,
-                        field_c: git_path,
-                        has_port: true,
-                        port: 22u16,
-                        ..
-                    }
-                },
-                resolution: git_resolution
-            };
-            let bad_scp_header: |source_closure_wire|::WireSubjectHeader = |source_closure_wire|::WireSubjectHeader {
-                target_id: |source_closure_wire|::TARGET_LINUX_X86_64,
-                root: bad_scp_root,
-                ..
-            };
-            assert_true(|source_closure_wire|::encode_source_closure_v8(
-                @bad_scp_header,
-                @packages[0u64..0u64],
-                @authored[0u64..0u64],
-                @services[0u64..0u64],
-                @edges[0u64..0u64],
-                @pool[..],
-                4096u64,
-                @mutable scratch_wire[..]
-            ).status == |source_closure_wire|::SCW_ERR_INVALID_FRAMING);
-            let https_position: u64 = find_pattern(original, "lineage git https");
-            assert_true(https_position < encode_result.written);
-            let bad_scp_length: u64 = splice_replace_bytes(original, https_position, https_position + 17u64, "lineage git scp", @mutable spliced_wire[..]);
-            assert_true(recover_v8_status(@spliced_wire[0u64..bad_scp_length], limits) == |source_closure_wire|::SCW_ERR_INVALID_FRAMING);
-
-            // Negative 9: non-increasing `max-reach` service order -> SCW_ERR_SERVICE_ORDER on decode.
-            let bad_services: [|source_closure_wire|::WireSpan; 2] = [svc_beta, svc_alpha];
-            let bad_service_encode: |source_closure_wire|::SourceClosureEncodeResult = |source_closure_wire|::encode_source_closure_v8(
-                @header,
-                @packages[..],
-                @authored[..],
-                @bad_services[..],
-                @edges[..],
-                @pool[..],
-                4096u64,
-                @mutable scratch_wire[..]
-            );
-            assert_true(bad_service_encode.status == |source_closure_wire|::SCW_OK);
-            assert_true(recover_v8_status(@scratch_wire[0u64..bad_service_encode.written], limits) == |source_closure_wire|::SCW_ERR_SERVICE_ORDER);
-        }
+    // Negative 7: lineage/resolution mismatch during encode -> SCW_ERR_RESOLUTION_LINEAGE_MISMATCH.
+    mutable scratch_wire: [u8; 4096] = zero_value::<[u8; 4096]>();
+    mutable mismatch_root: |source_closure_wire|::WireRootSelection = root;
+    mismatch_root.selected = |source_closure_wire|::WireResolvedSource { key: application_source.key, resolution: git_resolution };
+    let mismatch_header: |source_closure_wire|::WireSubjectHeader = |source_closure_wire|::WireSubjectHeader {
+        target_id: |source_closure_wire|::TARGET_LINUX_X86_64,
+        root: mismatch_root,
+        ..
     };
+    assert_true(|source_closure_wire|::encode_source_closure_v8(
+        @mismatch_header,
+        @packages[0u64..0u64],
+        @authored[0u64..0u64],
+        @services[0u64..0u64],
+        @edges[0u64..0u64],
+        @pool[..],
+        4096u64,
+        @mutable scratch_wire[..]
+    ).status == |source_closure_wire|::SCW_ERR_RESOLUTION_LINEAGE_MISMATCH);
+
+    // Negative 8: git scp lineage with non-empty port -> SCW_ERR_INVALID_FRAMING on encode and decode.
+    mutable bad_scp_root: |source_closure_wire|::WireRootSelection = root;
+    bad_scp_root.selected = |source_closure_wire|::WireResolvedSource {
+        key: |source_closure_wire|::WirePackageKey {
+            name: app_name,
+            lineage: |source_closure_wire|::WireLineage {
+                kind: |source_closure_wire|::LINEAGE_GIT_SCP,
+                field_b: git_host,
+                field_c: git_path,
+                has_port: true,
+                port: 22u16,
+                ..
+            }
+        },
+        resolution: git_resolution
+    };
+    let bad_scp_header: |source_closure_wire|::WireSubjectHeader = |source_closure_wire|::WireSubjectHeader {
+        target_id: |source_closure_wire|::TARGET_LINUX_X86_64,
+        root: bad_scp_root,
+        ..
+    };
+    assert_true(|source_closure_wire|::encode_source_closure_v8(
+        @bad_scp_header,
+        @packages[0u64..0u64],
+        @authored[0u64..0u64],
+        @services[0u64..0u64],
+        @edges[0u64..0u64],
+        @pool[..],
+        4096u64,
+        @mutable scratch_wire[..]
+    ).status == |source_closure_wire|::SCW_ERR_INVALID_FRAMING);
+    let https_position: u64 = find_pattern(original, "lineage git https");
+    assert_true(https_position < encode_result.written);
+    let bad_scp_length: u64 = splice_replace_bytes(original, https_position, https_position + 17u64, "lineage git scp", @mutable spliced_wire[..]);
+    assert_true(recover_v8_status(@spliced_wire[0u64..bad_scp_length], limits) == |source_closure_wire|::SCW_ERR_INVALID_FRAMING);
+
+    // Negative 9: non-increasing `max-reach` service order -> SCW_ERR_SERVICE_ORDER on decode.
+    let bad_services: [|source_closure_wire|::WireSpan; 2] = [service_beta, service_alpha];
+    let bad_service_encode: |source_closure_wire|::SourceClosureEncodeResult = |source_closure_wire|::encode_source_closure_v8(
+        @header,
+        @packages[..],
+        @authored[..],
+        @bad_services[..],
+        @edges[..],
+        @pool[..],
+        4096u64,
+        @mutable scratch_wire[..]
+    );
+    assert_true(bad_service_encode.status == |source_closure_wire|::SCW_OK);
+    assert_true(recover_v8_status(@scratch_wire[0u64..bad_service_encode.written], limits) == |source_closure_wire|::SCW_ERR_SERVICE_ORDER);
 }
 
 public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph()
@@ -887,40 +829,24 @@ public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph
 
     let app_name: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "app");
     let provider_name: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "catalog_provider");
-    let member_dir: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "member_a");
+    let member_directory: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "member_a");
     let successor_path: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "stage2/build.omg");
     let bundled_name: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "core");
-    let svc_alpha: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "svc.alpha");
-    let svc_beta: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "svc.beta");
+    let service_alpha: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "svc.alpha");
+    let service_beta: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "svc.beta");
 
-    let ws_lineage: |source_closure_wire|::WireLineage = |source_closure_wire|::WireLineage {
+    let workspace_lineage: |source_closure_wire|::WireLineage = |source_closure_wire|::WireLineage {
         kind: |source_closure_wire|::LINEAGE_WORKSPACE,
         digest: make_digest(11u8),
         ..
     };
-    let application_source: |source_closure_wire|::WireResolvedSource = |source_closure_wire|::WireResolvedSource {
-        key: |source_closure_wire|::WirePackageKey { name: app_name, lineage: ws_lineage },
-        resolution: |source_closure_wire|::WireResolution {
-            kind: |source_closure_wire|::RES_WORKSPACE,
-            content: make_digest(22u8),
-            ..
-        }
+    let bundled_lineage: |source_closure_wire|::WireLineage = |source_closure_wire|::WireLineage {
+        kind: |source_closure_wire|::LINEAGE_BUNDLED,
+        digest: make_digest(33u8),
+        ..
     };
-    let provider_source: |source_closure_wire|::WireResolvedSource = |source_closure_wire|::WireResolvedSource {
-        key: |source_closure_wire|::WirePackageKey {
-            name: provider_name,
-            lineage: |source_closure_wire|::WireLineage {
-                kind: |source_closure_wire|::LINEAGE_BUNDLED,
-                digest: make_digest(33u8),
-                ..
-            }
-        },
-        resolution: |source_closure_wire|::WireResolution {
-            kind: |source_closure_wire|::RES_BUNDLED,
-            content: make_digest(44u8),
-            ..
-        }
-    };
+    let application_source: |source_closure_wire|::WireResolvedSource = make_workspace_source(app_name, workspace_lineage, 22u8);
+    let provider_source: |source_closure_wire|::WireResolvedSource = make_bundled_source(provider_name, bundled_lineage, 44u8);
 
     let packages: [|source_closure_wire|::WirePackageEntry; 2] = [
         |source_closure_wire|::WirePackageEntry {
@@ -935,7 +861,7 @@ public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph
         }
     ];
     let authored: [|source_closure_wire|::WireAuthoredUse; 0] = [];
-    let services: [|source_closure_wire|::WireSpan; 2] = [svc_alpha, svc_beta];
+    let services: [|source_closure_wire|::WireSpan; 2] = [service_alpha, service_beta];
     let edges: [|source_closure_wire|::WireEdgeEntry; 0] = [];
 
     let catalog_request: |source_closure_wire|::WireDepRequest = |source_closure_wire|::WireDepRequest {
@@ -947,7 +873,7 @@ public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph
         role: |source_closure_wire|::ROLE_PACKAGE,
         request_kind: |source_closure_wire|::ROOT_REQ_BUNDLED,
         field_a: bundled_name,
-        workspace_lineage: ws_lineage,
+        workspace_lineage: workspace_lineage,
         selected: provider_source,
         ..
     };
@@ -969,7 +895,7 @@ public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph
             observer_kind: |source_closure_wire|::CATALOG_OBSERVER_MEMBER,
             observer_source: application_source,
             observer_nav_kind: |source_closure_wire|::NAV_MEMBER,
-            observer_nav_member: member_dir,
+            observer_nav_member: member_directory,
             has_preparation: true,
             preparation_stage: 2u64,
             preparation_successor: successor_path,
@@ -1001,8 +927,8 @@ public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph
     let top_root: |source_closure_wire|::WireRootSelection = |source_closure_wire|::WireRootSelection {
         role: |source_closure_wire|::ROLE_WORKSPACE,
         request_kind: |source_closure_wire|::ROOT_REQ_WORKSPACE_MEMBER,
-        field_a: member_dir,
-        workspace_lineage: ws_lineage,
+        field_a: member_directory,
+        workspace_lineage: workspace_lineage,
         source_context: make_digest(55u8),
         selected: application_source,
         ..
@@ -1052,31 +978,21 @@ public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph
 
     // 1. Recover + byte-exact verify the 2-catalog-dependency closure.
     let limits: |source_closure_wire|::WireLimits = standard_wire_limits(8192u64);
-    mutable recovered_packages: [|source_closure_wire|::WirePackageEntry; 8] = zero_value::<[|source_closure_wire|::WirePackageEntry; 8]>();
-    mutable recovered_authored: [|source_closure_wire|::WireAuthoredUse; 8] = zero_value::<[|source_closure_wire|::WireAuthoredUse; 8]>();
-    mutable recovered_services: [|source_closure_wire|::WireSpan; 8] = zero_value::<[|source_closure_wire|::WireSpan; 8]>();
-    mutable recovered_edges: [|source_closure_wire|::WireEdgeEntry; 8] = zero_value::<[|source_closure_wire|::WireEdgeEntry; 8]>();
-    mutable recovered_catalogs: [|source_closure_wire|::WireCatalogDependency; 4] = zero_value::<[|source_closure_wire|::WireCatalogDependency; 4]>();
-    mutable recovered_pool: [u8; 2048] = zero_value::<[u8; 2048]>();
-
-    let record: |source_closure_wire|::SourceClosureCatalogRecoveryResult = |source_closure_wire|::recover_and_verify_source_closure_v8_with_catalog(
+    mutable scratch: RecoveryScratch = zero_value::<RecoveryScratch>();
+    let record: |source_closure_wire|::SourceClosureCatalogRecoveryResult = recover_v8_catalog_into(
         @wire_linux[0u64..encode_linux.written],
         limits,
-        @mutable recovered_packages[..],
-        @mutable recovered_authored[..],
-        @mutable recovered_services[..],
-        @mutable recovered_edges[..],
-        @mutable recovered_catalogs[..],
-        @mutable recovered_pool[..]
+        @mutable scratch,
+        2048u64
     );
     assert_true(record.status == |source_closure_wire|::SCW_OK && record.catalog_count == 2u64 && record.total_packages == 3u64 && record.total_services == 3u64);
-    assert_true(recovered_catalogs[0u64].observer_kind == |source_closure_wire|::CATALOG_OBSERVER_MEMBER && recovered_catalogs[0u64].has_preparation
-        && recovered_catalogs[0u64].preparation_stage == 2u64);
-    assert_true(span_matches(@recovered_pool[0u64..record.pool_used], recovered_catalogs[0u64].preparation_successor, "stage2/build.omg"));
-    assert_true(recovered_catalogs[1u64].observer_kind == |source_closure_wire|::CATALOG_OBSERVER_WORKSPACE && !recovered_catalogs[1u64].has_preparation
-        && recovered_catalogs[1u64].purpose == |source_closure_wire|::PURPOSE_PRODUCT);
-    assert_true(recovered_catalogs[0u64].provider_header.package_count == 1u64 && recovered_catalogs[0u64].provider_package_offset == 1u64);
-    assert_true(recovered_catalogs[1u64].provider_header.package_count == 1u64 && recovered_catalogs[1u64].provider_package_offset == 2u64);
+    assert_true(scratch.catalogs[0u64].observer_kind == |source_closure_wire|::CATALOG_OBSERVER_MEMBER && scratch.catalogs[0u64].has_preparation
+        && scratch.catalogs[0u64].preparation_stage == 2u64);
+    assert_true(span_matches(@scratch.pool[0u64..record.pool_used], scratch.catalogs[0u64].preparation_successor, "stage2/build.omg"));
+    assert_true(scratch.catalogs[1u64].observer_kind == |source_closure_wire|::CATALOG_OBSERVER_WORKSPACE && !scratch.catalogs[1u64].has_preparation
+        && scratch.catalogs[1u64].purpose == |source_closure_wire|::PURPOSE_PRODUCT);
+    assert_true(scratch.catalogs[0u64].provider_header.package_count == 1u64 && scratch.catalogs[0u64].provider_package_offset == 1u64);
+    assert_true(scratch.catalogs[1u64].provider_header.package_count == 1u64 && scratch.catalogs[1u64].provider_package_offset == 2u64);
 
     // 2. Positive same_source_graph across Linux & Windows targets (including nested providers).
     assert_true(|source_closure_wire|::canonical_same_source_graph(@wire_linux[0u64..encode_linux.written], @wire_windows[0u64..encode_windows.written]));
@@ -1105,17 +1021,7 @@ public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph
     assert_true(nested_position < encode_linux.written);
     mutable nested_bad: [u8; 8192] = wire_linux;
     mutate_byte_at(@mutable nested_bad[..], nested_position + 21u64, 49u8);
-    let recovered_nested: |source_closure_wire|::SourceClosureCatalogRecoveryResult = |source_closure_wire|::recover_and_verify_source_closure_v8_with_catalog(
-        @nested_bad[0u64..encode_linux.written],
-        limits,
-        @mutable recovered_packages[..],
-        @mutable recovered_authored[..],
-        @mutable recovered_services[..],
-        @mutable recovered_edges[..],
-        @mutable recovered_catalogs[..],
-        @mutable recovered_pool[..]
-    );
-    assert_true(recovered_nested.status == |source_closure_wire|::SCW_ERR_COUNT_LIMIT);
+    assert_true(recover_v8_catalog_into(@nested_bad[0u64..encode_linux.written], limits, @mutable scratch, 2048u64).status == |source_closure_wire|::SCW_ERR_COUNT_LIMIT);
 }
 
 public machine test_unified_subject_text_framing_entrypoints()
@@ -1128,8 +1034,7 @@ public machine test_unified_subject_text_framing_entrypoints()
     assert_true(writer.err == |text_framing|::ERR_OK && writer.position > 0u64);
     mutable tiny_writer: |text_framing|::WriterState = |entry|::writer_new(1u64, 1u64);
     |entry|::write_resolution(@mutable tiny_writer, input_resolution);
-    assert_true(tiny_writer.err != |text_framing|::ERR_OK);
-    assert_true(|entry|::empty_bytes32().len == 0u64);
+    assert_true(tiny_writer.err != |text_framing|::ERR_OK && |entry|::empty_bytes32().len == 0u64);
 
     let identity_bytes: @[u8] = |entry|::target_profile_identity(|source_closure_wire|::TARGET_LINUX_X86_64);
     assert_true(|entry|::parse_target_profile_identity(identity_bytes) == |source_closure_wire|::TARGET_LINUX_X86_64);
@@ -1148,8 +1053,8 @@ public machine test_source_closure_v8_atomicity_precedence_and_provider_counts()
     let app_name: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "app");
     let provider_name: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "prov");
     let bundled_name: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "core");
-    let svc_alpha: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "svc.alpha");
-    let svc_beta: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "svc.beta");
+    let service_alpha: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "svc.alpha");
+    let service_beta: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "svc.beta");
     let git_host: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "example.com");
     let git_path: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "org/repo");
     let commit_hex: |source_closure_wire|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "0123456789abcdef0123456789abcdef01234567");
@@ -1177,14 +1082,7 @@ public machine test_source_closure_v8_atomicity_precedence_and_provider_counts()
         digest: make_digest(20u8),
         ..
     };
-    let provider_source: |source_closure_wire|::WireResolvedSource = |source_closure_wire|::WireResolvedSource {
-        key: |source_closure_wire|::WirePackageKey { name: provider_name, lineage: bundled_lineage },
-        resolution: |source_closure_wire|::WireResolution {
-            kind: |source_closure_wire|::RES_BUNDLED,
-            content: make_digest(30u8),
-            ..
-        }
-    };
+    let provider_source: |source_closure_wire|::WireResolvedSource = make_bundled_source(provider_name, bundled_lineage, 30u8);
 
     let packages: [|source_closure_wire|::WirePackageEntry; 2] = [
         |source_closure_wire|::WirePackageEntry {
@@ -1199,7 +1097,7 @@ public machine test_source_closure_v8_atomicity_precedence_and_provider_counts()
         }
     ];
     let authored: [|source_closure_wire|::WireAuthoredUse; 0] = [];
-    let services: [|source_closure_wire|::WireSpan; 2] = [svc_alpha, svc_beta];
+    let services: [|source_closure_wire|::WireSpan; 2] = [service_alpha, service_beta];
     let edges: [|source_closure_wire|::WireEdgeEntry; 0] = [];
 
     let provider_header: |source_closure_wire|::WireSubjectHeader = |source_closure_wire|::WireSubjectHeader {
@@ -1244,173 +1142,120 @@ public machine test_source_closure_v8_atomicity_precedence_and_provider_counts()
         @mutable full_wire[..]
     );
     let encoded_length: u64 = encode_full.written;
-    assert_true(encode_full.status == |source_closure_wire|::SCW_OK);
-    match encoded_length > 32u64 && encoded_length <= full_wire.length {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            // 1. Atomic encode: 1-byte-short buffer preserves sentinels; exact-fit succeeds.
-            mutable output_buffer: [u8; 4096] = zero_value::<[u8; 4096]>();
-            output_buffer[0u64] = 0xA5u8;
-            output_buffer[encoded_length - 2u64] = 0x5Au8;
-            let encode_short: |source_closure_wire|::SourceClosureEncodeResult = |source_closure_wire|::encode_source_closure_v8_with_catalog(
-                @top_header,
-                @packages[..],
-                @authored[..],
-                @services[..],
-                @edges[..],
-                @catalogs[..],
-                1u64,
-                @pool[..],
-                4096u64,
-                @mutable output_buffer[0u64..encoded_length - 1u64]
-            );
-            assert_true(encode_short.status == |source_closure_wire|::SCW_ERR_RECORD_LIMIT && encode_short.written == 0u64);
-            assert_true(output_buffer[0u64] == 0xA5u8 && output_buffer[encoded_length - 2u64] == 0x5Au8);
+    assert_true(encode_full.status == |source_closure_wire|::SCW_OK && encoded_length > 32u64 && encoded_length <= full_wire.length);
 
-            mutable bad_catalogs: [|source_closure_wire|::WireCatalogDependency; 1] = catalogs;
-            bad_catalogs[0u64].observer_kind = 99u64;
-            let encode_mid_error: |source_closure_wire|::SourceClosureEncodeResult = |source_closure_wire|::encode_source_closure_v8_with_catalog(
-                @top_header,
-                @packages[..],
-                @authored[..],
-                @services[..],
-                @edges[..],
-                @bad_catalogs[..],
-                1u64,
-                @pool[..],
-                4096u64,
-                @mutable output_buffer[0u64..encoded_length]
-            );
-            assert_true(encode_mid_error.status == |source_closure_wire|::SCW_ERR_INVALID_FRAMING && encode_mid_error.written == 0u64);
-            assert_true(output_buffer[0u64] == 0xA5u8 && output_buffer[encoded_length - 2u64] == 0x5Au8);
+    // 1. Atomic encode: 1-byte-short buffer preserves sentinels; mid-stream error preserves sentinels; exact-fit succeeds.
+    mutable output_buffer: [u8; 4096] = zero_value::<[u8; 4096]>();
+    output_buffer[0u64] = 0xA5u8;
+    output_buffer[encoded_length - 2u64] = 0x5Au8;
+    let encode_short: |source_closure_wire|::SourceClosureEncodeResult = |source_closure_wire|::encode_source_closure_v8_with_catalog(
+        @top_header,
+        @packages[..],
+        @authored[..],
+        @services[..],
+        @edges[..],
+        @catalogs[..],
+        1u64,
+        @pool[..],
+        4096u64,
+        @mutable output_buffer[0u64..encoded_length - 1u64]
+    );
+    assert_true(encode_short.status == |source_closure_wire|::SCW_ERR_RECORD_LIMIT && encode_short.written == 0u64);
+    assert_true(output_buffer[0u64] == 0xA5u8 && output_buffer[encoded_length - 2u64] == 0x5Au8);
 
-            let encode_exact: |source_closure_wire|::SourceClosureEncodeResult = |source_closure_wire|::encode_source_closure_v8_with_catalog(
-                @top_header,
-                @packages[..],
-                @authored[..],
-                @services[..],
-                @edges[..],
-                @catalogs[..],
-                1u64,
-                @pool[..],
-                encoded_length,
-                @mutable output_buffer[0u64..encoded_length]
-            );
-            assert_true(encode_exact.status == |source_closure_wire|::SCW_OK && encode_exact.written == encoded_length);
+    mutable bad_catalogs: [|source_closure_wire|::WireCatalogDependency; 1] = catalogs;
+    bad_catalogs[0u64].observer_kind = 99u64;
+    let encode_mid_error: |source_closure_wire|::SourceClosureEncodeResult = |source_closure_wire|::encode_source_closure_v8_with_catalog(
+        @top_header,
+        @packages[..],
+        @authored[..],
+        @services[..],
+        @edges[..],
+        @bad_catalogs[..],
+        1u64,
+        @pool[..],
+        4096u64,
+        @mutable output_buffer[0u64..encoded_length]
+    );
+    assert_true(encode_mid_error.status == |source_closure_wire|::SCW_ERR_INVALID_FRAMING && encode_mid_error.written == 0u64);
+    assert_true(output_buffer[0u64] == 0xA5u8 && output_buffer[encoded_length - 2u64] == 0x5Au8);
 
-            // 2. Atomic recovery + precedence checks.
-            let limits: |source_closure_wire|::WireLimits = standard_wire_limits(4096u64);
-            mutable recovered_packages: [|source_closure_wire|::WirePackageEntry; 4] = zero_value::<[|source_closure_wire|::WirePackageEntry; 4]>();
-            mutable recovered_authored: [|source_closure_wire|::WireAuthoredUse; 4] = zero_value::<[|source_closure_wire|::WireAuthoredUse; 4]>();
-            mutable recovered_services: [|source_closure_wire|::WireSpan; 4] = zero_value::<[|source_closure_wire|::WireSpan; 4]>();
-            mutable recovered_edges: [|source_closure_wire|::WireEdgeEntry; 4] = zero_value::<[|source_closure_wire|::WireEdgeEntry; 4]>();
-            mutable recovered_catalogs: [|source_closure_wire|::WireCatalogDependency; 2] = zero_value::<[|source_closure_wire|::WireCatalogDependency; 2]>();
-            mutable recovered_pool: [u8; 2048] = zero_value::<[u8; 2048]>();
-            recovered_packages[0u64].nav_kind = 99u64;
-            recovered_authored[0u64].service_count = 88u64;
-            recovered_services[0u64].length = 77u64;
-            recovered_edges[0u64].ordinal = 66u64;
-            recovered_catalogs[0u64].ordinal = 55u64;
-            recovered_pool[0u64] = 0xC3u8;
+    let encode_exact: |source_closure_wire|::SourceClosureEncodeResult = |source_closure_wire|::encode_source_closure_v8_with_catalog(
+        @top_header,
+        @packages[..],
+        @authored[..],
+        @services[..],
+        @edges[..],
+        @catalogs[..],
+        1u64,
+        @pool[..],
+        encoded_length,
+        @mutable output_buffer[0u64..encoded_length]
+    );
+    assert_true(encode_exact.status == |source_closure_wire|::SCW_OK && encode_exact.written == encoded_length);
 
-            let no_newline: |source_closure_wire|::SourceClosureCatalogRecoveryResult = |source_closure_wire|::recover_and_verify_source_closure_v8_with_catalog(
-                @full_wire[0u64..encoded_length - 1u64],
-                limits,
-                @mutable recovered_packages[..],
-                @mutable recovered_authored[..],
-                @mutable recovered_services[..],
-                @mutable recovered_edges[..],
-                @mutable recovered_catalogs[..],
-                @mutable recovered_pool[..]
-            );
-            assert_true(no_newline.status == |source_closure_wire|::SCW_ERR_NOT_CANONICAL && no_newline.pool_used == 0u64);
-            assert_true(recovered_packages[0u64].nav_kind == 99u64 && recovered_authored[0u64].service_count == 88u64 && recovered_services[0u64].length == 77u64
-                && recovered_edges[0u64].ordinal == 66u64 && recovered_catalogs[0u64].ordinal == 55u64 && recovered_pool[0u64] == 0xC3u8);
+    // 2. Atomic recovery + precedence checks.
+    let limits: |source_closure_wire|::WireLimits = standard_wire_limits(4096u64);
+    mutable scratch: RecoveryScratch = zero_value::<RecoveryScratch>();
+    scratch.packages[0u64].nav_kind = 99u64;
+    scratch.authored[0u64].service_count = 88u64;
+    scratch.services[0u64].length = 77u64;
+    scratch.edges[0u64].ordinal = 66u64;
+    scratch.catalogs[0u64].ordinal = 55u64;
+    scratch.pool[0u64] = 0xC3u8;
 
-            // 3. Error precedence: non-numeric version returns SCW_ERR_INVALID_FRAMING.
-            mutable bad_version_wire: [u8; 4096] = full_wire;
-            bad_version_wire[21u64] = 120u8;
-            let bad_version: |source_closure_wire|::SourceClosureCatalogRecoveryResult = |source_closure_wire|::recover_and_verify_source_closure_v8_with_catalog(
-                @bad_version_wire[0u64..encoded_length],
-                limits,
-                @mutable recovered_packages[..],
-                @mutable recovered_authored[..],
-                @mutable recovered_services[..],
-                @mutable recovered_edges[..],
-                @mutable recovered_catalogs[..],
-                @mutable recovered_pool[..]
-            );
-            assert_true(bad_version.status == |source_closure_wire|::SCW_ERR_INVALID_FRAMING && recovered_pool[0u64] == 0xC3u8);
+    let no_newline: |source_closure_wire|::SourceClosureCatalogRecoveryResult = recover_v8_catalog_into(
+        @full_wire[0u64..encoded_length - 1u64],
+        limits,
+        @mutable scratch,
+        2048u64
+    );
+    assert_true(no_newline.status == |source_closure_wire|::SCW_ERR_NOT_CANONICAL && no_newline.pool_used == 0u64);
+    assert_true(scratch.packages[0u64].nav_kind == 99u64 && scratch.authored[0u64].service_count == 88u64 && scratch.services[0u64].length == 77u64
+        && scratch.edges[0u64].ordinal == 66u64 && scratch.catalogs[0u64].ordinal == 55u64 && scratch.pool[0u64] == 0xC3u8);
 
-            // 4. Error precedence: undersized pool -> SCW_ERR_POOL_CAPACITY; malformed hex still -> SCW_ERR_INVALID_FRAMING.
-            assert_true(|source_closure_wire|::recover_and_verify_source_closure_v8_with_catalog(
-                @full_wire[0u64..encoded_length],
-                limits,
-                @mutable recovered_packages[..],
-                @mutable recovered_authored[..],
-                @mutable recovered_services[..],
-                @mutable recovered_edges[..],
-                @mutable recovered_catalogs[..],
-                @mutable recovered_pool[0u64..5u64]
-            ).status == |source_closure_wire|::SCW_ERR_POOL_CAPACITY && recovered_pool[0u64] == 0xC3u8);
+    // 3. Error precedence: non-numeric version returns SCW_ERR_INVALID_FRAMING.
+    mutable bad_version_wire: [u8; 4096] = full_wire;
+    bad_version_wire[21u64] = 120u8;
+    assert_true(recover_v8_catalog_into(@bad_version_wire[0u64..encoded_length], limits, @mutable scratch, 2048u64).status == |source_closure_wire|::SCW_ERR_INVALID_FRAMING
+        && scratch.pool[0u64] == 0xC3u8);
 
-            assert_true(|source_closure_wire|::recover_and_verify_source_closure_v8_with_catalog(
-                @full_wire[0u64..encoded_length],
-                limits,
-                @mutable recovered_packages[..],
-                @mutable recovered_authored[..],
-                @mutable recovered_services[..],
-                @mutable recovered_edges[..],
-                @mutable recovered_catalogs[..],
-                @mutable recovered_pool[0u64..40u64]
-            ).status == |source_closure_wire|::SCW_ERR_POOL_CAPACITY && recovered_pool[0u64] == 0xC3u8);
+    // 4. Error precedence: undersized pool -> SCW_ERR_POOL_CAPACITY; malformed hex still -> SCW_ERR_INVALID_FRAMING.
+    assert_true(recover_v8_catalog_into(@full_wire[0u64..encoded_length], limits, @mutable scratch, 5u64).status == |source_closure_wire|::SCW_ERR_POOL_CAPACITY
+        && scratch.pool[0u64] == 0xC3u8);
+    assert_true(recover_v8_catalog_into(@full_wire[0u64..encoded_length], limits, @mutable scratch, 40u64).status == |source_closure_wire|::SCW_ERR_POOL_CAPACITY
+        && scratch.pool[0u64] == 0xC3u8);
 
-            mutable bad_hex_wire: [u8; 4096] = full_wire;
-            let hex_position: u64 = find_pattern(@bad_hex_wire[0u64..encoded_length], "0123456789abcdef");
-            assert_true(hex_position < encoded_length);
-            mutate_byte_at(@mutable bad_hex_wire[..], hex_position, 65u8);
-            assert_true(|source_closure_wire|::recover_and_verify_source_closure_v8_with_catalog(
-                @bad_hex_wire[0u64..encoded_length],
-                limits,
-                @mutable recovered_packages[..],
-                @mutable recovered_authored[..],
-                @mutable recovered_services[..],
-                @mutable recovered_edges[..],
-                @mutable recovered_catalogs[..],
-                @mutable recovered_pool[0u64..40u64]
-            ).status == |source_closure_wire|::SCW_ERR_INVALID_FRAMING && recovered_pool[0u64] == 0xC3u8);
+    mutable bad_hex_wire: [u8; 4096] = full_wire;
+    let hex_position: u64 = find_pattern(@bad_hex_wire[0u64..encoded_length], "0123456789abcdef");
+    assert_true(hex_position < encoded_length);
+    mutate_byte_at(@mutable bad_hex_wire[..], hex_position, 65u8);
+    assert_true(recover_v8_catalog_into(@bad_hex_wire[0u64..encoded_length], limits, @mutable scratch, 40u64).status == |source_closure_wire|::SCW_ERR_INVALID_FRAMING
+        && scratch.pool[0u64] == 0xC3u8);
 
-            // 5. Provider-local counts.
-            let recovered_ok: |source_closure_wire|::SourceClosureCatalogRecoveryResult = |source_closure_wire|::recover_and_verify_source_closure_v8_with_catalog(
-                @full_wire[0u64..encoded_length],
-                limits,
-                @mutable recovered_packages[..],
-                @mutable recovered_authored[..],
-                @mutable recovered_services[..],
-                @mutable recovered_edges[..],
-                @mutable recovered_catalogs[..],
-                @mutable recovered_pool[..]
-            );
-            assert_true(recovered_ok.status == |source_closure_wire|::SCW_OK && recovered_ok.total_services == 2u64);
-            assert_true(recovered_catalogs[0u64].service_count == 2u64 && recovered_catalogs[0u64].deferred_service_count == 1u64);
-            assert_true(recovered_catalogs[0u64].provider_header.authored_count == 0u64 && recovered_catalogs[0u64].provider_header.service_count == 0u64);
+    // 5. Provider-local counts.
+    let recovered_ok: |source_closure_wire|::SourceClosureCatalogRecoveryResult = recover_v8_catalog_into(
+        @full_wire[0u64..encoded_length],
+        limits,
+        @mutable scratch,
+        2048u64
+    );
+    assert_true(recovered_ok.status == |source_closure_wire|::SCW_OK && recovered_ok.total_services == 2u64);
+    assert_true(scratch.catalogs[0u64].service_count == 2u64 && scratch.catalogs[0u64].deferred_service_count == 1u64);
+    assert_true(scratch.catalogs[0u64].provider_header.authored_count == 0u64 && scratch.catalogs[0u64].provider_header.service_count == 0u64);
 
-            // 6. canonical_same_source_graph rejects invalid/empty target profile lines.
-            let target_line_position: u64 = find_pattern(@full_wire[0u64..encoded_length], "target \"omega.target-profile.v1:linux_x86_64\"");
-            assert_true(target_line_position < encoded_length);
-            mutable bad_target_wire: [u8; 4096] = zero_value::<[u8; 4096]>();
-            let bad_target_length: u64 = splice_replace_bytes(
-                @full_wire[0u64..encoded_length],
-                target_line_position,
-                target_line_position + 45u64,
-                "target \"bogus\"",
-                @mutable bad_target_wire[..]
-            );
-            assert_true(!|source_closure_wire|::canonical_same_source_graph(@full_wire[0u64..encoded_length], @bad_target_wire[0u64..bad_target_length]));
-        }
-    };
+    // 6. canonical_same_source_graph rejects invalid/empty target profile lines.
+    let target_line_position: u64 = find_pattern(@full_wire[0u64..encoded_length], "target \"omega.target-profile.v1:linux_x86_64\"");
+    assert_true(target_line_position < encoded_length);
+    mutable bad_target_wire: [u8; 4096] = zero_value::<[u8; 4096]>();
+    let bad_target_length: u64 = splice_replace_bytes(
+        @full_wire[0u64..encoded_length],
+        target_line_position,
+        target_line_position + 45u64,
+        "target \"bogus\"",
+        @mutable bad_target_wire[..]
+    );
+    assert_true(!|source_closure_wire|::canonical_same_source_graph(@full_wire[0u64..encoded_length], @bad_target_wire[0u64..bad_target_length]));
 }
 
 public machine test_git_request_selection_and_validation_hardening()
@@ -1443,8 +1288,7 @@ public machine test_git_request_selection_and_validation_hardening()
         decoded_named.record.selection_name,
         named_git_request.selection_name
     ));
-    assert_true(decoded_named.record.has_alias && |text_framing|::bytes32_eq(decoded_named.record.alias_name, named_git_request.alias_name));
-    assert_true(|text_framing|::reader_finish(@mutable named_reader) == |text_framing|::ERR_OK);
+    assert_true(decoded_named.record.has_alias && |text_framing|::bytes32_eq(decoded_named.record.alias_name, named_git_request.alias_name) && |text_framing|::reader_finish(@mutable named_reader) == |text_framing|::ERR_OK);
 
     // 2. Root Git selection emits canonical "selection root" row and round-trips.
     mutable root_writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
@@ -1463,43 +1307,35 @@ public machine test_git_request_selection_and_validation_hardening()
     assert_true(root_writer.position == expected_root.length && slices_equal(@root_writer.buf[0u64..expected_root.length], expected_root));
 
     // 3. Malformed/invalid Git selection and empty fields fail closed BEFORE mutating writer state.
-    mutable bad_selection_writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
-    |source_and_requests|::write_request(
-        @mutable bad_selection_writer,
+    expect_request_write_error(
         |source_and_requests|::DepRequestRecord {
             kind: |source_and_requests|::REQ_GIT,
             field_a: repo,
             field_b: main_branch,
             selection_kind: 99u64,
             ..
-        }
+        },
+        |text_framing|::ERR_UNEXPECTED_FIELD
     );
-    assert_true(bad_selection_writer.err == |text_framing|::ERR_UNEXPECTED_FIELD && bad_selection_writer.position == 0u64);
-
-    mutable empty_named_writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
-    |source_and_requests|::write_request(
-        @mutable empty_named_writer,
+    expect_request_write_error(
         |source_and_requests|::DepRequestRecord {
             kind: |source_and_requests|::REQ_GIT,
             field_a: repo,
             field_b: main_branch,
             selection_kind: |source_and_requests|::SEL_NAMED,
             ..
-        }
+        },
+        |text_framing|::ERR_UNEXPECTED_FIELD
     );
-    assert_true(empty_named_writer.err == |text_framing|::ERR_UNEXPECTED_FIELD && empty_named_writer.position == 0u64);
-
-    mutable empty_alias_writer: |text_framing|::WriterState = |text_framing|::writer_new(160u64, 512u64);
-    |source_and_requests|::write_request(
-        @mutable empty_alias_writer,
+    expect_request_write_error(
         |source_and_requests|::DepRequestRecord {
             kind: |source_and_requests|::REQ_PATH,
             field_a: bytes32_from_slice("lib1"),
             has_alias: true,
             ..
-        }
+        },
+        |text_framing|::ERR_UNEXPECTED_FIELD
     );
-    assert_true(empty_alias_writer.err == |text_framing|::ERR_UNEXPECTED_FIELD && empty_alias_writer.position == 0u64);
 
     // 4. Reader rejects Git request missing selection row or with empty/unknown selection.
     mutable no_selection_reader: |text_framing|::ReaderState = reader_from_slice("request git \"repo\" \"main\"\nalias none\n");

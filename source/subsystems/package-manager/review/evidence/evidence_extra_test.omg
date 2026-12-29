@@ -1,23 +1,28 @@
 // Comprehensive 1:1 tests for review_evidence binary encoders, bounded
 // recovery decoders, structural/contract validation, and record projections.
 
-use recovery/recovery_reader_and_intrinsics.omg as reader;
-use encoding/callables/encode_callable_and_calling.omg;
-use encoding/callables/encode_public_providers_and_values.omg;
-use recovery/recovery_calling_and_clauses.omg;
-use recovery/recovery_policy_components.omg;
-use encoding/policy/record_contracts_and_expressions.omg;
-use encoding/policy/record_policy_records_and_signatures.omg;
-use encoding/policy/framing_and_operator_policy.omg;
-use encoding/callables/calling_and_representation.omg;
+use recovery/recovery_reader_and_intrinsics.omg as recovery_reader;
+use encoding/callables/encode_callable_and_calling.omg as encode_calling;
+use encoding/callables/encode_public_providers_and_values.omg as encode_providers;
+use recovery/recovery_calling_and_clauses.omg as recovery_clauses;
+use recovery/recovery_policy_components.omg as recovery_components;
+use encoding/policy/record_contracts_and_expressions.omg as record_contracts;
+use encoding/policy/record_policy_records_and_signatures.omg as record_signatures;
+use encoding/policy/framing_and_operator_policy.omg as framing;
+use encoding/callables/calling_and_representation.omg as calling;
 use encoding/policy/policy_rows.omg;
-use validation/permission_acceptance.omg;
-use validation/public_and_callable_validation.omg;
+use validation/permission_acceptance.omg as acceptance;
+use validation/public_and_callable_validation.omg as public_validation;
 use evidence.omg;
 
 public trait EvidenceExtraTests {
     machine run()
         crashes? Trap;
+}
+
+data EnvelopeHeaderOutcome {
+    recover_status: u8;
+    finish_status: u8;
 }
 
 machine assert_true(
@@ -109,75 +114,406 @@ machine bytes_match(
     }
 }
 
+machine init_recovery_reader(
+    byte_length: u64,
+    limits: |recovery_reader|::PackagePolicyRecoveryLimits
+) -> |recovery_reader|::PolicyRecoveryReader
+    crashes? Trap
+{
+    let initial_result: |recovery_reader|::ReaderInitResult = |recovery_reader|::reader_init(byte_length, limits);
+    assert_true(initial_result.status == |recovery_reader|::REC_OK);
+    initial_result.reader
+}
+
+machine roundtrip_envelope_header(
+    wire_buffer: @mutable [u8],
+    magic: @[u8],
+    version: u16,
+    component_kind: u8,
+    limits: |recovery_reader|::PackagePolicyRecoveryLimits
+) -> EnvelopeHeaderOutcome
+    crashes? Trap
+{
+    mutable writer: |encode_calling|::PolicyBinaryWriter = |encode_calling|::writer_new(wire_buffer.length, 16u64);
+    assert_true(|encode_calling|::encode_envelope_header(@mutable writer, wire_buffer, magic, version) == |encode_calling|::ENCODE_STATUS_OK);
+    let written_length: u64 = writer.byte_offset;
+    assert_true(written_length <= wire_buffer.length);
+    mutable reader_state: |recovery_reader|::PolicyRecoveryReader = init_recovery_reader(written_length, limits);
+    let recover_status: u8 = |recovery_components|::recover_component_envelope_header(@mutable reader_state, wire_buffer, component_kind);
+    let finish_status: u8 = |recovery_reader|::reader_finish(@reader_state);
+    EnvelopeHeaderOutcome { recover_status: recover_status, finish_status: finish_status }
+}
+
+machine make_nominal_identity(
+    owner_kind: u8,
+    digest_seed: u8,
+    path_start: u64,
+    path_length: u64
+) -> |encode_calling|::NominalIdentityRecord
+    reaches none
+{
+    |encode_calling|::NominalIdentityRecord {
+        owner_kind: owner_kind,
+        owner_digest: make_digest(digest_seed),
+        path_start: path_start,
+        path_length: path_length
+    }
+}
+
+machine make_invocation_step(
+    step_kind: u8,
+    name_start: u64,
+    name_length: u64,
+    fixed_index: u64
+) -> |encode_providers|::InvocationPathStepRecord
+    reaches none
+{
+    |encode_providers|::InvocationPathStepRecord {
+        step_kind: step_kind,
+        name_start: name_start,
+        name_length: name_length,
+        fixed_index: fixed_index
+    }
+}
+
+machine skip_invocation_steps(
+    reader_state: @mutable |recovery_reader|::PolicyRecoveryReader,
+    wire_bytes: @[u8],
+    remaining_steps: u64
+)
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 {
+        true -> {},
+        false -> {
+            _ = |recovery_clauses|::recover_invocation_step(reader_state, wire_bytes);
+            skip_invocation_steps(reader_state, wire_bytes, remaining_steps - 1u64)
+        }
+    };
+}
+
+machine make_callable_contract_header(
+    contract_kind: u8,
+    service_identity: |encode_calling|::NominalIdentityRecord,
+    has_binding: bool8,
+    binding_start: u64,
+    binding_length: u64
+) -> |encode_providers|::CallableContractHeader
+    reaches none
+{
+    |encode_providers|::CallableContractHeader {
+        contract_kind: contract_kind,
+        has_result_case: true,
+        result_data: service_identity,
+        result_case: service_identity,
+        has_binding: has_binding,
+        binding_start: binding_start,
+        binding_length: binding_length
+    }
+}
+
+machine make_structural_scalar(
+    node_kind: u8,
+    primitive_type: u8,
+    binary_kind: u8,
+    parameter_position: u64,
+    left_index: u64,
+    right_index: u64
+) -> |record_contracts|::StructuralScalarNode
+    reaches none
+{
+    |record_contracts|::StructuralScalarNode {
+        node_kind: node_kind,
+        primitive_type: primitive_type,
+        binary_kind: binary_kind,
+        parameter_position: parameter_position,
+        text_length: 0u64,
+        range_min_length: 0u64,
+        range_max_length: 0u64,
+        left_index: left_index,
+        right_index: right_index,
+        path_start: 0u64,
+        path_length: 0u64
+    }
+}
+
+machine make_structural_boolean(
+    node_kind: u8,
+    left_index: u64,
+    right_index: u64,
+    path_length: u64
+) -> |record_contracts|::StructuralBooleanNode
+    reaches none
+{
+    |record_contracts|::StructuralBooleanNode {
+        node_kind: node_kind,
+        primitive_type: 0u8,
+        parameter_position: 0u64,
+        case_length: 0u64,
+        left_index: left_index,
+        right_index: right_index,
+        path_start: 0u64,
+        path_length: path_length
+    }
+}
+
+machine make_structural_path_segment(
+    segment_kind: u8,
+    name_length: u64,
+    runtime_index_kind: u8
+) -> |record_contracts|::StructuralPathSegmentRecord
+    reaches none
+{
+    |record_contracts|::StructuralPathSegmentRecord {
+        segment_kind: segment_kind,
+        name_length: name_length,
+        runtime_index_kind: runtime_index_kind,
+        runtime_index_position: 0u32
+    }
+}
+
+machine make_terminal_service_method_header(
+    calling_plan_count: u64
+) -> |record_signatures|::TerminalServiceMethodHeader
+    reaches none
+{
+    |record_signatures|::TerminalServiceMethodHeader {
+        schema_lifetime_parameter_count: 2u32,
+        application_lifetime_parameter_count: 0u32,
+        schema_argument_count: 1u64,
+        calling_plan_count: calling_plan_count,
+        parameter_count: 2u64,
+        has_result: true
+    }
+}
+
+machine make_hfa_boundary_value_shape(
+    member_count: u8,
+    byte_size: u32
+) -> |record_signatures|::BoundaryValueShapeRecord
+    reaches none
+{
+    |record_signatures|::BoundaryValueShapeRecord {
+        value_class: |record_signatures|::VALUE_CLASS_HOMOGENEOUS_FLOAT_AGGREGATE,
+        hfa_member_count: member_count,
+        sysv_first_class: 0u8,
+        sysv_second_class: 0u8,
+        byte_size: byte_size,
+        alignment: 4u16
+    }
+}
+
+machine init_deep_scalar_dag_loop(
+    nodes: @mutable [|record_contracts|::StructuralScalarNode],
+    node_index: u64
+)
+    requires node_index <= nodes.length
+    terminates by nodes.length - node_index
+{
+    match node_index >= nodes.length {
+        true -> {},
+        false -> {
+            let is_leaf: bool8 = node_index + 1u64 == nodes.length;
+            let next_index: u64 = match is_leaf {
+                true -> 0u64,
+                false -> node_index + 1u64
+            };
+            let node_kind: u8 = match is_leaf {
+                true -> |record_contracts|::STRUCT_SCALAR_PARAMETER,
+                false -> |record_contracts|::STRUCT_SCALAR_INTEGER_BINARY
+            };
+            nodes[node_index] = make_structural_scalar(
+                node_kind,
+                |record_contracts|::PRIMITIVE_U64,
+                |record_contracts|::INT_BIN_EXACT_ADD,
+                0u64,
+                next_index,
+                next_index
+            );
+            init_deep_scalar_dag_loop(nodes, node_index + 1u64)
+        }
+    };
+}
+
+machine init_deep_bool_dag_loop(
+    nodes: @mutable [|record_contracts|::StructuralBooleanNode],
+    node_index: u64
+)
+    requires node_index <= nodes.length
+    terminates by nodes.length - node_index
+{
+    match node_index >= nodes.length {
+        true -> {},
+        false -> {
+            let is_leaf: bool8 = node_index + 1u64 == nodes.length;
+            let next_index: u64 = match is_leaf {
+                true -> 0u64,
+                false -> node_index + 1u64
+            };
+            let node_kind: u8 = match is_leaf {
+                true -> |record_contracts|::STRUCT_BOOL_CONSTANT,
+                false -> |record_contracts|::STRUCT_BOOL_AND
+            };
+            nodes[node_index] = make_structural_boolean(node_kind, next_index, next_index, 0u64);
+            init_deep_bool_dag_loop(nodes, node_index + 1u64)
+        }
+    };
+}
+
+machine init_car_shapes_and_fields_loop(
+    shapes: @mutable [|calling|::BoundaryShape],
+    fields: @mutable [|calling|::BoundaryShapeField],
+    entry_index: u64
+)
+    requires shapes.length == 300u64 && fields.length == 280u64 && entry_index <= 299u64
+    terminates by 299u64 - entry_index
+{
+    match entry_index == 299u64 {
+        true -> {},
+        false -> {
+            shapes[entry_index] = |calling|::BoundaryShape {
+                class: |calling|::SHAPE_INTEGER,
+                byte_size: 2u16,
+                alignment: 2u16,
+                child_or_first_field: 0u16,
+                length_or_field_count: 0u16
+            };
+            match entry_index < 280u64 {
+                true -> {
+                    // Store fields in reverse byte-offset order to exercise heapsort on 280 intervals (> 256).
+                    let reversed_offset: u16 = ((279u64 - entry_index) * 2u64) as u16;
+                    fields[entry_index] = |calling|::BoundaryShapeField { shape: entry_index as u16, byte_offset: reversed_offset };
+                },
+                false -> {}
+            };
+            init_car_shapes_and_fields_loop(shapes, fields, entry_index + 1u64)
+        }
+    };
+}
+
+machine init_car_formals_and_params_loop(
+    formals: @mutable [|calling|::SemanticFormalSummary],
+    parameters: @mutable [|calling|::NativeParamSummary],
+    dirty_counts: @mutable [u16],
+    entry_index: u64
+)
+    requires formals.length == 280u64 && parameters.length == 279u64 && dirty_counts.length == 280u64 && entry_index <= 280u64
+    terminates by 280u64 - entry_index
+{
+    match entry_index == 280u64 {
+        true -> {},
+        false -> {
+            let name_hash: u64 = 1000u64 + entry_index;
+            formals[entry_index] = |calling|::SemanticFormalSummary { shape_root: entry_index as u16, name_hash: name_hash };
+            dirty_counts[entry_index] = 99u16;
+            // Formal 279 is dispatch-only; formals 0..278 map 1:1 to native params in reverse order.
+            match entry_index < 279u64 {
+                true -> {
+                    let reversed_index: u64 = 278u64 - entry_index;
+                    parameters[reversed_index] = |calling|::NativeParamSummary {
+                        name_hash: name_hash,
+                        formal_or_binder_index: entry_index as u32,
+                        physical_byte_size: 2u32,
+                        shape_root: entry_index as u16,
+                        byte_size: 2u16,
+                        alignment: 2u16,
+                        physical_alignment: 2u16,
+                        origin_kind: |calling|::NATIVE_ORIGIN_SEMANTIC_FORMAL
+                    };
+                },
+                false -> {}
+            };
+            init_car_formals_and_params_loop(formals, parameters, dirty_counts, entry_index + 1u64)
+        }
+    };
+}
+
+machine init_car_reverse_ranges_loop(
+    ranges: @mutable [|calling|::CallbackRange],
+    entry_index: u64
+)
+    requires ranges.length == 300u64 && entry_index <= 300u64
+    terminates by 300u64 - entry_index
+{
+    match entry_index == 300u64 {
+        true -> {},
+        false -> {
+            let reversed_index: u64 = 299u64 - entry_index;
+            let ordinal: u32 = match reversed_index < 150u64 {
+                true -> 0u32,
+                false -> 1u32
+            };
+            let start_offset: u64 = reversed_index * 8u64;
+            ranges[entry_index] = |calling|::CallbackRange {
+                native_ordinal: ordinal,
+                start: start_offset,
+                end: start_offset + 8u64
+            };
+            init_car_reverse_ranges_loop(ranges, entry_index + 1u64)
+        }
+    };
+}
+
+machine init_256_borrow_paths_loop(
+    path_hashes: @mutable [u64],
+    entry_index: u64
+)
+    requires path_hashes.length == 256u64 && entry_index <= 256u64
+    terminates by 256u64 - entry_index
+{
+    match entry_index == 256u64 {
+        true -> {},
+        false -> {
+            path_hashes[entry_index] = (255u64 - entry_index) * 5u64 + 1u64;
+            init_256_borrow_paths_loop(path_hashes, entry_index + 1u64)
+        }
+    };
+}
+
 public machine test_component_envelopes_and_version_checks()
     satisfies EvidenceExtraTests::run
     crashes? Trap
 {
     mutable wire_buffer: [u8; 64];
-    let default_limits: |reader|::PackagePolicyRecoveryLimits = |reader|::recovery_limits_default();
+    let default_limits: |recovery_reader|::PackagePolicyRecoveryLimits = |recovery_reader|::recovery_limits_default();
 
     // Round-trip every component envelope magic + version 81.
-    check_envelopes(0u8, @mutable wire_buffer[0u64..64u64], default_limits);
+    check_envelopes(0u8, @mutable wire_buffer[..], default_limits);
 
     // Reject wrong version 80.
-    mutable bad_ver_writer: |encode_callable_and_calling|::PolicyBinaryWriter = |encode_callable_and_calling|::writer_new(64u64, 16u64);
-    assert_true(|encode_callable_and_calling|::encode_envelope_header(
-        @mutable bad_ver_writer,
-        @mutable wire_buffer[0u64..64u64],
-        |encode_callable_and_calling|::callable_policy_magic(),
-        80u16
-    ) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
-    let bad_length: u64 = bad_ver_writer.byte_offset;
-    assert_true(bad_length <= 64u64);
-    let init_bad: |reader|::ReaderInitResult = |reader|::reader_init(bad_length, default_limits);
-    assert_true(init_bad.status == |reader|::REC_OK);
-    mutable bad_reader: |reader|::PolicyRecoveryReader = init_bad.reader;
-    assert_true(|recovery_policy_components|::recover_component_envelope_header(
-        @mutable bad_reader,
-        @wire_buffer[0u64..64u64],
-        |recovery_policy_components|::COMPONENT_CALLABLE
-    ) == |reader|::REC_ERR_UNSUPPORTED_VERSION);
+    let bad_version: EnvelopeHeaderOutcome = roundtrip_envelope_header(
+        @mutable wire_buffer[..],
+        |encode_calling|::callable_policy_magic(),
+        80u16,
+        |recovery_components|::COMPONENT_CALLABLE,
+        default_limits
+    );
+    assert_true(bad_version.recover_status == |recovery_reader|::REC_ERR_UNSUPPORTED_VERSION);
 
     // Reject mismatched envelope magic: longer representation envelope decoded as calling returns UNSUPPORTED_VERSION.
-    mutable repr_writer: |encode_callable_and_calling|::PolicyBinaryWriter = |encode_callable_and_calling|::writer_new(64u64, 16u64);
-    assert_true(|encode_callable_and_calling|::encode_envelope_header(
-        @mutable repr_writer,
-        @mutable wire_buffer[0u64..64u64],
-        |encode_callable_and_calling|::representation_policy_magic(),
-        |encode_callable_and_calling|::POLICY_ENVELOPE_VERSION
-    ) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
-    let repr_length: u64 = repr_writer.byte_offset;
-    assert_true(repr_length <= 64u64);
-    let init_mismatch: |reader|::ReaderInitResult = |reader|::reader_init(repr_length, default_limits);
-    mutable mismatch_reader: |reader|::PolicyRecoveryReader = init_mismatch.reader;
-    assert_true(|recovery_policy_components|::recover_component_envelope_header(
-        @mutable mismatch_reader,
-        @wire_buffer[0u64..64u64],
-        |recovery_policy_components|::COMPONENT_CALLING
-    ) == |reader|::REC_ERR_UNSUPPORTED_VERSION);
+    let mismatched_magic: EnvelopeHeaderOutcome = roundtrip_envelope_header(
+        @mutable wire_buffer[..],
+        |encode_calling|::representation_policy_magic(),
+        |encode_calling|::POLICY_ENVELOPE_VERSION,
+        |recovery_components|::COMPONENT_CALLING,
+        default_limits
+    );
+    assert_true(mismatched_magic.recover_status == |recovery_reader|::REC_ERR_UNSUPPORTED_VERSION);
 
     // Shorter calling envelope decoded as representation fails with UNEXPECTED_END.
-    mutable calling_writer: |encode_callable_and_calling|::PolicyBinaryWriter = |encode_callable_and_calling|::writer_new(64u64, 16u64);
-    assert_true(|encode_callable_and_calling|::encode_envelope_header(
-        @mutable calling_writer,
-        @mutable wire_buffer[0u64..64u64],
-        |encode_callable_and_calling|::calling_policy_magic(),
-        |encode_callable_and_calling|::POLICY_ENVELOPE_VERSION
-    ) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
-    let call_length: u64 = calling_writer.byte_offset;
-    assert_true(call_length <= 64u64);
-    let init_short: |reader|::ReaderInitResult = |reader|::reader_init(call_length, default_limits);
-    mutable short_reader: |reader|::PolicyRecoveryReader = init_short.reader;
-    assert_true(|recovery_policy_components|::recover_component_envelope_header(
-        @mutable short_reader,
-        @wire_buffer[0u64..64u64],
-        |recovery_policy_components|::COMPONENT_REPRESENTATION
-    ) == |reader|::REC_ERR_UNEXPECTED_END);
+    let short_magic: EnvelopeHeaderOutcome = roundtrip_envelope_header(
+        @mutable wire_buffer[..],
+        |encode_calling|::calling_policy_magic(),
+        |encode_calling|::POLICY_ENVELOPE_VERSION,
+        |recovery_components|::COMPONENT_REPRESENTATION,
+        default_limits
+    );
+    assert_true(short_magic.recover_status == |recovery_reader|::REC_ERR_UNEXPECTED_END);
 
     machine check_envelopes(
         current_kind: u8,
         scratch: @mutable [u8],
-        limits: |reader|::PackagePolicyRecoveryLimits
+        limits: |recovery_reader|::PackagePolicyRecoveryLimits
     )
         requires current_kind <= 7u8
         terminates by 7u64 - (current_kind as u64)
@@ -186,21 +522,9 @@ public machine test_component_envelopes_and_version_checks()
         match current_kind == 7u8 {
             true -> {},
             false -> {
-                mutable writer: |encode_callable_and_calling|::PolicyBinaryWriter = |encode_callable_and_calling|::writer_new(scratch.length, 16u64);
-                let magic: @[u8] = |recovery_policy_components|::component_envelope_magic(current_kind);
-                assert_true(|encode_callable_and_calling|::encode_envelope_header(
-                    @mutable writer,
-                    scratch,
-                    magic,
-                    |encode_callable_and_calling|::POLICY_ENVELOPE_VERSION
-                ) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
-                let written: u64 = writer.byte_offset;
-                assert_true(written <= scratch.length);
-                let init_result: |reader|::ReaderInitResult = |reader|::reader_init(written, limits);
-                assert_true(init_result.status == |reader|::REC_OK);
-                mutable recovery: |reader|::PolicyRecoveryReader = init_result.reader;
-                assert_true(|recovery_policy_components|::recover_component_envelope_header(@mutable recovery, scratch, current_kind) == |reader|::REC_OK);
-                assert_true(|reader|::reader_finish(@recovery) == |reader|::REC_OK);
+                let magic: @[u8] = |recovery_components|::component_envelope_magic(current_kind);
+                let outcome: EnvelopeHeaderOutcome = roundtrip_envelope_header(scratch, magic, |encode_calling|::POLICY_ENVELOPE_VERSION, current_kind, limits);
+                assert_true(outcome.recover_status == |recovery_reader|::REC_OK && outcome.finish_status == |recovery_reader|::REC_OK);
                 check_envelopes(current_kind + 1u8, scratch, limits)
             }
         };
@@ -213,142 +537,110 @@ public machine test_calling_callbacks_representation_and_traits_roundtrip()
 {
     mutable pool: [u8; 256];
     mutable wire: [u8; 512];
-    let path_end: u64 = copy_into_pool("pkg::alpha::run", @mutable pool[0u64..256u64], 0u64);
+    let path_end: u64 = copy_into_pool("pkg::alpha::run", @mutable pool[..], 0u64);
     assert_true(path_end == 15u64);
-    let carrier_end: u64 = copy_into_pool("pkg::alpha::Carrier", @mutable pool[0u64..256u64], path_end);
+    let carrier_end: u64 = copy_into_pool("pkg::alpha::Carrier", @mutable pool[..], path_end);
     assert_true(carrier_end == 34u64);
-    let default_limits: |reader|::PackagePolicyRecoveryLimits = |reader|::recovery_limits_default();
+    let default_limits: |recovery_reader|::PackagePolicyRecoveryLimits = |recovery_reader|::recovery_limits_default();
 
-    let opaque_id: |encode_callable_and_calling|::NominalIdentityRecord = |encode_callable_and_calling|::NominalIdentityRecord {
-        owner_kind: |encode_callable_and_calling|::NOMINAL_OWNER_PACKAGE,
-        owner_digest: make_digest(0x11u8),
-        path_start: 0u64,
-        path_length: path_end
-    };
-    let carrier_id: |encode_callable_and_calling|::NominalIdentityRecord = |encode_callable_and_calling|::NominalIdentityRecord {
-        owner_kind: |encode_callable_and_calling|::NOMINAL_OWNER_TOOLCHAIN_SOURCE,
-        owner_digest: make_digest(0x22u8),
-        path_start: path_end,
-        path_length: carrier_end - path_end
-    };
+    let opaque_identity: |encode_calling|::NominalIdentityRecord = make_nominal_identity(|encode_calling|::NOMINAL_OWNER_PACKAGE, 0x11u8, 0u64, path_end);
+    let carrier_identity: |encode_calling|::NominalIdentityRecord = make_nominal_identity(
+        |encode_calling|::NOMINAL_OWNER_TOOLCHAIN_SOURCE,
+        0x22u8,
+        path_end,
+        carrier_end - path_end
+    );
 
     // Unresolved nominal owner must fail closed.
-    let unresolved_id: |encode_callable_and_calling|::NominalIdentityRecord = |encode_callable_and_calling|::NominalIdentityRecord {
-        owner_kind: |encode_callable_and_calling|::NOMINAL_OWNER_UNRESOLVED,
-        owner_digest: make_digest(0x00u8),
-        path_start: 0u64,
-        path_length: path_end
-    };
-    mutable fail_writer: |encode_callable_and_calling|::PolicyBinaryWriter = |encode_callable_and_calling|::writer_new(512u64, 16u64);
-    assert_true(|encode_callable_and_calling|::encode_nominal_identity(@mutable fail_writer, @mutable wire[0u64..512u64], @pool[0u64..256u64], unresolved_id) == |encode_callable_and_calling|::ENCODE_STATUS_UNRESOLVED_OWNER);
+    let unresolved_identity: |encode_calling|::NominalIdentityRecord = make_nominal_identity(|encode_calling|::NOMINAL_OWNER_UNRESOLVED, 0x00u8, 0u64, path_end);
+    mutable fail_writer: |encode_calling|::PolicyBinaryWriter = |encode_calling|::writer_new(512u64, 16u64);
+    assert_true(|encode_calling|::encode_nominal_identity(@mutable fail_writer, @mutable wire[..], @pool[..], unresolved_identity) == |encode_calling|::ENCODE_STATUS_UNRESOLVED_OWNER);
 
     // Encode native origins, callback destinations, layout placements, and opaque representation header.
-    mutable writer: |encode_callable_and_calling|::PolicyBinaryWriter = |encode_callable_and_calling|::writer_new(512u64, 16u64);
-    let formal_origin: |encode_callable_and_calling|::NativeParameterOriginRecord = |encode_callable_and_calling|::NativeParameterOriginRecord {
-        origin_kind: |encode_callable_and_calling|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+    mutable writer: |encode_calling|::PolicyBinaryWriter = |encode_calling|::writer_new(512u64, 16u64);
+    let formal_origin: |encode_calling|::NativeParameterOriginRecord = |encode_calling|::NativeParameterOriginRecord {
+        origin_kind: |encode_calling|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
         primary_ordinal: 3u32,
         shape_or_size: 7u16,
         alignment: 0u16
     };
-    let callback_origin: |encode_callable_and_calling|::NativeParameterOriginRecord = |encode_callable_and_calling|::NativeParameterOriginRecord {
-        origin_kind: |encode_callable_and_calling|::NATIVE_ORIGIN_PRIVATE_CALLBACK,
+    let callback_origin: |encode_calling|::NativeParameterOriginRecord = |encode_calling|::NativeParameterOriginRecord {
+        origin_kind: |encode_calling|::NATIVE_ORIGIN_PRIVATE_CALLBACK,
         primary_ordinal: 1u32,
         shape_or_size: 16u16,
         alignment: 8u16
     };
-    let destination_field: |encode_callable_and_calling|::CallbackDestinationRecord = |encode_callable_and_calling|::CallbackDestinationRecord {
-        destination_kind: |encode_callable_and_calling|::CALLBACK_DEST_FIELD,
+    let destination_field: |encode_calling|::CallbackDestinationRecord = |encode_calling|::CallbackDestinationRecord {
+        destination_kind: |encode_calling|::CALLBACK_DEST_FIELD,
         native_ordinal: 2u32,
         layout_index: 5u32
     };
-    let bits_place: |encode_callable_and_calling|::LayoutPlacementRecord = |encode_callable_and_calling|::LayoutPlacementRecord {
-        placement_kind: |encode_callable_and_calling|::LAYOUT_PLACEMENT_BITS,
+    let bits_placement: |encode_calling|::LayoutPlacementRecord = |encode_calling|::LayoutPlacementRecord {
+        placement_kind: |encode_calling|::LAYOUT_PLACEMENT_BITS,
         offset_or_container: 8u64,
         container_width: 64u64,
         destination_lsb: 12u64,
         source_lsb: 4u64,
         bit_width: 16u64
     };
-    let opaque_header: |encode_callable_and_calling|::OpaqueRepresentationHeader = |encode_callable_and_calling|::OpaqueRepresentationHeader {
-        opaque: opaque_id,
-        carrier: carrier_id,
-        selection_owner_kind: |encode_callable_and_calling|::NOMINAL_OWNER_PACKAGE,
+    let opaque_header: |encode_calling|::OpaqueRepresentationHeader = |encode_calling|::OpaqueRepresentationHeader {
+        opaque: opaque_identity,
+        carrier: carrier_identity,
+        selection_owner_kind: |encode_calling|::NOMINAL_OWNER_PACKAGE,
         selection_owner_digest: make_digest(0x33u8),
-        origin_tag: |encode_callable_and_calling|::OPAQUE_ORIGIN_NAMED_CONFORMANCE,
-        lifecycle_tag: |encode_callable_and_calling|::OPAQUE_LIFECYCLE_INERT,
-        copy_disposition_tag: |encode_callable_and_calling|::OPAQUE_COPY_CHECKED_SEMANTIC
+        origin_tag: |encode_calling|::OPAQUE_ORIGIN_NAMED_CONFORMANCE,
+        lifecycle_tag: |encode_calling|::OPAQUE_LIFECYCLE_INERT,
+        copy_disposition_tag: |encode_calling|::OPAQUE_COPY_CHECKED_SEMANTIC
     };
 
-    assert_true(|encode_callable_and_calling|::encode_native_parameter_origin(@mutable writer, @mutable wire[0u64..512u64], formal_origin) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
-    assert_true(|encode_callable_and_calling|::encode_native_parameter_origin(@mutable writer, @mutable wire[0u64..512u64], callback_origin) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
-    assert_true(|encode_callable_and_calling|::encode_callback_destination(@mutable writer, @mutable wire[0u64..512u64], destination_field) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
-    assert_true(|encode_callable_and_calling|::encode_layout_placement(@mutable writer, @mutable wire[0u64..512u64], bits_place) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
-    assert_true(|encode_callable_and_calling|::encode_opaque_representation_header(
-        @mutable writer,
-        @mutable wire[0u64..512u64],
-        @pool[0u64..256u64],
-        opaque_header
-    ) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
+    assert_true(|encode_calling|::encode_native_parameter_origin(@mutable writer, @mutable wire[..], formal_origin) == |encode_calling|::ENCODE_STATUS_OK);
+    assert_true(|encode_calling|::encode_native_parameter_origin(@mutable writer, @mutable wire[..], callback_origin) == |encode_calling|::ENCODE_STATUS_OK);
+    assert_true(|encode_calling|::encode_callback_destination(@mutable writer, @mutable wire[..], destination_field) == |encode_calling|::ENCODE_STATUS_OK);
+    assert_true(|encode_calling|::encode_layout_placement(@mutable writer, @mutable wire[..], bits_placement) == |encode_calling|::ENCODE_STATUS_OK);
+    assert_true(|encode_calling|::encode_opaque_representation_header(@mutable writer, @mutable wire[..], @pool[..], opaque_header) == |encode_calling|::ENCODE_STATUS_OK);
 
     let wire_length: u64 = writer.byte_offset;
     assert_true(wire_length <= 512u64);
-    let initial_result: |reader|::ReaderInitResult = |reader|::reader_init(wire_length, default_limits);
-    assert_true(initial_result.status == |reader|::REC_OK);
-    mutable record: |reader|::PolicyRecoveryReader = initial_result.reader;
+    mutable reader_state: |recovery_reader|::PolicyRecoveryReader = init_recovery_reader(wire_length, default_limits);
 
-    let dec_formal: |recovery_calling_and_clauses|::DecodedNativeParameterOrigin = |recovery_calling_and_clauses|::recover_native_parameter_origin(
-        @mutable record,
-        @wire[0u64..512u64]
-    );
-    assert_true(dec_formal.status == |reader|::REC_OK && dec_formal.origin.origin_kind == |encode_callable_and_calling|::NATIVE_ORIGIN_SEMANTIC_FORMAL
-        && dec_formal.origin.primary_ordinal == 3u32 && dec_formal.origin.shape_or_size == 7u16);
+    let decoded_formal: |recovery_clauses|::DecodedNativeParameterOrigin = |recovery_clauses|::recover_native_parameter_origin(@mutable reader_state, @wire[..]);
+    assert_true(decoded_formal.status == |recovery_reader|::REC_OK && decoded_formal.origin.origin_kind == |encode_calling|::NATIVE_ORIGIN_SEMANTIC_FORMAL
+        && decoded_formal.origin.primary_ordinal == 3u32 && decoded_formal.origin.shape_or_size == 7u16);
 
-    let dec_cb: |recovery_calling_and_clauses|::DecodedNativeParameterOrigin = |recovery_calling_and_clauses|::recover_native_parameter_origin(
-        @mutable record,
-        @wire[0u64..512u64]
+    let decoded_callback: |recovery_clauses|::DecodedNativeParameterOrigin = |recovery_clauses|::recover_native_parameter_origin(
+        @mutable reader_state,
+        @wire[..]
     );
-    assert_true(dec_cb.status == |reader|::REC_OK && dec_cb.origin.origin_kind == |encode_callable_and_calling|::NATIVE_ORIGIN_PRIVATE_CALLBACK
-        && dec_cb.origin.primary_ordinal == 1u32 && dec_cb.origin.shape_or_size == 16u16 && dec_cb.origin.alignment == 8u16);
+    assert_true(decoded_callback.status == |recovery_reader|::REC_OK && decoded_callback.origin.origin_kind == |encode_calling|::NATIVE_ORIGIN_PRIVATE_CALLBACK
+        && decoded_callback.origin.primary_ordinal == 1u32 && decoded_callback.origin.shape_or_size == 16u16 && decoded_callback.origin.alignment == 8u16);
 
-    let dec_destination: |recovery_calling_and_clauses|::DecodedCallbackDestination = |recovery_calling_and_clauses|::recover_callback_destination(
-        @mutable record,
-        @wire[0u64..512u64]
-    );
-    assert_true(dec_destination.status == |reader|::REC_OK && dec_destination.destination.destination_kind == |encode_callable_and_calling|::CALLBACK_DEST_FIELD
-        && dec_destination.destination.native_ordinal == 2u32 && dec_destination.destination.layout_index == 5u32);
+    let decoded_destination: |recovery_clauses|::DecodedCallbackDestination = |recovery_clauses|::recover_callback_destination(@mutable reader_state, @wire[..]);
+    assert_true(decoded_destination.status == |recovery_reader|::REC_OK && decoded_destination.destination.destination_kind == |encode_calling|::CALLBACK_DEST_FIELD
+        && decoded_destination.destination.native_ordinal == 2u32 && decoded_destination.destination.layout_index == 5u32);
 
-    let dec_place: |recovery_calling_and_clauses|::DecodedLayoutPlacement = |recovery_calling_and_clauses|::recover_layout_placement(
-        @mutable record,
-        @wire[0u64..512u64]
-    );
-    assert_true(dec_place.status == |reader|::REC_OK && dec_place.placement.placement_kind == |encode_callable_and_calling|::LAYOUT_PLACEMENT_BITS
-        && dec_place.placement.container_width == 64u64 && dec_place.placement.bit_width == 16u64);
+    let decoded_placement: |recovery_clauses|::DecodedLayoutPlacement = |recovery_clauses|::recover_layout_placement(@mutable reader_state, @wire[..]);
+    assert_true(decoded_placement.status == |recovery_reader|::REC_OK && decoded_placement.placement.placement_kind == |encode_calling|::LAYOUT_PLACEMENT_BITS
+        && decoded_placement.placement.container_width == 64u64 && decoded_placement.placement.bit_width == 16u64);
 
-    let dec_opaque: |recovery_policy_components|::DecodedOpaqueRepresentationHeader = |recovery_policy_components|::recover_opaque_representation_header(
-        @mutable record,
-        @wire[0u64..512u64]
+    let decoded_opaque: |recovery_components|::DecodedOpaqueRepresentationHeader = |recovery_components|::recover_opaque_representation_header(
+        @mutable reader_state,
+        @wire[..]
     );
-    assert_true(dec_opaque.status == |reader|::REC_OK && dec_opaque.header.copy_disposition_tag == |encode_callable_and_calling|::OPAQUE_COPY_CHECKED_SEMANTIC
-        && dec_opaque.header.opaque.path_length == path_end);
-    assert_true(|reader|::reader_finish(@record) == |reader|::REC_OK);
+    assert_true(decoded_opaque.status == |recovery_reader|::REC_OK && decoded_opaque.header.copy_disposition_tag == |encode_calling|::OPAQUE_COPY_CHECKED_SEMANTIC
+        && decoded_opaque.header.opaque.path_length == path_end);
+    assert_true(|recovery_reader|::reader_finish(@reader_state) == |recovery_reader|::REC_OK);
 
     // Trait parent & signed i64 wire encoding checks.
-    mutable trait_writer: |encode_callable_and_calling|::PolicyBinaryWriter = |encode_callable_and_calling|::writer_new(512u64, 16u64);
+    mutable trait_writer: |encode_calling|::PolicyBinaryWriter = |encode_calling|::writer_new(512u64, 16u64);
     let lifetimes: [u32; 2] = [0u32, 1u32];
-    let trait_parent: |encode_callable_and_calling|::TraitParentRecord = |encode_callable_and_calling|::TraitParentRecord {
-        composition_kind: |encode_callable_and_calling|::TRAIT_COMPOSITION_SERVICE_REACH,
-        parent_identity: opaque_id,
+    let trait_parent: |encode_calling|::TraitParentRecord = |encode_calling|::TraitParentRecord {
+        composition_kind: |encode_calling|::TRAIT_COMPOSITION_SERVICE_REACH,
+        parent_identity: opaque_identity,
         lifetime_count: 2u64,
         argument_count: 1u64
     };
-    assert_true(|encode_callable_and_calling|::encode_trait_parent(
-        @mutable trait_writer,
-        @mutable wire[0u64..512u64],
-        @pool[0u64..256u64],
-        trait_parent,
-        @lifetimes[0u64..2u64]
-    ) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
-    assert_true(|encode_callable_and_calling|::writer_push_i64_le(@mutable trait_writer, @mutable wire[0u64..512u64], -1i64) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
+    assert_true(|encode_calling|::encode_trait_parent(@mutable trait_writer, @mutable wire[..], @pool[..], trait_parent, @lifetimes[..]) == |encode_calling|::ENCODE_STATUS_OK);
+    assert_true(|encode_calling|::writer_push_i64_le(@mutable trait_writer, @mutable wire[..], -1i64) == |encode_calling|::ENCODE_STATUS_OK);
     assert_true(trait_writer.byte_offset > 48u64);
 }
 
@@ -358,186 +650,107 @@ public machine test_data_properties_invocations_and_contracts_roundtrip()
 {
     mutable pool: [u8; 256];
     mutable wire: [u8; 512];
-    let default_limits: |reader|::PackagePolicyRecoveryLimits = |reader|::recovery_limits_default();
+    let default_limits: |recovery_reader|::PackagePolicyRecoveryLimits = |recovery_reader|::recovery_limits_default();
 
     // `data_properties` keeps multiplicity 0..2 and rejects non-zero policy tag (mirrors `clauses/signatures.rs` unit test).
-    mutable prop_writer: |encode_callable_and_calling|::PolicyBinaryWriter = |encode_callable_and_calling|::writer_new(16u64, 8u64);
-    assert_true(|encode_public_providers_and_values|::encode_data_properties(
-        @mutable prop_writer,
-        @mutable wire[0u64..16u64],
-        |encode_public_providers_and_values|::MULTIPLICITY_LINEAR
-    ) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
-    assert_true(prop_writer.byte_offset == 2u64 && wire[0u64] == 2u8 && wire[1u64] == 0u8);
-    let init_prop: |reader|::ReaderInitResult = |reader|::reader_init(2u64, default_limits);
-    mutable prop_reader: |reader|::PolicyRecoveryReader = init_prop.reader;
-    let dec_prop: |recovery_calling_and_clauses|::DecodedDataProperties = |recovery_calling_and_clauses|::recover_data_properties(
-        @mutable prop_reader,
-        @wire[0u64..2u64]
-    );
-    assert_true(dec_prop.status == |reader|::REC_OK && dec_prop.multiplicity == |encode_public_providers_and_values|::MULTIPLICITY_LINEAR);
+    mutable property_writer: |encode_calling|::PolicyBinaryWriter = |encode_calling|::writer_new(16u64, 8u64);
+    assert_true(|encode_providers|::encode_data_properties(@mutable property_writer, @mutable wire[0u64..16u64], |encode_providers|::MULTIPLICITY_LINEAR) == |encode_calling|::ENCODE_STATUS_OK);
+    assert_true(property_writer.byte_offset == 2u64 && wire[0u64] == 2u8 && wire[1u64] == 0u8);
+    mutable property_reader: |recovery_reader|::PolicyRecoveryReader = init_recovery_reader(2u64, default_limits);
+    let decoded_property: |recovery_clauses|::DecodedDataProperties = |recovery_clauses|::recover_data_properties(@mutable property_reader, @wire[0u64..2u64]);
+    assert_true(decoded_property.status == |recovery_reader|::REC_OK && decoded_property.multiplicity == |encode_providers|::MULTIPLICITY_LINEAR);
 
-    let bad_prop_bytes: [u8; 2] = [0u8, 1u8];
-    let init_bad_prop: |reader|::ReaderInitResult = |reader|::reader_init(2u64, default_limits);
-    mutable bad_prop_reader: |reader|::PolicyRecoveryReader = init_bad_prop.reader;
-    assert_true(|recovery_calling_and_clauses|::recover_data_properties(@mutable bad_prop_reader, @bad_prop_bytes[0u64..2u64]).status == |reader|::REC_ERR_INVALID_TAG);
+    let invalid_property_bytes: [u8; 2] = [0u8, 1u8];
+    mutable invalid_property_reader: |recovery_reader|::PolicyRecoveryReader = init_recovery_reader(2u64, default_limits);
+    assert_true(|recovery_clauses|::recover_data_properties(@mutable invalid_property_reader, @invalid_property_bytes[..]).status == |recovery_reader|::REC_ERR_INVALID_TAG);
 
     // Projected synchronous invocation round-trip + truncated refusal (mirrors `clauses/behavior.rs` unit test).
-    let ops_end: u64 = copy_into_pool("operations", @mutable pool[0u64..256u64], 0u64);
-    assert_true(ops_end == 10u64);
-    let avail_end: u64 = copy_into_pool("Available", @mutable pool[0u64..256u64], ops_end);
-    assert_true(avail_end == 19u64);
-    let read_end: u64 = copy_into_pool("read", @mutable pool[0u64..256u64], avail_end);
+    let operations_end: u64 = copy_into_pool("operations", @mutable pool[..], 0u64);
+    assert_true(operations_end == 10u64);
+    let available_end: u64 = copy_into_pool("Available", @mutable pool[..], operations_end);
+    assert_true(available_end == 19u64);
+    let read_end: u64 = copy_into_pool("read", @mutable pool[..], available_end);
     assert_true(read_end == 23u64);
-    let steps: [|encode_public_providers_and_values|::InvocationPathStepRecord; 5] = [
-        |encode_public_providers_and_values|::InvocationPathStepRecord {
-            step_kind: |encode_public_providers_and_values|::INVOCATION_STEP_REFERENT,
-            name_start: 0u64,
-            name_length: 0u64,
-            fixed_index: 0u64
-        },
-        |encode_public_providers_and_values|::InvocationPathStepRecord {
-            step_kind: |encode_public_providers_and_values|::INVOCATION_STEP_FIELD,
-            name_start: 0u64,
-            name_length: ops_end,
-            fixed_index: 0u64
-        },
-        |encode_public_providers_and_values|::InvocationPathStepRecord {
-            step_kind: |encode_public_providers_and_values|::INVOCATION_STEP_FIXED_INDEX,
-            name_start: 0u64,
-            name_length: 0u64,
-            fixed_index: 3u64
-        },
-        |encode_public_providers_and_values|::InvocationPathStepRecord {
-            step_kind: |encode_public_providers_and_values|::INVOCATION_STEP_CASE,
-            name_start: ops_end,
-            name_length: avail_end - ops_end,
-            fixed_index: 0u64
-        },
-        |encode_public_providers_and_values|::InvocationPathStepRecord {
-            step_kind: |encode_public_providers_and_values|::INVOCATION_STEP_FIELD,
-            name_start: avail_end,
-            name_length: read_end - avail_end,
-            fixed_index: 0u64
-        }
+    let steps: [|encode_providers|::InvocationPathStepRecord; 5] = [
+        make_invocation_step(|encode_providers|::INVOCATION_STEP_REFERENT, 0u64, 0u64, 0u64),
+        make_invocation_step(|encode_providers|::INVOCATION_STEP_FIELD, 0u64, operations_end, 0u64),
+        make_invocation_step(|encode_providers|::INVOCATION_STEP_FIXED_INDEX, 0u64, 0u64, 3u64),
+        make_invocation_step(|encode_providers|::INVOCATION_STEP_CASE, operations_end, available_end - operations_end, 0u64),
+        make_invocation_step(|encode_providers|::INVOCATION_STEP_FIELD, available_end, read_end - available_end, 0u64)
     ];
-    let dummy_service: |encode_callable_and_calling|::NominalIdentityRecord = |encode_callable_and_calling|::NominalIdentityRecord {
-        owner_kind: |encode_callable_and_calling|::NOMINAL_OWNER_PACKAGE,
-        owner_digest: make_digest(0x44u8),
-        path_start: 0u64,
-        path_length: ops_end
-    };
-    mutable inv_writer: |encode_callable_and_calling|::PolicyBinaryWriter = |encode_callable_and_calling|::writer_new(512u64, 16u64);
-    assert_true(|encode_public_providers_and_values|::encode_synchronous_invocation(
-        @mutable inv_writer,
-        @mutable wire[0u64..512u64],
-        @pool[0u64..256u64],
-        |encode_public_providers_and_values|::SYNC_INVOCATION_PROJECTED_PARAMETER,
+    let service_identity: |encode_calling|::NominalIdentityRecord = make_nominal_identity(|encode_calling|::NOMINAL_OWNER_PACKAGE, 0x44u8, 0u64, operations_end);
+    mutable invocation_writer: |encode_calling|::PolicyBinaryWriter = |encode_calling|::writer_new(512u64, 16u64);
+    assert_true(|encode_providers|::encode_synchronous_invocation(
+        @mutable invocation_writer,
+        @mutable wire[..],
+        @pool[..],
+        |encode_providers|::SYNC_INVOCATION_PROJECTED_PARAMETER,
         1u32,
-        dummy_service,
+        service_identity,
         false,
         0u64,
         0u64,
-        @steps[0u64..5u64]
-    ) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
+        @steps[..]
+    ) == |encode_calling|::ENCODE_STATUS_OK);
 
-    let invocation_length: u64 = inv_writer.byte_offset;
+    let invocation_length: u64 = invocation_writer.byte_offset;
     assert_true(invocation_length > 1u64 && invocation_length <= 512u64);
-    let init_inv: |reader|::ReaderInitResult = |reader|::reader_init(invocation_length, default_limits);
-    mutable inv_reader: |reader|::PolicyRecoveryReader = init_inv.reader;
-    let dec_inv: |recovery_calling_and_clauses|::DecodedSynchronousInvocation = |recovery_calling_and_clauses|::recover_synchronous_invocation_header(
-        @mutable inv_reader,
-        @wire[0u64..512u64]
+    mutable invocation_reader: |recovery_reader|::PolicyRecoveryReader = init_recovery_reader(invocation_length, default_limits);
+    let decoded_invocation: |recovery_clauses|::DecodedSynchronousInvocation = |recovery_clauses|::recover_synchronous_invocation_header(
+        @mutable invocation_reader,
+        @wire[..]
     );
-    assert_true(dec_inv.status == |reader|::REC_OK && dec_inv.invocation_kind == |encode_public_providers_and_values|::SYNC_INVOCATION_PROJECTED_PARAMETER
-        && dec_inv.parameter_position == 1u32 && dec_inv.step_count == 5u64);
+    assert_true(decoded_invocation.status == |recovery_reader|::REC_OK && decoded_invocation.invocation_kind == |encode_providers|::SYNC_INVOCATION_PROJECTED_PARAMETER
+        && decoded_invocation.parameter_position == 1u32 && decoded_invocation.step_count == 5u64);
 
-    let step0: |recovery_calling_and_clauses|::DecodedInvocationStep = |recovery_calling_and_clauses|::recover_invocation_step(
-        @mutable inv_reader,
-        @wire[0u64..512u64]
-    );
-    let step1: |recovery_calling_and_clauses|::DecodedInvocationStep = |recovery_calling_and_clauses|::recover_invocation_step(
-        @mutable inv_reader,
-        @wire[0u64..512u64]
-    );
-    let step2: |recovery_calling_and_clauses|::DecodedInvocationStep = |recovery_calling_and_clauses|::recover_invocation_step(
-        @mutable inv_reader,
-        @wire[0u64..512u64]
-    );
-    let step3: |recovery_calling_and_clauses|::DecodedInvocationStep = |recovery_calling_and_clauses|::recover_invocation_step(
-        @mutable inv_reader,
-        @wire[0u64..512u64]
-    );
-    let step4: |recovery_calling_and_clauses|::DecodedInvocationStep = |recovery_calling_and_clauses|::recover_invocation_step(
-        @mutable inv_reader,
-        @wire[0u64..512u64]
-    );
-    assert_true(step0.status == |reader|::REC_OK && step0.step.step_kind == |encode_public_providers_and_values|::INVOCATION_STEP_REFERENT);
-    assert_true(step1.status == |reader|::REC_OK && step1.step.step_kind == |encode_public_providers_and_values|::INVOCATION_STEP_FIELD && step1.step.name_length == 10u64);
-    assert_true(step2.status == |reader|::REC_OK && step2.step.step_kind == |encode_public_providers_and_values|::INVOCATION_STEP_FIXED_INDEX
-        && step2.step.fixed_index == 3u64);
-    assert_true(step3.status == |reader|::REC_OK && step3.step.step_kind == |encode_public_providers_and_values|::INVOCATION_STEP_CASE && step3.step.name_length == 9u64);
-    assert_true(step4.status == |reader|::REC_OK && step4.step.step_kind == |encode_public_providers_and_values|::INVOCATION_STEP_FIELD && step4.step.name_length == 4u64);
-    assert_true(|reader|::reader_finish(@inv_reader) == |reader|::REC_OK);
+    let step_zero: |recovery_clauses|::DecodedInvocationStep = |recovery_clauses|::recover_invocation_step(@mutable invocation_reader, @wire[..]);
+    let step_one: |recovery_clauses|::DecodedInvocationStep = |recovery_clauses|::recover_invocation_step(@mutable invocation_reader, @wire[..]);
+    let step_two: |recovery_clauses|::DecodedInvocationStep = |recovery_clauses|::recover_invocation_step(@mutable invocation_reader, @wire[..]);
+    let step_three: |recovery_clauses|::DecodedInvocationStep = |recovery_clauses|::recover_invocation_step(@mutable invocation_reader, @wire[..]);
+    let step_four: |recovery_clauses|::DecodedInvocationStep = |recovery_clauses|::recover_invocation_step(@mutable invocation_reader, @wire[..]);
+    assert_true(step_zero.status == |recovery_reader|::REC_OK && step_zero.step.step_kind == |encode_providers|::INVOCATION_STEP_REFERENT);
+    assert_true(step_one.status == |recovery_reader|::REC_OK && step_one.step.step_kind == |encode_providers|::INVOCATION_STEP_FIELD && step_one.step.name_length == 10u64);
+    assert_true(step_two.status == |recovery_reader|::REC_OK && step_two.step.step_kind == |encode_providers|::INVOCATION_STEP_FIXED_INDEX && step_two.step.fixed_index == 3u64);
+    assert_true(step_three.status == |recovery_reader|::REC_OK && step_three.step.step_kind == |encode_providers|::INVOCATION_STEP_CASE && step_three.step.name_length == 9u64);
+    assert_true(step_four.status == |recovery_reader|::REC_OK && step_four.step.step_kind == |encode_providers|::INVOCATION_STEP_FIELD && step_four.step.name_length == 4u64);
+    assert_true(|recovery_reader|::reader_finish(@invocation_reader) == |recovery_reader|::REC_OK);
 
     // Truncated by 1 byte must fail on the last step.
-    let truncated_length: u64 = invocation_length - 1u64;
-    let init_trunc: |reader|::ReaderInitResult = |reader|::reader_init(truncated_length, default_limits);
-    mutable trunc_reader: |reader|::PolicyRecoveryReader = init_trunc.reader;
-    let trunc_header: |recovery_calling_and_clauses|::DecodedSynchronousInvocation = |recovery_calling_and_clauses|::recover_synchronous_invocation_header(
-        @mutable trunc_reader,
-        @wire[0u64..512u64]
-    );
-    assert_true(trunc_header.status == |reader|::REC_OK);
-    _ = |recovery_calling_and_clauses|::recover_invocation_step(@mutable trunc_reader, @wire[0u64..512u64]);
-    _ = |recovery_calling_and_clauses|::recover_invocation_step(@mutable trunc_reader, @wire[0u64..512u64]);
-    _ = |recovery_calling_and_clauses|::recover_invocation_step(@mutable trunc_reader, @wire[0u64..512u64]);
-    _ = |recovery_calling_and_clauses|::recover_invocation_step(@mutable trunc_reader, @wire[0u64..512u64]);
-    assert_true(|recovery_calling_and_clauses|::recover_invocation_step(@mutable trunc_reader, @wire[0u64..512u64]).status == |reader|::REC_ERR_UNEXPECTED_END);
+    mutable truncated_reader: |recovery_reader|::PolicyRecoveryReader = init_recovery_reader(invocation_length - 1u64, default_limits);
+    assert_true(|recovery_clauses|::recover_synchronous_invocation_header(@mutable truncated_reader, @wire[..]).status == |recovery_reader|::REC_OK);
+    skip_invocation_steps(@mutable truncated_reader, @wire[..], 4u64);
+    assert_true(|recovery_clauses|::recover_invocation_step(@mutable truncated_reader, @wire[..]).status == |recovery_reader|::REC_ERR_UNEXPECTED_END);
 
     // Contract header rejects `Requires` with `result_case`, round-trips `Ensures` with `result_case`.
-    let bad_contract: |encode_public_providers_and_values|::CallableContractHeader = |encode_public_providers_and_values|::CallableContractHeader {
-        contract_kind: |encode_public_providers_and_values|::CONTRACT_KIND_REQUIRES,
-        has_result_case: true,
-        result_data: dummy_service,
-        result_case: dummy_service,
-        has_binding: false,
-        binding_start: 0u64,
-        binding_length: 0u64
-    };
-    mutable bad_c_writer: |encode_callable_and_calling|::PolicyBinaryWriter = |encode_callable_and_calling|::writer_new(256u64, 16u64);
-    assert_true(|encode_public_providers_and_values|::encode_callable_contract_header(
-        @mutable bad_c_writer,
-        @mutable wire[0u64..256u64],
-        @pool[0u64..256u64],
-        bad_contract
-    ) == |encode_callable_and_calling|::ENCODE_STATUS_INVALID_CONTRACT);
-
-    let good_contract: |encode_public_providers_and_values|::CallableContractHeader = |encode_public_providers_and_values|::CallableContractHeader {
-        contract_kind: |encode_public_providers_and_values|::CONTRACT_KIND_ENSURES,
-        has_result_case: true,
-        result_data: dummy_service,
-        result_case: dummy_service,
-        has_binding: true,
-        binding_start: avail_end,
-        binding_length: read_end - avail_end
-    };
-    mutable good_c_writer: |encode_callable_and_calling|::PolicyBinaryWriter = |encode_callable_and_calling|::writer_new(256u64, 16u64);
-    assert_true(|encode_public_providers_and_values|::encode_callable_contract_header(
-        @mutable good_c_writer,
-        @mutable wire[0u64..256u64],
-        @pool[0u64..256u64],
-        good_contract
-    ) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
-    let contract_length: u64 = good_c_writer.byte_offset;
-    assert_true(contract_length <= 256u64);
-    let init_good_c: |reader|::ReaderInitResult = |reader|::reader_init(contract_length, default_limits);
-    mutable good_c_reader: |reader|::PolicyRecoveryReader = init_good_c.reader;
-    let dec_c: |recovery_calling_and_clauses|::DecodedCallableContractHeader = |recovery_calling_and_clauses|::recover_callable_contract_header(
-        @mutable good_c_reader,
-        @wire[0u64..512u64]
+    let invalid_contract: |encode_providers|::CallableContractHeader = make_callable_contract_header(
+        |encode_providers|::CONTRACT_KIND_REQUIRES,
+        service_identity,
+        false,
+        0u64,
+        0u64
     );
-    assert_true(dec_c.status == |reader|::REC_OK && dec_c.header.has_result_case && dec_c.header.has_binding && dec_c.header.binding_length == 4u64);
-    assert_true(|reader|::reader_finish(@good_c_reader) == |reader|::REC_OK);
+    mutable invalid_contract_writer: |encode_calling|::PolicyBinaryWriter = |encode_calling|::writer_new(256u64, 16u64);
+    assert_true(|encode_providers|::encode_callable_contract_header(@mutable invalid_contract_writer, @mutable wire[0u64..256u64], @pool[..], invalid_contract) == |encode_calling|::ENCODE_STATUS_INVALID_CONTRACT);
+
+    let valid_contract: |encode_providers|::CallableContractHeader = make_callable_contract_header(
+        |encode_providers|::CONTRACT_KIND_ENSURES,
+        service_identity,
+        true,
+        available_end,
+        read_end - available_end
+    );
+    mutable valid_contract_writer: |encode_calling|::PolicyBinaryWriter = |encode_calling|::writer_new(256u64, 16u64);
+    assert_true(|encode_providers|::encode_callable_contract_header(@mutable valid_contract_writer, @mutable wire[0u64..256u64], @pool[..], valid_contract) == |encode_calling|::ENCODE_STATUS_OK);
+    let contract_length: u64 = valid_contract_writer.byte_offset;
+    assert_true(contract_length <= 256u64);
+    mutable contract_reader: |recovery_reader|::PolicyRecoveryReader = init_recovery_reader(contract_length, default_limits);
+    let decoded_contract: |recovery_clauses|::DecodedCallableContractHeader = |recovery_clauses|::recover_callable_contract_header(
+        @mutable contract_reader,
+        @wire[..]
+    );
+    assert_true(decoded_contract.status == |recovery_reader|::REC_OK && decoded_contract.header.has_result_case && decoded_contract.header.has_binding
+        && decoded_contract.header.binding_length == 4u64);
+    assert_true(|recovery_reader|::reader_finish(@contract_reader) == |recovery_reader|::REC_OK);
 }
 
 public machine test_providers_locators_conformance_and_carry_roundtrip()
@@ -546,85 +759,78 @@ public machine test_providers_locators_conformance_and_carry_roundtrip()
 {
     mutable pool: [u8; 256];
     mutable wire: [u8; 512];
-    let default_limits: |reader|::PackagePolicyRecoveryLimits = |reader|::recovery_limits_default();
+    let default_limits: |recovery_reader|::PackagePolicyRecoveryLimits = |recovery_reader|::recovery_limits_default();
 
-    let lib_end: u64 = copy_into_pool("libc.so.6", @mutable pool[0u64..256u64], 0u64);
-    assert_true(lib_end == 9u64);
-    let symbol_end: u64 = copy_into_pool("write", @mutable pool[0u64..256u64], lib_end);
+    let library_end: u64 = copy_into_pool("libc.so.6", @mutable pool[..], 0u64);
+    assert_true(library_end == 9u64);
+    let symbol_end: u64 = copy_into_pool("write", @mutable pool[..], library_end);
     assert_true(symbol_end == 14u64);
-    let ver_end: u64 = copy_into_pool("GLIBC_2.2.5", @mutable pool[0u64..256u64], symbol_end);
-    assert_true(ver_end == 25u64);
+    let version_end: u64 = copy_into_pool("GLIBC_2.2.5", @mutable pool[..], symbol_end);
+    assert_true(version_end == 25u64);
 
-    let elf_locator: |encode_public_providers_and_values|::ForeignLocatorRecord = |encode_public_providers_and_values|::ForeignLocatorRecord {
-        locator_kind: |encode_public_providers_and_values|::FOREIGN_LOCATOR_ELF_VERSIONED,
+    let elf_locator: |encode_providers|::ForeignLocatorRecord = |encode_providers|::ForeignLocatorRecord {
+        locator_kind: |encode_providers|::FOREIGN_LOCATOR_ELF_VERSIONED,
         part_one_start: 0u64,
-        part_one_length: lib_end,
-        part_two_start: lib_end,
-        part_two_length: symbol_end - lib_end,
+        part_one_length: library_end,
+        part_two_start: library_end,
+        part_two_length: symbol_end - library_end,
         part_three_start: symbol_end,
-        part_three_length: ver_end - symbol_end,
+        part_three_length: version_end - symbol_end,
         pe_ordinal: 0u16
     };
-    let carry: |encode_public_providers_and_values|::CarryPolicyRecord = |encode_public_providers_and_values|::CarryPolicyRecord {
-        suspension: |encode_public_providers_and_values|::CARRY_SUSPENSION_ALLOWED,
-        cpu: |encode_public_providers_and_values|::CARRY_CPU_ORIGIN,
-        host_thread: |encode_public_providers_and_values|::CARRY_HOST_THREAD_ANY,
-        address: |encode_public_providers_and_values|::CARRY_ADDRESS_STABLE
+    let carry_policy: |encode_providers|::CarryPolicyRecord = |encode_providers|::CarryPolicyRecord {
+        suspension: |encode_providers|::CARRY_SUSPENSION_ALLOWED,
+        cpu: |encode_providers|::CARRY_CPU_ORIGIN,
+        host_thread: |encode_providers|::CARRY_HOST_THREAD_ANY,
+        address: |encode_providers|::CARRY_ADDRESS_STABLE
     };
-    let binder_id: |encode_callable_and_calling|::NominalIdentityRecord = |encode_callable_and_calling|::NominalIdentityRecord {
-        owner_kind: |encode_callable_and_calling|::NOMINAL_OWNER_PACKAGE,
-        owner_digest: make_digest(0x77u8),
-        path_start: lib_end,
-        path_length: symbol_end - lib_end
-    };
+    let binder_identity: |encode_calling|::NominalIdentityRecord = make_nominal_identity(
+        |encode_calling|::NOMINAL_OWNER_PACKAGE,
+        0x77u8,
+        library_end,
+        symbol_end - library_end
+    );
 
-    mutable writer: |encode_callable_and_calling|::PolicyBinaryWriter = |encode_callable_and_calling|::writer_new(512u64, 16u64);
-    assert_true(|encode_public_providers_and_values|::encode_foreign_locator(@mutable writer, @mutable wire[0u64..512u64], @pool[0u64..256u64], elf_locator) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
-    assert_true(|encode_public_providers_and_values|::encode_carry_policy(@mutable writer, @mutable wire[0u64..512u64], carry) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
-    assert_true(|encode_public_providers_and_values|::encode_conformance_const_argument(
+    mutable writer: |encode_calling|::PolicyBinaryWriter = |encode_calling|::writer_new(512u64, 16u64);
+    assert_true(|encode_providers|::encode_foreign_locator(@mutable writer, @mutable wire[..], @pool[..], elf_locator) == |encode_calling|::ENCODE_STATUS_OK);
+    assert_true(|encode_providers|::encode_carry_policy(@mutable writer, @mutable wire[..], carry_policy) == |encode_calling|::ENCODE_STATUS_OK);
+    assert_true(|encode_providers|::encode_conformance_const_argument(
         @mutable writer,
-        @mutable wire[0u64..512u64],
-        @pool[0u64..256u64],
-        |encode_public_providers_and_values|::CONFORMANCE_CONST_CALLER_BINDER,
+        @mutable wire[..],
+        @pool[..],
+        |encode_providers|::CONFORMANCE_CONST_CALLER_BINDER,
         0u64,
-        lib_end,
+        library_end,
         symbol_end,
-        ver_end - symbol_end,
+        version_end - symbol_end,
         0u64,
         0u64,
-        binder_id
-    ) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
+        binder_identity
+    ) == |encode_calling|::ENCODE_STATUS_OK);
 
     let wire_length: u64 = writer.byte_offset;
     assert_true(wire_length <= 512u64);
-    let initial_result: |reader|::ReaderInitResult = |reader|::reader_init(wire_length, default_limits);
-    mutable record: |reader|::PolicyRecoveryReader = initial_result.reader;
+    mutable reader_state: |recovery_reader|::PolicyRecoveryReader = init_recovery_reader(wire_length, default_limits);
 
-    let dec_loc: |recovery_policy_components|::DecodedForeignLocator = |recovery_policy_components|::recover_foreign_locator(
-        @mutable record,
-        @wire[0u64..512u64]
+    let decoded_locator: |recovery_components|::DecodedForeignLocator = |recovery_components|::recover_foreign_locator(@mutable reader_state, @wire[..]);
+    assert_true(decoded_locator.status == |recovery_reader|::REC_OK && decoded_locator.locator.locator_kind == |encode_providers|::FOREIGN_LOCATOR_ELF_VERSIONED
+        && decoded_locator.locator.part_three_length == 11u64);
+
+    let decoded_carry: |recovery_components|::DecodedCarryPolicy = |recovery_components|::recover_carry_policy(@mutable reader_state, @wire[..]);
+    assert_true(decoded_carry.status == |recovery_reader|::REC_OK && decoded_carry.policy.suspension == |encode_providers|::CARRY_SUSPENSION_ALLOWED
+        && decoded_carry.policy.host_thread == |encode_providers|::CARRY_HOST_THREAD_ANY);
+
+    let decoded_const_argument: |recovery_components|::DecodedConformanceConstArgument = |recovery_components|::recover_conformance_const_argument(
+        @mutable reader_state,
+        @wire[..]
     );
-    assert_true(dec_loc.status == |reader|::REC_OK && dec_loc.locator.locator_kind == |encode_public_providers_and_values|::FOREIGN_LOCATOR_ELF_VERSIONED
-        && dec_loc.locator.part_three_length == 11u64);
+    assert_true(decoded_const_argument.status == |recovery_reader|::REC_OK && decoded_const_argument.argument_kind == |encode_providers|::CONFORMANCE_CONST_CALLER_BINDER
+        && decoded_const_argument.binder_identity.path_length == 5u64);
+    assert_true(|recovery_reader|::reader_finish(@reader_state) == |recovery_reader|::REC_OK);
 
-    let dec_carry: |recovery_policy_components|::DecodedCarryPolicy = |recovery_policy_components|::recover_carry_policy(@mutable record, @wire[0u64..512u64]);
-    assert_true(dec_carry.status == |reader|::REC_OK && dec_carry.policy.suspension == |encode_public_providers_and_values|::CARRY_SUSPENSION_ALLOWED
-        && dec_carry.policy.host_thread == |encode_public_providers_and_values|::CARRY_HOST_THREAD_ANY);
-
-    let dec_const: |recovery_policy_components|::DecodedConformanceConstArgument = |recovery_policy_components|::recover_conformance_const_argument(
-        @mutable record,
-        @wire[0u64..512u64]
-    );
-    assert_true(dec_const.status == |reader|::REC_OK && dec_const.argument_kind == |encode_public_providers_and_values|::CONFORMANCE_CONST_CALLER_BINDER
-        && dec_const.binder_identity.path_length == 5u64);
-    assert_true(|reader|::reader_finish(@record) == |reader|::REC_OK);
-
-    assert_true(bytes_match(
-        |encode_public_providers_and_values|::operator_spelling_name(|encode_public_providers_and_values|::OPERATOR_SHIFT_RIGHT),
-        "shift_right"
-    ));
-    assert_true(|recovery_calling_and_clauses|::decode_arithmetic_domain_name("Trapping").domain_tag == |reader|::ARITH_TRAPPING);
-    assert_true(|recovery_calling_and_clauses|::decode_arithmetic_domain_name("Bogus").status == |reader|::REC_ERR_INVALID_TAG);
+    assert_true(bytes_match(|encode_providers|::operator_spelling_name(|encode_providers|::OPERATOR_SHIFT_RIGHT), "shift_right"));
+    assert_true(|recovery_clauses|::decode_arithmetic_domain_name("Trapping").domain_tag == |recovery_reader|::ARITH_TRAPPING);
+    assert_true(|recovery_clauses|::decode_arithmetic_domain_name("Bogus").status == |recovery_reader|::REC_ERR_INVALID_TAG);
 }
 
 public machine test_structural_requirements_and_contract_validation()
@@ -632,431 +838,277 @@ public machine test_structural_requirements_and_contract_validation()
     crashes? Trap
 {
     // Exact 1:1 matrix from `record/package/callable_policy/validation/structural.rs` unit test.
-    assert_true(|record_contracts_and_expressions|::validate_integer_binary_types(
-        |record_contracts_and_expressions|::INT_BIN_WRAPPING_ADD,
-        |record_contracts_and_expressions|::PRIMITIVE_U8,
-        |record_contracts_and_expressions|::PRIMITIVE_U8,
-        |record_contracts_and_expressions|::PRIMITIVE_U8
+    assert_true(|record_contracts|::validate_integer_binary_types(
+        |record_contracts|::INT_BIN_WRAPPING_ADD,
+        |record_contracts|::PRIMITIVE_U8,
+        |record_contracts|::PRIMITIVE_U8,
+        |record_contracts|::PRIMITIVE_U8
     ));
-    assert_true(|record_contracts_and_expressions|::validate_integer_binary_types(
-        |record_contracts_and_expressions|::INT_BIN_WRAPPING_ADD,
-        |record_contracts_and_expressions|::PRIMITIVE_WIDE_INT,
-        |record_contracts_and_expressions|::PRIMITIVE_WIDE_INT,
-        |record_contracts_and_expressions|::PRIMITIVE_WIDE_INT
+    assert_true(|record_contracts|::validate_integer_binary_types(
+        |record_contracts|::INT_BIN_WRAPPING_ADD,
+        |record_contracts|::PRIMITIVE_WIDE_INT,
+        |record_contracts|::PRIMITIVE_WIDE_INT,
+        |record_contracts|::PRIMITIVE_WIDE_INT
     ));
-    assert_true(|record_contracts_and_expressions|::validate_integer_binary_types(
-        |record_contracts_and_expressions|::INT_BIN_EXACT_ADD,
-        |record_contracts_and_expressions|::PRIMITIVE_ADDR,
-        |record_contracts_and_expressions|::PRIMITIVE_ADDR,
-        |record_contracts_and_expressions|::PRIMITIVE_U64
+    assert_true(|record_contracts|::validate_integer_binary_types(
+        |record_contracts|::INT_BIN_EXACT_ADD,
+        |record_contracts|::PRIMITIVE_ADDR,
+        |record_contracts|::PRIMITIVE_ADDR,
+        |record_contracts|::PRIMITIVE_U64
     ));
-    assert_true(|record_contracts_and_expressions|::validate_integer_binary_types(
-        |record_contracts_and_expressions|::INT_BIN_EXACT_SUBTRACT,
-        |record_contracts_and_expressions|::PRIMITIVE_U64,
-        |record_contracts_and_expressions|::PRIMITIVE_ADDR,
-        |record_contracts_and_expressions|::PRIMITIVE_ADDR
+    assert_true(|record_contracts|::validate_integer_binary_types(
+        |record_contracts|::INT_BIN_EXACT_SUBTRACT,
+        |record_contracts|::PRIMITIVE_U64,
+        |record_contracts|::PRIMITIVE_ADDR,
+        |record_contracts|::PRIMITIVE_ADDR
     ));
-    assert_true(|record_contracts_and_expressions|::validate_integer_binary_types(
-        |record_contracts_and_expressions|::INT_BIN_EXACT_SHIFT_LEFT,
-        |record_contracts_and_expressions|::PRIMITIVE_U64,
-        |record_contracts_and_expressions|::PRIMITIVE_U64,
-        |record_contracts_and_expressions|::PRIMITIVE_U8
+    assert_true(|record_contracts|::validate_integer_binary_types(
+        |record_contracts|::INT_BIN_EXACT_SHIFT_LEFT,
+        |record_contracts|::PRIMITIVE_U64,
+        |record_contracts|::PRIMITIVE_U64,
+        |record_contracts|::PRIMITIVE_U8
     ));
-    assert_true(!|record_contracts_and_expressions|::validate_integer_binary_types(
-        |record_contracts_and_expressions|::INT_BIN_WRAPPING_ADD,
-        |record_contracts_and_expressions|::PRIMITIVE_F32,
-        |record_contracts_and_expressions|::PRIMITIVE_F32,
-        |record_contracts_and_expressions|::PRIMITIVE_F32
+    assert_true(!|record_contracts|::validate_integer_binary_types(
+        |record_contracts|::INT_BIN_WRAPPING_ADD,
+        |record_contracts|::PRIMITIVE_F32,
+        |record_contracts|::PRIMITIVE_F32,
+        |record_contracts|::PRIMITIVE_F32
     ));
-    assert_true(!|record_contracts_and_expressions|::validate_integer_binary_types(
-        |record_contracts_and_expressions|::INT_BIN_WRAPPING_ADD,
-        |record_contracts_and_expressions|::PRIMITIVE_U64,
-        |record_contracts_and_expressions|::PRIMITIVE_F32,
-        |record_contracts_and_expressions|::PRIMITIVE_U64
+    assert_true(!|record_contracts|::validate_integer_binary_types(
+        |record_contracts|::INT_BIN_WRAPPING_ADD,
+        |record_contracts|::PRIMITIVE_U64,
+        |record_contracts|::PRIMITIVE_F32,
+        |record_contracts|::PRIMITIVE_U64
     ));
-    assert_true(!|record_contracts_and_expressions|::validate_integer_binary_types(
-        |record_contracts_and_expressions|::INT_BIN_WRAPPING_ADD,
-        |record_contracts_and_expressions|::PRIMITIVE_U64,
-        |record_contracts_and_expressions|::PRIMITIVE_U8,
-        |record_contracts_and_expressions|::PRIMITIVE_U64
+    assert_true(!|record_contracts|::validate_integer_binary_types(
+        |record_contracts|::INT_BIN_WRAPPING_ADD,
+        |record_contracts|::PRIMITIVE_U64,
+        |record_contracts|::PRIMITIVE_U8,
+        |record_contracts|::PRIMITIVE_U64
     ));
-    assert_true(!|record_contracts_and_expressions|::validate_integer_binary_types(
-        |record_contracts_and_expressions|::INT_BIN_EXACT_ADD,
-        |record_contracts_and_expressions|::PRIMITIVE_ADDR,
-        |record_contracts_and_expressions|::PRIMITIVE_ADDR,
-        |record_contracts_and_expressions|::PRIMITIVE_ADDR
+    assert_true(!|record_contracts|::validate_integer_binary_types(
+        |record_contracts|::INT_BIN_EXACT_ADD,
+        |record_contracts|::PRIMITIVE_ADDR,
+        |record_contracts|::PRIMITIVE_ADDR,
+        |record_contracts|::PRIMITIVE_ADDR
     ));
 
     // Structural scalar/boolean AST validation: valid vs private local / private runtime index.
-    let scalars: [|record_contracts_and_expressions|::StructuralScalarNode; 4] = [
-        |record_contracts_and_expressions|::StructuralScalarNode {
-            node_kind: |record_contracts_and_expressions|::STRUCT_SCALAR_PARAMETER,
-            primitive_type: |record_contracts_and_expressions|::PRIMITIVE_ADDR,
-            binary_kind: 0u8,
-            parameter_position: 0u64,
-            text_length: 0u64,
-            range_min_length: 0u64,
-            range_max_length: 0u64,
-            left_index: 0u64,
-            right_index: 0u64,
-            path_start: 0u64,
-            path_length: 0u64
-        },
-        |record_contracts_and_expressions|::StructuralScalarNode {
-            node_kind: |record_contracts_and_expressions|::STRUCT_SCALAR_PARAMETER,
-            primitive_type: |record_contracts_and_expressions|::PRIMITIVE_U64,
-            binary_kind: 0u8,
-            parameter_position: 1u64,
-            text_length: 0u64,
-            range_min_length: 0u64,
-            range_max_length: 0u64,
-            left_index: 0u64,
-            right_index: 0u64,
-            path_start: 0u64,
-            path_length: 0u64
-        },
-        |record_contracts_and_expressions|::StructuralScalarNode {
-            node_kind: |record_contracts_and_expressions|::STRUCT_SCALAR_INTEGER_BINARY,
-            primitive_type: |record_contracts_and_expressions|::PRIMITIVE_ADDR,
-            binary_kind: |record_contracts_and_expressions|::INT_BIN_EXACT_ADD,
-            parameter_position: 0u64,
-            text_length: 0u64,
-            range_min_length: 0u64,
-            range_max_length: 0u64,
-            left_index: 0u64,
-            right_index: 1u64,
-            path_start: 0u64,
-            path_length: 0u64
-        },
-        |record_contracts_and_expressions|::StructuralScalarNode {
-            node_kind: |record_contracts_and_expressions|::STRUCT_SCALAR_LOCAL,
-            primitive_type: |record_contracts_and_expressions|::PRIMITIVE_U64,
-            binary_kind: 0u8,
-            parameter_position: 0u64,
-            text_length: 0u64,
-            range_min_length: 0u64,
-            range_max_length: 0u64,
-            left_index: 0u64,
-            right_index: 0u64,
-            path_start: 0u64,
-            path_length: 0u64
-        }
+    let scalars: [|record_contracts|::StructuralScalarNode; 4] = [
+        make_structural_scalar(|record_contracts|::STRUCT_SCALAR_PARAMETER, |record_contracts|::PRIMITIVE_ADDR, 0u8, 0u64, 0u64, 0u64),
+        make_structural_scalar(|record_contracts|::STRUCT_SCALAR_PARAMETER, |record_contracts|::PRIMITIVE_U64, 0u8, 1u64, 0u64, 0u64),
+        make_structural_scalar(
+            |record_contracts|::STRUCT_SCALAR_INTEGER_BINARY,
+            |record_contracts|::PRIMITIVE_ADDR,
+            |record_contracts|::INT_BIN_EXACT_ADD,
+            0u64,
+            0u64,
+            1u64
+        ),
+        make_structural_scalar(|record_contracts|::STRUCT_SCALAR_LOCAL, |record_contracts|::PRIMITIVE_U64, 0u8, 0u64, 0u64, 0u64)
     ];
-    let segments: [|record_contracts_and_expressions|::StructuralPathSegmentRecord; 2] = [
-        |record_contracts_and_expressions|::StructuralPathSegmentRecord {
-            segment_kind: |record_contracts_and_expressions|::PATH_SEG_FIELD,
-            name_length: 4u64,
-            runtime_index_kind: 0u8,
-            runtime_index_position: 0u32
-        },
-        |record_contracts_and_expressions|::StructuralPathSegmentRecord {
-            segment_kind: |record_contracts_and_expressions|::PATH_SEG_RUNTIME_INDEX,
-            name_length: 0u64,
-            runtime_index_kind: |record_contracts_and_expressions|::RUNTIME_IDX_ASSIGNMENT_INDEX,
-            runtime_index_position: 0u32
-        }
+    let segments: [|record_contracts|::StructuralPathSegmentRecord; 2] = [
+        make_structural_path_segment(|record_contracts|::PATH_SEG_FIELD, 4u64, 0u8),
+        make_structural_path_segment(|record_contracts|::PATH_SEG_RUNTIME_INDEX, 0u64, |record_contracts|::RUNTIME_IDX_ASSIGNMENT_INDEX)
     ];
-    let booleans: [|record_contracts_and_expressions|::StructuralBooleanNode; 3] = [
-        |record_contracts_and_expressions|::StructuralBooleanNode {
-            node_kind: |record_contracts_and_expressions|::STRUCT_BOOL_INT_CMP,
-            primitive_type: 0u8,
-            parameter_position: 0u64,
-            case_length: 0u64,
-            left_index: 2u64,
-            right_index: 0u64,
-            path_start: 0u64,
-            path_length: 0u64
-        },
-        |record_contracts_and_expressions|::StructuralBooleanNode {
-            node_kind: |record_contracts_and_expressions|::STRUCT_BOOL_INT_CMP,
-            primitive_type: 0u8,
-            parameter_position: 0u64,
-            case_length: 0u64,
-            left_index: 3u64,
-            right_index: 1u64,
-            path_start: 0u64,
-            path_length: 0u64
-        },
-        |record_contracts_and_expressions|::StructuralBooleanNode {
-            node_kind: |record_contracts_and_expressions|::STRUCT_BOOL_FIELD,
-            primitive_type: 0u8,
-            parameter_position: 0u64,
-            case_length: 0u64,
-            left_index: 0u64,
-            right_index: 0u64,
-            path_start: 0u64,
-            path_length: 2u64
-        }
+    let booleans: [|record_contracts|::StructuralBooleanNode; 3] = [
+        make_structural_boolean(|record_contracts|::STRUCT_BOOL_INT_CMP, 2u64, 0u64, 0u64),
+        make_structural_boolean(|record_contracts|::STRUCT_BOOL_INT_CMP, 3u64, 1u64, 0u64),
+        make_structural_boolean(|record_contracts|::STRUCT_BOOL_FIELD, 0u64, 0u64, 2u64)
     ];
 
-    mutable b_nodes: [u64; 16];
-    mutable b_depths: [u64; 16];
-    mutable s_nodes: [u64; 16];
-    mutable s_depths: [u64; 16];
-    assert_true(|record_contracts_and_expressions|::validate_structural_boolean_with_scratch(
-        @booleans[0u64..3u64],
-        @scalars[0u64..4u64],
-        @segments[0u64..2u64],
+    mutable boolean_nodes: [u64; 16];
+    mutable boolean_depths: [u64; 16];
+    mutable scalar_nodes: [u64; 16];
+    mutable scalar_depths: [u64; 16];
+    assert_true(|record_contracts|::validate_structural_boolean_with_scratch(
+        @booleans[..],
+        @scalars[..],
+        @segments[..],
         0u64,
         2u64,
         0u64,
-        @mutable b_nodes[..],
-        @mutable b_depths[..],
-        @mutable s_nodes[..],
-        @mutable s_depths[..],
+        @mutable boolean_nodes[..],
+        @mutable boolean_depths[..],
+        @mutable scalar_nodes[..],
+        @mutable scalar_depths[..],
         512u64,
         512u64
-    ) == |record_contracts_and_expressions|::STRUCT_VALID_OK);
-    assert_true(|record_contracts_and_expressions|::validate_structural_boolean_with_scratch(
-        @booleans[0u64..3u64],
-        @scalars[0u64..4u64],
-        @segments[0u64..2u64],
+    ) == |record_contracts|::STRUCT_VALID_OK);
+    assert_true(|record_contracts|::validate_structural_boolean_with_scratch(
+        @booleans[..],
+        @scalars[..],
+        @segments[..],
         1u64,
         2u64,
         0u64,
-        @mutable b_nodes[..],
-        @mutable b_depths[..],
-        @mutable s_nodes[..],
-        @mutable s_depths[..],
+        @mutable boolean_nodes[..],
+        @mutable boolean_depths[..],
+        @mutable scalar_nodes[..],
+        @mutable scalar_depths[..],
         512u64,
         512u64
-    ) == |record_contracts_and_expressions|::STRUCT_ERR_PRIVATE_LOCAL);
-    assert_true(|record_contracts_and_expressions|::validate_structural_boolean_with_scratch(
-        @booleans[0u64..3u64],
-        @scalars[0u64..4u64],
-        @segments[0u64..2u64],
+    ) == |record_contracts|::STRUCT_ERR_PRIVATE_LOCAL);
+    assert_true(|record_contracts|::validate_structural_boolean_with_scratch(
+        @booleans[..],
+        @scalars[..],
+        @segments[..],
         2u64,
         2u64,
         0u64,
-        @mutable b_nodes[..],
-        @mutable b_depths[..],
-        @mutable s_nodes[..],
-        @mutable s_depths[..],
+        @mutable boolean_nodes[..],
+        @mutable boolean_depths[..],
+        @mutable scalar_nodes[..],
+        @mutable scalar_depths[..],
         512u64,
         512u64
-    ) == |record_contracts_and_expressions|::STRUCT_ERR_PRIVATE_RUNTIME_INDEX);
+    ) == |record_contracts|::STRUCT_ERR_PRIVATE_RUNTIME_INDEX);
 
     // Contract validation & proposition binder checking.
-    let scope_binders: [|record_contracts_and_expressions|::ScopeStaticBinderRecord; 2] = [
-        |record_contracts_and_expressions|::ScopeStaticBinderRecord {
-            binder_kind: |record_contracts_and_expressions|::SCOPE_BINDER_TYPE,
+    let scope_binders: [|record_contracts|::ScopeStaticBinderRecord; 2] = [
+        |record_contracts|::ScopeStaticBinderRecord {
+            binder_kind: |record_contracts|::SCOPE_BINDER_TYPE,
             proposition_parameter_count: 0u64
         },
-        |record_contracts_and_expressions|::ScopeStaticBinderRecord {
-            binder_kind: |record_contracts_and_expressions|::SCOPE_BINDER_PROPOSITION,
+        |record_contracts|::ScopeStaticBinderRecord {
+            binder_kind: |record_contracts|::SCOPE_BINDER_PROPOSITION,
             proposition_parameter_count: 2u64
         }
     ];
-    assert_true(|record_contracts_and_expressions|::validate_proposition_parameter_application(@scope_binders[0u64..2u64], 1u32, 2u64) == |record_contracts_and_expressions|::CONTRACT_VALID_OK);
-    assert_true(|record_contracts_and_expressions|::validate_proposition_parameter_application(@scope_binders[0u64..2u64], 1u32, 1u64) == |record_contracts_and_expressions|::CONTRACT_ERR_ARGUMENT_COUNT_MISMATCH);
-    assert_true(|record_contracts_and_expressions|::validate_proposition_parameter_application(@scope_binders[0u64..2u64], 0u32, 0u64) == |record_contracts_and_expressions|::CONTRACT_ERR_NOT_PROPOSITION_BINDER);
+    assert_true(|record_contracts|::validate_proposition_parameter_application(@scope_binders[..], 1u32, 2u64) == |record_contracts|::CONTRACT_VALID_OK);
+    assert_true(|record_contracts|::validate_proposition_parameter_application(@scope_binders[..], 1u32, 1u64) == |record_contracts|::CONTRACT_ERR_ARGUMENT_COUNT_MISMATCH);
+    assert_true(|record_contracts|::validate_proposition_parameter_application(@scope_binders[..], 0u32, 0u64) == |record_contracts|::CONTRACT_ERR_NOT_PROPOSITION_BINDER);
 
-    let proposition_declaration_binders: [|record_contracts_and_expressions|::PropositionBinderDescriptor; 1] = [|record_contracts_and_expressions|::PropositionBinderDescriptor { expected_kind: |encode_public_providers_and_values|::PROP_BINDER_ARG_TYPE, has_valid_const_carrier: false }];
-    let good_proposition_arguments: [|record_contracts_and_expressions|::PropositionBinderArgumentDescriptor; 1] = [|record_contracts_and_expressions|::PropositionBinderArgumentDescriptor { argument_kind: |encode_public_providers_and_values|::PROP_BINDER_ARG_TYPE, value_kind: |encode_public_providers_and_values|::PROP_BINDER_VAL_GENERIC_BINDER, generic_binder_ordinal: 0u32, has_valid_value: true }];
-    let bad_proposition_arguments: [|record_contracts_and_expressions|::PropositionBinderArgumentDescriptor; 1] = [|record_contracts_and_expressions|::PropositionBinderArgumentDescriptor { argument_kind: |encode_public_providers_and_values|::PROP_BINDER_ARG_TYPE, value_kind: |encode_public_providers_and_values|::PROP_BINDER_VAL_GENERIC_BINDER, generic_binder_ordinal: 1u32, has_valid_value: true }];
-    assert_true(|record_contracts_and_expressions|::validate_proposition_application_binders(
-        @scope_binders[0u64..2u64],
-        @proposition_declaration_binders[0u64..1u64],
-        @good_proposition_arguments[0u64..1u64],
-        2u64,
-        2u64
-    ) == |record_contracts_and_expressions|::CONTRACT_VALID_OK);
-    assert_true(|record_contracts_and_expressions|::validate_proposition_application_binders(
-        @scope_binders[0u64..2u64],
-        @proposition_declaration_binders[0u64..1u64],
-        @bad_proposition_arguments[0u64..1u64],
-        2u64,
-        2u64
-    ) == |record_contracts_and_expressions|::CONTRACT_ERR_GENERIC_BINDER_ESCAPE);
+    let declaration_binders: [|record_contracts|::PropositionBinderDescriptor; 1] = [|record_contracts|::PropositionBinderDescriptor { expected_kind: |encode_providers|::PROP_BINDER_ARG_TYPE, has_valid_const_carrier: false }];
+    let valid_arguments: [|record_contracts|::PropositionBinderArgumentDescriptor; 1] = [|record_contracts|::PropositionBinderArgumentDescriptor { argument_kind: |encode_providers|::PROP_BINDER_ARG_TYPE, value_kind: |encode_providers|::PROP_BINDER_VAL_GENERIC_BINDER, generic_binder_ordinal: 0u32, has_valid_value: true }];
+    let escaping_arguments: [|record_contracts|::PropositionBinderArgumentDescriptor; 1] = [|record_contracts|::PropositionBinderArgumentDescriptor { argument_kind: |encode_providers|::PROP_BINDER_ARG_TYPE, value_kind: |encode_providers|::PROP_BINDER_VAL_GENERIC_BINDER, generic_binder_ordinal: 1u32, has_valid_value: true }];
+    assert_true(|record_contracts|::validate_proposition_application_binders(@scope_binders[..], @declaration_binders[..], @valid_arguments[..], 2u64, 2u64) == |record_contracts|::CONTRACT_VALID_OK);
+    assert_true(|record_contracts|::validate_proposition_application_binders(@scope_binders[..], @declaration_binders[..], @escaping_arguments[..], 2u64, 2u64) == |record_contracts|::CONTRACT_ERR_GENERIC_BINDER_ESCAPE);
 }
 
 public machine test_record_projections_lifetime_scope_and_service_parameter_identity()
     satisfies EvidenceExtraTests::run
     crashes? Trap
 {
-    let scope_ok: |record_policy_records_and_signatures|::CallingLifetimeScopeResult = |record_policy_records_and_signatures|::calling_plan_lifetime_scope(|record_policy_records_and_signatures|::CallingPlanLifetimeHeader {
+    let scope_valid: |record_signatures|::CallingLifetimeScopeResult = |record_signatures|::calling_plan_lifetime_scope(|record_signatures|::CallingPlanLifetimeHeader {
         boundary_lifetime_parameter_count: 2u32,
         application_lifetime_parameter_count: 3u32,
         requirement_lifetime_parameter_count: 4u32
     });
-    assert_true(scope_ok.status == |record_policy_records_and_signatures|::RECORD_VALID_OK && scope_ok.outer_lifetime_count == 5u32 && scope_ok.total_lifetime_count == 9u32);
+    assert_true(scope_valid.status == |record_signatures|::RECORD_VALID_OK && scope_valid.outer_lifetime_count == 5u32 && scope_valid.total_lifetime_count == 9u32);
 
-    let scope_overflow: |record_policy_records_and_signatures|::CallingLifetimeScopeResult = |record_policy_records_and_signatures|::calling_plan_lifetime_scope(|record_policy_records_and_signatures|::CallingPlanLifetimeHeader {
+    let scope_overflow: |record_signatures|::CallingLifetimeScopeResult = |record_signatures|::calling_plan_lifetime_scope(|record_signatures|::CallingPlanLifetimeHeader {
         boundary_lifetime_parameter_count: 4294967295u32,
         application_lifetime_parameter_count: 1u32,
         requirement_lifetime_parameter_count: 0u32
     });
-    assert_true(scope_overflow.status == |record_policy_records_and_signatures|::RECORD_ERR_LIFETIME_SCOPE_OVERFLOW);
+    assert_true(scope_overflow.status == |record_signatures|::RECORD_ERR_LIFETIME_SCOPE_OVERFLOW);
 
     // Service parameter identity formatting & comparison (`terminal_permissions/generics.rs`).
-    assert_true(|record_policy_records_and_signatures|::matches_service_parameter_identity("signature-type(named(name(service-parameter:0)),named)", 0u64));
-    assert_true(|record_policy_records_and_signatures|::matches_service_parameter_identity("signature-type(named(name(service-parameter:42)),named)", 42u64));
-    assert_true(!|record_policy_records_and_signatures|::matches_service_parameter_identity("signature-type(named(name(service-parameter:41)),named)", 42u64));
+    assert_true(|record_signatures|::matches_service_parameter_identity("signature-type(named(name(service-parameter:0)),named)", 0u64));
+    assert_true(|record_signatures|::matches_service_parameter_identity("signature-type(named(name(service-parameter:42)),named)", 42u64));
+    assert_true(!|record_signatures|::matches_service_parameter_identity("signature-type(named(name(service-parameter:41)),named)", 42u64));
 
-    let id_lifetimes: [u32; 2] = [0u32, 1u32];
-    let bad_lifetimes: [u32; 2] = [1u32, 0u32];
-    let good_method: |record_policy_records_and_signatures|::TerminalServiceMethodHeader = |record_policy_records_and_signatures|::TerminalServiceMethodHeader {
-        schema_lifetime_parameter_count: 2u32,
-        application_lifetime_parameter_count: 0u32,
-        schema_argument_count: 1u64,
-        calling_plan_count: 0u64,
-        parameter_count: 2u64,
-        has_result: true
-    };
-    assert_true(|record_policy_records_and_signatures|::validate_terminal_service_method_telescope(
+    let identity_lifetimes: [u32; 2] = [0u32, 1u32];
+    let reversed_lifetimes: [u32; 2] = [1u32, 0u32];
+    let valid_method: |record_signatures|::TerminalServiceMethodHeader = make_terminal_service_method_header(0u64);
+    assert_true(|record_signatures|::validate_terminal_service_method_telescope(2u32, 1u64, valid_method, @identity_lifetimes[..], true, true) == |record_signatures|::RECORD_VALID_OK);
+    assert_true(|record_signatures|::validate_terminal_service_method_telescope(2u32, 1u64, valid_method, @reversed_lifetimes[..], true, true) == |record_signatures|::RECORD_ERR_TERMINAL_TELESCOPE_MISMATCH);
+    assert_true(|record_signatures|::validate_terminal_service_method_telescope(
         2u32,
         1u64,
-        good_method,
-        @id_lifetimes[0u64..2u64],
+        make_terminal_service_method_header(1u64),
+        @identity_lifetimes[..],
         true,
         true
-    ) == |record_policy_records_and_signatures|::RECORD_VALID_OK);
-    assert_true(|record_policy_records_and_signatures|::validate_terminal_service_method_telescope(
-        2u32,
-        1u64,
-        good_method,
-        @bad_lifetimes[0u64..2u64],
-        true,
-        true
-    ) == |record_policy_records_and_signatures|::RECORD_ERR_TERMINAL_TELESCOPE_MISMATCH);
-
-    let bad_generic_calling: |record_policy_records_and_signatures|::TerminalServiceMethodHeader = |record_policy_records_and_signatures|::TerminalServiceMethodHeader {
-        schema_lifetime_parameter_count: 2u32,
-        application_lifetime_parameter_count: 0u32,
-        schema_argument_count: 1u64,
-        calling_plan_count: 1u64,
-        parameter_count: 2u64,
-        has_result: true
-    };
-    assert_true(|record_policy_records_and_signatures|::validate_terminal_service_method_telescope(
-        2u32,
-        1u64,
-        bad_generic_calling,
-        @id_lifetimes[0u64..2u64],
-        true,
-        true
-    ) == |record_policy_records_and_signatures|::RECORD_ERR_TERMINAL_TELESCOPE_MISMATCH);
+    ) == |record_signatures|::RECORD_ERR_TERMINAL_TELESCOPE_MISMATCH);
 
     // Representation target & boundary value shape validation.
-    let target_ok: |record_policy_records_and_signatures|::RepresentationTargetSummary = |record_policy_records_and_signatures|::RepresentationTargetSummary {
+    let target_summary: |record_signatures|::RepresentationTargetSummary = |record_signatures|::RepresentationTargetSummary {
         target_profile_code: 0u8,
         pointer_byte_size: 8u32,
         pointer_alignment: 8u32,
         max_scalar_alignment: 16u32
     };
-    assert_true(|record_policy_records_and_signatures|::validate_representation_target_summary(target_ok) == |record_policy_records_and_signatures|::RECORD_VALID_OK);
-    let hfa_ok: |record_policy_records_and_signatures|::BoundaryValueShapeRecord = |record_policy_records_and_signatures|::BoundaryValueShapeRecord {
-        value_class: |record_policy_records_and_signatures|::VALUE_CLASS_HOMOGENEOUS_FLOAT_AGGREGATE,
-        hfa_member_count: 4u8,
-        sysv_first_class: 0u8,
-        sysv_second_class: 0u8,
-        byte_size: 16u32,
-        alignment: 4u16
-    };
-    assert_true(|record_policy_records_and_signatures|::validate_boundary_value_shape(hfa_ok) == |record_policy_records_and_signatures|::RECORD_VALID_OK);
-    let hfa_bad: |record_policy_records_and_signatures|::BoundaryValueShapeRecord = |record_policy_records_and_signatures|::BoundaryValueShapeRecord {
-        value_class: |record_policy_records_and_signatures|::VALUE_CLASS_HOMOGENEOUS_FLOAT_AGGREGATE,
-        hfa_member_count: 5u8,
-        sysv_first_class: 0u8,
-        sysv_second_class: 0u8,
-        byte_size: 20u32,
-        alignment: 4u16
-    };
-    assert_true(|record_policy_records_and_signatures|::validate_boundary_value_shape(hfa_bad) == |record_policy_records_and_signatures|::RECORD_ERR_INVALID_TARGET_ALIGNMENT);
+    assert_true(|record_signatures|::validate_representation_target_summary(target_summary) == |record_signatures|::RECORD_VALID_OK);
+    assert_true(|record_signatures|::validate_boundary_value_shape(make_hfa_boundary_value_shape(4u8, 16u32)) == |record_signatures|::RECORD_VALID_OK);
+    assert_true(|record_signatures|::validate_boundary_value_shape(make_hfa_boundary_value_shape(5u8, 20u32)) == |record_signatures|::RECORD_ERR_INVALID_TARGET_ALIGNMENT);
 }
 
 public machine test_wired_review_evidence_subpackages()
     satisfies EvidenceExtraTests::run
     crashes? Trap
 {
-    // 1. calling-and-signatures
-    let uniq_keys: [u64; 3] = [1u64, 5u64, 9u64];
-    let dup_keys: [u64; 3] = [1u64, 5u64, 5u64];
-    assert_true(|evidence|::ev_keys_unique_u64(@uniq_keys[..]));
-    assert_true(!|evidence|::ev_keys_unique_u64(@dup_keys[..]));
+    let unique_keys: [u64; 3] = [1u64, 5u64, 9u64];
+    let duplicate_keys: [u64; 3] = [1u64, 5u64, 5u64];
+    assert_true(|evidence|::ev_keys_unique_u64(@unique_keys[..]));
+    assert_true(!|evidence|::ev_keys_unique_u64(@duplicate_keys[..]));
 
-    // 2. membership-and-acceptance
     assert_true(|evidence|::ev_parse_canonical_u32_ordinal("42"));
     assert_true(!|evidence|::ev_parse_canonical_u32_ordinal("042"));
 
-    // 3. recovery-framing
     assert_true(|evidence|::ev_bound_max_depth(64u64) == 64u64);
     assert_true(|evidence|::ev_bound_max_depth(512u64) == 128u64);
 
-    // 4. rows-and-text
     assert_true(|evidence|::ev_is_valid_row_kind_tag(0u8));
     assert_true(!|evidence|::ev_is_valid_row_kind_tag(255u8));
 
-    // 5. encoding/baseline_and_domain_encoding
-    mutable base_out: [u8; 4];
-    assert_true(|evidence|::ev_enc_baseline_slice_push_u8_ok(4u64, @mutable base_out[..], 7u8));
-    assert_true(!|evidence|::ev_enc_baseline_slice_push_u8_ok(0u64, @mutable base_out[..], 7u8));
+    mutable baseline_output: [u8; 4];
+    assert_true(|evidence|::ev_enc_baseline_slice_push_u8_ok(4u64, @mutable baseline_output[..], 7u8));
+    assert_true(!|evidence|::ev_enc_baseline_slice_push_u8_ok(0u64, @mutable baseline_output[..], 7u8));
 
-    // 6. encoding/encoder_and_declarations
-    mutable decl_out: [u8; 4];
-    assert_true(|evidence|::ev_enc_decl_slice_append_byte_ok(4u64, @mutable decl_out[..], 9u8));
-    assert_true(!|evidence|::ev_enc_decl_slice_append_byte_ok(0u64, @mutable decl_out[..], 9u8));
+    mutable declaration_output: [u8; 4];
+    assert_true(|evidence|::ev_enc_decl_slice_append_byte_ok(4u64, @mutable declaration_output[..], 9u8));
+    assert_true(!|evidence|::ev_enc_decl_slice_append_byte_ok(0u64, @mutable declaration_output[..], 9u8));
 
-    // 7. encoding/framing_and_permission_acceptance
     assert_true(|evidence|::ev_enc_frame_reader_finish_ok(0u64, 16u64));
     assert_true(!|evidence|::ev_enc_frame_reader_finish_ok(4u64, 16u64));
 
-    // 8. encoding/policy_rows_encoding
     assert_true(|evidence|::ev_enc_policy_row_kind_valid(0u8));
     assert_true(!|evidence|::ev_enc_policy_row_kind_valid(255u8));
 
-    // 9. recovery/clauses_and_external
-    let rec_buffer: [u8; 2] = [0u8, 0u8];
-    assert_true(|evidence|::ev_rec_clauses_slice_cursor_finish_ok(@rec_buffer[0u64..0u64], 0u64));
-    assert_true(!|evidence|::ev_rec_clauses_slice_cursor_finish_ok(@rec_buffer[..], 0u64));
+    let recovery_buffer: [u8; 2] = [0u8, 0u8];
+    assert_true(|evidence|::ev_rec_clauses_slice_cursor_finish_ok(@recovery_buffer[0u64..0u64], 0u64));
+    assert_true(!|evidence|::ev_rec_clauses_slice_cursor_finish_ok(@recovery_buffer[..], 0u64));
 
-    // 10. recovery/terminal_and_physical_calling
-    assert_true(|evidence|::ev_rec_terminal_slice_cursor_finish_ok(@rec_buffer[0u64..0u64], 0u64));
-    assert_true(!|evidence|::ev_rec_terminal_slice_cursor_finish_ok(@rec_buffer[..], 0u64));
+    assert_true(|evidence|::ev_rec_terminal_slice_cursor_finish_ok(@recovery_buffer[0u64..0u64], 0u64));
+    assert_true(!|evidence|::ev_rec_terminal_slice_cursor_finish_ok(@recovery_buffer[..], 0u64));
 
-    // 11. recovery/text_recovery_and_external_validation
     assert_true(|evidence|::ev_rec_text_hex_nibble(48u8) == 0u8);
     assert_true(|evidence|::ev_rec_text_hex_nibble(97u8) == 10u8);
     assert_true(|evidence|::ev_rec_text_hex_nibble(122u8) > 15u8);
 
-    // 12. validation/baseline-and-external-checks (version 81 valid)
     assert_true(|evidence|::ev_val_baseline_headers_ok(10u64, 10u64, 81u16));
     assert_true(!|evidence|::ev_val_baseline_headers_ok(10u64, 11u64, 81u16));
     assert_true(!|evidence|::ev_val_baseline_headers_ok(10u64, 10u64, 80u16));
 
-    // 13. validation/baseline_inventory_and_data_validation
-    let cb_ordinals: [u32; 2] = [0u32, 2u32];
-    let cb_empty: [u32; 0] = [];
-    mutable cb_out: [u64; 2];
-    assert_true(|evidence|::ev_val_inventory_omitted_callback_count(@cb_ordinals[..], @mutable cb_out[..]) == 2u64);
-    assert_true(|evidence|::ev_val_inventory_omitted_callback_count(@cb_empty[..], @mutable cb_out[..]) == 0u64);
+    let callback_ordinals: [u32; 2] = [0u32, 2u32];
+    let empty_ordinals: [u32; 0] = [];
+    mutable callback_output: [u64; 2];
+    assert_true(|evidence|::ev_val_inventory_omitted_callback_count(@callback_ordinals[..], @mutable callback_output[..]) == 2u64);
+    assert_true(|evidence|::ev_val_inventory_omitted_callback_count(@empty_ordinals[..], @mutable callback_output[..]) == 0u64);
 
-    // 14. validation/provider-and-calling-checks
-    let norm_part: [u32; 3] = [0u32, 1u32, 1u32];
-    let bad_part: [u32; 3] = [0u32, 2u32, 1u32];
-    assert_true(|evidence|::ev_val_provider_normalized_lifetime_partition(@norm_part[..], 3u64));
-    assert_true(!|evidence|::ev_val_provider_normalized_lifetime_partition(@bad_part[..], 3u64));
+    let normalized_partition: [u32; 3] = [0u32, 1u32, 1u32];
+    let invalid_partition: [u32; 3] = [0u32, 2u32, 1u32];
+    assert_true(|evidence|::ev_val_provider_normalized_lifetime_partition(@normalized_partition[..], 3u64));
+    assert_true(!|evidence|::ev_val_provider_normalized_lifetime_partition(@invalid_partition[..], 3u64));
 
-    // 15. validation/public-and-signature-checks
-    let pub_arguments_ok: [u32; 3] = [5u32, 8u32, 8u32];
-    let pub_arguments_bad: [u32; 3] = [5u32, 8u32, 9u32];
-    assert_true(|evidence|::ev_val_public_matches_lifetime_partition(@pub_arguments_ok[..], @norm_part[..], 3u64));
-    assert_true(!|evidence|::ev_val_public_matches_lifetime_partition(@pub_arguments_bad[..], @norm_part[..], 3u64));
+    let matching_arguments: [u32; 3] = [5u32, 8u32, 8u32];
+    let mismatched_arguments: [u32; 3] = [5u32, 8u32, 9u32];
+    assert_true(|evidence|::ev_val_public_matches_lifetime_partition(@matching_arguments[..], @normalized_partition[..], 3u64));
+    assert_true(!|evidence|::ev_val_public_matches_lifetime_partition(@mismatched_arguments[..], @normalized_partition[..], 3u64));
 
-    // 16. validation/representation-and-terminal-checks (PROFILE_CROSS_PLATFORM_CLI=0)
     assert_true(|evidence|::ev_val_representation_target_ok(0u8, 8u16, 8u16));
     assert_true(!|evidence|::ev_val_representation_target_ok(0u8, 8u16, 3u16));
 
-    // 17. validation/shapes_and_policy_validation
-    let sub_u32: [u32; 2] = [2u32, 7u32];
-    let sup_u32: [u32; 4] = [1u32, 2u32, 5u32, 7u32];
-    let bad_sub: [u32; 2] = [2u32, 6u32];
-    assert_true(|evidence|::ev_val_shapes_sorted_subset_u32(@sub_u32[..], @sup_u32[..]));
-    assert_true(!|evidence|::ev_val_shapes_sorted_subset_u32(@bad_sub[..], @sup_u32[..]));
+    let valid_subset: [u32; 2] = [2u32, 7u32];
+    let superset: [u32; 4] = [1u32, 2u32, 5u32, 7u32];
+    let invalid_subset: [u32; 2] = [2u32, 6u32];
+    assert_true(|evidence|::ev_val_shapes_sorted_subset_u32(@valid_subset[..], @superset[..]));
+    assert_true(!|evidence|::ev_val_shapes_sorted_subset_u32(@invalid_subset[..], @superset[..]));
 
-    // 18. validation/signature_and_declaration_validation
-    assert_true(|evidence|::ev_val_sig_matches_lifetime_partition(@pub_arguments_ok[..], @norm_part[..]));
-    assert_true(!|evidence|::ev_val_sig_matches_lifetime_partition(@pub_arguments_bad[..], @norm_part[..]));
+    assert_true(|evidence|::ev_val_sig_matches_lifetime_partition(@matching_arguments[..], @normalized_partition[..]));
+    assert_true(!|evidence|::ev_val_sig_matches_lifetime_partition(@mismatched_arguments[..], @normalized_partition[..]));
 }
 
 public machine test_wired_all_direct_review_evidence_modules()
@@ -1065,12 +1117,12 @@ public machine test_wired_all_direct_review_evidence_modules()
 {
     assert_true(|evidence|::ev_dir_is_power_of_two_u64(16u64));
     assert_true(!|evidence|::ev_dir_is_power_of_two_u64(12u64));
-    let writer: |encode_callable_and_calling|::PolicyBinaryWriter = |evidence|::ev_dir_writer_new(64u64, 8u64);
+    let writer: |encode_calling|::PolicyBinaryWriter = |evidence|::ev_dir_writer_new(64u64, 8u64);
     assert_true(writer.byte_offset == 0u64);
     assert_true(|evidence|::ev_dir_selected_provider_policy_magic().length > 0u64);
-    let rinit: |framing_and_operator_policy|::ReaderInitResult = |evidence|::ev_dir_policy_reader_init(
+    let reader_initialized: |framing|::ReaderInitResult = |evidence|::ev_dir_policy_reader_init(
         8u64,
-        |framing_and_operator_policy|::PolicyRecoveryLimits {
+        |framing|::PolicyRecoveryLimits {
             maximum_bytes: 64u64,
             maximum_field_bytes: 32u64,
             maximum_sequence_elements: 16u64,
@@ -1078,28 +1130,27 @@ public machine test_wired_all_direct_review_evidence_modules()
             maximum_depth: 8u64
         }
     );
-    assert_true(rinit.status == |framing_and_operator_policy|::REC_OK);
+    assert_true(reader_initialized.status == |framing|::REC_OK);
     assert_true(|evidence|::ev_dir_row_kind_requires_runtime_consent(|policy_rows|::ROW_KIND_TERMINAL_PERMISSION));
     assert_true(!|evidence|::ev_dir_row_kind_requires_runtime_consent(|policy_rows|::ROW_KIND_HEADER));
-    assert_true(|evidence|::ev_dir_primitive_is_integer(|record_contracts_and_expressions|::PRIMITIVE_U64));
-    assert_true(!|evidence|::ev_dir_primitive_is_integer(|record_contracts_and_expressions|::PRIMITIVE_BOOL));
+    assert_true(|evidence|::ev_dir_primitive_is_integer(|record_contracts|::PRIMITIVE_U64));
+    assert_true(!|evidence|::ev_dir_primitive_is_integer(|record_contracts|::PRIMITIVE_BOOL));
     assert_true(|evidence|::ev_dir_is_power_of_two_u32(8u32));
     assert_true(!|evidence|::ev_dir_is_power_of_two_u32(6u32));
-    let valid_lbl: [u8; 3] = [97u8, 98u8, 99u8];
-    let empty_lbl: [u8; 0] = [];
-    assert_true(|evidence|::ev_dir_label_is_valid(@valid_lbl[..]));
-    assert_true(!|evidence|::ev_dir_label_is_valid(@empty_lbl[..]));
-    let limit: |reader|::PackagePolicyRecoveryLimits = |evidence|::ev_dir_recovery_limits_default();
-    let rec_init: |reader|::ReaderInitResult = |reader|::reader_init(33u64, limit);
-    mutable rr: |reader|::PolicyRecoveryReader = rec_init.reader;
+    let valid_label: [u8; 3] = [97u8, 98u8, 99u8];
+    let empty_label: [u8; 0] = [];
+    assert_true(|evidence|::ev_dir_label_is_valid(@valid_label[..]));
+    assert_true(!|evidence|::ev_dir_label_is_valid(@empty_label[..]));
+    let limits: |recovery_reader|::PackagePolicyRecoveryLimits = |evidence|::ev_dir_recovery_limits_default();
+    mutable owner_reader: |recovery_reader|::PolicyRecoveryReader = init_recovery_reader(33u64, limits);
     mutable owner_bytes: [u8; 33];
-    owner_bytes[0u64] = |encode_callable_and_calling|::NOMINAL_OWNER_PACKAGE;
-    let dec_owner: |recovery_calling_and_clauses|::DecodedNominalIdentity = |evidence|::ev_dir_recover_nominal_owner(@mutable rr, @owner_bytes[..]);
-    assert_true(dec_owner.status == |reader|::REC_OK && dec_owner.identity.owner_kind == |encode_callable_and_calling|::NOMINAL_OWNER_PACKAGE);
-    assert_true(|evidence|::ev_dir_component_envelope_magic(|recovery_policy_components|::COMPONENT_BASELINE).length > 0u64);
-    let pool: [u64; 3] = [10u64, 20u64, 30u64];
-    assert_true(|evidence|::ev_dir_binary_search_u64_slice(@pool[..], 0u64, 3u64, 20u64));
-    assert_true(!|evidence|::ev_dir_binary_search_u64_slice(@pool[..], 0u64, 3u64, 25u64));
+    owner_bytes[0u64] = |encode_calling|::NOMINAL_OWNER_PACKAGE;
+    let decoded_owner: |recovery_clauses|::DecodedNominalIdentity = |evidence|::ev_dir_recover_nominal_owner(@mutable owner_reader, @owner_bytes[..]);
+    assert_true(decoded_owner.status == |recovery_reader|::REC_OK && decoded_owner.identity.owner_kind == |encode_calling|::NOMINAL_OWNER_PACKAGE);
+    assert_true(|evidence|::ev_dir_component_envelope_magic(|recovery_components|::COMPONENT_BASELINE).length > 0u64);
+    let sorted_pool: [u64; 3] = [10u64, 20u64, 30u64];
+    assert_true(|evidence|::ev_dir_binary_search_u64_slice(@sorted_pool[..], 0u64, 3u64, 20u64));
+    assert_true(!|evidence|::ev_dir_binary_search_u64_slice(@sorted_pool[..], 0u64, 3u64, 25u64));
     let key_pool: [u8; 3] = [107u8, 101u8, 121u8];
     let row: |policy_rows|::PackagePolicyRow = |policy_rows|::PackagePolicyRow {
         key_bytes: |policy_rows|::TextRange { start: 0u64, len: 3u64 },
@@ -1108,82 +1159,13 @@ public machine test_wired_all_direct_review_evidence_modules()
         initial_requires_decision: true,
         audit_recommended_when_present: false
     };
-    let accumulator: |permission_acceptance|::AcceptedEntryResult = |evidence|::ev_dir_policy_row_accepted_entry(row, @key_pool[..]);
-    assert_true(accumulator.valid);
+    let accepted_entry: |acceptance|::AcceptedEntryResult = |evidence|::ev_dir_policy_row_accepted_entry(row, @key_pool[..]);
+    assert_true(accepted_entry.valid);
     assert_true(|evidence|::ev_dir_matches_owner(0u8, 42u64, true, 42u64));
     assert_true(!|evidence|::ev_dir_matches_owner(0u8, 42u64, true, 43u64));
-    let guards: [|public_and_callable_validation|::CrashGuardSummary; 1] = [|public_and_callable_validation|::CrashGuardSummary { kind: |public_and_callable_validation|::CRASH_GUARD_TRUTH, expr_order_key: 0u64 }];
+    let guards: [|public_validation|::CrashGuardSummary; 1] = [|public_validation|::CrashGuardSummary { kind: |public_validation|::CRASH_GUARD_TRUTH, expr_order_key: 0u64 }];
     assert_true(|evidence|::ev_dir_crash_guards_contain_truth(@guards[..], 0u64, 1u64));
     assert_true(!|evidence|::ev_dir_crash_guards_contain_truth(@guards[..], 0u64, 0u64));
-}
-
-machine init_deep_scalar_dag_loop(
-    nodes: @mutable [|record_contracts_and_expressions|::StructuralScalarNode],
-    index: u64
-)
-    requires index <= nodes.length
-    terminates by nodes.length - index
-{
-    match (index >= nodes.length) {
-        true -> {},
-        false -> {
-            let is_leaf: bool8 = index + 1u64 == nodes.length;
-            let next_index: u64 = match is_leaf {
-                true -> 0u64,
-                false -> index + 1u64
-            };
-            nodes[index] = |record_contracts_and_expressions|::StructuralScalarNode {
-                node_kind: match is_leaf {
-                    true -> |record_contracts_and_expressions|::STRUCT_SCALAR_PARAMETER,
-                    false -> |record_contracts_and_expressions|::STRUCT_SCALAR_INTEGER_BINARY
-                },
-                primitive_type: |record_contracts_and_expressions|::PRIMITIVE_U64,
-                binary_kind: |record_contracts_and_expressions|::INT_BIN_EXACT_ADD,
-                parameter_position: 0u64,
-                text_length: 0u64,
-                range_min_length: 0u64,
-                range_max_length: 0u64,
-                left_index: next_index,
-                right_index: next_index,
-                path_start: 0u64,
-                path_length: 0u64
-            };
-            init_deep_scalar_dag_loop(nodes, index + 1u64)
-        }
-    };
-}
-
-machine init_deep_bool_dag_loop(
-    nodes: @mutable [|record_contracts_and_expressions|::StructuralBooleanNode],
-    index: u64
-)
-    requires index <= nodes.length
-    terminates by nodes.length - index
-{
-    match (index >= nodes.length) {
-        true -> {},
-        false -> {
-            let is_leaf: bool8 = index + 1u64 == nodes.length;
-            let next_index: u64 = match is_leaf {
-                true -> 0u64,
-                false -> index + 1u64
-            };
-            nodes[index] = |record_contracts_and_expressions|::StructuralBooleanNode {
-                node_kind: match is_leaf {
-                    true -> |record_contracts_and_expressions|::STRUCT_BOOL_CONSTANT,
-                    false -> |record_contracts_and_expressions|::STRUCT_BOOL_AND
-                },
-                primitive_type: 0u8,
-                parameter_position: 0u64,
-                case_length: 0u64,
-                left_index: next_index,
-                right_index: next_index,
-                path_start: 0u64,
-                path_length: 0u64
-            };
-            init_deep_bool_dag_loop(nodes, index + 1u64)
-        }
-    };
 }
 
 public machine test_structural_scalar_and_boolean_with_scratch_exceeds_512_step_cap()
@@ -1191,242 +1173,141 @@ public machine test_structural_scalar_and_boolean_with_scratch_exceeds_512_step_
     crashes? Trap
 {
     // Depth-10 binary DAG visits 2047 nodes (> 512 legacy budget) while staying well under STRUCTURAL_NESTING_DEPTH_LIMIT (128).
-    mutable scalars: [|record_contracts_and_expressions|::StructuralScalarNode; 11];
+    mutable scalars: [|record_contracts|::StructuralScalarNode; 11];
     init_deep_scalar_dag_loop(@mutable scalars[..], 0u64);
-    let empty_segs: [|record_contracts_and_expressions|::StructuralPathSegmentRecord; 0] = [];
+    let empty_segments: [|record_contracts|::StructuralPathSegmentRecord; 0] = [];
 
-    mutable s_nodes: [u64; 16];
-    mutable s_depths: [u64; 16];
-    assert_true(|evidence|::ev_dir_validate_structural_scalar_with_scratch(
-        @scalars[..],
-        @empty_segs[..],
-        0u64,
-        1u64,
-        0u64,
-        @mutable s_nodes[..],
-        @mutable s_depths[..],
-        4096u64
-    ) == |record_contracts_and_expressions|::STRUCT_VALID_OK);
-    // Undersized step budget (512 < 2047), undersized stack (5 < 11), and empty scratch fail closed.
-    assert_true(|evidence|::ev_dir_validate_structural_scalar_with_scratch(
-        @scalars[..],
-        @empty_segs[..],
-        0u64,
-        1u64,
-        0u64,
-        @mutable s_nodes[..],
-        @mutable s_depths[..],
-        512u64
-    ) == |record_contracts_and_expressions|::STRUCT_ERR_NESTING_LIMIT);
+    mutable scalar_nodes: [u64; 16];
+    mutable scalar_depths: [u64; 16];
     mutable short_nodes: [u64; 5];
     mutable short_depths: [u64; 5];
+    mutable empty_scratch: [u64; 0];
     assert_true(|evidence|::ev_dir_validate_structural_scalar_with_scratch(
         @scalars[..],
-        @empty_segs[..],
+        @empty_segments[..],
+        0u64,
+        1u64,
+        0u64,
+        @mutable scalar_nodes[..],
+        @mutable scalar_depths[..],
+        4096u64
+    ) == |record_contracts|::STRUCT_VALID_OK);
+    assert_true(|evidence|::ev_dir_validate_structural_scalar_with_scratch(
+        @scalars[..],
+        @empty_segments[..],
+        0u64,
+        1u64,
+        0u64,
+        @mutable scalar_nodes[..],
+        @mutable scalar_depths[..],
+        512u64
+    ) == |record_contracts|::STRUCT_ERR_NESTING_LIMIT);
+    assert_true(|evidence|::ev_dir_validate_structural_scalar_with_scratch(
+        @scalars[..],
+        @empty_segments[..],
         0u64,
         1u64,
         0u64,
         @mutable short_nodes[..],
         @mutable short_depths[..],
         4096u64
-    ) == |record_contracts_and_expressions|::STRUCT_ERR_NESTING_LIMIT);
-    mutable empty_u64: [u64; 0];
+    ) == |record_contracts|::STRUCT_ERR_NESTING_LIMIT);
     assert_true(|evidence|::ev_dir_validate_structural_scalar_with_scratch(
         @scalars[..],
-        @empty_segs[..],
+        @empty_segments[..],
         0u64,
         1u64,
         0u64,
-        @mutable empty_u64[..],
-        @mutable s_depths[..],
+        @mutable empty_scratch[..],
+        @mutable scalar_depths[..],
         4096u64
-    ) == |record_contracts_and_expressions|::STRUCT_ERR_NESTING_LIMIT);
+    ) == |record_contracts|::STRUCT_ERR_NESTING_LIMIT);
 
     // Boolean depth-10 binary DAG (2047 steps) plus an integer comparison over the 2047-step scalar DAG.
-    mutable bools: [|record_contracts_and_expressions|::StructuralBooleanNode; 12];
-    init_deep_bool_dag_loop(@mutable bools[0..11], 0u64);
-    bools[11u64] = |record_contracts_and_expressions|::StructuralBooleanNode {
-        node_kind: |record_contracts_and_expressions|::STRUCT_BOOL_INT_CMP,
-        primitive_type: 0u8,
-        parameter_position: 0u64,
-        case_length: 0u64,
-        left_index: 0u64,
-        right_index: 0u64,
-        path_start: 0u64,
-        path_length: 0u64
-    };
-    mutable b_nodes: [u64; 16];
-    mutable b_depths: [u64; 16];
+    mutable booleans: [|record_contracts|::StructuralBooleanNode; 12];
+    init_deep_bool_dag_loop(@mutable booleans[0..11], 0u64);
+    booleans[11u64] = make_structural_boolean(|record_contracts|::STRUCT_BOOL_INT_CMP, 0u64, 0u64, 0u64);
+    mutable boolean_nodes: [u64; 16];
+    mutable boolean_depths: [u64; 16];
     assert_true(|evidence|::ev_dir_validate_structural_boolean_with_scratch(
-        @bools[..],
+        @booleans[..],
         @scalars[..],
-        @empty_segs[..],
+        @empty_segments[..],
         0u64,
         1u64,
         0u64,
-        @mutable b_nodes[..],
-        @mutable b_depths[..],
-        @mutable s_nodes[..],
-        @mutable s_depths[..],
+        @mutable boolean_nodes[..],
+        @mutable boolean_depths[..],
+        @mutable scalar_nodes[..],
+        @mutable scalar_depths[..],
         4096u64,
         4096u64
-    ) == |record_contracts_and_expressions|::STRUCT_VALID_OK);
+    ) == |record_contracts|::STRUCT_VALID_OK);
     assert_true(|evidence|::ev_dir_validate_structural_boolean_with_scratch(
-        @bools[..],
+        @booleans[..],
         @scalars[..],
-        @empty_segs[..],
+        @empty_segments[..],
         11u64,
         1u64,
         0u64,
-        @mutable b_nodes[..],
-        @mutable b_depths[..],
-        @mutable s_nodes[..],
-        @mutable s_depths[..],
+        @mutable boolean_nodes[..],
+        @mutable boolean_depths[..],
+        @mutable scalar_nodes[..],
+        @mutable scalar_depths[..],
         64u64,
         4096u64
-    ) == |record_contracts_and_expressions|::STRUCT_VALID_OK);
-    // Undersized step budgets (512 < 2047) and empty bool/scalar scratch fail closed.
+    ) == |record_contracts|::STRUCT_VALID_OK);
     assert_true(|evidence|::ev_dir_validate_structural_boolean_with_scratch(
-        @bools[..],
+        @booleans[..],
         @scalars[..],
-        @empty_segs[..],
+        @empty_segments[..],
         0u64,
         1u64,
         0u64,
-        @mutable b_nodes[..],
-        @mutable b_depths[..],
-        @mutable s_nodes[..],
-        @mutable s_depths[..],
+        @mutable boolean_nodes[..],
+        @mutable boolean_depths[..],
+        @mutable scalar_nodes[..],
+        @mutable scalar_depths[..],
         512u64,
         512u64
-    ) == |record_contracts_and_expressions|::STRUCT_ERR_NESTING_LIMIT);
+    ) == |record_contracts|::STRUCT_ERR_NESTING_LIMIT);
     assert_true(|evidence|::ev_dir_validate_structural_boolean_with_scratch(
-        @bools[..],
+        @booleans[..],
         @scalars[..],
-        @empty_segs[..],
+        @empty_segments[..],
         11u64,
         1u64,
         0u64,
-        @mutable b_nodes[..],
-        @mutable b_depths[..],
-        @mutable s_nodes[..],
-        @mutable s_depths[..],
+        @mutable boolean_nodes[..],
+        @mutable boolean_depths[..],
+        @mutable scalar_nodes[..],
+        @mutable scalar_depths[..],
         512u64,
         512u64
-    ) == |record_contracts_and_expressions|::STRUCT_ERR_NESTING_LIMIT);
+    ) == |record_contracts|::STRUCT_ERR_NESTING_LIMIT);
     assert_true(|evidence|::ev_dir_validate_structural_boolean_with_scratch(
-        @bools[..],
+        @booleans[..],
         @scalars[..],
-        @empty_segs[..],
+        @empty_segments[..],
         11u64,
         1u64,
         0u64,
-        @mutable b_nodes[..],
-        @mutable b_depths[..],
-        @mutable empty_u64[..],
-        @mutable s_depths[..],
+        @mutable boolean_nodes[..],
+        @mutable boolean_depths[..],
+        @mutable empty_scratch[..],
+        @mutable scalar_depths[..],
         64u64,
         4096u64
-    ) == |record_contracts_and_expressions|::STRUCT_ERR_NESTING_LIMIT);
+    ) == |record_contracts|::STRUCT_ERR_NESTING_LIMIT);
 
     // Raw-slice writer facade: positive append and overflow fail-closed check.
-    mutable raw_writer: |encode_callable_and_calling|::PolicyBinaryWriter = |evidence|::ev_dir_writer_new(8u64, 4u64);
-    mutable raw_out: [u8; 8];
-    let chunk4: [u8; 4] = [0x41u8, 0x42u8, 0x43u8, 0x44u8];
-    assert_true(|evidence|::ev_dir_writer_push_raw_slice(@mutable raw_writer, @mutable raw_out[..], @chunk4[..]) == |encode_callable_and_calling|::ENCODE_STATUS_OK);
-    assert_true(raw_writer.byte_offset == 4u64 && raw_out[0u64] == 0x41u8 && raw_out[3u64] == 0x44u8);
-    let chunk5: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
-    assert_true(|evidence|::ev_dir_writer_push_raw_slice(@mutable raw_writer, @mutable raw_out[..], @chunk5[..]) == |encode_callable_and_calling|::ENCODE_STATUS_BUFFER_FULL);
-}
-
-machine init_car_shapes_and_fields_loop(
-    shapes: @mutable [|calling_and_representation|::BoundaryShape],
-    fields: @mutable [|calling_and_representation|::BoundaryShapeField],
-    index: u64
-)
-    requires shapes.length == 300u64 && fields.length == 280u64 && index <= 299u64
-    terminates by 299u64 - index
-{
-    match index < 299u64 {
-        false -> {},
-        true -> {
-            shapes[index] = |calling_and_representation|::BoundaryShape {
-                class: |calling_and_representation|::SHAPE_INTEGER,
-                byte_size: 2u16,
-                alignment: 2u16,
-                child_or_first_field: 0u16,
-                length_or_field_count: 0u16
-            };
-            match index < 280u64 {
-                true -> {
-                    // Store fields in reverse byte-offset order to exercise heapsort on 280 intervals (> 256).
-                    let rev_off: u16 = ((279u64 - index) * 2u64) as u16;
-                    fields[index] = |calling_and_representation|::BoundaryShapeField { shape: index as u16, byte_offset: rev_off };
-                },
-                false -> {}
-            };
-            init_car_shapes_and_fields_loop(shapes, fields, index + 1u64)
-        }
-    };
-}
-
-machine init_car_formals_and_params_loop(
-    formals: @mutable [|calling_and_representation|::SemanticFormalSummary],
-    parameters: @mutable [|calling_and_representation|::NativeParamSummary],
-    dirty_counts: @mutable [u16],
-    index: u64
-)
-    requires formals.length == 280u64 && parameters.length == 279u64 && dirty_counts.length == 280u64 && index <= 280u64
-    terminates by 280u64 - index
-{
-    match index < 280u64 {
-        false -> {},
-        true -> {
-            let handle: u64 = 1000u64 + index;
-            formals[index] = |calling_and_representation|::SemanticFormalSummary { shape_root: index as u16, name_hash: handle };
-            dirty_counts[index] = 99u16;
-            // Formal 279 is dispatch-only; formals 0..278 map 1:1 to native params in reverse order.
-            match index < 279u64 {
-                true -> {
-                    let rev: u64 = 278u64 - index;
-                    parameters[rev] = |calling_and_representation|::NativeParamSummary {
-                        name_hash: handle,
-                        formal_or_binder_index: index as u32,
-                        physical_byte_size: 2u32,
-                        shape_root: index as u16,
-                        byte_size: 2u16,
-                        alignment: 2u16,
-                        physical_alignment: 2u16,
-                        origin_kind: |calling_and_representation|::NATIVE_ORIGIN_SEMANTIC_FORMAL
-                    };
-                },
-                false -> {}
-            };
-            init_car_formals_and_params_loop(formals, parameters, dirty_counts, index + 1u64)
-        }
-    };
-}
-
-machine init_car_reverse_ranges_loop(
-    ranges: @mutable [|calling_and_representation|::CallbackRange],
-    index: u64
-)
-    requires ranges.length == 300u64 && index <= 300u64
-    terminates by 300u64 - index
-{
-    match index < 300u64 {
-        false -> {},
-        true -> {
-            let rev: u64 = 299u64 - index;
-            let ord: u32 = match rev < 150u64 {
-                true -> 0u32,
-                false -> 1u32
-            };
-            let start: u64 = rev * 8u64;
-            ranges[index] = |calling_and_representation|::CallbackRange { native_ordinal: ord, start: start, end: start + 8u64 };
-            init_car_reverse_ranges_loop(ranges, index + 1u64)
-        }
-    };
+    mutable raw_writer: |encode_calling|::PolicyBinaryWriter = |evidence|::ev_dir_writer_new(8u64, 4u64);
+    mutable raw_output: [u8; 8];
+    let four_byte_chunk: [u8; 4] = [0x41u8, 0x42u8, 0x43u8, 0x44u8];
+    assert_true(|evidence|::ev_dir_writer_push_raw_slice(@mutable raw_writer, @mutable raw_output[..], @four_byte_chunk[..]) == |encode_calling|::ENCODE_STATUS_OK);
+    assert_true(raw_writer.byte_offset == 4u64 && raw_output[0u64] == 0x41u8 && raw_output[3u64] == 0x44u8);
+    let five_byte_chunk: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
+    assert_true(|evidence|::ev_dir_writer_push_raw_slice(@mutable raw_writer, @mutable raw_output[..], @five_byte_chunk[..]) == |encode_calling|::ENCODE_STATUS_BUFFER_FULL);
 }
 
 public machine test_calling_and_representation_unbounded_300_shapes_heapsort_and_fail_closed()
@@ -1434,11 +1315,11 @@ public machine test_calling_and_representation_unbounded_300_shapes_heapsort_and
     crashes? Trap
 {
     // 1. Shape graph with 300 shapes and a 280-field reverse-ordered record (> 256 legacy cap).
-    mutable shapes: [|calling_and_representation|::BoundaryShape; 300];
-    mutable fields: [|calling_and_representation|::BoundaryShapeField; 280];
+    mutable shapes: [|calling|::BoundaryShape; 300];
+    mutable fields: [|calling|::BoundaryShapeField; 280];
     init_car_shapes_and_fields_loop(@mutable shapes[..], @mutable fields[..], 0u64);
-    shapes[299u64] = |calling_and_representation|::BoundaryShape {
-        class: |calling_and_representation|::SHAPE_RECORD,
+    shapes[299u64] = |calling|::BoundaryShape {
+        class: |calling|::SHAPE_RECORD,
         byte_size: 560u16,
         alignment: 2u16,
         child_or_first_field: 0u16,
@@ -1446,7 +1327,7 @@ public machine test_calling_and_representation_unbounded_300_shapes_heapsort_and
     };
     let parameter_roots: [u16; 2] = [0u16, 299u16];
     mutable colors: [u8; 300];
-    mutable occupied: [|calling_and_representation|::ByteSpan; 280];
+    mutable occupied: [|calling|::ByteSpan; 280];
     mutable stack_node: [u16; 300];
     mutable stack_child: [u16; 300];
 
@@ -1460,8 +1341,7 @@ public machine test_calling_and_representation_unbounded_300_shapes_heapsort_and
         @mutable occupied[..],
         @mutable stack_node[..],
         @mutable stack_child[..]
-    ) == |calling_and_representation|::CALL_OK);
-
+    ) == |calling|::CALL_OK);
     // Undersized colors/stack/occupied slices all fail closed.
     assert_true(|evidence|::ev_dir_validate_shape_graph_into(
         @shapes[..],
@@ -1473,7 +1353,7 @@ public machine test_calling_and_representation_unbounded_300_shapes_heapsort_and
         @mutable occupied[..],
         @mutable stack_node[..],
         @mutable stack_child[..]
-    ) == |calling_and_representation|::CALL_ERR_SHAPE_CAPACITY);
+    ) == |calling|::CALL_ERR_SHAPE_CAPACITY);
     assert_true(|evidence|::ev_dir_validate_shape_graph_into(
         @shapes[..],
         @fields[..],
@@ -1484,7 +1364,7 @@ public machine test_calling_and_representation_unbounded_300_shapes_heapsort_and
         @mutable occupied[0u64..279u64],
         @mutable stack_node[..],
         @mutable stack_child[..]
-    ) == |calling_and_representation|::CALL_ERR_SHAPE_CAPACITY);
+    ) == |calling|::CALL_ERR_SHAPE_CAPACITY);
     assert_true(|evidence|::ev_dir_validate_shape_graph_into(
         @shapes[..],
         @fields[..],
@@ -1495,7 +1375,7 @@ public machine test_calling_and_representation_unbounded_300_shapes_heapsort_and
         @mutable occupied[..],
         @mutable stack_node[0u64..299u64],
         @mutable stack_child[..]
-    ) == |calling_and_representation|::CALL_ERR_SHAPE_CAPACITY);
+    ) == |calling|::CALL_ERR_SHAPE_CAPACITY);
 
     // Overlap among 280 reverse-ordered record fields is detected after heapsort.
     fields[140u64].byte_offset = fields[141u64].byte_offset;
@@ -1509,74 +1389,56 @@ public machine test_calling_and_representation_unbounded_300_shapes_heapsort_and
         @mutable occupied[..],
         @mutable stack_node[..],
         @mutable stack_child[..]
-    ) == |calling_and_representation|::CALL_ERR_RECORD_FIELD_OVERLAP);
+    ) == |calling|::CALL_ERR_RECORD_FIELD_OVERLAP);
 
     // 2. Formal correspondence with 280 formals, dirty scratch, and 1 dispatch-only formal.
-    let target: |calling_and_representation|::RepresentationTarget = |calling_and_representation|::RepresentationTarget {
-        profile: |calling_and_representation|::REPR_PROFILE_LINUX_ARM64,
-        architecture: |calling_and_representation|::REPR_ARCH_AARCH64,
-        object_format: |calling_and_representation|::REPR_FMT_ELF,
+    let target: |calling|::RepresentationTarget = |calling|::RepresentationTarget {
+        profile: |calling|::REPR_PROFILE_LINUX_ARM64,
+        architecture: |calling|::REPR_ARCH_AARCH64,
+        object_format: |calling|::REPR_FMT_ELF,
         pointer_size: 8u16,
         pointer_alignment: 8u16
     };
-    mutable formals: [|calling_and_representation|::SemanticFormalSummary; 280];
-    mutable params: [|calling_and_representation|::NativeParamSummary; 279];
+    mutable formals: [|calling|::SemanticFormalSummary; 280];
+    mutable parameters: [|calling|::NativeParamSummary; 279];
     mutable formal_counts: [u16; 280];
-    init_car_formals_and_params_loop(@mutable formals[..], @mutable params[..], @mutable formal_counts[..], 0u64);
+    init_car_formals_and_params_loop(@mutable formals[..], @mutable parameters[..], @mutable formal_counts[..], 0u64);
     assert_true(|evidence|::ev_dir_validate_calling_native_formal_correspondence_into(
         target,
         @shapes[..],
         @formals[..],
-        @params[..],
+        @parameters[..],
         0u64,
         true,
         279u32,
         @mutable formal_counts[..]
-    ) == |calling_and_representation|::CALL_OK);
+    ) == |calling|::CALL_OK);
     assert_true(|evidence|::ev_dir_validate_calling_native_formal_correspondence_into(
         target,
         @shapes[..],
         @formals[..],
-        @params[..],
+        @parameters[..],
         0u64,
         true,
         279u32,
         @mutable formal_counts[0u64..279u64]
-    ) == |calling_and_representation|::CALL_ERR_SHAPE_CAPACITY);
+    ) == |calling|::CALL_ERR_SHAPE_CAPACITY);
 
     // 3. Heapsort disjointness validation on 300 reverse-ordered callback ranges plus overlap detection.
-    mutable ranges: [|calling_and_representation|::CallbackRange; 300];
+    mutable ranges: [|calling|::CallbackRange; 300];
     init_car_reverse_ranges_loop(@mutable ranges[..], 0u64);
-    assert_true(|calling_and_representation|::validate_disjoint_callback_ranges(@mutable ranges[..], 300u64) == |calling_and_representation|::CALL_OK);
+    assert_true(|calling|::validate_disjoint_callback_ranges(@mutable ranges[..], 300u64) == |calling|::CALL_OK);
     assert_true(ranges[0u64].start == 0u64 && ranges[299u64].start == 2392u64);
-    // Already-sorted fast path also succeeds.
-    assert_true(|calling_and_representation|::validate_disjoint_callback_ranges(@mutable ranges[..], 300u64) == |calling_and_representation|::CALL_OK);
-    // Inject overlap on ordinal 0 -> detected cleanly.
+    assert_true(|calling|::validate_disjoint_callback_ranges(@mutable ranges[..], 300u64) == |calling|::CALL_OK);
     ranges[10u64].end = ranges[11u64].end;
-    assert_true(|calling_and_representation|::validate_disjoint_callback_ranges(@mutable ranges[..], 300u64) == |calling_and_representation|::CALL_ERR_CALLBACK_OVERLAP);
-}
-
-machine init_256_borrow_paths_loop(
-    hashes: @mutable [u64],
-    index: u64
-)
-    requires hashes.length == 256u64 && index <= 256u64
-    terminates by 256u64 - index
-{
-    match index < 256u64 {
-        false -> {},
-        true -> {
-            hashes[index] = (255u64 - index) * 5u64 + 1u64;
-            init_256_borrow_paths_loop(hashes, index + 1u64)
-        }
-    };
+    assert_true(|calling|::validate_disjoint_callback_ranges(@mutable ranges[..], 300u64) == |calling|::CALL_ERR_CALLBACK_OVERLAP);
 }
 
 public machine test_trait_requirement_borrow_paths_heapsort_256()
     satisfies EvidenceExtraTests::run
     crashes? Trap
 {
-    let trait_requirement_summary: |public_and_callable_validation|::TraitRequirementSummary = |public_and_callable_validation|::TraitRequirementSummary {
+    let trait_requirement_summary: |public_validation|::TraitRequirementSummary = |public_validation|::TraitRequirementSummary {
         admitted_same_stack_bytes: 0u64,
         parameter_count: 2u64,
         struct_pos_start: 0u64,
@@ -1587,52 +1449,42 @@ public machine test_trait_requirement_borrow_paths_heapsort_256()
         has_service_reach: false,
         has_return_type: true
     };
-    let struct_position: [u32; 1] = [0u32];
-    let origins: [|public_and_callable_validation|::BorrowOriginSummary; 1] = [|public_and_callable_validation|::BorrowOriginSummary { input_count: 1u64, result_path_start: 0u64, result_path_len: 256u64, param_index: 0u32, is_projected: true, has_param_index: false, has_projected_paths: true }];
-    mutable hashes: [u64; 256];
-    mutable scratch: [u64; 256];
-    init_256_borrow_paths_loop(@mutable hashes[..], 0u64);
+    let structural_positions: [u32; 1] = [0u32];
+    let origins: [|public_validation|::BorrowOriginSummary; 1] = [|public_validation|::BorrowOriginSummary { input_count: 1u64, result_path_start: 0u64, result_path_len: 256u64, param_index: 0u32, is_projected: true, has_param_index: false, has_projected_paths: true }];
+    mutable path_hashes: [u64; 256];
+    mutable sort_scratch: [u64; 256];
+    init_256_borrow_paths_loop(@mutable path_hashes[..], 0u64);
 
     // 256 reverse-ordered unique projected borrow result paths pass via heapsort.
-    assert_true(|public_and_callable_validation|::validate_trait_requirement_surface(
+    assert_true(|public_validation|::validate_trait_requirement_surface(
         trait_requirement_summary,
-        @struct_position[..],
+        @structural_positions[..],
         @origins[..],
-        @hashes[..],
-        @mutable scratch[..]
-    ) == |public_and_callable_validation|::PUB_OK);
+        @path_hashes[..],
+        @mutable sort_scratch[..]
+    ) == |public_validation|::PUB_OK);
 
     // Non-adjacent duplicate among 256 reverse-ordered borrow paths fails closed.
-    hashes[255u64] = hashes[0u64];
-    assert_true(|public_and_callable_validation|::validate_trait_requirement_surface(
+    path_hashes[255u64] = path_hashes[0u64];
+    assert_true(|public_validation|::validate_trait_requirement_surface(
         trait_requirement_summary,
-        @struct_position[..],
+        @structural_positions[..],
         @origins[..],
-        @hashes[..],
-        @mutable scratch[..]
-    ) == |public_and_callable_validation|::PUB_ERR_TRAIT_BORROW_ORIGIN_INVALID);
+        @path_hashes[..],
+        @mutable sort_scratch[..]
+    ) == |public_validation|::PUB_ERR_TRAIT_BORROW_ORIGIN_INVALID);
 }
 
 public machine test_validate_structural_path_segments_unknown_kind_fails_closed()
     satisfies EvidenceExtraTests::run
     crashes? Trap
 {
-    let valid_segments: [|record_contracts_and_expressions|::StructuralPathSegmentRecord; 2] = [
-        |record_contracts_and_expressions|::StructuralPathSegmentRecord {
-            segment_kind: |record_contracts_and_expressions|::PATH_SEG_REFERENT,
-            name_length: 0u64,
-            runtime_index_kind: 0u8,
-            runtime_index_position: 0u32
-        },
-        |record_contracts_and_expressions|::StructuralPathSegmentRecord {
-            segment_kind: |record_contracts_and_expressions|::PATH_SEG_FIXED_INDEX,
-            name_length: 0u64,
-            runtime_index_kind: 0u8,
-            runtime_index_position: 0u32
-        }
+    let valid_segments: [|record_contracts|::StructuralPathSegmentRecord; 2] = [
+        make_structural_path_segment(|record_contracts|::PATH_SEG_REFERENT, 0u64, 0u8),
+        make_structural_path_segment(|record_contracts|::PATH_SEG_FIXED_INDEX, 0u64, 0u8)
     ];
-    assert_true(|record_contracts_and_expressions|::validate_structural_path_segments(@valid_segments[..], 0u64, 2u64, 0u64, 0u64) == |record_contracts_and_expressions|::STRUCT_VALID_OK);
+    assert_true(|record_contracts|::validate_structural_path_segments(@valid_segments[..], 0u64, 2u64, 0u64, 0u64) == |record_contracts|::STRUCT_VALID_OK);
 
-    let unknown_segments: [|record_contracts_and_expressions|::StructuralPathSegmentRecord; 1] = [|record_contracts_and_expressions|::StructuralPathSegmentRecord { segment_kind: 99u8, name_length: 0u64, runtime_index_kind: 0u8, runtime_index_position: 0u32 }];
-    assert_true(|record_contracts_and_expressions|::validate_structural_path_segments(@unknown_segments[..], 0u64, 1u64, 0u64, 0u64) == |record_contracts_and_expressions|::STRUCT_ERR_NODE_OUT_OF_BOUNDS);
+    let unknown_segments: [|record_contracts|::StructuralPathSegmentRecord; 1] = [make_structural_path_segment(99u8, 0u64, 0u8)];
+    assert_true(|record_contracts|::validate_structural_path_segments(@unknown_segments[..], 0u64, 1u64, 0u64, 0u64) == |record_contracts|::STRUCT_ERR_NODE_OUT_OF_BOUNDS);
 }
