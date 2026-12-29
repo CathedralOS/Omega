@@ -13,7 +13,7 @@ use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
 use {xtask_shared}/text_list.omg;
 
-public const RATCHET_COUNT: u64 = 5u64;
+public const RATCHET_COUNT: u64 = 6u64;
 
 public machine rust_root(
 ) -> @[u8]
@@ -94,6 +94,7 @@ public data AllRatchetMaps [linear] {
     fail_open_patterns: |dynamic_storage|::CountMap;
     fail_open_silent_drops: |dynamic_storage|::CountMap;
     wildcard_defaults: |dynamic_storage|::CountMap;
+    fixed_capacity: |dynamic_storage|::CountMap;
     performance_fallbacks: |dynamic_storage|::CountMap;
 }
 
@@ -116,6 +117,7 @@ data OmegaFileMeasure [copy] {
     case AllWildcardDefaults;
     case ZeroDefaults;
     case PerformanceFallbacks;
+    case FixedCapacity;
 }
 
 public machine ratchet_baseline_path(
@@ -129,6 +131,7 @@ public machine ratchet_baseline_path(
         2u64 -> "tools/ratchets/fail_open_silent_drops.txt",
         3u64 -> "tools/ratchets/wildcard_defaults.txt",
         4u64 -> "tools/ratchets/performance_fallbacks.txt",
+        5u64 -> "tools/ratchets/fixed_capacity.txt",
         _ -> ""
     }
 }
@@ -144,6 +147,7 @@ public machine ratchet_flag(
         2u64 -> "update-fail-open-silent-drops",
         3u64 -> "update-wildcard-defaults",
         4u64 -> "update-performance-fallbacks",
+        5u64 -> "update-fixed-capacity",
         _ -> ""
     }
 }
@@ -186,6 +190,7 @@ machine ratchet_noun(
         2u64 -> "fail-open silent-drop/is_none_or patterns",
         3u64 -> "wildcard defaults",
         4u64 -> "silent performance-fallback patterns",
+        5u64 -> "fixed-capacity constants",
         _ -> ""
     }
 }
@@ -205,6 +210,7 @@ machine ratchet_advice(
         3u64 -> "Match valid variants explicitly and refuse unsupported input.",
         4u64 ->
             "Performance fallbacks are errors (AGENTS.md): remove scalar/linear slow-path fallbacks, pad SIMD lanes, or fail closed instead of silently running slow.",
+        5u64 -> "Use DynamicBuffer<T> and pass slices to wire and kernel helpers (AGENTS.md).",
         _ -> ""
     }
 }
@@ -225,6 +231,8 @@ machine ratchet_file_header(
             "# Wildcard 0u8 in the Omega compiler, plus 0u8, true, success and empty defaults\n# in the Omega interpreter and Epsilon-written Omega compiler. Counts may only fall.\n",
         4u64 ->
             "# Silent performance-fallback patterns per non-test file in\n# source/**/*.omg, source-rust/subsystems/compiler/, and\n# source-rust/subsystems/interpreter/. Counts may only fall: pad SIMD lanes,\n# fix the owning stage, or fail closed.\n",
+        5u64 ->
+            "# MAX_*, CANONICAL_MAX_* and TIER_* declarations in source/**/*.omg, keyed by file and symbol.\n# Counts may only fall. Use DynamicBuffer for variable-size storage (AGENTS.md).\n",
         _ -> ""
     }
 }
@@ -273,12 +281,14 @@ public machine release_all_ratchet_maps(
         fail_open_patterns,
         fail_open_silent_drops,
         wildcard_defaults,
+        fixed_capacity,
         performance_fallbacks
     } = move maps;
     |dynamic_storage|::count_map_release(move status_phrases);
     |dynamic_storage|::count_map_release(move fail_open_patterns);
     |dynamic_storage|::count_map_release(move fail_open_silent_drops);
     |dynamic_storage|::count_map_release(move wildcard_defaults);
+    |dynamic_storage|::count_map_release(move fixed_capacity);
     |dynamic_storage|::count_map_release(move performance_fallbacks);
 }
 
@@ -295,6 +305,7 @@ public machine counts_for_ratchet<'view>(
         2u64 -> @all_counts.fail_open_silent_drops,
         3u64 -> @all_counts.wildcard_defaults,
         4u64 -> @all_counts.performance_fallbacks,
+        5u64 -> @all_counts.fixed_capacity,
         _ -> {
             crash Trap;
         }
@@ -1607,7 +1618,13 @@ machine scan_measured_directory(
             false -> {
                 let file_path: @[u8] = |text_list|::text_list_at(files, file_index);
                 let relative_path: @[u8] = |dynamic_storage|::strip_repo_prefix(repo_root, file_path);
-                match |hygiene|::is_product_rel_path(relative_path) {
+                let included: bool8 = match selected_measure {
+                    OmegaFileMeasure::FixedCapacity -> true,
+                    OmegaFileMeasure::AllWildcardDefaults -> |hygiene|::is_product_rel_path(relative_path),
+                    OmegaFileMeasure::ZeroDefaults -> |hygiene|::is_product_rel_path(relative_path),
+                    OmegaFileMeasure::PerformanceFallbacks -> |hygiene|::is_product_rel_path(relative_path)
+                };
+                match included {
                     false -> blocks? scan_files(repo_root, files, file_index + 1u64, selected_measure, output_counts),
                     true ->
                         match blocks? read_checked_utf8(file_path) {
@@ -1618,6 +1635,10 @@ machine scan_measured_directory(
                                     OmegaFileMeasure::AllWildcardDefaults ->
                                         count_fail_open_patterns_omega(text) +| count_fail_open_silent_drops_omega(text) +| count_zero_defaults(text),
                                     OmegaFileMeasure::ZeroDefaults -> count_zero_defaults(text),
+                                    OmegaFileMeasure::FixedCapacity -> {
+                                        |fallbacks|::collect_fixed_capacity(text, relative_path, output_counts);
+                                        0u64
+                                    },
                                     OmegaFileMeasure::PerformanceFallbacks -> |fallbacks|::count_performance_fallbacks_omega(text)
                                 };
                                 |byte_buffer|::buffer_release(move contents);
@@ -1745,6 +1766,7 @@ public machine compute_all_ratchet_counts(
         fail_open_patterns: |dynamic_storage|::count_map_create(),
         fail_open_silent_drops: |dynamic_storage|::count_map_create(),
         wildcard_defaults: |dynamic_storage|::count_map_create(),
+        fixed_capacity: |dynamic_storage|::count_map_create(),
         performance_fallbacks: |dynamic_storage|::count_map_create()
     };
     mutable interior_violations: |text_list|::TextList = |text_list|::text_list_create();
@@ -1826,13 +1848,24 @@ public machine compute_all_ratchet_counts(
                                                                     ScanStepOutcome::Failed { error_message } ->
                                                                         ScanStepOutcome::Failed { error_message: move error_message },
                                                                     ScanStepOutcome::Ok ->
-                                                                        blocks? scan_measured_directory(
-                                                                            repo_root,
-                                                                            omega_source_root(),
-                                                                            ".omg",
-                                                                            OmegaFileMeasure::PerformanceFallbacks,
-                                                                            @mutable maps.performance_fallbacks
-                                                                        )
+                                                                        match blocks? scan_measured_directory(
+                                                                                repo_root,
+                                                                                omega_source_root(),
+                                                                                ".omg",
+                                                                                OmegaFileMeasure::PerformanceFallbacks,
+                                                                                @mutable maps.performance_fallbacks
+                                                                            ) {
+                                                                            ScanStepOutcome::Failed { error_message } ->
+                                                                                ScanStepOutcome::Failed { error_message: move error_message },
+                                                                            ScanStepOutcome::Ok ->
+                                                                                blocks? scan_measured_directory(
+                                                                                    repo_root,
+                                                                                    omega_source_root(),
+                                                                                    ".omg",
+                                                                                    OmegaFileMeasure::FixedCapacity,
+                                                                                    @mutable maps.fixed_capacity
+                                                                                )
+                                                                        }
                                                                 }
                                                         }
                                                 }
@@ -2029,6 +2062,17 @@ public machine compute_ratchet_counts(
         2u64 -> blocks? count_fail_open_single(repository_root, true),
         3u64 -> blocks? count_wildcard_defaults_single(repository_root),
         4u64 -> blocks? count_performance_fallbacks_single(repository_root),
+        5u64 -> {
+            mutable counts: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+            let scanned: ScanStepOutcome = blocks? scan_measured_directory(
+                repository_root,
+                omega_source_root(),
+                ".omg",
+                OmegaFileMeasure::FixedCapacity,
+                @mutable counts
+            );
+            finish_single(move scanned, move counts)
+        },
         _ -> SingleRatchetOutcome::Failed {
                 error_message: |byte_buffer|::buffer_from_bytes("unknown count rule")
             }
@@ -2315,6 +2359,26 @@ public machine compute_ratchet_counts(
     }
 }
 
+machine sum_values(
+    map: @|dynamic_storage|::CountMap,
+    entry_index: u64,
+    accumulator: u64
+) -> u64
+    terminates?
+    reaches none
+{
+    let total_entries: u64 = |dynamic_storage|::count_map_count(map);
+    let finished: bool8 = entry_index >= total_entries;
+    let next_accumulator: u64 = match finished {
+        true -> accumulator,
+        false -> accumulator +| |dynamic_storage|::count_map_value_at(map, entry_index)
+    };
+    transition finished {
+        true -> accumulator,
+        false -> sum_values(map, entry_index + 1u64, next_accumulator)
+    }
+}
+
 public machine format_ratchet_file(
     ratchet_index: u64,
     counts: @|dynamic_storage|::CountMap
@@ -2328,6 +2392,14 @@ public machine format_ratchet_file(
     |byte_buffer|::buffer_append_bytes(@mutable formatted, "# Written by `./target/release/xtask check-rules --");
     |byte_buffer|::buffer_append_bytes(@mutable formatted, ratchet_flag(ratchet_index));
     |byte_buffer|::buffer_append_bytes(@mutable formatted, "`.\n");
+    match ratchet_index == 5u64 {
+        true -> {
+            |byte_buffer|::buffer_append_bytes(@mutable formatted, "# Total declarations: ");
+            |byte_buffer|::buffer_append_u64(@mutable formatted, sum_values(counts, 0u64, 0u64));
+            |byte_buffer|::buffer_append_byte(@mutable formatted, 10u8);
+        },
+        false -> {}
+    };
     let sorted_keys: |text_list|::TextList = |dynamic_storage|::count_map_sorted_keys(counts);
     write_rows(counts, @sorted_keys, 0u64, @mutable formatted);
     |text_list|::text_list_release(move sorted_keys);
@@ -2391,26 +2463,6 @@ public machine ratchet_baseline_increase_violations(
             };
         }
     };
-
-    machine sum_values(
-        map: @|dynamic_storage|::CountMap,
-        entry_index: u64,
-        accumulator: u64
-    ) -> u64
-        terminates?
-        reaches none
-    {
-        let total_entries: u64 = |dynamic_storage|::count_map_count(map);
-        let finished: bool8 = entry_index >= total_entries;
-        let next_accumulator: u64 = match finished {
-            true -> accumulator,
-            false -> accumulator +| |dynamic_storage|::count_map_value_at(map, entry_index)
-        };
-        transition finished {
-            true -> accumulator,
-            false -> sum_values(map, entry_index + 1u64, next_accumulator)
-        }
-    }
 
     machine check_head_entries(
         index: u64,
