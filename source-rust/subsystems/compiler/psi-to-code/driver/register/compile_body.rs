@@ -837,7 +837,10 @@ pub(crate) fn stream_physical_body(
     struct DagQueueState {
         critical_ready: BinaryHeap<(usize, Reverse<usize>)>,
         small_leaf_ready: Vec<usize>,
+        #[cfg(not(feature = "dag-bytes"))]
         sources: instruction_selection::streaming::WaveSources,
+        #[cfg(feature = "dag-bytes")]
+        preselected: Box<[Option<instruction_selection::streaming::SelectedFunctionOutput>]>,
         remaining: usize,
         aborted: bool,
     }
@@ -855,10 +858,37 @@ pub(crate) fn stream_physical_body(
     }
     // Reverse so `.pop()` hands out small leaves in cache-friendly ascending `MachineId` order.
     initial_small_leaves.reverse();
+    #[cfg(feature = "dag-bytes")]
+    let (dag_census, dag_preselected) = {
+        let mut raw_sources = selection_session.take_wave_sources();
+        let mut pre_scratch = selection_session
+            .new_worker_scratch()
+            .map_err(map_selection_error)?;
+        let mut preselected = Vec::with_capacity(function_count);
+        let mut initial_functions = Vec::with_capacity(function_count);
+        let mut initial_ranges = Vec::new();
+        for sorted_index in 0..function_count {
+            let source = raw_sources.take(sorted_index);
+            let sel_out = selection_session
+                .select_wave_function(sorted_index, source, &mut pre_scratch)
+                .map_err(map_selection_error)?;
+            if let Some(ranges) = sel_out.selected_value_ranges.as_ref() {
+                initial_ranges.push((sel_out.function.machine, Arc::clone(ranges)));
+            }
+            initial_functions.push(sel_out.function.clone());
+            preselected.push(Some(sel_out));
+        }
+        let initial_plan = opt_session.assemble_dag_bytes_plan(initial_functions, initial_ranges);
+        let census = selected_rewrites::streaming::DagBytesStage::begin(&initial_plan);
+        (census, preselected.into_boxed_slice())
+    };
     let queue_state = Mutex::new(DagQueueState {
         critical_ready: initial_critical,
         small_leaf_ready: initial_small_leaves,
+        #[cfg(not(feature = "dag-bytes"))]
         sources: selection_session.take_wave_sources(),
+        #[cfg(feature = "dag-bytes")]
+        preselected: dag_preselected,
         remaining: function_count,
         aborted: false,
     });
@@ -898,7 +928,11 @@ pub(crate) fn stream_physical_body(
         .map(|(worker_id, (mut scratch, mut results, mut worker_error))| {
             let prefer_critical = worker_id < heavy_worker_slots;
             let mut newly_ready = Vec::new();
+            #[cfg(not(feature = "dag-bytes"))]
             let mut local_batch: Vec<(usize, instruction_selection::streaming::WaveFunctionSource)> =
+                Vec::with_capacity(SMALL_LEAF_BATCH_SIZE);
+            #[cfg(feature = "dag-bytes")]
+            let mut local_batch: Vec<(usize, instruction_selection::streaming::SelectedFunctionOutput)> =
                 Vec::with_capacity(SMALL_LEAF_BATCH_SIZE);
             let mut completed_count = 0usize;
             loop {
@@ -920,13 +954,23 @@ pub(crate) fn stream_physical_body(
                         if guard.aborted || guard.remaining == 0 {
                             break None;
                         }
+                        #[cfg(not(feature = "dag-bytes"))]
+                        let take_item = |guard: &mut DagQueueState, sorted_index: usize| {
+                            guard.sources.take(sorted_index)
+                        };
+                        #[cfg(feature = "dag-bytes")]
+                        let take_item = |guard: &mut DagQueueState, sorted_index: usize| {
+                            guard.preselected[sorted_index]
+                                .take()
+                                .expect("dag-bytes preselected function taken once")
+                        };
                         if prefer_critical {
                             if let Some((_, Reverse(sorted_index))) = guard.critical_ready.pop() {
-                                let source = guard.sources.take(sorted_index);
+                                let source = take_item(&mut guard, sorted_index);
                                 break Some((sorted_index, source));
                             }
                             if let Some(sorted_index) = guard.small_leaf_ready.pop() {
-                                let source = guard.sources.take(sorted_index);
+                                let source = take_item(&mut guard, sorted_index);
                                 break Some((sorted_index, source));
                             }
                         } else {
@@ -938,7 +982,7 @@ pub(crate) fn stream_physical_body(
                                         .small_leaf_ready
                                         .pop()
                                         .expect("small_leaf_ready has remaining items");
-                                    let source = guard.sources.take(sorted_index);
+                                    let source = take_item(&mut guard, sorted_index);
                                     local_batch.push((sorted_index, source));
                                 }
                                 // Reverse so `.pop()` processes in ascending index order.
@@ -946,7 +990,7 @@ pub(crate) fn stream_physical_body(
                                 break local_batch.pop();
                             }
                             if let Some((_, Reverse(sorted_index))) = guard.critical_ready.pop() {
-                                let source = guard.sources.take(sorted_index);
+                                let source = take_item(&mut guard, sorted_index);
                                 break Some((sorted_index, source));
                             }
                         }
@@ -963,6 +1007,7 @@ pub(crate) fn stream_physical_body(
                 let step_result = (|| -> Result<_, BodyEmissionError> {
                     let timings = &scratch.timings;
                     // Stage 04: TargetOperations -> SelectedInstructions (drops LegalizedScalarFunction)
+                    #[cfg(not(feature = "dag-bytes"))]
                     let sel_out = timings
                         .measure_counted(
                             StageMeta::new("Native 04", "TargetOperations", "SelectedInstructions"),
@@ -984,6 +1029,8 @@ pub(crate) fn stream_physical_body(
                             },
                         )
                         .map_err(map_selection_error)?;
+                    #[cfg(feature = "dag-bytes")]
+                    let sel_out = source;
                     let selected_count = sel_out.selected_instruction_count;
 
                     // Stage 05: SelectedInstructions -> OptimizedInstructions
@@ -1017,6 +1064,13 @@ pub(crate) fn stream_physical_body(
                         )
                         .map_err(OptimizedVerifiedPhysicalPipelineError::SelectedOptimization)?;
                     let optimized_count = opt_out.instruction_count;
+                    #[cfg(feature = "dag-bytes")]
+                    let dag_final_snapshot = (
+                        opt_out.function.clone(),
+                        opt_out.final_value_ranges.clone(),
+                    );
+                    #[cfg(not(feature = "dag-bytes"))]
+                    let dag_final_snapshot = ();
 
                     // Stage 06: OptimizedInstructions -> FramedFunction
                     let mut handoff = timings
@@ -1166,6 +1220,7 @@ pub(crate) fn stream_physical_body(
                         opt_out.pair_rule_phase,
                         opt_out.pair_rule_transformations,
                         opt_out.snapshots,
+                        dag_final_snapshot,
                     ))
                 })();
 
@@ -1204,6 +1259,8 @@ pub(crate) fn stream_physical_body(
 
     let mut earliest_error: Option<(usize, BodyEmissionError)> = None;
     let mut pair_rule_slots: Vec<Option<_>> = (0..function_count).map(|_| None).collect();
+    #[cfg(feature = "dag-bytes")]
+    let mut dag_final_slots: Vec<Option<_>> = (0..function_count).map(|_| None).collect();
 
     for (timings, results, worker_error) in worker_outcomes {
         observation.timings.include(timings);
@@ -1223,8 +1280,13 @@ pub(crate) fn stream_physical_body(
             phase,
             transformations,
             snapshots,
+            _dag_final_snapshot,
         ) in results
         {
+            #[cfg(feature = "dag-bytes")]
+            {
+                dag_final_slots[sorted_index] = Some(_dag_final_snapshot);
+            }
             any_structural_changes |= structural_changed;
             if phase.is_some() || !transformations.is_empty() {
                 pair_rule_slots[sorted_index] = Some((phase, transformations));
@@ -1239,6 +1301,20 @@ pub(crate) fn stream_physical_body(
     }
     if let Some((_, error)) = earliest_error {
         return Err(error);
+    }
+    #[cfg(feature = "dag-bytes")]
+    {
+        let mut final_functions = Vec::with_capacity(function_count);
+        let mut final_ranges = Vec::new();
+        for slot in dag_final_slots {
+            let (function, ranges) = slot.expect("every function completed Stage 05");
+            if let Some(ranges) = ranges {
+                final_ranges.push((function.machine, ranges));
+            }
+            final_functions.push(function);
+        }
+        let final_plan = opt_session.assemble_dag_bytes_plan(final_functions, final_ranges);
+        dag_census.finish(&final_plan);
     }
     for slot in pair_rule_slots.into_iter().flatten() {
         let (phase, transformations) = slot;

@@ -349,6 +349,20 @@ fn execute(
             state.push((row.destination, algebra.vector_zero()));
             continue;
         }
+        if row.kind.starts_with("ImageAddress{") && row.kind.ends_with('}') && arguments.is_empty()
+        {
+            state.push((row.destination, algebra.image_address(row.kind)));
+            continue;
+        }
+        if row.kind == "ByteViewAddress"
+            && let [base, offset] = arguments.as_slice()
+        {
+            state.push((
+                row.destination,
+                algebra.byte_view_address(base.clone(), offset.clone()),
+            ));
+            continue;
+        }
         if !row.kind.contains("I64")
             && !row.kind.starts_with("ZeroExtend")
             && !row.kind.starts_with("SignExtend")
@@ -413,7 +427,7 @@ fn evaluate(
     if leaves.next().is_some() || cutoffs.next().is_some() {
         return Err(Invalid("surplus input identity"));
     }
-    let mut values = vec![None; graph.classes.len()];
+    let mut values: Vec<Option<Value>> = vec![None; graph.classes.len()];
     let mut remaining = values.len();
     while remaining != 0 {
         let before = remaining;
@@ -446,6 +460,22 @@ fn evaluate(
                 }
                 let value = if name == "VecZero" && arguments.is_empty() {
                     algebra.vector_zero()
+                } else if let Some(inner) = name
+                    .strip_prefix("Gpr(")
+                    .and_then(|rest| rest.strip_suffix(')'))
+                {
+                    if inner.starts_with("ImageAddress{")
+                        && inner.ends_with('}')
+                        && arguments.is_empty()
+                    {
+                        algebra.image_address(inner)
+                    } else if inner == "ByteViewAddress"
+                        && let [base, offset] = arguments.as_slice()
+                    {
+                        algebra.byte_view_address(base.clone(), offset.clone())
+                    } else {
+                        return Err(Unsupported);
+                    }
                 } else {
                     algebra.apply(name, &arguments)?
                 };

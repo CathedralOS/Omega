@@ -1837,3 +1837,29 @@ fn indexed_exact_discharge_checks_operands_before_arithmetic() {
     check("Multiply", &mask, &literal(8), 1);
     check("Multiply", &mask, &literal(9), 0);
 }
+
+#[test]
+fn opaque_gpr_image_address_and_byte_view_address_verify_and_reject_mutations() {
+    let image_witness = "0![]!!0~ImageAddress{reference:ByteLiteral{operation:OperationId(1),place:PlaceId(2)}}~0.0.Def,~1~8~[]~[]~[]~1,;!!=";
+    let image_keep = "keep 8 8 0/ 0 Gpr(ImageAddress{reference:ByteLiteral{operation:OperationId(1),place:PlaceId(2)}})~1@8";
+    assert_eq!(
+        super::check_evidence(image_witness, 1, image_keep),
+        Ok([0, 0, 0, 0])
+    );
+    let wrong_image = "keep 8 8 0/ 0 Gpr(ImageAddress{reference:ByteLiteral{operation:OperationId(9),place:PlaceId(2)}})~1@8";
+    assert!(super::check_evidence(image_witness, 1, wrong_image).is_err());
+
+    let view_witness = "0![]!!0~ByteViewAddress~1.0.Use,2.0.Use,3.0.Def,~1~4~[]~[]~[]~;!1,2,!=";
+    let view_keep = "keep 4 4 0,0,0/,0,0 0 Gpr(ByteViewAddress)~1@4,1,2|input~0@0|input~0@0";
+    assert_eq!(
+        super::check_evidence(view_witness, 1, view_keep),
+        Ok([0, 0, 0, 0])
+    );
+    // Non-commutative: swapping `(base, offset)` must fail closed.
+    let swapped_view = "keep 4 4 0,0,0/,0,0 0 Gpr(ByteViewAddress)~1@4,2,1|input~0@0|input~0@0";
+    assert!(super::check_evidence(view_witness, 1, swapped_view).is_err());
+    // Must not collapse with scalar addition.
+    let forged_add =
+        "keep 4 4 0,0,0/,0,0 0 Gpr(ByteViewAddress)~1@4,1,2;Add(_,_)~1@4,1,2|input~0@0|input~0@0";
+    assert!(super::check_evidence(view_witness, 1, forged_add).is_err());
+}
