@@ -492,3 +492,167 @@ fn shared_system_ceiling_follows_the_direct_requester() {
         }
     }
 }
+
+#[test]
+fn linux_native_console_process_inherits_large_environment_over_512_entries() {
+    const LARGE_ENV_MAIN: &str = r#"use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console/console.omg as console;
+use {system}/console_process/console_process.omg as cp;
+
+machine bytes_eq(left: @[u8], right: @[u8]) -> bool8
+reaches none {
+    transition left.length == right.length {
+        true -> walk(left, right, left.length),
+        false -> false
+    }
+    machine walk(left: @[u8], right: @[u8], remaining: u64) -> bool8
+    requires left.length == right.length && remaining <= left.length
+    terminates by remaining {
+        let same: bool8 = match remaining > 0 {
+            true -> left[remaining - 1] == right[remaining - 1],
+            false -> true
+        };
+        transition remaining > 0 && same {
+            true -> walk(left, right, remaining - 1),
+            false -> same
+        }
+    }
+}
+
+machine read_all_pipe(pipe: @|cp|::PipeReader, destination: @mutable [u8]) -> u64
+blocks?
+reaches none
+terminates? {
+    blocks? walk(pipe, destination, 0)
+    machine walk(pipe: @|cp|::PipeReader, destination: @mutable [u8], position: u64) -> u64
+    requires position <= destination.length
+    blocks?
+    reaches none
+    terminates? {
+        transition position < destination.length {
+            true -> blocks? step(pipe, destination, position),
+            false -> position
+        }
+    }
+    machine step(pipe: @|cp|::PipeReader, destination: @mutable [u8], position: u64) -> u64
+    requires position < destination.length
+    blocks?
+    reaches none
+    terminates? {
+        let capacity: u64 = destination.length;
+        let outcome: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::read_pipe(
+            pipe,
+            @mutable destination[position..capacity],
+            capacity - position
+        );
+        transition outcome {
+            |cp|::PipeTransferOutcome::Ok { count } -> blocks? advance(pipe, destination, position, count),
+            |cp|::PipeTransferOutcome::Error { .. } -> position
+        }
+    }
+    machine advance(pipe: @|cp|::PipeReader, destination: @mutable [u8], position: u64, count: u64) -> u64
+    requires position < destination.length
+    blocks?
+    reaches none
+    terminates? {
+        transition count > 0 && count <= destination.length - position {
+            true -> blocks? walk(pipe, destination, position + count),
+            false -> position
+        }
+    }
+}
+
+public machine main()
+blocks?
+reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch
+terminates? {
+    let arguments: [@[u8]; 1] = ["OMEGA_LARGE_ENV_LAST"];
+    let empty_environment: [@[u8]; 0] = [];
+    let configuration: |cp|::StdioConfig = |cp|::StdioConfig {
+        stdin: |cp|::StreamMode::Null,
+        stdout: |cp|::StreamMode::Pipe,
+        stderr: |cp|::StreamMode::Null,
+    };
+    let spawned: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn(
+        "/usr/bin/printenv",
+        @arguments[..],
+        "",
+        @empty_environment[..],
+        configuration
+    );
+    let passed: bool8 = match spawned {
+        |cp|::SpawnOutcome::Ok { child } -> blocks? check_child(child),
+        |cp|::SpawnOutcome::Error { .. } -> false
+    };
+    match passed {
+        true -> {
+            |console|::Console::write_line("large-env-ok");
+            |proc_exit|::ProcessExit::exit_process(0);
+        },
+        false -> {
+            |console|::Console::write_line("large-env-fail");
+            |proc_exit|::ProcessExit::exit_process(1);
+        }
+    };
+
+    machine check_child(child: |cp|::SpawnedChild) -> bool8
+    blocks?
+    reaches none
+    terminates? {
+        _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
+        mutable buffer: [u8; 64];
+        let byte_count: u64 = blocks? read_all_pipe(@child.stdout, @mutable buffer[..]);
+        _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
+        _ = |cp|::ConsoleProcessService::close_reader(child.stderr);
+        let waited: |cp|::WaitOutcome = blocks? |cp|::ConsoleProcessService::wait(child.process);
+        let exited_zero: bool8 = match waited {
+            |cp|::WaitOutcome::Ok { status } -> match status {
+                |cp|::ExitStatus::Exited { code } -> code == 0,
+                _ -> false
+            },
+            _ -> false
+        };
+        let matched: bool8 = match byte_count <= 64 {
+            true -> bytes_eq(@buffer[0..byte_count], "sentinel-700\n"),
+            false -> false
+        };
+        exited_zero && matched
+    }
+}
+"#;
+    let directory = project::stage(
+        "linux-native-console-process-large-env",
+        &[("build.omg", CP_BUILD), ("main.omg", LARGE_ENV_MAIN)],
+    );
+    let root = directory.path();
+    let built = project::omega(root, &["build", "--build-dir", "out", "build.omg"]);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let mut command = Command::new(root.join("out/linux_cp_test"));
+    command.current_dir(root);
+    // Exceed both the former 512-entry pointer limit and 64 KiB stack slab.
+    for entry_index in 0..700 {
+        command.env(
+            format!("OMEGA_LARGE_ENV_PAD_{entry_index:04}"),
+            "x".repeat(96),
+        );
+    }
+    command.env("OMEGA_LARGE_ENV_LAST", "sentinel-700");
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "stdout: {}
+stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "large-env-ok"
+    );
+}

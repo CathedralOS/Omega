@@ -12,7 +12,8 @@ use crate::source_acquisition::error::{local_source_changed, too_many_files};
 use crate::source_acquisition::limits::{DEFAULT_BUILD_OUTPUT_DIRECTORY, LocalSourceLimits};
 use crate::source_acquisition::tree::filesystem::{
     CaptureScopeGuard, IoResultAt, io_error, open_captured_directory,
-    open_captured_directory_with_metadata, retained_directory_handles,
+    open_captured_directory_with_metadata, release_retained_directory_handles,
+    retained_directory_handles, try_reserve_retained_directory_handle,
 };
 #[cfg(test)]
 use crate::source_acquisition::tree::filesystem::{
@@ -25,6 +26,12 @@ pub(super) struct OpenDirectoryHandles {
     root: Arc<CapabilityDirectory>,
     entries: Vec<(PathBuf, Arc<CapabilityDirectory>)>,
     _scope_guard: CaptureScopeGuard,
+}
+
+impl Drop for OpenDirectoryHandles {
+    fn drop(&mut self) {
+        release_retained_directory_handles(self.entries.len());
+    }
 }
 
 impl OpenDirectoryHandles {
@@ -40,6 +47,23 @@ impl OpenDirectoryHandles {
         })
     }
 
+    fn clear_entries(&mut self) {
+        let released_count = self.entries.len();
+        self.entries.clear();
+        release_retained_directory_handles(released_count);
+    }
+
+    fn reserve_slot_for_insert(&mut self) -> bool {
+        if try_reserve_retained_directory_handle() {
+            return true;
+        }
+        if !self.entries.is_empty() {
+            self.clear_entries();
+            return try_reserve_retained_directory_handle();
+        }
+        false
+    }
+
     pub(super) fn open(
         &mut self,
         relative_path: &Path,
@@ -53,7 +77,7 @@ impl OpenDirectoryHandles {
         }
         let limit = retained_directory_handles();
         if self.entries.len() >= limit {
-            self.entries.clear();
+            self.clear_entries();
         }
         let parent = relative_path.parent().unwrap_or(Path::new(""));
         let parent_directory = self.open(parent, root_display)?;
@@ -65,29 +89,28 @@ impl OpenDirectoryHandles {
         if limit == 0 {
             return Ok(child);
         }
-        match self.entries.last_mut() {
-            None => self
-                .entries
-                .push((relative_path.to_path_buf(), Arc::clone(&child))),
-            Some((last_path, last_dir)) => match last_path.as_path().cmp(relative_path) {
-                std::cmp::Ordering::Less => self
-                    .entries
-                    .push((relative_path.to_path_buf(), Arc::clone(&child))),
-                std::cmp::Ordering::Equal => *last_dir = Arc::clone(&child),
-                std::cmp::Ordering::Greater => {
-                    match find_sorted_dir_entry(&self.entries, relative_path) {
-                        Ok(existing_index) => {
-                            self.entries[existing_index].1 = Arc::clone(&child);
-                        }
-                        Err(insert_index) => {
-                            self.entries.insert(
-                                insert_index,
-                                (relative_path.to_path_buf(), Arc::clone(&child)),
-                            );
-                        }
-                    }
+        match find_sorted_dir_entry(&self.entries, relative_path) {
+            Ok(existing_index) => {
+                self.entries[existing_index].1 = Arc::clone(&child);
+            }
+            Err(_) => {
+                if self.entries.len() >= limit {
+                    self.clear_entries();
                 }
-            },
+                if self.reserve_slot_for_insert() {
+                    let insert_index = match find_sorted_dir_entry(&self.entries, relative_path) {
+                        Ok(existing_index) => {
+                            release_retained_directory_handles(1);
+                            self.entries[existing_index].1 = Arc::clone(&child);
+                            return Ok(child);
+                        }
+                        Err(index) => index,
+                    };
+                    self.entries
+                        .push((relative_path.to_path_buf(), Arc::clone(&child)));
+                    self.entries[insert_index..].rotate_right(1);
+                }
+            }
         }
         Ok(child)
     }

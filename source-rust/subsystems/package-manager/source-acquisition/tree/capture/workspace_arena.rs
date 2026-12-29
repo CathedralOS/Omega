@@ -50,8 +50,9 @@ use crate::source_acquisition::tree::ResolvedLocalSource;
 use crate::source_acquisition::tree::filesystem::{
     CaptureScopeGuard, IoResultAt, active_capture_scopes, capability_metadata_is_executable,
     finish_slab_read_outcome, io_error, open_canonical_source_root_with_metadata,
-    open_captured_directory_with_metadata, require_same_entry, require_unchanged_source_file,
-    retained_directory_handles,
+    open_captured_directory_with_metadata, release_retained_directory_handles, require_same_entry,
+    require_unchanged_source_file, retained_directory_handles,
+    try_reserve_retained_directory_handle,
 };
 use crate::source_acquisition::tree::identity::SourceIdentityHasher;
 
@@ -287,6 +288,8 @@ struct WorkspaceTreeArena {
     canonical_requests: Vec<(ByteRange, u32)>, // Requested spelling -> directory with the canonical path.
     handle_limit: usize,
     uses_shared_budget: bool,
+    #[cfg(test)]
+    shared_budget_override: Option<usize>,
     retained_handles: Vec<u32>, // Directories holding a `handle`; a ring once full.
     oldest_retained: usize,     // Ring slot replaced by the next retained handle.
     scan_buffer: DirScanBuffer,
@@ -522,6 +525,14 @@ fn require_unchanged_file_at(
     Ok(())
 }
 
+impl Drop for WorkspaceTreeArena {
+    fn drop(&mut self) {
+        if self.uses_shared_budget && !self.retained_handles.is_empty() {
+            release_retained_directory_handles(self.retained_handles.len());
+        }
+    }
+}
+
 impl WorkspaceTreeArena {
     #[cfg(test)]
     fn new(handle_limit: usize) -> Self {
@@ -544,6 +555,8 @@ impl WorkspaceTreeArena {
             canonical_requests: Vec::new(),
             handle_limit,
             uses_shared_budget,
+            #[cfg(test)]
+            shared_budget_override: None,
             retained_handles: Vec::new(),
             oldest_retained: 0,
             scan_buffer: DirScanBuffer::with_capacity_bytes(INITIAL_SCAN_BUFFER_BYTES),
@@ -557,9 +570,13 @@ impl WorkspaceTreeArena {
             return;
         }
         if target_limit == 0 {
+            let released_count = self.retained_handles.len();
             for dir_id in self.retained_handles.drain(..) {
                 self.dirs[dir_id as usize].handle = None;
                 self.dirs[dir_id as usize].dir_cursor_dirty = false;
+            }
+            if self.uses_shared_budget {
+                release_retained_directory_handles(released_count);
             }
             self.oldest_retained = 0;
             return;
@@ -572,7 +589,21 @@ impl WorkspaceTreeArena {
             self.dirs[dir_id as usize].handle = None;
             self.dirs[dir_id as usize].dir_cursor_dirty = false;
         }
+        if self.uses_shared_budget {
+            release_retained_directory_handles(drop_count);
+        }
         self.oldest_retained = 0;
+    }
+
+    fn try_reserve_shared_slot(&self) -> bool {
+        if !self.uses_shared_budget {
+            return true;
+        }
+        #[cfg(test)]
+        if let Some(budget) = self.shared_budget_override {
+            return crate::source_acquisition::tree::filesystem::try_reserve_retained_directory_handle_within(budget);
+        }
+        try_reserve_retained_directory_handle()
     }
 
     /// Re-read the process-shared descriptor budget at safe wave-empty boundaries
@@ -582,6 +613,12 @@ impl WorkspaceTreeArena {
         if !self.uses_shared_budget {
             return;
         }
+        #[cfg(test)]
+        let target = match self.shared_budget_override {
+            Some(budget) => budget / active_capture_scopes(),
+            None => retained_directory_handles(),
+        };
+        #[cfg(not(test))]
         let target = retained_directory_handles();
         self.handle_limit = target;
         self.evict_retained_handles_to(target);
@@ -607,29 +644,40 @@ impl WorkspaceTreeArena {
         }
     }
 
-    /// Keep `handle` open for reuse, closing the oldest retained one at the limit.
-    /// Reopening a closed directory uses `open_dir_nofollow` and requires it to be
-    /// the same entry the arena first observed.
-    fn record_handle(&mut self, dir_id: u32, handle: CapabilityDirectory) {
+    /// Keep `handle` open for reuse, closing the oldest retained one at the limit
+    /// when `allow_eviction` is true. Enforces both the arena limit and the
+    /// process-wide shared descriptor ceiling so staggered concurrent scopes
+    /// cannot exhaust `RLIMIT_NOFILE`.
+    fn record_handle_inner(
+        &mut self,
+        dir_id: u32,
+        handle: CapabilityDirectory,
+        allow_eviction: bool,
+    ) -> bool {
         if self.dirs[dir_id as usize].handle.is_some() {
-            return;
+            return true;
         }
         if self.handle_limit == 0 {
-            return;
+            return false;
         }
-        if self.retained_handles.len() < self.handle_limit {
+        if self.retained_handles.len() < self.handle_limit && self.try_reserve_shared_slot() {
             self.retained_handles.push(dir_id);
+        } else if !allow_eviction || self.retained_handles.is_empty() {
+            return false;
         } else {
-            let Some(slot) = self.retained_handles.get_mut(self.oldest_retained) else {
-                return;
-            };
-            let closed = std::mem::replace(slot, dir_id);
+            let slot_index = self.oldest_retained % self.retained_handles.len();
+            let closed = std::mem::replace(&mut self.retained_handles[slot_index], dir_id);
             self.dirs[closed as usize].handle = None;
             self.dirs[closed as usize].dir_cursor_dirty = false;
-            self.oldest_retained = (self.oldest_retained + 1) % self.handle_limit;
+            self.oldest_retained = (slot_index + 1) % self.retained_handles.len();
         }
         self.dirs[dir_id as usize].handle = Some(handle);
         self.dirs[dir_id as usize].dir_cursor_dirty = false;
+        true
+    }
+
+    fn record_handle(&mut self, dir_id: u32, handle: CapabilityDirectory) {
+        let _ = self.record_handle_inner(dir_id, handle, true);
     }
 
     fn restore_handle(
@@ -653,6 +701,14 @@ impl WorkspaceTreeArena {
     fn open_dir_handle_owned(
         &mut self,
         dir_id: u32,
+    ) -> Result<CapabilityDirectory, SourceResolveError> {
+        self.open_dir_handle_owned_with_policy(dir_id, true)
+    }
+
+    fn open_dir_handle_owned_with_policy(
+        &mut self,
+        dir_id: u32,
+        allow_eviction: bool,
     ) -> Result<CapabilityDirectory, SourceResolveError> {
         let mut chain = Vec::new();
         let mut cursor = dir_id;
@@ -738,7 +794,7 @@ impl WorkspaceTreeArena {
             } else {
                 self.dirs[step_id as usize].metadata = Some(child_meta);
             }
-            self.record_handle(current_id, current_handle);
+            let _ = self.record_handle_inner(current_id, current_handle, allow_eviction);
             current_id = step_id;
             current_handle = child_dir;
         }
@@ -758,13 +814,16 @@ impl WorkspaceTreeArena {
         Ok((opened, false, false))
     }
 
-    fn ensure_dir_handle(&mut self, dir_id: u32) -> Result<(), SourceResolveError> {
+    fn ensure_dir_handle_for_wave(
+        &mut self,
+        dir_id: u32,
+        allow_eviction: bool,
+    ) -> Result<bool, SourceResolveError> {
         if self.dirs[dir_id as usize].handle.is_some() {
-            return Ok(());
+            return Ok(true);
         }
-        let opened = self.open_dir_handle_owned(dir_id)?;
-        self.record_handle(dir_id, opened);
-        Ok(())
+        let opened = self.open_dir_handle_owned_with_policy(dir_id, allow_eviction)?;
+        Ok(self.record_handle_inner(dir_id, opened, allow_eviction))
     }
 
     fn missing_handle_ancestors(&self, dir_id: u32) -> usize {
@@ -1525,7 +1584,33 @@ impl WorkspaceTreeArena {
                 } else if wave.is_empty() {
                     self.refresh_shared_handle_limit();
                 }
-                if self.handle_limit == 0 {
+                let mut retained_for_wave = false;
+                if self.handle_limit > 0 && !wave.is_empty() {
+                    match self.ensure_dir_handle_for_wave(dir_id, false) {
+                        Ok(true) => retained_for_wave = true,
+                        Ok(false) => {
+                            self.flush_retained_read_wave(
+                                &mut wave,
+                                &mut charged_bytes,
+                                limit,
+                                active_observations,
+                                force_utf8,
+                                best_effort,
+                            )?;
+                            self.refresh_shared_handle_limit();
+                        }
+                        Err(error) if !best_effort => return Err(error),
+                        Err(_) => continue,
+                    }
+                }
+                if !retained_for_wave && self.handle_limit > 0 {
+                    match self.ensure_dir_handle_for_wave(dir_id, true) {
+                        Ok(retained) => retained_for_wave = retained,
+                        Err(error) if !best_effort => return Err(error),
+                        Err(_) => continue,
+                    }
+                }
+                if !retained_for_wave {
                     let reserved_bytes = AtomicU64::new(charged_bytes);
                     let (handle, was_retained, cursor_dirty) =
                         match self.take_or_open_dir_handle(dir_id) {
@@ -1555,11 +1640,6 @@ impl WorkspaceTreeArena {
                         Err(_) => {}
                     }
                     continue;
-                }
-                match self.ensure_dir_handle(dir_id) {
-                    Ok(()) => {}
-                    Err(error) if !best_effort => return Err(error),
-                    Err(_) => continue,
                 }
             }
             wave.push((dir_id, file_id));
@@ -3381,5 +3461,81 @@ mod tests {
         for worker in workers {
             assert_eq!(worker.join().unwrap(), captured.entries.len());
         }
+    }
+
+    #[test]
+    fn staggered_shared_arenas_never_exceed_process_handle_budget() {
+        use crate::source_acquisition::tree::filesystem::live_retained_directory_handles;
+        use std::sync::{Arc, Barrier};
+
+        let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
+            "omega-staggered-fd-budget",
+            false,
+        )
+        .unwrap();
+        for directory_index in 0..10 {
+            let sub = temp.path().join(format!("dir_{directory_index:02}"));
+            std::fs::create_dir_all(&sub).unwrap();
+            std::fs::write(sub.join("mod.omg"), format!("// file {directory_index}\n")).unwrap();
+        }
+
+        // Thread 1 arrives solo and captures the entire tree, saturating a tight
+        // synthetic process-wide budget (`6` handles) and staying parked while
+        // concurrent workers arrive and capture the same tree.
+        let baseline = live_retained_directory_handles();
+        let synthetic_budget = baseline + 6;
+        let ready = Arc::new(Barrier::new(5));
+        let finished = Arc::new(Barrier::new(5));
+
+        let holder_root = temp.path().to_path_buf();
+        let holder_ready = Arc::clone(&ready);
+        let holder_finished = Arc::clone(&finished);
+        let holder = std::thread::spawn(move || {
+            let _scope = CaptureScopeGuard::enter();
+            let mut arena = WorkspaceTreeArena::with_budget(synthetic_budget, true);
+            arena.shared_budget_override = Some(synthetic_budget);
+            let captured = arena
+                .capture_entire_tree(&holder_root, LocalSourceLimits::default())
+                .unwrap()
+                .expect("holder capture must succeed");
+            assert!(live_retained_directory_handles() <= synthetic_budget);
+            holder_ready.wait();
+            holder_finished.wait();
+            arena.verify_all_visited().unwrap();
+            captured.entries.len()
+        });
+
+        let workers: Vec<_> = (0..4)
+            .map(|_| {
+                let worker_root = temp.path().to_path_buf();
+                let worker_ready = Arc::clone(&ready);
+                let worker_finished = Arc::clone(&finished);
+                std::thread::spawn(move || {
+                    worker_ready.wait();
+                    let _scope = CaptureScopeGuard::enter();
+                    let mut arena = WorkspaceTreeArena::with_budget(synthetic_budget, true);
+                    arena.shared_budget_override = Some(synthetic_budget);
+                    let captured = arena
+                        .capture_entire_tree(&worker_root, LocalSourceLimits::default())
+                        .unwrap()
+                        .expect("concurrent worker capture must succeed");
+                    assert!(
+                        live_retained_directory_handles() <= synthetic_budget,
+                        "global retained handles {} exceeded process ceiling {}",
+                        live_retained_directory_handles(),
+                        synthetic_budget
+                    );
+                    arena.verify_all_visited().unwrap();
+                    worker_finished.wait();
+                    captured.entries.len()
+                })
+            })
+            .collect();
+
+        let expected = holder.join().unwrap();
+        for worker in workers {
+            assert_eq!(worker.join().unwrap(), expected);
+        }
+        assert!(live_retained_directory_handles() <= baseline);
     }
 }

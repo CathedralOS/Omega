@@ -13,6 +13,11 @@ use console_process/platforms/posix/packing/packing.omg;
 use console_process/console_process.omg;
 use console_process/platforms/posix/console_process_host.omg as raw_console_process;
 use console_process/platforms/posix/posix_process_common.omg as common;
+use virtual_memory/virtual_memory.omg as page_math;
+use {omega}/language/core/memory/backing.omg;
+use {omega}/language/core/memory/each.omg;
+use {omega}/language/core/memory/region.omg;
+use {omega}/language/core/memory/resident.omg;
 use {omega}/language/core/process/program_launch.omg as authority;
 
 public LinuxPosixConsoleProcessTarget satisfies |raw_console_process|::PosixConsoleProcessTarget {
@@ -92,8 +97,24 @@ public trait LinuxPosixConsoleProcessIo {
     machine execve(
         path: @[u8; 4096],
         argv: @[u64; 129],
-        envp: @[u64; 513]
+        envp: u64
     ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine mmap(
+        addr: u64,
+        len: u64,
+        prot: u64,
+        flags: u64,
+        fd: i64,
+        offset: u64
+    ) -> i64
+        reaches |authority|::ProgramLaunch;
+
+    machine munmap(
+        addr: u64,
+        len: u64
+    ) -> i64
         reaches |authority|::ProgramLaunch;
 
     machine wait4(
@@ -385,14 +406,15 @@ machine linux_do_pack<const Io: LinuxPosixConsoleProcessIo>(
     let outcome: |raw_console_process|::PosixSpawnRaw = match environment.length > 0 {
         true -> {
             |packing|::pack_strings(slab, slab_base, environment, @mutable environment_pointers[..], @mutable pack_state, 0);
-            match pack_state.ok {
+            let envp_address: u64 = address_of(@environment_pointers[0]) as u64;
+            match pack_state.ok && envp_address > 0 {
                 true ->
                     linux_open_pipes_and_fork::<Io>(
                         exec_path,
                         cwd_path,
                         has_cwd,
                         @argument_pointers,
-                        @environment_pointers,
+                        envp_address,
                         stdin_mode,
                         stdout_mode,
                         stderr_mode,
@@ -421,6 +443,10 @@ machine linux_do_pack<const Io: LinuxPosixConsoleProcessIo>(
     outcome
 }
 
+// Fast stack path for small inherited environments (<= 4 KiB, <= 512 entries).
+// Falls back to dynamically grown anonymous `mmap` storage so large inherited
+// environments (such as `mbx test` with > 512 variables or > 64 KiB) never hit
+// a fixed stack ceiling.
 machine linux_pack_inherited_small<const Io: LinuxPosixConsoleProcessIo>(
     exec_path: @[u8; 4096],
     cwd_path: @[u8; 4096],
@@ -436,7 +462,9 @@ machine linux_pack_inherited_small<const Io: LinuxPosixConsoleProcessIo>(
 {
     mutable inherited_slab: [u8; 4096];
     let inherited_base: u64 = address_of(@inherited_slab[0]) as u64;
-    let outcome: |raw_console_process|::PosixSpawnRaw = match inherited_base > 0 && inherited_base <= 18446744073709551615u64 - inherited_slab.length {
+    let envp_address: u64 = address_of(@environment_pointers[0]) as u64;
+    let outcome: |raw_console_process|::PosixSpawnRaw = match inherited_base > 0 && inherited_base <= 18446744073709551615u64 - inherited_slab.length
+            && envp_address > 0 {
         true ->
             match read_inherited_environ_block::<Io>(@mutable inherited_slab[..], @mutable environment_pointers[..], inherited_base) {
                 true ->
@@ -445,23 +473,24 @@ machine linux_pack_inherited_small<const Io: LinuxPosixConsoleProcessIo>(
                         cwd_path,
                         has_cwd,
                         argument_pointers,
-                        environment_pointers,
+                        envp_address,
                         stdin_mode,
                         stdout_mode,
                         stderr_mode,
                         cpu_seconds
                     ),
                 false ->
-                    linux_pack_inherited_medium::<Io>(
+                    linux_pack_inherited_mapped::<Io>(
                         exec_path,
                         cwd_path,
                         has_cwd,
                         argument_pointers,
-                        environment_pointers,
                         stdin_mode,
                         stdout_mode,
                         stderr_mode,
-                        cpu_seconds
+                        cpu_seconds,
+                        65536u64,
+                        16u64
                     )
             },
         false -> |common|::fail_spawn(-22)
@@ -469,88 +498,394 @@ machine linux_pack_inherited_small<const Io: LinuxPosixConsoleProcessIo>(
     outcome
 }
 
-machine linux_pack_inherited_medium<const Io: LinuxPosixConsoleProcessIo>(
-    exec_path: @[u8; 4096],
-    cwd_path: @[u8; 4096],
-    has_cwd: bool8,
-    argument_pointers: @[u64; 129],
-    environment_pointers: @mutable [u64; 513],
-    stdin_mode: i32,
-    stdout_mode: i32,
-    stderr_mode: i32,
-    cpu_seconds: u32
-) -> |raw_console_process|::PosixSpawnRaw
+machine read_environ_bytes<const Io: LinuxPosixConsoleProcessIo>(
+    inherited_slab: @mutable [u8]
+) -> u64
+    requires inherited_slab.length >= 2
+    ensures result <= inherited_slab.length
     reaches |authority|::ProgramLaunch
 {
-    mutable inherited_slab: [u8; 16384];
-    let inherited_base: u64 = address_of(@inherited_slab[0]) as u64;
-    let outcome: |raw_console_process|::PosixSpawnRaw = match inherited_base > 0 && inherited_base <= 18446744073709551615u64 - inherited_slab.length {
-        true ->
-            match read_inherited_environ_block::<Io>(@mutable inherited_slab[..], @mutable environment_pointers[..], inherited_base) {
-                true ->
-                    linux_open_pipes_and_fork::<Io>(
-                        exec_path,
-                        cwd_path,
-                        has_cwd,
-                        argument_pointers,
-                        environment_pointers,
-                        stdin_mode,
-                        stdout_mode,
-                        stderr_mode,
-                        cpu_seconds
-                    ),
-                false ->
-                    linux_pack_inherited_large::<Io>(
-                        exec_path,
-                        cwd_path,
-                        has_cwd,
-                        argument_pointers,
-                        environment_pointers,
-                        stdin_mode,
-                        stdout_mode,
-                        stderr_mode,
-                        cpu_seconds
-                    )
-            },
-        false -> |common|::fail_spawn(-22)
-    };
-    outcome
-}
-
-machine linux_pack_inherited_large<const Io: LinuxPosixConsoleProcessIo>(
-    exec_path: @[u8; 4096],
-    cwd_path: @[u8; 4096],
-    has_cwd: bool8,
-    argument_pointers: @[u64; 129],
-    environment_pointers: @mutable [u64; 513],
-    stdin_mode: i32,
-    stdout_mode: i32,
-    stderr_mode: i32,
-    cpu_seconds: u32
-) -> |raw_console_process|::PosixSpawnRaw
-    reaches |authority|::ProgramLaunch
-{
-    mutable inherited_slab: [u8; 65536];
-    let inherited_base: u64 = address_of(@inherited_slab[0]) as u64;
-    let outcome: |raw_console_process|::PosixSpawnRaw = match inherited_base > 0 && inherited_base <= 18446744073709551615u64 - inherited_slab.length {
+    mutable process_environment_path: [u8; 4096];
+    _ = |common|::copy_nul_path("/proc/self/environ", @mutable process_environment_path);
+    let descriptor: i32 = Io::openat(AT_FDCWD, @process_environment_path, O_CLOEXEC, 0);
+    let outcome: u64 = match descriptor >= 0 {
         true -> {
-            match read_inherited_environ_block::<Io>(@mutable inherited_slab[..], @mutable environment_pointers[..], inherited_base) {
-                false -> |common|::fail_spawn(-7),
-                true ->
-                    linux_open_pipes_and_fork::<Io>(
-                        exec_path,
-                        cwd_path,
-                        has_cwd,
-                        argument_pointers,
-                        environment_pointers,
-                        stdin_mode,
-                        stdout_mode,
-                        stderr_mode,
-                        cpu_seconds
-                    )
-            }
+            let total_bytes: u64 = read_all_bytes(descriptor, inherited_slab, 0, inherited_slab.length);
+            _ = Io::close(descriptor);
+            total_bytes
         },
-        false -> |common|::fail_spawn(-22)
+        false -> inherited_slab.length
+    };
+    outcome
+
+    machine read_all_bytes(
+        descriptor: i32,
+        slab: @mutable [u8],
+        filled: u64,
+        limit: u64
+    ) -> u64
+        requires limit <= slab.length && filled <= limit
+        ensures result <= limit
+        terminates by limit - filled
+    {
+        let received: i64 = match filled < limit {
+            true -> Io::read(descriptor, @mutable slab[filled..limit]),
+            false -> 0
+        };
+        let chunk: u64 = match received > 0 {
+            true -> received as u64,
+            false -> 0
+        };
+        transition {
+            received == 0 -> filled,
+            chunk > 0 && chunk <= limit - filled -> read_all_bytes(descriptor, slab, filled + chunk, limit),
+            _ -> limit
+        }
+    }
+}
+
+data MappedEnvBuffer<T> [linear]
+    requires self.base != 0, embed(self.stride) == embed(size_of::<T>()), embed(self.byte_length) == embed(self.count) * embed(self.stride), embed(self.base) % embed(align_of::<T>()) == 0, |region|::no_wrap(self.base, self.byte_length)
+{
+    base: address;
+    count: u64;
+    stride: u64;
+    byte_length: u64;
+    live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody;
+}
+
+machine mapped_env_as_slice<'view, T>(
+    buffer: @'view MappedEnvBuffer<T>
+) -> @'view [T]
+    reaches none
+    ensures result.length == buffer.count
+{
+    let base: address = buffer.base;
+    let count: u64 = buffer.count;
+    let stride: u64 = buffer.stride;
+    |resident|::borrow_slice::<|region|::Access::ReadWrite, |resident|::Movable, T, base, stride, count>(base, count, @buffer.live)
+}
+
+machine mapped_env_as_mut_slice<'view, T>(
+    buffer: @'view mutable MappedEnvBuffer<T>
+) -> @'view mutable [T]
+    reaches none
+    ensures result.length == buffer.count
+{
+    let base: address = buffer.base;
+    let count: u64 = buffer.count;
+    let stride: u64 = buffer.stride;
+    |resident|::borrow_slice_mut::<T, base, stride, count>(base, count, @mutable buffer.live)
+}
+
+machine release_mapped_env<const Io: LinuxPosixConsoleProcessIo, T>(
+    buffer: MappedEnvBuffer<T>
+)
+    reaches |authority|::ProgramLaunch
+{
+    let { base, count, stride, byte_length, live } = move buffer;
+    let retired: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, byte_length> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |resident|::Movable, T, base, stride, count, byte_length>(move live);
+    let raw_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, byte_length> = retired as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw_region;
+    _ = Io::munmap(base as u64, byte_length);
+}
+
+machine discard_acquired_zeroed(
+    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, |page_math|::OsPageUnit>
+)
+    reaches none
+{
+    let { base, length, region as region_handle, ticket as _ } = move mapping;
+    let unknown_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, base, length>(move region_handle);
+    let raw_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> = unknown_region as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw_region;
+}
+
+machine discard_acquired_unknown(
+    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |page_math|::OsPageUnit>
+)
+    reaches none
+{
+    let { base, length, region as region_handle, ticket as _ } = move mapping;
+    let raw_region: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> = region_handle as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw_region;
+}
+
+machine linux_pack_inherited_mapped<const Io: LinuxPosixConsoleProcessIo>(
+    exec_path: @[u8; 4096],
+    cwd_path: @[u8; 4096],
+    has_cwd: bool8,
+    argument_pointers: @[u64; 129],
+    stdin_mode: i32,
+    stdout_mode: i32,
+    stderr_mode: i32,
+    cpu_seconds: u32,
+    slab_capacity: u64,
+    remaining_doublings: u64
+) -> |raw_console_process|::PosixSpawnRaw
+    requires slab_capacity >= 4096u64
+    reaches |authority|::ProgramLaunch
+    terminates by remaining_doublings
+{
+    // PROT_READ | PROT_WRITE = 3; MAP_PRIVATE | MAP_ANONYMOUS = 34; fd = -1.
+    let raw_slab: i64 = Io::mmap(0u64, slab_capacity, 3u64, 34u64, -1i64, 0u64);
+    transition raw_slab <= 0i64 {
+        true -> |common|::fail_spawn(-12),
+        false ->
+            linux_pack_inherited_with_slab::<Io>(
+                exec_path,
+                cwd_path,
+                has_cwd,
+                argument_pointers,
+                stdin_mode,
+                stdout_mode,
+                stderr_mode,
+                cpu_seconds,
+                raw_slab as u64,
+                slab_capacity,
+                remaining_doublings
+            )
+    }
+}
+
+machine linux_pack_inherited_with_slab<const Io: LinuxPosixConsoleProcessIo>(
+    exec_path: @[u8; 4096],
+    cwd_path: @[u8; 4096],
+    has_cwd: bool8,
+    argument_pointers: @[u64; 129],
+    stdin_mode: i32,
+    stdout_mode: i32,
+    stderr_mode: i32,
+    cpu_seconds: u32,
+    slab_address: u64,
+    slab_capacity: u64,
+    remaining_doublings: u64
+) -> |raw_console_process|::PosixSpawnRaw
+    requires slab_address > 0u64 && slab_capacity >= 4096u64
+    reaches |authority|::ProgramLaunch
+    terminates by remaining_doublings
+{
+    let slab_base_addr: address = slab_address as address;
+    let outcome: |raw_console_process|::PosixSpawnRaw = match slab_address <= 18446744073709551615u64 - slab_capacity {
+        false -> {
+            _ = Io::munmap(slab_address, slab_capacity);
+            |common|::fail_spawn(-12)
+        },
+        true -> {
+            mutable grant_host: |page_math|::OsPageGrantHost = |page_math|::OsPageGrantHost {};
+            let request: |page_math|::PageGrantRequest = |page_math|::PageGrantRequest { base: slab_base_addr, length: slab_capacity, zeroed: true };
+            let acquired: |backing|::BackingOutcome<|region|::ActiveVirtual, |page_math|::OsPageUnit, i32> = |backing|::BackingAcquisition::<|page_math|::OsPageBackingRole, |region|::ActiveVirtual, |page_math|::OsPageGrantHost, |page_math|::PageGrantRequest, |page_math|::OsPageUnit, i32>::acquire(
+                @mutable grant_host,
+                request
+            );
+            match acquired {
+                |backing|::BackingOutcome::AcquiredZeroed { mapping } -> {
+                    let { base, length, region as slab_region, ticket as _ } = move mapping;
+                    let byte_stride: u64 = size_of::<u8>();
+                    let byte_align: u64 = align_of::<u8>();
+                    let mapped_slab_address: u64 = base as u64;
+                    mutable need_retry: bool8 = false;
+                    let result: |raw_console_process|::PosixSpawnRaw = match byte_stride == 1u64 && byte_align == 1u64 && length >= 2u64 && base != 0
+                            && mapped_slab_address > 0u64 && mapped_slab_address % byte_align == 0u64 {
+                        true -> {
+                            mutable slab_buffer: MappedEnvBuffer<u8> = MappedEnvBuffer::<u8> {
+                                base: base,
+                                count: length,
+                                stride: 1u64,
+                                byte_length: length,
+                                live: |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, u8, base, 1u64, length, length>(move slab_region)
+                            };
+                            let total_bytes: u64 = read_environ_bytes::<Io>(mapped_env_as_mut_slice::<u8>(@mutable slab_buffer));
+                            let step_outcome: |raw_console_process|::PosixSpawnRaw = match total_bytes < length {
+                                true -> {
+                                    let slab_view: @[u8] = mapped_env_as_slice::<u8>(@slab_buffer);
+                                    linux_pack_inherited_with_pointers::<Io>(
+                                        exec_path,
+                                        cwd_path,
+                                        has_cwd,
+                                        argument_pointers,
+                                        stdin_mode,
+                                        stdout_mode,
+                                        stderr_mode,
+                                        cpu_seconds,
+                                        @slab_view[..total_bytes],
+                                        mapped_slab_address
+                                    )
+                                },
+                                false -> {
+                                    need_retry = true;
+                                    |common|::fail_spawn(-7)
+                                }
+                            };
+                            release_mapped_env::<Io, u8>(move slab_buffer);
+                            step_outcome
+                        },
+                        false -> {
+                            discard_acquired_zeroed(|backing|::AcquiredRegion {
+                                base: base,
+                                length: length,
+                                region: move slab_region,
+                                ticket: |page_math|::OsPageUnit {}
+                            });
+                            _ = Io::munmap(slab_address, slab_capacity);
+                            |common|::fail_spawn(-12)
+                        }
+                    };
+                    match need_retry && remaining_doublings > 0u64 && slab_capacity <= 1073741824u64 {
+                        true ->
+                            linux_pack_inherited_mapped::<Io>(
+                                exec_path,
+                                cwd_path,
+                                has_cwd,
+                                argument_pointers,
+                                stdin_mode,
+                                stdout_mode,
+                                stderr_mode,
+                                cpu_seconds,
+                                slab_capacity * 2u64,
+                                remaining_doublings - 1u64
+                            ),
+                        false -> result
+                    }
+                },
+                |backing|::BackingOutcome::Acquired { mapping } -> {
+                    discard_acquired_unknown(move mapping);
+                    _ = Io::munmap(slab_address, slab_capacity);
+                    |common|::fail_spawn(-12)
+                },
+                |backing|::BackingOutcome::Failed { reason as _ } -> {
+                    _ = Io::munmap(slab_address, slab_capacity);
+                    |common|::fail_spawn(-12)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine linux_pack_inherited_with_pointers<const Io: LinuxPosixConsoleProcessIo>(
+    exec_path: @[u8; 4096],
+    cwd_path: @[u8; 4096],
+    has_cwd: bool8,
+    argument_pointers: @[u64; 129],
+    stdin_mode: i32,
+    stdout_mode: i32,
+    stderr_mode: i32,
+    cpu_seconds: u32,
+    slab_bytes: @[u8],
+    slab_address: u64
+) -> |raw_console_process|::PosixSpawnRaw
+    requires slab_address > 0u64
+    reaches |authority|::ProgramLaunch
+{
+    let entry_count: u64 = |packing|::count_nul_terminated_entries(slab_bytes, 0u64, 0u64, false);
+    let pointer_slots: u64 = match entry_count < 2305843009213693951u64 {
+        true -> entry_count + 1u64,
+        false -> 0u64
+    };
+    let pointer_bytes_raw: u64 = match pointer_slots > 0u64 {
+        true -> pointer_slots * 8u64,
+        false -> 0u64
+    };
+    let pointer_bytes: u64 = match pointer_bytes_raw > 0u64 {
+        true -> |page_math|::page_round_up_4k(pointer_bytes_raw),
+        false -> 0u64
+    };
+    let outcome: |raw_console_process|::PosixSpawnRaw = match pointer_bytes >= 4096u64 && pointer_bytes % 8u64 == 0u64 {
+        false -> |common|::fail_spawn(-7),
+        true -> {
+            let raw_pointers: i64 = Io::mmap(0u64, pointer_bytes, 3u64, 34u64, -1i64, 0u64);
+            match raw_pointers <= 0i64 {
+                true -> |common|::fail_spawn(-12),
+                false -> {
+                    let pointer_address: u64 = raw_pointers as u64;
+                    let pointer_base_addr: address = pointer_address as address;
+                    match pointer_address <= 18446744073709551615u64 - pointer_bytes {
+                        false -> {
+                            _ = Io::munmap(pointer_address, pointer_bytes);
+                            |common|::fail_spawn(-12)
+                        },
+                        true -> {
+                            mutable pointer_host: |page_math|::OsPageGrantHost = |page_math|::OsPageGrantHost {};
+                            let pointer_request: |page_math|::PageGrantRequest = |page_math|::PageGrantRequest {
+                                base: pointer_base_addr,
+                                length: pointer_bytes,
+                                zeroed: true
+                            };
+                            let pointer_acquired: |backing|::BackingOutcome<|region|::ActiveVirtual, |page_math|::OsPageUnit, i32> = |backing|::BackingAcquisition::<|page_math|::OsPageBackingRole, |region|::ActiveVirtual, |page_math|::OsPageGrantHost, |page_math|::PageGrantRequest, |page_math|::OsPageUnit, i32>::acquire(
+                                @mutable pointer_host,
+                                pointer_request
+                            );
+                            match pointer_acquired {
+                                |backing|::BackingOutcome::AcquiredZeroed { mapping } -> {
+                                    let { base, length, region as pointer_region, ticket as _ } = move mapping;
+                                    let word_stride: u64 = size_of::<u64>();
+                                    let word_align: u64 = align_of::<u64>();
+                                    let pointer_count: u64 = length / 8u64;
+                                    let mapped_pointer_address: u64 = base as u64;
+                                    match word_stride == 8u64 && word_align > 0u64 && base != 0 && mapped_pointer_address % word_align == 0u64
+                                            && length >= 8u64 && pointer_count * 8u64 == length {
+                                        true -> {
+                                            mutable pointers_buffer: MappedEnvBuffer<u64> = MappedEnvBuffer::<u64> {
+                                                base: base,
+                                                count: pointer_count,
+                                                stride: 8u64,
+                                                byte_length: length,
+                                                live: |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, u64, base, 8u64, pointer_count, length>(move pointer_region)
+                                            };
+                                            let indexed: bool8 = |packing|::index_entries(
+                                                slab_bytes,
+                                                slab_address,
+                                                mapped_env_as_mut_slice::<u64>(@mutable pointers_buffer),
+                                                0u64,
+                                                0u64,
+                                                false
+                                            );
+                                            let child_outcome: |raw_console_process|::PosixSpawnRaw = match indexed {
+                                                true ->
+                                                    linux_open_pipes_and_fork::<Io>(
+                                                        exec_path,
+                                                        cwd_path,
+                                                        has_cwd,
+                                                        argument_pointers,
+                                                        mapped_pointer_address,
+                                                        stdin_mode,
+                                                        stdout_mode,
+                                                        stderr_mode,
+                                                        cpu_seconds
+                                                    ),
+                                                false -> |common|::fail_spawn(-7)
+                                            };
+                                            release_mapped_env::<Io, u64>(move pointers_buffer);
+                                            child_outcome
+                                        },
+                                        false -> {
+                                            discard_acquired_zeroed(|backing|::AcquiredRegion {
+                                                base: base,
+                                                length: length,
+                                                region: move pointer_region,
+                                                ticket: |page_math|::OsPageUnit {}
+                                            });
+                                            _ = Io::munmap(pointer_address, pointer_bytes);
+                                            |common|::fail_spawn(-12)
+                                        }
+                                    }
+                                },
+                                |backing|::BackingOutcome::Acquired { mapping } -> {
+                                    discard_acquired_unknown(move mapping);
+                                    _ = Io::munmap(pointer_address, pointer_bytes);
+                                    |common|::fail_spawn(-12)
+                                },
+                                |backing|::BackingOutcome::Failed { reason as _ } -> {
+                                    _ = Io::munmap(pointer_address, pointer_bytes);
+                                    |common|::fail_spawn(-12)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     };
     outcome
 }
@@ -560,7 +895,7 @@ machine linux_open_pipes_and_fork<const Io: LinuxPosixConsoleProcessIo>(
     cwd_path: @[u8; 4096],
     has_cwd: bool8,
     argv_ptrs: @[u64; 129],
-    envp_ptrs: @[u64; 513],
+    envp_ptrs: u64,
     stdin_mode: i32,
     stdout_mode: i32,
     stderr_mode: i32,
