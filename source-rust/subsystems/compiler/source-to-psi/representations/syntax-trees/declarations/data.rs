@@ -17,7 +17,6 @@ pub struct DataDefinition {
     pub lifetime_parameters: Vec<Identifier>,
     pub type_parameters: HandleSpan<TypeParameter>,
     pub generic_instance: Option<crate::types::TypeReferenceHandle>,
-    pub conformance_bounds: Vec<crate::item::GenericConformanceBound>,
     pub properties: DataProperties,
     pub quotient: Option<std::sync::Arc<QuotientDefinition>>,
     /// The policy named after `access` on the data declaration's default domain.

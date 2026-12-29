@@ -418,7 +418,6 @@ pub(super) fn trait_defaults(
                 is_public: true,
                 lifetime_parameters: signature.lifetime_parameters.clone(),
                 type_parameters: signature.type_parameters,
-                conformance_bounds: signature.conformance_bounds.clone(),
                 terminates_guarantee: signature.terminates_guarantee,
                 service_reach_keyword_source_spans: signature
                     .service_reach_keyword_source_spans

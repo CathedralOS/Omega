@@ -82,7 +82,6 @@ public data ExpressionSubtreeRow [copy] {
 public data CallbackBinderContract [copy] {
     has_invokes: bool8;
     reaches_closed: bool8;
-    has_conformance_bounds: bool8;
     has_native_callback_params: bool8;
     runtime_parameter_count: u64;
     has_non_crash_contracts: bool8;
@@ -95,7 +94,6 @@ public data CallbackBinderContract [copy] {
 
 public data CallbackMachineContract [copy] {
     has_entry: bool8;
-    has_conformance_bounds: bool8;
     runtime_parameter_count: u64;
     has_authored_crashes: bool8;
     suspends: bool8;
@@ -756,7 +754,7 @@ machine compare_static_parameters_loop(
 }
 
 // Cheap-first preflight gate mirroring `binder_shape`:
-// validates binder-only unserved predicates and machine conformance bounds
+// validates binder-only unserved predicates
 // before materializing `machine_callable_parameters`, then checks arity and entry.
 public machine classify_binder_shape_preflight(
     binder: CallbackBinderContract,
@@ -767,14 +765,10 @@ public machine classify_binder_shape_preflight(
 ) -> u8
     requires required_count <= required_parameters.length
 {
-    let outcome: u8 = match binder.has_conformance_bounds || binder.has_native_callback_params || !all_required_parameters_standard_loop(
-            required_parameters,
-            required_count,
-            0u64
-        ) {
+    let outcome: u8 = match binder.has_native_callback_params || !all_required_parameters_standard_loop(required_parameters, required_count, 0u64) {
         true -> VERDICT_UNSERVED_FULL_INTERFACE,
         false ->
-            match callback.has_conformance_bounds || supplied_static_count != required_count {
+            match supplied_static_count != required_count {
                 true -> VERDICT_REJECT_STATIC_PARAMETERS,
                 false ->
                     match !callback.has_entry {
@@ -799,8 +793,7 @@ public machine evaluate_callable_binder(
 ) -> u8 {
     transition {
         binder.has_invokes || binder.reaches_closed -> VERDICT_UNSERVED_FULL_INTERFACE,
-        binder.has_conformance_bounds || binder.has_native_callback_params -> VERDICT_UNSERVED_FULL_INTERFACE,
-        callback.has_conformance_bounds -> VERDICT_REJECT_STATIC_PARAMETERS,
+        binder.has_native_callback_params -> VERDICT_UNSERVED_FULL_INTERFACE,
         !callback.has_entry -> VERDICT_UNSERVED_NO_ENTRY,
         callback.runtime_parameter_count != binder.runtime_parameter_count -> VERDICT_REJECT_RUNTIME_ARITY,
         static_parameter_verdict != VERDICT_OK -> static_parameter_verdict,

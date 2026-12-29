@@ -2589,10 +2589,7 @@ fn data_shape(
 ) -> Result<PackagePolicyDataShape, Vec<Diagnostic>> {
     use syntax_trees::item::{DataField, DataMember};
     let incomplete = || unavailable(format!("the public data contract of {}", identity.path));
-    if definition.generic_instance.is_some()
-        || !definition.conformance_bounds.is_empty()
-        || definition.quotient.is_some()
-    {
+    if definition.generic_instance.is_some() || definition.quotient.is_some() {
         return Err(incomplete());
     }
     let syntax = &declarations.syntax.ast;

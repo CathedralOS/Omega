@@ -32,7 +32,6 @@ public const MACHINE_HEADER_ERR_STACK_ON_BODY: u32 = 3u32;
 public const MATH_LET_OK_ASSUMPTION: u32 = 0u32;
 public const MATH_LET_OK_DEFINITION: u32 = 1u32;
 public const MATH_LET_ERR_LIFETIMES: u32 = 2u32;
-public const MATH_LET_ERR_CONFORMANCE_BOUNDS: u32 = 3u32;
 public const MATH_LET_ERR_BODYLESS_NON_BOUNDARY: u32 = 4u32;
 
 public const ARROW_DOMAIN_ORDINARY: u32 = 0u32;
@@ -77,30 +76,15 @@ public machine validate_machine_declaration_header(
 // Mirrors `mathematical_bindings.rs::parse_let_definition` header and body checks.
 public machine validate_mathematical_let_header(
     has_lifetime_parameters: bool8,
-    has_conformance_bounds: bool8,
     is_boundary: bool8,
     at_semicolon_after_type: bool8
 ) -> u32 {
-    let outcome: u32 = match has_lifetime_parameters {
-        true -> MATH_LET_ERR_LIFETIMES,
-        false -> {
-            match has_conformance_bounds {
-                true -> MATH_LET_ERR_CONFORMANCE_BOUNDS,
-                false -> {
-                    match is_boundary {
-                        true -> MATH_LET_OK_ASSUMPTION,
-                        false -> {
-                            match at_semicolon_after_type {
-                                true -> MATH_LET_ERR_BODYLESS_NON_BOUNDARY,
-                                false -> MATH_LET_OK_DEFINITION
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
+    transition {
+        has_lifetime_parameters -> MATH_LET_ERR_LIFETIMES,
+        is_boundary -> MATH_LET_OK_ASSUMPTION,
+        at_semicolon_after_type -> MATH_LET_ERR_BODYLESS_NON_BOUNDARY,
+        _ -> MATH_LET_OK_DEFINITION
+    }
 }
 
 // Mirrors `mathematical_bindings.rs::try_parse_dependent_arrow_binder` zero-checkpoint pre-check:

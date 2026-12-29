@@ -1190,7 +1190,6 @@ mod tests {
             lifetime_parameters: Vec::new(),
             type_parameters: HandleSpan::empty(),
             generic_instance: None,
-            conformance_bounds: Vec::new(),
             properties: DataProperties {
                 multiplicity: language_core::Multiplicity::Unrestricted,
                 erased: false,

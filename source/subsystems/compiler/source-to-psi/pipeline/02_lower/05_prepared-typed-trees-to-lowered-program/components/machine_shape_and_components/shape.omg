@@ -99,7 +99,6 @@ public data MachineShapeInput [copy] {
     has_enclosing_conformance: bool8;
     enclosing_span_empty: bool8;
     owned_data_count: u64;
-    conformance_bounds_count: u64;
     satisfies_count: u64;
 }
 
@@ -315,7 +314,6 @@ public machine validate_machine_shape(
         false -> input.reading_kind
     };
     let claim: bool8 = input.mathematical_mode && input.is_admission_claim;
-    let generic_entry: bool8 = effective_reading == READING_GENERIC_ENTRY;
     let satisfies_allowed: bool8 = effective_reading == READING_CLOSED || effective_reading == READING_IMPLEMENTATION || effective_reading == READING_PROVIDER
         || effective_reading == READING_GENERIC_ENTRY || (input.rigid_mode && effective_reading == READING_APPLIED);
     let outcome: u64 = match {
@@ -334,7 +332,7 @@ public machine validate_machine_shape(
                     match input.owned_data_count > 0u64 {
                         true -> STATUS_FOREIGN,
                         false ->
-                            match (input.conformance_bounds_count > 0u64 && !generic_entry) || (input.satisfies_count > 0u64 && !satisfies_allowed) {
+                            match input.satisfies_count > 0u64 && !satisfies_allowed {
                                 true -> STATUS_UNSERVED,
                                 false ->
                                     match !(effective_reading == READING_CLOSED && input.has_conformer_requirement && input.conformer_owner_is_boundary) {

@@ -780,7 +780,6 @@ impl<'a> Scope<'a> {
             || !callee.type_parameters.is_empty()
             || !callee.lifetime_parameters.is_empty()
             || (!callee.satisfies.is_empty() && !allow_proof_result)
-            || !callee.conformance_bounds.is_empty()
             || (public_contract && !callee.is_public && !file.origin.is_toolchain())
         {
             return Err(incomplete());

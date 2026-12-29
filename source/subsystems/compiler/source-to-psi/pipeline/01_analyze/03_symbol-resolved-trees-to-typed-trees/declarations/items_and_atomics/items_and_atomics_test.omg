@@ -531,14 +531,11 @@ public machine test_machine_header_fast_paths_and_owned_data_cow_gate()
     satisfies Stage03ItemsAndAtomicsTests::run
     crashes? Trap
 {
-    let top_plain: |machine_and_data_lowering|::HeaderLoweringPlan = |machine_and_data_lowering|::plan_machine_header_fast_paths(false, 0u32);
-    require_true(!top_plain.needs_enclosing_parameters && !top_plain.needs_conformance_bounds && !top_plain.clones_implementation_witness);
+    let top_plain: |machine_and_data_lowering|::HeaderLoweringPlan = |machine_and_data_lowering|::plan_machine_header_fast_paths(false);
+    require_true(!top_plain.needs_enclosing_parameters && !top_plain.clones_implementation_witness);
 
-    let top_bounded: |machine_and_data_lowering|::HeaderLoweringPlan = |machine_and_data_lowering|::plan_machine_header_fast_paths(false, 2u32);
-    require_true(!top_bounded.needs_enclosing_parameters && top_bounded.needs_conformance_bounds && !top_bounded.clones_implementation_witness);
-
-    let nested_plain: |machine_and_data_lowering|::HeaderLoweringPlan = |machine_and_data_lowering|::plan_machine_header_fast_paths(true, 0u32);
-    require_true(nested_plain.needs_enclosing_parameters && nested_plain.needs_conformance_bounds && !nested_plain.clones_implementation_witness);
+    let nested_plain: |machine_and_data_lowering|::HeaderLoweringPlan = |machine_and_data_lowering|::plan_machine_header_fast_paths(true);
+    require_true(nested_plain.needs_enclosing_parameters && !nested_plain.clones_implementation_witness);
 
     require_true(|machine_and_data_lowering|::decide_owned_data_update(10u32, 10u32, false, false) == |machine_and_data_lowering|::OWNED_UPDATE_SKIP_COW);
     require_true(|machine_and_data_lowering|::decide_owned_data_update(10u32, 10u32, false, true) == |machine_and_data_lowering|::OWNED_UPDATE_LOWER_INIT);

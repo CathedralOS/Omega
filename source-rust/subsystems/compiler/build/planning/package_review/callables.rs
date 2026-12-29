@@ -71,7 +71,6 @@ impl Inventory<'_> {
             .count();
         let incomplete = || unavailable(format!("the complete contract of {}", identity.path));
         if !machine.type_parameters.is_empty()
-            || !machine.conformance_bounds.is_empty()
             || !header.outcome_specific_ensures.is_empty()
             || header.parameter_order.len() != runtime_parameter_count
         {
@@ -492,7 +491,6 @@ impl Inventory<'_> {
         let incomplete = || unavailable(format!("the complete contract of {}", identity.path));
         if !machine.is_public
             || machine.type_parameters.is_empty()
-            || !machine.conformance_bounds.is_empty()
             || !machine.satisfies.is_empty()
             || !machine.invokes.is_empty()
             || machine.admitted_same_stack_bytes != 0

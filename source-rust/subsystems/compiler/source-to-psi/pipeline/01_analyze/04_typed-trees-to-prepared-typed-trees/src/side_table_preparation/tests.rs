@@ -25,9 +25,9 @@ use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{
     CapabilityContract, CapabilityContractKind, CapabilityDefinition, ConformanceItem,
     ConformanceMember, ConstDefinition, ConstSyntax, DataDefinition, DataField, DataMember,
-    DomainDefinition, GenericConformanceBound, Item, ItemHandle, Machine, MachineParameterContract,
-    ProofFact, SatisfiesClause, State, StateHandle, StateParameterNode, StateSignature,
-    StateSignatureHandle, TraitDefinition, TypeParameter, TypeParameterKind,
+    DomainDefinition, Item, ItemHandle, Machine, MachineParameterContract, ProofFact,
+    SatisfiesClause, State, StateHandle, StateParameterNode, StateSignature, StateSignatureHandle,
+    TraitDefinition, TypeParameter, TypeParameterKind,
 };
 use syntax_trees::statement::StatementNode;
 use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
@@ -213,7 +213,6 @@ fn push_plain_data(
         lifetime_parameters: Vec::new(),
         type_parameters: Default::default(),
         generic_instance: None,
-        conformance_bounds: Vec::new(),
         properties: Default::default(),
         quotient: None,
         access_policy: None,
@@ -226,7 +225,6 @@ fn push_plain_trait(
     syntax: &mut SyntaxTrees,
     name: &str,
     type_parameters: HandleSpan<TypeParameter>,
-    conformance_bounds: Vec<GenericConformanceBound>,
     machines: HandleSpan<StateSignatureHandle>,
 ) -> ItemHandle {
     syntax.push_root_item(Item::Trait(TraitDefinition {
@@ -235,7 +233,6 @@ fn push_plain_trait(
         name: Identifier::generated(name),
         lifetime_parameters: Vec::new(),
         type_parameters,
-        conformance_bounds,
         parents: Default::default(),
         requires: Default::default(),
         machines,
@@ -2022,16 +2019,10 @@ fn validates_conformance_implementation_binder_bounds() {
             &mut syntax,
             "Reading",
             Default::default(),
-            Vec::new(),
             Default::default(),
         );
-        let loose_trait = push_plain_trait(
-            &mut syntax,
-            "Loose",
-            Default::default(),
-            Vec::new(),
-            Default::default(),
-        );
+        let loose_trait =
+            push_plain_trait(&mut syntax, "Loose", Default::default(), Default::default());
         let seven_conformance = syntax.push_root_item(Item::Conformance(ConformanceItem {
             trait_name: Identifier::generated("Reading"),
             alias: Some(Identifier::generated("Seven")),
@@ -2059,12 +2050,6 @@ fn validates_conformance_implementation_binder_bounds() {
             &mut syntax,
             "Carrier",
             carrier_parameters,
-            vec![GenericConformanceBound {
-                binder: Identifier::generated("Reader"),
-                trait_name: Identifier::generated("Reading"),
-                lifetime_arguments: Vec::new(),
-                arguments: Default::default(),
-            }],
             Default::default(),
         );
 
@@ -2140,7 +2125,6 @@ fn validates_nominal_machine_parameter_satisfies_contract() {
             &mut syntax,
             "StepContract",
             Default::default(),
-            Vec::new(),
             HandleSpan::from_parts(signature_slot, 1),
         );
         let bump_satisfies_handle = syntax.items.append_satisfies_clause(SatisfiesClause {
@@ -2492,13 +2476,8 @@ fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mi
         let array_ref = syntax.type_references.insert_fixed_array(u64_ref, 2usize);
         let trait_parameters =
             push_type_parameters(&mut syntax, [const_type_parameter("Required", array_ref)]);
-        let trait_item = push_plain_trait(
-            &mut syntax,
-            "Reading",
-            trait_parameters,
-            Vec::new(),
-            Default::default(),
-        );
+        let trait_item =
+            push_plain_trait(&mut syntax, "Reading", trait_parameters, Default::default());
 
         let conformance_parameters =
             push_type_parameters(&mut syntax, [const_type_parameter("Setting", array_ref)]);

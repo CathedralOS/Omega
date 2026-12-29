@@ -656,9 +656,9 @@ public machine test_empty_argument_slot_skip_and_nested_scope_filter()
     assert_equal_bool(matched.found, true);
     assert_equal_u32(matched.slot_count, 2u32);
 
-    assert_equal_bool(|trait_slot_classification|::should_record_nested_machine_type_scope(0u64, 0u64, 0u64, 0u64), false);
-    assert_equal_bool(|trait_slot_classification|::should_record_nested_machine_type_scope(1u64, 0u64, 0u64, 0u64), true);
-    assert_equal_bool(|trait_slot_classification|::should_record_nested_machine_type_scope(0u64, 0u64, 0u64, 2u64), true);
+    assert_equal_bool(|trait_slot_classification|::should_record_nested_machine_type_scope(0u64, 0u64, 0u64), false);
+    assert_equal_bool(|trait_slot_classification|::should_record_nested_machine_type_scope(1u64, 0u64, 0u64), true);
+    assert_equal_bool(|trait_slot_classification|::should_record_nested_machine_type_scope(0u64, 0u64, 2u64), true);
 }
 
 public machine test_wired_all_type_reference_resolution_entrypoints()

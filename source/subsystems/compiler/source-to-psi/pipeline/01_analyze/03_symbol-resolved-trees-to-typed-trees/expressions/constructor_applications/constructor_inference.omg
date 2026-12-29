@@ -258,10 +258,9 @@ public machine should_collect_terminal_call_target(
 // Mirrors `call_selection::operand_destinations` emptiness guard before
 // calling `machine_callable_parameters`.
 public machine should_allocate_machine_callable_parameters(
-    type_parameter_count: u64,
-    conformance_bound_count: u64
+    type_parameter_count: u64
 ) -> bool8 {
-    type_parameter_count > 0u64 || conformance_bound_count > 0u64
+    type_parameter_count > 0u64
 }
 
 // Mirrors `inference::call_result` SymbolKind routing after checking target validity.

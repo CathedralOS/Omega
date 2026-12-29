@@ -235,9 +235,8 @@ public machine lookup_trait_slot_range_for_arguments(
 // entry for a nested machine whose parent introduces no lexical type parameters.
 public machine should_record_nested_machine_type_scope(
     parent_type_param_count: u64,
-    parent_conformance_bound_count: u64,
     parent_inherited_scope_count: u64,
     parent_attached_data_param_count: u64
 ) -> bool8 {
-    parent_type_param_count > 0u64 || parent_conformance_bound_count > 0u64 || parent_inherited_scope_count > 0u64 || parent_attached_data_param_count > 0u64
+    parent_type_param_count > 0u64 || parent_inherited_scope_count > 0u64 || parent_attached_data_param_count > 0u64
 }

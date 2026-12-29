@@ -776,6 +776,7 @@ public machine audit_rust_file_text(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
+    |support|::audit_retired_generic_bounds(relative, text, violations_out);
     let check_spelling: bool8 = |support|::under(relative, "source-rust/subsystems/compiler") || |support|::under(
         relative,
         "source-rust/subsystems/interpreter"

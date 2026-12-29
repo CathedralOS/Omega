@@ -31,11 +31,6 @@ pub(crate) fn parse_let_definition<'tokens, 'source>(
              value-shaped `u: core::Level` entries in the same telescope",
         ));
     }
-    if !generics.conformance_bounds.is_empty() {
-        return Err(input.error_here(
-            "mathematical `let` cannot take `satisfies` binders; parameterize over types with `requires` on the machine instead",
-        ));
-    }
 
     let input = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
     let mut parameters = arena::HandleSpan::empty();

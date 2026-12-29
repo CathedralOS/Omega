@@ -887,7 +887,6 @@ fn observations_keep_declaration_order_and_reject_ambiguous_placements() {
         lifetime_parameters: Vec::new(),
         type_parameters: Default::default(),
         generic_instance: None,
-        conformance_bounds: Vec::new(),
         properties: Default::default(),
         quotient: None,
         access_policy: None,

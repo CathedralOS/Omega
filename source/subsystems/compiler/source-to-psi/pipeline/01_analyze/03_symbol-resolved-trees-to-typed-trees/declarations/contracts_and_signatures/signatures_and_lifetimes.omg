@@ -285,7 +285,6 @@ public machine validate_relation_family_result(
 }
 
 public data SignatureLoweringPlan [copy] {
-    needs_conformance_bounds: bool8;
     needs_invocations: bool8;
     needs_domain_membership_contracts: bool8;
     needs_invocation_lifetime_bind: bool8;
@@ -298,11 +297,10 @@ public data StaticArgumentLayout [copy] {
     argument_count: u64;
 }
 
-// Mirrors `callable_signature::lower_state_signature`: skips empty bounds,
+// Mirrors `callable_signature::lower_state_signature`: skips
 // empty invokes, empty domain-constrained parameters, and invocation lifetime
 // binding when no own lifetimes exist or no new type references were added.
 public machine plan_state_signature_fast_paths(
-    conformance_bounds_count: u64,
     invokes_count: u64,
     domain_constrained_count: u64,
     lifetime_param_count: u64,
@@ -311,7 +309,6 @@ public machine plan_state_signature_fast_paths(
     symbol_valid_and_distinct: bool8
 ) -> SignatureLoweringPlan {
     SignatureLoweringPlan {
-        needs_conformance_bounds: conformance_bounds_count > 0u64,
         needs_invocations: invokes_count > 0u64,
         needs_domain_membership_contracts: domain_constrained_count > 0u64,
         needs_invocation_lifetime_bind: symbol_valid_and_distinct && (lifetime_param_count > 0u64) && (type_ref_count_after > type_ref_count_before)

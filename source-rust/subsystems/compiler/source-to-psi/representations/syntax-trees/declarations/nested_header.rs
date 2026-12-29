@@ -2,8 +2,8 @@
 //
 // When a nested `data` declaration shadows an enclosing static or lifetime
 // parameter, Stage 01 calls `SyntaxTrees::copy_nested_data_header` to rewrite
-// references to the shadowed outer binders in the inherited telescope and
-// conformance bounds while leaving the enclosing declaration's handles intact.
+// references to the shadowed outer binders in the inherited telescope
+// while leaving the enclosing declaration's handles intact.
 // Unchanged subtrees keep their existing handles without allocating new rows.
 
 use crate::SyntaxTrees;
@@ -18,9 +18,9 @@ use crate::expression::{
 };
 use crate::identifier::Identifier;
 use crate::item::{
-    CapabilityContract, GenericConformanceBound, MachineParameterContract, ProofFact,
-    ProofMembershipFact, PropositionParameterSignature, StateParameterHandle, StateParameterNode,
-    StateSignature, TypeParameter, TypeParameterKind,
+    CapabilityContract, MachineParameterContract, ProofFact, ProofMembershipFact,
+    PropositionParameterSignature, StateParameterHandle, StateParameterNode, StateSignature,
+    TypeParameter, TypeParameterKind,
 };
 use crate::statement::{
     RootBinding, StatementHandle, StatementNode, TableAssemblyFact, TableAssignment, TableCall,
@@ -33,15 +33,14 @@ use std::sync::Arc;
 
 impl SyntaxTrees {
     /// Rewrites an enclosing `data` declaration's inherited parameter telescope
-    /// and conformance bounds so references to shadowed outer static binders
+    /// so references to shadowed outer static binders
     /// and lifetimes use the hoisted declaration's disambiguated spellings.
     pub fn copy_nested_data_header(
         &mut self,
         parameters: HandleSpan<TypeParameter>,
-        bounds: &[GenericConformanceBound],
         binders: &[(Box<str>, Identifier)],
         lifetimes: &[(Box<str>, Identifier)],
-    ) -> (Vec<TypeParameter>, Vec<GenericConformanceBound>) {
+    ) -> Vec<TypeParameter> {
         let mut renamer = NestedHeaderRenamer {
             trees: self,
             binders: binders.to_vec(),
@@ -49,27 +48,10 @@ impl SyntaxTrees {
             match_subject_renames: Vec::new(),
         };
         let original_parameters = renamer.trees.items.type_parameters(parameters).to_vec();
-        let renamed_parameters = original_parameters
+        original_parameters
             .iter()
             .map(|parameter| renamer.rewrite_type_parameter(parameter).0)
-            .collect();
-        let renamed_bounds = bounds
-            .iter()
-            .map(|bound| {
-                let renamed_binder = renamer
-                    .renamed_binder(&bound.binder)
-                    .unwrap_or_else(|| bound.binder.clone());
-                let (renamed_lifetimes, _) = renamer.rewrite_lifetimes(&bound.lifetime_arguments);
-                let renamed_arguments = renamer.rewrite_type_reference_span(bound.arguments);
-                GenericConformanceBound {
-                    binder: renamed_binder,
-                    trait_name: bound.trait_name.clone(),
-                    lifetime_arguments: renamed_lifetimes,
-                    arguments: renamed_arguments,
-                }
-            })
-            .collect();
-        (renamed_parameters, renamed_bounds)
+            .collect()
     }
 }
 
@@ -330,30 +312,12 @@ impl NestedHeaderRenamer<'_> {
                     return None;
                 }
                 let type_parameters = this.rewrite_type_parameter_span(signature.type_parameters);
-                let mut bounds_changed = false;
-                let conformance_bounds: Vec<GenericConformanceBound> = signature
-                    .conformance_bounds
-                    .iter()
-                    .map(|bound| {
-                        let (lifetime_arguments, lifetimes_changed) =
-                            this.rewrite_lifetimes(&bound.lifetime_arguments);
-                        let arguments = this.rewrite_type_reference_span(bound.arguments);
-                        bounds_changed |= lifetimes_changed || arguments != bound.arguments;
-                        GenericConformanceBound {
-                            binder: bound.binder.clone(),
-                            trait_name: bound.trait_name.clone(),
-                            lifetime_arguments,
-                            arguments,
-                        }
-                    })
-                    .collect();
                 let parameters = this.rewrite_state_parameter_span(signature.parameters);
                 let return_type = this.rewrite_type_reference(signature.return_type);
                 let service_reaches = this.rewrite_type_reference_span(signature.service_reaches);
                 let invokes = this.rewrite_type_reference_span(signature.invokes);
                 let contracts = this.rewrite_capability_contract_span(signature.contracts);
                 if type_parameters == signature.type_parameters
-                    && !bounds_changed
                     && parameters == signature.parameters
                     && return_type == signature.return_type
                     && service_reaches == signature.service_reaches
@@ -367,7 +331,6 @@ impl NestedHeaderRenamer<'_> {
                     spelling: signature.spelling,
                     lifetime_parameters: signature.lifetime_parameters.clone(),
                     type_parameters,
-                    conformance_bounds,
                     parameters,
                     native_callback_parameters: signature.native_callback_parameters.clone(),
                     return_type,

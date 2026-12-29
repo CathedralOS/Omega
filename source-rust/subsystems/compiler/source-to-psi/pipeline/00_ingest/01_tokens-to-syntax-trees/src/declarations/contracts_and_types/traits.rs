@@ -77,7 +77,6 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
         }
     }
     validate_machine_parameter_contracts(syntax_trees, type_parameters, input)?;
-    let conformance_bounds = generic_parameters.conformance_bounds;
     input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
     let mut requires = arena::HandleSpan::empty();
     let mut machines = arena::HandleSpan::empty();
@@ -111,7 +110,6 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
                 name,
                 lifetime_parameters: generic_parameters.lifetime_parameters,
                 type_parameters,
-                conformance_bounds,
                 parents,
                 requires: HandleSpan::empty(),
                 machines: HandleSpan::empty(),
@@ -263,7 +261,6 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
             name,
             lifetime_parameters: generic_parameters.lifetime_parameters,
             type_parameters,
-            conformance_bounds,
             parents,
             requires,
             machines,
@@ -527,7 +524,6 @@ fn parse_trait_machine_signature<'tokens, 'source>(
             name,
             lifetime_parameters: generic_parameters.lifetime_parameters,
             type_parameters: generic_parameters.type_parameters,
-            conformance_bounds: generic_parameters.conformance_bounds,
             parameters,
             native_callback_parameters,
             return_type,

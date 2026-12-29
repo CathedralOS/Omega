@@ -262,7 +262,6 @@ impl DeclarationIndex {
             index.default_headers.push(Machine {
                 name: declaration.name.clone(),
                 type_parameters: declaration.type_parameters,
-                conformance_bounds: declaration.conformance_bounds.clone(),
                 nested_machines: body.nested_machines,
                 ..Machine::default()
             });

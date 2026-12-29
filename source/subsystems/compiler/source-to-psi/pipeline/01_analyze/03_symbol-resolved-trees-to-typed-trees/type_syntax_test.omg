@@ -69,9 +69,13 @@ machine shrink_test_tables_cap(
     expr_cap: u64
 )
     requires expr_cap <= 4294967294u64
+    crashes? Trap
     reaches |virtual_memory|::OsPageMemory
 {
     shrink_test_buf::<|expressions|::ExpressionNode>(@mutable tables.expressions.nodes, expr_cap);
+    // Direct fixture writes also need the span, dispatch and argument columns.
+    require_ok(|expressions|::ensure_expression_slot(@mutable tables.expressions, expr_cap -| 1u64));
+    require_ok(|expressions|::reserve_handles(@mutable tables.expressions, expr_cap));
     shrink_test_buf::<|expressions|::MatchPattern>(@mutable tables.expressions.patterns, 64u64);
     shrink_test_buf::<|expressions|::StaticMachineArgument>(@mutable tables.expressions.static_arguments, 64u64);
     shrink_test_buf::<|control_flow|::StatementNode>(@mutable tables.statements.statements, 128u64);
@@ -109,6 +113,7 @@ machine shrink_test_clauses(
 machine shrink_test_tables(
     tables: @mutable |trees|::SyntaxTreeTables
 )
+    crashes? Trap
     reaches |virtual_memory|::OsPageMemory
 {
     shrink_test_tables_cap(tables, 128u64);
@@ -2803,11 +2808,9 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     require_ok(typed.refusal.kind == |typed_table|::TYPE_REFUSAL_ARITY_MISMATCH);
     require_ok(typed.refusal.expected_type == 0u32 && typed.refusal.found_type == 1u32);
 
-    // Callable parameters are allocated for either source of generic context.
-    require_ok(!|constructor_inference|::should_allocate_machine_callable_parameters(0, 0));
-    require_ok(|constructor_inference|::should_allocate_machine_callable_parameters(1, 0));
-    require_ok(|constructor_inference|::should_allocate_machine_callable_parameters(0, 1));
-    require_ok(|constructor_inference|::should_allocate_machine_callable_parameters(2, 1));
+    // Allocate callable parameters only for a nonempty parameter list.
+    require_ok(!|constructor_inference|::should_allocate_machine_callable_parameters(0));
+    require_ok(|constructor_inference|::should_allocate_machine_callable_parameters(1));
 
     // Positive array carrier check via `constructor_applications`.
     let element_types: [u32; 3] = [

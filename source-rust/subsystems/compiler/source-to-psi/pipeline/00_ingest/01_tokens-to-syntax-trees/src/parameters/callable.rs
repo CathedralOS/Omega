@@ -151,7 +151,6 @@ pub(crate) fn blank_state_signature() -> syntax_trees::item::StateSignature {
         spelling: None,
         lifetime_parameters: Vec::new(),
         type_parameters: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
         parameters: HandleSpan::empty(),
         native_callback_parameters: Vec::new(),
         return_type: Handle::invalid(),

@@ -88,8 +88,7 @@ public machine gds_generic_env_remove_slices(
 // 4. synthesis_and_arguments.omg
 public machine gds_is_synthesizable_generic_data(
     params: @[|gdsa|::DataParamKind],
-    has_conformance_bounds: bool8,
     is_core_content_builtin_algebra: bool8
 ) -> bool8 {
-    |gdsa|::is_synthesizable_generic_data(params, has_conformance_bounds, is_core_content_builtin_algebra)
+    |gdsa|::is_synthesizable_generic_data(params, is_core_content_builtin_algebra)
 }
