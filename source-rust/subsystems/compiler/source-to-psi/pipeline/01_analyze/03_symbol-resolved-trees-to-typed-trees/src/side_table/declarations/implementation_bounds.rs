@@ -299,7 +299,7 @@ impl<'input> SideTableTyper<'input> {
 }
 
 pub(super) fn conformance_types_compatible(
-    pool: &typed_trees::TypePool,
+    pool: &TypePoolOverlay,
     expected: TypeId,
     actual: TypeId,
     depth: usize,

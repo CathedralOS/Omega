@@ -59,9 +59,9 @@ use syntax_trees::statement::{
 use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::{
-    CoercionEntry, CoercionKind, DomainQualification, FieldApplicationEntry, FixedArrayExtent,
-    REFERENCE_ACCESS_MUTABLE, REFERENCE_ACCESS_SHARED, TraitMethodId, TypeId, TypeKind,
-    TypeRefusal, TypeRefusalKind, TypedSideTable, TypedSideTableCounts,
+    CoercionEntry, CoercionKind, FieldApplicationEntry, FixedArrayExtent, REFERENCE_ACCESS_MUTABLE,
+    REFERENCE_ACCESS_SHARED, TypeId, TypeKind, TypeRefusal, TypeRefusalKind, TypedSideTable,
+    TypedSideTableCounts,
 };
 
 /// Shared by direct initializer checks and queries reached during Psi execution.
@@ -112,6 +112,9 @@ mod machines;
 mod member_lookup;
 #[path = "expressions/openings_and_records.rs"]
 mod openings_and_records;
+mod parallel_bodies;
+mod type_pool_overlay;
+use type_pool_overlay::{TypePoolOverlay, TyperTables};
 #[path = "expressions/patterns.rs"]
 mod patterns;
 #[path = "expressions/reference_lifetimes.rs"]
@@ -157,7 +160,7 @@ impl TypedSyntaxProgram {
         observe(&typer);
         typer.type_bodies();
         let refusal_messages = typer.refusal_messages;
-        let typed = typer.typed;
+        let typed = typer.typed.finish();
         Self {
             refusal_messages,
             ast: program.ast,
@@ -271,7 +274,7 @@ pub fn type_resolved_syntax(
     let mut typer = new_typer(ast, dense_index, resolved);
     typer.type_declarations();
     typer.type_bodies();
-    typer.typed
+    typer.typed.finish()
 }
 
 /// Only a member description may consume this judgment. Executable builds
@@ -345,7 +348,7 @@ pub fn type_resolved_member_types(
         }
         typer.active_lifetimes.truncate(saved_lifetimes);
     }
-    let typed = typer.typed;
+    let typed = typer.typed.finish();
     TypedMemberTypes(TypedSyntaxProgram {
         refusal_messages: typer.refusal_messages,
         ast,
@@ -479,7 +482,7 @@ fn new_typer<'input>(
     }
     typer.deferred_body_symbol_set =
         DeclarationTable(std::borrow::Cow::Owned(deferred_body_symbol_set));
-    typer.root_by_symbol = root_by_symbol;
+    typer.root_by_symbol = DeclarationTable(std::borrow::Cow::Owned(root_by_symbol));
     // Only a fresh declaration pass needs to defer implementation checks.
     // Appended Build bodies already have the installed conformances.
     typer.pending_data_implementations = Some(Vec::new());
@@ -498,6 +501,7 @@ fn empty_typer<'input>(
     typed: TypedSideTable,
 ) -> SideTableTyper<'input> {
     SideTableTyper {
+        parallel_overlay: None,
         in_transition: false,
         refusal_messages: Vec::new(),
         unrestricted_boundary_parameters: Vec::new(),
@@ -506,13 +510,13 @@ fn empty_typer<'input>(
         ast,
         dense_index,
         resolved,
-        typed,
-        root_by_symbol: Vec::new(),
+        typed: TyperTables::new(typed),
+        root_by_symbol: DeclarationTable::default(),
         deferred_body_symbol_set: DeclarationTable::default(),
         domains_by_source: DeclarationTable::default(),
         all_domain_items: DeclarationSlice::default(),
         type_alias_items: DeclarationSlice::default(),
-        data_names: FlatFnvMap::new(),
+        data_names: DeclarationTable::default(),
         data_symbols_by_name: DeclarationNames::new(),
         data_symbols_by_source_name: DeclarationNames::new(),
         empty_data: DeclarationSlice::default(),
@@ -520,10 +524,10 @@ fn empty_typer<'input>(
         machine_satisfies: DeclarationSlice::default(),
         callback_applications: DeclarationSlice::default(),
         const_param_callable_requirements: DeclarationSlice::default(),
-        data_fields: Vec::new(),
+        data_fields: DeclarationTable::default(),
         data_field_by_name: DeclarationNames::new(),
         data_field_by_position: DeclarationTable::default(),
-        data_variants: Vec::new(),
+        data_variants: DeclarationTable::default(),
         data_variant_by_name: DeclarationNames::new(),
         data_variant_by_ordinal: DeclarationTable::default(),
         data_variant_counts: DeclarationTable::default(),
@@ -556,7 +560,7 @@ fn empty_typer<'input>(
         pending_data_implementations: None,
         domain_carrier_types: DeclarationTable::default(),
         domain_index_param_symbols: DeclarationTable::default(),
-        owner_lifetime_counts: FlatFnvMap::new(),
+        owner_lifetime_counts: DeclarationTable::default(),
         active_lifetimes: Vec::new(),
         state_parameter_lifetimes: Vec::new(),
         state_binding_type_refs: Vec::new(),
@@ -565,8 +569,8 @@ fn empty_typer<'input>(
         state_return_type_ref: TypeReferenceHandle::invalid(),
         state_return_has_declared_lifetime: false,
         const_values_by_symbol: DeclarationSlice::default(),
-        const_symbols: Vec::new(),
-        inferred_constants: Vec::new(),
+        const_symbols: DeclarationTable::default(),
+        inferred_constants: DeclarationTable::default(),
         constant_depth: 0,
         case_type_equations: Vec::new(),
         active_type_equations: Vec::new(),
@@ -574,9 +578,9 @@ fn empty_typer<'input>(
         active_carrier_families: Vec::new(),
         active_match_variants: Vec::new(),
         state_domain_constraints: Vec::new(),
-        top_level_machines: Vec::new(),
-        top_level_machine_by_symbol: FlatFnvMap::new(),
-        operator_machines: Vec::new(),
+        top_level_machines: DeclarationTable::default(),
+        top_level_machine_by_symbol: DeclarationTable::default(),
+        operator_machines: DeclarationTable::default(),
         callback_generic_owners: DeclarationTable::default(),
         in_contract: false,
         in_cast_run: false,
@@ -1054,6 +1058,7 @@ pub(super) enum CarrierIntegerFamily {
 }
 
 struct SideTableTyper<'input> {
+    parallel_overlay: Option<parallel_bodies::BodyTyperScratch<'input>>,
     // Operator selection is the first point where an ordinary-looking value
     // operation can be known to call a user machine.
     in_transition: bool,
@@ -1064,7 +1069,7 @@ struct SideTableTyper<'input> {
     last_builtin_truth_comparison: Option<ExpressionHandle>,
 
     // Frozen frontend inputs and output side-table.
-    root_by_symbol: Vec<ItemHandle>,
+    root_by_symbol: DeclarationTable<'input, Vec<ItemHandle>>,
     deferred_body_symbol_set: DeclarationTable<'input, FlatFnvMap<u32, ()>>,
     domains_by_source: DeclarationTable<'input, PublicDomains>,
     all_domain_items: DeclarationSlice<'input, ItemHandle>,
@@ -1072,10 +1077,10 @@ struct SideTableTyper<'input> {
     ast: &'input SyntaxTrees,
     dense_index: &'input DenseSyntaxIndex,
     resolved: &'input ResolvedSideTable,
-    typed: TypedSideTable,
+    typed: TyperTables<'input>,
 
     // Nominal data, field, and variant indexes.
-    data_names: FlatFnvMap<u32, &'input str>,
+    data_names: DeclarationTable<'input, FlatFnvMap<u32, &'input str>>,
     data_symbols_by_name: DeclarationNames<'input, Option<u32>>, // `None` value is a collision sentinel meaning multiple data types share this name.
     data_symbols_by_source_name: DeclarationNames<'input, Option<u32>>, // Same collision-sentinel convention, scoped per `SourceId`.
     /// Nominal declarations whose default domain directly requires false.
@@ -1102,10 +1107,10 @@ struct SideTableTyper<'input> {
             std::sync::Arc<[TypeId]>,
         ),
     >,
-    data_fields: Vec<DataFieldEntry<'input>>,
+    data_fields: DeclarationTable<'input, Vec<DataFieldEntry<'input>>>,
     data_field_by_name: DeclarationNames<'input, NamedField>,
     data_field_by_position: DeclarationTable<'input, FlatFnvMap<(u32, u32), usize>>,
-    data_variants: Vec<DataVariantEntry<'input>>,
+    data_variants: DeclarationTable<'input, Vec<DataVariantEntry<'input>>>,
     data_variant_by_name: DeclarationNames<'input, usize>,
     data_variant_by_ordinal: DeclarationTable<'input, FlatFnvMap<(u32, u32), usize>>,
     data_variant_counts: DeclarationTable<'input, FlatFnvMap<u32, u32>>,
@@ -1147,7 +1152,7 @@ struct SideTableTyper<'input> {
         DeclarationTable<'input, FlatFnvMap<u32, std::sync::Arc<[Option<u32>]>>>,
 
     // Active state lifetime and return-type tracking.
-    owner_lifetime_counts: FlatFnvMap<u32, u32>,
+    owner_lifetime_counts: DeclarationTable<'input, FlatFnvMap<u32, u32>>,
     active_lifetimes: Vec<&'input str>, // Lexical stack saved and truncated by `push_lifetimes`.
     state_parameter_lifetimes: Vec<(&'input str, Option<LifetimeBinding>)>,
     state_binding_type_refs: Vec<(&'input str, TypeReferenceHandle)>,
@@ -1158,8 +1163,8 @@ struct SideTableTyper<'input> {
 
     // Constant evaluation and type-equation narrowing state.
     const_values_by_symbol: DeclarationSlice<'input, Option<u64>>, // Through the highest declared constant, excluding trailing local symbols.
-    const_symbols: Vec<bool>, // Dense Vec sized to `counts.symbol_count`, indexed by zero-based `SymbolId`.
-    inferred_constants: Vec<(SymbolId, ItemHandle, bool)>,
+    const_symbols: DeclarationTable<'input, Vec<bool>>, // Dense Vec sized to `counts.symbol_count`, indexed by zero-based `SymbolId`.
+    inferred_constants: DeclarationTable<'input, Vec<(SymbolId, ItemHandle, bool)>>,
     constant_depth: usize,
     case_type_equations: Vec<CaseTypeEquationEntry>,
     active_type_equations: Vec<(TypeId, TypeId)>,
@@ -1169,9 +1174,9 @@ struct SideTableTyper<'input> {
     state_domain_constraints: Vec<(u32, u32, std::sync::Arc<[TypeId]>)>,
 
     // Top-level machine lookup tables and contract-mode flag.
-    top_level_machines: Vec<RegisteredMachine<'input>>,
-    top_level_machine_by_symbol: FlatFnvMap<u32, usize>,
-    operator_machines: Vec<OperatorMachine>,
+    top_level_machines: DeclarationTable<'input, Vec<RegisteredMachine<'input>>>,
+    top_level_machine_by_symbol: DeclarationTable<'input, FlatFnvMap<u32, usize>>,
+    operator_machines: DeclarationTable<'input, Vec<OperatorMachine>>,
     // (declaring owner, parameter index) -> generic signature of the callback.
     callback_generic_owners: DeclarationTable<'input, FlatFnvMap<(u32, u32), u32>>,
     in_contract: bool, // True while typing requires/ensures/invariant clauses where contract-only forms are allowed.
@@ -1304,153 +1309,34 @@ impl<'input> SideTableTyper<'input> {
             self.typed.sym_storage_usage.resize(slot + 1, 0);
         }
         let _ = self.typed.bind_symbol_type(slot as u32, type_id);
+        if let Some(overlay) = &mut self.parallel_overlay {
+            overlay
+                .writes
+                .append(parallel_bodies::BodyWrite::SymbolType {
+                    symbol_slot: slot as u32,
+                    type_id,
+                });
+        }
     }
 
     #[inline]
-    pub(super) fn write_expression_type(&mut self, slot: u32, type_id: TypeId) {
-        let _ = self.typed.bind_expression_type(slot, type_id);
-    }
-
-    #[inline]
-    pub(super) fn write_type_reference_type(&mut self, slot: u32, type_id: TypeId) {
-        let _ = self.typed.bind_type_reference_type(slot, type_id);
-    }
-
-    #[inline]
-    pub(super) fn write_local_type(&mut self, slot: u32, type_id: TypeId) {
-        let _ = self.typed.bind_local_type(slot, type_id);
-    }
-
-    #[inline]
-    pub(super) fn write_carrier_domain(&mut self, slot: u32, symbol: u32) {
-        self.typed.bind_carrier_domain(slot, symbol);
-    }
-
-    #[inline]
-    pub(super) fn write_coercion(&mut self, entry: CoercionEntry) {
-        self.typed.record_coercion(entry);
-    }
-
-    #[inline]
-    pub(super) fn write_member_field(&mut self, slot: u32, field_symbol: u32) {
-        self.typed.record_member_field(slot, field_symbol);
-    }
-
-    #[inline]
-    pub(super) fn write_field_application(&mut self, entry: FieldApplicationEntry) {
-        self.typed.record_field_application(entry);
-    }
-
-    #[inline]
-    pub(super) fn write_call_target(&mut self, slot: u32, target_symbol: u32) {
-        self.typed.record_call_target(slot, target_symbol);
-    }
-
-    #[inline]
-    pub(super) fn write_trait_method(&mut self, slot: u32, method: TraitMethodId) {
-        self.typed.record_trait_method(slot, method);
-    }
-
-    #[inline]
-    pub(super) fn write_binding_reference(&mut self, slot: u32, type_reference_slot: u32) {
-        self.typed
-            .record_binding_reference(slot, type_reference_slot);
-    }
-
-    #[inline]
-    pub(super) fn write_build_method(
-        &mut self,
-        slot: u32,
-        method: language_core::build_operations::BuildFacetMethod,
-    ) {
-        self.typed.record_build_method(slot, method);
-    }
-
-    #[inline]
-    pub(super) fn write_visitor(&mut self, binding: typed_trees::side_table::VisitorBinding) {
-        self.typed.record_visitors(binding);
-    }
-
-    #[inline]
-    pub(super) fn write_applied_call_argument(&mut self, slot: u32, ordinal: u32, type_id: TypeId) {
-        self.typed
-            .record_applied_call_argument(slot, ordinal, type_id);
-    }
-
-    #[inline]
-    pub(super) fn write_trait_default_call(
-        &mut self,
-        call: typed_trees::side_table::TraitDefaultCall,
-    ) {
-        self.typed.record_trait_default_call(call);
-    }
-
-    #[inline]
-    pub(super) fn write_domain_qualification(
-        &mut self,
-        slot: u32,
-        qualification: DomainQualification,
-    ) {
-        self.typed.qualifications.bind_domain(slot, qualification);
-    }
-
-    #[inline]
-    pub(super) fn read_expression_type(&self, slot: u32) -> Option<TypeId> {
-        self.typed.expression_type(slot)
-    }
-
-    #[inline]
-    pub(super) fn read_type_reference_type(&self, slot: u32) -> Option<TypeId> {
-        self.typed.type_reference_type(slot)
-    }
-
-    #[inline]
-    pub(super) fn read_call_target(&self, slot: u32) -> Option<u32> {
-        self.typed.call_target_for_expression(slot)
-    }
-
-    #[inline]
-    pub(super) fn read_projected_method(&self, member: u32) -> Option<TraitMethodId> {
-        self.typed.projected_method(member)
-    }
-
-    #[inline]
-    pub(super) fn read_binding_reference(&self, slot: u32) -> Option<u32> {
-        self.typed.binding_reference(slot)
-    }
-
-    #[inline]
-    pub(super) fn read_trait_method(&self, slot: u32) -> Option<TraitMethodId> {
-        self.typed.trait_method(slot)
-    }
-
-    #[inline]
-    pub(super) fn bump_typed_expressions(&mut self) {
-        self.typed.metrics.typed_expressions += 1;
-    }
-
-    #[inline]
-    pub(super) fn bump_lowered_type_refs(&mut self) {
-        self.typed.metrics.lowered_type_refs += 1;
-    }
-
-    #[inline]
-    pub(super) fn bump_local_bindings_indexed(&mut self) {
-        self.typed.metrics.local_bindings_indexed += 1;
-    }
-
-    #[inline]
-    pub(super) fn bump_borrow_checks(&mut self) {
-        self.typed.metrics.borrow_checks += 1;
-    }
-
     fn bind_item_type_recorded(&mut self, slot: u32, type_id: TypeId) {
         let _ = self.typed.bind_item_type(slot, type_id);
+        if let Some(overlay) = &mut self.parallel_overlay {
+            overlay
+                .writes
+                .append(parallel_bodies::BodyWrite::ItemType { slot, type_id });
+        }
     }
 
     #[inline]
     fn record_build_only_machine_recorded(&mut self, slot: u32) {
         self.typed.record_build_only_machine(slot);
+        if let Some(overlay) = &mut self.parallel_overlay {
+            overlay
+                .writes
+                .append(parallel_bodies::BodyWrite::BuildOnlyMachine { slot });
+        }
     }
 
     fn unwrap_layout_storage_value_type(&self, type_id: TypeId) -> Option<TypeId> {

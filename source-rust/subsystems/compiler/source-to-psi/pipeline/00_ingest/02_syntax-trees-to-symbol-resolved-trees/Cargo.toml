@@ -8,6 +8,7 @@ autoexamples = false
 autobenches = false
 
 [dependencies]
+worker-budget = { path = "../../../../foundation/worker-budget" }
 source-provenance = { path = "../../../../foundation/source-provenance" }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 bundled-declarations = { path = "../../../representations/source-files/bundled-declarations" }

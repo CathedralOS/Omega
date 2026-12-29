@@ -2801,6 +2801,7 @@ dependencies = [
  "syntax-trees-to-symbol-resolved-trees",
  "tokens",
  "typed-trees",
+ "worker-budget",
 ]
 
 [[package]]
@@ -2879,6 +2880,7 @@ dependencies = [
  "syntax-trees",
  "tokens",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]
@@ -3337,6 +3339,7 @@ dependencies = [
  "syntax-trees",
  "typed-trees",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]

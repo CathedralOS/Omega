@@ -485,99 +485,207 @@ pub(super) fn resolve_all_bodies_pausable(
     let mut remaining_deferred: Vec<DeferredEntry> = Vec::with_capacity(deferred_body_items.len());
     let mut conformance_member_pool: Vec<SymbolId> = Vec::new();
     let mut conformance_selected_pool: Vec<SymbolId> = Vec::new();
-    for &item_handle in root_items {
-        if !deferred_test_bits.is_empty()
-            && let Some(slot) = sink.dense_index.item_index(item_handle)
-            && deferred_test_bits[slot / 64] & (1u64 << (slot % 64)) != 0
-            && let Some(symbol) = sink.item_symbol(item_handle)
-        {
-            remaining_deferred.push(DeferredEntry {
-                item_handle,
-                symbol,
-                kind: DeferredItemKind::FreeMachine,
-            });
-            continue;
-        }
-        if let Some(stdlib_sources) = deferred_stdlib_sources
-            && let Some(symbol) = sink.item_symbol(item_handle)
-        {
-            match ast.root_item(item_handle) {
-                Item::Machine(machine) => {
-                    let source_id = machine.name.source_span().source_id;
-                    if stdlib_sources.get(source_id.0).copied().unwrap_or(false)
-                        && !machine.bodyless
-                        && !machine.boundary
-                        && machine.spelling.is_none()
-                        && !is_pinned_intrinsic(symbol)
-                    {
-                        let kind = if machine.attached_data.is_some() {
-                            let member_name_id = symbols.intern_identifier(ast, &machine.name);
-                            DeferredItemKind::AttachedMachine { member_name_id }
-                        } else {
-                            DeferredItemKind::FreeMachine
-                        };
-                        remaining_deferred.push(DeferredEntry {
-                            item_handle,
-                            symbol,
-                            kind,
-                        });
-                        continue;
-                    }
-                }
-                Item::Conformance(conformance) => {
-                    let source_id = conformance.trait_name.source_span().source_id;
-                    if conformance.alias.is_some()
-                        && stdlib_sources.get(source_id.0).copied().unwrap_or(false)
-                    {
-                        let module_scope = symbols.ensure_source_module(source_id);
-                        symbols.begin_body_scope();
-                        let members_start = conformance_member_pool.len() as u32;
-                        let selected_start = conformance_selected_pool.len() as u32;
-                        resolve_conformance_header_only(
-                            ast,
-                            sink,
-                            symbols,
-                            module_scope,
-                            item_handle,
-                            conformance,
-                            &mut conformance_member_pool,
-                            &mut conformance_selected_pool,
-                        );
-                        symbols.reset_body_scope(&mut sink.pending_expressions);
-                        let members_len = (conformance_member_pool.len() as u32) - members_start;
-                        let selected_len =
-                            (conformance_selected_pool.len() as u32) - selected_start;
-                        remaining_deferred.push(DeferredEntry {
-                            item_handle,
-                            symbol,
-                            kind: DeferredItemKind::NamedConformance {
-                                members_start,
-                                members_len,
-                                selected_start,
-                                selected_len,
-                            },
-                        });
-                        continue;
-                    }
-                }
-                Item::Capability(_)
-                | Item::Const(_)
-                | Item::Data(_)
-                | Item::Domain(_)
-                | Item::Measure(_)
-                | Item::Package(_)
-                | Item::Trait(_)
-                | Item::TypeAlias(_)
-                | Item::Use(_) => {}
-            }
-        }
-        let source_id = item_source_id(ast, ast.root_item(item_handle));
-        let module_scope = symbols.ensure_source_module(source_id);
-        symbols.begin_body_scope();
-        resolve_item_body(ast, sink, symbols, module_scope, item_handle);
-        symbols.reset_body_scope(&mut sink.pending_expressions);
-    }
+    let workers = worker_budget::current_workers();
+    if !track_wakes && workers > 1 && root_items.len() >= 32 && sink.member_types.is_none() {
+        let active_items: Vec<_> = root_items
+            .iter()
+            .map(|&item| {
+                (
+                    item,
+                    symbols.ensure_source_module(item_source_id(ast, ast.root_item(item))),
+                )
+            })
+            .collect();
+        let shared = symbols.share_body_declarations();
+        let transient_base = symbols.next_transient_symbol_index();
+        let base_parameter_symbols_len = 0usize;
+        let chunk_count = (workers.saturating_mul(2))
+            .clamp(2, 16)
+            .min(active_items.len());
+        let chunk_size = active_items.len().div_ceil(chunk_count);
+        let dense_index = sink.dense_index;
+        let base_side_table: &symbol_resolved_trees::side_table::ResolvedSideTable =
+            &*sink.side_table;
+        let base_symbols: &SideTableSymbolIndex = &*symbols;
 
+        use worker_budget::prelude::*;
+        type ChunkWrites = (Vec<(u32, u32)>, Vec<(u32, u32)>, Vec<(u32, u32)>);
+        let chunk_results: Vec<(
+            symbol_resolved_trees::side_table::ResolvedSideTable,
+            ChunkWrites,
+            usize,
+            Vec<SymbolId>,
+        )> = active_items
+            .par_chunks(chunk_size)
+            .map(|chunk_items| {
+                let mut local_symbols = base_symbols.clone();
+                local_symbols.take_transient_builtin_types();
+                local_symbols.set_transient_symbol_index(transient_base);
+                let mut local_side_table = base_side_table.fork_for_body_chunk();
+                let mut local_sink = ResolveSink {
+                    dense_index,
+                    side_table: &mut local_side_table,
+                    member_types: None,
+                    deferred_wakes: None,
+                    parallel_overlay: Some(super::BodyLocalScope::new(base_side_table)),
+                    pending_expressions: Vec::new(),
+                    recursion_depth: 0,
+                    current_item: None,
+                };
+                for &(item_handle, module_scope) in chunk_items {
+                    if let Some(overlay) = &mut local_sink.parallel_overlay {
+                        overlay.begin_body();
+                    }
+                    local_symbols.begin_body_scope();
+                    resolve_item_body(
+                        ast,
+                        &mut local_sink,
+                        &mut local_symbols,
+                        module_scope,
+                        item_handle,
+                    );
+                    local_symbols.reset_body_scope(&mut local_sink.pending_expressions);
+                }
+                let writes = local_sink
+                    .parallel_overlay
+                    .take()
+                    .expect("parallel chunk holds body overlay");
+                let writes = (writes.expr_writes, writes.type_writes, writes.local_writes);
+                drop(local_sink);
+                let emitted = local_symbols
+                    .next_transient_symbol_index()
+                    .saturating_sub(transient_base);
+                let builtins = local_symbols.take_transient_builtin_types();
+                (local_side_table, writes, emitted, builtins)
+            })
+            .collect();
+
+        let mut transient_delta = 0usize;
+        let mut merged_builtins = Vec::new();
+        for (chunk_table, (expr_writes, type_writes, local_writes), emitted, builtins) in
+            chunk_results
+        {
+            sink.side_table.merge_body_chunk(
+                chunk_table,
+                base_parameter_symbols_len,
+                symbol_resolved_trees::side_table::BodyChunkWrites {
+                    expr_writes: &expr_writes,
+                    type_writes: &type_writes,
+                    local_writes: &local_writes,
+                },
+                transient_base,
+                transient_delta,
+            );
+            for builtin in builtins {
+                let slot = builtin.zero_based_index();
+                let remapped = if slot >= transient_base {
+                    SymbolId::from_zero_based(slot + transient_delta)
+                } else {
+                    builtin
+                };
+                merged_builtins.push(remapped);
+            }
+            transient_delta += emitted;
+        }
+        symbols.adopt_parallel_body_transients(transient_base + transient_delta, merged_builtins);
+        if shared {
+            symbols.restore_body_declarations();
+        }
+    } else {
+        for &item_handle in root_items {
+            if !deferred_test_bits.is_empty()
+                && let Some(slot) = sink.dense_index.item_index(item_handle)
+                && deferred_test_bits[slot / 64] & (1u64 << (slot % 64)) != 0
+                && let Some(symbol) = sink.item_symbol(item_handle)
+            {
+                remaining_deferred.push(DeferredEntry {
+                    item_handle,
+                    symbol,
+                    kind: DeferredItemKind::FreeMachine,
+                });
+                continue;
+            }
+            if let Some(stdlib_sources) = deferred_stdlib_sources
+                && let Some(symbol) = sink.item_symbol(item_handle)
+            {
+                match ast.root_item(item_handle) {
+                    Item::Machine(machine) => {
+                        let source_id = machine.name.source_span().source_id;
+                        if stdlib_sources.get(source_id.0).copied().unwrap_or(false)
+                            && !machine.bodyless
+                            && !machine.boundary
+                            && machine.spelling.is_none()
+                            && !is_pinned_intrinsic(symbol)
+                        {
+                            let kind = if machine.attached_data.is_some() {
+                                let member_name_id = symbols.intern_identifier(ast, &machine.name);
+                                DeferredItemKind::AttachedMachine { member_name_id }
+                            } else {
+                                DeferredItemKind::FreeMachine
+                            };
+                            remaining_deferred.push(DeferredEntry {
+                                item_handle,
+                                symbol,
+                                kind,
+                            });
+                            continue;
+                        }
+                    }
+                    Item::Conformance(conformance) => {
+                        let source_id = conformance.trait_name.source_span().source_id;
+                        if conformance.alias.is_some()
+                            && stdlib_sources.get(source_id.0).copied().unwrap_or(false)
+                        {
+                            let module_scope = symbols.ensure_source_module(source_id);
+                            symbols.begin_body_scope();
+                            let members_start = conformance_member_pool.len() as u32;
+                            let selected_start = conformance_selected_pool.len() as u32;
+                            resolve_conformance_header_only(
+                                ast,
+                                sink,
+                                symbols,
+                                module_scope,
+                                item_handle,
+                                conformance,
+                                &mut conformance_member_pool,
+                                &mut conformance_selected_pool,
+                            );
+                            symbols.reset_body_scope(&mut sink.pending_expressions);
+                            let members_len =
+                                (conformance_member_pool.len() as u32) - members_start;
+                            let selected_len =
+                                (conformance_selected_pool.len() as u32) - selected_start;
+                            remaining_deferred.push(DeferredEntry {
+                                item_handle,
+                                symbol,
+                                kind: DeferredItemKind::NamedConformance {
+                                    members_start,
+                                    members_len,
+                                    selected_start,
+                                    selected_len,
+                                },
+                            });
+                            continue;
+                        }
+                    }
+                    Item::Capability(_)
+                    | Item::Const(_)
+                    | Item::Data(_)
+                    | Item::Domain(_)
+                    | Item::Measure(_)
+                    | Item::Package(_)
+                    | Item::Trait(_)
+                    | Item::TypeAlias(_)
+                    | Item::Use(_) => {}
+                }
+            }
+            let source_id = item_source_id(ast, ast.root_item(item_handle));
+            let module_scope = symbols.ensure_source_module(source_id);
+            symbols.begin_body_scope();
+            resolve_item_body(ast, sink, symbols, module_scope, item_handle);
+            symbols.reset_body_scope(&mut sink.pending_expressions);
+        }
+    }
     // Resolve mathematical definitions BEFORE the wake loop so stdlib machines
     // referenced inside mathematical definitions wake transitively.
     for &math_handle in ast.root_mathematical_definition_handles() {

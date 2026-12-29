@@ -1,9 +1,10 @@
 // We hold generic parameter tables, builtin type lowering, bounded type substitution, and structural generic argument inference for Stage 03's side-table typer.
 
+use super::TypePoolOverlay as TypePool;
 use numeric_literals::{FloatFormat, LandedIntegerType};
 use numerics::integer_carrier::positive_decimal_width;
 use symbol_resolved_trees::side_table::SymbolId;
-use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypePool};
+use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind};
 
 // Caps recursive substitution and inference so cyclic or pathological generic nests terminate cleanly.
 const MAX_SUBSTITUTION_DEPTH: usize = 32;
@@ -525,12 +526,7 @@ fn substitute_type_bounded(
             match parameters {
                 Some(parameters) => pool.intern_machine(&parameters, applied),
                 None if applied == result => type_id,
-                None => pool.intern(
-                    TypeKind::Machine,
-                    row.data_first,
-                    row.data_second,
-                    applied.raw(),
-                ),
+                None => pool.replace_result(type_id, applied),
             }
         }
         TypeKind::Unit
@@ -563,7 +559,9 @@ fn substitute_arguments<T>(
     let mut replacements = None;
     let length = pool.arguments_slice(start, count).len();
     for position in 0..length {
-        let raw = pool.arguments[start as usize + position];
+        let raw = *pool
+            .argument(start as usize + position)
+            .expect("argument in bounds");
         let Some(argument) = TypeId::new(raw) else {
             continue;
         };
@@ -694,8 +692,8 @@ fn infer_generic_bindings_bounded(
             let element_count = formal_row.data_second as usize;
             for position in 0..element_count {
                 let (Some(&formal_raw), Some(&actual_raw)) = (
-                    pool.arguments.get(formal_start + position),
-                    pool.arguments.get(actual_start + position),
+                    pool.argument(formal_start + position),
+                    pool.argument(actual_start + position),
                 ) else {
                     break;
                 };
@@ -723,8 +721,8 @@ fn infer_generic_bindings_bounded(
             let parameter_count = formal_row.data_second as usize;
             for position in 0..parameter_count {
                 let (Some(&formal_raw), Some(&actual_raw)) = (
-                    pool.arguments.get(formal_start + position),
-                    pool.arguments.get(actual_start + position),
+                    pool.argument(formal_start + position),
+                    pool.argument(actual_start + position),
                 ) else {
                     break;
                 };
@@ -767,8 +765,8 @@ fn infer_generic_bindings_bounded(
             let argument_count = formal_row.data_third as usize;
             for position in 0..argument_count {
                 let (Some(&formal_raw), Some(&actual_raw)) = (
-                    pool.arguments.get(formal_start + position),
-                    pool.arguments.get(actual_start + position),
+                    pool.argument(formal_start + position),
+                    pool.argument(actual_start + position),
                 ) else {
                     break;
                 };
@@ -811,7 +809,7 @@ fn infer_generic_bindings_bounded(
 
 #[test]
 fn builtin_carriers_keep_addresses_distinct_from_counts() {
-    let mut pool = TypePool::new();
+    let mut pool = super::TyperTables::new(Default::default()).type_pool;
     for spelling in ["usize", "isize"] {
         assert_eq!(builtin_type_from_name(&mut pool, spelling), None);
     }

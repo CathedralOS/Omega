@@ -260,7 +260,8 @@ impl<'input> SideTableTyper<'input> {
                             trait_symbol,
                             machine.name.as_str(self.ast),
                         ) {
-                            self.typed.bind_projected_method(member.raw(), method.id);
+                            let method_id = method.id;
+                            self.typed.bind_projected_method(member.raw(), method_id);
                         }
                         self.bind_symbol_type(member, signature_type);
                     }

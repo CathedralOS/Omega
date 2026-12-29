@@ -599,7 +599,7 @@ pub(super) const TILE_ROWS: usize =
     (128 * 1024) / std::mem::size_of::<(ExpressionHandle, u32, &ExpressionNode)>();
 
 #[derive(Default)]
-struct CloseScratch<'a> {
+struct CloseScratch {
     constants: Vec<(SymbolId, ConstValueId)>,
     arguments: Vec<u32>,
     call_types: Vec<u32>,
@@ -607,7 +607,7 @@ struct CloseScratch<'a> {
     effective_arguments: Vec<u32>,
     argument_references: Vec<u64>,
     compound_types: CompoundTypeIndex,
-    expressions: Vec<(ExpressionHandle, u32, &'a ExpressionNode)>,
+
     folded_consts: Vec<u32>,
     visitors: Vec<SpecId>,
     equations: Vec<ExpressionHandle>,
@@ -690,27 +690,194 @@ pub(super) fn close_specializations(
     _coercion_start: usize,
 ) {
     let PreparationInputs { typed, .. } = inputs;
-    let mut scratch: CloseScratch<'_> = Default::default();
+    let mut scratch: CloseScratch = Default::default();
     let has_trait_defaults =
         !typed.trait_default_calls.is_empty() || !typed.inherited_conformance_defaults.is_empty();
-    while let Some(next) = worklist.pop() {
-        let caller_spec = match next {
-            Ok(id) => id,
-            Err(refusal) => {
-                prepared.record_refusal(refusal);
-                break;
+    use worker_budget::prelude::*;
+    let mut templates = arena::FlatFnvMap::new();
+    while !worklist.pending.is_empty() {
+        // Capture each parent's depth before any child is admitted.
+        let mut wave = Vec::with_capacity(worklist.pending.len());
+        while let Some(next) = worklist.pop() {
+            match next {
+                Ok(id) => wave.push((id, worklist.child_depth)),
+                Err(refusal) => {
+                    prepared.record_refusal(refusal);
+                    return;
+                }
             }
+        }
+        wave.reverse();
+        let mut missing = Vec::new();
+        for &(id, _) in &wave {
+            if !prepared.specialization_type_args(id).is_empty()
+                && let Some(header) = prepared.specialization(id)
+                && !templates.contains_key(header.declaration_symbol_id)
+            {
+                templates.insert(header.declaration_symbol_id, None);
+                missing.push(header.declaration_symbol_id);
+            }
+        }
+        for symbol in missing {
+            let guarded = std::cell::Cell::new(false);
+            let body = walk_template(inputs, index, symbol, &|_| {
+                guarded.set(true);
+                None
+            });
+            if !guarded.get() {
+                templates.insert(symbol, Some(body));
+            }
+        }
+        let plans: Vec<_> = wave
+            .par_iter()
+            .map_init(CloseScratch::default, |local, &(id, _)| {
+                plan_body(inputs, index, prepared, id, local, &templates)
+            })
+            .collect();
+        for ((caller_spec, depth), plan) in wave.into_iter().zip(plans) {
+            worklist.child_depth = depth;
+            if let Some(plan) = plan {
+                commit_body(
+                    inputs,
+                    index,
+                    prepared,
+                    worklist,
+                    SpecializationClosureConfig { has_trait_defaults },
+                    caller_spec,
+                    &mut scratch,
+                    plan,
+                );
+            }
+        }
+    }
+}
+
+type TemplateBody<'a> = (Vec<(ExpressionHandle, u32, &'a ExpressionNode)>, u32, u32);
+type BodyPlan<'a> = (
+    u32,
+    u32,
+    Vec<(
+        ExpressionHandle,
+        u32,
+        &'a ExpressionNode,
+        Option<PreparedConstValue>,
+        u32,
+        u32,
+    )>,
+);
+
+fn walk_template<'a>(
+    inputs: PreparationInputs<'a>,
+    index: &DeclarationIndex,
+    symbol: u32,
+    guard: &impl Fn(ExpressionHandle) -> Option<bool>,
+) -> TemplateBody<'a> {
+    let mut result = (Vec::new(), u32::MAX, 0);
+    let syntax = inputs.syntax;
+    if let Some(template) = index.machine_by_symbol(symbol)
+        && let Some(machine) = index.machine_syntax(syntax, template)
+    {
+        let default_body = match template.body_source {
+            MachineBodySource::TraitDefault { signature, .. } => {
+                syntax.items.state_signature(signature).default_body
+            }
+            MachineBodySource::RootItem(_) | MachineBodySource::ConformanceMember { .. } => None,
         };
-        close_single_specialization_serial(
-            inputs,
-            index,
-            prepared,
-            worklist,
-            SpecializationClosureConfig { has_trait_defaults },
-            caller_spec,
-            &mut scratch,
+        collect_machine_expressions(
+            syntax,
+            inputs.dense_index,
+            machine,
+            default_body,
+            Some(guard),
+            &mut result.0,
+            &mut result.1,
+            &mut result.2,
         );
     }
+    result
+}
+
+fn plan_body<'a>(
+    inputs: PreparationInputs<'a>,
+    index: &DeclarationIndex,
+    prepared: &PreparedSideTable,
+    id: SpecId,
+    scratch: &mut CloseScratch,
+    templates: &arena::FlatFnvMap<u32, Option<TemplateBody<'a>>>,
+) -> Option<BodyPlan<'a>> {
+    let symbol = prepared.specialization(id)?.declaration_symbol_id;
+    let template = index.machine_by_symbol(symbol)?;
+    let machine = index.machine_syntax(inputs.syntax, template)?;
+    let arguments = prepared.specialization_type_args(id);
+    scratch.parameters.clear();
+    scratch
+        .parameters
+        .extend_from_slice(enclosing_conf_params_for(inputs.syntax, index, template));
+    scratch
+        .parameters
+        .extend_from_slice(inputs.syntax.items.type_parameters(machine.type_parameters));
+    let owned;
+    let (expressions, minimum, maximum) = if let Some(Some(cached)) = templates.get(symbol) {
+        cached
+    } else {
+        owned = walk_template(inputs, index, symbol, &|guard| {
+            if arguments.is_empty() {
+                None
+            } else {
+                specialized_type_guard(inputs, guard, &scratch.parameters, arguments)
+            }
+        });
+        &owned
+    };
+    if expressions.is_empty() {
+        return None;
+    }
+    let typed = inputs.typed;
+    let rows = expressions
+        .iter()
+        .map(|&(expression, slot, node)| {
+            let ty = typed.expression_type(slot);
+            let folded = if let ExpressionNode::Boolean(value) = node {
+                Some(PreparedConstValue::Bool(*value))
+            } else if let ExpressionNode::Integer(literal) = node {
+                if literal.is_negative()
+                    || ty
+                        .and_then(|id| unwrap_carrier_type_row(id, typed))
+                        .is_some_and(|row| row.kind == TypeKind::Int && row.data_first == 1)
+                {
+                    literal.value_i64().map(PreparedConstValue::Int)
+                } else {
+                    literal.value_u64().map(PreparedConstValue::Uint)
+                }
+            } else {
+                None
+            };
+            let specialized = if !arguments.is_empty()
+                && let Some(raw) = ty
+            {
+                substitute_type_id_with_params(
+                    raw,
+                    Some(inputs.resolved),
+                    typed,
+                    &scratch.parameters,
+                    arguments,
+                    Some(&mut scratch.compound_types),
+                )
+            } else {
+                NONE_SENTINEL
+            };
+            let target = if matches!(node, ExpressionNode::Call(_)) {
+                typed
+                    .call_target_for_expression(slot)
+                    .or_else(|| resolved_expression_symbol_by_slot(inputs.resolved, slot))
+                    .unwrap_or(NONE_SENTINEL)
+            } else {
+                resolved_expression_symbol_by_slot(inputs.resolved, slot).unwrap_or(NONE_SENTINEL)
+            };
+            (expression, slot, node, folded, specialized, target)
+        })
+        .collect();
+    Some((*minimum, maximum - minimum + 1, rows))
 }
 
 pub(super) struct SpecializationClosureConfig {
@@ -740,21 +907,22 @@ struct CallExpressionSite {
     specialized_symbol: u32,
 }
 
-fn close_single_specialization_serial<'a>(
+fn commit_body<'a>(
     inputs: PreparationInputs<'a>,
     index: &DeclarationIndex,
     prepared: &mut PreparedSideTable,
     worklist: &mut SpecializationWorklist,
     config: SpecializationClosureConfig,
     caller_spec: SpecId,
-    scratch: &mut CloseScratch<'a>,
+    scratch: &mut CloseScratch,
+    plan: BodyPlan<'a>,
 ) {
     let SpecializationClosureConfig { has_trait_defaults } = config;
     let PreparationInputs {
         syntax,
-        dense_index,
         resolved,
         typed,
+        ..
     } = inputs;
     let Some(spec_header) = prepared.specialization(caller_spec).copied() else {
         return;
@@ -792,47 +960,7 @@ fn close_single_specialization_serial<'a>(
         &scratch.arguments,
     );
 
-    // Walk the frozen template body once to collect `(expression, global_slot, node)` and
-    // compute its dense `[base, base + count)` span, then iterate flat in memory.
-    let default_body = match template_record.body_source {
-        MachineBodySource::TraitDefault { signature, .. } => {
-            syntax.items.state_signature(signature).default_body
-        }
-        MachineBodySource::RootItem(_) | MachineBodySource::ConformanceMember { .. } => None,
-    };
-    scratch.expressions.clear();
-    let mut minimum_slot = u32::MAX;
-    let mut maximum_slot = 0u32;
-    if scratch.arguments.is_empty() {
-        collect_machine_expressions(
-            syntax,
-            dense_index,
-            machine,
-            default_body,
-            None::<&fn(ExpressionHandle) -> Option<bool>>,
-            &mut scratch.expressions,
-            &mut minimum_slot,
-            &mut maximum_slot,
-        );
-    } else {
-        let guard_value =
-            |guard| specialized_type_guard(inputs, guard, &scratch.parameters, &scratch.arguments);
-        collect_machine_expressions(
-            syntax,
-            dense_index,
-            machine,
-            default_body,
-            Some(&guard_value),
-            &mut scratch.expressions,
-            &mut minimum_slot,
-            &mut maximum_slot,
-        );
-    }
-    if scratch.expressions.is_empty() {
-        return;
-    }
-    let body_expression_base = minimum_slot;
-    let body_expression_count = maximum_slot - minimum_slot + 1;
+    let (body_expression_base, body_expression_count, mut rows) = plan;
     let is_generic = !scratch.arguments.is_empty();
     let Some(spec_header) = prepared.initialize_specialization_body_span_selective(
         caller_spec,
@@ -858,14 +986,14 @@ fn close_single_specialization_serial<'a>(
     // Reverse preorder folds children before parents. Compact pending calls into
     // the consumed suffix of the same scratch, retaining discovery order.
     let indexed_inputs = inputs.with_index(index);
-    let mut calls_start = scratch.expressions.len();
+    let mut calls_start = rows.len();
     // Limit each reverse sweep to 128 KiB of traversal records so syntax, typed
     // inputs, and destination slices stay L2-resident.
     let mut end = calls_start;
     while end != 0 {
         let start = end.saturating_sub(TILE_ROWS);
         for position in (start..end).rev() {
-            let (expression, global_slot, expr_node) = scratch.expressions[position];
+            let (expression, global_slot, expr_node, folded, specialized_type, _) = rows[position];
             let Some(local_index) = global_slot
                 .checked_sub(spec_base)
                 .filter(|&local| local < spec_count)
@@ -875,7 +1003,12 @@ fn close_single_specialization_serial<'a>(
             let local_usize = local_index as usize;
             let expression_type = typed.expression_type(global_slot);
             let expression_symbol = resolved_expression_symbol_by_slot(resolved, global_slot);
-            if let Some(const_id) = fold_body_expression_const(
+            if let Some(value) = folded {
+                scratch.folded_consts[local_usize] = prepared.push_const_value(value).raw();
+                prepared.metrics.const_folded_count =
+                    prepared.metrics.const_folded_count.saturating_add(1);
+                has_folded_const = true;
+            } else if let Some(const_id) = fold_body_expression_const(
                 indexed_inputs,
                 prepared,
                 expression,
@@ -897,26 +1030,15 @@ fn close_single_specialization_serial<'a>(
 
             // Specialized types are only allocated when generic parameters can
             // substitute a type; monomorphic bodies fall back to `TypedSideTable`.
-            if has_types_slice && let Some(raw) = expression_type {
-                let specialized_type = substitute_type_id_with_params(
-                    raw,
-                    Some(resolved),
-                    typed,
-                    &scratch.parameters,
-                    &scratch.arguments,
-                    Some(&mut scratch.compound_types),
-                );
-                if specialized_type != NONE_SENTINEL {
-                    prepared.spec_expr_types[types_offset + local_usize] = specialized_type;
-                }
+            if has_types_slice && specialized_type != NONE_SENTINEL {
+                prepared.spec_expr_types[types_offset + local_usize] = specialized_type;
             }
-
             if matches!(expr_node, ExpressionNode::Call(_))
                 || matches!(expr_node, ExpressionNode::Name { application: Some(application), .. }
                 if !application.arguments.is_empty())
             {
                 calls_start -= 1;
-                scratch.expressions[calls_start] = (expression, global_slot, expr_node);
+                rows[calls_start] = rows[position];
             }
         }
         end = start;
@@ -925,18 +1047,8 @@ fn close_single_specialization_serial<'a>(
         prepared.commit_specialized_consts(caller_spec, &scratch.folded_consts);
     }
 
-    for position in calls_start..scratch.expressions.len() {
-        let (expression, global_slot, expr_node) = scratch.expressions[position];
+    for &(expression, global_slot, expr_node, _, _, specialized_symbol) in &rows[calls_start..] {
         let local_index = global_slot - spec_base;
-        let expression_symbol = resolved_expression_symbol_by_slot(resolved, global_slot);
-        let specialized_symbol = if matches!(expr_node, ExpressionNode::Call(_)) {
-            typed
-                .call_target_for_expression(global_slot)
-                .or(expression_symbol)
-                .unwrap_or(NONE_SENTINEL)
-        } else {
-            expression_symbol.unwrap_or(NONE_SENTINEL)
-        };
         if let ExpressionNode::Call(call) = expr_node {
             close_call_site(
                 CallSiteTables {
@@ -996,7 +1108,7 @@ fn close_call_site(
     caller: CallerSpecializationContext<'_>,
     site: CallExpressionSite,
     call: &syntax_trees::expression::TableCallExpression,
-    scratch: &mut CloseScratch<'_>,
+    scratch: &mut CloseScratch,
 ) {
     let CallSiteTables {
         inputs,
@@ -2536,7 +2648,7 @@ fn close_name_application(
     site: CallExpressionSite,
     members: arena::HandleSpan<syntax_trees::identifier::Identifier>,
     app: &syntax_trees::expression::StaticSymbolApplication,
-    scratch: &mut CloseScratch<'_>,
+    scratch: &mut CloseScratch,
 ) {
     let CallSiteTables {
         inputs,

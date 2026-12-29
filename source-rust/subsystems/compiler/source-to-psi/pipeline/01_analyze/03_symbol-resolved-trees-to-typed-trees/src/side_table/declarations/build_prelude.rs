@@ -105,8 +105,8 @@ fn intern_name<'input>(
 /// namespace shadows a frozen entry only in this typer, including updates to
 /// the collision sentinel for ambiguous names.
 #[derive(Clone)]
-pub(super) struct DeclarationNames<'input, Value> {
-    local: FlatStrFnvMap<'input, Value>,
+pub(super) struct DeclarationNames<'input, Value: Clone> {
+    local: std::borrow::Cow<'input, FlatStrFnvMap<'input, Value>>,
     installed: &'input [(u32, NameSpan, Value)],
     installed_pool: &'input str,
 }
@@ -114,12 +114,19 @@ pub(super) struct DeclarationNames<'input, Value> {
 impl<'input, Value: Copy> DeclarationNames<'input, Value> {
     pub(super) fn new() -> Self {
         Self {
-            local: FlatStrFnvMap::new(),
+            local: std::borrow::Cow::Owned(FlatStrFnvMap::new()),
             installed: &[],
             installed_pool: "",
         }
     }
 
+    pub(super) fn borrow_names(&self) -> DeclarationNames<'_, Value> {
+        DeclarationNames {
+            local: std::borrow::Cow::Borrowed(&self.local),
+            installed: self.installed,
+            installed_pool: self.installed_pool,
+        }
+    }
     fn freeze(
         &self,
         bytes: &mut String,
@@ -160,13 +167,14 @@ impl<'input, Value: Copy> DeclarationNames<'input, Value> {
         if !self.installed.is_empty() && !self.local.contains_key(scope, name) {
             let entry = self.installed_entry(scope, name)?;
             self.local
+                .to_mut()
                 .insert(scope, entry.1.slice(self.installed_pool), entry.2);
         }
-        self.local.get_mut(scope, name)
+        self.local.to_mut().get_mut(scope, name)
     }
 
     pub(super) fn insert(&mut self, scope: u32, name: &'input str, value: Value) {
-        self.local.insert(scope, name, value);
+        self.local.to_mut().insert(scope, name, value);
     }
 }
 
@@ -367,20 +375,24 @@ impl BuildTypeDeclarations {
 
     fn install<'input>(&'input self, typer: &mut SideTableTyper<'input>) -> Option<()> {
         let pool: &'input str = &self.name_pool;
-        typer.data_names = FlatFnvMap::with_capacity(self.names.len());
+        typer.data_names = DeclarationTable(std::borrow::Cow::Owned(FlatFnvMap::with_capacity(
+            self.names.len(),
+        )));
         for &(symbol, name) in self.names.iter() {
             typer.data_names.insert(symbol, name.slice(pool));
         }
-        typer.data_fields = self
-            .fields
-            .iter()
-            .map(|field| field.map_name(|name| name.slice(pool)))
-            .collect();
-        typer.data_variants = self
-            .variants
-            .iter()
-            .map(|variant| variant.map_names(|name| name.slice(pool)))
-            .collect();
+        typer.data_fields = DeclarationTable(std::borrow::Cow::Owned(
+            self.fields
+                .iter()
+                .map(|field| field.map_name(|name| name.slice(pool)))
+                .collect(),
+        ));
+        typer.data_variants = DeclarationTable(std::borrow::Cow::Owned(
+            self.variants
+                .iter()
+                .map(|variant| variant.map_names(|name| name.slice(pool)))
+                .collect(),
+        ));
         typer.top_level_machines.reserve(self.machines.len());
         for &(slot, symbol, signature) in self.machines.iter() {
             let handle = typer.dense_index.items.handle_at(slot as usize)?;
@@ -402,7 +414,8 @@ impl BuildTypeDeclarations {
         typer.data_field_by_name.installed_pool = pool;
         typer.data_variant_by_name.installed = &self.data_variant_by_name;
         typer.data_variant_by_name.installed_pool = pool;
-        typer.root_by_symbol = self.root_by_symbol.to_vec();
+        typer.root_by_symbol =
+            DeclarationTable(std::borrow::Cow::Owned(self.root_by_symbol.to_vec()));
         typer.domains_by_source =
             DeclarationTable(std::borrow::Cow::Borrowed(&self.domains_by_source));
         typer.all_domain_items = DeclarationSlice::from_borrowed(&self.all_domain_items);
@@ -438,12 +451,17 @@ impl BuildTypeDeclarations {
             DeclarationTable(std::borrow::Cow::Borrowed(&self.domain_carrier_types));
         typer.domain_index_param_symbols =
             DeclarationTable(std::borrow::Cow::Borrowed(&self.domain_index_param_symbols));
-        typer.owner_lifetime_counts = self.owner_lifetime_counts.clone();
+        typer.owner_lifetime_counts =
+            DeclarationTable(std::borrow::Cow::Owned(self.owner_lifetime_counts.clone()));
         typer.const_values_by_symbol =
             DeclarationSlice::from_borrowed(&self.const_values_by_symbol);
-        typer.const_symbols = self.const_symbols.to_vec();
-        typer.top_level_machine_by_symbol = self.top_level_machine_by_symbol.clone();
-        typer.operator_machines = self.operator_machines.to_vec();
+        typer.const_symbols =
+            DeclarationTable(std::borrow::Cow::Owned(self.const_symbols.to_vec()));
+        typer.top_level_machine_by_symbol = DeclarationTable(std::borrow::Cow::Owned(
+            self.top_level_machine_by_symbol.clone(),
+        ));
+        typer.operator_machines =
+            DeclarationTable(std::borrow::Cow::Owned(self.operator_machines.to_vec()));
         typer.callback_generic_owners =
             DeclarationTable(std::borrow::Cow::Borrowed(&self.callback_generic_owners));
         Some(())
@@ -531,7 +549,7 @@ impl TypedSyntaxProgram {
             return None;
         }
         Some(Self {
-            typed: typer.typed,
+            typed: typer.typed.finish(),
             refusal_messages: typer.refusal_messages,
             ast,
             dense_index,

@@ -411,6 +411,23 @@ fn prepare_indexed(
     // `LayoutStorage<Value, Policy>` applications so compile-time layout
     // evaluation has prepared specializations (including transitive helpers).
     if !resolved.layout_storage_symbols.is_empty() {
+        let mut plans = vec![None; resolved.item_syms.len() + 1];
+        for record in &index.machines {
+            if let MachineBodySource::ConformanceMember {
+                conformance_item, ..
+            } = record.body_source
+                && let Some(symbol) = resolved.item_symbol(dense_index, conformance_item)
+                && index
+                    .machine_syntax(syntax, *record)
+                    .is_some_and(|machine| machine.name.as_str(syntax) == "plan")
+            {
+                let slot = symbol.raw() as usize;
+                if slot >= plans.len() {
+                    plans.resize(slot + 1, None);
+                }
+                plans[slot].get_or_insert(record);
+            }
+        }
         let mut encoded_arguments = Vec::new();
         for row_index in 0..typed.type_pool.rows.len() {
             let row = typed.type_pool.rows[row_index];
@@ -462,24 +479,8 @@ fn prepare_indexed(
             if has_unresolved_parameter {
                 continue;
             }
-            let Some(plan_record) = index.machines.iter().find(|record| {
-                let MachineBodySource::ConformanceMember {
-                    conformance_item, ..
-                } = record.body_source
-                else {
-                    return false;
-                };
-                if resolved
-                    .item_symbol(dense_index, conformance_item)
-                    .map(|sym| sym.raw())
-                    != Some(conformance_symbol)
-                {
-                    return false;
-                }
-                index
-                    .machine_syntax(syntax, **record)
-                    .is_some_and(|machine| machine.name.as_str(syntax) == "plan")
-            }) else {
+            let Some(plan_record) = plans.get(conformance_symbol as usize).copied().flatten()
+            else {
                 continue;
             };
             let previous = prepared.specialization_count();
@@ -672,12 +673,14 @@ fn prepare_indexed(
             });
             continue;
         }
-        let Some(target_spec) = prepared.specs.iter().enumerate().find_map(|(slot, spec)| {
-            (!spec.is_nested
-                && spec.declaration_symbol_id == adapter_request.target_symbol_id
-                && spec.type_args.is_empty())
-            .then(|| SpecId::from_zero_based(slot))
-        }) else {
+        let Some(target_spec) = prepared
+            .find_monomorphic_specialization(adapter_request.target_symbol_id)
+            .filter(|&id| {
+                prepared
+                    .specialization(id)
+                    .is_some_and(|spec| !spec.is_nested)
+            })
+        else {
             prepared.record_refusal(PrepareRefusal {
                 kind: PrepareRefusalKind::UnresolvedCallTarget,
                 span_start: 0,

@@ -150,93 +150,131 @@ impl<'input> SideTableTyper<'input> {
     }
 
     fn collect_builtin_arguments(
-        &mut self,
-        arguments: &[StaticMachineArgument],
-        operands: &mut Vec<(SourceSpan, TypeId)>,
+        ast: &'input SyntaxTrees,
+        dense_index: &DenseSyntaxIndex,
+        resolved: &ResolvedSideTable,
+        arguments: &'input [StaticMachineArgument],
+        candidates: &mut Vec<(
+            &'input syntax_trees::identifier::Identifier,
+            Option<SymbolId>,
+        )>,
     ) {
         for argument in arguments {
             if let Some(application) = &argument.application {
-                // Preparation specializes an applied machine from its own arguments.
-                self.collect_builtin_arguments(&application.arguments, operands);
+                Self::collect_builtin_arguments(
+                    ast,
+                    dense_index,
+                    resolved,
+                    &application.arguments,
+                    candidates,
+                );
             } else if let [name] = argument.path.as_ref()
-                && let Some(ty) = self.builtin_operand_type(
-                    name,
-                    self.resolved
-                        .static_argument_symbol(self.dense_index, argument),
-                )
+                && generics::is_builtin_type_spelling_candidate(name.as_str(ast))
             {
-                operands.push((name.source_span(), ty));
+                candidates.push((name, resolved.static_argument_symbol(dense_index, argument)));
             }
         }
     }
-
     pub(super) fn type_bodies(&mut self) {
-        let mut operands = Vec::new();
-        let mut calls = 0usize;
-        // Include contract operands that never receive an executable type.
-        for (slot, handle) in self.dense_index.expressions.handles() {
-            let node = self.ast.expressions.expression(handle);
-            let arguments = match node {
-                ExpressionNode::Float(spelling) => {
-                    if let Some(literal) = spelling.literal(self.ast) {
-                        self.typed.record_decimal(slot as u32, &literal);
-                    }
-                    &[]
-                }
-                ExpressionNode::Name {
-                    members,
-                    application,
-                } => match application {
-                    None => {
-                        if let [name] = self.ast.expressions.identifier_path_members(*members)
-                            && let Some(ty) = self.builtin_operand_type(
-                                name,
-                                self.resolved
-                                    .expr_syms
-                                    .get_raw_slot(slot)
-                                    .and_then(SymbolId::new),
-                            )
-                        {
-                            operands.push((name.source_span(), ty));
+        use worker_budget::prelude::*;
+        let (ast, dense_index, resolved) = (self.ast, self.dense_index, self.resolved);
+        let count = dense_index.expressions.len();
+        let width = count.div_ceil(worker_budget::current_workers()).max(1024);
+        let scans: Vec<_> = (0..count.div_ceil(width))
+            .into_par_iter()
+            .map(|chunk| {
+                let start = chunk * width;
+                let mut candidates = Vec::new();
+                let mut decimals = Vec::new();
+                let mut calls = 0usize;
+                // Include contract operands that never receive an executable type.
+                for (slot, handle) in dense_index.expressions.handles_from(start).take(width) {
+                    let node = ast.expressions.expression(handle);
+                    let arguments = match node {
+                        ExpressionNode::Float(spelling) => {
+                            if let Some(literal) = spelling.literal(ast) {
+                                decimals.push((slot as u32, literal));
+                            }
+                            &[]
                         }
-                        &[]
+                        ExpressionNode::Name {
+                            members,
+                            application,
+                        } => match application {
+                            None => {
+                                if let [name] = ast.expressions.identifier_path_members(*members)
+                                    && generics::is_builtin_type_spelling_candidate(
+                                        name.as_str(ast),
+                                    )
+                                {
+                                    candidates.push((
+                                        name,
+                                        resolved
+                                            .expr_syms
+                                            .get_raw_slot(slot)
+                                            .and_then(SymbolId::new),
+                                    ));
+                                }
+                                &[]
+                            }
+                            Some(application) => &application.arguments[..],
+                        },
+                        ExpressionNode::Call(call) => {
+                            calls += 1;
+                            &call.machine_arguments[..]
+                        }
+                        ExpressionNode::Binary(_)
+                        | ExpressionNode::Unary(_)
+                        | ExpressionNode::Match(_)
+                        | ExpressionNode::Block(_)
+                        | ExpressionNode::SavedSubject(_)
+                        | ExpressionNode::ArrayLiteral(_)
+                        | ExpressionNode::Atomic(_)
+                        | ExpressionNode::Boolean(_)
+                        | ExpressionNode::Cast(_)
+                        | ExpressionNode::UndeterminedNaN(_)
+                        | ExpressionNode::Indexed(_)
+                        | ExpressionNode::Integer(_)
+                        | ExpressionNode::Membership(_)
+                        | ExpressionNode::Member(_)
+                        | ExpressionNode::Borrow(_)
+                        | ExpressionNode::Range(_)
+                        | ExpressionNode::RequirementBinding(_)
+                        | ExpressionNode::StructLiteral(_)
+                        | ExpressionNode::String(_)
+                        | ExpressionNode::TypeExpression(_)
+                        | ExpressionNode::ZeroValue(_) => &[],
+                    };
+                    if !arguments.is_empty() {
+                        Self::collect_builtin_arguments(
+                            ast,
+                            dense_index,
+                            resolved,
+                            arguments,
+                            &mut candidates,
+                        );
                     }
-                    Some(application) => &application.arguments[..],
-                },
-                ExpressionNode::Call(call) => {
-                    calls += 1;
-                    &call.machine_arguments[..]
                 }
-                ExpressionNode::Binary(_)
-                | ExpressionNode::Unary(_)
-                | ExpressionNode::Match(_)
-                | ExpressionNode::Block(_)
-                | ExpressionNode::SavedSubject(_)
-                | ExpressionNode::ArrayLiteral(_)
-                | ExpressionNode::Atomic(_)
-                | ExpressionNode::Boolean(_)
-                | ExpressionNode::Cast(_)
-                | ExpressionNode::UndeterminedNaN(_)
-                | ExpressionNode::Indexed(_)
-                | ExpressionNode::Integer(_)
-                | ExpressionNode::Membership(_)
-                | ExpressionNode::Member(_)
-                | ExpressionNode::Borrow(_)
-                | ExpressionNode::Range(_)
-                | ExpressionNode::RequirementBinding(_)
-                | ExpressionNode::StructLiteral(_)
-                | ExpressionNode::String(_)
-                | ExpressionNode::TypeExpression(_)
-                | ExpressionNode::ZeroValue(_) => &[],
-            };
-            if !arguments.is_empty() {
-                self.collect_builtin_arguments(arguments, &mut operands);
+
+                (candidates, decimals, calls)
+            })
+            .collect();
+        let mut calls = 0usize;
+        let mut operands = Vec::new();
+        for (candidates, decimals, chunk_calls) in scans {
+            calls += chunk_calls;
+            for (slot, literal) in decimals {
+                self.typed.record_decimal(slot, &literal);
+            }
+            for (name, selected) in candidates {
+                if let Some(ty) = self.builtin_operand_type(name, selected) {
+                    operands.push((name.source_span(), ty));
+                }
             }
         }
         self.typed.set_builtin_operands(operands);
-        self.typed
-            .call_targets
-            .reserve_exact(calls.saturating_sub(self.typed.call_targets.len()));
+        let targets = &mut self.typed.call_targets;
+        targets.reserve_exact(calls.saturating_sub(targets.len()));
         self.inferred_constants
             .sort_unstable_by_key(|entry| entry.0.raw());
         for index in 0..self.inferred_constants.len() {
@@ -245,27 +283,19 @@ impl<'input> SideTableTyper<'input> {
             }
         }
 
-        // Keep declaration and diagnostic order. Each syntax page is one
-        // source unit. Stage at most 16 KiB of symbol IDs at a time, leaving
-        // the rest of L2 for syntax, lexical bindings and the output columns.
-        let mut symbols = arena::Arena::<u32>::new();
-        for unit in self
-            .ast
-            .roots
-            .items
-            .chunk_by(|left, right| left.generation() == right.generation())
-        {
-            for tile in unit.chunks(4096) {
-                symbols.rewind_appended(0);
-                for &item in tile {
-                    symbols.insert(
-                        self.resolved
-                            .item_symbol(self.dense_index, item)
-                            .map_or(0, SymbolId::raw),
-                    );
-                }
-                self.type_body_tile(tile, symbols.storage_slice());
-            }
+        let items = &self.ast.roots.items;
+        let symbols: Vec<_> = items
+            .iter()
+            .map(|&item| {
+                self.resolved
+                    .item_symbol(self.dense_index, item)
+                    .map_or(0, SymbolId::raw)
+            })
+            .collect();
+        if worker_budget::current_workers() > 1 && items.len() >= 32 {
+            self.type_body_chunks(items, &symbols);
+        } else {
+            self.type_body_tile(items, &symbols);
         }
 
         // Type-check mathematical definition bodies and `boundary let` assumptions so
@@ -342,7 +372,7 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    fn type_body_tile(&mut self, items: &[ItemHandle], symbols: &[u32]) {
+    pub(super) fn type_body_tile(&mut self, items: &[ItemHandle], symbols: &[u32]) {
         for (&item_handle, &raw) in items.iter().zip(symbols) {
             let symbol = SymbolId::new(raw);
             match self.ast.items.item(item_handle) {

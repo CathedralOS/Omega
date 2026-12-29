@@ -3186,3 +3186,109 @@ fn skips_const_slice_allocation_for_constant_free_monomorphic_body() {
     assert!(prepared.spec_expr_consts.is_empty());
     assert!(prepared.specialized_consts_slice(spec).is_empty());
 }
+
+#[test]
+fn parallel_specialization_determinism_twins() {
+    fn package(syntax: &mut SyntaxTrees, source: usize, name: &str) {
+        let identifier = Identifier::new(
+            name,
+            source_text::SourceSpan::new(
+                SourceId(source),
+                source_text::Span {
+                    start: 0,
+                    end: name.len(),
+                },
+            ),
+        );
+        let path =
+            HandleSpan::from_parts(syntax.items.append_identifier_path_member(identifier), 1);
+        syntax.push_root_item(Item::Package(syntax_trees::item::PackageDeclaration {
+            path,
+        }));
+    }
+    for invalid in [false, true] {
+        let mut syntax = SyntaxTrees::new(SourceId(0));
+        package(&mut syntax, 0, "shared");
+        let parameters = push_type_parameters(&mut syntax, [type_parameter("Value")]);
+        let value = integer(&mut syntax, 7);
+        let generic = push_expression_machine(&mut syntax, "identity", parameters, "entry", value);
+        let mut callers = Vec::new();
+        for page in 2..=3 {
+            syntax.begin_page(page);
+            package(
+                &mut syntax,
+                page as usize - 1,
+                if page == 2 { "client" } else { "other" },
+            );
+            for ordinal in 0..48 {
+                let argument = syntax.type_references.insert_unit();
+                let call = if invalid && ordinal % 5 == 0 {
+                    static_call(
+                        &mut syntax,
+                        "identity",
+                        [
+                            static_type_argument(argument),
+                            static_type_argument(argument),
+                        ],
+                    )
+                } else {
+                    static_call(&mut syntax, "identity", [static_type_argument(argument)])
+                };
+                let name = format!("caller{page}_{ordinal}");
+                let start = 32 * ordinal + 16;
+                let identifier = Identifier::new(
+                    &name,
+                    source_text::SourceSpan::new(
+                        SourceId(page as usize - 1),
+                        source_text::Span {
+                            start,
+                            end: start + name.len(),
+                        },
+                    ),
+                );
+                let states = expression_body(&mut syntax, "entry", call);
+                let item = syntax.push_root_item(Item::Machine(Machine {
+                    name: identifier,
+                    states,
+                    ..Default::default()
+                }));
+                callers.push((item, call, argument));
+            }
+        }
+        let mut fixture = PreparationFixture::from_syntax(syntax, callers.len() + 1);
+        let target = SymbolId::from_zero_based(0);
+        fixture.bind_item(generic, target);
+        for (ordinal, (item, call, argument)) in callers.into_iter().enumerate() {
+            fixture.bind_item(item, SymbolId::from_zero_based(ordinal + 1));
+            fixture.bind_expression_symbol(call, target);
+            fixture.bind_type_ref(
+                argument,
+                if ordinal % 2 == 0 {
+                    TypeId::U32
+                } else {
+                    TypeId::U64
+                },
+            );
+        }
+        let run = |workers| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| fixture.prepare())
+        };
+        let single = run(1);
+        let parallel = run(16);
+        assert_eq!(single.is_ok(), !invalid, "{:?}", single.prepare_refusals);
+        assert_eq!(single.metrics.generic_specializations_count, 2);
+        if invalid {
+            assert!(single.prepare_refusals.len() > 1);
+            assert!(
+                single
+                    .prepare_refusals
+                    .iter()
+                    .all(|refusal| refusal.kind == PrepareRefusalKind::StaticArityMismatch)
+            );
+        }
+        assert_eq!(single, parallel);
+        assert_eq!(format!("{single:?}"), format!("{parallel:?}"));
+    }
+}

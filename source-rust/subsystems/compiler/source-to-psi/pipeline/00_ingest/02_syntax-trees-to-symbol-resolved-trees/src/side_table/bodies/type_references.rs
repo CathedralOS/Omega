@@ -980,8 +980,12 @@ pub(super) fn resolve_static_machine_argument(
                         })
                     })
                 };
-                sink.side_table
+                sink.read_side_table()
                     .find_parameter_symbol_matching(arg_span, matches_pinned_sym)
+                    .or_else(|| {
+                        sink.side_table
+                            .find_parameter_symbol_matching(arg_span, matches_pinned_sym)
+                    })
             } else {
                 None
             };

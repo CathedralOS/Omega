@@ -2680,16 +2680,16 @@ fn enforces_blocks_false_trait_refinement_and_types_atomics_and_const_trait_para
 
 #[test]
 fn substitution_reuses_unchanged_parameter_spans_and_rebuilds_changed_children() {
-    use typed_trees::side_table::{TypeKind, TypePool};
+    use typed_trees::side_table::TypeKind;
 
-    let mut pool = TypePool::new();
+    let mut pool = super::TyperTables::new(Default::default()).type_pool;
     let storage = pool.intern(TypeKind::GenericParam, 2, 0, 0);
     let tag = pool.intern(TypeKind::GenericParam, 3, 0, 0);
     let bindings = [(3, TypeId::U32)];
     let receiver = pool.intern_generic_instance(1, &[TypeId::U32.raw()]);
     let signature = pool.intern_machine(&[storage], tag);
     let original = pool.row(signature).unwrap();
-    let argument_count = pool.arguments.len();
+    let argument_count = pool.local.arguments.len();
     assert_eq!(
         super::substitute_type(&mut pool, receiver, &bindings),
         receiver
@@ -2698,7 +2698,7 @@ fn substitution_reuses_unchanged_parameter_spans_and_rebuilds_changed_children()
     let callable = pool.row(applied).unwrap();
     assert_eq!(callable.data_third, TypeId::U32.raw());
     assert_eq!(callable.data_first, original.data_first);
-    assert_eq!(pool.arguments.len(), argument_count);
+    assert_eq!(pool.local.arguments.len(), argument_count);
     assert_eq!(pool.intern_machine(&[storage], TypeId::U32), applied);
 
     let pair = pool.intern_tuple(&[storage, tag]);
@@ -2712,12 +2712,12 @@ fn substitution_reuses_unchanged_parameter_spans_and_rebuilds_changed_children()
         specialized,
         pool.intern_machine(&[storage, expected_nested], TypeId::U32)
     );
-    let specialized_count = pool.arguments.len();
+    let specialized_count = pool.local.arguments.len();
     assert_eq!(
         super::substitute_type(&mut pool, method, &bindings),
         specialized
     );
-    assert_eq!(pool.arguments.len(), specialized_count);
+    assert_eq!(pool.local.arguments.len(), specialized_count);
 }
 
 #[test]
@@ -6352,4 +6352,97 @@ fn nested_owners_keep_registration_order_across_backfills() {
     extended.append(7);
     assert!(extended.indices(7).eq([1, 4, 6]));
     assert!(groups.indices(7).eq([1, 4]));
+}
+
+#[test]
+fn parallel_body_determinism_twins() {
+    use source_text::SourceId;
+    use std::fmt::Write;
+    use syntax_trees::SyntaxTrees;
+    use syntax_trees_to_symbol_resolved_trees::{
+        ResolutionRequest, resolve_to_side_table, source_inputs::SourceMap,
+    };
+    for invalid in [false, true] {
+        let run = |workers| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let mut files = SourceMap::default();
+                    let mut syntax = SyntaxTrees::new(SourceId(0));
+                    for (page, (root, file)) in [
+                        ("app", "main.omg"),
+                        ("app", "helper.omg"),
+                        ("other", "helper.omg"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let mut source = if page == 0 {
+                            "use helper.omg as helper;".to_owned()
+                        } else {
+                            "public machine identity<Value>(value: Value) -> Value { value }"
+                                .to_owned()
+                        };
+                        for ordinal in 0..160 {
+                            let body = if invalid && ordinal % 5 == 0 {
+                                "true"
+                            } else if page == 0 {
+                                "|helper|::identity::<u64>(value)"
+                            } else {
+                                "identity::<u64>(value)"
+                            };
+                            if ordinal % 8 == 1 {
+                                write!(source, " machine land{ordinal}() -> u64 {{ 42 }}").unwrap();
+                            }
+                            write!(
+                                source,
+                                " machine read{ordinal}(value: u64) -> u64 {{ {body} }}"
+                            )
+                            .unwrap();
+                        }
+                        let id = files
+                            .add_with_metadata(
+                                std::path::Path::new(root).join(file),
+                                source.clone(),
+                                root.into(),
+                                None,
+                                source_admission::SourceOrigin::User,
+                            )
+                            .source_id;
+                        if page > 0 {
+                            syntax.begin_page(page as u32 + 1);
+                        }
+                        let mut scratch = tokens::TokenScratch::default();
+                        let tokens = source_lexer::lex_unit_reusing(&source, &mut scratch).unwrap();
+                        source_parser::parse_into(&mut syntax, id, &tokens).unwrap();
+                    }
+                    let program = resolve_to_side_table(ResolutionRequest {
+                        syntax,
+                        sources: Some(files.into()),
+                        top_level_bindings: Vec::new(),
+                    });
+                    assert!(
+                        program.side_table.is_ok(),
+                        "{:?}",
+                        program.side_table.refusals()
+                    );
+                    let program = type_resolved_syntax_program(program);
+                    assert_eq!(
+                        program.typed.is_ok(),
+                        !invalid,
+                        "{:?}",
+                        program.typing_diagnostics()
+                    );
+                    assert!(!program.typed.coercions.is_empty());
+                    (program.typed, program.refusal_messages)
+                })
+        };
+        let single = run(1);
+        let parallel = run(16);
+        assert_eq!(single, parallel);
+        assert_eq!(
+            record_storage::encode(&single, Default::default()).unwrap(),
+            record_storage::encode(&parallel, Default::default()).unwrap()
+        );
+    }
 }

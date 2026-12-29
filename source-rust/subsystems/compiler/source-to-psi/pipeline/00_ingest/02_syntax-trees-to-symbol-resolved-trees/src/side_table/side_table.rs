@@ -52,7 +52,98 @@ pub(super) struct DeferredWakeTracker {
 
 /// Disjoint mutable sink over [`ResolvedSideTable`] paired with a frozen [`DenseSyntaxIndex`],
 /// allowing Stage 02 passes to borrow `&SyntaxTrees` directly without cloning AST nodes.
+/// Sparse per-chunk dense-slot writes collected during parallel Pass-2 body resolution.
+///
+/// Small bodies (`<= MAP_THRESHOLD` writes) scan their contiguous L1-hot tail directly
+/// with zero hashing or `clear()` overhead. Giant bodies lazily populate `body_expr_map`
+/// / `body_type_map` so lookups remain O(1) without O(N^2) scans.
+pub(super) struct BodyLocalScope<'a> {
+    pub(super) base_side_table: &'a ResolvedSideTable,
+    pub(super) expr_writes: Vec<(u32, u32)>,
+    pub(super) type_writes: Vec<(u32, u32)>,
+    pub(super) local_writes: Vec<(u32, u32)>,
+    body_expr_start: usize,
+    body_type_start: usize,
+    body_expr_map_indexed: usize,
+    body_type_map_indexed: usize,
+    body_expr_map: arena::FlatFnvMap<u32, u32>,
+    body_type_map: arena::FlatFnvMap<u32, u32>,
+}
+impl<'a> BodyLocalScope<'a> {
+    fn new(base_side_table: &'a ResolvedSideTable) -> Self {
+        Self {
+            base_side_table,
+            expr_writes: Vec::new(),
+            type_writes: Vec::new(),
+            local_writes: Vec::new(),
+            body_expr_start: 0,
+            body_type_start: 0,
+            body_expr_map_indexed: 0,
+            body_type_map_indexed: 0,
+            body_expr_map: Default::default(),
+            body_type_map: Default::default(),
+        }
+    }
+    pub(super) fn begin_body(&mut self) {
+        self.body_expr_start = self.expr_writes.len();
+        self.body_type_start = self.type_writes.len();
+        if self.body_expr_map_indexed > 0 {
+            self.body_expr_map.clear();
+            self.body_expr_map_indexed = 0;
+        }
+        if self.body_type_map_indexed > 0 {
+            self.body_type_map.clear();
+            self.body_type_map_indexed = 0;
+        }
+    }
+
+    #[inline]
+    fn lookup_expr(&mut self, slot: u32) -> Option<SymbolId> {
+        let body_len = self.expr_writes.len() - self.body_expr_start;
+        if body_len <= OVERLAY_MAP_THRESHOLD && self.body_expr_map_indexed == 0 {
+            return self.expr_writes[self.body_expr_start..]
+                .iter()
+                .rev()
+                .find(|&&(existing_slot, _)| existing_slot == slot)
+                .and_then(|&(_, raw)| SymbolId::new(raw));
+        }
+        let sync_from = self.body_expr_start + self.body_expr_map_indexed;
+        if sync_from < self.expr_writes.len() {
+            for &(existing_slot, raw) in &self.expr_writes[sync_from..] {
+                self.body_expr_map.insert(existing_slot, raw);
+            }
+            self.body_expr_map_indexed = body_len;
+        }
+        self.body_expr_map
+            .get(slot)
+            .and_then(|&raw| SymbolId::new(raw))
+    }
+
+    #[inline]
+    fn lookup_type(&mut self, slot: u32) -> Option<SymbolId> {
+        let body_len = self.type_writes.len() - self.body_type_start;
+        if body_len <= OVERLAY_MAP_THRESHOLD && self.body_type_map_indexed == 0 {
+            return self.type_writes[self.body_type_start..]
+                .iter()
+                .rev()
+                .find(|&&(existing_slot, _)| existing_slot == slot)
+                .and_then(|&(_, raw)| SymbolId::new(raw));
+        }
+        let sync_from = self.body_type_start + self.body_type_map_indexed;
+        if sync_from < self.type_writes.len() {
+            for &(existing_slot, raw) in &self.type_writes[sync_from..] {
+                self.body_type_map.insert(existing_slot, raw);
+            }
+            self.body_type_map_indexed = body_len;
+        }
+        self.body_type_map
+            .get(slot)
+            .and_then(|&raw| SymbolId::new(raw))
+    }
+}
+const OVERLAY_MAP_THRESHOLD: usize = 32;
 pub(super) struct ResolveSink<'a> {
+    parallel_overlay: Option<BodyLocalScope<'a>>,
     pub(super) dense_index: &'a DenseSyntaxIndex,
     pub(super) side_table: &'a mut ResolvedSideTable,
     pub(super) member_types: Option<Vec<SymbolId>>, // Worklist populated by `bind_type_symbol` only during `resolve_member_types` queries.
@@ -114,12 +205,28 @@ impl ResolveSink<'_> {
         if let Some(wakes) = &mut self.deferred_wakes {
             wakes.symbols.push(symbol);
         }
+        if let Some(overlay) = &mut self.parallel_overlay {
+            let Some(slot) = self.dense_index.expression_slot(expression) else {
+                return false;
+            };
+            overlay.expr_writes.push((slot, symbol.raw()));
+            return true;
+        }
         self.side_table
             .bind_expression_symbol(self.dense_index, expression, symbol)
     }
 
     #[inline]
     pub(super) fn expression_symbol(&mut self, expression: ExpressionHandle) -> Option<SymbolId> {
+        if let Some(overlay) = &mut self.parallel_overlay {
+            let slot = self.dense_index.expression_slot(expression)?;
+            if let Some(symbol) = overlay.lookup_expr(slot) {
+                return Some(symbol);
+            }
+            return overlay
+                .base_side_table
+                .expression_symbol(self.dense_index, expression);
+        }
         self.side_table
             .expression_symbol(self.dense_index, expression)
     }
@@ -136,12 +243,28 @@ impl ResolveSink<'_> {
         if let Some(wakes) = &mut self.deferred_wakes {
             wakes.symbols.push(symbol);
         }
+        if let Some(overlay) = &mut self.parallel_overlay {
+            let Some(slot) = self.dense_index.type_reference_slot(type_reference) else {
+                return false;
+            };
+            overlay.type_writes.push((slot, symbol.raw()));
+            return true;
+        }
         self.side_table
             .bind_type_symbol(self.dense_index, type_reference, symbol)
     }
 
     #[inline]
     pub(super) fn type_symbol(&mut self, type_reference: TypeReferenceHandle) -> Option<SymbolId> {
+        if let Some(overlay) = &mut self.parallel_overlay {
+            let slot = self.dense_index.type_reference_slot(type_reference)?;
+            if let Some(symbol) = overlay.lookup_type(slot) {
+                return Some(symbol);
+            }
+            return overlay
+                .base_side_table
+                .type_symbol(self.dense_index, type_reference);
+        }
         self.side_table
             .type_symbol(self.dense_index, type_reference)
     }
@@ -154,12 +277,17 @@ impl ResolveSink<'_> {
 
     #[inline]
     pub(super) fn read_side_table(&self) -> &ResolvedSideTable {
-        self.side_table
+        match &self.parallel_overlay {
+            Some(overlay) => overlay.base_side_table,
+            None => self.side_table,
+        }
     }
 
     #[inline]
     pub(super) fn parameter_symbol(&mut self, span: source_text::SourceSpan) -> Option<SymbolId> {
-        self.side_table.parameter_symbol(span)
+        self.read_side_table()
+            .parameter_symbol(span)
+            .or_else(|| self.side_table.parameter_symbol(span))
     }
 
     #[inline]
@@ -173,6 +301,13 @@ impl ResolveSink<'_> {
         statement: StatementHandle,
         symbol: SymbolId,
     ) -> bool {
+        if let Some(overlay) = &mut self.parallel_overlay {
+            let Some(slot) = self.dense_index.statement_slot(statement) else {
+                return false;
+            };
+            overlay.local_writes.push((slot, symbol.raw()));
+            return true;
+        }
         self.side_table
             .bind_local_symbol(self.dense_index, statement, symbol)
     }
@@ -282,6 +417,7 @@ pub fn finish_deferred_stdlib_resolution(
     } = deferred;
     let ast = &program.ast;
     let mut sink = ResolveSink {
+        parallel_overlay: None,
         dense_index: &program.dense_index,
         side_table: &mut program.side_table,
         member_types: None,
@@ -451,6 +587,7 @@ pub fn prepare_member_query_base(request: ResolutionRequest) -> MemberQueryBase 
     {
         let ast = &program.ast;
         let mut sink = ResolveSink {
+            parallel_overlay: None,
             dense_index: &program.dense_index,
             side_table: &mut program.side_table,
             member_types: Some(Vec::new()),
@@ -490,6 +627,7 @@ pub fn resolve_member_types_with_base(
     let mut declarations = Vec::new();
     {
         let mut sink = ResolveSink {
+            parallel_overlay: None,
             dense_index: &dense_index,
             side_table: &mut side_table,
             member_types: Some(Vec::new()),
@@ -753,6 +891,7 @@ fn resolve(
     {
         let ast = &program.ast;
         let mut sink = ResolveSink {
+            parallel_overlay: None,
             dense_index: &program.dense_index,
             side_table: &mut program.side_table,
             member_types: member.map(|_| Vec::new()),
@@ -1440,6 +1579,7 @@ mod tests {
         {
             let ast = &program.ast;
             let mut sink = ResolveSink {
+                parallel_overlay: None,
                 dense_index: &program.dense_index,
                 side_table: &mut program.side_table,
                 member_types: None,
@@ -1494,6 +1634,7 @@ mod tests {
         let mut symbols =
             SideTableSymbolIndex::with_table_counts(program.dense_index.table_counts());
         let mut sink = ResolveSink {
+            parallel_overlay: None,
             dense_index: &program.dense_index,
             side_table: &mut program.side_table,
             member_types: None,
@@ -1667,6 +1808,87 @@ mod tests {
         assert!(
             deferred_syms.contains(&nested_symbol),
             "nested machine inside deferred stdlib machine must be recorded in deferred_body_symbols"
+        );
+    }
+}
+
+#[test]
+fn parallel_body_determinism_twins() {
+    use crate::{ResolutionRequest, resolve_to_side_table, source_inputs::SourceMap};
+    use source_text::SourceId;
+    use std::fmt::Write;
+    use syntax_trees::SyntaxTrees;
+    for invalid in [false, true] {
+        let run = |workers| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let mut files = SourceMap::default();
+                    let mut syntax = SyntaxTrees::new(SourceId(0));
+                    for (page, (root, file)) in [
+                        ("app", "main.omg"),
+                        ("app", "helper.omg"),
+                        ("other", "helper.omg"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let mut source = if page == 0 {
+                            "use helper.omg as helper;".to_owned()
+                        } else {
+                            "public machine identity<Value>(value: Value) -> Value { value }"
+                                .to_owned()
+                        };
+                        for ordinal in 0..48 {
+                            let body = if invalid && ordinal % 5 == 0 {
+                                "missing"
+                            } else if page == 0 {
+                                "|helper|::identity::<u64>(value)"
+                            } else {
+                                "identity::<u64>(value)"
+                            };
+                            write!(
+                                source,
+                                " machine read{ordinal}(value: u64) -> u64 {{ {body} }}"
+                            )
+                            .unwrap();
+                        }
+                        let id = files
+                            .add_with_metadata(
+                                std::path::Path::new(root).join(file),
+                                source.clone(),
+                                root.into(),
+                                None,
+                                source_admission::SourceOrigin::User,
+                            )
+                            .source_id;
+                        if page > 0 {
+                            syntax.begin_page(page as u32 + 1);
+                        }
+                        let mut scratch = tokens::TokenScratch::default();
+                        let tokens = source_lexer::lex_unit_reusing(&source, &mut scratch).unwrap();
+                        source_parser::parse_into(&mut syntax, id, &tokens).unwrap();
+                    }
+                    let program = resolve_to_side_table(ResolutionRequest {
+                        syntax,
+                        sources: Some(files.into()),
+                        top_level_bindings: Vec::new(),
+                    });
+                    assert_eq!(
+                        program.side_table.is_ok(),
+                        !invalid,
+                        "{:?}",
+                        program.side_table.refusals()
+                    );
+                    program.side_table
+                })
+        };
+        let single = run(1);
+        let parallel = run(16);
+        assert_eq!(single, parallel);
+        assert_eq!(
+            record_storage::encode(&single, Default::default()).unwrap(),
+            record_storage::encode(&parallel, Default::default()).unwrap()
         );
     }
 }
