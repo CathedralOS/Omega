@@ -212,6 +212,7 @@ fn aggregate(parts: impl Iterator<Item = Vec<Diagnostic>>) -> Vec<Diagnostic> {
 mod tests {
     use super::*;
     use std::sync::Arc;
+    use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
 
     fn judged(name: &str) -> AcceptedAdvisories {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -236,14 +237,17 @@ mod tests {
             .tokenize()
             .unwrap();
         let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
-        let lowered = crate::test_pipeline::side_table_compilation_from_request(
+        let lowered = crate::test_pipeline::prepare_compilation_from_request(
             crate::resolution::ResolutionRequest {
                 syntax,
                 sources: Some(Arc::new(sources)),
                 top_level_bindings: Vec::new(),
             },
             Some("main"),
-        );
+            None,
+            RootPurpose::Execution,
+        )
+        .expect("prepare side-table compilation");
 
         let (_, advisories) = crate::judge_publication(lowered, Default::default()).unwrap();
         advisories
@@ -270,7 +274,10 @@ requires count >= 10u64
         let entry = root.module.machines[0].id;
         let judge = |advisories| {
             crate::judge_publication(
-                crate::SideTableTestCompilation::from_elaboration(root.clone()),
+                TerminalCompilation::Prepared(PreparedCompilation::new(
+                    RootPurpose::Execution,
+                    root.clone(),
+                )),
                 crate::PublicationJudgmentRequest {
                     advisories,
                     ..Default::default()
@@ -304,27 +311,15 @@ requires count >= 10u64
     fn authored_advisories_wait_for_read_and_release_additional_forms_once() {
         let extra = entry_with_unreachable_arm();
         let root = crate::test_pipeline::lower_entry_with_core("machine entry() {}");
-        let compilation = crate::SideTableTestCompilation {
-            program: terminal_check_tables::TerminalCompilation::Prepared(
-                terminal_check_tables::compilation::PreparedCompilation {
-                    root_purpose: terminal_check_tables::RootPurpose::Execution,
-                    synchronization_providers: Vec::new(),
-                    closure: Ok(root),
-                    further: Vec::new(),
-                    arrivals: Vec::new(),
-                    forms: vec![terminal_check_tables::compilation::GenericForms {
-                        template: symbols::SymbolHandle::from_arena_index(0),
-                        name: Box::from("entry"),
-                        forms: Ok(vec![extra]),
-                        applies: Some(vec![0]),
-                    }],
-                    witnesses: Vec::new(),
-                    specializations: arena::IdTable::default(),
-                    selection_witnesses: Vec::new(),
-                    mathematics: Default::default(),
-                },
-            ),
-        };
+        let compilation = TerminalCompilation::Prepared(PreparedCompilation {
+            forms: vec![terminal_check_tables::compilation::GenericForms {
+                template: symbols::SymbolHandle::from_arena_index(0),
+                name: Box::from("entry"),
+                forms: Ok(vec![extra]),
+                applies: Some(vec![0]),
+            }],
+            ..PreparedCompilation::new(RootPurpose::Execution, root)
+        });
         let (_, advisories) = crate::judge_publication(compilation, Default::default()).unwrap();
         assert!(advisories.cached.get().is_none());
         assert!(!advisories.pending.lock().unwrap().additional.is_empty());
@@ -363,7 +358,8 @@ requires count >= 10u64
     #[test]
     fn specialization_only_advisories_remain_quiet_after_a_lazy_read() {
         let root = crate::test_pipeline::lower_entry_with_core("machine entry() {}");
-        let compilation = crate::SideTableTestCompilation::from_elaboration(root);
+        let compilation =
+            TerminalCompilation::Prepared(PreparedCompilation::new(RootPurpose::Execution, root));
         let (_, advisories) = crate::judge_publication(compilation, Default::default()).unwrap();
         assert!(advisories.cached.get().is_none());
         let budget = worker_budget::ExecutionBudget::with_workers(4).unwrap();
@@ -406,22 +402,10 @@ requires count >= 10u64
 
         let check_advisories = |source: &str| {
             let lowered = crate::test_pipeline::lower_entry_with_core(source);
-            let compilation = crate::SideTableTestCompilation {
-                program: terminal_check_tables::TerminalCompilation::Prepared(
-                    terminal_check_tables::compilation::PreparedCompilation {
-                        root_purpose: terminal_check_tables::RootPurpose::Execution,
-                        synchronization_providers: Vec::new(),
-                        closure: Ok(lowered),
-                        further: Vec::new(),
-                        arrivals: Vec::new(),
-                        forms: Vec::new(),
-                        witnesses: Vec::new(),
-                        specializations: arena::IdTable::default(),
-                        selection_witnesses: Vec::new(),
-                        mathematics: Default::default(),
-                    },
-                ),
-            };
+            let compilation = TerminalCompilation::Prepared(PreparedCompilation::new(
+                RootPurpose::Execution,
+                lowered,
+            ));
             let (_, advisories) = crate::judge_publication(compilation, Default::default())
                 .expect("valid large sum match should pass Stage 06");
             advisories.get().to_vec()

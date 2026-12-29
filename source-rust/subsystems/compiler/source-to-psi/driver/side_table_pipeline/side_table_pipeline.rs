@@ -14,7 +14,7 @@
 //     Terminal Psi (`Elaboration`, `MathematicalSignature`, `GenericForms`),
 //     then drops all frontend
 //     AST/side-table allocations at `:TranslationCliff` before Stage 06 runs.
-//   - Stage 06 (`judge_publication`): checks `SideTableLoweredCompilation`
+//   - Stage 06 (`judge_publication`): checks `TerminalCompilation`
 //     (whose `Source = ()` enforces that no frontend state survives lowering).
 //   - Stage 07 (`publish_checked_program`): seals the accepted program.
 //     Modular containers derive their interface from the portable artifact.
@@ -48,9 +48,6 @@ use prepared_typed_trees_to_lowered_program::{
     SideTableEntryScope, SideTableLoweringInput, SideTableLoweringRequest,
 };
 use syntax_trees_to_symbol_resolved_trees::{ResolutionRequest, resolve_to_side_table};
-use terminal_check_tables::compilation::CompilationForPublication;
-use terminal_check_tables::mathematics::MathematicalSignature;
-use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
 use typed_trees_to_prepared_typed_trees::{
     SpecializationRequest, prepare_syntax_side_table_with_options,
@@ -697,96 +694,15 @@ impl SideTablePipelineRequest {
     }
 }
 
-/// Source-free lowered Terminal Psi compilation wrapper for Stage 06 checking.
-///
-/// Carrying `Source = ()` enforces that frozen `SyntaxTrees` and all Stage 02–04
-/// additive side-tables are dropped at the Stage 05 translation cliff before Stage 06.
-pub struct SideTableLoweredCompilation {
-    program: TerminalCompilation,
-}
-
-impl SideTableLoweredCompilation {
-    pub(crate) fn from_elaboration(elaboration: Elaboration) -> Self {
-        Self::with_mathematics_and_forms(elaboration, MathematicalSignature::default(), Vec::new())
-    }
-
-    pub(crate) fn with_mathematics_and_forms(
-        elaboration: Elaboration,
-        mathematics: MathematicalSignature,
-        forms: Vec<terminal_check_tables::compilation::GenericForms>,
-    ) -> Self {
-        Self::with_mathematics_and_forms_and_purpose(
-            elaboration,
-            mathematics,
-            forms,
-            RootPurpose::Execution,
-        )
-    }
-
-    pub(crate) fn with_mathematics_and_forms_and_purpose(
-        elaboration: Elaboration,
-        mathematics: MathematicalSignature,
-        forms: Vec<terminal_check_tables::compilation::GenericForms>,
-        root_purpose: RootPurpose,
-    ) -> Self {
-        Self::with_mathematics_forms_arrivals_and_purpose(
-            elaboration,
-            mathematics,
-            forms,
-            Vec::new(),
-            root_purpose,
-        )
-    }
-
-    pub(crate) fn with_mathematics_forms_arrivals_and_purpose(
-        elaboration: Elaboration,
-        mathematics: MathematicalSignature,
-        forms: Vec<terminal_check_tables::compilation::GenericForms>,
-        arrivals: Vec<
-            terminal_check_tables::Checked<
-                terminal_check_tables::compilation::CallableArrivalWitness,
-            >,
-        >,
-        root_purpose: RootPurpose,
-    ) -> Self {
-        artifacts::compile_timings::counters::record_lowered_machines(
-            elaboration.module.machines.len(),
-        );
-        let prepared = PreparedCompilation {
-            root_purpose,
-            synchronization_providers: Vec::new(),
-            closure: Ok(elaboration),
-            further: Vec::new(),
-            arrivals,
-            forms,
-            witnesses: Vec::new(),
-            specializations: arena::IdTable::default(),
-            selection_witnesses: Vec::new(),
-            mathematics,
-        };
-        Self {
-            program: TerminalCompilation::Prepared(prepared),
-        }
-    }
-}
-
-impl CompilationForPublication for SideTableLoweredCompilation {
-    type Source = ();
-
-    fn into_program_and_source(self) -> (TerminalCompilation, Self::Source) {
-        (self.program, ())
-    }
-}
-
 /// Verified Stage 06 publication result produced by the additive side-table frontend.
 pub struct SideTableCheckedProgram {
-    pub checked: CheckedPublication<SideTableLoweredCompilation>,
+    pub checked: CheckedPublication<TerminalCompilation>,
     pub advisories: AcceptedAdvisories,
     pub stats: FrontendStageStats,
 }
 
 /// Explicit fixed-layout and domain-access policy bindings settled during Stage 04
-/// of the additive side-table pipeline without constructing legacy `TypedTrees`.
+/// of the additive side-table pipeline.
 #[derive(Default)]
 pub struct SideTablePolicyBindings {
     pub providers: Vec<typed_trees_to_prepared_typed_trees::ExplicitProviderBinding>,
@@ -801,7 +717,7 @@ fn lower_syntax(
     request: SideTablePipelineRequest,
     policies: &SideTablePolicyBindings,
     stats: &mut FrontendStageStats,
-) -> Result<SideTableLoweredCompilation, Vec<Diagnostic>> {
+) -> Result<TerminalCompilation, Vec<Diagnostic>> {
     stats.record_syntax(&request.resolution.syntax);
     let files = request.resolution.sources.clone();
     let resolved_program = syntax_trees_to_symbol_resolved_trees::resolve_side_table(
@@ -1028,11 +944,14 @@ fn lower_syntax(
     let declaration_forms = declaration_forms?;
 
     stats.record_lowered_elaboration(&elaboration);
-    Ok(SideTableLoweredCompilation::with_mathematics_and_forms(
-        elaboration,
+    artifacts::compile_timings::counters::record_lowered_machines(
+        elaboration.module.machines.len(),
+    );
+    Ok(TerminalCompilation::Prepared(PreparedCompilation {
         mathematics,
-        declaration_forms,
-    ))
+        forms: declaration_forms,
+        ..PreparedCompilation::new(RootPurpose::Execution, elaboration)
+    }))
 }
 
 /// Runs the complete additive side-table pipeline (`Stages 02 -> 06`), dropping all frontend

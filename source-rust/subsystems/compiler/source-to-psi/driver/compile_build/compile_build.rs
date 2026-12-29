@@ -26,6 +26,7 @@ mod storage;
 pub(super) use session::BuildPrelude;
 use source_text::{SourceId, Span};
 use std::sync::Arc;
+use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
 
 /// A Build import without a supplied module binding for this invocation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -754,10 +755,13 @@ impl SideTableBuildInterval {
         }
 
         // Stage 06: source-free checking.
-        let lowered =
-            crate::driver::side_table_pipeline::SideTableLoweredCompilation::from_elaboration(
-                elaboration,
-            );
+        artifacts::compile_timings::counters::record_lowered_machines(
+            elaboration.module.machines.len(),
+        );
+        let lowered = TerminalCompilation::Prepared(PreparedCompilation::new(
+            RootPurpose::Execution,
+            elaboration,
+        ));
         let (checked, _advisories) = timings
             .record_result_counted(
                 artifacts::compile_timings::source::CHECK,
@@ -960,10 +964,13 @@ impl SideTableBuildInterval {
             )
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))?;
         let lowered_instructions = elaboration.lowered_instruction_count();
-        let lowered =
-            crate::driver::side_table_pipeline::SideTableLoweredCompilation::from_elaboration(
-                elaboration,
-            );
+        artifacts::compile_timings::counters::record_lowered_machines(
+            elaboration.module.machines.len(),
+        );
+        let lowered = TerminalCompilation::Prepared(PreparedCompilation::new(
+            RootPurpose::Execution,
+            elaboration,
+        ));
         Ok(LoweredBuildSubject {
             lowered,
             lowered_instructions,
@@ -974,7 +981,7 @@ impl SideTableBuildInterval {
 }
 
 struct LoweredBuildSubject {
-    lowered: crate::driver::side_table_pipeline::SideTableLoweredCompilation,
+    lowered: TerminalCompilation,
     lowered_instructions: u64,
     evaluated_constants: Vec<ConstantRead>,
     declaration_usage: crate::DeclarationUsageAdvisories,

@@ -34,17 +34,17 @@ Direct entry contracts use the ordered scalar and structural parameters of the t
 
 ## Entry and result
 
-Start at [`lower_from_side_tables`](src/side_table_lowering/side_table_lowering.rs),
+Start at [`lower_side_table_compilation`](src/side_table_lowering/side_table_lowering.rs),
 exported by [the Stage 05 crate](src/lib.rs). Its `SideTableLoweringInput`
-borrows the frozen syntax trees, their dense index and the resolved, typed
-and prepared side tables. The optional entry specialization selects a root.
+borrows the frozen syntax trees, their dense index, and the resolved, typed,
+and prepared side tables. It also selects the optional entry specialization.
+`SideTableLoweringRequest` controls extra roots, provider selections,
+publication mode, and collection of proof-only declarations.
 
-The result is `Checked<Elaboration>`. On success, Stage 06 checks the
-lowered program and its obligations. A lowering error propagates to the
-caller before an elaboration can be handed off. Callers that need additional
-options or metadata (call sites, mathematics, extra roots, provider selections,
-publication modes, or scratch watermarks) use `lower_side_table_compilation`
-with `SideTableLoweringRequest`.
+The result is `Checked<SideTableLoweredOutput>`, carrying the lowered
+`Elaboration` and companion metadata. On success, Stage 06 checks the lowered
+program and its obligations. A lowering error propagates to the caller before
+an elaboration can be handed off.
 
 The [Omega batch driver](../../../../../../../source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/README.md#stage-05-entry-and-result)
 loads these inputs one file at a time and returns a module result.

@@ -3,6 +3,7 @@
 use super::scope::{joined_predicate, rename};
 use super::*;
 use semantic_vocabulary::{ScalarTerm, ScalarType};
+use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
 
 #[test]
 fn inferred_join_append_distinguishes_an_explicit_truth_from_no_row() {
@@ -199,9 +200,9 @@ fn structural_only_join_snapshots_keep_every_distinct_arrival() {
         request.sources = Some(std::sync::Arc::new(sources));
         let elaboration = crate::lower_request_via_side_tables(request)
             .expect("fixture must lower to checker input");
-        let verdicts = crate::judge_compilation(
-            crate::SideTableTestCompilation::from_elaboration(elaboration).into_program(),
-        );
+        let verdicts = crate::judge_compilation(TerminalCompilation::Prepared(
+            PreparedCompilation::new(RootPurpose::Execution, elaboration),
+        ));
         assert!(!verdicts.is_empty(), "the real source must be checked");
         verdicts.into_iter().map(Result::unwrap).collect()
     }
@@ -291,9 +292,10 @@ fn structural_join_snapshots_preserve_branch_local_call_postconditions() {
         request.sources = Some(std::sync::Arc::new(sources));
         let elaboration = crate::lower_request_via_side_tables(request)
             .expect("fixture must lower to checker input");
-        crate::judge_compilation(
-            crate::SideTableTestCompilation::from_elaboration(elaboration).into_program(),
-        )
+        crate::judge_compilation(TerminalCompilation::Prepared(PreparedCompilation::new(
+            RootPurpose::Execution,
+            elaboration,
+        )))
         .into_iter()
         .map(Result::unwrap)
         .collect()
