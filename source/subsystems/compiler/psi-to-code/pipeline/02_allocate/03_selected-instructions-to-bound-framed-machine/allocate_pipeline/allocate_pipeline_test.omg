@@ -2023,3 +2023,64 @@ public machine test_stack_parameter_past_first_word_needs_its_own_move(
         };
     }
 }
+
+public machine test_ipra_zero_bytes_clobbers_source_left_vreg_twins(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Leaf takes 2 parameters (SysV AMD64: v1 in rdi=7, v2 in rsi=6) and runs
+    // `SEL_OP_ZERO_BYTES` with `destination_vreg = 1, source_left_vreg = 2` (mutating v2/rsi via `xor rsi, rsi`).
+    // Caller keeps 8 values live across the call (v1..v8) plus return value; verify caller NEVER
+    // assigns any live value across the call to the leaf's clobbered `source_left_preg`!
+    seed_caller_and_leaf(bufs, |selected_instruction_program|::SEL_ARCH_X86_64);
+    bufs.selected.instruction_count = 6u64;
+    bufs.selected.vreg_count = 4u64;
+    bufs.selected.arguments.count = 2u64;
+    bufs.si_arg_vregs[0] = 1u64;
+    bufs.si_arg_vregs[1] = 2u64;
+
+    // Function 0 (caller): v1 = 100; v2 = 200; v3 = call leaf(v1, v2); v4 = v1 + v2; return v4
+    bufs.si_functions[0] = |allocate_pipeline_test_support|::selected_function(1u64, 1u64, 0u64, 0u64, 1u64);
+    bufs.si_blocks[0] = |allocate_pipeline_test_support|::selected_block(1u64, 0u64, 4u64);
+    bufs.si_instructions[0] = |allocate_pipeline_test_support|::mov_imm64(1u16, 100u64);
+    bufs.si_instructions[1] = |allocate_pipeline_test_support|::mov_imm64(2u16, 200u64);
+    bufs.si_instructions[2] = |allocate_pipeline_test_support|::call_direct(3u16, 2u64, 0u16, 2u16);
+    bufs.si_instructions[3] = |allocate_pipeline_test_support|::add_rr(4u16, 1u16, 2u16);
+    bufs.si_terminators[0] = |allocate_pipeline_test_support|::return_value_terminator(4u64);
+
+    // Function 1 (leaf): 2 params (v1=rdi=7, v2=rsi=6), runs ZERO_BYTES(dst=v1, left=v2, imm=16), returns v1.
+    bufs.si_functions[1] = |allocate_pipeline_test_support|::selected_function(2u64, 2u64, 2u64, 1u64, 1u64);
+    bufs.si_blocks[1] = |allocate_pipeline_test_support|::selected_block(2u64, 4u64, 2u64);
+    bufs.si_instructions[4] = |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |selected_instruction_program|::SEL_OP_ZERO_BYTES,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u16,
+        source_left_vreg: 2u16,
+        immediate_value: 16u64,
+        ..
+    };
+    bufs.si_instructions[5] = |allocate_pipeline_test_support|::mov_imm64(3u16, 0u64);
+    bufs.si_terminators[1] = |allocate_pipeline_test_support|::return_value_terminator(3u64);
+
+    let zero_bytes_status: u32 = allocate_program(bufs, |frame_protocol|::ABI_SYSV_AMD64);
+    |allocate_pipeline_test_support|::require_true(zero_bytes_status == |bound_framed_machine_program|::ALLOC_OK && bufs.bound.admitted);
+    let clobbered_left_preg: u8 = bufs.bf_instructions[4].source_left_preg;
+    let clobbered_dst_preg: u8 = bufs.bf_instructions[4].destination_preg;
+    let caller_v1_preg: u8 = bufs.bf_instructions[0].destination_preg;
+    let caller_v2_preg: u8 = bufs.bf_instructions[1].destination_preg;
+    |allocate_pipeline_test_support|::require_true(clobbered_left_preg != |bound_framed_machine_program|::PHYS_REG_NONE);
+    |allocate_pipeline_test_support|::require_true(caller_v1_preg != clobbered_left_preg && caller_v2_preg != clobbered_left_preg);
+    |allocate_pipeline_test_support|::require_true(caller_v1_preg != clobbered_dst_preg && caller_v2_preg != clobbered_dst_preg);
+
+    // Contrast twin: replacing `SEL_OP_ZERO_BYTES` with read-only `SEL_OP_ADD_RR(dst=v3, left=v1, right=v2)`
+    // does NOT mark `v2`'s register (`rsi=6`) as clobbered by IPRA, so caller MAY keep live values in non-clobbered caller-saved GPRs.
+    bufs.si_instructions[4] = |allocate_pipeline_test_support|::add_rr(3u16, 1u16, 2u16);
+    bufs.si_instructions[5] = |allocate_pipeline_test_support|::mov_imm64(4u16, 1u64);
+    bufs.si_terminators[1] = |allocate_pipeline_test_support|::return_value_terminator(3u64);
+    let non_clobber_status: u32 = allocate_program(bufs, |frame_protocol|::ABI_SYSV_AMD64);
+    |allocate_pipeline_test_support|::require_true(non_clobber_status == |bound_framed_machine_program|::ALLOC_OK && bufs.bound.admitted);
+    |allocate_pipeline_test_support|::require_true(bufs.bf_functions[0].callee_saved_count == 0u64 && bufs.bf_functions[0].callee_saved_mask == 0u32);
+}

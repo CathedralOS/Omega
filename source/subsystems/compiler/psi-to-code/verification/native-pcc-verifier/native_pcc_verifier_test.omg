@@ -6,6 +6,7 @@
 use x86_64_decode.omg as x86;
 use aarch64_decode.omg as a64;
 use psi_extract.omg as psi;
+use verify.omg;
 
 public trait NativePccVerifierTests {
     machine run()
@@ -254,4 +255,106 @@ public machine test_standalone_inspect_capacities_scale_past_legacy_caps()
     // Boundary twin: extreme `u64::MAX` saturates cleanly below `u32::MAX` without overflow.
     let max_caps: |psi|::StandaloneInspectCapacities = |psi|::standalone_inspect_capacities(18446744073709551615u64);
     require_ok(max_caps.machines == 4294967295u64 && max_caps.ops == 4294967295u64 && max_caps.ids == 4294967295u64);
+}
+
+public machine test_full_context_exits_require_exact_frame_and_register_restore()
+    satisfies NativePccVerifierTests::run
+    crashes? Trap
+{
+    // Exact 1:1 port of Rust `#29875` `full_context_exits_require_the_exact_frame_and_register_restore`:
+    // verifies `valid_context_exit` on both `Interrupt` (`iretq`) and `System` (`sysretq`),
+    // `SYSRETQ` (`48 0f 07`) decoding, every-byte NOP mutation, every-prefix truncation,
+    // swapped exit kinds, and `mov rax, rsp` / `push rsp` rejection.
+    let sysretq_raw: [u8; 3] = [0x48u8, 0x0fu8, 0x07u8];
+    match |x86|::decode_x86_64_instruction(@sysretq_raw[..]) {
+        |x86|::X86DecodeOutcome::Ok { insn } -> {
+            require_ok((insn.kind in |x86|::X86InsnKind::Return) && insn.len == 3u8);
+        },
+        |x86|::X86DecodeOutcome::Failed { error as _ } -> {
+            crash Trap;
+        }
+    };
+
+    let interrupt_bytes: [u8; 66] = [
+        0x50u8, 0x51u8, 0x52u8, 0x53u8, 0x55u8, 0x48u8, 0x8bu8, 0x58u8, 8u8, 0x48u8, 0x8bu8, 0x48u8, 16u8, 0x48u8, 0x8bu8, 0x50u8, 24u8, 0x48u8, 0x8bu8, 0x70u8,
+        32u8, 0x48u8, 0x8bu8, 0x78u8, 40u8, 0x48u8, 0x8bu8, 0x68u8, 48u8, 0x4cu8, 0x8bu8, 0x40u8, 56u8, 0x4cu8, 0x8bu8, 0x48u8, 64u8, 0x4cu8, 0x8bu8, 0x50u8,
+        72u8, 0x4cu8, 0x8bu8, 0x58u8, 80u8, 0x4cu8, 0x8bu8, 0x60u8, 88u8, 0x4cu8, 0x8bu8, 0x68u8, 96u8, 0x4cu8, 0x8bu8, 0x70u8, 104u8, 0x4cu8, 0x8bu8, 0x78u8,
+        112u8, 0x48u8, 0x8bu8, 0x00u8, 0x48u8, 0xcfu8
+    ];
+    let system_bytes: [u8; 67] = [
+        0x50u8, 0x51u8, 0x52u8, 0x53u8, 0x59u8, 0x41u8, 0x5bu8, 0x41u8, 0x5au8, 0x58u8, 0x48u8, 0x8bu8, 0x58u8, 8u8, 0x48u8, 0x8bu8, 0x50u8, 24u8, 0x48u8,
+        0x8bu8, 0x70u8, 32u8, 0x48u8, 0x8bu8, 0x78u8, 40u8, 0x48u8, 0x8bu8, 0x68u8, 48u8, 0x4cu8, 0x8bu8, 0x40u8, 56u8, 0x4cu8, 0x8bu8, 0x48u8, 64u8, 0x4cu8,
+        0x8bu8, 0x60u8, 88u8, 0x4cu8, 0x8bu8, 0x68u8, 96u8, 0x4cu8, 0x8bu8, 0x70u8, 104u8, 0x4cu8, 0x8bu8, 0x78u8, 112u8, 0x4cu8, 0x89u8, 0xd4u8, 0x4cu8,
+        0x8bu8, 0x50u8, 72u8, 0x48u8, 0x8bu8, 0x00u8, 0x48u8, 0x0fu8, 0x07u8
+    ];
+
+    require_ok(|verify|::valid_context_exit(|verify|::FULL_CONTEXT_EXIT_INTERRUPT, @interrupt_bytes[..]));
+    require_ok(|verify|::valid_context_exit(|verify|::FULL_CONTEXT_EXIT_SYSTEM, @system_bytes[..]));
+    require_ok(!|verify|::valid_context_exit(|verify|::FULL_CONTEXT_EXIT_INTERRUPT, @system_bytes[..]));
+    require_ok(!|verify|::valid_context_exit(|verify|::FULL_CONTEXT_EXIT_SYSTEM, @interrupt_bytes[..]));
+    require_ok(!|verify|::valid_context_exit(|verify|::FULL_CONTEXT_EXIT_NONE, @interrupt_bytes[..]));
+    require_ok(!|verify|::valid_context_exit(99u8, @interrupt_bytes[..]));
+
+    // Optional `mov rax, rdi` (`48 89 f8`) is accepted for Interrupt, while `mov rax, rsp` (`48 89 e0`) is rejected.
+    mutable interrupt_with_mov: [u8; 69];
+    copy_slice(@interrupt_bytes[0u64..5u64], @mutable interrupt_with_mov[0u64..5u64], 0u64);
+    interrupt_with_mov[5u64] = 0x48u8;
+    interrupt_with_mov[6u64] = 0x89u8;
+    interrupt_with_mov[7u64] = 0xf8u8;
+    copy_slice(@interrupt_bytes[5u64..66u64], @mutable interrupt_with_mov[8u64..69u64], 0u64);
+    require_ok(|verify|::valid_context_exit(|verify|::FULL_CONTEXT_EXIT_INTERRUPT, @interrupt_with_mov[..]));
+    interrupt_with_mov[7u64] = 0xe0u8;
+    require_ok(!|verify|::valid_context_exit(|verify|::FULL_CONTEXT_EXIT_INTERRUPT, @interrupt_with_mov[..]));
+
+    // `push rsp` (`0x54`) MUST fail closed.
+    mutable interrupt_scratch: [u8; 66] = interrupt_bytes;
+    interrupt_scratch[0u64] = 0x54u8;
+    require_ok(!|verify|::valid_context_exit(|verify|::FULL_CONTEXT_EXIT_INTERRUPT, @interrupt_scratch[..]));
+    interrupt_scratch[0u64] = interrupt_bytes[0u64];
+
+    // Every single byte mutation -> NOP and every truncation prefix MUST fail closed.
+    verify_all_mutations_and_truncations(|verify|::FULL_CONTEXT_EXIT_INTERRUPT, @interrupt_bytes[..], @mutable interrupt_scratch[..], 0u64);
+    mutable system_scratch: [u8; 67] = system_bytes;
+    verify_all_mutations_and_truncations(|verify|::FULL_CONTEXT_EXIT_SYSTEM, @system_bytes[..], @mutable system_scratch[..], 0u64);
+
+    machine copy_slice(
+        source: @[u8],
+        destination: @mutable [u8],
+        index: u64
+    )
+        requires index <= source.length && source.length == destination.length
+        terminates by source.length - index
+        reaches none
+    {
+        match index == source.length {
+            true -> {},
+            false -> {
+                destination[index] = source[index];
+                copy_slice(source, destination, index + 1u64)
+            }
+        };
+    }
+
+    machine verify_all_mutations_and_truncations(
+        exit_kind: u8,
+        original: @[u8],
+        scratch: @mutable [u8],
+        index: u64
+    )
+        requires index <= original.length && scratch.length == original.length
+        terminates by original.length - index
+        crashes? Trap
+    {
+        match index == original.length {
+            true -> {},
+            false -> {
+                let saved: u8 = scratch[index];
+                scratch[index] = 0x90u8;
+                require_ok(!|verify|::valid_context_exit(exit_kind, @scratch[..]));
+                scratch[index] = saved;
+                require_ok(!|verify|::valid_context_exit(exit_kind, @original[..index]));
+                verify_all_mutations_and_truncations(exit_kind, original, scratch, index + 1u64)
+            }
+        };
+    }
 }

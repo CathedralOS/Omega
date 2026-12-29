@@ -30,6 +30,16 @@ public const EPILOGUE_ERR_NOT_FOLLOWED_BY_EXIT: u8 = 2u8;
 public const EPILOGUE_ERR_ILLEGAL_INSN: u8 = 3u8;
 public const EPILOGUE_ERR_MISSING_BEFORE_RETURN: u8 = 4u8;
 public const EPILOGUE_ERR_TRAILING_WITHOUT_EXIT: u8 = 5u8;
+public const EPILOGUE_ERR_CONTEXT_EXIT: u8 = 6u8;
+
+public const FULL_CONTEXT_EXIT_NONE: u8 = 0u8;
+public const FULL_CONTEXT_EXIT_INTERRUPT: u8 = 1u8;
+public const FULL_CONTEXT_EXIT_SYSTEM: u8 = 2u8;
+
+public data FullContextExitBinding [copy] {
+    machine_id: u64;
+    exit_kind: u8;
+}
 
 public const RED_ZONE_ERR_WRONG_ABI: u8 = 1u8;
 public const RED_ZONE_ERR_TOO_LARGE_OR_CALL: u8 = 2u8;
@@ -200,6 +210,18 @@ public machine verify_native_body_with_index(
 ) -> VerificationOutcome
     reaches |virtual_memory|::OsPageMemory
 {
+    let empty_context_exits: [FullContextExitBinding; 0] = [];
+    verify_native_body_with_index_and_context_exits(psi_index, @empty_context_exits[..], text_bytes, witness_bytes)
+}
+
+public machine verify_native_body_with_index_and_context_exits(
+    psi_index: @|psi|::PsiVerificationIndex,
+    context_exits: @[FullContextExitBinding],
+    text_bytes: @[u8],
+    witness_bytes: @[u8]
+) -> VerificationOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
     let parsed: |witness|::WitnessParseOutcome = |witness|::parse_witness_view(witness_bytes);
     let outcome: VerificationOutcome = match parsed {
         |witness|::WitnessParseOutcome::Failed { error } -> VerificationOutcome::Failed { error: NativePccError::WitnessCodec { error: error } },
@@ -211,11 +233,51 @@ public machine verify_native_body_with_index(
                     VerificationOutcome::Failed { error: NativePccError::PsiIdentityMismatch },
                 !bytes32_equal(@header.text_digest, @computed_digest) -> VerificationOutcome::Failed { error: NativePccError::TextDigestMismatch },
                 header.function_count == 0u32 -> VerificationOutcome::Failed { error: NativePccError::EmptyFunctionTable },
-                _ -> verify_all_functions(@view, witness_bytes, psi_index, text_bytes)
+                _ -> verify_all_functions(@view, witness_bytes, psi_index, context_exits, text_bytes)
             }
         }
     };
     outcome
+}
+
+// Looks up a unique checked full-context exit binding for `machine_id`.
+// Duplicate bindings for the same machine fail closed to `FULL_CONTEXT_EXIT_NONE`
+// (mirroring Rust `exits.next().filter(|_| exits.next().is_none())`).
+machine lookup_full_context_exit(
+    context_exits: @[FullContextExitBinding],
+    machine_id: u64
+) -> u8
+    reaches none
+{
+    scan_bindings(context_exits, machine_id, 0u64, false, FULL_CONTEXT_EXIT_NONE)
+
+    machine scan_bindings(
+        bindings: @[FullContextExitBinding],
+        target_machine_id: u64,
+        index: u64,
+        seen_one: bool8,
+        found_kind: u8
+    ) -> u8
+        requires index <= bindings.length
+        terminates by bindings.length - index
+        reaches none
+    {
+        let outcome: u8 = match index == bindings.length {
+            true -> found_kind,
+            false -> {
+                let row: FullContextExitBinding = bindings[index];
+                match row.machine_id == target_machine_id {
+                    false -> scan_bindings(bindings, target_machine_id, index + 1u64, seen_one, found_kind),
+                    true ->
+                        match seen_one {
+                            true -> FULL_CONTEXT_EXIT_NONE,
+                            false -> scan_bindings(bindings, target_machine_id, index + 1u64, true, row.exit_kind)
+                        }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine bytes32_equal(
@@ -1084,6 +1146,7 @@ machine verify_all_functions(
     view: @|witness|::WitnessView,
     witness_bytes: @[u8],
     psi_index: @|psi|::PsiVerificationIndex,
+    context_exits: @[FullContextExitBinding],
     text_bytes: @[u8]
 ) -> VerificationOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -1129,6 +1192,7 @@ machine verify_all_functions(
                                         view,
                                         witness_bytes,
                                         psi_index,
+                                        context_exits,
                                         text_bytes,
                                         |dynamic_buffer|::as_slice::<FunctionRangeRow>(@function_ranges),
                                         @mutable scratch,
@@ -1331,6 +1395,7 @@ machine verify_functions_loop(
     view: @|witness|::WitnessView,
     witness_bytes: @[u8],
     psi_index: @|psi|::PsiVerificationIndex,
+    context_exits: @[FullContextExitBinding],
     text_bytes: @[u8],
     function_ranges: @[FunctionRangeRow],
     scratch: @mutable VerifyScratch,
@@ -1368,6 +1433,7 @@ machine verify_functions_loop(
                                     },
                                 false -> {
                                     let code_bytes: @[u8] = @text_bytes[start..start + byte_len];
+                                    let full_context_exit: u8 = lookup_full_context_exit(context_exits, func.machine_id);
                                     let err: NativePccError = match {
                                         view.header.architecture == |witness|::ARCH_X86_64 ->
                                             verify_x86_64_function(
@@ -1378,6 +1444,7 @@ machine verify_functions_loop(
                                                 code_bytes,
                                                 machine_slot,
                                                 psi_index,
+                                                full_context_exit,
                                                 function_ranges,
                                                 scratch,
                                                 report
@@ -1406,6 +1473,7 @@ machine verify_functions_loop(
                                                 view,
                                                 witness_bytes,
                                                 psi_index,
+                                                context_exits,
                                                 text_bytes,
                                                 function_ranges,
                                                 scratch,
@@ -1698,6 +1766,7 @@ machine verify_x86_64_function(
     code_bytes: @[u8],
     machine_slot: u64,
     psi_index: @|psi|::PsiVerificationIndex,
+    full_context_exit: u8,
     function_ranges: @[FunctionRangeRow],
     scratch: @mutable VerifyScratch,
     report: @mutable VerificationReport
@@ -1728,7 +1797,8 @@ machine verify_x86_64_function(
     };
 
     let outcome: NativePccError = match rz_err {
-        NativePccError::None -> verify_x86_64_allocated(view, witness_bytes, func, abi, code_bytes, machine_slot, psi_index, function_ranges, scratch, report),
+        NativePccError::None ->
+            verify_x86_64_allocated(view, witness_bytes, func, abi, code_bytes, machine_slot, psi_index, full_context_exit, function_ranges, scratch, report),
         _ -> rz_err
     };
     outcome
@@ -1742,6 +1812,7 @@ machine verify_x86_64_allocated(
     code_bytes: @[u8],
     machine_slot: u64,
     psi_index: @|psi|::PsiVerificationIndex,
+    full_context_exit: u8,
     function_ranges: @[FunctionRangeRow],
     scratch: @mutable VerifyScratch,
     report: @mutable VerificationReport
@@ -1772,6 +1843,7 @@ machine verify_x86_64_allocated(
                 code_bytes,
                 machine_slot,
                 psi_index,
+                full_context_exit,
                 function_ranges,
                 @mutable scratch.homes,
                 @mutable scratch.op_spans,
@@ -2024,6 +2096,7 @@ machine verify_x86_64_core(
     code_bytes: @[u8],
     machine_slot: u64,
     psi_index: @|psi|::PsiVerificationIndex,
+    full_context_exit: u8,
     function_ranges: @[FunctionRangeRow],
     homes: @mutable |dynamic_buffer|::DynamicBuffer<|witness|::HomeEntry>,
     op_spans: @mutable |dynamic_buffer|::DynamicBuffer<|witness|::OpSpan>,
@@ -2108,6 +2181,7 @@ machine verify_x86_64_core(
                                 code_bytes,
                                 machine_slot,
                                 psi_index,
+                                full_context_exit,
                                 function_ranges,
                                 |dynamic_buffer|::as_slice::<|witness|::HomeEntry>(homes),
                                 spans_slice,
@@ -2138,6 +2212,7 @@ machine verify_x86_64_semantics(
     code_bytes: @[u8],
     machine_slot: u64,
     psi_index: @|psi|::PsiVerificationIndex,
+    full_context_exit: u8,
     function_ranges: @[FunctionRangeRow],
     homes_slice: @[|witness|::HomeEntry],
     op_spans: @[|witness|::OpSpan],
@@ -2199,6 +2274,7 @@ machine verify_x86_64_semantics(
                         expected_callee_vec,
                         is_framed,
                         is_checked_assembly,
+                        full_context_exit,
                         emitted_psi_ops,
                         protected_spans
                     );
@@ -2631,6 +2707,229 @@ machine check_protected_temp_save_branches(
     }
 }
 
+// The checked register block is `[rax, rbx, rcx, rdx, rsi, rdi, rbp, r8..r15]`.
+// Require the full terminal restore sequence, including every slot offset and
+// the final base restore. Mirrors Rust `#29875` `verify.rs::valid_context_exit` 1:1.
+public machine valid_context_exit(
+    exit_kind: u8,
+    bytes: @[u8]
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match exit_kind == FULL_CONTEXT_EXIT_INTERRUPT || exit_kind == FULL_CONTEXT_EXIT_SYSTEM {
+        false -> false,
+        true -> {
+            let interrupt: bool8 = exit_kind == FULL_CONTEXT_EXIT_INTERRUPT;
+            let required_pushes: u64 = match interrupt {
+                true -> 5u64,
+                false -> 4u64
+            };
+            let after_pushes: u64 = consume_pushes(bytes, 0u64, required_pushes);
+            match after_pushes == NO_SLOT || after_pushes > bytes.length {
+                true -> false,
+                false -> {
+                    let after_setup: u64 = match interrupt {
+                        true -> consume_interrupt_setup(bytes, after_pushes),
+                        false -> consume_system_setup(bytes, after_pushes)
+                    };
+                    match after_setup == NO_SLOT || after_setup > bytes.length {
+                        true -> false,
+                        false -> {
+                            let after_restores: u64 = consume_register_restores(bytes, after_setup, interrupt, 0u64);
+                            match after_restores == NO_SLOT || after_restores > bytes.length {
+                                true -> false,
+                                false ->
+                                    match interrupt {
+                                        true -> match_interrupt_trailer(@bytes[after_restores..]),
+                                        false -> match_system_trailer(@bytes[after_restores..])
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine consume_pushes(
+        code: @[u8],
+        position: u64,
+        remaining: u64
+    ) -> u64
+        requires position <= code.length
+        terminates by remaining
+        reaches none
+    {
+        let next_pos: u64 = match remaining == 0u64 {
+            true -> position,
+            false -> {
+                let tail: @[u8] = @code[position..];
+                let step: u64 = match tail.length >= 2u64 {
+                    true ->
+                        match {
+                            tail[0u64] == 0x41u8 && tail[1u64] >= 0x50u8 && tail[1u64] <= 0x57u8 -> 2u64,
+                            (tail[0u64] >= 0x50u8 && tail[0u64] <= 0x53u8) || (tail[0u64] >= 0x55u8 && tail[0u64] <= 0x57u8) -> 1u64,
+                            _ -> 0u64
+                        },
+                    false ->
+                        match tail.length >= 1u64 {
+                            true ->
+                                match (tail[0u64] >= 0x50u8 && tail[0u64] <= 0x53u8) || (tail[0u64] >= 0x55u8 && tail[0u64] <= 0x57u8) {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                },
+                            false -> 0u64
+                        }
+                };
+                match step > 0u64 && step <= code.length - position {
+                    true -> consume_pushes(code, position + step, remaining - 1u64),
+                    false -> NO_SLOT
+                }
+            }
+        };
+        next_pos
+    }
+
+    machine consume_interrupt_setup(
+        code: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= code.length
+        reaches none
+    {
+        let tail: @[u8] = @code[position..];
+        let next_pos: u64 = match tail.length >= 3u64 {
+            false -> position,
+            true -> {
+                let pair: Mov64Pair = decode_x86_mov_r64_r64(@tail[0u64..3u64]);
+                match pair.valid && pair.dst_reg == |x86|::X86_REG_RAX {
+                    false -> position,
+                    true ->
+                        match pair.src_reg == |x86|::X86_REG_RSP {
+                            true -> NO_SLOT,
+                            false -> position + 3u64
+                        }
+                }
+            }
+        };
+        next_pos
+    }
+
+    machine consume_system_setup(
+        code: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= code.length
+        reaches none
+    {
+        let tail: @[u8] = @code[position..];
+        let outcome_pos: u64 = match tail.length >= 6u64 {
+            false -> NO_SLOT,
+            true -> {
+                let matches_prefix: bool8 = tail[0u64] == 0x59u8 && tail[1u64] == 0x41u8 && tail[2u64] == 0x5bu8 && tail[3u64] == 0x41u8 && tail[4u64] == 0x5au8
+                    && tail[5u64] == 0x58u8;
+                match matches_prefix {
+                    true -> position + 6u64,
+                    false -> NO_SLOT
+                }
+            }
+        };
+        outcome_pos
+    }
+
+    machine restore_destination_for_slot(
+        slot: u64
+    ) -> u8
+        reaches none
+    {
+        transition {
+            slot == 0u64 -> |x86|::X86_REG_RBX,
+            slot == 1u64 -> |x86|::X86_REG_RCX,
+            slot == 2u64 -> |x86|::X86_REG_RDX,
+            slot == 3u64 -> |x86|::X86_REG_RSI,
+            slot == 4u64 -> |x86|::X86_REG_RDI,
+            slot == 5u64 -> |x86|::X86_REG_RBP,
+            slot == 6u64 -> |x86|::X86_REG_R8,
+            slot == 7u64 -> |x86|::X86_REG_R9,
+            slot == 8u64 -> |x86|::X86_REG_R10,
+            slot == 9u64 -> |x86|::X86_REG_R11,
+            slot == 10u64 -> |x86|::X86_REG_R12,
+            slot == 11u64 -> |x86|::X86_REG_R13,
+            slot == 12u64 -> |x86|::X86_REG_R14,
+            _ -> |x86|::X86_REG_R15
+        }
+    }
+
+    machine consume_register_restores(
+        code: @[u8],
+        position: u64,
+        interrupt: bool8,
+        slot: u64
+    ) -> u64
+        requires position <= code.length && slot <= 14u64
+        terminates by 14u64 - slot
+        reaches none
+    {
+        let outcome_pos: u64 = match slot == 14u64 {
+            true -> position,
+            false -> {
+                let destination: u8 = restore_destination_for_slot(slot);
+                let skip_slot: bool8 = !interrupt && (destination == |x86|::X86_REG_RCX || destination == |x86|::X86_REG_R10 || destination == |x86|::X86_REG_R11);
+                match skip_slot {
+                    true -> consume_register_restores(code, position, interrupt, slot + 1u64),
+                    false -> {
+                        let tail: @[u8] = @code[position..];
+                        match tail.length >= 4u64 {
+                            false -> NO_SLOT,
+                            true -> {
+                                let prefix_byte: u8 = tail[0u64];
+                                let opcode_byte: u8 = tail[1u64];
+                                let addressing: u8 = tail[2u64];
+                                let displacement: u8 = tail[3u64];
+                                let register_id: u8 = ((prefix_byte & 4u8) <<% 1u8) | ((addressing >> 3u8) & 7u8);
+                                let expected_disp: u64 = (slot + 1u64) * 8u64;
+                                let row_valid: bool8 = (prefix_byte == 0x48u8 || prefix_byte == 0x4cu8) && opcode_byte == 0x8bu8 && (addressing & 0xc7u8) == 0x40u8
+                                    && register_id == destination && (displacement as u64) == expected_disp;
+                                match row_valid {
+                                    true -> consume_register_restores(code, position + 4u64, interrupt, slot + 1u64),
+                                    false -> NO_SLOT
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome_pos
+    }
+
+    machine match_interrupt_trailer(
+        tail: @[u8]
+    ) -> bool8
+        reaches none
+    {
+        transition tail.length == 5u64 {
+            false -> false,
+            true -> tail[0u64] == 0x48u8 && tail[1u64] == 0x8bu8 && tail[2u64] == 0x00u8 && tail[3u64] == 0x48u8 && tail[4u64] == 0xcfu8
+        }
+    }
+
+    machine match_system_trailer(
+        tail: @[u8]
+    ) -> bool8
+        reaches none
+    {
+        transition tail.length == 13u64 {
+            false -> false,
+            true ->
+                tail[0u64] == 0x4cu8 && tail[1u64] == 0x89u8 && tail[2u64] == 0xd4u8 && tail[3u64] == 0x4cu8 && tail[4u64] == 0x8bu8 && tail[5u64] == 0x50u8
+                    && tail[6u64] == 72u8 && tail[7u64] == 0x48u8 && tail[8u64] == 0x8bu8 && tail[9u64] == 0x00u8 && tail[10u64] == 0x48u8 && tail[11u64] == 0x0fu8
+                    && tail[12u64] == 0x07u8
+        }
+    }
+}
+
 machine verify_x86_body_and_epilogues(
     func: @|witness|::FunctionWitnessHeader,
     abi: u8,
@@ -2645,6 +2944,7 @@ machine verify_x86_body_and_epilogues(
     expected_callee_vec: u32,
     is_framed: bool8,
     is_checked_assembly: bool8,
+    full_context_exit: u8,
     emitted_psi_ops: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     protected_spans: @mutable |dynamic_buffer|::DynamicBuffer<ProtectedSpanRange>
 ) -> NativePccError
@@ -2665,6 +2965,7 @@ machine verify_x86_body_and_epilogues(
         expected_callee_vec,
         is_framed,
         is_checked_assembly,
+        full_context_exit,
         emitted_psi_ops,
         protected_spans
     )
@@ -2683,6 +2984,7 @@ machine verify_x86_body_and_epilogues(
         exp_vec: u32,
         framed: bool8,
         checked_asm: bool8,
+        context_exit_kind: u8,
         emitted: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         protected_spans: @mutable |dynamic_buffer|::DynamicBuffer<ProtectedSpanRange>
     ) -> NativePccError
@@ -2698,35 +3000,74 @@ machine verify_x86_body_and_epilogues(
         mutable body_span_idx: u64 = 0u64;
         mutable body_span_sp_delta: i64 = 0i64;
         mutable body_span_temp_save: BodySpanTempCalleeSave = empty_temp_callee_save();
+        mutable has_context_span: bool8 = false;
+        mutable context_span_idx: u64 = 0u64;
 
-        let loop_err: NativePccError = step_records(
-            func_ref,
-            abi_val,
-            code,
-            spans,
-            records,
-            abi_gpr,
-            abi_vec,
-            tracked_gpr,
-            tracked_vec,
-            exp_gpr,
-            exp_vec,
-            framed,
-            checked_asm,
-            emitted,
-            protected_spans,
-            @mutable has_epi_span,
-            @mutable epi_span_idx,
-            @mutable epi_sp_delta,
-            @mutable epi_restored_gpr,
-            @mutable epi_restored_vec,
-            @mutable prev_was_verified_epi,
-            @mutable has_body_span,
-            @mutable body_span_idx,
-            @mutable body_span_sp_delta,
-            @mutable body_span_temp_save,
-            0u64
-        );
+        let context_hdr_err: NativePccError = match context_exit_kind != FULL_CONTEXT_EXIT_NONE {
+            false -> NativePccError::None,
+            true ->
+                match spans.length == 0u64 {
+                    true -> NativePccError::FallThroughFunctionEnd {
+                            machine_id: func_ref.machine_id,
+                            offset: func_ref.code_byte_count
+                        },
+                    false -> {
+                        let last_idx: u64 = spans.length - 1u64;
+                        let last_span: |witness|::OpSpan = spans[last_idx];
+                        let offset_u64: u64 = last_span.code_offset as u64;
+                        let context_ok: bool8 = last_span.flags == |witness|::OP_SPAN_FLAG_CONTROL && last_span.psi_op_id == 0u32 && func_ref.red_zone_bytes == 0u16
+                            && offset_u64 <= code.length && valid_context_exit(context_exit_kind, @code[offset_u64..]);
+                        match context_ok {
+                            false ->
+                                NativePccError::EpilogueInvariantViolation {
+                                    machine_id: func_ref.machine_id,
+                                    offset: last_span.code_offset,
+                                    code: EPILOGUE_ERR_CONTEXT_EXIT
+                                },
+                            true -> {
+                                has_context_span = true;
+                                context_span_idx = last_idx;
+                                NativePccError::None
+                            }
+                        }
+                    }
+                }
+        };
+
+        let loop_err: NativePccError = match context_hdr_err {
+            NativePccError::None ->
+                step_records(
+                    func_ref,
+                    abi_val,
+                    code,
+                    spans,
+                    records,
+                    abi_gpr,
+                    abi_vec,
+                    tracked_gpr,
+                    tracked_vec,
+                    exp_gpr,
+                    exp_vec,
+                    framed,
+                    checked_asm,
+                    has_context_span,
+                    context_span_idx,
+                    emitted,
+                    protected_spans,
+                    @mutable has_epi_span,
+                    @mutable epi_span_idx,
+                    @mutable epi_sp_delta,
+                    @mutable epi_restored_gpr,
+                    @mutable epi_restored_vec,
+                    @mutable prev_was_verified_epi,
+                    @mutable has_body_span,
+                    @mutable body_span_idx,
+                    @mutable body_span_sp_delta,
+                    @mutable body_span_temp_save,
+                    0u64
+                ),
+            _ -> context_hdr_err
+        };
         let outcome: NativePccError = match loop_err {
             NativePccError::None -> {
                 let tail_body_err: NativePccError = match has_body_span && body_span_idx < spans.length {
@@ -3066,6 +3407,8 @@ machine verify_x86_body_and_epilogues(
         exp_vec: u32,
         framed: bool8,
         checked_asm: bool8,
+        has_context_span: bool8,
+        context_span_idx: u64,
         emitted: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         protected_spans: @mutable |dynamic_buffer|::DynamicBuffer<ProtectedSpanRange>,
         has_epi: @mutable bool8,
@@ -3141,6 +3484,20 @@ machine verify_x86_body_and_epilogues(
                                 match {
                                     is_pro -> NativePccError::None,
                                     is_epi -> step_x86_epilogue_insn(machine_id, rec, tracked_gpr, tracked_vec, has_epi, epi_idx, epi_sp, epi_gpr, epi_vec),
+                                    has_context_span && rec.span_index == context_span_idx ->
+                                        // A verified terminal restore installs another context. Its stack and
+                                        // register effects are checked atomically; protect its interior from jumps.
+                                        match rec.offset == span.code_offset {
+                                            false -> NativePccError::None,
+                                            true ->
+                                                match |dynamic_buffer|::push_in_place::<ProtectedSpanRange>(
+                                                        protected_spans,
+                                                        ProtectedSpanRange { start: span.code_offset, end: func_ref.code_byte_count }
+                                                    ) {
+                                                    true -> NativePccError::None,
+                                                    false -> NativePccError::AllocationFailed
+                                                }
+                                        },
                                     _ -> {
                                         let b_err: NativePccError = match checked_asm {
                                             true -> NativePccError::None,
@@ -3195,6 +3552,8 @@ machine verify_x86_body_and_epilogues(
                                     exp_vec,
                                     framed,
                                     checked_asm,
+                                    has_context_span,
+                                    context_span_idx,
                                     emitted,
                                     protected_spans,
                                     has_epi,

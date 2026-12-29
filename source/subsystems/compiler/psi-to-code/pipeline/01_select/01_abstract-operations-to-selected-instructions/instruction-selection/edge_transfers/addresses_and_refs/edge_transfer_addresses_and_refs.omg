@@ -94,10 +94,95 @@ machine count_function_instructions_loop(
     outcome
 }
 
+public data EdgeWorkCounts [copy] {
+    prep_count: u64;
+    cleanup_count: u64;
+}
+
+data CheckedInstructionCount [copy] {
+    ok: bool8;
+    total: u64;
+}
+
+machine count_function_instructions_checked_loop(
+    block_lengths: @[u64],
+    index: u64,
+    accumulator: u64
+) -> CheckedInstructionCount
+    requires index <= block_lengths.length
+    terminates by block_lengths.length - index
+{
+    let outcome: CheckedInstructionCount = match index >= block_lengths.length {
+        true -> CheckedInstructionCount { ok: true, total: accumulator },
+        false -> {
+            let count: u64 = block_lengths[index];
+            match count < 18446744073709551615u64 {
+                false -> CheckedInstructionCount { ok: false, total: 0u64 },
+                true -> {
+                    let block_total: u64 = count + 1u64;
+                    match block_total <= 18446744073709551615u64 - accumulator {
+                        false -> CheckedInstructionCount { ok: false, total: 0u64 },
+                        true -> count_function_instructions_checked_loop(block_lengths, index + 1u64, accumulator + block_total)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine count_edge_work_instructions_loop(
+    edge_works: @[EdgeWorkCounts],
+    index: u64,
+    accumulator: u64
+) -> CheckedInstructionCount
+    requires index <= edge_works.length
+    terminates by edge_works.length - index
+{
+    let outcome: CheckedInstructionCount = match index >= edge_works.length {
+        true -> CheckedInstructionCount { ok: true, total: accumulator },
+        false -> {
+            let work: EdgeWorkCounts = edge_works[index];
+            match work.prep_count <= 18446744073709551615u64 - accumulator {
+                false -> CheckedInstructionCount { ok: false, total: 0u64 },
+                true -> {
+                    let after_prep: u64 = accumulator + work.prep_count;
+                    match work.cleanup_count <= 18446744073709551615u64 - after_prep {
+                        false -> CheckedInstructionCount { ok: false, total: 0u64 },
+                        true -> count_edge_work_instructions_loop(edge_works, index + 1u64, after_prep + work.cleanup_count)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine count_function_instructions(
     block_lens: @[u64]
 ) -> u64 {
     count_function_instructions_loop(block_lens, 0u64, 0u64)
+}
+
+// Pending edge-work preparation and cleanup instructions already own IDs before
+// bridge blocks exist (Rust `#30028` `edge_transfers.rs::instruction_count`).
+// Fails closed to `0u64` on any `u64` overflow.
+public machine count_function_instructions_with_edge_work(
+    block_lens: @[u64],
+    edge_works: @[EdgeWorkCounts]
+) -> u64 {
+    let base: CheckedInstructionCount = count_function_instructions_checked_loop(block_lens, 0u64, 0u64);
+    let outcome: u64 = match base.ok {
+        false -> 0u64,
+        true -> {
+            let with_work: CheckedInstructionCount = count_edge_work_instructions_loop(edge_works, 0u64, base.total);
+            match with_work.ok {
+                true -> with_work.total,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
 }
 
 public machine address_needs_compute(
@@ -127,24 +212,28 @@ public machine emit_edge_instruction(
     input_count: u64,
     has_access: bool8
 ) -> EdgeEmissionState {
-    let outcome: EdgeEmissionState = match
-    state.next_instruction > 1073741824u64 || state.next_register > 1073741824u64 || state.instruction_count > 1073741824u64 || state.memory_count > 1073741824u64 || state.inline_operand_emissions > 1073741824u64 || state.heap_operand_emissions > 1073741824u64 {
-        true ->
-        state, false -> EdgeEmissionState {
-            next_instruction:
-            state.next_instruction + 1u64, next_register: state.next_register + 1u64, instruction_count: state.instruction_count + 1u64, memory_count: match has_access {
-                true -> state.memory_count + 1u64, false -> state.memory_count
+    let outcome: EdgeEmissionState = match state.next_instruction > 1073741824u64 || state.next_register > 1073741824u64 || state.instruction_count > 1073741824u64
+            || state.memory_count > 1073741824u64 || state.inline_operand_emissions > 1073741824u64 || state.heap_operand_emissions > 1073741824u64 {
+        true -> state,
+        false ->
+            EdgeEmissionState {
+                next_instruction: state.next_instruction + 1u64,
+                next_register: state.next_register + 1u64,
+                instruction_count: state.instruction_count + 1u64,
+                memory_count: match has_access {
+                    true -> state.memory_count + 1u64,
+                    false -> state.memory_count
+                },
+                inline_operand_emissions: match input_count <= 3u64 {
+                    true -> state.inline_operand_emissions + 1u64,
+                    false -> state.inline_operand_emissions
+                },
+                heap_operand_emissions: match input_count > 3u64 {
+                    true -> state.heap_operand_emissions + 1u64,
+                    false -> state.heap_operand_emissions
+                }
             }
-            , inline_operand_emissions: match input_count <= 3u64 {
-                true -> state.inline_operand_emissions + 1u64,
-                false -> state.inline_operand_emissions
-            }, heap_operand_emissions: match input_count > 3u64 {
-                true -> state.heap_operand_emissions + 1u64,
-                false -> state.heap_operand_emissions
-            }
-        }
-    }
-    ;
+    };
     outcome
 }
 

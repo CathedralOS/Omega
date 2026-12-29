@@ -202,8 +202,20 @@ public data SgLiveFloatEntry [copy] {
 public data SgEdgeWork [copy] {
     edge_id: u64;
     wide_case_payload: bool8;
+    prep_start: u64;
     prep_count: u64;
+    cleanup_start: u64;
     cleanup_count: u64;
+}
+
+public data SgEdgeRewriteOutcome [copy] {
+    ok: bool8;
+    rewritten_uses: u64;
+}
+
+data SgCountAcc [copy] {
+    ok: bool8;
+    total: u64;
 }
 
 public data SgCallRecord [copy] {
@@ -615,7 +627,9 @@ public machine edge_work_at(
                             works[index] = SgEdgeWork {
                                 edge_id: edge_id,
                                 wide_case_payload: false,
+                                prep_start: 0u64,
                                 prep_count: 0u64,
+                                cleanup_start: 0u64,
                                 cleanup_count: 0u64
                             };
                             st.edge_work_len = index + 1u64;
@@ -630,6 +644,249 @@ public machine edge_work_at(
         }
     };
     outcome
+}
+
+// Counts existing block instructions (plus 1 terminator per block) AND pending
+// `preparation` / `cleanup` edge-work instructions so newly allocated entry
+// promotion instructions never collide with pending edge-work IDs (Rust `#30028`).
+// Fails closed to `0u64` if `work_len > works.length` or on `u64` overflow.
+public machine count_function_instructions_with_edge_work(
+    block_lengths: @[u64],
+    works: @[SgEdgeWork],
+    work_len: u64
+) -> u64 {
+    let outcome: u64 = match work_len > works.length {
+        true -> 0u64,
+        false -> sum_blocks_then_works(block_lengths, works, work_len)
+    };
+    outcome
+
+    machine sum_blocks(
+        lengths: @[u64],
+        index: u64,
+        acc: u64
+    ) -> SgCountAcc
+        requires index <= lengths.length
+        terminates by lengths.length - index
+    {
+        let res: SgCountAcc = match index == lengths.length {
+            true -> SgCountAcc { ok: true, total: acc },
+            false -> {
+                let count: u64 = lengths[index];
+                match count < 18446744073709551615u64 {
+                    false -> SgCountAcc { ok: false, total: 0u64 },
+                    true -> {
+                        let block_total: u64 = count + 1u64;
+                        match block_total <= 18446744073709551615u64 - acc {
+                            false -> SgCountAcc { ok: false, total: 0u64 },
+                            true -> sum_blocks(lengths, index + 1u64, acc + block_total)
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+
+    machine sum_works(
+        entries: @[SgEdgeWork],
+        limit: u64,
+        index: u64,
+        acc: u64
+    ) -> SgCountAcc
+        requires index <= limit && limit <= entries.length
+        terminates by limit - index
+    {
+        let res: SgCountAcc = match index == limit {
+            true -> SgCountAcc { ok: true, total: acc },
+            false -> {
+                let work: SgEdgeWork = entries[index];
+                match work.prep_count <= 18446744073709551615u64 - acc {
+                    false -> SgCountAcc { ok: false, total: 0u64 },
+                    true -> {
+                        let after_prep: u64 = acc + work.prep_count;
+                        match work.cleanup_count <= 18446744073709551615u64 - after_prep {
+                            false -> SgCountAcc { ok: false, total: 0u64 },
+                            true -> sum_works(entries, limit, index + 1u64, after_prep + work.cleanup_count)
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+
+    machine sum_blocks_then_works(
+        lengths: @[u64],
+        entries: @[SgEdgeWork],
+        limit: u64
+    ) -> u64
+        requires limit <= entries.length
+    {
+        let base: SgCountAcc = sum_blocks(lengths, 0u64, 0u64);
+        let res: u64 = match base.ok {
+            false -> 0u64,
+            true -> {
+                let total: SgCountAcc = sum_works(entries, limit, 0u64, base.total);
+                match total.ok {
+                    true -> total.total,
+                    false -> 0u64
+                }
+            }
+        };
+        res
+    }
+}
+
+// Rewrites every `ACCESS_USE` operand matching `old_reg` to `new_reg` on one `SgInst`,
+// leaving `ACCESS_DEF` and unrelated operands intact (Rust `#30028` `slot_analysis.rs::rewrite_uses`).
+public machine rewrite_sg_inst_use_registers(
+    instruction: @mutable SgInst,
+    old_reg: u64,
+    new_reg: u64
+) -> u64 {
+    let limit: u64 = match instruction.operand_count <= 6u64 {
+        true -> instruction.operand_count,
+        false -> 6u64
+    };
+    rewrite_operand_loop(instruction, old_reg, new_reg, 0u64, limit, 0u64)
+
+    machine rewrite_operand_loop(
+        inst: @mutable SgInst,
+        source_reg: u64,
+        replacement_reg: u64,
+        index: u64,
+        limit: u64,
+        rewritten: u64
+    ) -> u64
+        requires rewritten <= index && index <= limit && limit <= 6u64
+        terminates by limit - index
+    {
+        let outcome: u64 = match index == limit {
+            true -> rewritten,
+            false -> {
+                let op: |constraints_model|::BoundOperandRow = inst.operands[index];
+                match op.access == |constraints_model|::ACCESS_USE && op.vreg == source_reg {
+                    true -> {
+                        inst.operands[index].vreg = replacement_reg;
+                        rewrite_operand_loop(inst, source_reg, replacement_reg, index + 1u64, limit, rewritten + 1u64)
+                    },
+                    false -> rewrite_operand_loop(inst, source_reg, replacement_reg, index + 1u64, limit, rewritten)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Validates all pending `preparation` and `cleanup` spans atomically, then rewrites
+// `ACCESS_USE` operand registers `old_reg -> new_reg` across every pending edge instruction
+// before address-promotion removes the original defining loads (Rust `#30028`).
+public machine rewrite_pending_edge_work_registers(
+    works: @[SgEdgeWork],
+    work_len: u64,
+    prep_insts: @mutable [SgInst],
+    cleanup_insts: @mutable [SgInst],
+    old_reg: u64,
+    new_reg: u64
+) -> SgEdgeRewriteOutcome {
+    let outcome: SgEdgeRewriteOutcome = match work_len > works.length {
+        true -> SgEdgeRewriteOutcome { ok: false, rewritten_uses: 0u64 },
+        false ->
+            match spans_valid(works, work_len, 0u64, prep_insts.length, cleanup_insts.length) {
+                false -> SgEdgeRewriteOutcome { ok: false, rewritten_uses: 0u64 },
+                true -> {
+                    let count: u64 = rewrite_works_loop(works, work_len, 0u64, prep_insts, cleanup_insts, old_reg, new_reg, 0u64);
+                    SgEdgeRewriteOutcome { ok: true, rewritten_uses: count }
+                }
+            }
+    };
+    outcome
+
+    machine spans_valid(
+        entries: @[SgEdgeWork],
+        limit: u64,
+        index: u64,
+        prep_len: u64,
+        cleanup_len: u64
+    ) -> bool8
+        requires index <= limit && limit <= entries.length
+        terminates by limit - index
+    {
+        let valid: bool8 = match index == limit {
+            true -> true,
+            false -> {
+                let work: SgEdgeWork = entries[index];
+                let prep_ok: bool8 = work.prep_start <= prep_len && work.prep_count <= prep_len - work.prep_start;
+                let cleanup_ok: bool8 = work.cleanup_start <= cleanup_len && work.cleanup_count <= cleanup_len - work.cleanup_start;
+                match prep_ok && cleanup_ok {
+                    false -> false,
+                    true -> spans_valid(entries, limit, index + 1u64, prep_len, cleanup_len)
+                }
+            }
+        };
+        valid
+    }
+
+    machine rewrite_inst_slice_range(
+        insts: @mutable [SgInst],
+        index: u64,
+        end: u64,
+        source_reg: u64,
+        replacement_reg: u64,
+        acc: u64
+    ) -> u64
+        requires index <= end && end <= insts.length
+        terminates by end - index
+    {
+        let total: u64 = match index == end {
+            true -> acc,
+            false -> {
+                let added: u64 = rewrite_sg_inst_use_registers(@mutable insts[index], source_reg, replacement_reg);
+                rewrite_inst_slice_range(insts, index + 1u64, end, source_reg, replacement_reg, acc +| added)
+            }
+        };
+        total
+    }
+
+    machine rewrite_works_loop(
+        entries: @[SgEdgeWork],
+        limit: u64,
+        index: u64,
+        prep_buf: @mutable [SgInst],
+        cleanup_buf: @mutable [SgInst],
+        source_reg: u64,
+        replacement_reg: u64,
+        acc: u64
+    ) -> u64
+        requires index <= limit && limit <= entries.length
+        terminates by limit - index
+    {
+        let total: u64 = match index == limit {
+            true -> acc,
+            false -> {
+                let work: SgEdgeWork = entries[index];
+                let after_prep: u64 = match work.prep_start <= prep_buf.length && work.prep_count <= prep_buf.length - work.prep_start {
+                    true -> rewrite_inst_slice_range(prep_buf, work.prep_start, work.prep_start + work.prep_count, source_reg, replacement_reg, acc),
+                    false -> acc
+                };
+                let after_cleanup: u64 = match work.cleanup_start <= cleanup_buf.length && work.cleanup_count <= cleanup_buf.length - work.cleanup_start {
+                    true ->
+                        rewrite_inst_slice_range(
+                            cleanup_buf,
+                            work.cleanup_start,
+                            work.cleanup_start + work.cleanup_count,
+                            source_reg,
+                            replacement_reg,
+                            after_prep
+                        ),
+                    false -> after_prep
+                };
+                rewrite_works_loop(entries, limit, index + 1u64, prep_buf, cleanup_buf, source_reg, replacement_reg, after_cleanup)
+            }
+        };
+        total
+    }
 }
 
 machine append_u64_arr_loop(

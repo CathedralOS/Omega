@@ -1635,3 +1635,95 @@ public machine test_caller_ranges_large_reverse_sites_heapsort()
     |test_support|::assert_true(duplicate_result.ok && duplicate_result.updates_applied == 0u64);
     |test_support|::assert_true(|caller_ranges|::caller_range_eq(register_ranges[48u64].range, full_u64));
 }
+
+public machine test_pending_edge_work_instruction_count_and_register_rewrite_twins()
+    satisfies SelectionConstraintsAndInputsTests::run
+    crashes? Trap
+{
+    // Exact mirror of Rust `#30028` (`address_promotion_rewrites_pending_edge_loads_before_compaction`):
+    // two pending loads sit in `preparation` and `cleanup` for edge 5 and already own instruction IDs;
+    // address promotion must count them when allocating new entry IDs AND rewrite their `ACCESS_USE`
+    // inputs to the promoted entry register without touching `ACCESS_DEF` outputs.
+    let block_lengths: [u64; 3] = [2u64, 1u64, 1u64];
+    let works: [|scalar_graph_builder|::SgEdgeWork; 1] = [|scalar_graph_builder|::SgEdgeWork { edge_id: 5u64, wide_case_payload: false, prep_start: 0u64, prep_count: 1u64, cleanup_start: 0u64, cleanup_count: 1u64 }];
+    // 3 blocks: (2+1) + (1+1) + (1+1) = 7, plus 1 prep + 1 cleanup = 9.
+    let next_id: u64 = |scalar_graph_builder|::count_function_instructions_with_edge_work(@block_lengths[..], @works[..], 1u64);
+    |test_support|::assert_true(next_id == 9u64);
+
+    // Negative twin: `work_len > works.length` and u64 overflow fail closed to 0.
+    |test_support|::assert_true(|scalar_graph_builder|::count_function_instructions_with_edge_work(@block_lengths[..], @works[..], 2u64) == 0u64);
+    let overflow_works: [|scalar_graph_builder|::SgEdgeWork; 1] = [|scalar_graph_builder|::SgEdgeWork { edge_id: 5u64, wide_case_payload: false, prep_start: 0u64, prep_count: 18446744073709551615u64, cleanup_start: 0u64, cleanup_count: 0u64 }];
+    |test_support|::assert_true(|scalar_graph_builder|::count_function_instructions_with_edge_work(@block_lengths[..], @overflow_works[..], 1u64) == 0u64);
+
+    // Positive rewrite twin: `prep_insts[0]` and `cleanup_insts[0]` both use old address register 11
+    // while defining destination registers 21 and 11 (DEF on 11 must remain untouched!).
+    mutable prep_insts: [|scalar_graph_builder|::SgInst; 1];
+    prep_insts[0u64].id = 7u64;
+    prep_insts[0u64].operand_count = 2u64;
+    prep_insts[0u64].operands[0u64] = |constraints_model|::BoundOperandRow {
+        operand: 0u64,
+        vreg: 11u64,
+        access: |constraints_model|::ACCESS_USE,
+        class_id: 1u64,
+        fixed_view: |constraints_model|::NO_VIEW,
+        has_tied: false,
+        early_clobber: false
+    };
+    prep_insts[0u64].operands[1u64] = |constraints_model|::BoundOperandRow {
+        operand: 1u64,
+        vreg: 21u64,
+        access: |constraints_model|::ACCESS_DEF,
+        class_id: 1u64,
+        fixed_view: |constraints_model|::NO_VIEW,
+        has_tied: false,
+        early_clobber: false
+    };
+    mutable cleanup_insts: [|scalar_graph_builder|::SgInst; 1];
+    cleanup_insts[0u64].id = 8u64;
+    cleanup_insts[0u64].operand_count = 2u64;
+    cleanup_insts[0u64].operands[0u64] = |constraints_model|::BoundOperandRow {
+        operand: 0u64,
+        vreg: 11u64,
+        access: |constraints_model|::ACCESS_USE,
+        class_id: 1u64,
+        fixed_view: |constraints_model|::NO_VIEW,
+        has_tied: false,
+        early_clobber: false
+    };
+    cleanup_insts[0u64].operands[1u64] = |constraints_model|::BoundOperandRow {
+        operand: 1u64,
+        vreg: 11u64,
+        access: |constraints_model|::ACCESS_DEF,
+        class_id: 1u64,
+        fixed_view: |constraints_model|::NO_VIEW,
+        has_tied: false,
+        early_clobber: false
+    };
+
+    // Negative twin first: out-of-bounds cleanup span MUST fail closed with ZERO mutation to `prep_insts`!
+    let bad_span_works: [|scalar_graph_builder|::SgEdgeWork; 1] = [|scalar_graph_builder|::SgEdgeWork { edge_id: 5u64, wide_case_payload: false, prep_start: 0u64, prep_count: 1u64, cleanup_start: 0u64, cleanup_count: 2u64 }];
+    let bad_outcome: |scalar_graph_builder|::SgEdgeRewriteOutcome = |scalar_graph_builder|::rewrite_pending_edge_work_registers(
+        @bad_span_works[..],
+        1u64,
+        @mutable prep_insts[..],
+        @mutable cleanup_insts[..],
+        11u64,
+        42u64
+    );
+    |test_support|::assert_true(!bad_outcome.ok && bad_outcome.rewritten_uses == 0u64 && prep_insts[0u64].operands[0u64].vreg == 11u64);
+
+    // Positive rewrite: promotes both `ACCESS_USE` inputs from 11 -> 42 and leaves both `ACCESS_DEF` outputs intact.
+    let ok_outcome: |scalar_graph_builder|::SgEdgeRewriteOutcome = |scalar_graph_builder|::rewrite_pending_edge_work_registers(
+        @works[..],
+        1u64,
+        @mutable prep_insts[..],
+        @mutable cleanup_insts[..],
+        11u64,
+        42u64
+    );
+    |test_support|::assert_true(ok_outcome.ok && ok_outcome.rewritten_uses == 2u64);
+    |test_support|::assert_true(prep_insts[0u64].operands[0u64].vreg == 42u64 && prep_insts[0u64].operands[1u64].vreg == 21u64);
+    |test_support|::assert_true(cleanup_insts[0u64].operands[0u64].vreg == 42u64 && cleanup_insts[0u64].operands[1u64].vreg == 11u64);
+    // New entry instruction ID `next_id` (9) is strictly past pending prep (7) and cleanup (8) IDs.
+    |test_support|::assert_true(next_id > prep_insts[0u64].id && next_id > cleanup_insts[0u64].id);
+}
