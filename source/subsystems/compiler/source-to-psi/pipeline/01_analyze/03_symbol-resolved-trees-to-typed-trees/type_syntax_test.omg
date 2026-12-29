@@ -6443,7 +6443,7 @@ public machine test_array_literal_propagates_policy_element_expected_type()
     let domain_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_DOMAIN, module_symbol, "Wrapping", true, 0, 0, 8);
     let i32_name: u32 = |resolved_table|::lookup_name_id(@resolved.names, "i32");
     let i32_symbol: u32 = |resolved_table|::lookup_lexical(@resolved, |resolved_table|::ROOT_SYMBOL, i32_name, |resolved_table|::NS_TYPE);
-    require_ok(array_symbol != 0 && module_symbol != 0 && domain_symbol != 0 && i32_symbol != 0 && (module_symbol as u64) <= |typed_table|::MAX_TYPED_SYMBOLS);
+    require_ok(array_symbol != 0 && module_symbol != 0 && domain_symbol != 0 && i32_symbol != 0 && (module_symbol as u64) <= |typed_table|::TYPED_SYMBOL_HANDLE_LIMIT);
 
     mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
     tables.text.sources[0].generation = 1;

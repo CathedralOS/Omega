@@ -378,7 +378,7 @@ machine finish_checks(
         }
     };
     |unsafe_atoms|::export_machine_unsafe_atoms(program, facts, machine_count, include_prior, verdict);
-    match workspace.unproved_count <= |cverdict|::MAX_CHECKED_VALUES {
+    match workspace.unproved_count <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
         true -> |verdict_checks|::finalize_canonical_verdict(workspace, verdict),
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0)
     };
@@ -405,14 +405,14 @@ machine check_requirement_ceilings(
                 true -> {
                     let ceiling: |lowered_program|::RequirementCrashCeiling = |lowered_program|::lookup_requirement_crash_ceiling(program, requirement_symbol);
                     let requirement_id: u64 = requirement_symbol as u64;
-                    let boundary: bool8 = requirement_id > 0 && requirement_id <= |lowered_types|::MAX_SYMBOLS && |lowered_types|::boundary_owner_at(
+                    let boundary: bool8 = requirement_id > 0 && requirement_id <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && |lowered_types|::boundary_owner_at(
                         facts,
                         requirement_id - 1
                     ) != 0;
                     let allowed: u8 = match ceiling.member == requirement_symbol {
                         true -> ceiling.allowed_crashes,
                         false ->
-                            match boundary && requirement_id <= |lowered_types|::MAX_SYMBOLS {
+                            match boundary && requirement_id <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
                                 true -> |lowered_types|::boundary_crash_at(facts, requirement_id - 1u64),
                                 false -> 0u8
                             }

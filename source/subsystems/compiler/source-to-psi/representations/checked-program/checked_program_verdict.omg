@@ -14,7 +14,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 // Each one-based lowered instruction ID has a verdict row. The Stage 06
 // capacity tests check the final ID across both representation packages;
 // verdict tables grow dynamically without fixed inline caps.
-public const MAX_CHECKED_VALUES: u64 = 4294967294u64;
+public const CHECKED_VALUE_HANDLE_LIMIT: u64 = 4294967294u64;
 
 // Compact bitmask constants matching `core_vocabulary::UnsafeAtomSet` bit layout.
 public const UNSAFE_ATOM_BIT_RAW_MEMORY_READ: u8 = 1u8;

@@ -142,7 +142,7 @@ machine literal(
 ) -> bool8 {
     let value_id: u64 = value as u64;
     let row: |lowered_program|::LoweredInst = instruction(program, value);
-    value_id > 0 && value_id <= |checks|::MAX_CHECKED_VALUES && (row.op == |lowered_program|::OP_CONST_INT || row.op == |lowered_program|::OP_CONST_UINT)
+    value_id > 0 && value_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && (row.op == |lowered_program|::OP_CONST_INT || row.op == |lowered_program|::OP_CONST_UINT)
         && row.type_id == carrier && |checks|::range_known_at(verdict, value_id - 1) && |checks|::value_range_at(verdict, value_id - 1).minimum == (expected as i128)
         && |checks|::value_range_at(verdict, value_id - 1).maximum == (expected as i128)
 }
@@ -294,7 +294,7 @@ public machine within(
     maximum: u64
 ) -> bool8 {
     let value_id: u64 = value as u64;
-    value_id > 0 && value_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, value_id - 1) && |checks|::value_range_at(
+    value_id > 0 && value_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, value_id - 1) && |checks|::value_range_at(
         verdict,
         value_id - 1
     ).minimum >= 0 && |checks|::value_range_at(verdict, value_id - 1).minimum <= |checks|::value_range_at(verdict, value_id - 1).maximum && |checks|::value_range_at(
@@ -1164,7 +1164,7 @@ machine ordered_arguments(
     let right: u32 = projected_argument(program, history, block, call, upper);
     let first: u64 = (left as u64) -| 1;
     let second: u64 = (right as u64) -| 1;
-    left != 0 && right != 0 && first < |checks|::MAX_CHECKED_VALUES && second < |checks|::MAX_CHECKED_VALUES && instruction(program, left).type_id == carrier
+    left != 0 && right != 0 && first < |checks|::CHECKED_VALUE_HANDLE_LIMIT && second < |checks|::CHECKED_VALUE_HANDLE_LIMIT && instruction(program, left).type_id == carrier
         && instruction(program, right).type_id == carrier && |checks|::range_known_at(verdict, first) && |checks|::range_known_at(verdict, second)
         && |checks|::value_range_at(verdict, first).maximum <= |checks|::value_range_at(verdict, second).minimum
 }
@@ -1307,7 +1307,7 @@ machine embedded_sum_holds(
     let left: u64 = weighted as u64;
     let right: u64 = plain as u64;
     let outcome: bool8 = match {
-        scale == 0 || left == 0 || right == 0 || left > |checks|::MAX_CHECKED_VALUES || right > |checks|::MAX_CHECKED_VALUES -> false,
+        scale == 0 || left == 0 || right == 0 || left > |checks|::CHECKED_VALUE_HANDLE_LIMIT || right > |checks|::CHECKED_VALUE_HANDLE_LIMIT -> false,
         _ -> {
             let count: |checks|::Interval = eg_tight_unsigned_interval(program, facts, verdict, weighted, branches, positive, negative);
             let rest: |checks|::Interval = eg_tight_unsigned_interval(program, facts, verdict, plain, branches, positive, negative);
@@ -1323,8 +1323,8 @@ machine embedded_sum_holds(
                     let step: u64 = increase.arg_b as u64;
                     match increase.op == |lowered_program|::OP_ADD && decrease.op == |lowered_program|::OP_SUB && (increase.imm_u64 == 0 || increase.imm_u64 == 3)
                             && (decrease.imm_u64 == 0 || decrease.imm_u64 == 3) && |bounds|::stable_local(program, increase.arg_a) == factor.local
-                            && |bounds|::stable_local(program, decrease.arg_a) == addend.local && amount > 0 && amount <= |checks|::MAX_CHECKED_VALUES
-                            && step > 0 && step <= |checks|::MAX_CHECKED_VALUES {
+                            && |bounds|::stable_local(program, decrease.arg_a) == addend.local && amount > 0 && amount <= |checks|::CHECKED_VALUE_HANDLE_LIMIT
+                            && step > 0 && step <= |checks|::CHECKED_VALUE_HANDLE_LIMIT {
                         false -> false,
                         true -> {
                             let credit: |checks|::Interval = |checks|::value_range_at(verdict, amount - 1);
@@ -1981,8 +1981,10 @@ public machine admits(
             |lowered_program|::ScalarGuard::NotEqual { subject, value } -> {
                 let passed: u32 = actual(program, call, subject);
                 let passed_id: u64 = passed as u64;
-                let range_disjoint: bool8 = passed_id > 0 && passed_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, passed_id - 1)
-                    && (|checks|::value_range_at(verdict, passed_id - 1).maximum < value || |checks|::value_range_at(verdict, passed_id - 1).minimum > value);
+                let range_disjoint: bool8 = passed_id > 0 && passed_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
+                    verdict,
+                    passed_id - 1
+                ) && (|checks|::value_range_at(verdict, passed_id - 1).maximum < value || |checks|::value_range_at(verdict, passed_id - 1).minimum > value);
                 subject.field == 0 && passed != 0 && |bounds|::unwrap_integer_carrier(facts, instruction(program, passed).type_id as u32) == |bounds|::unwrap_integer_carrier(
                     facts,
                     guard.carrier
@@ -2043,7 +2045,7 @@ public machine admits(
         let peeled_id: u64 = peeled as u64;
         let row: |lowered_program|::LoweredInst = instruction(program, peeled);
         let want_c: u32 = |bounds|::unwrap_integer_carrier(facts, carrier);
-        peeled_id > 0 && peeled_id <= |checks|::MAX_CHECKED_VALUES && (row.op == |lowered_program|::OP_CONST_INT || row.op == |lowered_program|::OP_CONST_UINT)
+        peeled_id > 0 && peeled_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && (row.op == |lowered_program|::OP_CONST_INT || row.op == |lowered_program|::OP_CONST_UINT)
             && |bounds|::unwrap_integer_carrier(facts, row.type_id as u32) == want_c && |checks|::range_known_at(verdict, peeled_id - 1) && |checks|::value_range_at(
             verdict,
             peeled_id - 1
@@ -2615,8 +2617,8 @@ public machine payload_equal(
     let outcome: bool8 = match {
         left.op != |lowered_program|::OP_FIELD_READ || right.op != |lowered_program|::OP_FIELD_READ || left.arg_a != right.arg_a || left.type_id != right.type_id ->
             false,
-        variant == 0 || variant != right.imm_u64 || variant > |types|::MAX_SYMBOLS -> false,
-        first_id == 0 || second_id == 0 || first_id > |checks|::MAX_CHECKED_VALUES || second_id > |checks|::MAX_CHECKED_VALUES -> false,
+        variant == 0 || variant != right.imm_u64 || variant > |types|::LOWERED_SYMBOL_HANDLE_LIMIT -> false,
+        first_id == 0 || second_id == 0 || first_id > |checks|::CHECKED_VALUE_HANDLE_LIMIT || second_id > |checks|::CHECKED_VALUE_HANDLE_LIMIT -> false,
         (|checks|::payload_case_at(verdict, first_id - 1u64) as u64) != variant || (|checks|::payload_case_at(verdict, second_id - 1u64) as u64) != variant ->
             false,
         _ -> {
@@ -2777,7 +2779,7 @@ machine same_scalar_operand(
         true -> |bounds|::stable_collection_local(program, facts, right_row.arg_a),
         false -> 0u32
     };
-    let same_const: bool8 = left_slot > 0u64 && right_slot > 0u64 && left_slot <= |checks|::MAX_CHECKED_VALUES && right_slot <= |checks|::MAX_CHECKED_VALUES
+    let same_const: bool8 = left_slot > 0u64 && right_slot > 0u64 && left_slot <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && right_slot <= |checks|::CHECKED_VALUE_HANDLE_LIMIT
         && (left_row.op == |lowered_program|::OP_CONST_UINT || left_row.op == |lowered_program|::OP_CONST_INT) && (right_row.op == |lowered_program|::OP_CONST_UINT
         || right_row.op == |lowered_program|::OP_CONST_INT) && |checks|::range_known_at(verdict, left_slot - 1u64) && |checks|::range_known_at(
         verdict,
@@ -2877,14 +2879,14 @@ machine difference_upper_at_most(
     let unsigned_carrier: bool8 = carrier_type != |types|::TYPE_NONE && |types|::type_data_a(@facts.pool, carrier_type) == 0u32;
     let candidate_slot: u64 = candidate as u64;
     let upper_slot: u64 = upper as u64;
-    let interval: |checks|::Interval = match candidate_slot > 0u64 && candidate_slot <= |checks|::MAX_CHECKED_VALUES {
+    let interval: |checks|::Interval = match candidate_slot > 0u64 && candidate_slot <= |checks|::CHECKED_VALUE_HANDLE_LIMIT {
         true -> |checks|::value_range_at(verdict, candidate_slot - 1u64),
         false -> |checks|::Interval { .. }
     };
     let upper_iv: |checks|::Interval = match upper_is_length {
         true -> len_interval_at(len_known, len_min, len_max, inst_base, upper_slot),
         false ->
-            match upper_slot > 0u64 && upper_slot <= |checks|::MAX_CHECKED_VALUES {
+            match upper_slot > 0u64 && upper_slot <= |checks|::CHECKED_VALUE_HANDLE_LIMIT {
                 true -> |checks|::value_range_at(verdict, upper_slot - 1u64),
                 false -> |checks|::Interval { .. }
             }
@@ -3638,7 +3640,7 @@ machine no_wrap_operand_interval(
     val_id: u32
 ) -> |checks|::Interval {
     let index: u64 = val_id as u64;
-    let outcome: |checks|::Interval = match index == 0u64 || index > |checks|::MAX_CHECKED_VALUES || index > program.insts.length {
+    let outcome: |checks|::Interval = match index == 0u64 || index > |checks|::CHECKED_VALUE_HANDLE_LIMIT || index > program.insts.length {
         true -> |checks|::Interval { .. },
         false -> {
             let known_range: |checks|::Interval = |checks|::value_range_at(verdict, index - 1u64);
@@ -3789,7 +3791,7 @@ machine matches_u64_max_sub(
 ) -> bool8 {
     let sub_row: |lowered_program|::LoweredInst = instruction(program, sub_val);
     let left_id: u64 = sub_row.arg_a as u64;
-    let is_u64_maximum: bool8 = left_id > 0u64 && left_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, left_id - 1u64)
+    let is_u64_maximum: bool8 = left_id > 0u64 && left_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, left_id - 1u64)
         && |checks|::value_range_at(verdict, left_id - 1u64).minimum == 18446744073709551615i128 && |checks|::value_range_at(verdict, left_id - 1u64).maximum == 18446744073709551615i128;
     let right_operand_raw: u32 = unwrap_u64_address_cast(program, sub_row.arg_b);
     let right_operand_local: u32 = stable_or_param_local(program, right_operand_raw);
@@ -4455,7 +4457,7 @@ machine decompose_linear_arg(
         value == 0u32 -> LinearArg { exact: true, range: zero_iv, .. },
         value_id >(program.inst_count as u64) || value_id > program.insts.length -> LinearArg { .. },
         _ -> {
-            let interval: |checks|::Interval = match value_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, value_id - 1u64) {
+            let interval: |checks|::Interval = match value_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, value_id - 1u64) {
                 true -> |checks|::value_range_at(verdict, value_id - 1u64),
                 false -> |bounds|::operand(program, facts, verdict, value).range
             };
@@ -4964,7 +4966,7 @@ machine branch_sum_at_most_const(
             true -> false,
             false -> {
                 let min_id: u64 = sub.arg_a as u64;
-                let min_ok: bool8 = min_id > 0u64 && min_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, min_id - 1u64)
+                let min_ok: bool8 = min_id > 0u64 && min_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, min_id - 1u64)
                     && match equal {
                     true ->
                         |checks|::value_range_at(verdict, min_id - 1u64).minimum == (right_const as i128) && |checks|::value_range_at(verdict, min_id - 1u64).maximum == (right_const as i128),
@@ -5071,7 +5073,7 @@ machine branch_sum_at_most_const(
             true -> false,
             false -> {
                 let min_id: u64 = sixth_instruction.arg_a as u64;
-                let min_ok: bool8 = min_id > 0u64 && min_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, min_id - 1u64)
+                let min_ok: bool8 = min_id > 0u64 && min_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, min_id - 1u64)
                     && |checks|::value_range_at(verdict, min_id - 1u64).minimum >= 0i128 && |checks|::value_range_at(verdict, min_id - 1u64).maximum <= (right_const as i128) +% slack;
                 min_ok && ((same_term(program, facts, history, low_val, a_val, a_is_length) && same_term(
                     program,
@@ -5113,7 +5115,7 @@ machine branch_sum_at_most_const(
             true -> 1i128,
             false -> 0i128
         };
-        let bound_ok: bool8 = bound_id > 0u64 && bound_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, bound_id - 1u64)
+        let bound_ok: bool8 = bound_id > 0u64 && bound_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, bound_id - 1u64)
             && |checks|::value_range_at(verdict, bound_id - 1u64).minimum >= 0i128 && |checks|::value_range_at(verdict, bound_id - 1u64).maximum <= (right_const as i128) +% slack;
         let add_type: u32 = add_instruction.type_id as u32;
         let add_uint: bool8 = |types|::type_kind(@facts.pool, add_type) == |types|::TY_KIND_INT && |types|::type_data_a(@facts.pool, add_type) == 0u32
@@ -5482,7 +5484,7 @@ machine branch_diff_at_most_const(
             true -> branch_iv,
             false -> {
                 let vid: u64 = val as u64;
-                match val != 0u32 && vid <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, vid - 1u64) {
+                match val != 0u32 && vid <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, vid - 1u64) {
                     true -> |checks|::value_range_at(verdict, vid - 1u64),
                     false -> {
                         let row: |lowered_program|::LoweredInst = instruction(program, |bounds|::unique_immutable_init(program, val));
@@ -6164,7 +6166,10 @@ public machine call_result_field_values_ordered(
     let producer: u32 = |record_limits|::result_projection_any(program, lower_init);
     let variant: u32 = |record_limits|::result_projection_variant(program, lower_init);
     let lower_slot: u64 = (lower_init as u64) -| 1u64;
-    let var_ok: bool8 = variant == 0u32 || (lower_init != 0u32 && lower_slot < |checks|::MAX_CHECKED_VALUES && |checks|::payload_case_at(verdict, lower_slot) == variant);
+    let var_ok: bool8 = variant == 0u32 || (lower_init != 0u32 && lower_slot < |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::payload_case_at(
+        verdict,
+        lower_slot
+    ) == variant);
     let outcome: bool8 = match producer == 0u32 || upper_val == 0u32 || !var_ok {
         true -> false,
         false -> {
@@ -8501,7 +8506,7 @@ machine sub_const_upper_call_holds(
         need: u64
     ) -> bool8 {
         let index: u64 = value as u64;
-        index > 0u64 && index <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, index - 1u64) && |checks|::value_range_at(
+        index > 0u64 && index <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, index - 1u64) && |checks|::value_range_at(
             verdict,
             index - 1u64
         ).minimum >= (need as i128)
@@ -8849,7 +8854,7 @@ public machine ordered_strict_below_const(
     ) -> bool8 {
         let lo_ok: bool8 = |bounds|::stable_local(program, lo_id) == val_local;
         let hi_slot: u64 = (hi_id as u64) -| 1u64;
-        let outcome: bool8 = match !lo_ok || hi_id == 0u32 || hi_slot >= program.insts.length || hi_id > program.inst_count || hi_slot >= |checks|::MAX_CHECKED_VALUES {
+        let outcome: bool8 = match !lo_ok || hi_id == 0u32 || hi_slot >= program.insts.length || hi_id > program.inst_count || hi_slot >= |checks|::CHECKED_VALUE_HANDLE_LIMIT {
             true -> false,
             false -> {
                 let hi_range: |checks|::Interval = |checks|::value_range_at(verdict, hi_slot);
@@ -9263,7 +9268,10 @@ machine const_upper_difference_proved(
     negative: @|bounds|::BlockSet
 ) -> bool8 {
     let u_id: u64 = eff_u as u64;
-    let interval: |checks|::Interval = match !eff_u_len && u_id > 0u64 && u_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, u_id - 1u64) {
+    let interval: |checks|::Interval = match !eff_u_len && u_id > 0u64 && u_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
+            verdict,
+            u_id - 1u64
+        ) {
         true -> |checks|::value_range_at(verdict, u_id - 1u64),
         false -> |checks|::Interval { .. }
     };
@@ -9469,7 +9477,7 @@ machine window_branch_or_guard_proves(
         strict: bool8
     ) -> bool8 {
         let index: u64 = value as u64;
-        index > 0u64 && index <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, index - 1u64) && match strict {
+        index > 0u64 && index <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, index - 1u64) && match strict {
             true -> |checks|::value_range_at(verdict, index - 1u64).minimum >= (need as i128) -% 1i128,
             false -> |checks|::value_range_at(verdict, index - 1u64).minimum >= (need as i128)
         }
@@ -11103,10 +11111,8 @@ machine field_no_wrap_call_holds(
     ) -> bool8 {
         let third_instruction: |lowered_program|::LoweredInst = exact(program, verdict, high_val, |lowered_program|::OP_SUB);
         let max_id: u64 = third_instruction.arg_a as u64;
-        let max_ok: bool8 = max_id > 0u64 && max_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, max_id - 1u64) && |checks|::value_range_at(
-            verdict,
-            max_id - 1u64
-        ).minimum >= 0i128 && |checks|::value_range_at(verdict, max_id - 1u64).maximum <= 18446744073709551615i128;
+        let max_ok: bool8 = max_id > 0u64 && max_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, max_id - 1u64)
+            && |checks|::value_range_at(verdict, max_id - 1u64).minimum >= 0i128 && |checks|::value_range_at(verdict, max_id - 1u64).maximum <= 18446744073709551615i128;
         third_instruction.op == |lowered_program|::OP_SUB && max_ok && ((matches_field_read(program, low_val, b_loc, b_fld) && matches_field_read(
             program,
             third_instruction.arg_b,
@@ -11604,7 +11610,7 @@ machine diff_bound_const_window_holds(
         negative: @|bounds|::BlockSet
     ) -> bool8 {
         let count_argument_id: u64 = count_arg as u64;
-        let outcome: bool8 = match count_argument_id == 0u64 || count_argument_id > |checks|::MAX_CHECKED_VALUES || !|checks|::range_known_at(
+        let outcome: bool8 = match count_argument_id == 0u64 || count_argument_id > |checks|::CHECKED_VALUE_HANDLE_LIMIT || !|checks|::range_known_at(
                 verdict,
                 count_argument_id - 1u64
             ) {
@@ -12127,12 +12133,12 @@ machine eg_interval_of_subject(
                 is_len && field == 0u32 -> |flow|::collection_length_at(workspace, (arg as u64) - 1u64),
                 field != 0u32 -> {
                     let fval: u32 = eg_extract_field_val(program, arg, field);
-                    match fval != 0u32 && (fval as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, (fval as u64) - 1u64) {
+                    match fval != 0u32 && (fval as u64) <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, (fval as u64) - 1u64) {
                         true -> |checks|::value_range_at(verdict, (fval as u64) - 1u64),
                         false -> |checks|::Interval { .. }
                     }
                 },
-                (arg as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, (arg as u64) - 1u64) ->
+                (arg as u64) <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, (arg as u64) - 1u64) ->
                     |checks|::value_range_at(verdict, (arg as u64) - 1u64),
                 _ -> |checks|::Interval { .. }
             }
@@ -12994,7 +13000,7 @@ machine ordered_extra_holds(
         expected: u64
     ) -> bool8 {
         let value_id: u64 = value as u64;
-        value_id > 0u64 && value_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, value_id - 1u64) && |checks|::value_range_at(
+        value_id > 0u64 && value_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, value_id - 1u64) && |checks|::value_range_at(
             verdict,
             value_id - 1u64
         ).minimum == (expected as i128) && |checks|::value_range_at(verdict, value_id - 1u64).maximum == (expected as i128)
@@ -13928,7 +13934,7 @@ machine lr_field_upper_plus_const_holds(
         arg: u32
     ) -> i128 {
         let aid: u64 = arg as u64;
-        let by_iv: i128 = match aid > 0u64 && aid <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, aid - 1u64) {
+        let by_iv: i128 = match aid > 0u64 && aid <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, aid - 1u64) {
             true ->
                 match |checks|::value_range_at(verdict, aid - 1u64).minimum >= 0i128 {
                     true -> |checks|::value_range_at(verdict, aid - 1u64).minimum,
@@ -14305,7 +14311,7 @@ machine linear_relation_extra_holds(
                     let la_instruction: |lowered_program|::LoweredInst = instruction(program, |bounds|::unique_immutable_init(program, la_argument));
                     let sub_def: bool8 = left_a.field == 0u32 && !left_a.is_length && la_instruction.op == |lowered_program|::OP_SUB && la_instruction.imm_u64 == 0u64
                         && eg_same_value_or_field(program, facts, history, la_instruction.arg_a, r_arg, right.field, right.is_length) && (la_instruction.arg_b as u64) > 0u64
-                        && (la_instruction.arg_b as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                        && (la_instruction.arg_b as u64) <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
                         verdict,
                         (la_instruction.arg_b as u64) - 1u64
                     ) && |checks|::value_range_at(verdict, (la_instruction.arg_b as u64) - 1u64).minimum == (right_const as i128) && |checks|::value_range_at(
@@ -14629,7 +14635,7 @@ machine sub_const_upper_extra_holds(
         need: u64
     ) -> bool8 {
         let value_id: u64 = value as u64;
-        value_id > 0u64 && value_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, value_id - 1u64) && |checks|::value_range_at(
+        value_id > 0u64 && value_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, value_id - 1u64) && |checks|::value_range_at(
             verdict,
             value_id - 1u64
         ).minimum >= (need as i128)
@@ -15033,7 +15039,7 @@ machine lr_const_sum_upper_holds(
         lim_const: u64
     ) -> bool8 {
         let value_id: u64 = value as u64;
-        value_id > 0u64 && value_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, value_id - 1u64) && |checks|::value_range_at(
+        value_id > 0u64 && value_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, value_id - 1u64) && |checks|::value_range_at(
             verdict,
             value_id - 1u64
         ).minimum >= 0i128 && |checks|::value_range_at(verdict, value_id - 1u64).maximum <= (lim_const as i128)
@@ -16215,11 +16221,11 @@ machine eg_peel_const_offset(
                 instruction_row.op == |lowered_program|::OP_ADD && instruction_row.imm_u64 == 0u64 && instruction_row.arg_a != 0u32 && instruction_row.arg_b != 0u32 -> {
                     let b_id: u64 = instruction_row.arg_b as u64;
                     let a_id: u64 = instruction_row.arg_a as u64;
-                    let biv: |checks|::Interval = match b_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, b_id - 1u64) {
+                    let biv: |checks|::Interval = match b_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, b_id - 1u64) {
                         true -> |checks|::value_range_at(verdict, b_id - 1u64),
                         false -> |checks|::Interval { .. }
                     };
-                    let aiv: |checks|::Interval = match a_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, a_id - 1u64) {
+                    let aiv: |checks|::Interval = match a_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, a_id - 1u64) {
                         true -> |checks|::value_range_at(verdict, a_id - 1u64),
                         false -> |checks|::Interval { .. }
                     };
@@ -17276,8 +17282,10 @@ machine db_window_len_holds(
         value_id: u32
     ) -> bool8 {
         let slot: u64 = value_id as u64;
-        slot > 0u64 && slot <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, slot - 1u64) && |checks|::value_range_at(verdict, slot - 1u64).minimum == 0i128
-            && |checks|::value_range_at(verdict, slot - 1u64).maximum == 0i128
+        slot > 0u64 && slot <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, slot - 1u64) && |checks|::value_range_at(
+            verdict,
+            slot - 1u64
+        ).minimum == 0i128 && |checks|::value_range_at(verdict, slot - 1u64).maximum == 0i128
     }
 
     machine db_closed_window_length(
@@ -18558,7 +18566,7 @@ machine eg_float_ordered_holds(
         val: u32
     ) -> |checks|::Interval {
         let slot: u64 = val as u64;
-        let from_verdict: |checks|::Interval = match slot > 0u64 && slot <= |checks|::MAX_CHECKED_VALUES {
+        let from_verdict: |checks|::Interval = match slot > 0u64 && slot <= |checks|::CHECKED_VALUE_HANDLE_LIMIT {
             true -> |checks|::value_range_at(verdict, slot - 1u64),
             false -> |checks|::Interval { .. }
         };

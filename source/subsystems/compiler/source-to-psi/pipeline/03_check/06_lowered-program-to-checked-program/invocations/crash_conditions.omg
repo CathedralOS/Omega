@@ -643,7 +643,7 @@ public machine covered_call(
         let outcome: bool8 = match condition {
             |lowered_program|::CrashCondition::Word { parameter, literal } -> {
                 let value: u64 = argument(program, call, parameter) as u64;
-                match value > 0 && value <= |checks|::MAX_CHECKED_VALUES {
+                match value > 0 && value <= |checks|::CHECKED_VALUE_HANDLE_LIMIT {
                     false -> false,
                     true -> {
                         let range: |checks|::Interval = |checks|::value_range_at(verdict, value - 1);

@@ -46,7 +46,7 @@ public const COLD_ACCESS_POLICIES: u32 = 1u32 << 20u32;
 public const COLD_RANKING_EXPRESSION_CUSTODY: u32 = 1u32 << 21u32;
 public const COLD_SYM_STORAGE_USAGE: u32 = 1u32 << 22u32;
 
-public const MAX_TYPED_SYMBOLS: u64 = |symbols|::MAX_SYMBOLS;
+public const TYPED_SYMBOL_HANDLE_LIMIT: u64 = |symbols|::MAX_SYMBOLS;
 // Typed columns can grow to the one-based page handle limit.
 public const PAGE_ROW_LIMIT: u64 = |values|::EXPRESSION_SLOT_LIMIT;
 
@@ -1349,7 +1349,7 @@ public machine select_field_once(
     symbol: u32
 ) -> bool8 {
     let index: u64 = symbol as u64;
-    let outcome: bool8 = match index > 0 && index <= MAX_TYPED_SYMBOLS && selection.epoch != 0 {
+    let outcome: bool8 = match index > 0 && index <= TYPED_SYMBOL_HANDLE_LIMIT && selection.epoch != 0 {
         false -> false,
         true -> {
             let slot: u64 = index - 1;
@@ -1379,10 +1379,8 @@ public machine field_selected(
     slot: u64
 ) -> bool8 {
     let word: u64 = slot / 64;
-    slot < MAX_TYPED_SYMBOLS && word < selection.words.length && selection.epoch != 0 && fsel_epochs_get(selection, word) == selection.epoch && (fsel_words_get(
-        selection,
-        word
-    ) & (1u64 << ((slot % 64) as u8))) != 0
+    slot < TYPED_SYMBOL_HANDLE_LIMIT && word < selection.words.length && selection.epoch != 0 && fsel_epochs_get(selection, word) == selection.epoch
+        && (fsel_words_get(selection, word) & (1u64 << ((slot % 64) as u8))) != 0
 }
 
 public const PRIMITIVE_KIND_NONE: u8 = |primitives|::PRIMITIVE_KIND_NONE;
@@ -4964,7 +4962,7 @@ public machine domain_arity_matches(
     symbol: u32,
     arity: u32
 ) -> bool8 {
-    symbol > 0 && (symbol as u64) <= MAX_TYPED_SYMBOLS && domain_predicates_get(typed, (symbol - 1) as u64).indices.count == arity
+    symbol > 0 && (symbol as u64) <= TYPED_SYMBOL_HANDLE_LIMIT && domain_predicates_get(typed, (symbol - 1) as u64).indices.count == arity
 }
 
 // A lifetime-only application has a nominal receiver but no entries
@@ -5186,7 +5184,7 @@ public machine is_variant(
     typed: @TypedSyntaxSideTable,
     symbol: u32
 ) -> bool8 {
-    symbol > 0 && (symbol as u64) <= MAX_TYPED_SYMBOLS && variant_owner_get(typed, (symbol - 1) as u64) != 0
+    symbol > 0 && (symbol as u64) <= TYPED_SYMBOL_HANDLE_LIMIT && variant_owner_get(typed, (symbol - 1) as u64) != 0
 }
 
 // Case membership inspects the tag through borrows. The same declaration
@@ -5196,7 +5194,7 @@ public machine case_matches_subject(
     variant: u32,
     subject_type: u32
 ) -> bool8 {
-    let outcome: bool8 = match variant > 0 && (variant as u64) <= MAX_TYPED_SYMBOLS {
+    let outcome: bool8 = match variant > 0 && (variant as u64) <= TYPED_SYMBOL_HANDLE_LIMIT {
         false -> false,
         true -> {
             let slot: u64 = (variant - 1) as u64;
@@ -5708,8 +5706,9 @@ public machine boundary_signature(
     let symbol_id: u64 = symbol as u64;
     let is_sealed: bool8 = is_sealed_primitive(typed, symbol);
     let outcome: u32 = match {
-        symbol_id == 0 || symbol_id > MAX_TYPED_SYMBOLS -> TYPE_NONE,
-        !is_sealed && (boundary_owner_get(typed, symbol_id - 1) == 0 || (boundary_owner_get(typed, symbol_id - 1) as u64) > MAX_TYPED_SYMBOLS) -> TYPE_NONE,
+        symbol_id == 0 || symbol_id > TYPED_SYMBOL_HANDLE_LIMIT -> TYPE_NONE,
+        !is_sealed && (boundary_owner_get(typed, symbol_id - 1) == 0 || (boundary_owner_get(typed, symbol_id - 1) as u64) > TYPED_SYMBOL_HANDLE_LIMIT) ->
+            TYPE_NONE,
         _ -> {
             let signature: u32 = sym_types_get(typed, symbol_id - 1);
             let output: u32 = type_data_c(@typed.pool, signature);
@@ -8046,7 +8045,7 @@ public machine mark_symbol_dirty(
     slot: u64
 ) {
     typed.symbol_dirty = typed.symbol_dirty | bit;
-    match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+    match slot < TYPED_SYMBOL_HANDLE_LIMIT && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
         true -> {
             typed.symbol_dirty_end = (slot + 1u64) as u32;
         },
@@ -8059,7 +8058,7 @@ machine clear_dirty_symbol_columns(
     mask: u32,
     limit: u64
 )
-    requires limit <= MAX_TYPED_SYMBOLS
+    requires limit <= TYPED_SYMBOL_HANDLE_LIMIT
 {
     clear_dirty_buffer_prefix::<PolicyOperator>(@mutable typed.policy_operators, mask, COLD_POLICY_OPERATORS, limit);
     clear_dirty_buffer_prefix::<ResultLifetimeDeps>(@mutable typed.result_lifetime_deps, mask, COLD_RESULT_LIFETIME_DEPS, limit);
@@ -8119,7 +8118,7 @@ machine clear_symbol_rows(
     typed: @mutable TypedSyntaxSideTable,
     count: u64
 ) {
-    match count < MAX_TYPED_SYMBOLS {
+    match count < TYPED_SYMBOL_HANDLE_LIMIT {
         false -> {
             clear_all_symbol_columns(typed);
             typed.symbol_dirty = 0u32;
@@ -8130,7 +8129,7 @@ machine clear_symbol_rows(
             let dirty_mask: u32 = typed.symbol_dirty;
             match dirty_mask != 0u32 {
                 true -> {
-                    let dirty_end: u64 = clamp_typed_u64(typed.symbol_dirty_end as u64, MAX_TYPED_SYMBOLS);
+                    let dirty_end: u64 = clamp_typed_u64(typed.symbol_dirty_end as u64, TYPED_SYMBOL_HANDLE_LIMIT);
                     clear_dirty_symbol_columns(typed, dirty_mask, dirty_end);
                     typed.symbol_dirty = 0u32;
                     typed.symbol_dirty_end = 0u32;
@@ -8142,7 +8141,7 @@ machine clear_symbol_rows(
     let methods_end: u64 = typed.boundary_types.methods_dirty_end as u64;
     match methods_end != 0u64 {
         true -> {
-            let clamped: u64 = clamp_typed_u64(methods_end, MAX_TYPED_SYMBOLS);
+            let clamped: u64 = clamp_typed_u64(methods_end, TYPED_SYMBOL_HANDLE_LIMIT);
             clear_buffer_prefix::<DeclaredBoundary>(@mutable typed.boundary_types.methods, clamped);
             typed.boundary_types.methods_dirty_end = 0u32;
         },
@@ -8155,7 +8154,7 @@ public machine init_typed_side_table(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    init_for_symbols(typed, MAX_TYPED_SYMBOLS);
+    init_for_symbols(typed, TYPED_SYMBOL_HANDLE_LIMIT);
 }
 
 // Each new module owns rows up to its resolved symbol count. Release the
@@ -8172,11 +8171,11 @@ public machine init_for_symbols(
         true -> clear_symbol_rows(typed, typed.symbol_limit),
         false -> {}
     };
-    typed.symbol_limit = match count <= MAX_TYPED_SYMBOLS {
+    typed.symbol_limit = match count <= TYPED_SYMBOL_HANDLE_LIMIT {
         true -> count,
-        false -> MAX_TYPED_SYMBOLS
+        false -> TYPED_SYMBOL_HANDLE_LIMIT
     };
-    let initial_symbol_rows: u64 = match typed.symbol_limit < MAX_TYPED_SYMBOLS {
+    let initial_symbol_rows: u64 = match typed.symbol_limit < TYPED_SYMBOL_HANDLE_LIMIT {
         true -> typed.symbol_limit,
         false -> 256u64
     };

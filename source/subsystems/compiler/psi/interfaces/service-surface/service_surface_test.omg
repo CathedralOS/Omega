@@ -517,7 +517,7 @@ public machine test_provider_identity_slices_unbounded(
     satisfies ServiceSurfaceTests::run
     crashes? Trap
 {
-    // Intern 140 distinct 5-byte provider names (exceeding legacy MAX_PROVIDER_IDENTITIES = 128).
+    // Intern 140 distinct 5-byte provider names (exceeding legacy 128-identity cap).
     mutable starts: [u64; 140];
     mutable lens: [u64; 140];
     mutable pool: [u8; 700];

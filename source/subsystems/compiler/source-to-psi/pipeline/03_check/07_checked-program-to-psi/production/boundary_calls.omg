@@ -220,7 +220,7 @@ machine bound_nonwaiting_provider(
                             let impl_symbol: u64 = |lowered_program|::machines_at(program, machine_id - 1).sym_id as u64;
                             let impl_slot: u64 = impl_symbol -| 1;
                             match {
-                                impl_symbol == 0 || impl_slot >= |types|::MAX_SYMBOLS -> false,
+                                impl_symbol == 0 || impl_slot >= |types|::LOWERED_SYMBOL_HANDLE_LIMIT -> false,
                                 _ -> {
                                     let wait: |types|::WaitingContract = |types|::waiting_at(typed, impl_slot);
                                     wait.suspend_modality == |semantics|::MODALITY_NEVER && wait.block_modality == |semantics|::MODALITY_NEVER

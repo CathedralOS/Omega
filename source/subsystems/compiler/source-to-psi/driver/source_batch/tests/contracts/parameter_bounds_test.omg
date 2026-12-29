@@ -156,7 +156,7 @@ public machine test_failed_call_keeps_the_limiting_comparison()
                 |test_helpers|::require_true(slot <= workspace.lowered.locals.length);
                 |test_helpers|::require_true(|lowered_ir|::locals_at(@workspace.lowered, slot - 1).maximum_op == operation);
                 |test_helpers|::require_true(value > 0);
-                |test_helpers|::require_true(value <= |checked_verdict|::MAX_CHECKED_VALUES);
+                |test_helpers|::require_true(value <= |checked_verdict|::CHECKED_VALUE_HANDLE_LIMIT);
                 |test_helpers|::require_true(|checked_verdict|::range_known_at(@workspace.verdict, value - 1));
                 |test_helpers|::require_true(|checked_verdict|::value_range_at(@workspace.verdict, value - 1).minimum == 8);
             },

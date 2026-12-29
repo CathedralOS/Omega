@@ -33,7 +33,7 @@ public machine select(
     let selected: bool8 = selection.kind == |sources|::SEL_ALL || (selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len <= |sources|::SRC_MAX_FILES
         && source_id < |sources|::SRC_MAX_FILES && |sources|::source_selection_includes(selection, source_id as u32));
     let outcome: Entry = match {
-        !selected || start >= end || !|symbols|::is_ok(resolved) || !|types|::is_ok(typed) || count > |symbols|::MAX_SYMBOLS || count > |types|::MAX_TYPED_SYMBOLS || (typed.pool.count as u64) > |types|::type_pool_capacity(@typed.pool) ->
+        !selected || start >= end || !|symbols|::is_ok(resolved) || !|types|::is_ok(typed) || count > |symbols|::MAX_SYMBOLS || count > |types|::TYPED_SYMBOL_HANDLE_LIMIT || (typed.pool.count as u64) > |types|::type_pool_capacity(@typed.pool) ->
             refused(|execution|::ADMIT_ERR_NO_MATCH),
         _ -> scan(resolved, typed, source_id, start, end, 0, count, refused(|execution|::ADMIT_ERR_NO_MATCH))
     };
@@ -49,7 +49,7 @@ public machine select(
         count: u64,
         found: Entry
     ) -> Entry
-        requires slot <= count && count <= |symbols|::MAX_SYMBOLS && count <= |types|::MAX_TYPED_SYMBOLS
+        requires slot <= count && count <= |symbols|::MAX_SYMBOLS && count <= |types|::TYPED_SYMBOL_HANDLE_LIMIT
         terminates by count - slot
     {
         let outcome: Entry = match slot == count {

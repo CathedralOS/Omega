@@ -313,7 +313,7 @@ machine valid_record_projection(
                     let payload: bool8 = variant != 0;
                     let schema: |lowered_program|::SourceRecord = match {
                         !payload -> |lowered_program|::record_for(program, owner),
-                        variant <= |lowered_types|::MAX_SYMBOLS && |lowered_types|::case_matches_subject(facts, variant as u32, type_id) ->
+                        variant <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && |lowered_types|::case_matches_subject(facts, variant as u32, type_id) ->
                             |lowered_program|::payload_for(program, owner, variant as u32),
                         _ -> |lowered_program|::SourceRecord::Absent
                     };
@@ -373,7 +373,7 @@ machine valid_case_test(
 ) -> bool8 {
     let subject: u64 = inst.arg_a as u64;
     let outcome: bool8 = match {
-        !|lowered_types|::is_boolean_type(@facts.pool, inst.type_id as u32) || inst.arg_b != 0 || inst.imm_u64 == 0 || inst.imm_u64 > |lowered_types|::MAX_SYMBOLS ->
+        !|lowered_types|::is_boolean_type(@facts.pool, inst.type_id as u32) || inst.arg_b != 0 || inst.imm_u64 == 0 || inst.imm_u64 > |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT ->
             false,
         subject == 0 || subject >(program.inst_count as u64) || subject > program.insts.length -> false,
         _ ->
@@ -471,7 +471,7 @@ machine valid_case_init(
     let count: u64 = inst.arg_b as u64;
     let limit: u64 = program.arg_count as u64;
     let outcome: bool8 = match {
-        variant == 0 || variant > |lowered_types|::MAX_SYMBOLS -> false,
+        variant == 0 || variant > |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT -> false,
         limit > |lowered_program|::MAX_LOWERED_ARGS || base > |lowered_program|::MAX_LOWERED_ARGS || count > |lowered_program|::MAX_LOWERED_ARGS - base || base + count > limit ->
             false,
         !|lowered_types|::is_variant(facts, variant as u32) || inst.arg_b != |lowered_types|::variant_arity_at(facts, variant - 1) -> false,
@@ -736,7 +736,7 @@ machine unwrap_literal_source(
                 match {
                     row.op == |lowered_program|::OP_CONST_BYTES || row.op == |lowered_program|::OP_ARRAY_INIT -> current,
                     // An earlier checked domain addition preserves these bytes. The next predicate is checked independently.
-                    row.op == |lowered_program|::OP_CAST && row.arg_b == 0 && row.imm_u64 != 0 && current <= |cverdict|::MAX_CHECKED_VALUES && (|cverdict|::literal_domain_at(verdict, current - 1u64) as u64) == row.imm_u64 && row.arg_a > 0 && (row.arg_a as u64) < current && |lowered_program|::insts_at(program, (row.arg_a as u64) - 1).type_id == row.type_id ->
+                    row.op == |lowered_program|::OP_CAST && row.arg_b == 0 && row.imm_u64 != 0 && current <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && (|cverdict|::literal_domain_at(verdict, current - 1u64) as u64) == row.imm_u64 && row.arg_a > 0 && (row.arg_a as u64) < current && |lowered_program|::insts_at(program, (row.arg_a as u64) - 1).type_id == row.type_id ->
                         step(program, verdict, row.arg_a as u64, current - 1),
                     row.op == |lowered_program|::OP_BORROW && row.arg_b == |lowered_types|::REF_ACCESS_SHARED && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
                         step(program, verdict, row.arg_a as u64, current - 1u64),
@@ -795,11 +795,11 @@ public machine symbol_byte_domain_mask(
     symbol: u32
 ) -> u8 {
     let symbol_slot: u64 = symbol as u64;
-    let outcome: u8 = match symbol_slot == 0u64 || symbol_slot > |lowered_types|::MAX_SYMBOLS {
+    let outcome: u8 = match symbol_slot == 0u64 || symbol_slot > |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
         true -> 0u8,
         false -> {
             let domain_symbol: u64 = |lowered_types|::byte_field_domain_at(facts, symbol_slot - 1u64) as u64;
-            match domain_symbol > 0u64 && domain_symbol <= |lowered_types|::MAX_SYMBOLS {
+            match domain_symbol > 0u64 && domain_symbol <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
                 true -> |lowered_types|::domain_predicate_mask_at(facts, domain_symbol - 1u64),
                 false -> 0u8
             }
@@ -970,7 +970,7 @@ machine byte_field_qualification_for_domain(
     let dom_carrier_ok: bool8 = domain_type == carrier || (inst.arg_b != 0u32 && carrier_kind == |lowered_types|::TY_KIND_ARRAY && dom_is_byte_slice);
     let outcome: bool8 = match {
         source == 0u64 || source > slot || slot >= program.insts.length || block_local_slot >= workspace.dominators.length -> false,
-        domain == 0u64 || domain > |lowered_types|::MAX_SYMBOLS || domain > facts.sym_types.length -> false,
+        domain == 0u64 || domain > |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT || domain > facts.sym_types.length -> false,
         !(|lowered_types|::type_kind(@facts.pool, inst.type_id as u32) == |lowered_types|::TY_KIND_ARRAY || (|lowered_types|::type_kind(@facts.pool, inst.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(@facts.pool, inst.type_id as u32) == |lowered_types|::REF_ACCESS_SHARED)) ->
             false,
         (carrier_kind != |lowered_types|::TY_KIND_SLICE && carrier_kind != |lowered_types|::TY_KIND_ARRAY) || |lowered_types|::type_data_a(@facts.pool, carrier) != |lowered_types|::TYPE_U8 ->
@@ -1024,11 +1024,11 @@ machine field_implies(
                                 true -> false,
                                 false -> {
                                     let field_symbol: u64 = |lowered_program|::fields_at(program, field_index).symbol as u64;
-                                    match field_symbol == 0u64 || field_symbol > |lowered_types|::MAX_SYMBOLS {
+                                    match field_symbol == 0u64 || field_symbol > |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
                                         true -> false,
                                         false -> {
                                             let source_domain: u64 = |lowered_types|::byte_field_domain_at(facts, field_symbol - 1u64) as u64;
-                                            match source_domain == 0u64 || source_domain > |lowered_types|::MAX_SYMBOLS {
+                                            match source_domain == 0u64 || source_domain > |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
                                                 true -> false,
                                                 false -> {
                                                     let source_mask: u8 = |lowered_types|::domain_predicate_mask_at(facts, source_domain - 1u64);
@@ -1149,9 +1149,9 @@ machine trace_byte_predicates(
                         required,
                         remaining - 1u32
                     ),
-                row.op == |lowered_program|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 != 0u64 && current <= |cverdict|::MAX_CHECKED_VALUES && (|cverdict|::literal_domain_at(verdict, current - 1u64) as u64) == row.imm_u64 && row.imm_u64 <= |lowered_types|::MAX_SYMBOLS && byte_mask_implies(|lowered_types|::domain_predicate_mask_at(facts, row.imm_u64 - 1u64), windowed, required) ->
+                row.op == |lowered_program|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 != 0u64 && current <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && (|cverdict|::literal_domain_at(verdict, current - 1u64) as u64) == row.imm_u64 && row.imm_u64 <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && byte_mask_implies(|lowered_types|::domain_predicate_mask_at(facts, row.imm_u64 - 1u64), windowed, required) ->
                     true,
-                row.op == |lowered_program|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 != 0u64 && current <= |cverdict|::MAX_CHECKED_VALUES && (|cverdict|::literal_domain_at(verdict, current - 1u64) as u64) == row.imm_u64 && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
+                row.op == |lowered_program|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 != 0u64 && current <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && (|cverdict|::literal_domain_at(verdict, current - 1u64) as u64) == row.imm_u64 && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
                     trace_byte_predicates(
                         program,
                         facts,
@@ -1246,7 +1246,7 @@ machine literal_qualification(
     let domain: u64 = inst.imm_u64;
     let outcome: bool8 = match {
         source == 0 || source > slot || source > program.insts.length || inst.arg_b != 0 -> false,
-        domain == 0 || domain > |lowered_types|::MAX_SYMBOLS || domain > facts.sym_types.length -> false,
+        domain == 0 || domain > |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT || domain > facts.sym_types.length -> false,
         |lowered_program|::insts_at(program, source - 1).type_id != inst.type_id -> false,
         |lowered_types|::sym_type_at(facts, domain - 1) != |lowered_types|::reference_carrier(@facts.pool, inst.type_id as u32) -> false,
         _ -> {
@@ -1466,7 +1466,7 @@ machine closed_symbol(
     binding: u64
 ) -> bool8 {
     let outcome: bool8 = match {
-        binding == 0 || binding > |lowered_types|::MAX_SYMBOLS -> false,
+        binding == 0 || binding > |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT -> false,
         _ -> |lowered_types|::callable_contract_at(facts, binding - 1).plain_closed
     };
     outcome
@@ -1676,7 +1676,8 @@ machine valid_stored_contract(
     ) -> |lowered_program|::CallableBound {
         let binding: u64 = (local.sym_id as u64) -| 1;
         let outcome: |lowered_program|::CallableBound = match {
-            local.sym_id == 0 || binding >= |lowered_types|::MAX_SYMBOLS || binding >= facts.sym_types.length -> |lowered_program|::CallableBound::Absent,
+            local.sym_id == 0 || binding >= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT || binding >= facts.sym_types.length ->
+                |lowered_program|::CallableBound::Absent,
             |lowered_types|::sym_type_at(facts, binding) != local.type_id || !|lowered_types|::callable_contract_at(facts, binding).service_reach_is_explicit ->
                 |lowered_program|::CallableBound::Absent,
             _ -> {
@@ -1719,7 +1720,7 @@ machine valid_stored_contract(
         symbol: u64
     ) -> bool8 {
         let outcome: bool8 = match {
-            symbol == 0 || symbol > |lowered_types|::MAX_SYMBOLS -> false,
+            symbol == 0 || symbol > |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT -> false,
             _ ->
                 |lowered_types|::waiting_at(facts, symbol - 1).suspend_modality == |semantics|::MODALITY_NEVER && |lowered_types|::waiting_at(facts, symbol - 1).block_modality == |semantics|::MODALITY_NEVER
         };

@@ -1065,7 +1065,7 @@ machine compare_length(
     let outcome: Comparison = match {
         value.op != |lowered_program|::OP_COLLECTION_WINDOW || base == 0 || base > program.insts.length -> Comparison::Unknown,
         !reads_rank(|lowered_program|::insts_at(program, base - 1), source) -> Comparison::Unknown,
-        start > 0 && start <= |checked|::MAX_CHECKED_VALUES && |checked|::range_known_at(verdict, start - 1) && |checked|::value_range_at(verdict, start - 1).minimum > 0 ->
+        start > 0 && start <= |checked|::CHECKED_VALUE_HANDLE_LIMIT && |checked|::range_known_at(verdict, start - 1) && |checked|::value_range_at(verdict, start - 1).minimum > 0 ->
             Comparison::Decreasing,
         _ -> Comparison::NonIncreasing
     };
@@ -1212,7 +1212,7 @@ machine divides_by_at_least_two(
     carrier: u32
 ) -> bool8 {
     let divisor: u64 = value.arg_b as u64;
-    value.op == |lowered_program|::OP_DIV && value.imm_u64 == 0 && value.type_id == carrier && divisor > 0 && divisor <= |checked|::MAX_CHECKED_VALUES
+    value.op == |lowered_program|::OP_DIV && value.imm_u64 == 0 && value.type_id == carrier && divisor > 0 && divisor <= |checked|::CHECKED_VALUE_HANDLE_LIMIT
         && |checked|::range_known_at(verdict, divisor - 1) && |checked|::value_range_at(verdict, divisor - 1).minimum >= 2i128
 }
 
@@ -1303,7 +1303,7 @@ machine increasing_add(
         value.imm_u64 == 0 -> slot < |checked|::exact_arithmetic_proved_len(verdict) && |checked|::exact_arithmetic_proved_at(verdict, slot),
         value.imm_u64 != 1 || value.type_id != |types|::TYPE_U64 -> false,
         slot < |checked|::exact_arithmetic_proved_len(verdict) && |checked|::exact_arithmetic_proved_at(verdict, slot) -> true,
-        left == 0 || right == 0 || left > |checked|::MAX_CHECKED_VALUES || right > |checked|::MAX_CHECKED_VALUES -> false,
+        left == 0 || right == 0 || left > |checked|::CHECKED_VALUE_HANDLE_LIMIT || right > |checked|::CHECKED_VALUE_HANDLE_LIMIT -> false,
         _ -> {
             let first_interval: |checked|::Interval = |checked|::value_range_at(verdict, left - 1);
             let second_interval: |checked|::Interval = |checked|::value_range_at(verdict, right - 1);
@@ -1331,10 +1331,8 @@ machine decreasing_upper_sub(
             let right_id: u64 = instruction.arg_b as u64;
             let positive_step: bool8 = (right_id > 0u64 && right_id <= program.insts.length && |lowered_program|::insts_at(program, right_id - 1u64).op == |lowered_program|::OP_CONST_UINT
                 && |lowered_program|::insts_at(program, right_id - 1u64).type_id == source.carrier && |lowered_program|::insts_at(program, right_id - 1u64).imm_u64 >= 1u64)
-                || (right_id > 0u64 && right_id <= |checked|::MAX_CHECKED_VALUES && |checked|::range_known_at(verdict, right_id - 1u64) && |checked|::value_range_at(
-                verdict,
-                right_id - 1u64
-            ).minimum >= 1i128);
+                || (right_id > 0u64 && right_id <= |checked|::CHECKED_VALUE_HANDLE_LIMIT && |checked|::range_known_at(verdict, right_id - 1u64)
+                && |checked|::value_range_at(verdict, right_id - 1u64).minimum >= 1i128);
             instruction.op == |lowered_program|::OP_SUB && instruction.imm_u64 == 0u64 && instruction.type_id == source.carrier && left_prod > 0u64
                 && left_prod <= program.insts.length && reads_upper(|lowered_program|::insts_at(program, left_prod - 1u64), source) && positive_step
         }
@@ -1461,7 +1459,7 @@ machine compare_affine_difference(
                                     && |lowered_program|::insts_at(program, step_id - 1).type_id == source.carrier {
                                 true -> |lowered_program|::insts_at(program, step_id - 1).imm_u64,
                                 false ->
-                                    match step_id > 0 && step_id <= |checked|::MAX_CHECKED_VALUES {
+                                    match step_id > 0 && step_id <= |checked|::CHECKED_VALUE_HANDLE_LIMIT {
                                         true -> {
                                             let step_iv: |checked|::Interval = |checked|::value_range_at(verdict, step_id - 1u64);
                                             match step_iv.known && step_iv.minimum >= 1i128 && step_iv.minimum <= 18446744073709551615i128 {
@@ -1475,22 +1473,22 @@ machine compare_affine_difference(
                             let raw_cursor_arg: u64 = |lowered_program|::args_at(program, cursor_argument) as u64;
                             let unsigned_carrier: bool8 = source.carrier == |types|::TYPE_U8 || source.carrier == |types|::TYPE_U16 || source.carrier == |types|::TYPE_U32
                                 || source.carrier == |types|::TYPE_U64;
-                            let base_nonneg: bool8 = unsigned_carrier || (base > 0 && base <= |checked|::MAX_CHECKED_VALUES && |checked|::range_known_at(
+                            let base_nonneg: bool8 = unsigned_carrier || (base > 0 && base <= |checked|::CHECKED_VALUE_HANDLE_LIMIT && |checked|::range_known_at(
                                 verdict,
                                 base - 1
                             ) && |checked|::value_range_at(verdict, base - 1).minimum >= 0i128);
-                            let raw_cursor_bounded: bool8 = fixed && step_min >= 1u64 && base_nonneg && raw_cursor_arg > 0u64 && raw_cursor_arg <= |checked|::MAX_CHECKED_VALUES
+                            let raw_cursor_bounded: bool8 = fixed && step_min >= 1u64 && base_nonneg && raw_cursor_arg > 0u64 && raw_cursor_arg <= |checked|::CHECKED_VALUE_HANDLE_LIMIT
                                 && |checked|::range_known_at(verdict, raw_cursor_arg - 1u64) && |checked|::value_range_at(verdict, raw_cursor_arg - 1u64).minimum >= 0i128
                                 && |checked|::value_range_at(verdict, raw_cursor_arg - 1u64).minimum <= |checked|::value_range_at(
                                 verdict,
                                 raw_cursor_arg - 1u64
                             ).maximum && |checked|::value_range_at(verdict, raw_cursor_arg - 1u64).maximum <= (source.fixed_limit as i128);
-                            let cursor_val_bounded: bool8 = fixed && step_min >= 1u64 && base_nonneg && cursor_id > 0u64 && cursor_id <= |checked|::MAX_CHECKED_VALUES
+                            let cursor_val_bounded: bool8 = fixed && step_min >= 1u64 && base_nonneg && cursor_id > 0u64 && cursor_id <= |checked|::CHECKED_VALUE_HANDLE_LIMIT
                                 && |checked|::range_known_at(verdict, cursor_slot) && |checked|::value_range_at(verdict, cursor_slot).minimum >= 0i128
                                 && |checked|::value_range_at(verdict, cursor_slot).minimum <= |checked|::value_range_at(verdict, cursor_slot).maximum
                                 && |checked|::value_range_at(verdict, cursor_slot).maximum <= (source.fixed_limit as i128);
                             let positive: bool8 = source.positive_distance || left_is_mid || right_is_mid || raw_cursor_bounded || cursor_val_bounded
-                                || (fixed && base > 0 && base <= |checked|::MAX_CHECKED_VALUES && |checked|::range_known_at(verdict, base - 1)
+                                || (fixed && base > 0 && base <= |checked|::CHECKED_VALUE_HANDLE_LIMIT && |checked|::range_known_at(verdict, base - 1)
                                 && |checked|::value_range_at(verdict, base - 1).minimum >= 0 && |checked|::value_range_at(verdict, base - 1).minimum <= |checked|::value_range_at(
                                 verdict,
                                 base - 1
@@ -1561,7 +1559,7 @@ machine compare(
                         reads_rank(value, source) -> Comparison::NonIncreasing,
                         source.length -> compare_length(program, verdict, source, value),
                         mod_decreases -> Comparison::Decreasing,
-                        divides_by_at_least_two(verdict, value, source.carrier) && left > 0 && left <= program.insts.length && reads_rank(|lowered_program|::insts_at(program, left - 1), source) && left <= |checked|::MAX_CHECKED_VALUES && |checked|::range_known_at(verdict, left - 1) && |checked|::value_range_at(verdict, left - 1).minimum > 0i128 ->
+                        divides_by_at_least_two(verdict, value, source.carrier) && left > 0 && left <= program.insts.length && reads_rank(|lowered_program|::insts_at(program, left - 1), source) && left <= |checked|::CHECKED_VALUE_HANDLE_LIMIT && |checked|::range_known_at(verdict, left - 1) && |checked|::value_range_at(verdict, left - 1).minimum > 0i128 ->
                             Comparison::Decreasing,
                         value.op != |lowered_program|::OP_SUB || value.imm_u64 > 3 || value.type_id != source.carrier || left == 0 || left > program.insts.length || right == 0 || right > program.insts.length ->
                             Comparison::Unknown,
@@ -1569,7 +1567,7 @@ machine compare(
                         _ -> {
                             let step: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, right - 1);
                             let positive_exact: bool8 = step.type_id == source.carrier && value.imm_u64 == 0 && slot < |checked|::exact_arithmetic_proved_len(verdict)
-                                && |checked|::exact_arithmetic_proved_at(verdict, slot) && right <= |checked|::MAX_CHECKED_VALUES && |checked|::range_known_at(
+                                && |checked|::exact_arithmetic_proved_at(verdict, slot) && right <= |checked|::CHECKED_VALUE_HANDLE_LIMIT && |checked|::range_known_at(
                                 verdict,
                                 right - 1
                             ) && |checked|::value_range_at(verdict, right - 1).minimum >= 1i128;
@@ -1579,7 +1577,7 @@ machine compare(
                                 step.imm_u64 == 0 -> Comparison::NonIncreasing,
                                 value.imm_u64 == 0 && slot < |checked|::exact_arithmetic_proved_len(verdict) && |checked|::exact_arithmetic_proved_at(verdict, slot) ->
                                     Comparison::Decreasing,
-                                left <= |checked|::MAX_CHECKED_VALUES && |checked|::range_known_at(verdict, left - 1) && |checked|::value_range_at(verdict, left - 1).minimum >= step.imm_u64 ->
+                                left <= |checked|::CHECKED_VALUE_HANDLE_LIMIT && |checked|::range_known_at(verdict, left - 1) && |checked|::value_range_at(verdict, left - 1).minimum >= step.imm_u64 ->
                                     Comparison::Decreasing,
                                 _ -> Comparison::Unknown
                             }
@@ -2567,7 +2565,7 @@ machine compare_with_dominators(
         let raw_id: u64 = value_id as u64;
         let const_positive: bool8 = id > 0u64 && id <= program.insts.length && |lowered_program|::insts_at(program, id - 1u64).op == |lowered_program|::OP_CONST_UINT
             && |lowered_program|::insts_at(program, id - 1u64).type_id == |types|::TYPE_U64 && |lowered_program|::insts_at(program, id - 1u64).imm_u64 >= 1u64;
-        let range_positive: bool8 = raw_id > 0u64 && raw_id <= |checked|::MAX_CHECKED_VALUES && |checked|::range_known_at(verdict, raw_id - 1u64)
+        let range_positive: bool8 = raw_id > 0u64 && raw_id <= |checked|::CHECKED_VALUE_HANDLE_LIMIT && |checked|::range_known_at(verdict, raw_id - 1u64)
             && |checked|::value_range_at(verdict, raw_id - 1u64).minimum >= 1i128;
         const_positive || range_positive
     }
@@ -3176,7 +3174,7 @@ machine compare_with_dominators(
     {
         let third_block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_slot);
         let vid: u64 = val as u64;
-        let outcome: bool8 = match vid == 0u64 || vid > program.insts.length || vid > |checked|::MAX_CHECKED_VALUES || |lowered_program|::insts_at(
+        let outcome: bool8 = match vid == 0u64 || vid > program.insts.length || vid > |checked|::CHECKED_VALUE_HANDLE_LIMIT || |lowered_program|::insts_at(
                 program,
                 vid - 1u64
             ).type_id != carrier {
@@ -3673,7 +3671,7 @@ public machine record(
             // but cannot supply an ordinary progress proof to a consumer.
             match kind != EDGE_UNPROVED && !|lowered_program|::progress_at(program, caller_slot).may_diverge {
                 true -> {
-                    match value > |checked|::MAX_CHECKED_VALUES || caller > |lowered_program|::MAX_LOWERED_MACHINES || callee > |lowered_program|::MAX_LOWERED_MACHINES {
+                    match value > |checked|::CHECKED_VALUE_HANDLE_LIMIT || caller > |lowered_program|::MAX_LOWERED_MACHINES || callee > |lowered_program|::MAX_LOWERED_MACHINES {
                         true -> {
                             workspace.calls.overflowed = true;
                         },
@@ -4820,7 +4818,7 @@ public machine permits_requirement(
             let member: u32 = |types|::boundary_application_at(facts, entry_slot).symbol;
             let slot: u64 = member as u64;
             let entry_id: u64 = |lowered_program|::requirement_id(program, member);
-            slot > 0 && slot <= |types|::MAX_SYMBOLS && (!|types|::callable_contract_at(facts, slot - 1).may_diverge || |lowered_program|::progress_at(
+            slot > 0 && slot <= |types|::LOWERED_SYMBOL_HANDLE_LIMIT && (!|types|::callable_contract_at(facts, slot - 1).may_diverge || |lowered_program|::progress_at(
                 program,
                 (caller as u64) -| 1
             ).may_diverge) && (entry_id == 0 || permits(@program.reach, @program.requirement_reach, |ceilings|::AXIS_REACH, (caller as u64) -| 1, entry_id -| 1))
@@ -5547,7 +5545,7 @@ machine midpoint_sub_positive(
                 false -> {
                     let division_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, div_id - 1u64);
                     let sub_id: u64 = immutable_producer(graph, program, division_instruction.arg_a as u64);
-                    sub_id > 0u64 && sub_id <= |checked|::MAX_CHECKED_VALUES && |checked|::range_known_at(verdict, sub_id - 1u64) && |checked|::value_range_at(
+                    sub_id > 0u64 && sub_id <= |checked|::CHECKED_VALUE_HANDLE_LIMIT && |checked|::range_known_at(verdict, sub_id - 1u64) && |checked|::value_range_at(
                         verdict,
                         sub_id - 1u64
                     ).minimum >= 1i128

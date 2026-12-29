@@ -3,11 +3,6 @@
 
 use {wire}/codec_bytes.omg;
 
-public const MAX_PROVIDER_IDENTITIES: u64 = 128u64;
-// A Linux x86-64 storage entry retains 4195 bytes across 14 names,
-// including the named policy argument and its applied receiver.
-public const MAX_PROVIDER_POOL_BYTES: u64 = 8192u64;
-
 public data ProviderIdentityId [copy] {
     raw: u32;
 }

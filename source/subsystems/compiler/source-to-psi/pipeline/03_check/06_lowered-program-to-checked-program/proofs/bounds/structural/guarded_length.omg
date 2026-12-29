@@ -223,7 +223,7 @@ machine include_bound(
     let position: u64 = actual as u64;
     let outcome: Evidence = match {
         row.value_param == 0 -> add_lower_bound(prior, row.endpoint as i128, row.strict),
-        actual == 0 || position > program.insts.length || position > |checks|::MAX_CHECKED_VALUES -> prior,
+        actual == 0 || position > program.insts.length || position > |checks|::CHECKED_VALUE_HANDLE_LIMIT -> prior,
         last.local != 0 && |lowered|::insts_at(program, position - 1).type_id != |types|::TYPE_U64 -> prior,
         last.local != 0 -> {
             // Both offsets refer to the same immutable value. An exact

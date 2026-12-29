@@ -595,7 +595,7 @@ machine bound_detail(
         owner == 0 || owner > program.machine_count as u64 || owner > program.machines.length || |ir|::machines_at(program, owner - 1).entry_block != refusal.block_index ->
             0,
         formal == 0 || formal > program.local_count as u64 || formal > program.locals.length -> 0,
-        actual == 0 || actual > program.inst_count as u64 || actual > program.insts.length || actual > |verdict|::MAX_CHECKED_VALUES -> 0,
+        actual == 0 || actual > program.inst_count as u64 || actual > program.insts.length || actual > |verdict|::CHECKED_VALUE_HANDLE_LIMIT -> 0,
         _ -> {
             let local: |ir|::LoweredLocal = |ir|::locals_at(program, formal - 1);
             let argument: |verdict|::Interval = |verdict|::value_range_at(@workspace.verdict, actual - 1);

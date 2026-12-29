@@ -274,7 +274,7 @@ machine comparison_extra_holds(
         value_id: u32
     ) -> u64 {
         let uid: u64 = |branch_bounds|::unique_immutable_init(program, value_id) as u64;
-        let outcome: u64 = match uid == 0u64 || uid > program.insts.length || uid > |cverdict|::MAX_CHECKED_VALUES {
+        let outcome: u64 = match uid == 0u64 || uid > program.insts.length || uid > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
             true -> 0u64,
             false -> {
                 let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, uid - 1u64);
@@ -299,7 +299,7 @@ machine comparison_extra_holds(
         value_id: u32
     ) -> bool8 {
         let uid: u64 = |branch_bounds|::unique_immutable_init(program, value_id) as u64;
-        let outcome: bool8 = match uid == 0u64 || uid > program.insts.length || uid > |cverdict|::MAX_CHECKED_VALUES {
+        let outcome: bool8 = match uid == 0u64 || uid > program.insts.length || uid > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
             true -> false,
             false -> {
                 let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, uid - 1u64);
@@ -5336,7 +5336,7 @@ machine cp_add_phi_arms_le_target(
     let raw_phi: u32 = |branch_bounds|::unique_immutable_init(program, phi_candidate);
     let pid: u64 = raw_phi as u64;
     let m_slot: u64 = (caller_machine_idx as u64) -| 1u64;
-    let outcome: bool8 = match caller_machine_idx == 0u32 || m_slot >= program.machines.length || pid == 0u64 || pid > program.insts.length || pid > |cverdict|::MAX_CHECKED_VALUES
+    let outcome: bool8 = match caller_machine_idx == 0u32 || m_slot >= program.machines.length || pid == 0u64 || pid > program.insts.length || pid > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
             || |lowered_program|::insts_at(program, pid - 1u64).op != |lowered_program|::OP_BLOCK_PARAM {
         true -> false,
         false -> {
@@ -5719,7 +5719,7 @@ machine cp_add_phi_arms_le_target(
                 let item: CpPhiAddWork = work[next_count];
                 let raw_val: u32 = |branch_bounds|::unique_immutable_init(program, item.value_id);
                 let vid: u64 = raw_val as u64;
-                match vid == 0u64 || vid > program.insts.length || vid > |cverdict|::MAX_CHECKED_VALUES || item.block_local >= workspace.dominators.length {
+                match vid == 0u64 || vid > program.insts.length || vid > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT || item.block_local >= workspace.dominators.length {
                     true -> false,
                     false -> {
                         let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, vid - 1u64);

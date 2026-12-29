@@ -3755,7 +3755,7 @@ public machine test_boundary_generic_call_and_const_value_spec_args()
     require_ok(slot64 < |prepared_table|::MAX_SPECS && slot128 < |prepared_table|::MAX_SPECS);
     let arg64: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, slot64) as u64;
     let arg128: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, slot128) as u64;
-    require_ok(arg64 < |prepared_table|::MAX_SPEC_ARGS && arg128 < |prepared_table|::MAX_SPEC_ARGS);
+    require_ok(arg64 < |prepared_table|::SPEC_ARG_U32_LIMIT && arg128 < |prepared_table|::SPEC_ARG_U32_LIMIT);
     require_ok(|prepared_table|::spec_type_args_get(@prepared.specs, arg64) == |resolved_table|::SYMBOL_NONE && |prepared_table|::spec_type_args_get(
         @prepared.specs,
         arg128
@@ -3870,7 +3870,7 @@ public machine test_boundary_generic_call_and_const_value_spec_args()
     let typed_spec: u32 = |prepared_table|::machine_spec(|prepared_table|::calls_get(@prepared, 3));
     require_ok(typed_spec > 0 && (typed_spec as u64) <= |prepared_table|::MAX_SPECS);
     let position: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, symbol_slot(typed_spec)) as u64;
-    require_ok(position < |prepared_table|::MAX_SPEC_ARGS && !|prepared_table|::spec_has_const_value_get(@prepared.specs, position) && |prepared_table|::spec_structured_types_get(
+    require_ok(position < |prepared_table|::SPEC_ARG_U32_LIMIT && !|prepared_table|::spec_has_const_value_get(@prepared.specs, position) && |prepared_table|::spec_structured_types_get(
         @prepared.specs,
         position
     ) == index64);
@@ -5237,7 +5237,7 @@ public machine test_mixed_arguments_close_under_the_caller_only()
             let slot: u64 = symbol_slot(spec);
             require_ok(|prepared_table|::spec_template_sym_get(@prepared.specs, slot) == target && |prepared_table|::spec_arg_count_get(@prepared.specs, slot) == 2);
             let base: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, slot) as u64;
-            require_ok(base < |prepared_table|::MAX_SPEC_ARGS && |prepared_table|::spec_type_args_get(@prepared.specs, base) == concrete);
+            require_ok(base < |prepared_table|::SPEC_ARG_U32_LIMIT && |prepared_table|::spec_type_args_get(@prepared.specs, base) == concrete);
             let value: |prepared_table|::ConstValue = |prepared_table|::argument_const_value(@prepared.specs, base + 1);
             require_ok(value.kind == |prepared_table|::CONST_UINT && value.u64_val == 0);
         },
@@ -5460,7 +5460,7 @@ public machine test_nested_machines_inherit_enclosing_generic_specializations()
         @prepared.specs,
         receive_slot
     ) == 1u32);
-    require_ok(receive_base < |prepared_table|::MAX_SPEC_ARGS && |prepared_table|::spec_type_args_get(@prepared.specs, receive_base) == concrete);
+    require_ok(receive_base < |prepared_table|::SPEC_ARG_U32_LIMIT && |prepared_table|::spec_type_args_get(@prepared.specs, receive_base) == concrete);
 
     // 5. outer<bool> closes distinct nested specializations and forwards `bool` to `receive`.
     let step_bool_spec: u32 = match |prepared_table|::closed_call_target(@prepared, outer_bool_spec, 1u64) {
@@ -5479,7 +5479,7 @@ public machine test_nested_machines_inherit_enclosing_generic_specializations()
     };
     require_ok(receive_bool_spec > 0u32 && receive_bool_spec != receive_spec && (receive_bool_spec as u64) <= |prepared_table|::MAX_SPECS);
     let receive_bool_base: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, symbol_slot(receive_bool_spec)) as u64;
-    require_ok(receive_bool_base < |prepared_table|::MAX_SPEC_ARGS && |prepared_table|::spec_type_args_get(@prepared.specs, receive_bool_base) == concrete_bool);
+    require_ok(receive_bool_base < |prepared_table|::SPEC_ARG_U32_LIMIT && |prepared_table|::spec_type_args_get(@prepared.specs, receive_bool_base) == concrete_bool);
 
     // Negative twin: an unrelated non-generic caller calling `step` without `outer`'s
     // enclosing generic arguments must fail closed with static arity mismatch.

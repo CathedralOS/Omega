@@ -1138,7 +1138,7 @@ machine get_sym_type(
         true -> |typed_syntax_side_table|::TYPE_NONE,
         false -> {
             let slot: u64 = (sym_id - 1u32) as u64;
-            match slot < |typed_syntax_side_table|::MAX_TYPED_SYMBOLS {
+            match slot < |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT {
                 true -> |typed_syntax_side_table|::sym_types_get(typed, slot),
                 false -> |typed_syntax_side_table|::TYPE_NONE
             }
@@ -6745,7 +6745,7 @@ machine bind_predicate_value(
     values: @mutable ExprValueMap,
     program: @mutable |lowered_program|::LoweredProgram
 ) {
-    match symbol > 0 && (symbol as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS && value != 0 {
+    match symbol > 0 && (symbol as u64) <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT && value != 0 {
         false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
         true ->
             match push_predicate_binding(values, symbol, value) {

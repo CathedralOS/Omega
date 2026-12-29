@@ -911,10 +911,11 @@ machine generic_param_image(
 {
     let position: u64 = argument_position(resolved, @prepared.specs, spec, binder);
     let binder_slot: u64 = binder as u64;
-    let outcome: u32 = match position < |prepared_syntax_side_table|::MAX_SPEC_ARGS && position < (prepared.specs.type_args_count as u64) && !|prepared_syntax_side_table|::spec_has_const_value_get(
+    let outcome: u32 = match position < |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT && position < (prepared.specs.type_args_count as u64)
+            && !|prepared_syntax_side_table|::spec_has_const_value_get(@prepared.specs, position) && |prepared_syntax_side_table|::spec_structured_types_get(
             @prepared.specs,
             position
-        ) && |prepared_syntax_side_table|::spec_structured_types_get(@prepared.specs, position) == 0u32 {
+        ) == 0u32 {
         true -> {
             let arg_sym: u32 = |prepared_syntax_side_table|::spec_type_args_get(@prepared.specs, position);
             let arg_slot: u64 = arg_sym as u64;
@@ -1126,7 +1127,7 @@ machine provider_argument(
             let slot: u64 = binder as u64;
             let index: u64 = argument_position(resolved, @prepared.specs, spec, binder);
             match {
-                slot == 0 || slot > typed.sym_types.length || slot > resolved.parameter_role.length || index >= |prepared_syntax_side_table|::MAX_SPEC_ARGS || index >= prepared.specs.type_args_count as u64 ->
+                slot == 0 || slot > typed.sym_types.length || slot > resolved.parameter_role.length || index >= |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT || index >= prepared.specs.type_args_count as u64 ->
                     ProviderArgument { .. },
                 |resolved_syntax_side_table|::parameter_role_get(resolved, slot - 1) == |resolved_syntax_side_table|::PARAMETER_VALUE && |prepared_syntax_side_table|::spec_structured_types_get(@prepared.specs, index) != 0 -> {
                     let actual: ProviderArgument = closed_argument(
@@ -1517,9 +1518,9 @@ public machine argument_position(
     let member: u64 = |prepared_syntax_side_table|::spec_template_sym_get(specs, slot) as u64;
     let outcome: u64 = match {
         binder >= |resolved_syntax_side_table|::MAX_SYMBOLS || parameter_id == 0 || parameter_id >(resolved.symbol_count as u64) || member == 0 || member > |resolved_syntax_side_table|::MAX_SYMBOLS ->
-            |prepared_syntax_side_table|::MAX_SPEC_ARGS,
+            |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT,
         |resolved_syntax_side_table|::symbol_kind_get(resolved, binder) != |resolved_syntax_side_table|::KIND_GENERIC_PARAM ->
-            |prepared_syntax_side_table|::MAX_SPEC_ARGS,
+            |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT,
         _ -> {
             let owner: u64 = |resolved_syntax_side_table|::symbol_parent_get(resolved, binder) as u64;
             let scope: u64 = owner -| 1;
@@ -1529,7 +1530,7 @@ public machine argument_position(
             };
             match {
                 scope >= |resolved_syntax_side_table|::MAX_SYMBOLS || owner == 0 || (owner != member && owner != outer.owner) ->
-                    |prepared_syntax_side_table|::MAX_SPEC_ARGS,
+                    |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT,
                 _ -> {
                     let parameters: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, scope);
                     let first: u64 = parameters.start.arena_index as u64;
@@ -1537,10 +1538,10 @@ public machine argument_position(
                     let start: u64 = |prepared_syntax_side_table|::spec_arg_start_get(specs, slot) as u64;
                     let count: u64 = |prepared_syntax_side_table|::spec_arg_count_get(specs, slot) as u64;
                     let ordinal: u64 = index -| (first -| 1);
-                    match first > 0 && index >= first - 1 && ordinal < (parameters.count as u64) && base +| ordinal < count && start <= |prepared_syntax_side_table|::MAX_SPEC_ARGS
-                            && count <= |prepared_syntax_side_table|::MAX_SPEC_ARGS - start {
+                    match first > 0 && index >= first - 1 && ordinal < (parameters.count as u64) && base +| ordinal < count && start <= |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT
+                            && count <= |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT - start {
                         true -> start +| base +| ordinal,
-                        false -> |prepared_syntax_side_table|::MAX_SPEC_ARGS
+                        false -> |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT
                     }
                 }
             }
@@ -1576,7 +1577,7 @@ machine argument_constant(
     position: u64
 ) -> |prepared_syntax_side_table|::ConstValue {
     let outcome: |prepared_syntax_side_table|::ConstValue = match {
-        position >= |prepared_syntax_side_table|::MAX_SPEC_ARGS || position >= prepared.specs.type_args_count as u64 ->
+        position >= |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT || position >= prepared.specs.type_args_count as u64 ->
             |prepared_syntax_side_table|::const_none(),
         |prepared_syntax_side_table|::spec_has_const_value_get(@prepared.specs, position) ->
             |prepared_syntax_side_table|::argument_const_value(@prepared.specs, position),

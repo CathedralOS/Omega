@@ -65,7 +65,7 @@ machine resolve_window_length(
                     let win: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, win_id - 1u64);
                     let start: u32 = win.arg_b;
                     let end: u64 = win.imm_u64;
-                    let start_zero: bool8 = start == 0u32 || ((start as u64) <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(
+                    let start_zero: bool8 = start == 0u32 || ((start as u64) <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(
                         verdict,
                         (start as u64) - 1u64
                     ) && |cverdict|::value_range_at(verdict, (start as u64) - 1u64).minimum == 0i128 && |cverdict|::value_range_at(
@@ -75,7 +75,7 @@ machine resolve_window_length(
                     match {
                         // Full view `@col[..]` or `@col[0..]` preserves the source collection's length.
                         end == 0u64 && start_zero && win.arg_a != |lowered_program|::VALUE_NONE -> SymbolicLength { value: win.arg_a, is_length: true },
-                        !allow_scalar || end == 0u64 || end > program.insts.length || end > 4294967295u64 || (win_id - 1u64) >= |cverdict|::MAX_CHECKED_VALUES || (|cverdict|::window_end_at(verdict, win_id - 1u64) as u64) != end ->
+                        !allow_scalar || end == 0u64 || end > program.insts.length || end > 4294967295u64 || (win_id - 1u64) >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT || (|cverdict|::window_end_at(verdict, win_id - 1u64) as u64) != end ->
                             unchanged,
                         // Prefix `@col[..end]` or `@col[0..end]` has exact u64 length `end`.
                         start_zero ->

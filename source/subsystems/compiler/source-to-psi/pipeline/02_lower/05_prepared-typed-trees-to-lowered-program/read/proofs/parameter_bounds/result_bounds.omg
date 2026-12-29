@@ -2205,7 +2205,7 @@ public machine array_equation(
                                         machine_row.spec_id,
                                         symbol
                                     );
-                                    extent < |prepared_syntax_side_table|::MAX_SPEC_ARGS && extent != position && argument.kind == |prepared_syntax_side_table|::CONST_UINT
+                                    extent < |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT && extent != position && argument.kind == |prepared_syntax_side_table|::CONST_UINT
                                         && argument.u64_val == value
                                 },
                                 _ -> false

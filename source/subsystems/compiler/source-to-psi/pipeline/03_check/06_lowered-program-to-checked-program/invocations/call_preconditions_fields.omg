@@ -59,11 +59,9 @@ machine call_param_field_bound_extra(
                         requirement_maximum
                     )) || |cp_shared|::fixed_array_len_within(program, facts, extracted, requirement_minimum, requirement_maximum),
                 false ->
-                    ((extracted as u64) <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, (extracted as u64) - 1u64) && |integer_bounds|::within(
-                        |cverdict|::value_range_at(verdict, (extracted as u64) - 1u64),
-                        requirement_minimum,
-                        requirement_maximum
-                    )) || |cp_scalars|::scalar_range_extra_holds(
+                    ((extracted as u64) <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, (extracted as u64) - 1u64)
+                        && |integer_bounds|::within(|cverdict|::value_range_at(verdict, (extracted as u64) - 1u64), requirement_minimum, requirement_maximum))
+                        || |cp_scalars|::scalar_range_extra_holds(
                         program,
                         facts,
                         workspace,

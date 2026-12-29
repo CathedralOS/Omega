@@ -119,11 +119,11 @@ public machine test_access_policy_selects_the_conformance_for_data_and_domains()
     let guard: u32 = root_declaration(@resolved, "Guard", |resolved_table|::KIND_DATA);
     let held: u32 = |resolved_table|::find_child_by_decl_and_kind(@resolved, |resolved_table|::ROOT_SYMBOL, 5, |resolved_table|::KIND_DOMAIN);
     |test_helpers|::require_true(lease > 0);
-    |test_helpers|::require_true((lease as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    |test_helpers|::require_true((lease as u64) <= |types|::TYPED_SYMBOL_HANDLE_LIMIT);
     |test_helpers|::require_true(guard > 0);
-    |test_helpers|::require_true((guard as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    |test_helpers|::require_true((guard as u64) <= |types|::TYPED_SYMBOL_HANDLE_LIMIT);
     |test_helpers|::require_true(held > 0);
-    |test_helpers|::require_true((held as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    |test_helpers|::require_true((held as u64) <= |types|::TYPED_SYMBOL_HANDLE_LIMIT);
     let data_policy: |types|::AccessPolicySelection = |types|::access_policies_get(@typed, (lease - 1) as u64);
     let domain_policy: |types|::AccessPolicySelection = |types|::access_policies_get(@typed, (held - 1) as u64);
     |test_helpers|::require_true(data_policy.application.arena_index == 1);
@@ -151,7 +151,7 @@ public machine test_access_policy_subject_uses_declaration_order_independent_of_
     |test_helpers|::parse_resolve_and_type_single(bytes, @mutable page, @mutable resolved, @mutable typed);
     let lease: u32 = root_declaration(@resolved, "Lease", |resolved_table|::KIND_DATA);
     |test_helpers|::require_true(lease > 0);
-    |test_helpers|::require_true((lease as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    |test_helpers|::require_true((lease as u64) <= |types|::TYPED_SYMBOL_HANDLE_LIMIT);
     let policy: |types|::AccessPolicySelection = |types|::access_policies_get(@typed, (lease - 1) as u64);
     |test_helpers|::require_true(policy.application.arena_index == 3);
     |test_helpers|::require_true(policy.application.generation == page.roots.tables.text.sources[0].generation);
@@ -188,7 +188,7 @@ public machine test_access_policy_binds_explicit_lifetimes_in_authored_order()
     |test_helpers|::parse_resolve_and_type_single(bytes, @mutable page, @mutable resolved, @mutable typed);
     let lease: u32 = root_declaration(@resolved, "Lease", |resolved_table|::KIND_DATA);
     |test_helpers|::require_true(lease > 0);
-    |test_helpers|::require_true((lease as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    |test_helpers|::require_true((lease as u64) <= |types|::TYPED_SYMBOL_HANDLE_LIMIT);
     let policy: |types|::AccessPolicySelection = |types|::access_policies_get(@typed, (lease - 1) as u64);
     |test_helpers|::require_true(policy.application.arena_index == 1);
     |test_helpers|::require_true(page.roots.tables.expressions.lifetime_count == 2);

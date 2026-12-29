@@ -4678,7 +4678,7 @@ public machine test_prefix_read_uses_the_checked_window_end(
             check(result.written > 0);
             check(result.written <= bytes.length);
             let slot: u64 = prefix(@work, work.lowered.inst_count as u64);
-            check(slot < |verdict|::MAX_CHECKED_VALUES);
+            check(slot < |verdict|::CHECKED_VALUE_HANDLE_LIMIT);
             check(|verdict|::window_end_at(@work.verdict, slot) != 0u32);
             |verdict|::set_window_end(@mutable work.verdict, slot, 0u32);
             let stale: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
@@ -4695,7 +4695,7 @@ public machine test_prefix_read_uses_the_checked_window_end(
         terminates by count
     {
         let outcome: u64 = match {
-            count == 0 || count > work.lowered.insts.length -> |verdict|::MAX_CHECKED_VALUES,
+            count == 0 || count > work.lowered.insts.length -> |verdict|::CHECKED_VALUE_HANDLE_LIMIT,
             |lowered_program|::insts_at(@work.lowered, count - 1).op == |lowered_program|::OP_COLLECTION_WINDOW && |lowered_program|::insts_at(@work.lowered, count - 1).imm_u64 != 0 ->
                 count - 1,
             _ -> prefix(work, count - 1)
@@ -4932,7 +4932,7 @@ public machine test_collection_lengths_are_not_field_projections()
             let entry_id: u64 = |lowered_program|::blocks_at(@work.lowered, 0).term_val_a as u64;
             check(entry_id > 0);
             check(entry_id <= work.lowered.insts.length);
-            check(entry_id <= |verdict|::MAX_CHECKED_VALUES);
+            check(entry_id <= |verdict|::CHECKED_VALUE_HANDLE_LIMIT);
             check(|lowered_program|::insts_at(@work.lowered, entry_id - 1).op == |lowered_program|::OP_COLLECTION_LENGTH);
             let result_range: |verdict|::Interval = |verdict|::value_range_at(@work.verdict, entry_id - 1);
             check(result_range.known);
@@ -4977,7 +4977,7 @@ public machine test_window_extent_and_inclusive_end()
             let length: u64 = |lowered_program|::blocks_at(@work.lowered, 0).term_val_a as u64;
             check(length > 0);
             check(length <= work.lowered.insts.length);
-            check(length <= |verdict|::MAX_CHECKED_VALUES);
+            check(length <= |verdict|::CHECKED_VALUE_HANDLE_LIMIT);
             let result_range: |verdict|::Interval = |verdict|::value_range_at(@work.verdict, length - 1);
             check(result_range.known);
             check(result_range.minimum == 3);

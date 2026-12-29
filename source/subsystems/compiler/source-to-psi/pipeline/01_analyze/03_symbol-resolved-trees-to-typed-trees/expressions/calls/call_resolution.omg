@@ -1219,7 +1219,7 @@ machine has_value_index(
                         |resolved_syntax_side_table|::parameter_role_get(resolved, id - 1) == |resolved_syntax_side_table|::PARAMETER_VALUE && (is_scalar
                             || |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_DATA),
                     kind == |resolved_syntax_side_table|::KIND_VARIANT ->
-                        id <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS && |typed_syntax_side_table|::variant_arity_get(typed, id - 1u64) == 0u32
+                        id <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT && |typed_syntax_side_table|::variant_arity_get(typed, id - 1u64) == 0u32
                             && |resolved_syntax_side_table|::find_child_by_decl_and_kind(resolved, id as u32, 0u32, |resolved_syntax_side_table|::KIND_FIELD) == 0u32,
                     kind == |resolved_syntax_side_table|::KIND_FIELD -> is_scalar,
                     kind == |resolved_syntax_side_table|::KIND_CONSTANT ->
@@ -1416,7 +1416,7 @@ machine check_case_arity(
     end: u64,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
-    match variant > 0 && (variant as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS {
+    match variant > 0 && (variant as u64) <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT {
         false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
         true -> {
             let arity: u32 = |typed_syntax_side_table|::variant_arity_get(typed, (variant - 1) as u64);

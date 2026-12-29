@@ -177,11 +177,11 @@ public machine test_lower_add_machine_to_ssa()
     mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
     let function_type: u32 = |support|::intern_machine_type(@mutable typed, 0u32, 2u32, |typed_syntax_side_table|::TYPE_U64);
     |support|::require_ok(add_symbol > 0u32);
-    |support|::require_ok((add_symbol as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS);
+    |support|::require_ok((add_symbol as u64) <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT);
     |support|::require_ok(first_parameter_symbol > 0u32);
-    |support|::require_ok((first_parameter_symbol as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS);
+    |support|::require_ok((first_parameter_symbol as u64) <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT);
     |support|::require_ok(second_parameter_symbol > 0u32);
-    |support|::require_ok((second_parameter_symbol as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS);
+    |support|::require_ok((second_parameter_symbol as u64) <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT);
 
     mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
     let spec_id: u32 = |prepared_syntax_side_table|::register_monomorphic_spec(@mutable prepared, add_symbol, 0u32, false);
@@ -346,13 +346,13 @@ public machine test_lower_match_to_multiblock_cfg_and_refuse_unsupported()
     let function_type: u32 = |support|::intern_machine_type(@mutable typed, 0u32, 3u32, |typed_syntax_side_table|::TYPE_U64);
     |support|::require_ok(function_type != 0u32);
     |support|::require_ok(selection_symbol > 0u32);
-    |support|::require_ok((selection_symbol as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS);
+    |support|::require_ok((selection_symbol as u64) <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT);
     |support|::require_ok(flag_symbol > 0u32);
-    |support|::require_ok((flag_symbol as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS);
+    |support|::require_ok((flag_symbol as u64) <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT);
     |support|::require_ok(first_symbol > 0u32);
-    |support|::require_ok((first_symbol as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS);
+    |support|::require_ok((first_symbol as u64) <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT);
     |support|::require_ok(second_symbol > 0u32);
-    |support|::require_ok((second_symbol as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS);
+    |support|::require_ok((second_symbol as u64) <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT);
     |typed_syntax_side_table|::sym_types_set(@mutable typed, (selection_symbol - 1u32) as u64, function_type);
     |typed_syntax_side_table|::sym_types_set(@mutable typed, (flag_symbol - 1u32) as u64, |typed_syntax_side_table|::TYPE_BOOL);
     |typed_syntax_side_table|::sym_types_set(@mutable typed, (first_symbol - 1u32) as u64, |typed_syntax_side_table|::TYPE_U64);
@@ -7447,7 +7447,7 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
     |support|::set_symbol_type(@mutable typed, window_target_symbol, target_type);
     |support|::set_symbol_type(@mutable typed, artifact_only_symbol, artifact_function_type);
     |support|::require_ok(target_case > 0);
-    |support|::require_ok((target_case as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS);
+    |support|::require_ok((target_case as u64) <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT);
     |typed_syntax_side_table|::variant_owner_set(@mutable typed, (target_case - 1) as u64, target_data_symbol);
     |support|::set_symbol_type(@mutable typed, target_case, target_type);
     |support|::set_symbol_type(@mutable typed, name_field, byte_slice_type);

@@ -65,7 +65,7 @@ machine check_boundary_crash(
                         false -> {},
                         true -> {
                             let member_slot: u64 = member_id - 1u64;
-                            match member_slot < |lowered_types|::MAX_SYMBOLS {
+                            match member_slot < |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
                                 false -> {},
                                 true -> {
                                     let crash_bits: u8 = |lowered_types|::boundary_crash_at(facts, member_slot);
@@ -240,10 +240,10 @@ machine check_boundary_preconditions(
                     row.kind == |lowered_program|::BOUNDARY_REQ_SCALAR_BOUND -> {
                         let actual: u32 = |lowered_program|::args_at(program, argument_index);
                         let slot: u64 = match actual == 0u32 {
-                            true -> |cverdict|::MAX_CHECKED_VALUES,
+                            true -> |cverdict|::CHECKED_VALUE_HANDLE_LIMIT,
                             false -> (actual - 1u32) as u64
                         };
-                        match slot < |cverdict|::MAX_CHECKED_VALUES {
+                        match slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                             false -> false,
                             true -> {
                                 let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, slot);
@@ -319,10 +319,10 @@ machine check_boundary_preconditions(
                     row.kind == |lowered_program|::BOUNDARY_REQ_SCALAR_CONST_SET -> {
                         let actual: u32 = |lowered_program|::args_at(program, argument_index);
                         let slot: u64 = match actual == 0u32 {
-                            true -> |cverdict|::MAX_CHECKED_VALUES,
+                            true -> |cverdict|::CHECKED_VALUE_HANDLE_LIMIT,
                             false -> (actual - 1u32) as u64
                         };
-                        match slot < |cverdict|::MAX_CHECKED_VALUES && row.const_count > 0u8 && row.const_count <= 8u8 {
+                        match slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && row.const_count > 0u8 && row.const_count <= 8u8 {
                             false -> false,
                             true -> {
                                 let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, slot);
@@ -339,14 +339,14 @@ machine check_boundary_preconditions(
                                 let actual: u32 = |lowered_program|::args_at(program, argument_index);
                                 let other_actual: u32 = |lowered_program|::args_at(program, other_arg_idx);
                                 let slot: u64 = match actual == 0u32 {
-                                    true -> |cverdict|::MAX_CHECKED_VALUES,
+                                    true -> |cverdict|::CHECKED_VALUE_HANDLE_LIMIT,
                                     false -> (actual - 1u32) as u64
                                 };
                                 let other_slot: u64 = match other_actual == 0u32 {
                                     true -> |lowered_program|::MAX_LOWERED_INSTS,
                                     false -> (other_actual - 1u32) as u64
                                 };
-                                match slot < |cverdict|::MAX_CHECKED_VALUES && other_slot < |lowered_program|::MAX_LOWERED_INSTS && other_slot < program.insts.length {
+                                match slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && other_slot < |lowered_program|::MAX_LOWERED_INSTS && other_slot < program.insts.length {
                                     false -> false,
                                     true -> {
                                         let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, slot);
@@ -512,7 +512,7 @@ machine check_boundary_preconditions(
         value_id: u32
     ) -> |cverdict|::Interval {
         let slot: u64 = (value_id as u64) -| 1u64;
-        let outcome: |cverdict|::Interval = match value_id == 0u32 || slot >= |cverdict|::MAX_CHECKED_VALUES {
+        let outcome: |cverdict|::Interval = match value_id == 0u32 || slot >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
             true -> |cverdict|::Interval { .. },
             false -> {
                 let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, slot);

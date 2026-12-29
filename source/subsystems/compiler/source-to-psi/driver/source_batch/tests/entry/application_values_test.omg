@@ -253,7 +253,7 @@ public machine test_suffix_refuses_unrelated_bounds()
     };
     let count: u64 = work.lowered.inst_count as u64;
     let slot: u64 = suffix_slot(@work, count);
-    match slot < |checks|::MAX_CHECKED_VALUES {
+    match slot < |checks|::CHECKED_VALUE_HANDLE_LIMIT {
         false -> {
             crash Trap;
         },
@@ -275,7 +275,7 @@ public machine test_suffix_refuses_unrelated_bounds()
         terminates by count
     {
         let outcome: u64 = match {
-            count == 0 || count > |checks|::MAX_CHECKED_VALUES -> |checks|::MAX_CHECKED_VALUES,
+            count == 0 || count > |checks|::CHECKED_VALUE_HANDLE_LIMIT -> |checks|::CHECKED_VALUE_HANDLE_LIMIT,
             |checks|::window_origin_at(@work.verdict, count - 1u64).start != 0u32 -> count - 1u64,
             _ -> suffix_slot(work, count - 1u64)
         };

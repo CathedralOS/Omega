@@ -176,7 +176,7 @@ machine get_value_kb_with_range(
     fallback_width: u32
 ) -> |s6_kb|::KnownBits {
     let base: |s6_kb|::KnownBits = get_value_kb(workspace, value_id, fallback_width);
-    let outcome: |s6_kb|::KnownBits = match value_id == |lowered_program|::VALUE_NONE || ((value_id - 1u32) as u64) >= |cverdict|::MAX_CHECKED_VALUES {
+    let outcome: |s6_kb|::KnownBits = match value_id == |lowered_program|::VALUE_NONE || ((value_id - 1u32) as u64) >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
         true -> base,
         false -> {
             let width: u32 = match base.width == 0u32 {
@@ -358,7 +358,7 @@ machine interval(
     slot: u64,
     fallback: |cverdict|::Interval
 ) -> |cverdict|::Interval
-    requires slot < |cverdict|::MAX_CHECKED_VALUES
+    requires slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
 {
     let checked: |cverdict|::Interval = |cverdict|::value_range_at(verdict, slot);
     transition checked.known {
@@ -401,7 +401,7 @@ machine exact_left_fits(
         true -> mask / 2,
         false -> mask
     };
-    let range: |cverdict|::Interval = match index > 0 && index <= |cverdict|::MAX_CHECKED_VALUES {
+    let range: |cverdict|::Interval = match index > 0 && index <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
         true -> |cverdict|::value_range_at(verdict, index - 1),
         false -> |cverdict|::Interval { .. }
     };

@@ -616,7 +616,7 @@ public machine prove_entry_cond_orders(
         val: u32
     ) -> |checks|::Interval {
         let value_id: u64 = val as u64;
-        let known: bool8 = val != 0u32 && value_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, value_id - 1u64);
+        let known: bool8 = val != 0u32 && value_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, value_id - 1u64);
         let outcome: |checks|::Interval = match known {
             true -> |checks|::value_range_at(verdict, value_id - 1u64),
             false -> {
@@ -1849,7 +1849,7 @@ public machine prove_entry_cond_orders(
                 false -> val_id
             };
             let iid: u64 = raw as u64;
-            let outcome: CondPhi2 = match iid == 0u64 || iid > program.insts.length || iid > |checks|::MAX_CHECKED_VALUES || |lowered_program|::insts_at(
+            let outcome: CondPhi2 = match iid == 0u64 || iid > program.insts.length || iid > |checks|::CHECKED_VALUE_HANDLE_LIMIT || |lowered_program|::insts_at(
                     program,
                     iid - 1u64
                 ).op != |lowered_program|::OP_BLOCK_PARAM {
@@ -2373,7 +2373,7 @@ machine exact_int_const(
     val: u32
 ) -> EqLeafConst {
     let value_id: u64 = val as u64;
-    let known: bool8 = val != 0u32 && value_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, value_id - 1u64);
+    let known: bool8 = val != 0u32 && value_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, value_id - 1u64);
     let outcome: EqLeafConst = match known {
         true -> {
             let interval: |checks|::Interval = |checks|::value_range_at(verdict, value_id - 1u64);
@@ -2777,14 +2777,14 @@ public machine eg_widened_ordered_holds(
             match !both_uint {
                 true -> false,
                 false -> {
-                    let first_interval: |checks|::Interval = match (left_arg as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                    let first_interval: |checks|::Interval = match (left_arg as u64) <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
                             verdict,
                             (left_arg as u64) - 1u64
                         ) {
                         true -> |checks|::value_range_at(verdict, (left_arg as u64) - 1u64),
                         false -> |checks|::Interval { .. }
                     };
-                    let second_interval: |checks|::Interval = match (right_arg as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                    let second_interval: |checks|::Interval = match (right_arg as u64) <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
                             verdict,
                             (right_arg as u64) - 1u64
                         ) {
@@ -2879,14 +2879,14 @@ public machine eg_widened_sub_const_upper_holds(
             match !both_uint {
                 true -> false,
                 false -> {
-                    let first_interval: |checks|::Interval = match (value_arg as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                    let first_interval: |checks|::Interval = match (value_arg as u64) <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
                             verdict,
                             (value_arg as u64) - 1u64
                         ) {
                         true -> |checks|::value_range_at(verdict, (value_arg as u64) - 1u64),
                         false -> |checks|::Interval { .. }
                     };
-                    let second_interval: |checks|::Interval = match (upper_arg as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                    let second_interval: |checks|::Interval = match (upper_arg as u64) <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
                             verdict,
                             (upper_arg as u64) - 1u64
                         ) {
@@ -2979,7 +2979,7 @@ public machine eg_widened_length_bound_holds(
             match !v_uint {
                 true -> false,
                 false -> {
-                    let first_interval: |checks|::Interval = match (value_arg as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                    let first_interval: |checks|::Interval = match (value_arg as u64) <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
                             verdict,
                             (value_arg as u64) - 1u64
                         ) {
@@ -3115,7 +3115,7 @@ machine eg_phi_proves_not_equal(
         forbidden: i128
     ) -> bool8 {
         let vid: u64 = val as u64;
-        let by_range: bool8 = vid > 0u64 && vid <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, vid - 1u64) && (|checks|::value_range_at(
+        let by_range: bool8 = vid > 0u64 && vid <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, vid - 1u64) && (|checks|::value_range_at(
             verdict,
             vid - 1u64
         ).maximum < forbidden || |checks|::value_range_at(verdict, vid - 1u64).minimum > forbidden);
@@ -3226,7 +3226,7 @@ public machine prove_param_element_comparisons(
         val: u32
     ) -> |checks|::Interval {
         let vid: u64 = val as u64;
-        let known: bool8 = val != 0u32 && vid <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, vid - 1u64);
+        let known: bool8 = val != 0u32 && vid <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, vid - 1u64);
         let outcome: |checks|::Interval = match known {
             true -> |checks|::value_range_at(verdict, vid - 1u64),
             false -> {
@@ -3702,7 +3702,7 @@ public machine prove_param_bitwise_guards(
         val: u32
     ) -> |checks|::Interval {
         let vid: u64 = val as u64;
-        let known: bool8 = val != 0u32 && vid <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, vid - 1u64);
+        let known: bool8 = val != 0u32 && vid <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, vid - 1u64);
         let outcome: |checks|::Interval = match known {
             true -> |checks|::value_range_at(verdict, vid - 1u64),
             false -> {
@@ -4079,7 +4079,7 @@ public machine prove_param_negated_conjunctions(
         val: u32
     ) -> |checks|::Interval {
         let vid: u64 = val as u64;
-        let known: bool8 = val != 0u32 && vid <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, vid - 1u64);
+        let known: bool8 = val != 0u32 && vid <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, vid - 1u64);
         let outcome: |checks|::Interval = match known {
             true -> |checks|::value_range_at(verdict, vid - 1u64),
             false -> {
@@ -4916,14 +4916,14 @@ machine eg_actual_arg_matches_subject(
                     let cand_loc: u32 = |bounds|::stable_local(program, cand);
                     let v_loc: u32 = |bounds|::stable_local(program, v_peeled);
                     let same_scalar: bool8 = eq_ok && (cand == v_peeled || (cand_loc != 0u32 && cand_loc == v_loc));
-                    let v_iv: |checks|::Interval = match (v_arg as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                    let v_iv: |checks|::Interval = match (v_arg as u64) <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
                             verdict,
                             (v_arg as u64) - 1u64
                         ) {
                         true -> |checks|::value_range_at(verdict, (v_arg as u64) - 1u64),
                         false -> |checks|::Interval { .. }
                     };
-                    let c_iv: |checks|::Interval = match (actual_count as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                    let c_iv: |checks|::Interval = match (actual_count as u64) <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
                             verdict,
                             (actual_count as u64) - 1u64
                         ) {
@@ -5084,7 +5084,7 @@ machine eg_subject_le_field_from_call_ensures(
                                 }
                             },
                             false ->
-                                match v_field == 0u32 && v_arg > 0u32 && (v_arg as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                                match v_field == 0u32 && v_arg > 0u32 && (v_arg as u64) <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
                                         verdict,
                                         (v_arg as u64) - 1u64
                                     ) {

@@ -2286,7 +2286,7 @@ public machine test_array_elements_consume_affine_values_once()
         crashes? Trap
     {
         let entry_id: u64 = value as u64;
-        let outcome: u64 = match entry_id > 0 && entry_id <= |checked_verdict|::MAX_CHECKED_VALUES {
+        let outcome: u64 = match entry_id > 0 && entry_id <= |checked_verdict|::CHECKED_VALUE_HANDLE_LIMIT {
             true -> |checked_verdict|::moved_into_argument_at(verdict, entry_id - 1u64) as u64,
             false -> {
                 crash Trap;
@@ -4007,7 +4007,7 @@ public machine test_integer_widening_preserves_checked_bounds()
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, negative);
     let count: u64 = workspace.lowered.inst_count as u64;
     |test_helpers|::require_true(count > 0);
-    |test_helpers|::require_true(count <= |checked_verdict|::MAX_CHECKED_VALUES);
+    |test_helpers|::require_true(count <= |checked_verdict|::CHECKED_VALUE_HANDLE_LIMIT);
     let result: |checked_verdict|::Interval = |checked_verdict|::value_range_at(@workspace.verdict, count - 1);
     |test_helpers|::require_true(result.known);
     |test_helpers|::require_true(result.minimum == 0);
@@ -4048,7 +4048,7 @@ public machine test_signed_widening_preserves_arithmetic_images()
         |envelope_test_helpers|::expect_stage06_ok(ws, source);
         let count: u64 = ws.lowered.inst_count as u64;
         |test_helpers|::require_true(count > 0);
-        |test_helpers|::require_true(count <= |checked_verdict|::MAX_CHECKED_VALUES);
+        |test_helpers|::require_true(count <= |checked_verdict|::CHECKED_VALUE_HANDLE_LIMIT);
         let result: |checked_verdict|::Interval = |checked_verdict|::value_range_at(@ws.verdict, count - 1);
         |test_helpers|::require_true(result.known);
         |test_helpers|::require_true(result.minimum == low);
@@ -4379,7 +4379,7 @@ public machine test_match_argument_bounds_include_every_arrival()
         let count: u64 = stage_workspace.lowered.inst_count as u64;
         |test_helpers|::require_true(count > 0);
         |test_helpers|::require_true(count <= stage_workspace.lowered.insts.length);
-        |test_helpers|::require_true(count <= |checked_verdict|::MAX_CHECKED_VALUES);
+        |test_helpers|::require_true(count <= |checked_verdict|::CHECKED_VALUE_HANDLE_LIMIT);
         let slot: u64 = count - 1;
         |test_helpers|::require_true(|lowered_ir|::insts_at(@stage_workspace.lowered, slot).op == |lowered_ir|::OP_ADD);
         |test_helpers|::require_true(|checked_verdict|::exact_arithmetic_proved_at(@stage_workspace.verdict, slot) == proved);

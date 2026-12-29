@@ -677,7 +677,7 @@ machine mul_factor_to_poly(
     let outcome: ValPoly = match fuel == 0u64 || raw == 0u32 || raw_id >(program.inst_count as u64) || raw_id > program.insts.length {
         true -> ValPoly { valid: false, .. },
         false -> {
-            let exact_const: bool8 = raw_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, raw_id - 1u64) && |checks|::value_range_at(
+            let exact_const: bool8 = raw_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, raw_id - 1u64) && |checks|::value_range_at(
                 verdict,
                 raw_id - 1u64
             ).minimum == |checks|::value_range_at(verdict, raw_id - 1u64).maximum;
@@ -823,10 +823,8 @@ machine value_to_poly(
                 match raw == 0u32 || raw_id >(program.inst_count as u64) || raw_id > program.insts.length {
                     true -> ValPoly { valid: false, .. },
                     false -> {
-                        let exact_const: bool8 = raw_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, raw_id - 1u64) && |checks|::value_range_at(
-                            verdict,
-                            raw_id - 1u64
-                        ).minimum == |checks|::value_range_at(verdict, raw_id - 1u64).maximum;
+                        let exact_const: bool8 = raw_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, raw_id - 1u64)
+                            && |checks|::value_range_at(verdict, raw_id - 1u64).minimum == |checks|::value_range_at(verdict, raw_id - 1u64).maximum;
                         match exact_const {
                             true ->
                                 work_loop(
@@ -5039,10 +5037,11 @@ machine proves_mod_zero(
         requires divisor > 0i128
     {
         let value_id: u64 = val as u64;
-        let by_range: bool8 = val != 0u32 && value_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, value_id - 1u64) && |checks|::value_range_at(
+        let by_range: bool8 = val != 0u32 && value_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, value_id - 1u64)
+            && |checks|::value_range_at(verdict, value_id - 1u64).minimum == |checks|::value_range_at(verdict, value_id - 1u64).maximum && |checks|::value_range_at(
             verdict,
             value_id - 1u64
-        ).minimum == |checks|::value_range_at(verdict, value_id - 1u64).maximum && |checks|::value_range_at(verdict, value_id - 1u64).minimum % divisor == 0i128;
+        ).minimum % divisor == 0i128;
         let row: |lowered_program|::LoweredInst = inst_of(program, val);
         let by_const: bool8 = row.op == |lowered_program|::OP_CONST_UINT && (row.imm_u64 as i128) % divisor == 0i128;
         by_range || by_const
@@ -5826,7 +5825,7 @@ machine proves_mod_zero(
         let value_slot: u64 = value_id as u64;
         let instruction: |lowered_program|::LoweredInst = inst_of(program, value_id);
         let const_bool: bool8 = instruction.op == |lowered_program|::OP_CONST_BOOL || instruction.op == |lowered_program|::OP_CONST_UINT;
-        let known_range: bool8 = value_slot > 0u64 && value_slot <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, value_slot - 1u64);
+        let known_range: bool8 = value_slot > 0u64 && value_slot <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, value_slot - 1u64);
         let range: |checks|::Interval = match known_range {
             true -> |checks|::value_range_at(verdict, value_slot - 1u64),
             false -> |checks|::Interval { .. }
@@ -7297,7 +7296,7 @@ public machine proves_call_requires(
                         true -> {
                             let l_val: u64 = |lowered_program|::args_at(program, l_pos) as u64;
                             let r_val: u64 = |lowered_program|::args_at(program, r_pos) as u64;
-                            match l_val > 0u64 && r_val > 0u64 && l_val <= |checks|::MAX_CHECKED_VALUES && r_val <= |checks|::MAX_CHECKED_VALUES
+                            match l_val > 0u64 && r_val > 0u64 && l_val <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && r_val <= |checks|::CHECKED_VALUE_HANDLE_LIMIT
                                     && |checks|::range_known_at(verdict, l_val - 1u64) && |checks|::range_known_at(verdict, r_val - 1u64) {
                                 false -> false,
                                 true -> {
@@ -8702,7 +8701,7 @@ public machine proves_machine_ensures(
         let field_argument: u32 = struct_init_field_arg(program, return_instruction, (field_one_based -| 1u32) as u64);
         let argument_id: u64 = field_argument as u64;
         let argument_instruction: |lowered_program|::LoweredInst = inst_of(program, field_argument);
-        (argument_instruction.op == |lowered_program|::OP_CONST_BOOL && argument_instruction.imm_u64 == 0u64) || (argument_id > 0u64 && argument_id <= |checks|::MAX_CHECKED_VALUES
+        (argument_instruction.op == |lowered_program|::OP_CONST_BOOL && argument_instruction.imm_u64 == 0u64) || (argument_id > 0u64 && argument_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT
             && |checks|::range_known_at(verdict, argument_id - 1u64) && |checks|::value_range_at(verdict, argument_id - 1u64).minimum == 0i128
             && |checks|::value_range_at(verdict, argument_id - 1u64).maximum == 0i128)
     }
@@ -9886,7 +9885,7 @@ public machine proves_value_in_range(
                     mutable active: ActivePolySet;
                     collect_active_polys(program, facts, verdict, workspace, machine_idx, block_local_slot, @mutable active);
                     let value_slot: u64 = (value_id as u64) - 1u64;
-                    let range_known: bool8 = value_slot < |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, value_slot);
+                    let range_known: bool8 = value_slot < |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, value_slot);
                     let upper_from_range: bool8 = range_known && |checks|::value_range_at(verdict, value_slot).maximum <= maximum;
                     let upper_diff: ValPoly = val_poly_combine(value_poly, val_poly_const(maximum), -1i128);
                     let upper_proved: bool8 = upper_from_range || (upper_diff.valid && proves_poly_le(
@@ -9978,7 +9977,7 @@ public machine proves_value_in_range(
         active: @mutable ActivePolySet
     ) -> bool8 {
         let factor_slot: u64 = (factor_val as u64) -| 1u64;
-        let by_range: bool8 = factor_val != 0u32 && factor_slot < |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, factor_slot)
+        let by_range: bool8 = factor_val != 0u32 && factor_slot < |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(verdict, factor_slot)
             && |checks|::value_range_at(verdict, factor_slot).minimum >= 1i128;
         let outcome: bool8 = match by_range {
             true -> true,

@@ -219,7 +219,7 @@ machine check_domain_indices(
                                     let target_kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, target);
                                     let value_binding: bool8 = is_value_binder && (target_kind == |resolved_syntax_side_table|::KIND_LOCAL || target_kind == |resolved_syntax_side_table|::KIND_PARAMETER
                                         || target_kind == |resolved_syntax_side_table|::KIND_FIELD);
-                                    let unit_variant: bool8 = target_kind == |resolved_syntax_side_table|::KIND_VARIANT && target > 0u32 && (target as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS
+                                    let unit_variant: bool8 = target_kind == |resolved_syntax_side_table|::KIND_VARIANT && target > 0u32 && (target as u64) <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT
                                         && |typed_syntax_side_table|::variant_arity_get(typed, (target -1u32) as u64) == 0u32 && |resolved_syntax_side_table|::find_child_by_decl_and_kind(
                                         resolved,
                                         target,
@@ -445,7 +445,7 @@ machine membership_target(
                 },
                 _ -> selected
             },
-        selected == 0 || (selected as u64) > |typed_syntax_side_table|::MAX_TYPED_SYMBOLS || expected == 0 || subject == 0 -> {
+        selected == 0 || (selected as u64) > |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT || expected == 0 || subject == 0 -> {
             |typed_syntax_side_table|::record_refusal(
                 typed,
                 |typed_syntax_side_table|::TYPE_REFUSAL_DOMAIN_CARRIER,

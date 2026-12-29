@@ -482,7 +482,7 @@ machine policy_untyped_int_return_compatible(
             let width: u32 = |lowered_types|::type_data_b(@facts.pool, exp_carrier);
             let signed: bool8 = |lowered_types|::type_data_a(@facts.pool, exp_carrier) == 1u32;
             let target_iv: |cverdict|::Interval = |branch_bounds|::carrier(width, signed);
-            let actual_iv: |cverdict|::Interval = match ret_val > 0u32 && slot < |cverdict|::MAX_CHECKED_VALUES {
+            let actual_iv: |cverdict|::Interval = match ret_val > 0u32 && slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                 true -> |cverdict|::value_range_at(verdict, slot),
                 false -> |cverdict|::Interval { .. }
             };

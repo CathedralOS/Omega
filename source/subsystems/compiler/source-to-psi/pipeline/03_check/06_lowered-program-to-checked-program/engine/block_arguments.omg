@@ -126,7 +126,7 @@ machine jump_facts(
             let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
             let value: u64 = jump.term_val_a as u64;
             match jump.terminator_kind == |lowered_program|::TERM_JUMP && value > 0 && value <= program.inst_count as u64 && value <= program.insts.length
-                    && value <= |cverdict|::MAX_CHECKED_VALUES && (|lowered_program|::insts_at(program, value - 1).type_id == ty || |scalar_facts|::unwrap_integer_carrier(
+                    && value <= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && (|lowered_program|::insts_at(program, value - 1).type_id == ty || |scalar_facts|::unwrap_integer_carrier(
                     @facts.pool,
                     |lowered_program|::insts_at(program, value - 1).type_id as u32
                 ) == |scalar_facts|::unwrap_integer_carrier(@facts.pool, ty)) {
