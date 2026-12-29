@@ -1,12 +1,12 @@
-use planning_selection.omg;
-use proposal_encode.omg;
-use proposal_validation.omg;
+use planning_selection.omg as selection;
+use proposal_encode.omg as encode;
+use proposal_validation.omg as validation;
 use transaction.omg;
 use {package_manager_review_inspect}/reports/rendering.omg as review_rendering;
-use {package_manager_transaction_review_and_state}/change_decisions_render.omg;
-use {package_manager_transaction_review_and_state}/source_review_render.omg;
-use {pm_restricted_build_grants}/restricted_build_grants.omg;
-use {pm_transaction_planning_and_proposal}/command_lifecycle.omg;
+use {package_manager_transaction_review_and_state}/change_decisions_render.omg as decisions_render;
+use {package_manager_transaction_review_and_state}/source_review_render.omg as source_render;
+use {pm_restricted_build_grants}/restricted_build_grants.omg as build_grants;
+use {pm_transaction_planning_and_proposal}/command_lifecycle.omg as lifecycle;
 use {wire}/record_views.omg;
 
 public trait TransactionPrimitivesTests {
@@ -28,29 +28,29 @@ machine require_true(
     };
 }
 
-machine fill_digest_32(
-    output_bytes: @mutable [u8; 32],
-    byte_value: u8,
-    byte_index: u64
-)
-    requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
-    match byte_index < 32u64 {
-        false -> {},
-        true -> {
-            output_bytes[byte_index] = byte_value;
-            fill_digest_32(output_bytes, byte_value, byte_index + 1u64)
-        }
-    };
-}
-
 machine make_digest_32(
     byte_value: u8
 ) -> [u8; 32] {
     mutable digest: [u8; 32];
-    fill_digest_32(@mutable digest, byte_value, 0u64);
+    fill_step(@mutable digest, byte_value, 0u64);
     digest
+
+    machine fill_step(
+        output_bytes: @mutable [u8; 32],
+        value: u8,
+        byte_index: u64
+    )
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        match byte_index == 32u64 {
+            true -> {},
+            false -> {
+                output_bytes[byte_index] = value;
+                fill_step(output_bytes, value, byte_index + 1u64)
+            }
+        };
+    }
 }
 
 machine make_proposal_header(
@@ -62,8 +62,8 @@ machine make_proposal_header(
     has_refresh_selection: bool8,
     has_build_inputs: bool8,
     has_source: bool8
-) -> |proposal_encode|::ProposalEncodeHeader {
-    |proposal_encode|::ProposalEncodeHeader {
+) -> |encode|::ProposalEncodeHeader {
+    |encode|::ProposalEncodeHeader {
         command_kind: command_kind,
         before_build: make_digest_32(before_build_tag),
         has_before_lock: has_before_lock,
@@ -80,20 +80,20 @@ machine minimal_resolved_source_closure_linux_x86_64(
     "omega-source-closure 8\ntarget \"omega.target-profile.v1:linux_x86_64\"\nroot\nrole application\nrequest external-local \"/work/app\" \"0101010101010101010101010101010101010101010101010101010101010101\"\nselected\nsource\nname \"app\"\nlineage external-local \"0101010101010101010101010101010101010101010101010101010101010101\" \"/work/app\"\nresolution external-local \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\npackages 1\npackage\nsource\nname \"app\"\nlineage external-local \"0101010101010101010101010101010101010101010101010101010101010101\" \"/work/app\"\nresolution external-local \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\nnavigation root\nauthored 0\nauthored-build 0\nedges 0\ncatalog-dependencies 0\nend\n"
 }
 
-machine check_encode_error(
-    header: @|proposal_encode|::ProposalEncodeHeader,
+machine encode_proposal_into(
+    header: @|encode|::ProposalEncodeHeader,
     target_ids: @[u64],
     refresh_keys: @[[u8; 32]],
-    build_inputs: @[|proposal_encode|::ProposalBuildInput],
+    build_inputs: @[|encode|::ProposalBuildInput],
     build_input_pool: @[u8],
     proposed_build: @[u8],
-    build_requests: @[|proposal_encode|::ProposalBuildRequest],
+    build_requests: @[|encode|::ProposalBuildRequest],
     build_request_pool: @[u8],
     source_text: @[u8],
     output_buffer: @mutable [u8]
-) -> |proposal_encode|::ProposalEncodeError {
+) -> |encode|::ProposalEncodeOutcome {
     mutable prefix_stack: [|record_views|::FieldSpan; 16];
-    let outcome: |proposal_encode|::ProposalEncodeOutcome = |transaction|::tx_encode_proposal_with_scratch(
+    |transaction|::tx_encode_proposal_with_scratch(
         header,
         target_ids,
         refresh_keys,
@@ -105,9 +105,34 @@ machine check_encode_error(
         source_text,
         @mutable prefix_stack[..],
         output_buffer
+    )
+}
+
+machine check_encode_error(
+    header: @|encode|::ProposalEncodeHeader,
+    target_ids: @[u64],
+    refresh_keys: @[[u8; 32]],
+    build_inputs: @[|encode|::ProposalBuildInput],
+    build_input_pool: @[u8],
+    build_requests: @[|encode|::ProposalBuildRequest],
+    build_request_pool: @[u8],
+    source_text: @[u8],
+    output_buffer: @mutable [u8]
+) -> |encode|::ProposalEncodeError {
+    let outcome: |encode|::ProposalEncodeOutcome = encode_proposal_into(
+        header,
+        target_ids,
+        refresh_keys,
+        build_inputs,
+        build_input_pool,
+        "build",
+        build_requests,
+        build_request_pool,
+        source_text,
+        output_buffer
     );
     transition outcome.ok {
-        true -> |proposal_encode|::ProposalEncodeError::None,
+        true -> |encode|::ProposalEncodeError::None,
         false -> outcome.error
     }
 }
@@ -116,32 +141,32 @@ public machine test_network_source_and_package_selection()
     satisfies TransactionPrimitivesTests::run
     crashes? Trap
 {
-    require_true(|planning_selection|::is_network_source("https://a"));
-    require_true(!|planning_selection|::is_network_source("file://a"));
-    require_true(!|planning_selection|::is_network_source("FILE://a"));
-    require_true(|planning_selection|::is_network_source("git@h:r"));
-    require_true(!|planning_selection|::is_network_source("./local"));
+    require_true(|selection|::is_network_source("https://a"));
+    require_true(!|selection|::is_network_source("file://a"));
+    require_true(!|selection|::is_network_source("FILE://a"));
+    require_true(|selection|::is_network_source("git@h:r"));
+    require_true(!|selection|::is_network_source("./local"));
 
     // Root package = 1. Alias 10 points to package 2 twice (Product + Build scopes) and package 3 once.
     // Packages: 1 (root), 2 (name 20), 3 (name 30), 4 (name 40), 5 (name 40 -> ambiguous).
-    let edges: [|planning_selection|::DepEdgeRow; 3] = [
-        |planning_selection|::DepEdgeRow { requester_id: 1u64, alias_id: 10u32, selected_pkg_id: 2u64 },
-        |planning_selection|::DepEdgeRow { requester_id: 1u64, alias_id: 10u32, selected_pkg_id: 2u64 },
-        |planning_selection|::DepEdgeRow { requester_id: 1u64, alias_id: 10u32, selected_pkg_id: 3u64 }
+    let edges: [|selection|::DepEdgeRow; 3] = [
+        |selection|::DepEdgeRow { requester_id: 1u64, alias_id: 10u32, selected_pkg_id: 2u64 },
+        |selection|::DepEdgeRow { requester_id: 1u64, alias_id: 10u32, selected_pkg_id: 2u64 },
+        |selection|::DepEdgeRow { requester_id: 1u64, alias_id: 10u32, selected_pkg_id: 3u64 }
     ];
-    let packages: [|planning_selection|::PackageNodeRow; 5] = [
-        |planning_selection|::PackageNodeRow { pkg_id: 1u64, name_id: 1u32 },
-        |planning_selection|::PackageNodeRow { pkg_id: 2u64, name_id: 20u32 },
-        |planning_selection|::PackageNodeRow { pkg_id: 3u64, name_id: 30u32 },
-        |planning_selection|::PackageNodeRow { pkg_id: 4u64, name_id: 40u32 },
-        |planning_selection|::PackageNodeRow { pkg_id: 5u64, name_id: 40u32 }
+    let packages: [|selection|::PackageNodeRow; 5] = [
+        |selection|::PackageNodeRow { pkg_id: 1u64, name_id: 1u32 },
+        |selection|::PackageNodeRow { pkg_id: 2u64, name_id: 20u32 },
+        |selection|::PackageNodeRow { pkg_id: 3u64, name_id: 30u32 },
+        |selection|::PackageNodeRow { pkg_id: 4u64, name_id: 40u32 },
+        |selection|::PackageNodeRow { pkg_id: 5u64, name_id: 40u32 }
     ];
     mutable scratch: [u64; 8] = zero_value::<[u64; 8]>();
     mutable output: [u64; 8] = zero_value::<[u64; 8]>();
 
     // Query [10] -> deduplicates to [2, 3].
     let query_alias: [u32; 1] = [10u32];
-    let alias_result: |planning_selection|::SelectionResult = |planning_selection|::select_packages(
+    let alias_result: |selection|::SelectionResult = |selection|::select_packages(
         1u64,
         @edges[..],
         @packages[..],
@@ -150,19 +175,17 @@ public machine test_network_source_and_package_selection()
         @mutable scratch[..],
         @mutable output[..]
     );
-    require_true(alias_result.status in |planning_selection|::SelectionStatus::Ok && alias_result.count == 2u64 && output[0u64] == 2u64 && output[1u64] == 3u64);
+    require_true(alias_result.status in |selection|::SelectionStatus::Ok && alias_result.count == 2u64 && output[0u64] == 2u64 && output[1u64] == 3u64);
 
-    // Undersized alias scratch (capacity 1 for 2 unique aliased packages) fails with CapacityExceeded.
+    // Undersized alias scratch and oversized query_count fail with CapacityExceeded.
     mutable tiny_scratch: [u64; 1] = zero_value::<[u64; 1]>();
-    require_true(|planning_selection|::select_packages(1u64, @edges[..], @packages[..], @query_alias[..], 1u64, @mutable tiny_scratch[..], @mutable output[..]).status in |planning_selection|::SelectionStatus::CapacityExceeded);
+    require_true(|selection|::select_packages(1u64, @edges[..], @packages[..], @query_alias[..], 1u64, @mutable tiny_scratch[..], @mutable output[..]).status in |selection|::SelectionStatus::CapacityExceeded);
+    require_true(|selection|::select_packages(1u64, @edges[..], @packages[..], @query_alias[..], 2u64, @mutable scratch[..], @mutable output[..]).status in |selection|::SelectionStatus::CapacityExceeded);
 
-    // Oversized query_count (> query_ids.length) fails with CapacityExceeded.
-    require_true(|planning_selection|::select_packages(1u64, @edges[..], @packages[..], @query_alias[..], 2u64, @mutable scratch[..], @mutable output[..]).status in |planning_selection|::SelectionStatus::CapacityExceeded);
-
-    // Query [10, 20] -> duplicate selection (package 2 already chosen via alias 10); leaves sentinel untouched.
+    // Duplicate selection, partial miss, and undersized output leave sentinel_selection untouched.
     mutable sentinel_selection: [u64; 8] = [777u64, 888u64, 999u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let query_duplicate: [u32; 2] = [10u32, 20u32];
-    let duplicate_result: |planning_selection|::SelectionResult = |planning_selection|::select_packages(
+    let duplicate_result: |selection|::SelectionResult = |selection|::select_packages(
         1u64,
         @edges[..],
         @packages[..],
@@ -171,12 +194,11 @@ public machine test_network_source_and_package_selection()
         @mutable scratch[..],
         @mutable sentinel_selection[..]
     );
-    require_true(duplicate_result.status in |planning_selection|::SelectionStatus::DuplicateSelection && duplicate_result.count == 0u64 && sentinel_selection[0u64] == 777u64
+    require_true(duplicate_result.status in |selection|::SelectionStatus::DuplicateSelection && duplicate_result.count == 0u64 && sentinel_selection[0u64] == 777u64
         && sentinel_selection[1u64] == 888u64);
 
-    // Query [10, 99] -> second query missing; fails with NotFound without mutating sentinel_selection.
     let query_partial_miss: [u32; 2] = [10u32, 99u32];
-    let partial_miss_result: |planning_selection|::SelectionResult = |planning_selection|::select_packages(
+    let partial_miss_result: |selection|::SelectionResult = |selection|::select_packages(
         1u64,
         @edges[..],
         @packages[..],
@@ -185,11 +207,10 @@ public machine test_network_source_and_package_selection()
         @mutable scratch[..],
         @mutable sentinel_selection[..]
     );
-    require_true(partial_miss_result.status in |planning_selection|::SelectionStatus::NotFound && partial_miss_result.count == 0u64 && sentinel_selection[0u64] == 777u64
+    require_true(partial_miss_result.status in |selection|::SelectionStatus::NotFound && partial_miss_result.count == 0u64 && sentinel_selection[0u64] == 777u64
         && sentinel_selection[1u64] == 888u64);
 
-    // Undersized selected_out (capacity 1 for alias 10 yielding 2 packages) -> CapacityExceeded without mutating sentinel.
-    let small_output_result: |planning_selection|::SelectionResult = |planning_selection|::select_packages(
+    let small_output_result: |selection|::SelectionResult = |selection|::select_packages(
         1u64,
         @edges[..],
         @packages[..],
@@ -198,13 +219,13 @@ public machine test_network_source_and_package_selection()
         @mutable scratch[..],
         @mutable sentinel_selection[0u64..1u64]
     );
-    require_true(small_output_result.status in |planning_selection|::SelectionStatus::CapacityExceeded && small_output_result.count == 0u64 && sentinel_selection[0u64] == 777u64);
+    require_true(small_output_result.status in |selection|::SelectionStatus::CapacityExceeded && small_output_result.count == 0u64 && sentinel_selection[0u64] == 777u64);
 
-    // Query [40] -> ambiguous package name across package 4 and package 5; query [99] -> not found.
+    // Ambiguous package name across package 4 and package 5; unknown name -> NotFound.
     let query_ambiguous: [u32; 1] = [40u32];
     let query_missing: [u32; 1] = [99u32];
-    require_true(|planning_selection|::select_packages(1u64, @edges[..], @packages[..], @query_ambiguous[..], 1u64, @mutable scratch[..], @mutable output[..]).status in |planning_selection|::SelectionStatus::AmbiguousName);
-    require_true(|planning_selection|::select_packages(1u64, @edges[..], @packages[..], @query_missing[..], 1u64, @mutable scratch[..], @mutable output[..]).status in |planning_selection|::SelectionStatus::NotFound);
+    require_true(|selection|::select_packages(1u64, @edges[..], @packages[..], @query_ambiguous[..], 1u64, @mutable scratch[..], @mutable output[..]).status in |selection|::SelectionStatus::AmbiguousName);
+    require_true(|selection|::select_packages(1u64, @edges[..], @packages[..], @query_missing[..], 1u64, @mutable scratch[..], @mutable output[..]).status in |selection|::SelectionStatus::NotFound);
 }
 
 public machine test_proposal_target_and_resume_validation()
@@ -213,31 +234,31 @@ public machine test_proposal_target_and_resume_validation()
 {
     let ordered_targets: [u64; 3] = [1u64, 2u64, 5u64];
     let unordered_targets: [u64; 2] = [3u64, 3u64];
-    require_true(|proposal_validation|::validate_targets(@ordered_targets[..], 3u64, 1u64) in |proposal_validation|::TargetValidationStatus::Valid);
-    require_true(|proposal_validation|::validate_targets(@ordered_targets[..], 3u64, 2u64) in |proposal_validation|::TargetValidationStatus::SourceTargetMismatch);
-    require_true(|proposal_validation|::validate_targets(@unordered_targets[..], 2u64, 3u64) in |proposal_validation|::TargetValidationStatus::NotStrictlyOrdered);
+    require_true(|validation|::validate_targets(@ordered_targets[..], 3u64, 1u64) in |validation|::TargetValidationStatus::Valid);
+    require_true(|validation|::validate_targets(@ordered_targets[..], 3u64, 2u64) in |validation|::TargetValidationStatus::SourceTargetMismatch);
+    require_true(|validation|::validate_targets(@unordered_targets[..], 2u64, 3u64) in |validation|::TargetValidationStatus::NotStrictlyOrdered);
 
     let requested: [u64; 2] = [20u64, 40u64];
     let accepted: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
-    mutable matched_out: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable matched_output: [u64; 4] = zero_value::<[u64; 4]>();
 
-    require_true(|proposal_validation|::match_resume_updates(false, @requested[..], 2u64, true, @accepted[..], 4u64, @mutable matched_out[..]).status in |proposal_validation|::ResumeMatchStatus::RefreshAll);
+    require_true(|validation|::match_resume_updates(false, @requested[..], 2u64, true, @accepted[..], 4u64, @mutable matched_output[..]).status in |validation|::ResumeMatchStatus::RefreshAll);
 
-    let selected_result: |proposal_validation|::ResumeMatchResult = |proposal_validation|::match_resume_updates(
+    let selected_result: |validation|::ResumeMatchResult = |validation|::match_resume_updates(
         true,
         @requested[..],
         2u64,
         true,
         @accepted[..],
         4u64,
-        @mutable matched_out[..]
+        @mutable matched_output[..]
     );
-    require_true(selected_result.status in |proposal_validation|::ResumeMatchStatus::SelectedMatched && selected_result.matched_count == 2u64
-        && matched_out[0u64] == 20u64 && matched_out[1u64] == 40u64);
+    require_true(selected_result.status in |validation|::ResumeMatchStatus::SelectedMatched && selected_result.matched_count == 2u64 && matched_output[0u64] == 20u64
+        && matched_output[1u64] == 40u64);
 
     // Logical graph prefix and output buffer must each hold the entire selection.
     mutable untouched: [u64; 2] = [71u64, 72u64];
-    let short_graph: |proposal_validation|::ResumeMatchResult = |proposal_validation|::match_resume_updates(
+    let short_graph: |validation|::ResumeMatchResult = |validation|::match_resume_updates(
         true,
         @requested[..],
         2u64,
@@ -246,9 +267,9 @@ public machine test_proposal_target_and_resume_validation()
         1u64,
         @mutable untouched[..]
     );
-    require_true(short_graph.status in |proposal_validation|::ResumeMatchStatus::SelectionDiffers && short_graph.matched_count == 0u64 && untouched[0u64] == 71u64
+    require_true(short_graph.status in |validation|::ResumeMatchStatus::SelectionDiffers && short_graph.matched_count == 0u64 && untouched[0u64] == 71u64
         && untouched[1u64] == 72u64);
-    let short_output: |proposal_validation|::ResumeMatchResult = |proposal_validation|::match_resume_updates(
+    let short_output: |validation|::ResumeMatchResult = |validation|::match_resume_updates(
         true,
         @requested[..],
         2u64,
@@ -257,31 +278,29 @@ public machine test_proposal_target_and_resume_validation()
         4u64,
         @mutable untouched[0u64..1u64]
     );
-    require_true(short_output.status in |proposal_validation|::ResumeMatchStatus::SelectionDiffers && short_output.matched_count == 0u64 && untouched[0u64] == 71u64
+    require_true(short_output.status in |validation|::ResumeMatchStatus::SelectionDiffers && short_output.matched_count == 0u64 && untouched[0u64] == 71u64
         && untouched[1u64] == 72u64);
 
     let incomplete_accepted_keys: [u64; 2] = [10u64, 20u64];
-    require_true(|proposal_validation|::match_resume_updates(true, @requested[..], 2u64, true, @incomplete_accepted_keys[..], 2u64, @mutable matched_out[..]).status in |proposal_validation|::ResumeMatchStatus::SelectionDiffers);
-
-    // Oversized count on strictly increasing keys fails closed.
-    require_true(!|proposal_validation|::validate_strictly_increasing_keys(@ordered_targets[..], 4u64));
+    require_true(|validation|::match_resume_updates(true, @requested[..], 2u64, true, @incomplete_accepted_keys[..], 2u64, @mutable matched_output[..]).status in |validation|::ResumeMatchStatus::SelectionDiffers);
+    require_true(!|validation|::validate_strictly_increasing_keys(@ordered_targets[..], 4u64));
 
     // Duplicate accepted entries must not satisfy distinct requested keys ([20, 20] != [20, 40]).
     let duplicate_accepted_keys: [u64; 2] = [20u64, 20u64];
-    let duplicate_accepted_result: |proposal_validation|::ResumeMatchResult = |proposal_validation|::match_resume_updates(
+    let duplicate_accepted_result: |validation|::ResumeMatchResult = |validation|::match_resume_updates(
         true,
         @requested[..],
         2u64,
         true,
         @duplicate_accepted_keys[..],
         2u64,
-        @mutable matched_out[..]
+        @mutable matched_output[..]
     );
-    require_true(duplicate_accepted_result.status in |proposal_validation|::ResumeMatchStatus::SelectionDiffers && duplicate_accepted_result.matched_count == 1u64);
+    require_true(duplicate_accepted_result.status in |validation|::ResumeMatchStatus::SelectionDiffers && duplicate_accepted_result.matched_count == 1u64);
 
     // Oversized requested_count or accepted_count fails closed.
-    require_true(|proposal_validation|::match_resume_updates(true, @requested[..], 3u64, true, @accepted[..], 4u64, @mutable matched_out[..]).status in |proposal_validation|::ResumeMatchStatus::SelectionDiffers);
-    require_true(|proposal_validation|::match_resume_updates(true, @requested[..], 2u64, true, @accepted[..], 5u64, @mutable matched_out[..]).status in |proposal_validation|::ResumeMatchStatus::SelectionDiffers);
+    require_true(|validation|::match_resume_updates(true, @requested[..], 3u64, true, @accepted[..], 4u64, @mutable matched_output[..]).status in |validation|::ResumeMatchStatus::SelectionDiffers);
+    require_true(|validation|::match_resume_updates(true, @requested[..], 2u64, true, @accepted[..], 5u64, @mutable matched_output[..]).status in |validation|::ResumeMatchStatus::SelectionDiffers);
 }
 
 public machine test_wired_transaction_subpackages()
@@ -292,19 +311,19 @@ public machine test_wired_transaction_subpackages()
     require_true(|transaction|::tx_is_network_source("https://x"));
     require_true(!|transaction|::tx_is_network_source("file:///a"));
 
-    let admission_input: |command_lifecycle|::CommandAdmissionInput = |command_lifecycle|::CommandAdmissionInput {
-        command: |command_lifecycle|::CMD_INSTALL,
+    let admission_input: |lifecycle|::CommandAdmissionInput = |lifecycle|::CommandAdmissionInput {
+        command: |lifecycle|::CMD_INSTALL,
         requested_target_count: 1u64,
-        recovered_kind: |command_lifecycle|::KIND_INSTALL,
-        pending_proposal_kind: |command_lifecycle|::KIND_INSTALL,
+        recovered_kind: |lifecycle|::KIND_INSTALL,
+        pending_proposal_kind: |lifecycle|::KIND_INSTALL,
         ..
     };
-    require_true(|transaction|::tx_admit_package_command(@admission_input) == |command_lifecycle|::ADMIT_REVIEW);
+    require_true(|transaction|::tx_admit_package_command(@admission_input) == |lifecycle|::ADMIT_REVIEW);
     let requested_targets: [u64; 2] = [15u64, 3u64];
     let accepted_targets: [u64; 1] = [4u64];
     mutable sorted_requested_targets: [u64; 4];
     mutable merged_targets: [u64; 4];
-    let merged_result: |command_lifecycle|::TargetResolveOutcome = |transaction|::tx_resolve_command_targets(
+    let merged_result: |lifecycle|::TargetResolveOutcome = |transaction|::tx_resolve_command_targets(
         @requested_targets[..],
         @accepted_targets[..],
         true,
@@ -312,17 +331,17 @@ public machine test_wired_transaction_subpackages()
         @mutable sorted_requested_targets[..],
         @mutable merged_targets[..]
     );
-    require_true(merged_result.status == |command_lifecycle|::TARGET_RESOLVE_OK && merged_result.count == 3u64 && merged_targets[0u64] == 3u64
-        && merged_targets[1u64] == 4u64 && merged_targets[2u64] == 15u64);
-    let receipts: [|command_lifecycle|::CompletionReviewReceipt; 3] = [
-        |command_lifecycle|::CompletionReviewReceipt { identity_token: 7u64, target_id: 3u64 },
-        |command_lifecycle|::CompletionReviewReceipt { identity_token: 7u64, target_id: 4u64 },
-        |command_lifecycle|::CompletionReviewReceipt { identity_token: 7u64, target_id: 15u64 }
+    require_true(merged_result.status == |lifecycle|::TARGET_RESOLVE_OK && merged_result.count == 3u64 && merged_targets[0u64] == 3u64 && merged_targets[1u64] == 4u64
+        && merged_targets[2u64] == 15u64);
+    let receipts: [|lifecycle|::CompletionReviewReceipt; 3] = [
+        |lifecycle|::CompletionReviewReceipt { identity_token: 7u64, target_id: 3u64 },
+        |lifecycle|::CompletionReviewReceipt { identity_token: 7u64, target_id: 4u64 },
+        |lifecycle|::CompletionReviewReceipt { identity_token: 7u64, target_id: 15u64 }
     ];
-    require_true(|transaction|::tx_validate_completion_reviews(@receipts[..], @merged_targets[0u64..merged_result.count], 7u64) == |command_lifecycle|::COMPLETE_REVIEWS_OK);
-    require_true(|transaction|::tx_validate_completion_reviews(@receipts[..], @merged_targets[0u64..merged_result.count], 8u64) == |command_lifecycle|::COMPLETE_REVIEWS_ERR_WRONG_IDENTITY);
+    require_true(|transaction|::tx_validate_completion_reviews(@receipts[..], @merged_targets[0u64..merged_result.count], 7u64) == |lifecycle|::COMPLETE_REVIEWS_OK);
+    require_true(|transaction|::tx_validate_completion_reviews(@receipts[..], @merged_targets[0u64..merged_result.count], 8u64) == |lifecycle|::COMPLETE_REVIEWS_ERR_WRONG_IDENTITY);
     mutable published_footer: [u8; 96];
-    let footer_outcome: |command_lifecycle|::FooterWriteOutcome = |transaction|::tx_format_published_footer(3u64, 1u64, @mutable published_footer[..]);
+    let footer_outcome: |lifecycle|::FooterWriteOutcome = |transaction|::tx_format_published_footer(3u64, 1u64, @mutable published_footer[..]);
     require_true(footer_outcome.ok && |review_rendering|::bytes_eq(
         @published_footer[0u64..footer_outcome.written],
         "\nPublished build.omg and omega.lock for 3 packages across 1 targets."
@@ -338,24 +357,24 @@ public machine test_wired_transaction_subpackages()
     require_true(|transaction|::tx_cmp_grant_key32(@upper_key, @lower_key) > 0i8);
 
     let review_description_pool: @[u8] = "launch cc";
-    let review_rows: [|restricted_build_grants|::ReviewRequestText; 1] = [|restricted_build_grants|::ReviewRequestText { key: lower_key, desc_offset: 0u64, desc_length: review_description_pool.length }];
+    let review_rows: [|build_grants|::ReviewRequestText; 1] = [|build_grants|::ReviewRequestText { key: lower_key, desc_offset: 0u64, desc_length: review_description_pool.length }];
     let accepted_keys: [[u8; 32]; 1] = [lower_key];
     mutable review_document: [u8; 256];
-    let rendered_document: |restricted_build_grants|::RenderReviewOutcome = |transaction|::tx_render_restricted_build_review(
+    let rendered_document: |build_grants|::RenderReviewOutcome = |transaction|::tx_render_restricted_build_review(
         @review_rows[..],
         review_description_pool,
         @accepted_keys[..],
         @mutable review_document[..]
     );
-    require_true(rendered_document.err == |restricted_build_grants|::GRANT_OK && rendered_document.written > 0u64 && rendered_document.written <= review_document.length);
+    require_true(rendered_document.err == |build_grants|::GRANT_OK && rendered_document.written > 0u64 && rendered_document.written <= review_document.length);
     mutable recovered_keys: [[u8; 32]; 2];
-    let recovered: |restricted_build_grants|::RecoverDecisionsOutcome = |transaction|::tx_recover_restricted_build_decisions(
+    let recovered: |build_grants|::RecoverDecisionsOutcome = |transaction|::tx_recover_restricted_build_decisions(
         @review_rows[..],
         review_description_pool,
         @review_document[0u64..rendered_document.written],
         @mutable recovered_keys[..]
     );
-    require_true(recovered.err == |restricted_build_grants|::GRANT_OK && recovered.accepted_count == 1u64 && |transaction|::tx_cmp_grant_key32(
+    require_true(recovered.err == |build_grants|::GRANT_OK && recovered.accepted_count == 1u64 && |transaction|::tx_cmp_grant_key32(
         @recovered_keys[0u64],
         @lower_key
     ) == 0i8);
@@ -365,7 +384,7 @@ public machine test_wired_transaction_subpackages()
         review_description_pool,
         @review_document[0u64..rendered_document.written],
         @mutable recovered_keys[..]
-    ).err == |restricted_build_grants|::ERR_FINDINGS_CHANGED);
+    ).err == |build_grants|::ERR_FINDINGS_CHANGED);
 
     // 3. review-and-state (`package_manager_transaction_review_and_state`)
     let valid_budget: |transaction|::TxBudgetSummary = |transaction|::tx_budget_single_source_diff(10u64, true, 20u64, 5u64, 1u64, 100u64);
@@ -373,19 +392,19 @@ public machine test_wired_transaction_subpackages()
     require_true(|transaction|::tx_budget_single_source_diff(10u64, true, 20u64, 5u64, 9u64, 100u64).status == 6u64);
 
     let source_review_pool: @[u8] = "pkgpatch\n";
-    let source_review_rows: [|source_review_render|::SourceReviewPackageRow; 1] = [|source_review_render|::SourceReviewPackageRow { name_offset: 0u64, name_length: 3u64, identity_prefix: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8], baseline_kind: |source_review_render|::BASELINE_PRESENT, patch_status: |source_review_render|::PATCH_OK, patch_offset: 3u64, patch_length: 6u64, changed_entries: 2u64,.. }];
+    let source_review_rows: [|source_render|::SourceReviewPackageRow; 1] = [|source_render|::SourceReviewPackageRow { name_offset: 0u64, name_length: 3u64, identity_prefix: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8], baseline_kind: |source_render|::BASELINE_PRESENT, patch_status: |source_render|::PATCH_OK, patch_offset: 3u64, patch_length: 6u64, changed_entries: 2u64,.. }];
     mutable source_review_document: [u8; 512];
     mutable source_review_report: [u8; 512];
-    let source_review_ok: |source_review_render|::SourceReviewAssemblyOutcome = |transaction|::tx_assemble_source_review(
+    let source_review_ok: |source_render|::SourceReviewAssemblyOutcome = |transaction|::tx_assemble_source_review(
         @source_review_rows[..],
         source_review_pool,
         true,
         "build/package-manager/source-diff.txt",
-        |source_review_render|::SOURCE_DIFF_MAXIMUM_BYTES,
+        |source_render|::SOURCE_DIFF_MAXIMUM_BYTES,
         @mutable source_review_document[..],
         @mutable source_review_report[..]
     );
-    require_true(source_review_ok.status == |source_review_render|::SOURCE_REVIEW_OK && source_review_ok.appended_patches == 1u64 && source_review_ok.fallback_count == 0u64
+    require_true(source_review_ok.status == |source_render|::SOURCE_REVIEW_OK && source_review_ok.appended_patches == 1u64 && source_review_ok.fallback_count == 0u64
         && source_review_ok.document_written > 0u64 && source_review_ok.report_written > 0u64);
     mutable tiny_source_review: [u8; 16];
     require_true(|transaction|::tx_assemble_source_review(
@@ -393,18 +412,15 @@ public machine test_wired_transaction_subpackages()
         source_review_pool,
         true,
         "build/package-manager/source-diff.txt",
-        |source_review_render|::SOURCE_DIFF_MAXIMUM_BYTES,
+        |source_render|::SOURCE_DIFF_MAXIMUM_BYTES,
         @mutable tiny_source_review[..],
         @mutable source_review_report[..]
-    ).status == |source_review_render|::SOURCE_REVIEW_ERR_CAPACITY);
+    ).status == |source_render|::SOURCE_REVIEW_ERR_CAPACITY);
 
     mutable path_buffer: [u8; 96];
-    let review_document_name: |change_decisions_render|::FormatPathOutcome = |transaction|::tx_format_review_document_name(
-        "linux_x86_64",
-        @mutable path_buffer[..]
-    );
+    let review_document_name: |decisions_render|::FormatPathOutcome = |transaction|::tx_format_review_document_name("linux_x86_64", @mutable path_buffer[..]);
     require_true(review_document_name.ok && |review_rendering|::bytes_eq(@path_buffer[0u64..review_document_name.written], "review-linux_x86_64.txt"));
-    let state_document_path: |change_decisions_render|::FormatPathOutcome = |transaction|::tx_format_state_document_path(
+    let state_document_path: |decisions_render|::FormatPathOutcome = |transaction|::tx_format_state_document_path(
         "/proj",
         "review-linux_x86_64.txt",
         @mutable path_buffer[..]
@@ -416,11 +432,11 @@ public machine test_wired_transaction_subpackages()
     require_true(|transaction|::tx_discard_review_report(false).length > 0u64 && |transaction|::tx_discard_review_report(true).length > 0u64);
 
     let decisions_pool: @[u8] = "linux_x86_64";
-    let empty_audits: [|change_decisions_render|::AuditPackageEntry; 0] = [];
-    let decision_targets: [|change_decisions_render|::ChangeDecisionTargetRow; 1] = [|change_decisions_render|::ChangeDecisionTargetRow { target_name_offset: 0u64, target_name_length: 12u64, rendered_bytes: 50u64, disk_present: true, disk_bytes: 50u64, recovery_outcome: |change_decisions_render|::CD_RECOVER_ALL_ACCEPTED, source_package_count: 2u64,.. }];
+    let empty_audits: [|decisions_render|::AuditPackageEntry; 0] = [];
+    let decision_targets: [|decisions_render|::ChangeDecisionTargetRow; 1] = [|decisions_render|::ChangeDecisionTargetRow { target_name_offset: 0u64, target_name_length: 12u64, rendered_bytes: 50u64, disk_present: true, disk_bytes: 50u64, recovery_outcome: |decisions_render|::CD_RECOVER_ALL_ACCEPTED, source_package_count: 2u64,.. }];
     mutable decisions_report: [u8; 256];
     mutable decisions_error: [u8; 128];
-    let decisions_ok: |change_decisions_render|::ChangeDecisionsReportOutcome = |transaction|::tx_assemble_change_decisions_report(
+    let decisions_ok: |decisions_render|::ChangeDecisionsReportOutcome = |transaction|::tx_assemble_change_decisions_report(
         @decision_targets[..],
         @empty_audits[..],
         decisions_pool,
@@ -430,8 +446,8 @@ public machine test_wired_transaction_subpackages()
         @mutable decisions_report[..],
         @mutable decisions_error[..]
     );
-    require_true(decisions_ok.status == |change_decisions_render|::CD_OK && !decisions_ok.blocked && decisions_ok.resolutions_count == 1u64 && decisions_ok.reads_count == 1u64);
-    let decisions_over_limit: |change_decisions_render|::ChangeDecisionsReportOutcome = |transaction|::tx_assemble_change_decisions_report(
+    require_true(decisions_ok.status == |decisions_render|::CD_OK && !decisions_ok.blocked && decisions_ok.resolutions_count == 1u64 && decisions_ok.reads_count == 1u64);
+    let decisions_over_limit: |decisions_render|::ChangeDecisionsReportOutcome = |transaction|::tx_assemble_change_decisions_report(
         @decision_targets[..],
         @empty_audits[..],
         decisions_pool,
@@ -441,7 +457,7 @@ public machine test_wired_transaction_subpackages()
         @mutable decisions_report[..],
         @mutable decisions_error[..]
     );
-    require_true(decisions_over_limit.status == |change_decisions_render|::CD_ERR_BYTE_LIMIT && decisions_over_limit.error_written > 0u64);
+    require_true(decisions_over_limit.status == |decisions_render|::CD_ERR_BYTE_LIMIT && decisions_over_limit.error_written > 0u64);
 }
 
 public machine test_proposal_encode_golden_and_positive_cases()
@@ -449,30 +465,29 @@ public machine test_proposal_encode_golden_and_positive_cases()
     crashes? Trap
 {
     // 1. Bit-exact golden vector matching Rust `proposal.rs::tests::a_proposal_keeps_its_canonical_bytes_and_framing_refusals`.
-    let header: |proposal_encode|::ProposalEncodeHeader = make_proposal_header(|proposal_encode|::COMMAND_UPDATE, 1u8, true, 4u8, 2u8, true, false, false);
-    let targets: [u64; 1] = [|proposal_encode|::TARGET_ID_CROSS_PLATFORM_CLI];
+    let header: |encode|::ProposalEncodeHeader = make_proposal_header(|encode|::COMMAND_UPDATE, 1u8, true, 4u8, 2u8, true, false, false);
+    let targets: [u64; 1] = [|encode|::TARGET_ID_CROSS_PLATFORM_CLI];
     let refresh_keys: [[u8; 32]; 1] = [make_digest_32(7u8)];
-    let empty_inputs: [|proposal_encode|::ProposalBuildInput; 0] = [];
+    let empty_inputs: [|encode|::ProposalBuildInput; 0] = [];
     let request_description_pool: @[u8] = "one restricted Build action";
-    let build_requests: [|proposal_encode|::ProposalBuildRequest; 1] = [|proposal_encode|::ProposalBuildRequest { key: make_digest_32(3u8), description: |record_views|::FieldSpan { offset: 0u64, length: request_description_pool.length } }];
-    mutable prefix_stack: [|record_views|::FieldSpan; 8];
+    let build_requests: [|encode|::ProposalBuildRequest; 1] = [|encode|::ProposalBuildRequest { key: make_digest_32(3u8), description: |record_views|::FieldSpan { offset: 0u64, length: request_description_pool.length } }];
+    let proposed_build: @[u8] = "machine build(builder: @mutable Build) {}";
     mutable encoded: [u8; 2048];
-    let golden_outcome: |proposal_encode|::ProposalEncodeOutcome = |transaction|::tx_encode_proposal_with_scratch(
+    let golden_outcome: |encode|::ProposalEncodeOutcome = encode_proposal_into(
         @header,
         @targets[..],
         @refresh_keys[..],
         @empty_inputs[..],
         "",
-        "machine build(builder: @mutable Build) {}",
+        proposed_build,
         @build_requests[..],
         request_description_pool,
         "",
-        @mutable prefix_stack[..],
         @mutable encoded[..]
     );
     let expected_golden: @[u8] = "omega-package-proposal 3\nkind update\nbefore-build 0101010101010101010101010101010101010101010101010101010101010101\nbefore-lock 0404040404040404040404040404040404040404040404040404040404040404\noriginal-content 0202020202020202020202020202020202020202020202020202020202020202\ntargets 1\ntarget omega.target-profile.v1:cross_platform_cli\nrefresh selected\nrefresh-count 1\nrefresh-key 0707070707070707070707070707070707070707070707070707070707070707\nbuild-inputs absent\nproposed-build 41\nmachine build(builder: @mutable Build) {}\nbuild-requests 1\nbuild-request 0303030303030303030303030303030303030303030303030303030303030303\ndescription 27\none restricted Build action\nsource 0\n\nend\n";
-    require_true(golden_outcome.ok && golden_outcome.error in |proposal_encode|::ProposalEncodeError::None);
-    require_true(golden_outcome.written == expected_golden.length && golden_outcome.written <= encoded.length);
+    require_true(golden_outcome.ok && golden_outcome.error in |encode|::ProposalEncodeError::None && golden_outcome.written == expected_golden.length
+        && golden_outcome.written <= encoded.length);
     require_true(|review_rendering|::bytes_eq(@encoded[0u64..golden_outcome.written], expected_golden));
 
     // 1b. Undersized output buffer (1 byte short) returns BufferTooSmall without mutating sentinel bytes.
@@ -481,34 +496,32 @@ public machine test_proposal_encode_golden_and_positive_cases()
     mutable short_encoded: [u8; 2048];
     short_encoded[0u64] = 0xA5u8;
     short_encoded[golden_length - 2u64] = 0x5Au8;
-    let short_outcome: |proposal_encode|::ProposalEncodeOutcome = |transaction|::tx_encode_proposal_with_scratch(
+    let short_outcome: |encode|::ProposalEncodeOutcome = encode_proposal_into(
         @header,
         @targets[..],
         @refresh_keys[..],
         @empty_inputs[..],
         "",
-        "machine build(builder: @mutable Build) {}",
+        proposed_build,
         @build_requests[..],
         request_description_pool,
         "",
-        @mutable prefix_stack[..],
         @mutable short_encoded[0u64..golden_length - 1u64]
     );
-    require_true(!short_outcome.ok && short_outcome.error in |proposal_encode|::ProposalEncodeError::BufferTooSmall && short_outcome.written == 0u64);
-    require_true(short_encoded[0u64] == 0xA5u8 && short_encoded[golden_length - 2u64] == 0x5Au8);
+    require_true(!short_outcome.ok && short_outcome.error in |encode|::ProposalEncodeError::BufferTooSmall && short_outcome.written == 0u64 && short_encoded[0u64] == 0xA5u8
+        && short_encoded[golden_length - 2u64] == 0x5Au8);
 
     // 1c. Exact-fit output buffer succeeds bit-identically.
-    let exact_outcome: |proposal_encode|::ProposalEncodeOutcome = |transaction|::tx_encode_proposal_with_scratch(
+    let exact_outcome: |encode|::ProposalEncodeOutcome = encode_proposal_into(
         @header,
         @targets[..],
         @refresh_keys[..],
         @empty_inputs[..],
         "",
-        "machine build(builder: @mutable Build) {}",
+        proposed_build,
         @build_requests[..],
         request_description_pool,
         "",
-        @mutable prefix_stack[..],
         @mutable short_encoded[0u64..golden_length]
     );
     require_true(exact_outcome.ok && exact_outcome.written == golden_length && |review_rendering|::bytes_eq(
@@ -517,31 +530,22 @@ public machine test_proposal_encode_golden_and_positive_cases()
     ));
 
     // 2. Install proposal with `before-lock absent`, `refresh all`, multi-target, and `build-inputs present`.
-    let install_header: |proposal_encode|::ProposalEncodeHeader = make_proposal_header(
-        |proposal_encode|::COMMAND_INSTALL,
-        10u8,
-        false,
-        0u8,
-        11u8,
-        false,
-        true,
-        false
-    );
+    let install_header: |encode|::ProposalEncodeHeader = make_proposal_header(|encode|::COMMAND_INSTALL, 10u8, false, 0u8, 11u8, false, true, false);
     let multi_targets: [u64; 2] = [
-        |proposal_encode|::TARGET_ID_LINUX_ARM64,
-        |proposal_encode|::TARGET_ID_LINUX_X86_64
+        |encode|::TARGET_ID_LINUX_ARM64,
+        |encode|::TARGET_ID_LINUX_X86_64
     ];
-    let build_inputs: [|proposal_encode|::ProposalBuildInput; 2] = [
-        |proposal_encode|::ProposalBuildInput {
+    let build_inputs: [|encode|::ProposalBuildInput; 2] = [
+        |encode|::ProposalBuildInput {
             is_required: true,
             path: |record_views|::FieldSpan { offset: 0u64, length: 15u64 }
         },
-        |proposal_encode|::ProposalBuildInput {
+        |encode|::ProposalBuildInput {
             is_required: false,
             path: |record_views|::FieldSpan { offset: 15u64, length: 19u64 }
         }
     ];
-    let install_outcome: |proposal_encode|::ProposalEncodeOutcome = |transaction|::tx_encode_proposal_with_scratch(
+    let install_outcome: |encode|::ProposalEncodeOutcome = encode_proposal_into(
         @install_header,
         @multi_targets[..],
         @refresh_keys[0u64..0u64],
@@ -551,25 +555,15 @@ public machine test_proposal_encode_golden_and_positive_cases()
         @build_requests[..],
         request_description_pool,
         "",
-        @mutable prefix_stack[..],
         @mutable encoded[..]
     );
     require_true(install_outcome.ok && install_outcome.written > 0u64 && install_outcome.written <= encoded.length);
 
     // 3. Resolved proposal carrying `omega-source-closure 8` with empty selected refresh and matching first target.
-    let resolved_header: |proposal_encode|::ProposalEncodeHeader = make_proposal_header(
-        |proposal_encode|::COMMAND_INSTALL,
-        12u8,
-        false,
-        0u8,
-        13u8,
-        true,
-        false,
-        true
-    );
-    let linux_targets: [u64; 1] = [|proposal_encode|::TARGET_ID_LINUX_X86_64];
+    let resolved_header: |encode|::ProposalEncodeHeader = make_proposal_header(|encode|::COMMAND_INSTALL, 12u8, false, 0u8, 13u8, true, false, true);
+    let linux_targets: [u64; 1] = [|encode|::TARGET_ID_LINUX_X86_64];
     let closure_text: @[u8] = minimal_resolved_source_closure_linux_x86_64();
-    let resolved_outcome: |proposal_encode|::ProposalEncodeOutcome = |transaction|::tx_encode_proposal_with_scratch(
+    let resolved_outcome: |encode|::ProposalEncodeOutcome = encode_proposal_into(
         @resolved_header,
         @linux_targets[..],
         @refresh_keys[0u64..0u64],
@@ -579,7 +573,6 @@ public machine test_proposal_encode_golden_and_positive_cases()
         @build_requests[0u64..0u64],
         "",
         closure_text,
-        @mutable prefix_stack[..],
         @mutable encoded[..]
     );
     require_true(resolved_outcome.ok && resolved_outcome.written > closure_text.length && resolved_outcome.written <= encoded.length);
@@ -589,35 +582,28 @@ public machine test_proposal_encode_negative_twins()
     satisfies TransactionPrimitivesTests::run
     crashes? Trap
 {
-    let base_header: |proposal_encode|::ProposalEncodeHeader = make_proposal_header(
-        |proposal_encode|::COMMAND_UPDATE,
-        1u8,
-        false,
-        0u8,
-        2u8,
-        false,
-        false,
-        false
-    );
-    let valid_targets: [u64; 1] = [|proposal_encode|::TARGET_ID_LINUX_X86_64];
+    let base_header: |encode|::ProposalEncodeHeader = make_proposal_header(|encode|::COMMAND_UPDATE, 1u8, false, 0u8, 2u8, false, false, false);
+    let valid_targets: [u64; 1] = [|encode|::TARGET_ID_LINUX_X86_64];
     let reversed_targets: [u64; 2] = [
-        |proposal_encode|::TARGET_ID_LINUX_X86_64,
-        |proposal_encode|::TARGET_ID_LINUX_ARM64
+        |encode|::TARGET_ID_LINUX_X86_64,
+        |encode|::TARGET_ID_LINUX_ARM64
     ];
     let unknown_targets: [u64; 1] = [99u64];
-    let arm_targets: [u64; 1] = [|proposal_encode|::TARGET_ID_LINUX_ARM64];
+    let arm_targets: [u64; 1] = [|encode|::TARGET_ID_LINUX_ARM64];
     let reversed_refresh_keys: [[u8; 32]; 2] = [make_digest_32(8u8), make_digest_32(7u8)];
-    let empty_inputs: [|proposal_encode|::ProposalBuildInput; 0] = [];
-    let request_description_pool: @[u8] = "action";
-    let one_request: [|proposal_encode|::ProposalBuildRequest; 1] = [|proposal_encode|::ProposalBuildRequest { key: make_digest_32(5u8), description: |record_views|::FieldSpan { offset: 0u64, length: request_description_pool.length } }];
-    let duplicate_requests: [|proposal_encode|::ProposalBuildRequest; 2] = [one_request[0u64], one_request[0u64]];
+    let empty_refresh: @[[u8; 32]] = @reversed_refresh_keys[0u64..0u64];
+    let empty_inputs: [|encode|::ProposalBuildInput; 0] = [];
+    let request_pool: @[u8] = "action";
+    let one_request: [|encode|::ProposalBuildRequest; 1] = [|encode|::ProposalBuildRequest { key: make_digest_32(5u8), description: |record_views|::FieldSpan { offset: 0u64, length: request_pool.length } }];
+    let empty_requests: @[|encode|::ProposalBuildRequest] = @one_request[0u64..0u64];
+    let duplicate_requests: [|encode|::ProposalBuildRequest; 2] = [one_request[0u64], one_request[0u64]];
     let nested_pool: @[u8] = "assetsassets/logo.png";
-    let nested_inputs: [|proposal_encode|::ProposalBuildInput; 2] = [
-        |proposal_encode|::ProposalBuildInput {
+    let nested_inputs: [|encode|::ProposalBuildInput; 2] = [
+        |encode|::ProposalBuildInput {
             is_required: true,
             path: |record_views|::FieldSpan { offset: 0u64, length: 6u64 }
         },
-        |proposal_encode|::ProposalBuildInput {
+        |encode|::ProposalBuildInput {
             is_required: true,
             path: |record_views|::FieldSpan { offset: 6u64, length: 15u64 }
         }
@@ -629,82 +615,66 @@ public machine test_proposal_encode_negative_twins()
     require_true(check_encode_error(
         @base_header,
         @valid_targets[0u64..0u64],
-        @reversed_refresh_keys[0u64..0u64],
+        empty_refresh,
         @empty_inputs[..],
         "",
-        "build",
         @one_request[..],
-        request_description_pool,
+        request_pool,
         "",
         @mutable encoded[..]
-    ) in |proposal_encode|::ProposalEncodeError::EmptyTargets);
+    ) in |encode|::ProposalEncodeError::EmptyTargets);
     require_true(check_encode_error(
         @base_header,
         @reversed_targets[..],
-        @reversed_refresh_keys[0u64..0u64],
+        empty_refresh,
         @empty_inputs[..],
         "",
-        "build",
         @one_request[..],
-        request_description_pool,
+        request_pool,
         "",
         @mutable encoded[..]
-    ) in |proposal_encode|::ProposalEncodeError::TargetOrder);
+    ) in |encode|::ProposalEncodeError::TargetOrder);
     require_true(check_encode_error(
         @base_header,
         @unknown_targets[..],
-        @reversed_refresh_keys[0u64..0u64],
+        empty_refresh,
         @empty_inputs[..],
         "",
-        "build",
         @one_request[..],
-        request_description_pool,
+        request_pool,
         "",
         @mutable encoded[..]
-    ) in |proposal_encode|::ProposalEncodeError::UnknownTarget);
-    require_true(check_encode_error(
-        @base_header,
-        @valid_targets[..],
-        @reversed_refresh_keys[0u64..0u64],
-        @empty_inputs[..],
-        "",
-        "build",
-        @one_request[0u64..0u64],
-        "",
-        "",
-        @mutable encoded[..]
-    ) in |proposal_encode|::ProposalEncodeError::EmptyProposal);
+    ) in |encode|::ProposalEncodeError::UnknownTarget);
+    require_true(check_encode_error(@base_header, @valid_targets[..], empty_refresh, @empty_inputs[..], "", empty_requests, "", "", @mutable encoded[..]) in |encode|::ProposalEncodeError::EmptyProposal);
 
-    mutable resolved_header: |proposal_encode|::ProposalEncodeHeader = base_header;
+    mutable resolved_header: |encode|::ProposalEncodeHeader = base_header;
     resolved_header.has_source = true;
     require_true(check_encode_error(
         @resolved_header,
         @valid_targets[..],
-        @reversed_refresh_keys[0u64..0u64],
+        empty_refresh,
         @empty_inputs[..],
         "",
-        "build",
-        @one_request[0u64..0u64],
+        empty_requests,
         "",
         closure_text,
         @mutable encoded[..]
-    ) in |proposal_encode|::ProposalEncodeError::ResolvedRefreshMismatch);
+    ) in |encode|::ProposalEncodeError::ResolvedRefreshMismatch);
 
     resolved_header.has_refresh_selection = true;
     require_true(check_encode_error(
         @resolved_header,
         @arm_targets[..],
-        @reversed_refresh_keys[0u64..0u64],
+        empty_refresh,
         @empty_inputs[..],
         "",
-        "build",
-        @one_request[0u64..0u64],
+        empty_requests,
         "",
         closure_text,
         @mutable encoded[..]
-    ) in |proposal_encode|::ProposalEncodeError::SourceTargetMismatch);
+    ) in |encode|::ProposalEncodeError::SourceTargetMismatch);
 
-    mutable selected_refresh_header: |proposal_encode|::ProposalEncodeHeader = base_header;
+    mutable selected_refresh_header: |encode|::ProposalEncodeHeader = base_header;
     selected_refresh_header.has_refresh_selection = true;
     require_true(check_encode_error(
         @selected_refresh_header,
@@ -712,135 +682,129 @@ public machine test_proposal_encode_negative_twins()
         @reversed_refresh_keys[..],
         @empty_inputs[..],
         "",
-        "build",
         @one_request[..],
-        request_description_pool,
+        request_pool,
         "",
         @mutable encoded[..]
-    ) in |proposal_encode|::ProposalEncodeError::RefreshOrder);
+    ) in |encode|::ProposalEncodeError::RefreshOrder);
     require_true(check_encode_error(
         @base_header,
         @valid_targets[..],
-        @reversed_refresh_keys[0u64..0u64],
+        empty_refresh,
         @empty_inputs[..],
         "",
-        "build",
         @duplicate_requests[..],
-        request_description_pool,
+        request_pool,
         "",
         @mutable encoded[..]
-    ) in |proposal_encode|::ProposalEncodeError::BuildRequestOrder);
+    ) in |encode|::ProposalEncodeError::BuildRequestOrder);
 
-    mutable with_inputs_header: |proposal_encode|::ProposalEncodeHeader = base_header;
+    mutable with_inputs_header: |encode|::ProposalEncodeHeader = base_header;
     with_inputs_header.has_build_inputs = true;
     require_true(check_encode_error(
         @with_inputs_header,
         @valid_targets[..],
-        @reversed_refresh_keys[0u64..0u64],
+        empty_refresh,
         @nested_inputs[..],
         nested_pool,
-        "build",
         @one_request[..],
-        request_description_pool,
+        request_pool,
         "",
         @mutable encoded[..]
-    ) in |proposal_encode|::ProposalEncodeError::NestedBuildInputPath);
+    ) in |encode|::ProposalEncodeError::NestedBuildInputPath);
 
     // Matching the resolved source target still leaves the Build rows to check.
     require_true(check_encode_error(
         @resolved_header,
         @valid_targets[..],
-        @reversed_refresh_keys[0u64..0u64],
+        empty_refresh,
         @empty_inputs[..],
         "",
-        "build",
         @duplicate_requests[..],
-        request_description_pool,
+        request_pool,
         closure_text,
         @mutable encoded[..]
-    ) in |proposal_encode|::ProposalEncodeError::BuildRequestOrder);
+    ) in |encode|::ProposalEncodeError::BuildRequestOrder);
     resolved_header.has_build_inputs = true;
     require_true(check_encode_error(
         @resolved_header,
         @valid_targets[..],
-        @reversed_refresh_keys[0u64..0u64],
+        empty_refresh,
         @nested_inputs[..],
         nested_pool,
-        "build",
         @duplicate_requests[..],
-        request_description_pool,
+        request_pool,
         closure_text,
         @mutable encoded[..]
-    ) in |proposal_encode|::ProposalEncodeError::NestedBuildInputPath);
+    ) in |encode|::ProposalEncodeError::NestedBuildInputPath);
 
     require_true(check_encode_error(
         @base_header,
         @valid_targets[..],
-        @reversed_refresh_keys[0u64..0u64],
+        empty_refresh,
         @empty_inputs[..],
         "",
-        "build",
         @one_request[..],
-        request_description_pool,
+        request_pool,
         "",
         @mutable tiny_buffer[..]
-    ) in |proposal_encode|::ProposalEncodeError::BufferTooSmall);
-    require_true(|proposal_encode|::encode_error_message(|proposal_encode|::ProposalEncodeError::EmptyTargets).length > 0u64);
+    ) in |encode|::ProposalEncodeError::BufferTooSmall);
+    require_true(|encode|::encode_error_message(|encode|::ProposalEncodeError::EmptyTargets).length > 0u64);
 }
 
 public machine test_command_lifecycle_admission_and_target_merge()
     satisfies TransactionPrimitivesTests::run
     crashes? Trap
 {
-    let base_admission: |command_lifecycle|::CommandAdmissionInput = |command_lifecycle|::CommandAdmissionInput {
-        command: |command_lifecycle|::CMD_RESUME_UPDATE,
-        recovered_kind: |command_lifecycle|::KIND_UPDATE,
+    let base_admission: |lifecycle|::CommandAdmissionInput = |lifecycle|::CommandAdmissionInput {
+        command: |lifecycle|::CMD_RESUME_UPDATE,
+        recovered_kind: |lifecycle|::KIND_UPDATE,
         has_pending_proposal: true,
-        pending_proposal_kind: |command_lifecycle|::KIND_UPDATE,
+        pending_proposal_kind: |lifecycle|::KIND_UPDATE,
         ..
     };
-    require_true(|transaction|::tx_admit_package_command(@base_admission) == |command_lifecycle|::ADMIT_REVIEW);
+    require_true(|transaction|::tx_admit_package_command(@base_admission) == |lifecycle|::ADMIT_REVIEW);
 
-    mutable recovered_admission: |command_lifecycle|::CommandAdmissionInput = base_admission;
+    mutable recovered_admission: |lifecycle|::CommandAdmissionInput = base_admission;
     recovered_admission.has_recovered_publication = true;
-    require_true(|transaction|::tx_admit_package_command(@recovered_admission) == |command_lifecycle|::ADMIT_PUBLISHED_RECOVERED);
-    recovered_admission.recovered_kind = |command_lifecycle|::KIND_INSTALL;
-    require_true(|transaction|::tx_admit_package_command(@recovered_admission) == |command_lifecycle|::ADMIT_ERR_RECOVERED_OTHER_COMMAND);
+    require_true(|transaction|::tx_admit_package_command(@recovered_admission) == |lifecycle|::ADMIT_PUBLISHED_RECOVERED);
+    recovered_admission.recovered_kind = |lifecycle|::KIND_INSTALL;
+    require_true(|transaction|::tx_admit_package_command(@recovered_admission) == |lifecycle|::ADMIT_ERR_RECOVERED_OTHER_COMMAND);
 
-    mutable invalid_admission: |command_lifecycle|::CommandAdmissionInput = base_admission;
+    mutable invalid_admission: |lifecycle|::CommandAdmissionInput = base_admission;
     invalid_admission.has_build_inputs = true;
-    require_true(|transaction|::tx_admit_package_command(@invalid_admission) == |command_lifecycle|::ADMIT_ERR_BUILD_INPUTS_DISALLOWED);
+    require_true(|transaction|::tx_admit_package_command(@invalid_admission) == |lifecycle|::ADMIT_ERR_BUILD_INPUTS_DISALLOWED);
     invalid_admission.has_build_inputs = false;
     invalid_admission.requested_target_count = 1u64;
-    require_true(|transaction|::tx_admit_package_command(@invalid_admission) == |command_lifecycle|::ADMIT_ERR_RESUME_TARGETS_DISALLOWED);
+    require_true(|transaction|::tx_admit_package_command(@invalid_admission) == |lifecycle|::ADMIT_ERR_RESUME_TARGETS_DISALLOWED);
     invalid_admission.requested_target_count = 0u64;
     invalid_admission.has_pending_proposal = false;
-    require_true(|transaction|::tx_admit_package_command(@invalid_admission) == |command_lifecycle|::ADMIT_ERR_NO_PENDING_REVIEW);
+    require_true(|transaction|::tx_admit_package_command(@invalid_admission) == |lifecycle|::ADMIT_ERR_NO_PENDING_REVIEW);
     invalid_admission.has_pending_proposal = true;
-    invalid_admission.pending_proposal_kind = |command_lifecycle|::KIND_INSTALL;
-    require_true(|transaction|::tx_admit_package_command(@invalid_admission) == |command_lifecycle|::ADMIT_ERR_PENDING_OTHER_COMMAND);
-    invalid_admission.pending_proposal_kind = |command_lifecycle|::KIND_UPDATE;
+    invalid_admission.pending_proposal_kind = |lifecycle|::KIND_INSTALL;
+    require_true(|transaction|::tx_admit_package_command(@invalid_admission) == |lifecycle|::ADMIT_ERR_PENDING_OTHER_COMMAND);
+    invalid_admission.pending_proposal_kind = |lifecycle|::KIND_UPDATE;
     invalid_admission.before_build_changed = true;
-    require_true(|transaction|::tx_admit_package_command(@invalid_admission) == |command_lifecycle|::ADMIT_ERR_PROJECT_FILES_CHANGED);
+    require_true(|transaction|::tx_admit_package_command(@invalid_admission) == |lifecycle|::ADMIT_ERR_PROJECT_FILES_CHANGED);
     invalid_admission.before_build_changed = false;
     invalid_admission.original_content_changed = true;
-    require_true(|transaction|::tx_admit_package_command(@invalid_admission) == |command_lifecycle|::ADMIT_ERR_PROJECT_SOURCE_CHANGED);
+    require_true(|transaction|::tx_admit_package_command(@invalid_admission) == |lifecycle|::ADMIT_ERR_PROJECT_SOURCE_CHANGED);
     invalid_admission.original_content_changed = false;
-    invalid_admission.command = |command_lifecycle|::CMD_INSTALL;
-    require_true(|transaction|::tx_admit_package_command(@invalid_admission) == |command_lifecycle|::ADMIT_ERR_PENDING_REVIEW_EXISTS);
-    invalid_admission.command = |command_lifecycle|::CMD_DISCARD_REVIEW;
-    require_true(|transaction|::tx_admit_package_command(@invalid_admission) == |command_lifecycle|::ADMIT_ERR_DISCARD_NO_REVIEW);
+    invalid_admission.command = |lifecycle|::CMD_INSTALL;
+    require_true(|transaction|::tx_admit_package_command(@invalid_admission) == |lifecycle|::ADMIT_ERR_PENDING_REVIEW_EXISTS);
+    invalid_admission.command = |lifecycle|::CMD_DISCARD_REVIEW;
+    require_true(|transaction|::tx_admit_package_command(@invalid_admission) == |lifecycle|::ADMIT_ERR_DISCARD_NO_REVIEW);
 
     // Target-set merge positive and negative twins.
     let requested: [u64; 2] = [15u64, 3u64];
     let accepted: [u64; 2] = [4u64, 15u64];
     let duplicate_targets: [u64; 2] = [4u64, 4u64];
-    let unsorted_accepted_targets: [u64; 2] = [15u64, 4u64];
+    let unsorted_accepted: [u64; 2] = [15u64, 4u64];
     mutable sorted_requested: [u64; 4];
     mutable output_targets: [u64; 4];
     mutable tiny_targets: [u64; 2];
 
-    let merged_outcome: |command_lifecycle|::TargetResolveOutcome = |transaction|::tx_resolve_command_targets(
+    let merged_outcome: |lifecycle|::TargetResolveOutcome = |transaction|::tx_resolve_command_targets(
         @requested[..],
         @accepted[..],
         true,
@@ -848,9 +812,9 @@ public machine test_command_lifecycle_admission_and_target_merge()
         @mutable sorted_requested[..],
         @mutable output_targets[..]
     );
-    require_true(merged_outcome.status == |command_lifecycle|::TARGET_RESOLVE_OK && merged_outcome.count == 3u64 && output_targets[0u64] == 3u64
-        && output_targets[1u64] == 4u64 && output_targets[2u64] == 15u64);
-    let host_outcome: |command_lifecycle|::TargetResolveOutcome = |transaction|::tx_resolve_command_targets(
+    require_true(merged_outcome.status == |lifecycle|::TARGET_RESOLVE_OK && merged_outcome.count == 3u64 && output_targets[0u64] == 3u64 && output_targets[1u64] == 4u64
+        && output_targets[2u64] == 15u64);
+    let host_outcome: |lifecycle|::TargetResolveOutcome = |transaction|::tx_resolve_command_targets(
         @requested[0u64..0u64],
         @accepted[0u64..0u64],
         true,
@@ -858,7 +822,7 @@ public machine test_command_lifecycle_admission_and_target_merge()
         @mutable sorted_requested[..],
         @mutable output_targets[..]
     );
-    require_true(host_outcome.status == |command_lifecycle|::TARGET_RESOLVE_OK && host_outcome.count == 1u64 && output_targets[0u64] == 6u64);
+    require_true(host_outcome.status == |lifecycle|::TARGET_RESOLVE_OK && host_outcome.count == 1u64 && output_targets[0u64] == 6u64);
     require_true(|transaction|::tx_resolve_command_targets(
         @requested[0u64..0u64],
         @accepted[0u64..0u64],
@@ -866,7 +830,7 @@ public machine test_command_lifecycle_admission_and_target_merge()
         0u64,
         @mutable sorted_requested[..],
         @mutable output_targets[..]
-    ).status == |command_lifecycle|::TARGET_RESOLVE_ERR_NO_HOST_PROFILE);
+    ).status == |lifecycle|::TARGET_RESOLVE_ERR_NO_HOST_PROFILE);
     require_true(|transaction|::tx_resolve_command_targets(
         @duplicate_targets[..],
         @accepted[0u64..0u64],
@@ -874,26 +838,26 @@ public machine test_command_lifecycle_admission_and_target_merge()
         4u64,
         @mutable sorted_requested[..],
         @mutable output_targets[..]
-    ).status == |command_lifecycle|::TARGET_RESOLVE_ERR_DUPLICATE);
+    ).status == |lifecycle|::TARGET_RESOLVE_ERR_DUPLICATE);
     require_true(|transaction|::tx_resolve_command_targets(
         @requested[..],
-        @unsorted_accepted_targets[..],
+        @unsorted_accepted[..],
         true,
         4u64,
         @mutable sorted_requested[..],
         @mutable output_targets[..]
-    ).status == |command_lifecycle|::TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED);
-    require_true(|transaction|::tx_resolve_command_targets(@requested[..], @accepted[..], true, 4u64, @mutable sorted_requested[..], @mutable tiny_targets[..]).status == |command_lifecycle|::TARGET_RESOLVE_ERR_CAPACITY);
+    ).status == |lifecycle|::TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED);
+    require_true(|transaction|::tx_resolve_command_targets(@requested[..], @accepted[..], true, 4u64, @mutable sorted_requested[..], @mutable tiny_targets[..]).status == |lifecycle|::TARGET_RESOLVE_ERR_CAPACITY);
 
     // Review receipts and footer negative twins.
     let expected_targets: [u64; 2] = [3u64, 4u64];
     let swapped_targets: [u64; 2] = [4u64, 3u64];
-    let receipts: [|command_lifecycle|::CompletionReviewReceipt; 2] = [
-        |command_lifecycle|::CompletionReviewReceipt { identity_token: 42u64, target_id: 3u64 },
-        |command_lifecycle|::CompletionReviewReceipt { identity_token: 42u64, target_id: 4u64 }
+    let receipts: [|lifecycle|::CompletionReviewReceipt; 2] = [
+        |lifecycle|::CompletionReviewReceipt { identity_token: 42u64, target_id: 3u64 },
+        |lifecycle|::CompletionReviewReceipt { identity_token: 42u64, target_id: 4u64 }
     ];
-    require_true(|transaction|::tx_validate_completion_reviews(@receipts[0u64..1u64], @expected_targets[..], 42u64) == |command_lifecycle|::COMPLETE_REVIEWS_ERR_COUNT_MISMATCH);
-    require_true(|transaction|::tx_validate_completion_reviews(@receipts[..], @swapped_targets[..], 42u64) == |command_lifecycle|::COMPLETE_REVIEWS_ERR_WRONG_TARGET);
+    require_true(|transaction|::tx_validate_completion_reviews(@receipts[0u64..1u64], @expected_targets[..], 42u64) == |lifecycle|::COMPLETE_REVIEWS_ERR_COUNT_MISMATCH);
+    require_true(|transaction|::tx_validate_completion_reviews(@receipts[..], @swapped_targets[..], 42u64) == |lifecycle|::COMPLETE_REVIEWS_ERR_WRONG_TARGET);
     mutable tiny_footer: [u8; 16];
     require_true(!|transaction|::tx_format_published_footer(5u64, 2u64, @mutable tiny_footer[..]).ok);
 }
@@ -906,17 +870,17 @@ public machine test_unified_transaction_direct_entrypoints()
     let duplicate_keys: [u64; 3] = [1u64, 5u64, 5u64];
     require_true(|transaction|::tx_validate_strictly_increasing_keys(@ascending_keys[..], 3u64));
     require_true(!|transaction|::tx_validate_strictly_increasing_keys(@duplicate_keys[..], 3u64));
-    require_true(|transaction|::tx_validate_targets(@ascending_keys[..], 3u64, 1u64) in |proposal_validation|::TargetValidationStatus::Valid);
-    require_true(|transaction|::tx_validate_targets(@ascending_keys[..], 3u64, 99u64) in |proposal_validation|::TargetValidationStatus::SourceTargetMismatch);
+    require_true(|transaction|::tx_validate_targets(@ascending_keys[..], 3u64, 1u64) in |validation|::TargetValidationStatus::Valid);
+    require_true(|transaction|::tx_validate_targets(@ascending_keys[..], 3u64, 99u64) in |validation|::TargetValidationStatus::SourceTargetMismatch);
 
-    let edges: [|planning_selection|::DepEdgeRow; 0] = [];
-    let packages: [|planning_selection|::PackageNodeRow; 1] = [|planning_selection|::PackageNodeRow { pkg_id: 1u64, name_id: 10u32 }];
+    let edges: [|selection|::DepEdgeRow; 0] = [];
+    let packages: [|selection|::PackageNodeRow; 1] = [|selection|::PackageNodeRow { pkg_id: 1u64, name_id: 10u32 }];
     let empty_query: [u32; 0] = [];
     let missing_query: [u32; 1] = [99u32];
     mutable scratch: [u64; 4];
     mutable selected: [u64; 4];
-    require_true(|transaction|::tx_select_packages(1u64, @edges[..], @packages[..], @empty_query[..], 0u64, @mutable scratch[..], @mutable selected[..]).status in |planning_selection|::SelectionStatus::Ok);
-    require_true(!(|transaction|::tx_select_packages(1u64, @edges[..], @packages[..], @missing_query[..], 1u64, @mutable scratch[..], @mutable selected[..]).status in |planning_selection|::SelectionStatus::Ok));
+    require_true(|transaction|::tx_select_packages(1u64, @edges[..], @packages[..], @empty_query[..], 0u64, @mutable scratch[..], @mutable selected[..]).status in |selection|::SelectionStatus::Ok);
+    require_true(!(|transaction|::tx_select_packages(1u64, @edges[..], @packages[..], @missing_query[..], 1u64, @mutable scratch[..], @mutable selected[..]).status in |selection|::SelectionStatus::Ok));
 }
 
 public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
@@ -924,27 +888,27 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
     crashes? Trap
 {
     // 1. 270 prefix-sharing build inputs ("a", "a-", "a--", ..., len 270) reach prefix-stack depth 270 > 256.
-    //    '-' (45) < '/' (47) keeps every prior path live on the stack simultaneously.
     mutable path_pool: [u8; 272];
     fill_prefix_chain_pool(@mutable path_pool[..], 0u64);
-    mutable inputs_270: [|proposal_encode|::ProposalBuildInput; 270];
+    mutable inputs_270: [|encode|::ProposalBuildInput; 270];
     fill_prefix_chain_inputs(@mutable inputs_270[..], 0u64);
 
-    let header: |proposal_encode|::ProposalEncodeHeader = make_proposal_header(|proposal_encode|::COMMAND_UPDATE, 1u8, false, 0u8, 2u8, false, true, false);
-    let targets: [u64; 1] = [|proposal_encode|::TARGET_ID_LINUX_X86_64];
+    let header: |encode|::ProposalEncodeHeader = make_proposal_header(|encode|::COMMAND_UPDATE, 1u8, false, 0u8, 2u8, false, true, false);
+    let targets: [u64; 1] = [|encode|::TARGET_ID_LINUX_X86_64];
     let empty_refresh: [[u8; 32]; 0] = [];
     let request_description: @[u8] = "read-inputs";
-    let one_request: [|proposal_encode|::ProposalBuildRequest; 1] = [|proposal_encode|::ProposalBuildRequest { key: make_digest_32(9u8), description: |record_views|::FieldSpan { offset: 0u64, length: request_description.length } }];
+    let one_request: [|encode|::ProposalBuildRequest; 1] = [|encode|::ProposalBuildRequest { key: make_digest_32(9u8), description: |record_views|::FieldSpan { offset: 0u64, length: request_description.length } }];
+    let build_source: @[u8] = "machine build(plan: @mutable BuildPlan) {}\n";
     mutable encoded: [u8; 56000];
     mutable stack_270: [|record_views|::FieldSpan; 270];
 
-    let scratch_ok: |proposal_encode|::ProposalEncodeOutcome = |transaction|::tx_encode_proposal_with_scratch(
+    let scratch_ok: |encode|::ProposalEncodeOutcome = |transaction|::tx_encode_proposal_with_scratch(
         @header,
         @targets[..],
         @empty_refresh[..],
         @inputs_270[..],
         @path_pool[0u64..270u64],
-        "machine build(plan: @mutable BuildPlan) {}\n",
+        build_source,
         @one_request[..],
         request_description,
         "",
@@ -954,48 +918,50 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
     require_true(scratch_ok.ok && scratch_ok.written > 36585u64 && scratch_ok.written <= encoded.length);
 
     // Negative twin 1a: undersized caller scratch (269 < 270) fails closed with TooManyBuildInputs.
-    let scratch_short: |proposal_encode|::ProposalEncodeOutcome = |transaction|::tx_encode_proposal_with_scratch(
+    let scratch_short: |encode|::ProposalEncodeOutcome = |transaction|::tx_encode_proposal_with_scratch(
         @header,
         @targets[..],
         @empty_refresh[..],
         @inputs_270[..],
         @path_pool[0u64..270u64],
-        "machine build(plan: @mutable BuildPlan) {}\n",
+        build_source,
         @one_request[..],
         request_description,
         "",
         @mutable stack_270[0u64..269u64],
         @mutable encoded[..]
     );
-    require_true(!scratch_short.ok && scratch_short.error in |proposal_encode|::ProposalEncodeError::TooManyBuildInputs);
+    require_true(!scratch_short.ok && scratch_short.error in |encode|::ProposalEncodeError::TooManyBuildInputs);
 
     // Negative twin 1b: nested child path at depth 270 fails closed with NestedBuildInputPath.
     path_pool[269u64] = 47u8;
     path_pool[270u64] = 99u8;
     inputs_270[269u64].path = |record_views|::FieldSpan { offset: 0u64, length: 271u64 };
-    let nested_result: |proposal_encode|::ProposalEncodeOutcome = |transaction|::tx_encode_proposal_with_scratch(
+    let nested_result: |encode|::ProposalEncodeOutcome = |transaction|::tx_encode_proposal_with_scratch(
         @header,
         @targets[..],
         @empty_refresh[..],
         @inputs_270[..],
         @path_pool[0u64..271u64],
-        "machine build(plan: @mutable BuildPlan) {}\n",
+        build_source,
         @one_request[..],
         request_description,
         "",
         @mutable stack_270[..],
         @mutable encoded[..]
     );
-    require_true(!nested_result.ok && nested_result.error in |proposal_encode|::ProposalEncodeError::NestedBuildInputPath);
+    require_true(!nested_result.ok && nested_result.error in |encode|::ProposalEncodeError::NestedBuildInputPath);
 
     // 2. Indexed resume update matching over 64 requested keys and 128 accepted packages on dirty scratch.
     mutable requested_64: [u64; 64];
-    fill_requested_64(@mutable requested_64[..], 0u64);
     mutable accepted_128: [u64; 128];
+    mutable dirty_flags: [bool8; 64];
+    mutable sentinel_output: [u64; 64];
+    fill_resume_fixture(@mutable requested_64[..], @mutable dirty_flags[..], @mutable sentinel_output[..], 0u64);
     fill_accepted_128(@mutable accepted_128[..], 0u64);
 
     mutable reference_matched: [u64; 64];
-    let reference_result: |proposal_validation|::ResumeMatchResult = |proposal_validation|::match_resume_updates(
+    let reference_result: |validation|::ResumeMatchResult = |validation|::match_resume_updates(
         true,
         @requested_64[..],
         64u64,
@@ -1004,12 +970,10 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         128u64,
         @mutable reference_matched[..]
     );
-    require_true(reference_result.status in |proposal_validation|::ResumeMatchStatus::SelectedMatched && reference_result.matched_count == 64u64);
+    require_true(reference_result.status in |validation|::ResumeMatchStatus::SelectedMatched && reference_result.matched_count == 64u64);
 
-    mutable dirty_flags: [bool8; 64];
-    set_all_true(@mutable dirty_flags[..], 0u64);
     mutable indexed_matched: [u64; 64];
-    let indexed_result: |proposal_validation|::ResumeMatchResult = |transaction|::tx_match_resume_updates_indexed(
+    let indexed_result: |validation|::ResumeMatchResult = |transaction|::tx_match_resume_updates_indexed(
         true,
         @requested_64[..],
         64u64,
@@ -1019,13 +983,11 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         @mutable dirty_flags[..],
         @mutable indexed_matched[..]
     );
-    require_true(indexed_result.status in |proposal_validation|::ResumeMatchStatus::SelectedMatched && indexed_result.matched_count == 64u64);
+    require_true(indexed_result.status in |validation|::ResumeMatchStatus::SelectedMatched && indexed_result.matched_count == 64u64);
     require_true(u64_slices_equal(@reference_matched[..], @indexed_matched[..], 0u64));
 
     // Negative twin 2a: undersized `matched_flags` (63 < 64) fails closed leaving output untouched.
-    mutable sentinel_output: [u64; 64];
-    fill_sentinel_64(@mutable sentinel_output[..], 0u64);
-    let short_flags_result: |proposal_validation|::ResumeMatchResult = |transaction|::tx_match_resume_updates_indexed(
+    let short_flags_result: |validation|::ResumeMatchResult = |transaction|::tx_match_resume_updates_indexed(
         true,
         @requested_64[..],
         64u64,
@@ -1035,12 +997,12 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         @mutable dirty_flags[0u64..63u64],
         @mutable sentinel_output[..]
     );
-    require_true(short_flags_result.status in |proposal_validation|::ResumeMatchStatus::SelectionDiffers && short_flags_result.matched_count == 0u64
-        && sentinel_output[0u64] == 99999u64 && sentinel_output[63u64] == 99999u64);
+    require_true(short_flags_result.status in |validation|::ResumeMatchStatus::SelectionDiffers && short_flags_result.matched_count == 0u64 && sentinel_output[0u64] == 99999u64
+        && sentinel_output[63u64] == 99999u64);
 
     // Negative twin 2b: replacing unique occurrence of requested_64[0] with a duplicate fails closed with matched_count == 63.
     accepted_128[126u64] = requested_64[63u64];
-    let duplicate_missing_result: |proposal_validation|::ResumeMatchResult = |transaction|::tx_match_resume_updates_indexed(
+    let duplicate_missing_result: |validation|::ResumeMatchResult = |transaction|::tx_match_resume_updates_indexed(
         true,
         @requested_64[..],
         64u64,
@@ -1050,109 +1012,81 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         @mutable dirty_flags[..],
         @mutable indexed_matched[..]
     );
-    require_true(duplicate_missing_result.status in |proposal_validation|::ResumeMatchStatus::SelectionDiffers && duplicate_missing_result.matched_count == 63u64);
+    require_true(duplicate_missing_result.status in |validation|::ResumeMatchStatus::SelectionDiffers && duplicate_missing_result.matched_count == 63u64);
 
     machine fill_prefix_chain_pool(
         pool: @mutable [u8],
-        index: u64
+        byte_index: u64
     )
-        requires pool.length == 272u64 && index <= 272u64
-        terminates by 272u64 - index
+        requires pool.length == 272u64 && byte_index <= 272u64
+        terminates by 272u64 - byte_index
     {
-        match index < 272u64 {
-            false -> {},
-            true -> {
-                pool[index] = match index == 0u64 {
+        match byte_index == 272u64 {
+            true -> {},
+            false -> {
+                pool[byte_index] = match byte_index == 0u64 {
                     true -> 97u8,
                     false -> 45u8
                 };
-                fill_prefix_chain_pool(pool, index + 1u64)
+                fill_prefix_chain_pool(pool, byte_index + 1u64)
             }
         };
     }
 
     machine fill_prefix_chain_inputs(
-        inputs: @mutable [|proposal_encode|::ProposalBuildInput],
-        index: u64
+        inputs: @mutable [|encode|::ProposalBuildInput],
+        entry_index: u64
     )
-        requires inputs.length == 270u64 && index <= 270u64
-        terminates by 270u64 - index
+        requires inputs.length == 270u64 && entry_index <= 270u64
+        terminates by 270u64 - entry_index
     {
-        match index < 270u64 {
-            false -> {},
-            true -> {
-                inputs[index] = |proposal_encode|::ProposalBuildInput {
+        match entry_index == 270u64 {
+            true -> {},
+            false -> {
+                inputs[entry_index] = |encode|::ProposalBuildInput {
                     is_required: true,
-                    path: |record_views|::FieldSpan { offset: 0u64, length: index + 1u64 }
+                    path: |record_views|::FieldSpan { offset: 0u64, length: entry_index + 1u64 }
                 };
-                fill_prefix_chain_inputs(inputs, index + 1u64)
+                fill_prefix_chain_inputs(inputs, entry_index + 1u64)
             }
         };
     }
 
-    machine fill_requested_64(
+    machine fill_resume_fixture(
         requested: @mutable [u64],
-        index: u64
+        flags: @mutable [bool8],
+        sentinel: @mutable [u64],
+        entry_index: u64
     )
-        requires requested.length == 64u64 && index <= 64u64
-        terminates by 64u64 - index
+        requires requested.length == 64u64 && flags.length == 64u64 && sentinel.length == 64u64 && entry_index <= 64u64
+        terminates by 64u64 - entry_index
     {
-        match index < 64u64 {
-            false -> {},
-            true -> {
-                requested[index] = 1000u64 + index * 10u64;
-                fill_requested_64(requested, index + 1u64)
+        match entry_index == 64u64 {
+            true -> {},
+            false -> {
+                requested[entry_index] = 1000u64 + entry_index * 10u64;
+                flags[entry_index] = true;
+                sentinel[entry_index] = 99999u64;
+                fill_resume_fixture(requested, flags, sentinel, entry_index + 1u64)
             }
         };
     }
 
     machine fill_accepted_128(
         accepted: @mutable [u64],
-        index: u64
+        entry_index: u64
     )
-        requires accepted.length == 128u64 && index <= 128u64
-        terminates by 128u64 - index
+        requires accepted.length == 128u64 && entry_index <= 128u64
+        terminates by 128u64 - entry_index
     {
-        match index < 128u64 {
-            false -> {},
-            true -> {
-                accepted[index] = match index % 2u64 == 0u64 || index < 64u64 {
-                    true -> 1000u64 + (63u64 - (index / 2u64)) * 10u64,
-                    false -> 9000u64 + index
+        match entry_index == 128u64 {
+            true -> {},
+            false -> {
+                accepted[entry_index] = match entry_index % 2u64 == 0u64 || entry_index < 64u64 {
+                    true -> 1000u64 + (63u64 - (entry_index / 2u64)) * 10u64,
+                    false -> 9000u64 + entry_index
                 };
-                fill_accepted_128(accepted, index + 1u64)
-            }
-        };
-    }
-
-    machine set_all_true(
-        flags: @mutable [bool8],
-        index: u64
-    )
-        requires index <= flags.length
-        terminates by flags.length - index
-    {
-        match index < flags.length {
-            false -> {},
-            true -> {
-                flags[index] = true;
-                set_all_true(flags, index + 1u64)
-            }
-        };
-    }
-
-    machine fill_sentinel_64(
-        buffer: @mutable [u64],
-        index: u64
-    )
-        requires index <= buffer.length
-        terminates by buffer.length - index
-    {
-        match index < buffer.length {
-            false -> {},
-            true -> {
-                buffer[index] = 99999u64;
-                fill_sentinel_64(buffer, index + 1u64)
+                fill_accepted_128(accepted, entry_index + 1u64)
             }
         };
     }
@@ -1160,17 +1094,17 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
     machine u64_slices_equal(
         left_slice: @[u64],
         right_slice: @[u64],
-        index: u64
+        entry_index: u64
     ) -> bool8
-        requires left_slice.length == right_slice.length && index <= left_slice.length
-        terminates by left_slice.length - index
+        requires left_slice.length == right_slice.length && entry_index <= left_slice.length
+        terminates by left_slice.length - entry_index
     {
-        let outcome: bool8 = match index < left_slice.length {
-            false -> true,
-            true ->
-                match left_slice[index] == right_slice[index] {
+        let outcome: bool8 = match entry_index == left_slice.length {
+            true -> true,
+            false ->
+                match left_slice[entry_index] == right_slice[entry_index] {
                     false -> false,
-                    true -> u64_slices_equal(left_slice, right_slice, index + 1u64)
+                    true -> u64_slices_equal(left_slice, right_slice, entry_index + 1u64)
                 }
         };
         outcome

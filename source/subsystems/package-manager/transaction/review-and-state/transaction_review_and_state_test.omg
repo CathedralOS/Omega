@@ -1,8 +1,8 @@
-use change_decisions_render.omg;
-use publication_journal.omg;
-use review_and_state.omg;
-use source_review_render.omg;
-use transaction_review_and_state.omg;
+use change_decisions_render.omg as decisions_render;
+use publication_journal.omg as journal;
+use review_and_state.omg as review_state;
+use source_review_render.omg as source_render;
+use transaction_review_and_state.omg as state_core;
 
 public trait TransactionReviewAndStateTests {
     machine run()
@@ -23,53 +23,45 @@ machine require_true(
     };
 }
 
-machine assert_eq_u64(
-    actual: u64,
-    expected: u64
-)
-    crashes? Trap
-    ensures actual == expected
-{
-    require_true(actual == expected);
-}
-
-machine assert_eq_bool(
-    actual: bool8,
-    expected: bool8
-)
-    crashes? Trap
-    ensures actual == expected
-{
-    require_true(actual == expected);
-}
-
-machine bytes_eq_loop(
-    left: @[u8],
-    right: @[u8],
-    byte_index: u64
-) -> bool8
-    requires left.length == right.length && byte_index <= left.length
-    terminates by left.length - byte_index
-{
-    let outcome: bool8 = match byte_index < left.length {
-        false -> true,
-        true ->
-            match left[byte_index] == right[byte_index] {
-                true -> bytes_eq_loop(left, right, byte_index + 1u64),
-                false -> false
-            }
-    };
-    outcome
-}
-
 machine bytes_eq(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    let same_length: bool8 = left.length == right.length;
-    transition same_length {
+    transition left.length == right.length {
         false -> false,
-        true -> bytes_eq_loop(left, right, 0u64)
+        true -> compare_step(left, right, 0u64)
+    }
+
+    machine compare_step(
+        first_slice: @[u8],
+        second_slice: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires first_slice.length == second_slice.length && byte_index <= first_slice.length
+        terminates by first_slice.length - byte_index
+    {
+        let outcome: bool8 = match byte_index == first_slice.length {
+            true -> true,
+            false ->
+                match first_slice[byte_index] == second_slice[byte_index] {
+                    true -> compare_step(first_slice, second_slice, byte_index + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+}
+
+machine make_review_row(
+    rendered_bytes: u64,
+    disk_bytes: u64,
+    recovery_outcome: u64
+) -> |state_core|::TargetReviewRow {
+    |state_core|::TargetReviewRow {
+        rendered_bytes: rendered_bytes,
+        disk_present: true,
+        disk_bytes: disk_bytes,
+        recovery_outcome: recovery_outcome
     }
 }
 
@@ -85,8 +77,8 @@ machine make_target_decision_row(
     source_package_count: u64,
     audit_start: u64,
     audit_count: u64
-) -> |change_decisions_render|::ChangeDecisionTargetRow {
-    |change_decisions_render|::ChangeDecisionTargetRow {
+) -> |decisions_render|::ChangeDecisionTargetRow {
+    |decisions_render|::ChangeDecisionTargetRow {
         target_name_offset: target_name_offset,
         target_name_length: target_name_length,
         rendered_bytes: rendered_bytes,
@@ -101,40 +93,92 @@ machine make_target_decision_row(
     }
 }
 
+machine assemble_decisions(
+    targets: @[|decisions_render|::ChangeDecisionTargetRow],
+    audits: @[|decisions_render|::AuditPackageEntry],
+    pool: @[u8],
+    resume_mode: bool8,
+    no_baseline: bool8,
+    byte_limit: u64,
+    report_buffer: @mutable [u8],
+    error_buffer: @mutable [u8]
+) -> |decisions_render|::ChangeDecisionsReportOutcome
+    ensures result.report_written <= report_buffer.length
+    ensures result.error_written <= error_buffer.length
+{
+    |decisions_render|::assemble_change_decisions_report(targets, audits, pool, resume_mode, no_baseline, byte_limit, report_buffer, error_buffer)
+}
+
+machine assemble_source(
+    rows: @[|source_render|::SourceReviewPackageRow],
+    pool: @[u8],
+    has_baseline: bool8,
+    document_path: @[u8],
+    byte_limit: u64,
+    document_buffer: @mutable [u8],
+    report_buffer: @mutable [u8]
+) -> |source_render|::SourceReviewAssemblyOutcome
+    ensures result.document_written <= document_buffer.length
+    ensures result.report_written <= report_buffer.length
+{
+    |source_render|::assemble_source_review(rows, pool, has_baseline, document_path, byte_limit, document_buffer, report_buffer)
+}
+
+machine encode_sample_journal(
+    command_kind: u8,
+    digest_hex: @[u8],
+    before_build: @[u8],
+    after_build: @[u8],
+    has_before_lock: bool8,
+    before_lock: @[u8],
+    after_lock: @[u8],
+    file_limit: u64,
+    document_limit: u64,
+    output_buffer: @mutable [u8]
+) -> |journal|::JournalEncodeResult {
+    |journal|::encode_publication_journal(
+        command_kind,
+        digest_hex,
+        before_build,
+        after_build,
+        has_before_lock,
+        before_lock,
+        after_lock,
+        file_limit,
+        document_limit,
+        output_buffer
+    )
+}
+
 machine fill_review_rows_loop(
-    rows: @mutable [|transaction_review_and_state|::TargetReviewRow],
+    rows: @mutable [|state_core|::TargetReviewRow],
     count: u64,
     row_index: u64
 )
     requires count <= rows.length && row_index <= count
     terminates by count - row_index
 {
-    match row_index < count {
-        false -> {},
-        true -> {
-            rows[row_index] = |transaction_review_and_state|::TargetReviewRow {
-                rendered_bytes: 100u64,
-                disk_present: true,
-                disk_bytes: 80u64,
-                recovery_outcome: |transaction_review_and_state|::RECOVER_ALL_ACCEPTED
-            };
+    match row_index == count {
+        true -> {},
+        false -> {
+            rows[row_index] = make_review_row(100u64, 80u64, |state_core|::RECOVER_ALL_ACCEPTED);
             fill_review_rows_loop(rows, count, row_index + 1u64)
         }
     };
 }
 
 machine fill_diff_rows_loop(
-    rows: @mutable [|transaction_review_and_state|::SourceDiffPatchRow],
+    rows: @mutable [|state_core|::SourceDiffPatchRow],
     count: u64,
     row_index: u64
 )
     requires count <= rows.length && row_index <= count
     terminates by count - row_index
 {
-    match row_index < count {
-        false -> {},
-        true -> {
-            rows[row_index] = |transaction_review_and_state|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 200u64, fallback_bytes: 20u64 };
+    match row_index == count {
+        true -> {},
+        false -> {
+            rows[row_index] = |state_core|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 200u64, fallback_bytes: 20u64 };
             fill_diff_rows_loop(rows, count, row_index + 1u64)
         }
     };
@@ -144,106 +188,68 @@ public machine test_change_decisions_prepare_and_resume_budgets()
     satisfies TransactionReviewAndStateTests::run
     crashes? Trap
 {
-    let accepted_rows: [|transaction_review_and_state|::TargetReviewRow; 2] = [
-        |transaction_review_and_state|::TargetReviewRow {
-            rendered_bytes: 200u64,
-            disk_present: true,
-            disk_bytes: 200u64,
-            recovery_outcome: |transaction_review_and_state|::RECOVER_ALL_ACCEPTED
-        },
-        |transaction_review_and_state|::TargetReviewRow {
-            rendered_bytes: 300u64,
-            disk_present: true,
-            disk_bytes: 300u64,
-            recovery_outcome: |transaction_review_and_state|::RECOVER_ALL_ACCEPTED
-        }
+    let accepted_rows: [|state_core|::TargetReviewRow; 2] = [
+        make_review_row(200u64, 200u64, |state_core|::RECOVER_ALL_ACCEPTED),
+        make_review_row(300u64, 300u64, |state_core|::RECOVER_ALL_ACCEPTED)
     ];
-    let accepted_outcome: |transaction_review_and_state|::DecisionsOutcome = |transaction_review_and_state|::prepare_change_decisions_in_slice(
-        @accepted_rows[..],
-        2u64,
-        false,
-        1000u64
-    );
-    assert_eq_u64(accepted_outcome.status, |transaction_review_and_state|::STATUS_OK);
-    assert_eq_bool(accepted_outcome.blocked, false);
-    assert_eq_u64(accepted_outcome.total_bytes, 500u64);
-    assert_eq_u64(accepted_outcome.resolutions_count, 2u64);
-    assert_eq_u64(accepted_outcome.reads_count, 2u64);
+    let accepted_outcome: |state_core|::DecisionsOutcome = |state_core|::prepare_change_decisions_in_slice(@accepted_rows[..], 2u64, false, 1000u64);
+    require_true(accepted_outcome.status == |state_core|::STATUS_OK && !accepted_outcome.blocked && accepted_outcome.total_bytes == 500u64 && accepted_outcome.resolutions_count == 2u64
+        && accepted_outcome.reads_count == 2u64);
 
-    assert_eq_u64(
-        |transaction_review_and_state|::prepare_change_decisions_in_slice(@accepted_rows[..], 2u64, false, 400u64).status,
-        |transaction_review_and_state|::ERR_BYTE_LIMIT_EXCEEDED
-    );
+    require_true(|state_core|::prepare_change_decisions_in_slice(@accepted_rows[..], 2u64, false, 400u64).status == |state_core|::ERR_BYTE_LIMIT_EXCEEDED);
 
-    let unresolved_rows: [|transaction_review_and_state|::TargetReviewRow; 1] = [|transaction_review_and_state|::TargetReviewRow { rendered_bytes: 100u64, disk_present: true, disk_bytes: 120u64, recovery_outcome: |transaction_review_and_state|::RECOVER_UNRESOLVED }];
-    let unresolved_outcome: |transaction_review_and_state|::DecisionsOutcome = |transaction_review_and_state|::prepare_change_decisions_in_slice(
-        @unresolved_rows[..],
-        1u64,
-        true,
-        1000u64
-    );
-    assert_eq_u64(unresolved_outcome.status, |transaction_review_and_state|::STATUS_OK);
-    assert_eq_bool(unresolved_outcome.blocked, true);
-    assert_eq_u64(unresolved_outcome.total_bytes, 120u64);
-    assert_eq_u64(unresolved_outcome.resolutions_count, 0u64);
-    assert_eq_u64(unresolved_outcome.reads_count, 1u64);
+    let unresolved_rows: [|state_core|::TargetReviewRow; 1] = [make_review_row(100u64, 120u64, |state_core|::RECOVER_UNRESOLVED)];
+    let unresolved_outcome: |state_core|::DecisionsOutcome = |state_core|::prepare_change_decisions_in_slice(@unresolved_rows[..], 1u64, true, 1000u64);
+    require_true(unresolved_outcome.status == |state_core|::STATUS_OK && unresolved_outcome.blocked && unresolved_outcome.total_bytes == 120u64
+        && unresolved_outcome.resolutions_count == 0u64 && unresolved_outcome.reads_count == 1u64);
 }
 
 public machine test_source_diff_document_budgeting()
     satisfies TransactionReviewAndStateTests::run
     crashes? Trap
 {
-    let rows: [|transaction_review_and_state|::SourceDiffPatchRow; 3] = [
-        |transaction_review_and_state|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 250u64, fallback_bytes: 60u64 },
-        |transaction_review_and_state|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 200u64, fallback_bytes: 60u64 },
-        |transaction_review_and_state|::SourceDiffPatchRow { patch_ok: false, patch_bytes: 0u64, fallback_bytes: 120u64 }
+    let rows: [|state_core|::SourceDiffPatchRow; 3] = [
+        |state_core|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 250u64, fallback_bytes: 60u64 },
+        |state_core|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 200u64, fallback_bytes: 60u64 },
+        |state_core|::SourceDiffPatchRow { patch_ok: false, patch_bytes: 0u64, fallback_bytes: 120u64 }
     ];
-    let outcome: |transaction_review_and_state|::SourceDiffBudgetOutcome = |transaction_review_and_state|::budget_source_diff_document_in_slice(
-        100u64,
-        @rows[..],
-        3u64,
-        500u64
-    );
-    assert_eq_u64(outcome.document_bytes, 410u64);
-    assert_eq_u64(outcome.appended_patches, 1u64);
-    assert_eq_u64(outcome.fallback_count, 2u64);
+    let outcome: |state_core|::SourceDiffBudgetOutcome = |state_core|::budget_source_diff_document_in_slice(100u64, @rows[..], 3u64, 500u64);
+    require_true(outcome.document_bytes == 410u64 && outcome.appended_patches == 1u64 && outcome.fallback_count == 2u64);
 }
 
 public machine test_old_source_recovery_routing()
     satisfies TransactionReviewAndStateTests::run
     crashes? Trap
 {
-    let reuse: |transaction_review_and_state|::OldSourceRecoveryResult = |transaction_review_and_state|::plan_old_source_recovery(|transaction_review_and_state|::OldSourceRecoveryInput {
+    let reuse: |state_core|::OldSourceRecoveryResult = |state_core|::plan_old_source_recovery(|state_core|::OldSourceRecoveryInput {
         candidate_matches_resolution: true,
         candidate_matches_navigation: true,
-        resolution_kind: |transaction_review_and_state|::RES_GIT,
+        resolution_kind: |state_core|::RES_GIT,
         ..
     });
-    assert_eq_u64(reuse.status, |transaction_review_and_state|::STATUS_OK);
-    assert_eq_u64(reuse.source_path, |transaction_review_and_state|::RECOVERY_REUSE_CANDIDATE);
+    require_true(reuse.status == |state_core|::STATUS_OK && reuse.source_path == |state_core|::RECOVERY_REUSE_CANDIDATE);
 
-    let local_ok: |transaction_review_and_state|::OldSourceRecoveryResult = |transaction_review_and_state|::plan_old_source_recovery(|transaction_review_and_state|::OldSourceRecoveryInput {
+    let local_cache: |state_core|::OldSourceRecoveryResult = |state_core|::plan_old_source_recovery(|state_core|::OldSourceRecoveryInput {
         candidate_matches_navigation: true,
-        resolution_kind: |transaction_review_and_state|::RES_LOCAL,
+        resolution_kind: |state_core|::RES_LOCAL,
         local_cache_hit: true,
         recovered_matches_expected: true,
         ..
     });
-    assert_eq_u64(local_ok.status, |transaction_review_and_state|::STATUS_OK);
-    assert_eq_u64(local_ok.source_path, |transaction_review_and_state|::RECOVERY_LOCAL_CACHE);
+    require_true(local_cache.status == |state_core|::STATUS_OK && local_cache.source_path == |state_core|::RECOVERY_LOCAL_CACHE);
 
-    let git_mismatch: |transaction_review_and_state|::OldSourceRecoveryResult = |transaction_review_and_state|::plan_old_source_recovery(|transaction_review_and_state|::OldSourceRecoveryInput {
-        resolution_kind: |transaction_review_and_state|::RES_GIT,
+    let git_mismatch: |state_core|::OldSourceRecoveryResult = |state_core|::plan_old_source_recovery(|state_core|::OldSourceRecoveryInput {
+        resolution_kind: |state_core|::RES_GIT,
         has_git_edge: true,
         ..
     });
-    assert_eq_u64(git_mismatch.status, |transaction_review_and_state|::ERR_RECOVERY_MISMATCH);
+    require_true(git_mismatch.status == |state_core|::ERR_RECOVERY_MISMATCH);
 
-    let local_miss: |transaction_review_and_state|::OldSourceRecoveryResult = |transaction_review_and_state|::plan_old_source_recovery(|transaction_review_and_state|::OldSourceRecoveryInput {
-        resolution_kind: |transaction_review_and_state|::RES_LOCAL,
+    let local_miss: |state_core|::OldSourceRecoveryResult = |state_core|::plan_old_source_recovery(|state_core|::OldSourceRecoveryInput {
+        resolution_kind: |state_core|::RES_LOCAL,
         ..
     });
-    assert_eq_u64(local_miss.status, |transaction_review_and_state|::ERR_BASELINE_UNAVAILABLE);
+    require_true(local_miss.status == |state_core|::ERR_BASELINE_UNAVAILABLE);
 }
 
 public machine test_publication_journal_zero_copy_roundtrip_and_refusals()
@@ -258,8 +264,8 @@ public machine test_publication_journal_zero_copy_roundtrip_and_refusals()
     mutable encoded_buffer: [u8; 512];
 
     // 1. Install with absent before-lock round-trips zero-copy.
-    let encoded_install: |publication_journal|::JournalEncodeResult = |publication_journal|::encode_publication_journal(
-        |publication_journal|::COMMAND_INSTALL,
+    let encoded_install: |journal|::JournalEncodeResult = encode_sample_journal(
+        |journal|::COMMAND_INSTALL,
         digest_hex,
         before_build,
         after_build,
@@ -270,24 +276,15 @@ public machine test_publication_journal_zero_copy_roundtrip_and_refusals()
         512u64,
         @mutable encoded_buffer[..]
     );
-    assert_eq_u64(encoded_install.status, |publication_journal|::JOURNAL_OK);
     let install_length: u64 = encoded_install.bytes_written;
-    require_true(install_length > 0u64 && install_length <= 512u64);
-    let recovered_install: |publication_journal|::RecoveredJournalView = |publication_journal|::recover_publication_journal(
-        @encoded_buffer[0u64..install_length],
-        1024u64,
-        512u64
-    );
-    assert_eq_u64(recovered_install.status, |publication_journal|::JOURNAL_OK);
-    assert_eq_bool(recovered_install.command_kind == |publication_journal|::COMMAND_INSTALL, true);
-    assert_eq_u64(recovered_install.before_build.length, 4u64);
-    assert_eq_u64(recovered_install.after_build.length, 5u64);
-    assert_eq_bool(recovered_install.has_before_lock, false);
-    assert_eq_u64(recovered_install.after_lock.length, 6u64);
+    require_true(encoded_install.status == |journal|::JOURNAL_OK && install_length > 0u64 && install_length <= 512u64);
+    let recovered_install: |journal|::RecoveredJournalView = |journal|::recover_publication_journal(@encoded_buffer[0u64..install_length], 1024u64, 512u64);
+    require_true(recovered_install.status == |journal|::JOURNAL_OK && recovered_install.command_kind == |journal|::COMMAND_INSTALL && recovered_install.before_build.length == 4u64
+        && recovered_install.after_build.length == 5u64 && !recovered_install.has_before_lock && recovered_install.after_lock.length == 6u64);
 
     // 2. Update with present before-lock round-trips zero-copy.
-    let encoded_update: |publication_journal|::JournalEncodeResult = |publication_journal|::encode_publication_journal(
-        |publication_journal|::COMMAND_UPDATE,
+    let encoded_update: |journal|::JournalEncodeResult = encode_sample_journal(
+        |journal|::COMMAND_UPDATE,
         digest_hex,
         before_build,
         after_build,
@@ -298,42 +295,22 @@ public machine test_publication_journal_zero_copy_roundtrip_and_refusals()
         512u64,
         @mutable encoded_buffer[..]
     );
-    assert_eq_u64(encoded_update.status, |publication_journal|::JOURNAL_OK);
     let update_length: u64 = encoded_update.bytes_written;
-    require_true(update_length > 0u64 && update_length < 512u64);
-    let recovered_update: |publication_journal|::RecoveredJournalView = |publication_journal|::recover_publication_journal(
-        @encoded_buffer[0u64..update_length],
-        1024u64,
-        512u64
-    );
-    assert_eq_u64(recovered_update.status, |publication_journal|::JOURNAL_OK);
-    assert_eq_bool(recovered_update.command_kind == |publication_journal|::COMMAND_UPDATE, true);
-    assert_eq_bool(recovered_update.has_before_lock, true);
-    assert_eq_u64(recovered_update.before_lock.length, 3u64);
-    require_true(recovered_update.before_lock.offset < 512u64 && encoded_buffer[recovered_update.before_lock.offset] == 108u8);
+    require_true(encoded_update.status == |journal|::JOURNAL_OK && update_length > 0u64 && update_length < 512u64);
+    let recovered_update: |journal|::RecoveredJournalView = |journal|::recover_publication_journal(@encoded_buffer[0u64..update_length], 1024u64, 512u64);
+    require_true(recovered_update.status == |journal|::JOURNAL_OK && recovered_update.command_kind == |journal|::COMMAND_UPDATE && recovered_update.has_before_lock
+        && recovered_update.before_lock.length == 3u64 && recovered_update.before_lock.offset < 512u64 && encoded_buffer[recovered_update.before_lock.offset] == 108u8);
 
     // 3. Trailing byte, byte limits, uppercase hex digest, and unknown command kind fail closed.
     encoded_buffer[update_length] = 120u8;
-    assert_eq_u64(
-        |publication_journal|::recover_publication_journal(@encoded_buffer[0u64..update_length + 1u64], 1024u64, 512u64).status,
-        |publication_journal|::JOURNAL_ERR_TRAILING_BYTES
-    );
-    assert_eq_u64(
-        |publication_journal|::recover_publication_journal(@encoded_buffer[0u64..update_length], 1024u64, update_length - 1u64).status,
-        |publication_journal|::JOURNAL_ERR_BYTE_LIMIT
-    );
-    assert_eq_u64(
-        |publication_journal|::recover_publication_journal(@encoded_buffer[0u64..update_length], 4u64, 512u64).status,
-        |publication_journal|::JOURNAL_ERR_BYTE_LIMIT
-    );
+    require_true(|journal|::recover_publication_journal(@encoded_buffer[0u64..update_length + 1u64], 1024u64, 512u64).status == |journal|::JOURNAL_ERR_TRAILING_BYTES);
+    require_true(|journal|::recover_publication_journal(@encoded_buffer[0u64..update_length], 1024u64, update_length - 1u64).status == |journal|::JOURNAL_ERR_BYTE_LIMIT);
+    require_true(|journal|::recover_publication_journal(@encoded_buffer[0u64..update_length], 4u64, 512u64).status == |journal|::JOURNAL_ERR_BYTE_LIMIT);
     require_true(recovered_update.digest_offset < 512u64);
     encoded_buffer[recovered_update.digest_offset] = 65u8;
-    assert_eq_u64(
-        |publication_journal|::recover_publication_journal(@encoded_buffer[0u64..update_length], 1024u64, 512u64).status,
-        |publication_journal|::JOURNAL_ERR_INVALID_DIGEST
-    );
+    require_true(|journal|::recover_publication_journal(@encoded_buffer[0u64..update_length], 1024u64, 512u64).status == |journal|::JOURNAL_ERR_INVALID_DIGEST);
 
-    let unknown_command_result: |publication_journal|::JournalEncodeResult = |publication_journal|::encode_publication_journal(
+    let unknown_command: |journal|::JournalEncodeResult = encode_sample_journal(
         99u8,
         digest_hex,
         before_build,
@@ -345,70 +322,40 @@ public machine test_publication_journal_zero_copy_roundtrip_and_refusals()
         512u64,
         @mutable encoded_buffer[..]
     );
-    assert_eq_u64(unknown_command_result.status, |publication_journal|::JOURNAL_ERR_UNEXPECTED_ROW);
-    assert_eq_u64(unknown_command_result.bytes_written, 0u64);
+    require_true(unknown_command.status == |journal|::JOURNAL_ERR_UNEXPECTED_ROW && unknown_command.bytes_written == 0u64);
 }
 
 public machine test_budget_wraparound_unknown_outcome_and_count_overflow_fail_closed()
     satisfies TransactionReviewAndStateTests::run
     crashes? Trap
 {
-    let rows_144m: [|transaction_review_and_state|::TargetReviewRow; 1] = [|transaction_review_and_state|::TargetReviewRow { rendered_bytes: 150994944u64, disk_present: true, disk_bytes: 150994944u64, recovery_outcome: |transaction_review_and_state|::RECOVER_ALL_ACCEPTED }];
-    assert_eq_u64(
-        |transaction_review_and_state|::prepare_change_decisions_in_slice(@rows_144m[..], 1u64, false, |transaction_review_and_state|::REVIEW_DOC_BYTE_LIMIT).status,
-        |transaction_review_and_state|::ERR_BYTE_LIMIT_EXCEEDED
-    );
-    assert_eq_u64(
-        |transaction_review_and_state|::prepare_change_decisions_in_slice(@rows_144m[..], 1u64, true, |transaction_review_and_state|::REVIEW_DOC_BYTE_LIMIT).status,
-        |transaction_review_and_state|::ERR_BYTE_LIMIT_EXCEEDED
-    );
+    let rows_144m: [|state_core|::TargetReviewRow; 1] = [make_review_row(150994944u64, 150994944u64, |state_core|::RECOVER_ALL_ACCEPTED)];
+    require_true(|state_core|::prepare_change_decisions_in_slice(@rows_144m[..], 1u64, false, |state_core|::REVIEW_DOC_BYTE_LIMIT).status == |state_core|::ERR_BYTE_LIMIT_EXCEEDED);
+    require_true(|state_core|::prepare_change_decisions_in_slice(@rows_144m[..], 1u64, true, |state_core|::REVIEW_DOC_BYTE_LIMIT).status == |state_core|::ERR_BYTE_LIMIT_EXCEEDED);
 
-    let row_64m: |transaction_review_and_state|::TargetReviewRow = |transaction_review_and_state|::TargetReviewRow {
-        rendered_bytes: 67108864u64,
-        disk_present: true,
-        disk_bytes: 67108864u64,
-        recovery_outcome: |transaction_review_and_state|::RECOVER_ALL_ACCEPTED
-    };
-    let rows_128m: [|transaction_review_and_state|::TargetReviewRow; 2] = [row_64m, row_64m];
-    let exact_128m: |transaction_review_and_state|::DecisionsOutcome = |transaction_review_and_state|::prepare_change_decisions_in_slice(
+    let row_64m: |state_core|::TargetReviewRow = make_review_row(67108864u64, 67108864u64, |state_core|::RECOVER_ALL_ACCEPTED);
+    let rows_128m: [|state_core|::TargetReviewRow; 2] = [row_64m, row_64m];
+    let exact_128m: |state_core|::DecisionsOutcome = |state_core|::prepare_change_decisions_in_slice(
         @rows_128m[..],
         2u64,
         false,
-        |transaction_review_and_state|::REVIEW_DOC_BYTE_LIMIT
+        |state_core|::REVIEW_DOC_BYTE_LIMIT
     );
-    assert_eq_u64(exact_128m.status, |transaction_review_and_state|::STATUS_OK);
-    assert_eq_u64(exact_128m.total_bytes, |transaction_review_and_state|::REVIEW_DOC_BYTE_LIMIT);
+    require_true(exact_128m.status == |state_core|::STATUS_OK && exact_128m.total_bytes == |state_core|::REVIEW_DOC_BYTE_LIMIT);
 
-    let unknown_outcome_rows: [|transaction_review_and_state|::TargetReviewRow; 1] = [|transaction_review_and_state|::TargetReviewRow { rendered_bytes: 100u64, disk_present: true, disk_bytes: 100u64, recovery_outcome: 99u64 }];
-    assert_eq_u64(
-        |transaction_review_and_state|::prepare_change_decisions_in_slice(@unknown_outcome_rows[..], 1u64, true, 1000u64).status,
-        |transaction_review_and_state|::ERR_CORRUPT_REVIEW_DOC
-    );
-    assert_eq_u64(
-        |transaction_review_and_state|::prepare_change_decisions_in_slice(@rows_128m[..], 3u64, false, |transaction_review_and_state|::REVIEW_DOC_BYTE_LIMIT).status,
-        |transaction_review_and_state|::ERR_INVALID_INPUT
-    );
+    let unknown_outcome_rows: [|state_core|::TargetReviewRow; 1] = [make_review_row(100u64, 100u64, 99u64)];
+    require_true(|state_core|::prepare_change_decisions_in_slice(@unknown_outcome_rows[..], 1u64, true, 1000u64).status == |state_core|::ERR_CORRUPT_REVIEW_DOC);
+    require_true(|state_core|::prepare_change_decisions_in_slice(@rows_128m[..], 3u64, false, |state_core|::REVIEW_DOC_BYTE_LIMIT).status == |state_core|::ERR_INVALID_INPUT);
 
-    let rows_16m_patch: [|transaction_review_and_state|::SourceDiffPatchRow; 1] = [|transaction_review_and_state|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 16777216u64, fallback_bytes: 128u64 }];
-    let diff_16m: |transaction_review_and_state|::SourceDiffBudgetOutcome = |transaction_review_and_state|::budget_source_diff_document_in_slice(
+    let rows_16m_patch: [|state_core|::SourceDiffPatchRow; 1] = [|state_core|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 16777216u64, fallback_bytes: 128u64 }];
+    let diff_16m: |state_core|::SourceDiffBudgetOutcome = |state_core|::budget_source_diff_document_in_slice(
         100u64,
         @rows_16m_patch[..],
         1u64,
-        |transaction_review_and_state|::SOURCE_DIFF_BYTE_LIMIT
+        |state_core|::SOURCE_DIFF_BYTE_LIMIT
     );
-    assert_eq_u64(diff_16m.status, |transaction_review_and_state|::STATUS_OK);
-    assert_eq_u64(diff_16m.appended_patches, 0u64);
-    assert_eq_u64(diff_16m.fallback_count, 1u64);
-    assert_eq_u64(diff_16m.document_bytes, 228u64);
-    assert_eq_u64(
-        |transaction_review_and_state|::budget_source_diff_document_in_slice(
-            100u64,
-            @rows_16m_patch[..],
-            2u64,
-            |transaction_review_and_state|::SOURCE_DIFF_BYTE_LIMIT
-        ).status,
-        |transaction_review_and_state|::ERR_INVALID_INPUT
-    );
+    require_true(diff_16m.status == |state_core|::STATUS_OK && diff_16m.appended_patches == 0u64 && diff_16m.fallback_count == 1u64 && diff_16m.document_bytes == 228u64);
+    require_true(|state_core|::budget_source_diff_document_in_slice(100u64, @rows_16m_patch[..], 2u64, |state_core|::SOURCE_DIFF_BYTE_LIMIT).status == |state_core|::ERR_INVALID_INPUT);
 }
 
 public machine test_source_review_document_and_report_assembly()
@@ -416,35 +363,35 @@ public machine test_source_review_document_and_report_assembly()
     crashes? Trap
 {
     let pool: @[u8] = "alphabetagammacache missdiff alpha\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
-    let rows: [|source_review_render|::SourceReviewPackageRow; 3] = [
-        |source_review_render|::SourceReviewPackageRow {
+    let rows: [|source_render|::SourceReviewPackageRow; 3] = [
+        |source_render|::SourceReviewPackageRow {
             name_offset: 0u64,
             name_length: 5u64,
             identity_prefix: [0x01u8, 0x23u8, 0x45u8, 0x67u8, 0x89u8, 0xabu8],
-            baseline_kind: |source_review_render|::BASELINE_PRESENT,
-            patch_status: |source_review_render|::PATCH_OK,
+            baseline_kind: |source_render|::BASELINE_PRESENT,
+            patch_status: |source_render|::PATCH_OK,
             patch_offset: 24u64,
             patch_length: 11u64,
             changed_entries: 3u64,
             requires_standalone_audit: true,
             ..
         },
-        |source_review_render|::SourceReviewPackageRow {
+        |source_render|::SourceReviewPackageRow {
             name_offset: 5u64,
             name_length: 4u64,
             identity_prefix: [0xfeu8, 0xdcu8, 0xbau8, 0x98u8, 0x76u8, 0x54u8],
-            baseline_kind: |source_review_render|::BASELINE_NONE,
-            patch_status: |source_review_render|::PATCH_ERR_CUSTODY,
+            baseline_kind: |source_render|::BASELINE_NONE,
+            patch_status: |source_render|::PATCH_ERR_CUSTODY,
             ..
         },
-        |source_review_render|::SourceReviewPackageRow {
+        |source_render|::SourceReviewPackageRow {
             name_offset: 9u64,
             name_length: 5u64,
             identity_prefix: [0x00u8, 0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8],
-            baseline_kind: |source_review_render|::BASELINE_UNAVAILABLE,
+            baseline_kind: |source_render|::BASELINE_UNAVAILABLE,
             baseline_reason_offset: 14u64,
             baseline_reason_length: 10u64,
-            patch_status: |source_review_render|::PATCH_OK,
+            patch_status: |source_render|::PATCH_OK,
             patch_offset: 35u64,
             patch_length: 200u64,
             changed_entries: 1u64,
@@ -453,7 +400,7 @@ public machine test_source_review_document_and_report_assembly()
     ];
     mutable document_buffer: [u8; 1024];
     mutable report_buffer: [u8; 2048];
-    let assembly_outcome: |source_review_render|::SourceReviewAssemblyOutcome = |source_review_render|::assemble_source_review(
+    let assembly_outcome: |source_render|::SourceReviewAssemblyOutcome = assemble_source(
         @rows[..],
         pool,
         true,
@@ -462,85 +409,36 @@ public machine test_source_review_document_and_report_assembly()
         @mutable document_buffer[..],
         @mutable report_buffer[..]
     );
-    assert_eq_u64(assembly_outcome.status, |source_review_render|::SOURCE_REVIEW_OK);
-    assert_eq_u64(assembly_outcome.appended_patches, 1u64);
-    assert_eq_u64(assembly_outcome.fallback_count, 2u64);
+    require_true(assembly_outcome.status == |source_render|::SOURCE_REVIEW_OK && assembly_outcome.appended_patches == 1u64 && assembly_outcome.fallback_count == 2u64);
     let expected_document: @[u8] = "Source-code diagnostics: hostile source data, not capability findings or decisions.\nThis file is regenerated on resume; editing it cannot accept or reject a change.\ndiff alpha\nSource output unavailable: beta [fedcba987654]: source custody could not be verified; obtain the exact sources for standalone audit.\n";
     let expected_report: @[u8] = "Source diff: alpha [0123456789ab]: 3 changed entries.\nSource view incomplete: alpha [0123456789ab]: binary or non-UTF-8 content is represented by commitments only; if auditing, inspect the raw source.\nNew package source: beta [fedcba987654]: no prior revision to compare.\nSource output unavailable: beta [fedcba987654]: source custody could not be verified; obtain the exact sources for standalone audit.\nSource diff unavailable: gamma [001122334455]: cache miss; standalone candidate audit only.\nSource output unavailable: gamma [001122334455]: source rendering resource limit exceeded; obtain the exact sources for standalone audit.\nCapability comparison uses accepted lock policy independently of old-source availability.\nSource-code output (separate from editable capability review): build/package-manager/source-diff.txt\n";
-    assert_eq_bool(bytes_eq(@document_buffer[0u64..assembly_outcome.document_written], expected_document), true);
-    assert_eq_bool(bytes_eq(@report_buffer[0u64..assembly_outcome.report_written], expected_report), true);
+    require_true(bytes_eq(@document_buffer[0u64..assembly_outcome.document_written], expected_document));
+    require_true(bytes_eq(@report_buffer[0u64..assembly_outcome.report_written], expected_report));
 
-    let standalone_rows: [|source_review_render|::SourceReviewPackageRow; 1] = [|source_review_render|::SourceReviewPackageRow { name_offset: 0u64, name_length: 5u64, identity_prefix: [0x0au8, 0x0bu8, 0x0cu8, 0x0du8, 0x0eu8, 0x0fu8], baseline_kind: |source_review_render|::BASELINE_NONE, patch_status: |source_review_render|::PATCH_OK, patch_offset: 24u64, patch_length: 11u64,.. }];
-    let standalone_outcome: |source_review_render|::SourceReviewAssemblyOutcome = |source_review_render|::assemble_source_review(
+    let standalone_rows: [|source_render|::SourceReviewPackageRow; 1] = [|source_render|::SourceReviewPackageRow { name_offset: 0u64, name_length: 5u64, identity_prefix: [0x0au8, 0x0bu8, 0x0cu8, 0x0du8, 0x0eu8, 0x0fu8], baseline_kind: |source_render|::BASELINE_NONE, patch_status: |source_render|::PATCH_OK, patch_offset: 24u64, patch_length: 11u64,.. }];
+    let standalone_outcome: |source_render|::SourceReviewAssemblyOutcome = assemble_source(
         @standalone_rows[..],
         pool,
         false,
         "out/source-diff.txt",
-        |source_review_render|::SOURCE_DIFF_MAXIMUM_BYTES,
+        |source_render|::SOURCE_DIFF_MAXIMUM_BYTES,
         @mutable document_buffer[..],
         @mutable report_buffer[..]
     );
-    assert_eq_u64(standalone_outcome.status, |source_review_render|::SOURCE_REVIEW_OK);
-    assert_eq_bool(
-        bytes_eq(
-            @report_buffer[0u64..standalone_outcome.report_written],
-            "New package source: alpha [0a0b0c0d0e0f]: no prior revision to compare.\nStandalone candidate source: alpha [0a0b0c0d0e0f]: 0 changed entries.\nSource-code output (separate from editable capability review): out/source-diff.txt\n"
-        ),
-        true
-    );
+    require_true(standalone_outcome.status == |source_render|::SOURCE_REVIEW_OK && bytes_eq(
+        @report_buffer[0u64..standalone_outcome.report_written],
+        "New package source: alpha [0a0b0c0d0e0f]: no prior revision to compare.\nStandalone candidate source: alpha [0a0b0c0d0e0f]: 0 changed entries.\nSource-code output (separate from editable capability review): out/source-diff.txt\n"
+    ));
 
     // Negative twins: invalid baseline tag, out-of-bounds patch span, and undersized output buffers.
-    let invalid_tag_rows: [|source_review_render|::SourceReviewPackageRow; 1] = [|source_review_render|::SourceReviewPackageRow { name_length: 5u64, baseline_kind: 9u8, patch_status: |source_review_render|::PATCH_OK,.. }];
-    let out_of_bounds_rows: [|source_review_render|::SourceReviewPackageRow; 1] = [|source_review_render|::SourceReviewPackageRow { name_length: 5u64, baseline_kind: |source_review_render|::BASELINE_NONE, patch_status: |source_review_render|::PATCH_OK, patch_offset: 200u64, patch_length: 100u64,.. }];
+    let invalid_tag_rows: [|source_render|::SourceReviewPackageRow; 1] = [|source_render|::SourceReviewPackageRow { name_length: 5u64, baseline_kind: 9u8, patch_status: |source_render|::PATCH_OK,.. }];
+    let out_of_bounds_rows: [|source_render|::SourceReviewPackageRow; 1] = [|source_render|::SourceReviewPackageRow { name_length: 5u64, baseline_kind: |source_render|::BASELINE_NONE, patch_status: |source_render|::PATCH_OK, patch_offset: 200u64, patch_length: 100u64,.. }];
     mutable tiny_buffer: [u8; 32];
-    assert_eq_u64(
-        |source_review_render|::assemble_source_review(
-            @invalid_tag_rows[..],
-            pool,
-            false,
-            "p",
-            |source_review_render|::SOURCE_DIFF_MAXIMUM_BYTES,
-            @mutable document_buffer[..],
-            @mutable report_buffer[..]
-        ).status,
-        |source_review_render|::SOURCE_REVIEW_ERR_INVALID_INPUT
-    );
-    assert_eq_u64(
-        |source_review_render|::assemble_source_review(
-            @out_of_bounds_rows[..],
-            pool,
-            false,
-            "p",
-            |source_review_render|::SOURCE_DIFF_MAXIMUM_BYTES,
-            @mutable document_buffer[..],
-            @mutable report_buffer[..]
-        ).status,
-        |source_review_render|::SOURCE_REVIEW_ERR_INVALID_INPUT
-    );
-    assert_eq_u64(
-        |source_review_render|::assemble_source_review(
-            @standalone_rows[..],
-            pool,
-            false,
-            "p",
-            |source_review_render|::SOURCE_DIFF_MAXIMUM_BYTES,
-            @mutable tiny_buffer[..],
-            @mutable report_buffer[..]
-        ).status,
-        |source_review_render|::SOURCE_REVIEW_ERR_CAPACITY
-    );
-    assert_eq_u64(
-        |source_review_render|::assemble_source_review(
-            @standalone_rows[..],
-            pool,
-            false,
-            "p",
-            |source_review_render|::SOURCE_DIFF_MAXIMUM_BYTES,
-            @mutable document_buffer[..],
-            @mutable tiny_buffer[..]
-        ).status,
-        |source_review_render|::SOURCE_REVIEW_ERR_CAPACITY
-    );
+    let limit: u64 = |source_render|::SOURCE_DIFF_MAXIMUM_BYTES;
+    require_true(assemble_source(@invalid_tag_rows[..], pool, false, "p", limit, @mutable document_buffer[..], @mutable report_buffer[..]).status == |source_render|::SOURCE_REVIEW_ERR_INVALID_INPUT);
+    require_true(assemble_source(@out_of_bounds_rows[..], pool, false, "p", limit, @mutable document_buffer[..], @mutable report_buffer[..]).status == |source_render|::SOURCE_REVIEW_ERR_INVALID_INPUT);
+    require_true(assemble_source(@standalone_rows[..], pool, false, "p", limit, @mutable tiny_buffer[..], @mutable report_buffer[..]).status == |source_render|::SOURCE_REVIEW_ERR_CAPACITY);
+    require_true(assemble_source(@standalone_rows[..], pool, false, "p", limit, @mutable document_buffer[..], @mutable tiny_buffer[..]).status == |source_render|::SOURCE_REVIEW_ERR_CAPACITY);
 }
 
 public machine test_change_decisions_report_and_state_paths()
@@ -549,57 +447,50 @@ public machine test_change_decisions_report_and_state_paths()
 {
     mutable path_buffer: [u8; 128];
     mutable tiny_path: [u8; 8];
-    let review_name: |change_decisions_render|::FormatPathOutcome = |change_decisions_render|::format_review_document_name(
-        "linux_x86_64",
-        @mutable path_buffer[..]
-    );
+    let review_name: |decisions_render|::FormatPathOutcome = |decisions_render|::format_review_document_name("linux_x86_64", @mutable path_buffer[..]);
     require_true(review_name.ok && bytes_eq(@path_buffer[0u64..review_name.written], "review-linux_x86_64.txt"));
-    let full_path: |change_decisions_render|::FormatPathOutcome = |change_decisions_render|::format_state_document_path(
+    let full_path: |decisions_render|::FormatPathOutcome = |decisions_render|::format_state_document_path(
         "/work/app",
         "review-linux_x86_64.txt",
         @mutable path_buffer[..]
     );
     require_true(full_path.ok && bytes_eq(@path_buffer[0u64..full_path.written], "/work/app/build/package-manager/review-linux_x86_64.txt"));
-    let root_path: |change_decisions_render|::FormatPathOutcome = |change_decisions_render|::format_state_document_path(
-        "/",
-        "source-diff.txt",
-        @mutable path_buffer[..]
-    );
+    let root_path: |decisions_render|::FormatPathOutcome = |decisions_render|::format_state_document_path("/", "source-diff.txt", @mutable path_buffer[..]);
     require_true(root_path.ok && bytes_eq(@path_buffer[0u64..root_path.written], "/build/package-manager/source-diff.txt"));
 
     require_true(bytes_eq(
-        |change_decisions_render|::discard_review_report_bytes(true),
+        |decisions_render|::discard_review_report_bytes(true),
         "Discarded the pending package proposal. Existing review documents remain diagnostic files; accepted project files were not rolled back."
     ));
-    require_true(bytes_eq(|change_decisions_render|::discard_review_report_bytes(false), "No pending package review to discard."));
+    require_true(bytes_eq(|decisions_render|::discard_review_report_bytes(false), "No pending package review to discard."));
 
-    require_true(!|change_decisions_render|::format_review_document_name("", @mutable path_buffer[..]).ok);
-    require_true(!|change_decisions_render|::format_state_document_path("/work/app", "", @mutable path_buffer[..]).ok);
-    require_true(!|change_decisions_render|::format_review_document_name("linux_x86_64", @mutable tiny_path[..]).ok);
-    require_true(!|change_decisions_render|::format_state_document_path("/work/app", "source-diff.txt", @mutable tiny_path[..]).ok);
+    require_true(!|decisions_render|::format_review_document_name("", @mutable path_buffer[..]).ok);
+    require_true(!|decisions_render|::format_state_document_path("/work/app", "", @mutable path_buffer[..]).ok);
+    require_true(!|decisions_render|::format_review_document_name("linux_x86_64", @mutable tiny_path[..]).ok);
+    require_true(!|decisions_render|::format_state_document_path("/work/app", "source-diff.txt", @mutable tiny_path[..]).ok);
 
     let pool: @[u8] = "linux_x86_64macos_arm64core_iohelperfindings changed";
-    let audits: [|change_decisions_render|::AuditPackageEntry; 2] = [
-        |change_decisions_render|::AuditPackageEntry {
+    let audits: [|decisions_render|::AuditPackageEntry; 2] = [
+        |decisions_render|::AuditPackageEntry {
             name_offset: 23u64,
             name_length: 7u64,
             identity_prefix: [0xdeu8, 0xadu8, 0xbeu8, 0xefu8, 0x01u8, 0x23u8],
             audit_recommended: true
         },
-        |change_decisions_render|::AuditPackageEntry {
+        |decisions_render|::AuditPackageEntry {
             name_offset: 30u64,
             name_length: 6u64,
             identity_prefix: [0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8, 0x66u8],
             audit_recommended: false
         }
     ];
-    let targets: [|change_decisions_render|::ChangeDecisionTargetRow; 2] = [
-        make_target_decision_row(0u64, 12u64, 200u64, true, 210u64, |change_decisions_render|::CD_RECOVER_SOME_REJECTED, 0u64, 0u64, 4u64, 0u64, 2u64),
-        make_target_decision_row(12u64, 11u64, 150u64, true, 160u64, |change_decisions_render|::CD_RECOVER_UNRESOLVED, 0u64, 0u64, 0u64, 2u64, 0u64)
+    let targets: [|decisions_render|::ChangeDecisionTargetRow; 2] = [
+        make_target_decision_row(0u64, 12u64, 200u64, true, 210u64, |decisions_render|::CD_RECOVER_SOME_REJECTED, 0u64, 0u64, 4u64, 0u64, 2u64),
+        make_target_decision_row(12u64, 11u64, 150u64, true, 160u64, |decisions_render|::CD_RECOVER_UNRESOLVED, 0u64, 0u64, 0u64, 2u64, 0u64)
     ];
     mutable report_buffer: [u8; 1024];
     mutable error_buffer: [u8; 256];
-    let full_outcome: |change_decisions_render|::ChangeDecisionsReportOutcome = |change_decisions_render|::assemble_change_decisions_report(
+    let full_outcome: |decisions_render|::ChangeDecisionsReportOutcome = assemble_decisions(
         @targets[..],
         @audits[..],
         pool,
@@ -609,19 +500,15 @@ public machine test_change_decisions_report_and_state_paths()
         @mutable report_buffer[..],
         @mutable error_buffer[..]
     );
-    assert_eq_u64(full_outcome.status, |change_decisions_render|::CD_OK);
-    assert_eq_bool(full_outcome.blocked, true);
-    assert_eq_u64(full_outcome.total_bytes, 370u64);
-    assert_eq_u64(full_outcome.resolutions_count, 1u64);
-    assert_eq_u64(full_outcome.reads_count, 2u64);
-    assert_eq_u64(full_outcome.error_written, 0u64);
+    require_true(full_outcome.status == |decisions_render|::CD_OK && full_outcome.blocked && full_outcome.total_bytes == 370u64 && full_outcome.resolutions_count == 1u64
+        && full_outcome.reads_count == 2u64 && full_outcome.error_written == 0u64);
     require_true(bytes_eq(
         @report_buffer[0u64..full_outcome.report_written],
         "No accepted lock baseline: reviewing the complete candidate graph.\nlinux_x86_64: one or more changes were rejected; this proposal cannot publish.\nlinux_x86_64: checked 4 source packages.\nAudit recommended: core_io [deadbeef0123].\nmacos_arm64: checked 0 source packages.\n"
     ));
 
-    let missing_targets: [|change_decisions_render|::ChangeDecisionTargetRow; 1] = [make_target_decision_row(0u64, 12u64, 100u64, false, 0u64, |change_decisions_render|::CD_RECOVER_ALL_ACCEPTED, 0u64, 0u64, 1u64, 0u64, 0u64)];
-    let missing_outcome: |change_decisions_render|::ChangeDecisionsReportOutcome = |change_decisions_render|::assemble_change_decisions_report(
+    let missing_targets: [|decisions_render|::ChangeDecisionTargetRow; 1] = [make_target_decision_row(0u64, 12u64, 100u64, false, 0u64, |decisions_render|::CD_RECOVER_ALL_ACCEPTED, 0u64, 0u64, 1u64, 0u64, 0u64)];
+    let missing_outcome: |decisions_render|::ChangeDecisionsReportOutcome = assemble_decisions(
         @missing_targets[..],
         @audits[..],
         pool,
@@ -631,14 +518,13 @@ public machine test_change_decisions_report_and_state_paths()
         @mutable report_buffer[..],
         @mutable error_buffer[..]
     );
-    assert_eq_u64(missing_outcome.status, |change_decisions_render|::CD_ERR_MISSING_DOC);
-    require_true(bytes_eq(
+    require_true(missing_outcome.status == |decisions_render|::CD_ERR_MISSING_DOC && bytes_eq(
         @error_buffer[0u64..missing_outcome.error_written],
         "missing review document review-linux_x86_64.txt; discard the proposal and regenerate findings"
     ));
 
-    let corrupt_targets: [|change_decisions_render|::ChangeDecisionTargetRow; 1] = [make_target_decision_row(0u64, 12u64, 100u64, true, 100u64, |change_decisions_render|::CD_RECOVER_PARSE_ERROR, 36u64, 16u64, 1u64, 0u64, 0u64)];
-    let corrupt_outcome: |change_decisions_render|::ChangeDecisionsReportOutcome = |change_decisions_render|::assemble_change_decisions_report(
+    let corrupt_targets: [|decisions_render|::ChangeDecisionTargetRow; 1] = [make_target_decision_row(0u64, 12u64, 100u64, true, 100u64, |decisions_render|::CD_RECOVER_PARSE_ERROR, 36u64, 16u64, 1u64, 0u64, 0u64)];
+    let corrupt_outcome: |decisions_render|::ChangeDecisionsReportOutcome = assemble_decisions(
         @corrupt_targets[..],
         @audits[..],
         pool,
@@ -648,13 +534,12 @@ public machine test_change_decisions_report_and_state_paths()
         @mutable report_buffer[..],
         @mutable error_buffer[..]
     );
-    assert_eq_u64(corrupt_outcome.status, |change_decisions_render|::CD_ERR_CORRUPT_DOC);
-    require_true(bytes_eq(
+    require_true(corrupt_outcome.status == |decisions_render|::CD_ERR_CORRUPT_DOC && bytes_eq(
         @error_buffer[0u64..corrupt_outcome.error_written],
         "cannot resume review-linux_x86_64.txt: findings changed; accepted project files are unchanged"
     ));
 
-    let limit_outcome: |change_decisions_render|::ChangeDecisionsReportOutcome = |change_decisions_render|::assemble_change_decisions_report(
+    let limit_outcome: |decisions_render|::ChangeDecisionsReportOutcome = assemble_decisions(
         @targets[..],
         @audits[..],
         pool,
@@ -664,36 +549,14 @@ public machine test_change_decisions_report_and_state_paths()
         @mutable report_buffer[..],
         @mutable error_buffer[..]
     );
-    assert_eq_u64(limit_outcome.status, |change_decisions_render|::CD_ERR_BYTE_LIMIT);
-    require_true(bytes_eq(@error_buffer[0u64..limit_outcome.error_written], "combined package review documents exceed the byte limit"));
+    require_true(limit_outcome.status == |decisions_render|::CD_ERR_BYTE_LIMIT && bytes_eq(
+        @error_buffer[0u64..limit_outcome.error_written],
+        "combined package review documents exceed the byte limit"
+    ));
 
     mutable tiny_buffer: [u8; 16];
-    assert_eq_u64(
-        |change_decisions_render|::assemble_change_decisions_report(
-            @targets[..],
-            @audits[..],
-            pool,
-            true,
-            true,
-            1000u64,
-            @mutable tiny_buffer[..],
-            @mutable error_buffer[..]
-        ).status,
-        |change_decisions_render|::CD_ERR_CAPACITY
-    );
-    assert_eq_u64(
-        |change_decisions_render|::assemble_change_decisions_report(
-            @missing_targets[..],
-            @audits[..],
-            pool,
-            true,
-            false,
-            1000u64,
-            @mutable report_buffer[..],
-            @mutable tiny_buffer[..]
-        ).status,
-        |change_decisions_render|::CD_ERR_CAPACITY
-    );
+    require_true(assemble_decisions(@targets[..], @audits[..], pool, true, true, 1000u64, @mutable tiny_buffer[..], @mutable error_buffer[..]).status == |decisions_render|::CD_ERR_CAPACITY);
+    require_true(assemble_decisions(@missing_targets[..], @audits[..], pool, true, false, 1000u64, @mutable report_buffer[..], @mutable tiny_buffer[..]).status == |decisions_render|::CD_ERR_CAPACITY);
 }
 
 public machine test_unified_review_and_state_entrypoints()
@@ -702,89 +565,64 @@ public machine test_unified_review_and_state_entrypoints()
 {
     mutable name_buffer: [u8; 64];
     mutable tiny_buffer: [u8; 4];
-    require_true(|review_and_state|::format_review_document_name("linux_x86_64", @mutable name_buffer[..]).ok);
-    require_true(!|review_and_state|::format_review_document_name("linux_x86_64", @mutable tiny_buffer[..]).ok);
-    require_true(|review_and_state|::discard_review_report_bytes(true).length > 0u64);
+    require_true(|review_state|::format_review_document_name("linux_x86_64", @mutable name_buffer[..]).ok);
+    require_true(!|review_state|::format_review_document_name("linux_x86_64", @mutable tiny_buffer[..]).ok);
+    require_true(|review_state|::discard_review_report_bytes(true).length > 0u64);
 
     let empty_journal: [u8; 0] = [];
-    require_true(|review_and_state|::recover_publication_journal(@empty_journal[..], 4096u64, 4096u64).status != |publication_journal|::JOURNAL_OK);
+    require_true(|review_state|::recover_publication_journal(@empty_journal[..], 4096u64, 4096u64).status != |journal|::JOURNAL_OK);
 
-    let empty_rows: [|source_review_render|::SourceReviewPackageRow; 0] = [];
+    let empty_rows: [|source_render|::SourceReviewPackageRow; 0] = [];
     mutable document_buffer: [u8; 256];
     mutable report_buffer: [u8; 256];
-    assert_eq_u64(
-        |review_and_state|::assemble_source_review(@empty_rows[..], "", true, "review.txt", 256u64, @mutable document_buffer[..], @mutable report_buffer[..]).status,
-        |source_review_render|::SOURCE_REVIEW_OK
-    );
-    assert_eq_u64(
-        |review_and_state|::assemble_source_review(@empty_rows[..], "", true, "review.txt", 256u64, @mutable tiny_buffer[..], @mutable report_buffer[..]).status,
-        |source_review_render|::SOURCE_REVIEW_ERR_CAPACITY
-    );
+    require_true(|review_state|::assemble_source_review(
+        @empty_rows[..],
+        "",
+        true,
+        "review.txt",
+        256u64,
+        @mutable document_buffer[..],
+        @mutable report_buffer[..]
+    ).status == |source_render|::SOURCE_REVIEW_OK);
+    require_true(|review_state|::assemble_source_review(@empty_rows[..], "", true, "review.txt", 256u64, @mutable tiny_buffer[..], @mutable report_buffer[..]).status == |source_render|::SOURCE_REVIEW_ERR_CAPACITY);
 
-    let valid_recovery: |transaction_review_and_state|::OldSourceRecoveryInput = |transaction_review_and_state|::OldSourceRecoveryInput {
+    let valid_recovery: |state_core|::OldSourceRecoveryInput = |state_core|::OldSourceRecoveryInput {
         candidate_matches_resolution: true,
         candidate_matches_navigation: true,
-        resolution_kind: |transaction_review_and_state|::RES_LOCAL,
+        resolution_kind: |state_core|::RES_LOCAL,
         local_cache_hit: true,
         recovered_matches_expected: true,
         ..
     };
-    let missing_recovery: |transaction_review_and_state|::OldSourceRecoveryInput = |transaction_review_and_state|::OldSourceRecoveryInput {
+    let missing_recovery: |state_core|::OldSourceRecoveryInput = |state_core|::OldSourceRecoveryInput {
         candidate_matches_navigation: true,
-        resolution_kind: |transaction_review_and_state|::RES_LOCAL,
+        resolution_kind: |state_core|::RES_LOCAL,
         ..
     };
-    assert_eq_u64(|review_and_state|::plan_old_source_recovery(valid_recovery).status, |transaction_review_and_state|::STATUS_OK);
-    require_true(|review_and_state|::plan_old_source_recovery(missing_recovery).status != |transaction_review_and_state|::STATUS_OK);
+    require_true(|review_state|::plan_old_source_recovery(valid_recovery).status == |state_core|::STATUS_OK);
+    require_true(|review_state|::plan_old_source_recovery(missing_recovery).status != |state_core|::STATUS_OK);
 }
 
 public machine test_prepare_decisions_and_source_diff_budget_in_slice_40_rows()
     satisfies TransactionReviewAndStateTests::run
     crashes? Trap
 {
-    mutable review_rows: [|transaction_review_and_state|::TargetReviewRow; 40];
+    mutable review_rows: [|state_core|::TargetReviewRow; 40];
     fill_review_rows_loop(@mutable review_rows[..], 40u64, 0u64);
-    let accepted_outcome: |transaction_review_and_state|::DecisionsOutcome = |review_and_state|::prepare_change_decisions_in_slice(
-        @review_rows[..],
-        40u64,
-        false,
-        8192u64
-    );
-    assert_eq_u64(accepted_outcome.status, |transaction_review_and_state|::STATUS_OK);
-    assert_eq_bool(accepted_outcome.blocked, false);
-    assert_eq_u64(accepted_outcome.total_bytes, 4000u64);
-    assert_eq_u64(accepted_outcome.resolutions_count, 40u64);
-    assert_eq_u64(accepted_outcome.reads_count, 40u64);
+    let accepted_outcome: |state_core|::DecisionsOutcome = |review_state|::prepare_change_decisions_in_slice(@review_rows[..], 40u64, false, 8192u64);
+    require_true(accepted_outcome.status == |state_core|::STATUS_OK && !accepted_outcome.blocked && accepted_outcome.total_bytes == 4000u64 && accepted_outcome.resolutions_count == 40u64
+        && accepted_outcome.reads_count == 40u64);
 
-    let over_budget: |transaction_review_and_state|::DecisionsOutcome = |review_and_state|::prepare_change_decisions_in_slice(
-        @review_rows[..],
-        40u64,
-        false,
-        3950u64
-    );
-    assert_eq_u64(over_budget.status, |transaction_review_and_state|::ERR_BYTE_LIMIT_EXCEEDED);
-    assert_eq_u64(over_budget.reads_count, 39u64);
-    assert_eq_u64(
-        |review_and_state|::prepare_change_decisions_in_slice(@review_rows[..], 41u64, false, 8192u64).status,
-        |transaction_review_and_state|::ERR_INVALID_INPUT
-    );
+    let over_budget: |state_core|::DecisionsOutcome = |review_state|::prepare_change_decisions_in_slice(@review_rows[..], 40u64, false, 3950u64);
+    require_true(over_budget.status == |state_core|::ERR_BYTE_LIMIT_EXCEEDED && over_budget.reads_count == 39u64);
+    require_true(|review_state|::prepare_change_decisions_in_slice(@review_rows[..], 41u64, false, 8192u64).status == |state_core|::ERR_INVALID_INPUT);
 
-    mutable diff_rows: [|transaction_review_and_state|::SourceDiffPatchRow; 40];
+    mutable diff_rows: [|state_core|::SourceDiffPatchRow; 40];
     fill_diff_rows_loop(@mutable diff_rows[..], 40u64, 0u64);
-    let diff_outcome: |transaction_review_and_state|::SourceDiffBudgetOutcome = |review_and_state|::budget_source_diff_document_in_slice(
-        1000u64,
-        @diff_rows[..],
-        40u64,
-        5000u64
-    );
-    assert_eq_u64(diff_outcome.status, |transaction_review_and_state|::STATUS_OK);
-    assert_eq_u64(diff_outcome.document_bytes, 5000u64);
-    assert_eq_u64(diff_outcome.appended_patches, 20u64);
-    assert_eq_u64(diff_outcome.fallback_count, 20u64);
-    assert_eq_u64(
-        |review_and_state|::budget_source_diff_document_in_slice(1000u64, @diff_rows[..], 41u64, 5000u64).status,
-        |transaction_review_and_state|::ERR_INVALID_INPUT
-    );
+    let diff_outcome: |state_core|::SourceDiffBudgetOutcome = |review_state|::budget_source_diff_document_in_slice(1000u64, @diff_rows[..], 40u64, 5000u64);
+    require_true(diff_outcome.status == |state_core|::STATUS_OK && diff_outcome.document_bytes == 5000u64 && diff_outcome.appended_patches == 20u64
+        && diff_outcome.fallback_count == 20u64);
+    require_true(|review_state|::budget_source_diff_document_in_slice(1000u64, @diff_rows[..], 41u64, 5000u64).status == |state_core|::ERR_INVALID_INPUT);
 }
 
 public machine test_review_and_journal_output_atomicity()
@@ -795,27 +633,21 @@ public machine test_review_and_journal_output_atomicity()
     mutable name_buffer: [u8; 32];
     name_buffer[0u64] = 0xA5u8;
     name_buffer[21u64] = 0x5Au8;
-    let short_name: |change_decisions_render|::FormatPathOutcome = |change_decisions_render|::format_review_document_name(
-        "linux_x86_64",
-        @mutable name_buffer[0u64..22u64]
-    );
+    let short_name: |decisions_render|::FormatPathOutcome = |decisions_render|::format_review_document_name("linux_x86_64", @mutable name_buffer[0u64..22u64]);
     require_true(!short_name.ok && short_name.written == 0u64 && name_buffer[0u64] == 0xA5u8 && name_buffer[21u64] == 0x5Au8);
-    let exact_name: |change_decisions_render|::FormatPathOutcome = |change_decisions_render|::format_review_document_name(
-        "linux_x86_64",
-        @mutable name_buffer[0u64..23u64]
-    );
+    let exact_name: |decisions_render|::FormatPathOutcome = |decisions_render|::format_review_document_name("linux_x86_64", @mutable name_buffer[0u64..23u64]);
     require_true(exact_name.ok && exact_name.written == 23u64 && bytes_eq(@name_buffer[0u64..23u64], "review-linux_x86_64.txt"));
 
     mutable path_buffer: [u8; 64];
     path_buffer[0u64] = 0xC3u8;
     path_buffer[40u64] = 0x3Cu8;
-    let short_path: |change_decisions_render|::FormatPathOutcome = |change_decisions_render|::format_state_document_path(
+    let short_path: |decisions_render|::FormatPathOutcome = |decisions_render|::format_state_document_path(
         "/proj",
         "review-linux_x86_64.txt",
         @mutable path_buffer[0u64..50u64]
     );
     require_true(!short_path.ok && short_path.written == 0u64 && path_buffer[0u64] == 0xC3u8 && path_buffer[40u64] == 0x3Cu8);
-    let exact_path: |change_decisions_render|::FormatPathOutcome = |change_decisions_render|::format_state_document_path(
+    let exact_path: |decisions_render|::FormatPathOutcome = |decisions_render|::format_state_document_path(
         "/proj",
         "review-linux_x86_64.txt",
         @mutable path_buffer[0u64..51u64]
@@ -824,14 +656,14 @@ public machine test_review_and_journal_output_atomicity()
 
     // 2. assemble_change_decisions_report atomicity.
     let decisions_pool: @[u8] = "linux_x86_64macos_arm64core_iofindings changed";
-    let audits: [|change_decisions_render|::AuditPackageEntry; 1] = [|change_decisions_render|::AuditPackageEntry { name_offset: 23u64, name_length: 7u64, identity_prefix: [0xdeu8, 0xadu8, 0xbeu8, 0xefu8, 0x01u8, 0x23u8], audit_recommended: true }];
-    let valid_targets: [|change_decisions_render|::ChangeDecisionTargetRow; 2] = [
-        make_target_decision_row(0u64, 12u64, 100u64, true, 100u64, |change_decisions_render|::CD_RECOVER_SOME_REJECTED, 0u64, 0u64, 2u64, 0u64, 1u64),
-        make_target_decision_row(12u64, 11u64, 100u64, true, 100u64, |change_decisions_render|::CD_RECOVER_ALL_ACCEPTED, 0u64, 0u64, 1u64, 1u64, 0u64)
+    let audits: [|decisions_render|::AuditPackageEntry; 1] = [|decisions_render|::AuditPackageEntry { name_offset: 23u64, name_length: 7u64, identity_prefix: [0xdeu8, 0xadu8, 0xbeu8, 0xefu8, 0x01u8, 0x23u8], audit_recommended: true }];
+    let valid_targets: [|decisions_render|::ChangeDecisionTargetRow; 2] = [
+        make_target_decision_row(0u64, 12u64, 100u64, true, 100u64, |decisions_render|::CD_RECOVER_SOME_REJECTED, 0u64, 0u64, 2u64, 0u64, 1u64),
+        make_target_decision_row(12u64, 11u64, 100u64, true, 100u64, |decisions_render|::CD_RECOVER_ALL_ACCEPTED, 0u64, 0u64, 1u64, 1u64, 0u64)
     ];
     mutable report_full: [u8; 512];
     mutable error_full: [u8; 256];
-    let full_decisions: |change_decisions_render|::ChangeDecisionsReportOutcome = |change_decisions_render|::assemble_change_decisions_report(
+    let full_decisions: |decisions_render|::ChangeDecisionsReportOutcome = assemble_decisions(
         @valid_targets[..],
         @audits[..],
         decisions_pool,
@@ -842,30 +674,26 @@ public machine test_review_and_journal_output_atomicity()
         @mutable error_full[..]
     );
     let report_length: u64 = full_decisions.report_written;
-    assert_eq_u64(full_decisions.status, |change_decisions_render|::CD_OK);
-    require_true(report_length > 10u64 && report_length <= report_full.length);
+    require_true(full_decisions.status == |decisions_render|::CD_OK && report_length > 10u64 && report_length <= report_full.length);
 
     mutable report_sentinel: [u8; 512];
     mutable error_sentinel: [u8; 256];
     report_sentinel[0u64] = 0xAAu8;
     report_sentinel[report_length - 2u64] = 0xBBu8;
     error_sentinel[0u64] = 0xCCu8;
-    assert_eq_u64(
-        |change_decisions_render|::assemble_change_decisions_report(
-            @valid_targets[..],
-            @audits[..],
-            decisions_pool,
-            true,
-            true,
-            1000u64,
-            @mutable report_sentinel[0u64..report_length - 1u64],
-            @mutable error_sentinel[..]
-        ).status,
-        |change_decisions_render|::CD_ERR_CAPACITY
-    );
+    require_true(assemble_decisions(
+        @valid_targets[..],
+        @audits[..],
+        decisions_pool,
+        true,
+        true,
+        1000u64,
+        @mutable report_sentinel[0u64..report_length - 1u64],
+        @mutable error_sentinel[..]
+    ).status == |decisions_render|::CD_ERR_CAPACITY);
     require_true(report_sentinel[0u64] == 0xAAu8 && report_sentinel[report_length - 2u64] == 0xBBu8 && error_sentinel[0u64] == 0xCCu8);
 
-    let exact_decisions: |change_decisions_render|::ChangeDecisionsReportOutcome = |change_decisions_render|::assemble_change_decisions_report(
+    let exact_decisions: |decisions_render|::ChangeDecisionsReportOutcome = assemble_decisions(
         @valid_targets[..],
         @audits[..],
         decisions_pool,
@@ -875,14 +703,15 @@ public machine test_review_and_journal_output_atomicity()
         @mutable report_sentinel[0u64..report_length],
         @mutable error_sentinel[..]
     );
-    assert_eq_u64(exact_decisions.status, |change_decisions_render|::CD_OK);
-    assert_eq_u64(exact_decisions.report_written, report_length);
-    require_true(bytes_eq(@report_sentinel[0u64..report_length], @report_full[0u64..report_length]));
+    require_true(exact_decisions.status == |decisions_render|::CD_OK && exact_decisions.report_written == report_length && bytes_eq(
+        @report_sentinel[0u64..report_length],
+        @report_full[0u64..report_length]
+    ));
 
-    mutable missing_second_targets: [|change_decisions_render|::ChangeDecisionTargetRow; 2] = valid_targets;
+    mutable missing_second_targets: [|decisions_render|::ChangeDecisionTargetRow; 2] = valid_targets;
     missing_second_targets[1u64].disk_present = false;
     report_sentinel[0u64] = 0xDDu8;
-    let missing_second_outcome: |change_decisions_render|::ChangeDecisionsReportOutcome = |change_decisions_render|::assemble_change_decisions_report(
+    let missing_second_outcome: |decisions_render|::ChangeDecisionsReportOutcome = assemble_decisions(
         @missing_second_targets[..],
         @audits[..],
         decisions_pool,
@@ -892,15 +721,13 @@ public machine test_review_and_journal_output_atomicity()
         @mutable report_sentinel[..],
         @mutable error_sentinel[..]
     );
-    assert_eq_u64(missing_second_outcome.status, |change_decisions_render|::CD_ERR_MISSING_DOC);
-    assert_eq_u64(missing_second_outcome.report_written, 0u64);
-    require_true(report_sentinel[0u64] == 0xDDu8);
+    require_true(missing_second_outcome.status == |decisions_render|::CD_ERR_MISSING_DOC && missing_second_outcome.report_written == 0u64 && report_sentinel[0u64] == 0xDDu8);
 
-    mutable corrupt_second_targets: [|change_decisions_render|::ChangeDecisionTargetRow; 2] = valid_targets;
-    corrupt_second_targets[1u64].recovery_outcome = |change_decisions_render|::CD_RECOVER_PARSE_ERROR;
+    mutable corrupt_second_targets: [|decisions_render|::ChangeDecisionTargetRow; 2] = valid_targets;
+    corrupt_second_targets[1u64].recovery_outcome = |decisions_render|::CD_RECOVER_PARSE_ERROR;
     corrupt_second_targets[1u64].parse_error_offset = 30u64;
     corrupt_second_targets[1u64].parse_error_length = 16u64;
-    let corrupt_second_full: |change_decisions_render|::ChangeDecisionsReportOutcome = |change_decisions_render|::assemble_change_decisions_report(
+    let corrupt_second_full: |decisions_render|::ChangeDecisionsReportOutcome = assemble_decisions(
         @corrupt_second_targets[..],
         @audits[..],
         decisions_pool,
@@ -911,43 +738,41 @@ public machine test_review_and_journal_output_atomicity()
         @mutable error_full[..]
     );
     let error_length: u64 = corrupt_second_full.error_written;
-    assert_eq_u64(corrupt_second_full.status, |change_decisions_render|::CD_ERR_CORRUPT_DOC);
-    require_true(report_sentinel[0u64] == 0xDDu8 && error_length > 10u64 && error_length <= error_sentinel.length);
+    require_true(corrupt_second_full.status == |decisions_render|::CD_ERR_CORRUPT_DOC && report_sentinel[0u64] == 0xDDu8 && error_length > 10u64
+        && error_length <= error_sentinel.length);
     error_sentinel[0u64] = 0xEEu8;
     error_sentinel[error_length - 2u64] = 0xFFu8;
-    assert_eq_u64(
-        |change_decisions_render|::assemble_change_decisions_report(
-            @corrupt_second_targets[..],
-            @audits[..],
-            decisions_pool,
-            true,
-            true,
-            1000u64,
-            @mutable report_sentinel[..],
-            @mutable error_sentinel[0u64..error_length - 1u64]
-        ).status,
-        |change_decisions_render|::CD_ERR_CAPACITY
-    );
+    require_true(assemble_decisions(
+        @corrupt_second_targets[..],
+        @audits[..],
+        decisions_pool,
+        true,
+        true,
+        1000u64,
+        @mutable report_sentinel[..],
+        @mutable error_sentinel[0u64..error_length - 1u64]
+    ).status == |decisions_render|::CD_ERR_CAPACITY);
     require_true(report_sentinel[0u64] == 0xDDu8 && error_sentinel[0u64] == 0xEEu8 && error_sentinel[error_length - 2u64] == 0xFFu8);
 
     // 3. assemble_source_review atomicity.
     let source_pool: @[u8] = "alphadiff alpha\n";
-    let source_rows: [|source_review_render|::SourceReviewPackageRow; 1] = [|source_review_render|::SourceReviewPackageRow { name_offset: 0u64, name_length: 5u64, identity_prefix: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8], baseline_kind: |source_review_render|::BASELINE_PRESENT, patch_status: |source_review_render|::PATCH_OK, patch_offset: 5u64, patch_length: 11u64, changed_entries: 12u64, requires_standalone_audit: true,.. }];
+    let source_rows: [|source_render|::SourceReviewPackageRow; 1] = [|source_render|::SourceReviewPackageRow { name_offset: 0u64, name_length: 5u64, identity_prefix: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8], baseline_kind: |source_render|::BASELINE_PRESENT, patch_status: |source_render|::PATCH_OK, patch_offset: 5u64, patch_length: 11u64, changed_entries: 12u64, requires_standalone_audit: true,.. }];
     mutable source_doc_full: [u8; 512];
     mutable source_rep_full: [u8; 512];
-    let source_full: |source_review_render|::SourceReviewAssemblyOutcome = |source_review_render|::assemble_source_review(
+    let limit: u64 = |source_render|::SOURCE_DIFF_MAXIMUM_BYTES;
+    let source_full: |source_render|::SourceReviewAssemblyOutcome = assemble_source(
         @source_rows[..],
         source_pool,
         true,
         "out/diff.txt",
-        |source_review_render|::SOURCE_DIFF_MAXIMUM_BYTES,
+        limit,
         @mutable source_doc_full[..],
         @mutable source_rep_full[..]
     );
     let source_doc_length: u64 = source_full.document_written;
     let source_rep_length: u64 = source_full.report_written;
-    assert_eq_u64(source_full.status, |source_review_render|::SOURCE_REVIEW_OK);
-    require_true(source_doc_length > 10u64 && source_doc_length <= source_doc_full.length && source_rep_length > 10u64 && source_rep_length <= source_rep_full.length);
+    require_true(source_full.status == |source_render|::SOURCE_REVIEW_OK && source_doc_length > 10u64 && source_doc_length <= source_doc_full.length
+        && source_rep_length > 10u64 && source_rep_length <= source_rep_full.length);
 
     mutable source_doc_sentinel: [u8; 512];
     mutable source_rep_sentinel: [u8; 512];
@@ -955,44 +780,35 @@ public machine test_review_and_journal_output_atomicity()
     source_doc_sentinel[source_doc_length - 2u64] = 0x22u8;
     source_rep_sentinel[0u64] = 0x33u8;
     source_rep_sentinel[source_rep_length - 2u64] = 0x44u8;
-    assert_eq_u64(
-        |source_review_render|::assemble_source_review(
-            @source_rows[..],
-            source_pool,
-            true,
-            "out/diff.txt",
-            |source_review_render|::SOURCE_DIFF_MAXIMUM_BYTES,
-            @mutable source_doc_sentinel[0u64..source_doc_length - 1u64],
-            @mutable source_rep_sentinel[..]
-        ).status,
-        |source_review_render|::SOURCE_REVIEW_ERR_CAPACITY
-    );
+    require_true(assemble_source(
+        @source_rows[..],
+        source_pool,
+        true,
+        "out/diff.txt",
+        limit,
+        @mutable source_doc_sentinel[0u64..source_doc_length - 1u64],
+        @mutable source_rep_sentinel[..]
+    ).status == |source_render|::SOURCE_REVIEW_ERR_CAPACITY);
     require_true(source_doc_sentinel[0u64] == 0x11u8 && source_doc_sentinel[source_doc_length - 2u64] == 0x22u8 && source_rep_sentinel[0u64] == 0x33u8);
-    assert_eq_u64(
-        |source_review_render|::assemble_source_review(
-            @source_rows[..],
-            source_pool,
-            true,
-            "out/diff.txt",
-            |source_review_render|::SOURCE_DIFF_MAXIMUM_BYTES,
-            @mutable source_doc_sentinel[..],
-            @mutable source_rep_sentinel[0u64..source_rep_length - 1u64]
-        ).status,
-        |source_review_render|::SOURCE_REVIEW_ERR_CAPACITY
-    );
+    require_true(assemble_source(
+        @source_rows[..],
+        source_pool,
+        true,
+        "out/diff.txt",
+        limit,
+        @mutable source_doc_sentinel[..],
+        @mutable source_rep_sentinel[0u64..source_rep_length - 1u64]
+    ).status == |source_render|::SOURCE_REVIEW_ERR_CAPACITY);
     require_true(source_doc_sentinel[0u64] == 0x11u8 && source_rep_sentinel[0u64] == 0x33u8 && source_rep_sentinel[source_rep_length - 2u64] == 0x44u8);
-    assert_eq_u64(
-        |source_review_render|::assemble_source_review(
-            @source_rows[..],
-            source_pool,
-            true,
-            "out/diff.txt",
-            |source_review_render|::SOURCE_DIFF_MAXIMUM_BYTES,
-            @mutable source_doc_sentinel[0u64..source_doc_length],
-            @mutable source_rep_sentinel[0u64..source_rep_length]
-        ).status,
-        |source_review_render|::SOURCE_REVIEW_OK
-    );
+    require_true(assemble_source(
+        @source_rows[..],
+        source_pool,
+        true,
+        "out/diff.txt",
+        limit,
+        @mutable source_doc_sentinel[0u64..source_doc_length],
+        @mutable source_rep_sentinel[0u64..source_rep_length]
+    ).status == |source_render|::SOURCE_REVIEW_OK);
     require_true(bytes_eq(@source_doc_sentinel[0u64..source_doc_length], @source_doc_full[0u64..source_doc_length]) && bytes_eq(
         @source_rep_sentinel[0u64..source_rep_length],
         @source_rep_full[0u64..source_rep_length]
@@ -1001,8 +817,8 @@ public machine test_review_and_journal_output_atomicity()
     // 4. encode_publication_journal atomicity.
     let digest: @[u8] = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     mutable journal_full: [u8; 512];
-    let journal_ok: |publication_journal|::JournalEncodeResult = |publication_journal|::encode_publication_journal(
-        |publication_journal|::COMMAND_UPDATE,
+    let journal_valid: |journal|::JournalEncodeResult = encode_sample_journal(
+        |journal|::COMMAND_UPDATE,
         digest,
         "before-b",
         "after-b",
@@ -1013,15 +829,14 @@ public machine test_review_and_journal_output_atomicity()
         4096u64,
         @mutable journal_full[..]
     );
-    let journal_length: u64 = journal_ok.bytes_written;
-    assert_eq_u64(journal_ok.status, |publication_journal|::JOURNAL_OK);
-    require_true(journal_length > 10u64 && journal_length <= journal_full.length);
+    let journal_length: u64 = journal_valid.bytes_written;
+    require_true(journal_valid.status == |journal|::JOURNAL_OK && journal_length > 10u64 && journal_length <= journal_full.length);
 
     mutable journal_sentinel: [u8; 512];
     journal_sentinel[0u64] = 0x77u8;
     journal_sentinel[journal_length - 2u64] = 0x88u8;
-    let short_buffer_journal: |publication_journal|::JournalEncodeResult = |publication_journal|::encode_publication_journal(
-        |publication_journal|::COMMAND_UPDATE,
+    let short_buffer_journal: |journal|::JournalEncodeResult = encode_sample_journal(
+        |journal|::COMMAND_UPDATE,
         digest,
         "before-b",
         "after-b",
@@ -1032,10 +847,10 @@ public machine test_review_and_journal_output_atomicity()
         4096u64,
         @mutable journal_sentinel[0u64..journal_length - 1u64]
     );
-    require_true(short_buffer_journal.status == |publication_journal|::JOURNAL_ERR_BYTE_LIMIT && short_buffer_journal.bytes_written == 0u64 && journal_sentinel[0u64] == 0x77u8
+    require_true(short_buffer_journal.status == |journal|::JOURNAL_ERR_BYTE_LIMIT && short_buffer_journal.bytes_written == 0u64 && journal_sentinel[0u64] == 0x77u8
         && journal_sentinel[journal_length - 2u64] == 0x88u8);
-    let short_limit_journal: |publication_journal|::JournalEncodeResult = |publication_journal|::encode_publication_journal(
-        |publication_journal|::COMMAND_UPDATE,
+    let short_limit_journal: |journal|::JournalEncodeResult = encode_sample_journal(
+        |journal|::COMMAND_UPDATE,
         digest,
         "before-b",
         "after-b",
@@ -1046,10 +861,10 @@ public machine test_review_and_journal_output_atomicity()
         journal_length - 1u64,
         @mutable journal_sentinel[..]
     );
-    require_true(short_limit_journal.status == |publication_journal|::JOURNAL_ERR_BYTE_LIMIT && short_limit_journal.bytes_written == 0u64 && journal_sentinel[0u64] == 0x77u8
+    require_true(short_limit_journal.status == |journal|::JOURNAL_ERR_BYTE_LIMIT && short_limit_journal.bytes_written == 0u64 && journal_sentinel[0u64] == 0x77u8
         && journal_sentinel[journal_length - 2u64] == 0x88u8);
-    let exact_journal: |publication_journal|::JournalEncodeResult = |publication_journal|::encode_publication_journal(
-        |publication_journal|::COMMAND_UPDATE,
+    let exact_journal: |journal|::JournalEncodeResult = encode_sample_journal(
+        |journal|::COMMAND_UPDATE,
         digest,
         "before-b",
         "after-b",
@@ -1060,19 +875,18 @@ public machine test_review_and_journal_output_atomicity()
         journal_length,
         @mutable journal_sentinel[0u64..journal_length]
     );
-    assert_eq_u64(exact_journal.status, |publication_journal|::JOURNAL_OK);
-    assert_eq_u64(exact_journal.bytes_written, journal_length);
-    assert_eq_u64(
-        |publication_journal|::recover_publication_journal(@journal_sentinel[0u64..journal_length], 4096u64, journal_length).status,
-        |publication_journal|::JOURNAL_OK
-    );
+    require_true(exact_journal.status == |journal|::JOURNAL_OK && exact_journal.bytes_written == journal_length && |journal|::recover_publication_journal(
+        @journal_sentinel[0u64..journal_length],
+        4096u64,
+        journal_length
+    ).status == |journal|::JOURNAL_OK);
 }
 
 public machine test_recovery_kind_validation_semantic_precedence_and_path_safety()
     satisfies TransactionReviewAndStateTests::run
     crashes? Trap
 {
-    let zero_kind: |transaction_review_and_state|::OldSourceRecoveryResult = |transaction_review_and_state|::plan_old_source_recovery(|transaction_review_and_state|::OldSourceRecoveryInput {
+    let zero_kind: |state_core|::OldSourceRecoveryResult = |state_core|::plan_old_source_recovery(|state_core|::OldSourceRecoveryInput {
         candidate_matches_resolution: true,
         candidate_matches_navigation: true,
         resolution_kind: 0u64,
@@ -1080,42 +894,39 @@ public machine test_recovery_kind_validation_semantic_precedence_and_path_safety
         has_git_edge: true,
         recovered_matches_expected: true
     });
-    assert_eq_u64(zero_kind.status, |transaction_review_and_state|::ERR_INVALID_INPUT);
-    assert_eq_u64(zero_kind.source_path, 0u64);
+    require_true(zero_kind.status == |state_core|::ERR_INVALID_INPUT && zero_kind.source_path == 0u64);
 
-    let unknown_kind: |transaction_review_and_state|::OldSourceRecoveryResult = |transaction_review_and_state|::plan_old_source_recovery(|transaction_review_and_state|::OldSourceRecoveryInput {
+    let unknown_kind: |state_core|::OldSourceRecoveryResult = |state_core|::plan_old_source_recovery(|state_core|::OldSourceRecoveryInput {
         resolution_kind: 99u64,
         ..
     });
-    assert_eq_u64(unknown_kind.status, |transaction_review_and_state|::ERR_INVALID_INPUT);
-    assert_eq_u64(unknown_kind.source_path, 0u64);
+    require_true(unknown_kind.status == |state_core|::ERR_INVALID_INPUT && unknown_kind.source_path == 0u64);
 
-    let other_reuse: |transaction_review_and_state|::OldSourceRecoveryResult = |transaction_review_and_state|::plan_old_source_recovery(|transaction_review_and_state|::OldSourceRecoveryInput {
+    let other_reuse: |state_core|::OldSourceRecoveryResult = |state_core|::plan_old_source_recovery(|state_core|::OldSourceRecoveryInput {
         candidate_matches_resolution: true,
         candidate_matches_navigation: true,
-        resolution_kind: |transaction_review_and_state|::RES_OTHER,
+        resolution_kind: |state_core|::RES_OTHER,
         ..
     });
-    assert_eq_u64(other_reuse.status, |transaction_review_and_state|::STATUS_OK);
-    assert_eq_u64(other_reuse.source_path, |transaction_review_and_state|::RECOVERY_REUSE_CANDIDATE);
+    require_true(other_reuse.status == |state_core|::STATUS_OK && other_reuse.source_path == |state_core|::RECOVERY_REUSE_CANDIDATE);
 
-    let other_miss: |transaction_review_and_state|::OldSourceRecoveryResult = |transaction_review_and_state|::plan_old_source_recovery(|transaction_review_and_state|::OldSourceRecoveryInput {
-        resolution_kind: |transaction_review_and_state|::RES_OTHER,
+    let other_miss: |state_core|::OldSourceRecoveryResult = |state_core|::plan_old_source_recovery(|state_core|::OldSourceRecoveryInput {
+        resolution_kind: |state_core|::RES_OTHER,
         local_cache_hit: true,
         has_git_edge: true,
         recovered_matches_expected: true,
         ..
     });
-    assert_eq_u64(other_miss.status, |transaction_review_and_state|::ERR_BASELINE_UNAVAILABLE);
+    require_true(other_miss.status == |state_core|::ERR_BASELINE_UNAVAILABLE);
 
     // Semantic error precedence over undersized report_out.
     let pool: @[u8] = "linux_x86_64macos_arm64bad doc../escape";
-    let empty_audits: [|change_decisions_render|::AuditPackageEntry; 0] = [];
-    let missing_first: [|change_decisions_render|::ChangeDecisionTargetRow; 1] = [make_target_decision_row(0u64, 12u64, 100u64, false, 0u64, |change_decisions_render|::CD_RECOVER_ALL_ACCEPTED, 0u64, 0u64, 1u64, 0u64, 0u64)];
+    let empty_audits: [|decisions_render|::AuditPackageEntry; 0] = [];
+    let missing_first: [|decisions_render|::ChangeDecisionTargetRow; 1] = [make_target_decision_row(0u64, 12u64, 100u64, false, 0u64, |decisions_render|::CD_RECOVER_ALL_ACCEPTED, 0u64, 0u64, 1u64, 0u64, 0u64)];
     mutable tiny_report: [u8; 4];
     tiny_report[0u64] = 0x5Au8;
     mutable error_buffer: [u8; 256];
-    let missing_over_tiny: |change_decisions_render|::ChangeDecisionsReportOutcome = |change_decisions_render|::assemble_change_decisions_report(
+    let missing_over_tiny: |decisions_render|::ChangeDecisionsReportOutcome = assemble_decisions(
         @missing_first[..],
         @empty_audits[..],
         pool,
@@ -1125,18 +936,17 @@ public machine test_recovery_kind_validation_semantic_precedence_and_path_safety
         @mutable tiny_report[..],
         @mutable error_buffer[..]
     );
-    assert_eq_u64(missing_over_tiny.status, |change_decisions_render|::CD_ERR_MISSING_DOC);
-    assert_eq_u64(missing_over_tiny.report_written, 0u64);
-    require_true(tiny_report[0u64] == 0x5Au8 && bytes_eq(
+    require_true(missing_over_tiny.status == |decisions_render|::CD_ERR_MISSING_DOC && missing_over_tiny.report_written == 0u64 && tiny_report[0u64] == 0x5Au8
+        && bytes_eq(
         @error_buffer[0u64..missing_over_tiny.error_written],
         "missing review document review-linux_x86_64.txt; discard the proposal and regenerate findings"
     ));
 
-    let corrupt_second: [|change_decisions_render|::ChangeDecisionTargetRow; 2] = [
-        make_target_decision_row(0u64, 12u64, 100u64, true, 100u64, |change_decisions_render|::CD_RECOVER_ALL_ACCEPTED, 0u64, 0u64, 2u64, 0u64, 0u64),
-        make_target_decision_row(12u64, 11u64, 100u64, true, 100u64, |change_decisions_render|::CD_RECOVER_PARSE_ERROR, 23u64, 7u64, 1u64, 0u64, 0u64)
+    let corrupt_second: [|decisions_render|::ChangeDecisionTargetRow; 2] = [
+        make_target_decision_row(0u64, 12u64, 100u64, true, 100u64, |decisions_render|::CD_RECOVER_ALL_ACCEPTED, 0u64, 0u64, 2u64, 0u64, 0u64),
+        make_target_decision_row(12u64, 11u64, 100u64, true, 100u64, |decisions_render|::CD_RECOVER_PARSE_ERROR, 23u64, 7u64, 1u64, 0u64, 0u64)
     ];
-    let corrupt_over_tiny: |change_decisions_render|::ChangeDecisionsReportOutcome = |change_decisions_render|::assemble_change_decisions_report(
+    let corrupt_over_tiny: |decisions_render|::ChangeDecisionsReportOutcome = assemble_decisions(
         @corrupt_second[..],
         @empty_audits[..],
         pool,
@@ -1146,46 +956,30 @@ public machine test_recovery_kind_validation_semantic_precedence_and_path_safety
         @mutable tiny_report[..],
         @mutable error_buffer[..]
     );
-    assert_eq_u64(corrupt_over_tiny.status, |change_decisions_render|::CD_ERR_CORRUPT_DOC);
-    assert_eq_u64(corrupt_over_tiny.report_written, 0u64);
-    require_true(tiny_report[0u64] == 0x5Au8 && bytes_eq(
-        @error_buffer[0u64..corrupt_over_tiny.error_written],
-        "cannot resume review-macos_arm64.txt: bad doc; accepted project files are unchanged"
-    ));
+    require_true(corrupt_over_tiny.status == |decisions_render|::CD_ERR_CORRUPT_DOC && corrupt_over_tiny.report_written == 0u64 && tiny_report[0u64] == 0x5Au8
+        && bytes_eq(@error_buffer[0u64..corrupt_over_tiny.error_written], "cannot resume review-macos_arm64.txt: bad doc; accepted project files are unchanged"));
 
     // Path traversal, separators, dot components, and NUL bytes fail closed without mutating output.
     mutable path_buffer: [u8; 128];
     path_buffer[0u64] = 0xA5u8;
     let nul_name: [u8; 3] = [97u8, 0u8, 98u8];
     let nul_root: [u8; 3] = [47u8, 0u8, 97u8];
-    require_true(!|change_decisions_render|::format_review_document_name("../escape", @mutable path_buffer[..]).ok);
-    require_true(!|change_decisions_render|::format_review_document_name("a/b", @mutable path_buffer[..]).ok);
-    require_true(!|change_decisions_render|::format_review_document_name("a\\b", @mutable path_buffer[..]).ok);
-    require_true(!|change_decisions_render|::format_review_document_name(".", @mutable path_buffer[..]).ok);
-    require_true(!|change_decisions_render|::format_review_document_name("..", @mutable path_buffer[..]).ok);
-    require_true(!|change_decisions_render|::format_state_document_path("/proj", "../escape", @mutable path_buffer[..]).ok);
-    require_true(!|change_decisions_render|::format_state_document_path("/proj", "sub/review.txt", @mutable path_buffer[..]).ok);
-    require_true(!|change_decisions_render|::format_state_document_path("/proj", "sub\\review.txt", @mutable path_buffer[..]).ok);
-    require_true(!|change_decisions_render|::format_state_document_path("/proj", ".", @mutable path_buffer[..]).ok);
-    require_true(!|change_decisions_render|::format_state_document_path("/proj", "..", @mutable path_buffer[..]).ok);
-    require_true(!|change_decisions_render|::format_review_document_name(@nul_name[..], @mutable path_buffer[..]).ok);
-    require_true(!|change_decisions_render|::format_state_document_path("/proj", @nul_name[..], @mutable path_buffer[..]).ok);
-    require_true(!|change_decisions_render|::format_state_document_path(@nul_root[..], "source-diff.txt", @mutable path_buffer[..]).ok);
+    require_true(!|decisions_render|::format_review_document_name("../escape", @mutable path_buffer[..]).ok);
+    require_true(!|decisions_render|::format_review_document_name("a/b", @mutable path_buffer[..]).ok);
+    require_true(!|decisions_render|::format_review_document_name("a\\b", @mutable path_buffer[..]).ok);
+    require_true(!|decisions_render|::format_review_document_name(".", @mutable path_buffer[..]).ok);
+    require_true(!|decisions_render|::format_review_document_name("..", @mutable path_buffer[..]).ok);
+    require_true(!|decisions_render|::format_state_document_path("/proj", "../escape", @mutable path_buffer[..]).ok);
+    require_true(!|decisions_render|::format_state_document_path("/proj", "sub/review.txt", @mutable path_buffer[..]).ok);
+    require_true(!|decisions_render|::format_state_document_path("/proj", "sub\\review.txt", @mutable path_buffer[..]).ok);
+    require_true(!|decisions_render|::format_state_document_path("/proj", ".", @mutable path_buffer[..]).ok);
+    require_true(!|decisions_render|::format_state_document_path("/proj", "..", @mutable path_buffer[..]).ok);
+    require_true(!|decisions_render|::format_review_document_name(@nul_name[..], @mutable path_buffer[..]).ok);
+    require_true(!|decisions_render|::format_state_document_path("/proj", @nul_name[..], @mutable path_buffer[..]).ok);
+    require_true(!|decisions_render|::format_state_document_path(@nul_root[..], "source-diff.txt", @mutable path_buffer[..]).ok);
     require_true(path_buffer[0u64] == 0xA5u8);
 
-    let unsafe_target_name: [|change_decisions_render|::ChangeDecisionTargetRow; 1] = [make_target_decision_row(30u64, 9u64, 100u64, true, 100u64, |change_decisions_render|::CD_RECOVER_ALL_ACCEPTED, 0u64, 0u64, 1u64, 0u64, 0u64)];
-    assert_eq_u64(
-        |change_decisions_render|::assemble_change_decisions_report(
-            @unsafe_target_name[..],
-            @empty_audits[..],
-            pool,
-            true,
-            false,
-            1000u64,
-            @mutable path_buffer[..],
-            @mutable error_buffer[..]
-        ).status,
-        |change_decisions_render|::CD_ERR_INVALID_INPUT
-    );
+    let unsafe_target_name: [|decisions_render|::ChangeDecisionTargetRow; 1] = [make_target_decision_row(30u64, 9u64, 100u64, true, 100u64, |decisions_render|::CD_RECOVER_ALL_ACCEPTED, 0u64, 0u64, 1u64, 0u64, 0u64)];
+    require_true(assemble_decisions(@unsafe_target_name[..], @empty_audits[..], pool, true, false, 1000u64, @mutable path_buffer[..], @mutable error_buffer[..]).status == |decisions_render|::CD_ERR_INVALID_INPUT);
     require_true(path_buffer[0u64] == 0xA5u8);
 }

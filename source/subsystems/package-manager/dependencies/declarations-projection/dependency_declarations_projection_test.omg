@@ -1,19 +1,19 @@
-use projection_and_policy.omg;
+use projection_and_policy.omg as projection;
 
 public data ProjectionBufs {
     pool: [u8; 512];
     pool_len: u64;
-    items: [|projection_and_policy|::RootItem; 16];
-    exprs: [|projection_and_policy|::ExprNode; 64];
-    fields: [|projection_and_policy|::StructFieldNode; 32];
+    items: [|projection|::RootItem; 16];
+    exprs: [|projection|::ExprNode; 64];
+    fields: [|projection|::StructFieldNode; 32];
     args: [u64; 64];
-    stmts: [|projection_and_policy|::StmtNode; 32];
-    raw_rows: [|projection_and_policy|::DependencyRow; 16];
+    stmts: [|projection|::StmtNode; 32];
+    raw_rows: [|projection|::DependencyRow; 16];
     accepted_sources: [u64; 16];
     accepted_sels: [u64; 16];
     accepted_calls: [u64; 48];
-    staged: [|projection_and_policy|::ProjectedRow; 16];
-    projected: [|projection_and_policy|::ProjectedRow; 16];
+    staged: [|projection|::ProjectedRow; 16];
+    projected: [|projection|::ProjectedRow; 16];
 }
 
 public trait DependencyDeclarationsProjectionTests {
@@ -28,269 +28,292 @@ public data TestFn = machine(bufs: @mutable ProjectionBufs) crashes? Trap;
 public machine with_projection_bufs<const Test: TestFn>()
     crashes? Trap
 {
-    mutable bufs: ProjectionBufs;
-    Test(@mutable bufs);
+    mutable buffers: ProjectionBufs;
+    Test(@mutable buffers);
+}
+
+data AliasedGitSpans {
+    package_selection: |projection|::TextSpan;
+    source_git: |projection|::TextSpan;
+    package_field: |projection|::TextSpan;
+    repository_field: |projection|::TextSpan;
+    revision_field: |projection|::TextSpan;
+    selection_field: |projection|::TextSpan;
+    from_source: |projection|::TextSpan;
+    with_alias: |projection|::TextSpan;
+    dependency: |projection|::TextSpan;
+    local_git: |projection|::TextSpan;
+    local_registration: |projection|::TextSpan;
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
+    ensures condition
 {
-    transition cond {
+    transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
 }
 
-machine copy_lit_loop(
-    destination: @mutable [u8; 512],
-    base: u64,
-    lit: @[u8],
-    index: u64
-)
-    requires base <= 512u64, lit.length <= 512u64 - base, index <= lit.length
-    terminates by lit.length - index
-{
-    match index < lit.length {
-        true -> {
-            destination[base + index] = lit[index];
-            copy_lit_loop(destination, base, lit, index + 1u64)
-        },
-        false -> {}
-    };
-}
-
-machine push_str(
+machine push_text(
     buffers: @mutable ProjectionBufs,
-    lit: @[u8]
-) -> |projection_and_policy|::TextSpan {
+    literal: @[u8]
+) -> |projection|::TextSpan {
     let base: u64 = buffers.pool_len;
-    let outcome: |projection_and_policy|::TextSpan = match base <= 512u64 && lit.length <= 512u64 - base {
+    let outcome: |projection|::TextSpan = match base <= 512u64 && literal.length <= 512u64 - base {
         true -> {
-            copy_lit_loop(@mutable buffers.pool, base, lit, 0u64);
-            buffers.pool_len = base + lit.length;
-            |projection_and_policy|::TextSpan { start: base, len: lit.length }
+            copy_step(@mutable buffers.pool, base, literal, 0u64);
+            buffers.pool_len = base + literal.length;
+            |projection|::TextSpan { start: base, len: literal.length }
         },
-        false -> |projection_and_policy|::empty_span()
+        false -> |projection|::empty_span()
     };
     outcome
+
+    machine copy_step(
+        destination: @mutable [u8; 512],
+        offset: u64,
+        source: @[u8],
+        byte_index: u64
+    )
+        requires offset <= 512u64 && source.length <= 512u64 - offset && byte_index <= source.length
+        terminates by source.length - byte_index
+    {
+        match byte_index == source.length {
+            true -> {},
+            false -> {
+                destination[offset + byte_index] = source[byte_index];
+                copy_step(destination, offset, source, byte_index + 1u64)
+            }
+        };
+    }
 }
 
 machine make_valid_build_item(
     buffers: @mutable ProjectionBufs,
-    stmt_start: u64,
-    stmt_len: u64
-) -> |projection_and_policy|::RootItem {
-    let mut_it: |projection_and_policy|::RootItem = |projection_and_policy|::empty_item();
-    |projection_and_policy|::RootItem {
-        kind: |projection_and_policy|::ITEM_MACHINE,
-        name: push_str(buffers, "build"),
-        has_attached_data: false,
-        attached_data: mut_it.attached_data,
-        bodyless: false,
-        boundary: false,
-        has_lifetime_params: false,
-        has_type_params: false,
-        has_entry: true,
-        entry_param_count: 1,
-        param_is_const: false,
-        param_is_ref: true,
-        param_has_lifetime: false,
-        param_is_exclusive: true,
-        param_is_readable: true,
-        param_referee_name: push_str(buffers, "BuildPlan"),
-        param_name: push_str(buffers, "builder"),
-        stmt_start: stmt_start,
-        stmt_len: stmt_len,
-        import_is_dependency_module: false,
-        import_alias: mut_it.import_alias
-    }
+    statement_start: u64,
+    statement_length: u64
+) -> |projection|::RootItem {
+    mutable item: |projection|::RootItem = |projection|::empty_item();
+    item.kind = |projection|::ITEM_MACHINE;
+    item.name = push_text(buffers, "build");
+    item.has_entry = true;
+    item.entry_param_count = 1u64;
+    item.param_is_ref = true;
+    item.param_is_exclusive = true;
+    item.param_is_readable = true;
+    item.param_referee_name = push_text(buffers, "BuildPlan");
+    item.param_name = push_text(buffers, "builder");
+    item.stmt_start = statement_start;
+    item.stmt_len = statement_length;
+    item
 }
 
-machine make_dep_import(
+machine make_dependency_import(
     buffers: @mutable ProjectionBufs,
     alias: @[u8]
-) -> |projection_and_policy|::RootItem {
-    let mut_it: |projection_and_policy|::RootItem = |projection_and_policy|::empty_item();
-    |projection_and_policy|::RootItem {
-        kind: |projection_and_policy|::ITEM_IMPORT,
-        name: mut_it.name,
-        has_attached_data: false,
-        attached_data: mut_it.attached_data,
-        bodyless: false,
-        boundary: false,
-        has_lifetime_params: false,
-        has_type_params: false,
-        has_entry: false,
-        entry_param_count: 0,
-        param_is_const: false,
-        param_is_ref: false,
-        param_has_lifetime: false,
-        param_is_exclusive: false,
-        param_is_readable: false,
-        param_referee_name: mut_it.param_referee_name,
-        param_name: mut_it.param_name,
-        stmt_start: 0,
-        stmt_len: 0,
-        import_is_dependency_module: true,
-        import_alias: push_str(buffers, alias)
-    }
+) -> |projection|::RootItem {
+    mutable item: |projection|::RootItem = |projection|::empty_item();
+    item.kind = |projection|::ITEM_IMPORT;
+    item.import_is_dependency_module = true;
+    item.import_alias = push_text(buffers, alias);
+    item
 }
 
-machine make_name_expr(
+machine make_name_expression(
     buffers: @mutable ProjectionBufs,
     name: @[u8]
-) -> |projection_and_policy|::ExprNode {
-    let expression: |projection_and_policy|::ExprNode = |projection_and_policy|::empty_expr();
-    |projection_and_policy|::ExprNode {
-        kind: |projection_and_policy|::EXPR_NAME,
-        name_seg_count: 1,
-        name_first: push_str(buffers, name),
-        has_application: false,
-        str_val: expression.str_val,
-        str_valid_utf8: true,
-        ctor_name: expression.ctor_name,
-        field_start: 0,
-        field_len: 0,
-        receiver_valid: false,
-        receiver_expr: 0,
-        target: expression.target,
-        target_is_static: false,
-        has_machine_args: false,
-        has_evidence_args: false,
-        has_op_ack: false,
-        arg_start: 0,
-        arg_len: 0,
-        borrow_is_exclusive: false,
-        borrow_target: 0
-    }
+) -> |projection|::ExprNode {
+    mutable node: |projection|::ExprNode = |projection|::empty_expr();
+    node.kind = |projection|::EXPR_NAME;
+    node.name_seg_count = 1u64;
+    node.name_first = push_text(buffers, name);
+    node.str_valid_utf8 = true;
+    node
 }
 
-machine make_str_expr(
+machine make_string_expression(
     buffers: @mutable ProjectionBufs,
     value: @[u8],
     valid_utf8: bool8
-) -> |projection_and_policy|::ExprNode {
-    let expression: |projection_and_policy|::ExprNode = |projection_and_policy|::empty_expr();
-    |projection_and_policy|::ExprNode {
-        kind: |projection_and_policy|::EXPR_STRING,
-        name_seg_count: 0,
-        name_first: expression.name_first,
-        has_application: false,
-        str_val: push_str(buffers, value),
-        str_valid_utf8: valid_utf8,
-        ctor_name: expression.ctor_name,
-        field_start: 0,
-        field_len: 0,
-        receiver_valid: false,
-        receiver_expr: 0,
-        target: expression.target,
-        target_is_static: false,
-        has_machine_args: false,
-        has_evidence_args: false,
-        has_op_ack: false,
-        arg_start: 0,
-        arg_len: 0,
-        borrow_is_exclusive: false,
-        borrow_target: 0
-    }
+) -> |projection|::ExprNode {
+    mutable node: |projection|::ExprNode = |projection|::empty_expr();
+    node.kind = |projection|::EXPR_STRING;
+    node.str_val = push_text(buffers, value);
+    node.str_valid_utf8 = valid_utf8;
+    node
 }
 
-machine make_struct_expr(
-    buffers: @mutable ProjectionBufs,
-    ctor: @[u8],
-    fstart: u64,
-    flen: u64
-) -> |projection_and_policy|::ExprNode {
-    let expression: |projection_and_policy|::ExprNode = |projection_and_policy|::empty_expr();
-    |projection_and_policy|::ExprNode {
-        kind: |projection_and_policy|::EXPR_STRUCT,
-        name_seg_count: 0,
-        name_first: expression.name_first,
-        has_application: false,
-        str_val: expression.str_val,
-        str_valid_utf8: true,
-        ctor_name: push_str(buffers, ctor),
-        field_start: fstart,
-        field_len: flen,
-        receiver_valid: false,
-        receiver_expr: 0,
-        target: expression.target,
-        target_is_static: false,
-        has_machine_args: false,
-        has_evidence_args: false,
-        has_op_ack: false,
-        arg_start: 0,
-        arg_len: 0,
-        borrow_is_exclusive: false,
-        borrow_target: 0
-    }
+machine make_struct_expression_span(
+    constructor_span: |projection|::TextSpan,
+    field_start: u64,
+    field_length: u64
+) -> |projection|::ExprNode {
+    mutable node: |projection|::ExprNode = |projection|::empty_expr();
+    node.kind = |projection|::EXPR_STRUCT;
+    node.str_valid_utf8 = true;
+    node.ctor_name = constructor_span;
+    node.field_start = field_start;
+    node.field_len = field_length;
+    node
 }
 
-machine make_call_expr(
+machine make_struct_expression(
     buffers: @mutable ProjectionBufs,
-    recv_valid: bool8,
+    constructor_name: @[u8],
+    field_start: u64,
+    field_length: u64
+) -> |projection|::ExprNode {
+    make_struct_expression_span(push_text(buffers, constructor_name), field_start, field_length)
+}
+
+machine make_call_expression_span(
+    receiver_valid: bool8,
     receiver_expression: u64,
-    target: @[u8],
-    is_static: bool8,
-    astart: u64,
-    alen: u64
-) -> |projection_and_policy|::ExprNode {
-    let expression: |projection_and_policy|::ExprNode = |projection_and_policy|::empty_expr();
-    |projection_and_policy|::ExprNode {
-        kind: |projection_and_policy|::EXPR_CALL,
-        name_seg_count: 0,
-        name_first: expression.name_first,
-        has_application: false,
-        str_val: expression.str_val,
-        str_valid_utf8: true,
-        ctor_name: expression.ctor_name,
-        field_start: 0,
-        field_len: 0,
-        receiver_valid: recv_valid,
-        receiver_expr: receiver_expression,
-        target: push_str(buffers, target),
-        target_is_static: is_static,
-        has_machine_args: false,
-        has_evidence_args: false,
-        has_op_ack: false,
-        arg_start: astart,
-        arg_len: alen,
-        borrow_is_exclusive: false,
-        borrow_target: 0
-    }
+    target_span: |projection|::TextSpan,
+    argument_start: u64,
+    argument_length: u64
+) -> |projection|::ExprNode {
+    mutable node: |projection|::ExprNode = |projection|::empty_expr();
+    node.kind = |projection|::EXPR_CALL;
+    node.str_valid_utf8 = true;
+    node.receiver_valid = receiver_valid;
+    node.receiver_expr = receiver_expression;
+    node.target = target_span;
+    node.target_is_static = true;
+    node.arg_start = argument_start;
+    node.arg_len = argument_length;
+    node
 }
 
-machine make_borrow_expr(
+machine make_call_expression(
+    buffers: @mutable ProjectionBufs,
+    receiver_valid: bool8,
+    receiver_expression: u64,
+    target_name: @[u8],
+    argument_start: u64,
+    argument_length: u64
+) -> |projection|::ExprNode {
+    make_call_expression_span(receiver_valid, receiver_expression, push_text(buffers, target_name), argument_start, argument_length)
+}
+
+machine make_borrow_expression(
     is_exclusive: bool8,
     target: u64
-) -> |projection_and_policy|::ExprNode {
-    let expression: |projection_and_policy|::ExprNode = |projection_and_policy|::empty_expr();
-    |projection_and_policy|::ExprNode {
-        kind: |projection_and_policy|::EXPR_BORROW,
-        name_seg_count: 0,
-        name_first: expression.name_first,
-        has_application: false,
-        str_val: expression.str_val,
-        str_valid_utf8: true,
-        ctor_name: expression.ctor_name,
-        field_start: 0,
-        field_len: 0,
-        receiver_valid: false,
-        receiver_expr: 0,
-        target: expression.target,
-        target_is_static: false,
-        has_machine_args: false,
-        has_evidence_args: false,
-        has_op_ack: false,
-        arg_start: 0,
-        arg_len: 0,
-        borrow_is_exclusive: is_exclusive,
-        borrow_target: target
+) -> |projection|::ExprNode {
+    mutable node: |projection|::ExprNode = |projection|::empty_expr();
+    node.kind = |projection|::EXPR_BORROW;
+    node.str_valid_utf8 = true;
+    node.borrow_is_exclusive = is_exclusive;
+    node.borrow_target = target;
+    node
+}
+
+machine make_call_statement(
+    expression_index: u64,
+    discards_result: bool8
+) -> |projection|::StmtNode {
+    |projection|::StmtNode {
+        kind: |projection|::STMT_CALL,
+        expr_valid: true,
+        expr: expression_index,
+        discards_result: discards_result,
+        local_name: |projection|::empty_span(),
+        local_is_mutable: false
     }
+}
+
+machine make_local_statement(
+    expression_index: u64,
+    local_name: |projection|::TextSpan,
+    is_mutable: bool8
+) -> |projection|::StmtNode {
+    |projection|::StmtNode {
+        kind: |projection|::STMT_LOCAL,
+        expr_valid: true,
+        expr: expression_index,
+        discards_result: false,
+        local_name: local_name,
+        local_is_mutable: is_mutable
+    }
+}
+
+machine project_from_buffers(
+    buffers: @mutable ProjectionBufs,
+    item_count: u64,
+    expression_count: u64
+) -> |projection|::ProjectionSummary
+    requires item_count <= 16u64 && expression_count <= 64u64
+{
+    |projection|::project_editable_build_dependencies_with_scratch(
+        @buffers.pool[..],
+        @buffers.items[..],
+        item_count,
+        @buffers.exprs[..],
+        expression_count,
+        @buffers.fields[..],
+        @buffers.args[..],
+        @buffers.stmts[..],
+        @mutable buffers.raw_rows[..],
+        @mutable buffers.accepted_sources[..],
+        @mutable buffers.accepted_sels[..],
+        @mutable buffers.accepted_calls[..],
+        @mutable buffers.staged[..],
+        @mutable buffers.projected[..]
+    )
+}
+
+machine build_aliased_git_rows(
+    expressions: @mutable [|projection|::ExprNode],
+    fields: @mutable [|projection|::StructFieldNode],
+    arguments: @mutable [u64],
+    statements: @mutable [|projection|::StmtNode],
+    spans: AliasedGitSpans,
+    row_index: u64,
+    row_count: u64
+)
+    requires row_count <= 24u64 && row_index <= row_count
+    requires expressions.length >= 128u64 && fields.length >= 96u64 && arguments.length >= 120u64 && statements.length >= 72u64
+    terminates by row_count - row_index
+{
+    match row_index == row_count {
+        true -> {},
+        false -> {
+            let expression_base: u64 = 8u64 + (row_index * 5u64);
+            let field_base: u64 = row_index * 4u64;
+            let argument_base: u64 = row_index * 5u64;
+            let statement_base: u64 = row_index * 3u64;
+
+            fields[field_base] = |projection|::StructFieldNode { name: spans.package_field, value_expr: 4u64 };
+            fields[field_base + 1u64] = |projection|::StructFieldNode { name: spans.repository_field, value_expr: 2u64 };
+            fields[field_base + 2u64] = |projection|::StructFieldNode { name: spans.revision_field, value_expr: 3u64 };
+            fields[field_base + 3u64] = |projection|::StructFieldNode { name: spans.selection_field, value_expr: expression_base };
+
+            expressions[expression_base] = make_struct_expression_span(spans.package_selection, field_base, 1u64);
+            expressions[expression_base + 1u64] = make_struct_expression_span(spans.source_git, field_base + 1u64, 3u64);
+
+            arguments[argument_base] = expression_base + 1u64;
+            arguments[argument_base + 1u64] = 7u64;
+            arguments[argument_base + 2u64] = 5u64;
+            arguments[argument_base + 3u64] = 1u64;
+            arguments[argument_base + 4u64] = 6u64;
+
+            expressions[expression_base + 2u64] = make_call_expression_span(false, 0u64, spans.from_source, argument_base, 1u64);
+            expressions[expression_base + 3u64] = make_call_expression_span(false, 0u64, spans.with_alias, argument_base + 1u64, 2u64);
+            expressions[expression_base + 4u64] = make_call_expression_span(true, 0u64, spans.dependency, argument_base + 3u64, 2u64);
+
+            statements[statement_base] = make_local_statement(expression_base + 2u64, spans.local_git, true);
+            statements[statement_base + 1u64] = make_call_statement(expression_base + 3u64, false);
+            statements[statement_base + 2u64] = make_local_statement(expression_base + 4u64, spans.local_registration, false);
+
+            build_aliased_git_rows(expressions, fields, arguments, statements, spans, row_index + 1u64, row_count)
+        }
+    };
 }
 
 public machine test_entry_and_vocab_policy(
@@ -299,80 +322,48 @@ public machine test_entry_and_vocab_policy(
     satisfies DependencyDeclarationsProjectionTests::run
     crashes? Trap
 {
-    buffers.pool_len = 0;
+    buffers.pool_len = 0u64;
 
     // 1. Authored `data Source` rejected.
-    mutable bad_data: |projection_and_policy|::RootItem = |projection_and_policy|::empty_item();
-    bad_data.kind = |projection_and_policy|::ITEM_DATA;
-    bad_data.name = push_str(buffers, "Source");
+    mutable bad_data: |projection|::RootItem = |projection|::empty_item();
+    bad_data.kind = |projection|::ITEM_DATA;
+    bad_data.name = push_text(buffers, "Source");
     buffers.items[0] = bad_data;
-    buffers.items[1] = make_valid_build_item(buffers, 0, 0);
-    let build_entry_projection: |projection_and_policy|::BuildEntryProjection = |projection_and_policy|::project_build_entry_syntax(
-        @buffers.pool[..],
-        @buffers.items[..],
-        2
-    );
-    require_true(build_entry_projection.err == |projection_and_policy|::ERR_AUTHORED_VOCABULARY);
+    buffers.items[1] = make_valid_build_item(buffers, 0u64, 0u64);
+    require_true(|projection|::project_build_entry_syntax(@buffers.pool[..], @buffers.items[..], 2u64).err == |projection|::ERR_AUTHORED_VOCABULARY);
 
     // 2. Authored `Build::dependency` machine rejected.
-    mutable bad_dep_fn: |projection_and_policy|::RootItem = |projection_and_policy|::empty_item();
-    bad_dep_fn.kind = |projection_and_policy|::ITEM_MACHINE;
-    bad_dep_fn.name = push_str(buffers, "dependency");
-    bad_dep_fn.has_attached_data = true;
-    bad_dep_fn.attached_data = push_str(buffers, "Build");
-    buffers.items[0] = bad_dep_fn;
-    let build_entry_projection_2: |projection_and_policy|::BuildEntryProjection = |projection_and_policy|::project_build_entry_syntax(
-        @buffers.pool[..],
-        @buffers.items[..],
-        2
-    );
-    require_true(build_entry_projection_2.err == |projection_and_policy|::ERR_AUTHORED_VOCABULARY);
+    mutable bad_dependency_machine: |projection|::RootItem = |projection|::empty_item();
+    bad_dependency_machine.kind = |projection|::ITEM_MACHINE;
+    bad_dependency_machine.name = push_text(buffers, "dependency");
+    bad_dependency_machine.has_attached_data = true;
+    bad_dependency_machine.attached_data = push_text(buffers, "Build");
+    buffers.items[0] = bad_dependency_machine;
+    require_true(|projection|::project_build_entry_syntax(@buffers.pool[..], @buffers.items[..], 2u64).err == |projection|::ERR_AUTHORED_VOCABULARY);
 
-    // 3. Free `build` + scoped `Foo::build`: ScopedBuildMachine takes priority over DuplicateBuildMachines!
-    mutable scoped_build: |projection_and_policy|::RootItem = make_valid_build_item(buffers, 0, 0);
+    // 3. Free `build` + scoped `Foo::build`: ScopedBuildMachine takes priority over DuplicateBuildMachines.
+    mutable scoped_build: |projection|::RootItem = make_valid_build_item(buffers, 0u64, 0u64);
     scoped_build.has_attached_data = true;
-    scoped_build.attached_data = push_str(buffers, "Foo");
-    buffers.items[0] = make_valid_build_item(buffers, 0, 0);
+    scoped_build.attached_data = push_text(buffers, "Foo");
+    buffers.items[0] = make_valid_build_item(buffers, 0u64, 0u64);
     buffers.items[1] = scoped_build;
-    let build_entry_projection_3: |projection_and_policy|::BuildEntryProjection = |projection_and_policy|::project_build_entry_syntax(
-        @buffers.pool[..],
-        @buffers.items[..],
-        2
-    );
-    require_true(build_entry_projection_3.err == |projection_and_policy|::ERR_SCOPED_BUILD_MACHINE);
+    require_true(|projection|::project_build_entry_syntax(@buffers.pool[..], @buffers.items[..], 2u64).err == |projection|::ERR_SCOPED_BUILD_MACHINE);
 
     // 4. Duplicate free `build` machines -> ERR_DUPLICATE_BUILD_MACHINES with duplicate_count == 2.
-    buffers.items[1] = make_valid_build_item(buffers, 0, 0);
-    let build_entry_projection_4: |projection_and_policy|::BuildEntryProjection = |projection_and_policy|::project_build_entry_syntax(
-        @buffers.pool[..],
-        @buffers.items[..],
-        2
-    );
-    require_true(build_entry_projection_4.err == |projection_and_policy|::ERR_DUPLICATE_BUILD_MACHINES && build_entry_projection_4.duplicate_count == 2u64);
+    buffers.items[1] = make_valid_build_item(buffers, 0u64, 0u64);
+    let duplicate_projection: |projection|::BuildEntryProjection = |projection|::project_build_entry_syntax(@buffers.pool[..], @buffers.items[..], 2u64);
+    require_true(duplicate_projection.err == |projection|::ERR_DUPLICATE_BUILD_MACHINES && duplicate_projection.duplicate_count == 2u64);
 
     // 5. Single valid build machine with invalid const parameter -> ERR_INVALID_BUILD_PARAMETER.
-    mutable bad_parameter: |projection_and_policy|::RootItem = make_valid_build_item(buffers, 0, 0);
+    mutable bad_parameter: |projection|::RootItem = make_valid_build_item(buffers, 0u64, 0u64);
     bad_parameter.param_is_const = true;
     buffers.items[0] = bad_parameter;
-    let build_entry_projection_5: |projection_and_policy|::BuildEntryProjection = |projection_and_policy|::project_build_entry_syntax(
-        @buffers.pool[..],
-        @buffers.items[..],
-        1
-    );
-    require_true(build_entry_projection_5.err == |projection_and_policy|::ERR_INVALID_BUILD_PARAMETER);
+    require_true(|projection|::project_build_entry_syntax(@buffers.pool[..], @buffers.items[..], 1u64).err == |projection|::ERR_INVALID_BUILD_PARAMETER);
 
     // 6. Single valid build machine -> PROJ_OK.
-    buffers.items[0] = make_valid_build_item(buffers, 0, 0);
-    let build_entry_projection_6: |projection_and_policy|::BuildEntryProjection = |projection_and_policy|::project_build_entry_syntax(
-        @buffers.pool[..],
-        @buffers.items[..],
-        1
-    );
-    require_true(build_entry_projection_6.err == |projection_and_policy|::PROJ_OK && |projection_and_policy|::span_eq_lit(
-        @buffers.pool[..],
-        build_entry_projection_6.receiver_name,
-        "builder"
-    ));
+    buffers.items[0] = make_valid_build_item(buffers, 0u64, 0u64);
+    let valid_projection: |projection|::BuildEntryProjection = |projection|::project_build_entry_syntax(@buffers.pool[..], @buffers.items[..], 1u64);
+    require_true(valid_projection.err == |projection|::PROJ_OK && |projection|::span_eq_lit(@buffers.pool[..], valid_projection.receiver_name, "builder"));
 }
 
 public machine test_direct_and_aliased_rows_and_sources(
@@ -381,211 +372,93 @@ public machine test_direct_and_aliased_rows_and_sources(
     satisfies DependencyDeclarationsProjectionTests::run
     crashes? Trap
 {
-    buffers.pool_len = 0;
+    buffers.pool_len = 0u64;
+    buffers.items[0] = make_dependency_import(buffers, "dependency");
+    buffers.items[1] = make_valid_build_item(buffers, 0u64, 5u64);
 
-    // Items: `use {omega}/build/dependency.omg;` + `machine build(builder: @mutable BuildPlan)`
-    buffers.items[0] = make_dep_import(buffers, "dependency");
-    buffers.items[1] = make_valid_build_item(buffers, 0, 5);
+    // Row 1: direct Source::Path { location: "math" }.
+    buffers.exprs[0] = make_name_expression(buffers, "Build");
+    buffers.exprs[1] = make_name_expression(buffers, "builder");
+    buffers.exprs[2] = make_string_expression(buffers, "math", true);
+    buffers.fields[0] = |projection|::StructFieldNode { name: push_text(buffers, "location"), value_expr: 2u64 };
+    buffers.exprs[3] = make_struct_expression(buffers, "Source::Path", 0u64, 1u64);
+    buffers.args[0] = 1u64;
+    buffers.args[1] = 3u64;
+    buffers.exprs[4] = make_call_expression(buffers, true, 0u64, "dependency", 0u64, 2u64);
 
-    // Expressions:
-    // 0: `Build`
-    buffers.exprs[0] = make_name_expr(buffers, "Build");
-    // 1: `builder`
-    buffers.exprs[1] = make_name_expr(buffers, "builder");
-    // 2: `"math"`
-    buffers.exprs[2] = make_str_expr(buffers, "math", true);
-    // Field 0: `location: "math"`
-    buffers.fields[0] = |projection_and_policy|::StructFieldNode { name: push_str(buffers, "location"), value_expr: 2 };
-    // 3: `Source::Path { location: "math" }`
-    buffers.exprs[3] = make_struct_expr(buffers, "Source::Path", 0, 1);
-    // Args 0..2: (builder, Source::Path)
-    buffers.args[0] = 1;
-    buffers.args[1] = 3;
-    // 4: `Build::dependency(builder, Source::Path { location: "math" })`
-    buffers.exprs[4] = make_call_expr(buffers, true, 0, "dependency", true, 0, 2);
+    // Row 2: aliased Source::Git with Named selection.
+    buffers.exprs[5] = make_string_expression(buffers, "https://example/repo.git", true);
+    buffers.exprs[6] = make_string_expression(buffers, "v1", true);
+    buffers.exprs[7] = make_string_expression(buffers, "sub-pkg", true);
+    buffers.exprs[8] = make_string_expression(buffers, "aliased_git", true);
+    buffers.fields[1] = |projection|::StructFieldNode { name: push_text(buffers, "package"), value_expr: 7u64 };
+    buffers.exprs[9] = make_struct_expression(buffers, "PackageSelection::Named", 1u64, 1u64);
+    buffers.fields[2] = |projection|::StructFieldNode { name: push_text(buffers, "repository"), value_expr: 5u64 };
+    buffers.fields[3] = |projection|::StructFieldNode { name: push_text(buffers, "revision"), value_expr: 6u64 };
+    buffers.fields[4] = |projection|::StructFieldNode { name: push_text(buffers, "selection"), value_expr: 9u64 };
+    buffers.exprs[10] = make_struct_expression(buffers, "Source::Git", 2u64, 3u64);
+    buffers.args[2] = 10u64;
+    buffers.exprs[11] = make_call_expression(buffers, false, 0u64, "|dependency|::from_source", 2u64, 1u64);
+    buffers.exprs[12] = make_name_expression(buffers, "g");
+    buffers.exprs[13] = make_borrow_expression(true, 12u64);
+    buffers.args[3] = 13u64;
+    buffers.args[4] = 8u64;
+    buffers.exprs[14] = make_call_expression(buffers, false, 0u64, "|dependency|::with_alias", 3u64, 2u64);
+    buffers.args[5] = 1u64;
+    buffers.args[6] = 12u64;
+    buffers.exprs[15] = make_call_expression(buffers, true, 0u64, "dependency", 5u64, 2u64);
 
-    // Row 2 (aliased Git with Named selection):
-    // 5: `"https://example/repo.git"`, 6: `"v1"`, 7: `"sub-pkg"`, 8: `"aliased_git"`
-    buffers.exprs[5] = make_str_expr(buffers, "https://example/repo.git", true);
-    buffers.exprs[6] = make_str_expr(buffers, "v1", true);
-    buffers.exprs[7] = make_str_expr(buffers, "sub-pkg", true);
-    buffers.exprs[8] = make_str_expr(buffers, "aliased_git", true);
-    // Field 1: `package: "sub-pkg"`
-    buffers.fields[1] = |projection_and_policy|::StructFieldNode { name: push_str(buffers, "package"), value_expr: 7 };
-    // 9: `PackageSelection::Named { package: "sub-pkg" }`
-    buffers.exprs[9] = make_struct_expr(buffers, "PackageSelection::Named", 1, 1);
-    // Fields 2..5: repository, revision, selection
-    buffers.fields[2] = |projection_and_policy|::StructFieldNode { name: push_str(buffers, "repository"), value_expr: 5 };
-    buffers.fields[3] = |projection_and_policy|::StructFieldNode { name: push_str(buffers, "revision"), value_expr: 6 };
-    buffers.fields[4] = |projection_and_policy|::StructFieldNode { name: push_str(buffers, "selection"), value_expr: 9 };
-    // 10: `Source::Git { repository, revision, selection }`
-    buffers.exprs[10] = make_struct_expr(buffers, "Source::Git", 2, 3);
-    // Args 2..3: (Source::Git)
-    buffers.args[2] = 10;
-    // 11: `|dependency|::from_source(Source::Git { ... })`
-    buffers.exprs[11] = make_call_expr(buffers, false, 0, "|dependency|::from_source", true, 2, 1);
-    // 12: `g` (local name)
-    buffers.exprs[12] = make_name_expr(buffers, "g");
-    // 13: `@mutable g`
-    buffers.exprs[13] = make_borrow_expr(true, 12);
-    // Args 3..5: (@mutable g, "aliased_git")
-    buffers.args[3] = 13;
-    buffers.args[4] = 8;
-    // 14: `|dependency|::with_alias(@mutable g, "aliased_git")`
-    buffers.exprs[14] = make_call_expr(buffers, false, 0, "|dependency|::with_alias", true, 3, 2);
-    // Args 5..7: (builder, g)
-    buffers.args[5] = 1;
-    buffers.args[6] = 12;
-    // 15: `Build::dependency(builder, g)`
-    buffers.exprs[15] = make_call_expr(buffers, true, 0, "dependency", true, 5, 2);
+    // Row 3: unaliased Source::Bundled wrapped in from_source.
+    buffers.exprs[16] = make_string_expression(buffers, "omega-core", true);
+    buffers.fields[5] = |projection|::StructFieldNode { name: push_text(buffers, "name"), value_expr: 16u64 };
+    buffers.exprs[17] = make_struct_expression(buffers, "Source::Bundled", 5u64, 1u64);
+    buffers.args[7] = 17u64;
+    buffers.exprs[18] = make_call_expression(buffers, false, 0u64, "|dependency|::from_source", 7u64, 1u64);
+    buffers.args[8] = 1u64;
+    buffers.args[9] = 18u64;
+    buffers.exprs[19] = make_call_expression(buffers, true, 0u64, "dependency", 8u64, 2u64);
 
-    // Row 3 (unaliased Bundled wrapped in `from_source`):
-    // 16: `"omega-core"`
-    buffers.exprs[16] = make_str_expr(buffers, "omega-core", true);
-    // Field 5: `name: "omega-core"`
-    buffers.fields[5] = |projection_and_policy|::StructFieldNode { name: push_str(buffers, "name"), value_expr: 16 };
-    // 17: `Source::Bundled { name: "omega-core" }`
-    buffers.exprs[17] = make_struct_expr(buffers, "Source::Bundled", 5, 1);
-    // Args 7..8: (Source::Bundled)
-    buffers.args[7] = 17;
-    // 18: `|dependency|::from_source(Source::Bundled { ... })`
-    buffers.exprs[18] = make_call_expr(buffers, false, 0, "|dependency|::from_source", true, 7, 1);
-    // Args 8..10: (builder, from_source)
-    buffers.args[8] = 1;
-    buffers.args[9] = 18;
-    // 19: `Build::dependency(builder, |dependency|::from_source(...))`
-    buffers.exprs[19] = make_call_expr(buffers, true, 0, "dependency", true, 8, 2);
+    buffers.stmts[0] = make_call_statement(4u64, true);
+    buffers.stmts[1] = make_local_statement(11u64, push_text(buffers, "g"), true);
+    buffers.stmts[2] = make_call_statement(14u64, false);
+    buffers.stmts[3] = make_local_statement(15u64, push_text(buffers, "reg"), false);
+    buffers.stmts[4] = make_call_statement(19u64, true);
 
-    // Statements 0..5:
-    // 0: `_ = Build::dependency(builder, Source::Path { location: "math" });`
-    buffers.stmts[0] = |projection_and_policy|::StmtNode {
-        kind: |projection_and_policy|::STMT_CALL,
-        expr_valid: true,
-        expr: 4,
-        discards_result: true,
-        local_name: |projection_and_policy|::empty_span(),
-        local_is_mutable: false
-    };
-    // 1: `mutable g = |dependency|::from_source(Source::Git { ... });`
-    buffers.stmts[1] = |projection_and_policy|::StmtNode {
-        kind: |projection_and_policy|::STMT_LOCAL,
-        expr_valid: true,
-        expr: 11,
-        discards_result: false,
-        local_name: push_str(buffers, "g"),
-        local_is_mutable: true
-    };
-    // 2: `|dependency|::with_alias(@mutable g, "aliased_git");`
-    buffers.stmts[2] = |projection_and_policy|::StmtNode {
-        kind: |projection_and_policy|::STMT_CALL,
-        expr_valid: true,
-        expr: 14,
-        discards_result: false,
-        local_name: |projection_and_policy|::empty_span(),
-        local_is_mutable: false
-    };
-    // 3: `let reg = Build::dependency(builder, g);`
-    buffers.stmts[3] = |projection_and_policy|::StmtNode {
-        kind: |projection_and_policy|::STMT_LOCAL,
-        expr_valid: true,
-        expr: 15,
-        discards_result: false,
-        local_name: push_str(buffers, "reg"),
-        local_is_mutable: false
-    };
-    // 4: `_ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { ... }));`
-    buffers.stmts[4] = |projection_and_policy|::StmtNode {
-        kind: |projection_and_policy|::STMT_CALL,
-        expr_valid: true,
-        expr: 19,
-        discards_result: true,
-        local_name: |projection_and_policy|::empty_span(),
-        local_is_mutable: false
-    };
+    let outcome: |projection|::ProjectionSummary = project_from_buffers(buffers, 2u64, 20u64);
+    require_true(outcome.err == |projection|::PROJ_OK && outcome.row_count == 3u64 && outcome.accepted_call_count == 6u64);
 
-    let outcome: |projection_and_policy|::ProjectionSummary = |projection_and_policy|::project_editable_build_dependencies_with_scratch(
+    let first_row: |projection|::ProjectedRow = buffers.projected[0];
+    require_true(first_row.source_kind == |projection|::SOURCE_KIND_PATH && !first_row.has_alias && |projection|::span_eq_lit(
         @buffers.pool[..],
-        @buffers.items[..],
-        2,
-        @buffers.exprs[..],
-        20,
-        @buffers.fields[..],
-        @buffers.args[..],
-        @buffers.stmts[..],
-        @mutable buffers.raw_rows[..],
-        @mutable buffers.accepted_sources[..],
-        @mutable buffers.accepted_sels[..],
-        @mutable buffers.accepted_calls[..],
-        @mutable buffers.staged[..],
-        @mutable buffers.projected[..]
-    );
-    require_true(outcome.err == |projection_and_policy|::PROJ_OK && outcome.row_count == 3u64 && outcome.accepted_call_count == 6u64);
-    let projected_row: |projection_and_policy|::ProjectedRow = buffers.projected[0];
-    require_true(projected_row.source_kind == |projection_and_policy|::SOURCE_KIND_PATH && !projected_row.has_alias && |projection_and_policy|::span_eq_lit(
-        @buffers.pool[..],
-        projected_row.primary_span,
+        first_row.primary_span,
         "math"
     ));
-    let projected_row_2: |projection_and_policy|::ProjectedRow = buffers.projected[1];
-    require_true(projected_row_2.source_kind == |projection_and_policy|::SOURCE_KIND_GIT && projected_row_2.has_alias && |projection_and_policy|::span_eq_lit(
+
+    let second_row: |projection|::ProjectedRow = buffers.projected[1];
+    require_true(second_row.source_kind == |projection|::SOURCE_KIND_GIT && second_row.has_alias && |projection|::span_eq_lit(
         @buffers.pool[..],
-        projected_row_2.alias_span,
+        second_row.alias_span,
         "aliased_git"
-    ) && |projection_and_policy|::span_eq_lit(@buffers.pool[..], projected_row_2.primary_span, "https://example/repo.git") && |projection_and_policy|::span_eq_lit(
+    ) && |projection|::span_eq_lit(@buffers.pool[..], second_row.primary_span, "https://example/repo.git") && |projection|::span_eq_lit(
         @buffers.pool[..],
-        projected_row_2.revision_span,
+        second_row.revision_span,
         "v1"
-    ) && projected_row_2.selection_kind == |projection_and_policy|::SELECTION_NAMED && |projection_and_policy|::span_eq_lit(
+    ) && second_row.selection_kind == |projection|::SELECTION_NAMED && |projection|::span_eq_lit(@buffers.pool[..], second_row.selection_package, "sub-pkg"));
+
+    let third_row: |projection|::ProjectedRow = buffers.projected[2];
+    require_true(third_row.source_kind == |projection|::SOURCE_KIND_BUNDLED && !third_row.has_alias && |projection|::span_eq_lit(
         @buffers.pool[..],
-        projected_row_2.selection_package,
-        "sub-pkg"
-    ));
-    let projected_row_3: |projection_and_policy|::ProjectedRow = buffers.projected[2];
-    require_true(projected_row_3.source_kind == |projection_and_policy|::SOURCE_KIND_BUNDLED && !projected_row_3.has_alias && |projection_and_policy|::span_eq_lit(
-        @buffers.pool[..],
-        projected_row_3.primary_span,
+        third_row.primary_span,
         "omega-core"
     ));
 
-    // Now add an unprojected stray `Source::Path` at expr 20 -> must fail with ERR_UNSUPPORTED_DEPENDENCY_SHAPE.
-    buffers.exprs[20] = make_struct_expr(buffers, "Source::Path", 0, 1);
-    let stray_result: |projection_and_policy|::ProjectionSummary = |projection_and_policy|::project_editable_build_dependencies_with_scratch(
-        @buffers.pool[..],
-        @buffers.items[..],
-        2,
-        @buffers.exprs[..],
-        21,
-        @buffers.fields[..],
-        @buffers.args[..],
-        @buffers.stmts[..],
-        @mutable buffers.raw_rows[..],
-        @mutable buffers.accepted_sources[..],
-        @mutable buffers.accepted_sels[..],
-        @mutable buffers.accepted_calls[..],
-        @mutable buffers.staged[..],
-        @mutable buffers.projected[..]
-    );
-    require_true(stray_result.err == |projection_and_policy|::ERR_UNSUPPORTED_DEPENDENCY_SHAPE);
+    // Unprojected stray Source::Path fails with ERR_UNSUPPORTED_DEPENDENCY_SHAPE.
+    buffers.exprs[20] = make_struct_expression(buffers, "Source::Path", 0u64, 1u64);
+    require_true(project_from_buffers(buffers, 2u64, 21u64).err == |projection|::ERR_UNSUPPORTED_DEPENDENCY_SHAPE);
 
-    // Missing build machine with stray `|dependency|::from_source` call -> ERR_UNSUPPORTED_DEPENDENCY_SHAPE takes precedence!
-    buffers.exprs[20] = make_call_expr(buffers, false, 0, "|dependency|::from_source", true, 2, 1);
-    let missing_with_stray: |projection_and_policy|::ProjectionSummary = |projection_and_policy|::project_editable_build_dependencies_with_scratch(
-        @buffers.pool[..],
-        @buffers.items[..],
-        1,
-        @buffers.exprs[..],
-        21,
-        @buffers.fields[..],
-        @buffers.args[..],
-        @buffers.stmts[..],
-        @mutable buffers.raw_rows[..],
-        @mutable buffers.accepted_sources[..],
-        @mutable buffers.accepted_sels[..],
-        @mutable buffers.accepted_calls[..],
-        @mutable buffers.staged[..],
-        @mutable buffers.projected[..]
-    );
-    require_true(missing_with_stray.err == |projection_and_policy|::ERR_UNSUPPORTED_DEPENDENCY_SHAPE);
+    // Missing build machine with stray from_source call -> ERR_UNSUPPORTED_DEPENDENCY_SHAPE takes precedence.
+    buffers.exprs[20] = make_call_expression(buffers, false, 0u64, "|dependency|::from_source", 2u64, 1u64);
+    require_true(project_from_buffers(buffers, 1u64, 21u64).err == |projection|::ERR_UNSUPPORTED_DEPENDENCY_SHAPE);
 }
 
 public machine test_negative_rows_and_git_fields(
@@ -594,168 +467,65 @@ public machine test_negative_rows_and_git_fields(
     satisfies DependencyDeclarationsProjectionTests::run
     crashes? Trap
 {
-    buffers.pool_len = 0;
+    buffers.pool_len = 0u64;
+    buffers.items[0] = make_dependency_import(buffers, "dependency");
+    buffers.items[1] = make_valid_build_item(buffers, 0u64, 1u64);
 
-    buffers.items[0] = make_dep_import(buffers, "dependency");
-    buffers.items[1] = make_valid_build_item(buffers, 0, 1);
-
-    buffers.exprs[0] = make_name_expr(buffers, "Build");
-    buffers.exprs[1] = make_name_expr(buffers, "helper");
-    buffers.exprs[2] = make_str_expr(buffers, "x", true);
-    buffers.fields[0] = |projection_and_policy|::StructFieldNode { name: push_str(buffers, "location"), value_expr: 2 };
-    buffers.exprs[3] = make_struct_expr(buffers, "Source::Path", 0, 1);
-    buffers.args[0] = 1;
-    buffers.args[1] = 3;
-    buffers.exprs[4] = make_call_expr(buffers, true, 0, "dependency", true, 0, 2);
-    buffers.stmts[0] = |projection_and_policy|::StmtNode {
-        kind: |projection_and_policy|::STMT_CALL,
-        expr_valid: true,
-        expr: 4,
-        discards_result: true,
-        local_name: |projection_and_policy|::empty_span(),
-        local_is_mutable: false
-    };
+    buffers.exprs[0] = make_name_expression(buffers, "Build");
+    buffers.exprs[1] = make_name_expression(buffers, "helper");
+    buffers.exprs[2] = make_string_expression(buffers, "x", true);
+    buffers.fields[0] = |projection|::StructFieldNode { name: push_text(buffers, "location"), value_expr: 2u64 };
+    buffers.exprs[3] = make_struct_expression(buffers, "Source::Path", 0u64, 1u64);
+    buffers.args[0] = 1u64;
+    buffers.args[1] = 3u64;
+    buffers.exprs[4] = make_call_expression(buffers, true, 0u64, "dependency", 0u64, 2u64);
+    buffers.stmts[0] = make_call_statement(4u64, true);
 
     // 1. Wrong receiver (`helper` instead of `builder`) -> ERR_WRONG_DEPENDENCY_RECEIVER.
-    let wrong_recv: |projection_and_policy|::ProjectionSummary = |projection_and_policy|::project_editable_build_dependencies_with_scratch(
-        @buffers.pool[..],
-        @buffers.items[..],
-        2,
-        @buffers.exprs[..],
-        5,
-        @buffers.fields[..],
-        @buffers.args[..],
-        @buffers.stmts[..],
-        @mutable buffers.raw_rows[..],
-        @mutable buffers.accepted_sources[..],
-        @mutable buffers.accepted_sels[..],
-        @mutable buffers.accepted_calls[..],
-        @mutable buffers.staged[..],
-        @mutable buffers.projected[..]
-    );
-    require_true(wrong_recv.err == |projection_and_policy|::ERR_WRONG_DEPENDENCY_RECEIVER);
+    require_true(project_from_buffers(buffers, 2u64, 5u64).err == |projection|::ERR_WRONG_DEPENDENCY_RECEIVER);
 
     // 2. Non-discarded bare call statement -> ERR_WRONG_DEPENDENCY_ARGUMENTS.
-    buffers.exprs[1] = make_name_expr(buffers, "builder");
+    buffers.exprs[1] = make_name_expression(buffers, "builder");
     buffers.stmts[0].discards_result = false;
-    let nondisc: |projection_and_policy|::ProjectionSummary = |projection_and_policy|::project_editable_build_dependencies_with_scratch(
-        @buffers.pool[..],
-        @buffers.items[..],
-        2,
-        @buffers.exprs[..],
-        5,
-        @buffers.fields[..],
-        @buffers.args[..],
-        @buffers.stmts[..],
-        @mutable buffers.raw_rows[..],
-        @mutable buffers.accepted_sources[..],
-        @mutable buffers.accepted_sels[..],
-        @mutable buffers.accepted_calls[..],
-        @mutable buffers.staged[..],
-        @mutable buffers.projected[..]
-    );
-    require_true(nondisc.err == |projection_and_policy|::ERR_WRONG_DEPENDENCY_ARGUMENTS);
+    require_true(project_from_buffers(buffers, 2u64, 5u64).err == |projection|::ERR_WRONG_DEPENDENCY_ARGUMENTS);
 
     // 3. Duplicate `repository` field in `Source::Git` -> ERR_WRONG_SOURCE_FIELDS.
     buffers.stmts[0].discards_result = true;
-    buffers.fields[1] = |projection_and_policy|::StructFieldNode { name: push_str(buffers, "repository"), value_expr: 2 };
-    buffers.fields[2] = |projection_and_policy|::StructFieldNode { name: push_str(buffers, "repository"), value_expr: 2 };
-    buffers.exprs[3] = make_struct_expr(buffers, "Source::Git", 1, 2);
-    let dup_repo: |projection_and_policy|::ProjectionSummary = |projection_and_policy|::project_editable_build_dependencies_with_scratch(
-        @buffers.pool[..],
-        @buffers.items[..],
-        2,
-        @buffers.exprs[..],
-        5,
-        @buffers.fields[..],
-        @buffers.args[..],
-        @buffers.stmts[..],
-        @mutable buffers.raw_rows[..],
-        @mutable buffers.accepted_sources[..],
-        @mutable buffers.accepted_sels[..],
-        @mutable buffers.accepted_calls[..],
-        @mutable buffers.staged[..],
-        @mutable buffers.projected[..]
-    );
-    require_true(dup_repo.err == |projection_and_policy|::ERR_WRONG_SOURCE_FIELDS);
+    buffers.fields[1] = |projection|::StructFieldNode { name: push_text(buffers, "repository"), value_expr: 2u64 };
+    buffers.fields[2] = |projection|::StructFieldNode { name: push_text(buffers, "repository"), value_expr: 2u64 };
+    buffers.exprs[3] = make_struct_expression(buffers, "Source::Git", 1u64, 2u64);
+    require_true(project_from_buffers(buffers, 2u64, 5u64).err == |projection|::ERR_WRONG_SOURCE_FIELDS);
 
     // 4. Unknown field in `Source::Git` -> ERR_WRONG_SOURCE_FIELDS.
-    buffers.fields[2] = |projection_and_policy|::StructFieldNode { name: push_str(buffers, "revision"), value_expr: 2 };
-    buffers.fields[3] = |projection_and_policy|::StructFieldNode { name: push_str(buffers, "extra"), value_expr: 2 };
-    buffers.exprs[3] = make_struct_expr(buffers, "Source::Git", 1, 3);
-    let extra_field: |projection_and_policy|::ProjectionSummary = |projection_and_policy|::project_editable_build_dependencies_with_scratch(
-        @buffers.pool[..],
-        @buffers.items[..],
-        2,
-        @buffers.exprs[..],
-        5,
-        @buffers.fields[..],
-        @buffers.args[..],
-        @buffers.stmts[..],
-        @mutable buffers.raw_rows[..],
-        @mutable buffers.accepted_sources[..],
-        @mutable buffers.accepted_sels[..],
-        @mutable buffers.accepted_calls[..],
-        @mutable buffers.staged[..],
-        @mutable buffers.projected[..]
-    );
-    require_true(extra_field.err == |projection_and_policy|::ERR_WRONG_SOURCE_FIELDS);
+    buffers.fields[2] = |projection|::StructFieldNode { name: push_text(buffers, "revision"), value_expr: 2u64 };
+    buffers.fields[3] = |projection|::StructFieldNode { name: push_text(buffers, "extra"), value_expr: 2u64 };
+    buffers.exprs[3] = make_struct_expression(buffers, "Source::Git", 1u64, 3u64);
+    require_true(project_from_buffers(buffers, 2u64, 5u64).err == |projection|::ERR_WRONG_SOURCE_FIELDS);
 
     // 5. Unsupported `Source::Http` case -> ERR_UNSUPPORTED_SOURCE_CASE.
-    buffers.exprs[3] = make_struct_expr(buffers, "Source::Http", 1, 2);
-    let bad_case: |projection_and_policy|::ProjectionSummary = |projection_and_policy|::project_editable_build_dependencies_with_scratch(
-        @buffers.pool[..],
-        @buffers.items[..],
-        2,
-        @buffers.exprs[..],
-        5,
-        @buffers.fields[..],
-        @buffers.args[..],
-        @buffers.stmts[..],
-        @mutable buffers.raw_rows[..],
-        @mutable buffers.accepted_sources[..],
-        @mutable buffers.accepted_sels[..],
-        @mutable buffers.accepted_calls[..],
-        @mutable buffers.staged[..],
-        @mutable buffers.projected[..]
-    );
-    require_true(bad_case.err == |projection_and_policy|::ERR_UNSUPPORTED_SOURCE_CASE);
+    buffers.exprs[3] = make_struct_expression(buffers, "Source::Http", 1u64, 2u64);
+    require_true(project_from_buffers(buffers, 2u64, 5u64).err == |projection|::ERR_UNSUPPORTED_SOURCE_CASE);
 
-    // 6. Invalid UTF-8 in `Source::Path.location` -> ERR_SOURCE_FIELD_NOT_UTF8 and projected_out untouched.
-    buffers.exprs[2] = make_str_expr(buffers, "bad", false);
-    buffers.exprs[3] = make_struct_expr(buffers, "Source::Path", 0, 1);
+    // 6. Invalid UTF-8 in `Source::Path.location` -> ERR_SOURCE_FIELD_NOT_UTF8 and projected output untouched.
+    buffers.exprs[2] = make_string_expression(buffers, "bad", false);
+    buffers.exprs[3] = make_struct_expression(buffers, "Source::Path", 0u64, 1u64);
     buffers.projected[0].source_expr = 987654u64;
-    let bad_utf8: |projection_and_policy|::ProjectionSummary = |projection_and_policy|::project_editable_build_dependencies_with_scratch(
-        @buffers.pool[..],
-        @buffers.items[..],
-        2,
-        @buffers.exprs[..],
-        5,
-        @buffers.fields[..],
-        @buffers.args[..],
-        @buffers.stmts[..],
-        @mutable buffers.raw_rows[..],
-        @mutable buffers.accepted_sources[..],
-        @mutable buffers.accepted_sels[..],
-        @mutable buffers.accepted_calls[..],
-        @mutable buffers.staged[..],
-        @mutable buffers.projected[..]
-    );
-    require_true(bad_utf8.err == |projection_and_policy|::ERR_SOURCE_FIELD_NOT_UTF8 && bad_utf8.row_count == 0u64 && bad_utf8.accepted_call_count == 0u64
+    let bad_utf8: |projection|::ProjectionSummary = project_from_buffers(buffers, 2u64, 5u64);
+    require_true(bad_utf8.err == |projection|::ERR_SOURCE_FIELD_NOT_UTF8 && bad_utf8.row_count == 0u64 && bad_utf8.accepted_call_count == 0u64
         && buffers.projected[0].source_expr == 987654u64);
 
-    // 7. More than 16 `selection` fields in accepted sources must return ERR_CAPACITY_EXCEEDED for a 16-slot scratch buffer.
-    let sel_name: |projection_and_policy|::TextSpan = push_str(buffers, "selection");
-    fill_selection_fields(@mutable buffers.fields[..], sel_name, 0u64, 17u64);
-    buffers.exprs[3] = make_struct_expr(buffers, "Source::Git", 0, 17);
+    // 7. More than 16 `selection` fields in accepted sources returns ERR_CAPACITY_EXCEEDED for a 16-slot scratch buffer.
+    let selection_name: |projection|::TextSpan = push_text(buffers, "selection");
+    fill_selection_fields(@mutable buffers.fields[..], selection_name, 0u64, 17u64);
+    buffers.exprs[3] = make_struct_expression(buffers, "Source::Git", 0u64, 17u64);
     let one_source: [u64; 1] = [3u64];
     let no_calls: [u64; 1] = [0u64];
-    let cap_err: u8 = |projection_and_policy|::reject_unprojected_dependency_syntax_with_scratch(
+    let capacity_status: u8 = |projection|::reject_unprojected_dependency_syntax_with_scratch(
         @buffers.pool[..],
         @buffers.items[..],
-        2,
+        2u64,
         @buffers.exprs[..],
-        5,
+        5u64,
         @buffers.fields[..],
         @one_source[..],
         1u64,
@@ -763,228 +533,25 @@ public machine test_negative_rows_and_git_fields(
         0u64,
         @mutable buffers.accepted_sels[..]
     );
-    require_true(cap_err == |projection_and_policy|::ERR_CAPACITY_EXCEEDED);
+    require_true(capacity_status == |projection|::ERR_CAPACITY_EXCEEDED);
 
     machine fill_selection_fields(
-        fields: @mutable [|projection_and_policy|::StructFieldNode],
-        sel_name: |projection_and_policy|::TextSpan,
-        index: u64,
+        fields: @mutable [|projection|::StructFieldNode],
+        selection_name: |projection|::TextSpan,
+        entry_index: u64,
         count: u64
     )
-        requires index <= count && count <= fields.length
-        terminates by count - index
+        requires entry_index <= count && count <= fields.length
+        terminates by count - entry_index
     {
-        match index < count {
-            false -> {},
-            true -> {
-                fields[index] = |projection_and_policy|::StructFieldNode { name: sel_name, value_expr: 0u64 };
-                fill_selection_fields(fields, sel_name, index + 1u64, count)
+        match entry_index == count {
+            true -> {},
+            false -> {
+                fields[entry_index] = |projection|::StructFieldNode { name: selection_name, value_expr: 0u64 };
+                fill_selection_fields(fields, selection_name, entry_index + 1u64, count)
             }
         };
     }
-}
-
-machine build_aliased_git_rows(
-    expressions: @mutable [|projection_and_policy|::ExprNode],
-    fields: @mutable [|projection_and_policy|::StructFieldNode],
-    arguments: @mutable [u64],
-    stmts: @mutable [|projection_and_policy|::StmtNode],
-    package_selection_span: |projection_and_policy|::TextSpan,
-    source_git_span: |projection_and_policy|::TextSpan,
-    package_field_span: |projection_and_policy|::TextSpan,
-    sp_repo_field: |projection_and_policy|::TextSpan,
-    sp_rev_field: |projection_and_policy|::TextSpan,
-    sp_sel_field: |projection_and_policy|::TextSpan,
-    from_source_span: |projection_and_policy|::TextSpan,
-    sp_with_alias: |projection_and_policy|::TextSpan,
-    sp_dep: |projection_and_policy|::TextSpan,
-    sp_g: |projection_and_policy|::TextSpan,
-    sp_reg: |projection_and_policy|::TextSpan,
-    row_index: u64,
-    row_count: u64
-)
-    requires row_count <= 24u64 && row_index <= row_count
-    requires expressions.length >= 128u64 && fields.length >= 96u64 && arguments.length >= 120u64 && stmts.length >= 72u64
-    terminates by row_count - row_index
-{
-    match row_index < row_count {
-        false -> {},
-        true -> {
-            let eb: u64 = 8u64 + (row_index * 5u64);
-            let fb: u64 = row_index * 4u64;
-            let ab: u64 = row_index * 5u64;
-            let sb: u64 = row_index * 3u64;
-            let empty_e: |projection_and_policy|::ExprNode = |projection_and_policy|::empty_expr();
-
-            fields[fb] = |projection_and_policy|::StructFieldNode { name: package_field_span, value_expr: 4u64 };
-            fields[fb + 1u64] = |projection_and_policy|::StructFieldNode { name: sp_repo_field, value_expr: 2u64 };
-            fields[fb + 2u64] = |projection_and_policy|::StructFieldNode { name: sp_rev_field, value_expr: 3u64 };
-            fields[fb + 3u64] = |projection_and_policy|::StructFieldNode { name: sp_sel_field, value_expr: eb };
-
-            expressions[eb] = |projection_and_policy|::ExprNode {
-                kind: |projection_and_policy|::EXPR_STRUCT,
-                name_seg_count: 0u64,
-                name_first: empty_e.name_first,
-                has_application: false,
-                str_val: empty_e.str_val,
-                str_valid_utf8: true,
-                ctor_name: package_selection_span,
-                field_start: fb,
-                field_len: 1u64,
-                receiver_valid: false,
-                receiver_expr: 0u64,
-                target: empty_e.target,
-                target_is_static: false,
-                has_machine_args: false,
-                has_evidence_args: false,
-                has_op_ack: false,
-                arg_start: 0u64,
-                arg_len: 0u64,
-                borrow_is_exclusive: false,
-                borrow_target: 0u64
-            };
-            expressions[eb + 1u64] = |projection_and_policy|::ExprNode {
-                kind: |projection_and_policy|::EXPR_STRUCT,
-                name_seg_count: 0u64,
-                name_first: empty_e.name_first,
-                has_application: false,
-                str_val: empty_e.str_val,
-                str_valid_utf8: true,
-                ctor_name: source_git_span,
-                field_start: fb + 1u64,
-                field_len: 3u64,
-                receiver_valid: false,
-                receiver_expr: 0u64,
-                target: empty_e.target,
-                target_is_static: false,
-                has_machine_args: false,
-                has_evidence_args: false,
-                has_op_ack: false,
-                arg_start: 0u64,
-                arg_len: 0u64,
-                borrow_is_exclusive: false,
-                borrow_target: 0u64
-            };
-
-            arguments[ab] = eb + 1u64;
-            arguments[ab + 1u64] = 7u64;
-            arguments[ab + 2u64] = 5u64;
-            arguments[ab + 3u64] = 1u64;
-            arguments[ab + 4u64] = 6u64;
-
-            expressions[eb + 2u64] = |projection_and_policy|::ExprNode {
-                kind: |projection_and_policy|::EXPR_CALL,
-                name_seg_count: 0u64,
-                name_first: empty_e.name_first,
-                has_application: false,
-                str_val: empty_e.str_val,
-                str_valid_utf8: true,
-                ctor_name: empty_e.ctor_name,
-                field_start: 0u64,
-                field_len: 0u64,
-                receiver_valid: false,
-                receiver_expr: 0u64,
-                target: from_source_span,
-                target_is_static: true,
-                has_machine_args: false,
-                has_evidence_args: false,
-                has_op_ack: false,
-                arg_start: ab,
-                arg_len: 1u64,
-                borrow_is_exclusive: false,
-                borrow_target: 0u64
-            };
-            expressions[eb + 3u64] = |projection_and_policy|::ExprNode {
-                kind: |projection_and_policy|::EXPR_CALL,
-                name_seg_count: 0u64,
-                name_first: empty_e.name_first,
-                has_application: false,
-                str_val: empty_e.str_val,
-                str_valid_utf8: true,
-                ctor_name: empty_e.ctor_name,
-                field_start: 0u64,
-                field_len: 0u64,
-                receiver_valid: false,
-                receiver_expr: 0u64,
-                target: sp_with_alias,
-                target_is_static: true,
-                has_machine_args: false,
-                has_evidence_args: false,
-                has_op_ack: false,
-                arg_start: ab + 1u64,
-                arg_len: 2u64,
-                borrow_is_exclusive: false,
-                borrow_target: 0u64
-            };
-            expressions[eb + 4u64] = |projection_and_policy|::ExprNode {
-                kind: |projection_and_policy|::EXPR_CALL,
-                name_seg_count: 0u64,
-                name_first: empty_e.name_first,
-                has_application: false,
-                str_val: empty_e.str_val,
-                str_valid_utf8: true,
-                ctor_name: empty_e.ctor_name,
-                field_start: 0u64,
-                field_len: 0u64,
-                receiver_valid: true,
-                receiver_expr: 0u64,
-                target: sp_dep,
-                target_is_static: true,
-                has_machine_args: false,
-                has_evidence_args: false,
-                has_op_ack: false,
-                arg_start: ab + 3u64,
-                arg_len: 2u64,
-                borrow_is_exclusive: false,
-                borrow_target: 0u64
-            };
-
-            stmts[sb] = |projection_and_policy|::StmtNode {
-                kind: |projection_and_policy|::STMT_LOCAL,
-                expr_valid: true,
-                expr: eb + 2u64,
-                discards_result: false,
-                local_name: sp_g,
-                local_is_mutable: true
-            };
-            stmts[sb + 1u64] = |projection_and_policy|::StmtNode {
-                kind: |projection_and_policy|::STMT_CALL,
-                expr_valid: true,
-                expr: eb + 3u64,
-                discards_result: false,
-                local_name: |projection_and_policy|::empty_span(),
-                local_is_mutable: false
-            };
-            stmts[sb + 2u64] = |projection_and_policy|::StmtNode {
-                kind: |projection_and_policy|::STMT_LOCAL,
-                expr_valid: true,
-                expr: eb + 4u64,
-                discards_result: false,
-                local_name: sp_reg,
-                local_is_mutable: false
-            };
-
-            build_aliased_git_rows(
-                expressions,
-                fields,
-                arguments,
-                stmts,
-                package_selection_span,
-                source_git_span,
-                package_field_span,
-                sp_repo_field,
-                sp_rev_field,
-                sp_sel_field,
-                from_source_span,
-                sp_with_alias,
-                sp_dep,
-                sp_g,
-                sp_reg,
-                row_index + 1u64,
-                row_count
-            )
-        }
-    };
 }
 
 public machine test_project_editable_build_dependencies_above_16_rows_and_48_calls(
@@ -994,136 +561,117 @@ public machine test_project_editable_build_dependencies_above_16_rows_and_48_cal
     crashes? Trap
 {
     buffers.pool_len = 0u64;
-    buffers.items[0] = make_dep_import(buffers, "dependency");
+    buffers.items[0] = make_dependency_import(buffers, "dependency");
     buffers.items[1] = make_valid_build_item(buffers, 0u64, 60u64);
 
-    mutable exprs: [|projection_and_policy|::ExprNode; 128];
-    mutable fields: [|projection_and_policy|::StructFieldNode; 96];
-    mutable args: [u64; 120];
-    mutable stmts: [|projection_and_policy|::StmtNode; 72];
+    mutable expressions: [|projection|::ExprNode; 128];
+    mutable fields: [|projection|::StructFieldNode; 96];
+    mutable arguments: [u64; 120];
+    mutable statements: [|projection|::StmtNode; 72];
 
-    exprs[0] = make_name_expr(buffers, "Build");
-    exprs[1] = make_name_expr(buffers, "builder");
-    exprs[2] = make_str_expr(buffers, "https://example/repo.git", true);
-    exprs[3] = make_str_expr(buffers, "v1", true);
-    exprs[4] = make_str_expr(buffers, "sub-pkg", true);
-    exprs[5] = make_str_expr(buffers, "aliased_git", true);
-    exprs[6] = make_name_expr(buffers, "g");
-    exprs[7] = make_borrow_expr(true, 6u64);
+    expressions[0] = make_name_expression(buffers, "Build");
+    expressions[1] = make_name_expression(buffers, "builder");
+    expressions[2] = make_string_expression(buffers, "https://example/repo.git", true);
+    expressions[3] = make_string_expression(buffers, "v1", true);
+    expressions[4] = make_string_expression(buffers, "sub-pkg", true);
+    expressions[5] = make_string_expression(buffers, "aliased_git", true);
+    expressions[6] = make_name_expression(buffers, "g");
+    expressions[7] = make_borrow_expression(true, 6u64);
 
-    let package_selection_span: |projection_and_policy|::TextSpan = push_str(buffers, "PackageSelection::Named");
-    let source_git_span: |projection_and_policy|::TextSpan = push_str(buffers, "Source::Git");
-    let package_field_span: |projection_and_policy|::TextSpan = push_str(buffers, "package");
-    let sp_repo_field: |projection_and_policy|::TextSpan = push_str(buffers, "repository");
-    let sp_rev_field: |projection_and_policy|::TextSpan = push_str(buffers, "revision");
-    let sp_sel_field: |projection_and_policy|::TextSpan = push_str(buffers, "selection");
-    let from_source_span: |projection_and_policy|::TextSpan = push_str(buffers, "|dependency|::from_source");
-    let sp_with_alias: |projection_and_policy|::TextSpan = push_str(buffers, "|dependency|::with_alias");
-    let sp_dep: |projection_and_policy|::TextSpan = push_str(buffers, "dependency");
-    let sp_g: |projection_and_policy|::TextSpan = push_str(buffers, "g");
-    let sp_reg: |projection_and_policy|::TextSpan = push_str(buffers, "reg");
+    let spans: AliasedGitSpans = AliasedGitSpans {
+        package_selection: push_text(buffers, "PackageSelection::Named"),
+        source_git: push_text(buffers, "Source::Git"),
+        package_field: push_text(buffers, "package"),
+        repository_field: push_text(buffers, "repository"),
+        revision_field: push_text(buffers, "revision"),
+        selection_field: push_text(buffers, "selection"),
+        from_source: push_text(buffers, "|dependency|::from_source"),
+        with_alias: push_text(buffers, "|dependency|::with_alias"),
+        dependency: push_text(buffers, "dependency"),
+        local_git: push_text(buffers, "g"),
+        local_registration: push_text(buffers, "reg")
+    };
+    build_aliased_git_rows(@mutable expressions[..], @mutable fields[..], @mutable arguments[..], @mutable statements[..], spans, 0u64, 20u64);
 
-    // 20 aliased Git rows (> MAX_ROWS = 16) with 60 accepted calls (> MAX_ACCEPTED_CALLS = 48) and 20 selections.
-    build_aliased_git_rows(
-        @mutable exprs[..],
-        @mutable fields[..],
-        @mutable args[..],
-        @mutable stmts[..],
-        package_selection_span,
-        source_git_span,
-        package_field_span,
-        sp_repo_field,
-        sp_rev_field,
-        sp_sel_field,
-        from_source_span,
-        sp_with_alias,
-        sp_dep,
-        sp_g,
-        sp_reg,
-        0u64,
-        20u64
-    );
-
-    mutable raw_rows: [|projection_and_policy|::DependencyRow; 24];
+    mutable raw_rows: [|projection|::DependencyRow; 24];
     mutable accepted_sources: [u64; 24];
-    mutable accepted_sels: [u64; 24];
+    mutable accepted_selections: [u64; 24];
     mutable accepted_calls: [u64; 72];
-    mutable staged_rows: [|projection_and_policy|::ProjectedRow; 24];
-    mutable projected_out: [|projection_and_policy|::ProjectedRow; 24];
+    mutable staged_rows: [|projection|::ProjectedRow; 24];
+    mutable projected_output: [|projection|::ProjectedRow; 24];
 
-    let success_projection_summary: |projection_and_policy|::ProjectionSummary = |projection_and_policy|::project_editable_build_dependencies_with_scratch(
+    let valid_summary: |projection|::ProjectionSummary = |projection|::project_editable_build_dependencies_with_scratch(
         @buffers.pool[..],
         @buffers.items[..],
         2u64,
-        @exprs[..],
+        @expressions[..],
         108u64,
         @fields[..],
-        @args[..],
-        @stmts[..],
+        @arguments[..],
+        @statements[..],
         @mutable raw_rows[..],
         @mutable accepted_sources[..],
-        @mutable accepted_sels[..],
+        @mutable accepted_selections[..],
         @mutable accepted_calls[..],
         @mutable staged_rows[..],
-        @mutable projected_out[..]
+        @mutable projected_output[..]
     );
-    require_true(success_projection_summary.err == |projection_and_policy|::PROJ_OK && success_projection_summary.row_count == 20u64 && success_projection_summary.accepted_call_count == 60u64
-        && projected_out[19u64].source_kind == |projection_and_policy|::SOURCE_KIND_GIT && projected_out[19u64].has_alias && projected_out[19u64].selection_kind == |projection_and_policy|::SELECTION_NAMED);
+    require_true(valid_summary.err == |projection|::PROJ_OK && valid_summary.row_count == 20u64 && valid_summary.accepted_call_count == 60u64
+        && projected_output[19u64].source_kind == |projection|::SOURCE_KIND_GIT && projected_output[19u64].has_alias && projected_output[19u64].selection_kind == |projection|::SELECTION_NAMED);
 
-    // Fail-closed negative twins: undersized calls (59 < 60), selections (19 < 20), and rows (19 < 20)
-    // all return ERR_CAPACITY_EXCEEDED and leave `projected_out` untouched.
-    projected_out[0u64].source_expr = 555555u64;
-    let short_calls: |projection_and_policy|::ProjectionSummary = |projection_and_policy|::project_editable_build_dependencies_with_scratch(
+    // Fail-closed negative twins: undersized calls (59), selections (19), and rows (19) preserve projected_output.
+    projected_output[0u64].source_expr = 555555u64;
+    let short_calls: |projection|::ProjectionSummary = |projection|::project_editable_build_dependencies_with_scratch(
         @buffers.pool[..],
         @buffers.items[..],
         2u64,
-        @exprs[..],
+        @expressions[..],
         108u64,
         @fields[..],
-        @args[..],
-        @stmts[..],
+        @arguments[..],
+        @statements[..],
         @mutable raw_rows[..],
         @mutable accepted_sources[..],
-        @mutable accepted_sels[..],
+        @mutable accepted_selections[..],
         @mutable accepted_calls[0u64..59u64],
         @mutable staged_rows[..],
-        @mutable projected_out[..]
+        @mutable projected_output[..]
     );
-    require_true(short_calls.err == |projection_and_policy|::ERR_CAPACITY_EXCEEDED && projected_out[0u64].source_expr == 555555u64);
+    require_true(short_calls.err == |projection|::ERR_CAPACITY_EXCEEDED && projected_output[0u64].source_expr == 555555u64);
 
-    let short_sels: |projection_and_policy|::ProjectionSummary = |projection_and_policy|::project_editable_build_dependencies_with_scratch(
+    let short_selections: |projection|::ProjectionSummary = |projection|::project_editable_build_dependencies_with_scratch(
         @buffers.pool[..],
         @buffers.items[..],
         2u64,
-        @exprs[..],
+        @expressions[..],
         108u64,
         @fields[..],
-        @args[..],
-        @stmts[..],
+        @arguments[..],
+        @statements[..],
         @mutable raw_rows[..],
         @mutable accepted_sources[..],
-        @mutable accepted_sels[0u64..19u64],
+        @mutable accepted_selections[0u64..19u64],
         @mutable accepted_calls[..],
         @mutable staged_rows[..],
-        @mutable projected_out[..]
+        @mutable projected_output[..]
     );
-    require_true(short_sels.err == |projection_and_policy|::ERR_CAPACITY_EXCEEDED && projected_out[0u64].source_expr == 555555u64);
+    require_true(short_selections.err == |projection|::ERR_CAPACITY_EXCEEDED && projected_output[0u64].source_expr == 555555u64);
 
-    let short_rows: |projection_and_policy|::ProjectionSummary = |projection_and_policy|::project_editable_build_dependencies_with_scratch(
+    let short_rows: |projection|::ProjectionSummary = |projection|::project_editable_build_dependencies_with_scratch(
         @buffers.pool[..],
         @buffers.items[..],
         2u64,
-        @exprs[..],
+        @expressions[..],
         108u64,
         @fields[..],
-        @args[..],
-        @stmts[..],
+        @arguments[..],
+        @statements[..],
         @mutable raw_rows[0u64..19u64],
         @mutable accepted_sources[..],
-        @mutable accepted_sels[..],
+        @mutable accepted_selections[..],
         @mutable accepted_calls[..],
         @mutable staged_rows[..],
-        @mutable projected_out[..]
+        @mutable projected_output[..]
     );
-    require_true(short_rows.err == |projection_and_policy|::ERR_CAPACITY_EXCEEDED && projected_out[0u64].source_expr == 555555u64);
+    require_true(short_rows.err == |projection|::ERR_CAPACITY_EXCEEDED && projected_output[0u64].source_expr == 555555u64);
 }
