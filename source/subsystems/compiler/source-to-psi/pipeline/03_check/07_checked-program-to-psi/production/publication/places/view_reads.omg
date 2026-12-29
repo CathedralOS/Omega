@@ -233,7 +233,9 @@ machine emit_element_view(
                                     };
                                     match {
                                         prefix != 0 && (!read || !byte || prefix > slot || limit == 0) -> invalid,
-                                        read && !projected && prefix == 0u64 && |place_uses|::observes_place(program, slot) ->
+                                        // Measuring a shared byte slice consumes its descriptor. Keep the
+                                        // selected value available for subsequent reads of the same slice.
+                                        read && !projected && prefix == 0u64 && |place_uses|::observes_place(program, slot) && !(|views|::shared_bytes(@typed.pool, instruction.type_id as u32) && slot +| 1 < program.insts.length && |lowered_ir|::insts_at(program, slot +| 1).op == |lowered_ir|::OP_COLLECTION_LENGTH) ->
                                             emit_element_view_borrow(typed, verdict, program, slot, slot, path, work_state, workspace, arenas),
                                         tag == 0 || (predicate && !byte) || (!length && !byte && element == 0) -> invalid,
                                         mutable_subslice && source.access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,

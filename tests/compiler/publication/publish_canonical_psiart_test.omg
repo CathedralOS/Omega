@@ -266,8 +266,14 @@ public machine test_private_callback_keeps_the_selected_abort_route()
     |helpers|::set_callable_plain_closed(@mutable fixture.typed, (alias - 1) as u64, false);
     |resolved_table|::symbol_is_public_set(@mutable fixture.resolved, (invoke_symbol - 1) as u64, true);
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
+    // A public declaration can still have a closed set of callers. An
+    // independently callable entry cannot erase its callback parameter.
+    |helpers|::publish_round_trip(@fixture, @mutable buffers);
+    |helpers|::require_ok(|lowered_ir|::set_service_row_count(@mutable fixture.program.entries, 2, 1));
     |helpers|::require_rejects(@fixture, @mutable buffers);
+    |helpers|::require_ok(|lowered_ir|::set_service_row_count(@mutable fixture.program.entries, 2, 0));
     |resolved_table|::symbol_is_public_set(@mutable fixture.resolved, (invoke_symbol - 1) as u64, false);
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
     fixture.program.crash_route_count = 2;
     |helpers|::reject_and_release(move fixture, @mutable buffers);
     |helpers|::release_buffers(move buffers);
@@ -1572,6 +1578,12 @@ public machine test_interleaved_structural_and_scalar_parameters(
     |helpers|::set_local_type(@mutable fixture.program, 3, pointer);
     |helpers|::set_instruction_type(@mutable fixture.program, 3, pointer);
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
+    // Addresses are scalar carriers. A missing referent has no storage type.
+    |helpers|::require_publish_ok(@fixture, buffers);
+    let missing: u32 = |helpers|::mutable_ref(@mutable fixture.typed, |typed_table|::TYPE_NONE);
+    |helpers|::set_local_type(@mutable fixture.program, 3, missing);
+    |helpers|::set_instruction_type(@mutable fixture.program, 3, missing);
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
     |helpers|::require_ok(|helpers|::publish_fixture(@fixture, buffers).error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_TYPE);
     |handoff|::release_publication_fixture(move fixture);
 }
@@ -1699,13 +1711,13 @@ machine check_element_view_setup(
         width: 64
     };
     |helpers|::require_ok(|canonical_publish|::structural_type_is_primitive_scalar(@published_view.input.structural_types[0], carrier));
-    |helpers|::require_ok(published_view.input.structural_types[1].target_type == 1);
-    |helpers|::require_ok(published_view.input.structural_types[1].array_length == 2);
     |helpers|::require_ok(published_view.input.structural_types[2].target_type == 1);
-    |helpers|::require_ok(!published_view.input.structural_types[2].has_target_access);
+    |helpers|::require_ok(published_view.input.structural_types[2].array_length == 2);
+    |helpers|::require_ok(published_view.input.structural_types[1].target_type == 1);
+    |helpers|::require_ok(!published_view.input.structural_types[1].has_target_access);
     |helpers|::require_ok(published_view.input.structural_types[3].target_type == 1);
     |helpers|::require_ok(published_view.input.structural_types[3].has_target_access);
-    |helpers|::require_ok(published_view.input.structural_params[0].structural_type == 3);
+    |helpers|::require_ok(published_view.input.structural_params[0].structural_type == 2);
     |helpers|::require_ok(published_view.input.struct_ops[1].op_tag == |structural|::OP_ESTABLISH_ELEMENT_VIEW);
     |helpers|::require_ok(published_view.input.struct_ops[2].op_tag == |structural|::OP_DIRECT_CALL && published_view.input.struct_ops[2].call_kind == |block_wire|::DIRECT_CALL_KIND_STRUCTURAL_SCALAR);
     |helpers|::require_ok(published_view.input.struct_ops[3].op_tag == |structural|::OP_RELEASE_REFERENCE);
@@ -1897,7 +1909,7 @@ public machine test_whole_array_view_borrows_until_the_consuming_call(
     |helpers|::reject_and_release(move fixture, buffers);
 }
 
-public machine test_shared_record_suffix_measures_the_formal_and_releases_the_result(
+public machine test_shared_record_suffix_measures_the_formal_and_forwards_the_borrow(
     buffers: @mutable |helpers|::PublicationBuffers
 )
     satisfies PublishCanonicalPsiartTests::run
@@ -1934,16 +1946,19 @@ public machine test_shared_record_suffix_measures_the_formal_and_releases_the_re
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
     |helpers|::require_publish_ok(@fixture, buffers);
     mutable published_view: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
-    |helpers|::require_ok(published_view.input.struct_ops.length >= 5u64 && published_view.input.struct_op_results.length >= 1u64);
-    |helpers|::require_ok(published_view.input.struct_op_count == 5);
+    |helpers|::require_ok(published_view.input.struct_ops.length >= 4u64 && published_view.input.struct_args.length >= 3u64 && published_view.input.struct_op_results.length >= 1u64);
+    |helpers|::require_ok(published_view.input.struct_op_count == 4);
     |helpers|::require_ok(published_view.input.struct_ops[0].op_tag == |structural|::OP_ELEMENT_VIEW_LENGTH);
     |helpers|::require_ok(published_view.input.struct_ops[1].op_tag == |structural|::OP_ELEMENT_VIEW_LENGTH);
     let window: |canonical_publish|::PublishedStructOp = published_view.input.struct_ops[2];
     |helpers|::require_all_2(window.op_tag == |structural|::OP_ELEMENT_VIEW_SUBSLICE, window.first_a == published_view.input.struct_ops[1].first_a);
     |helpers|::require_all_3(window.id_b == window.id_c, window.id_b != 0, window.id_d != 0);
     |helpers|::require_ok(published_view.input.struct_ops[3].op_tag == |structural|::OP_DIRECT_CALL && published_view.input.struct_ops[3].call_kind == |block_wire|::DIRECT_CALL_KIND_UNIT);
-    |helpers|::require_ok(published_view.input.struct_ops[4].op_tag == |structural|::OP_RELEASE_REFERENCE);
-    |helpers|::require_ok(published_view.input.struct_ops[4].id_a == published_view.input.struct_op_results[0].place_id);
+    // A shared suffix of a borrowed parameter has no new resident loan.
+    // The call receives the suffix directly and leaves its source borrowed.
+    |helpers|::require_ok(published_view.input.struct_ops[3].first_a == 2);
+    |helpers|::require_ok(published_view.input.struct_args[2].place_id == published_view.input.struct_op_results[0].place_id);
+    |helpers|::require_ok(published_view.input.struct_args[2].access == |declaration|::ACCESS_SHARED_BORROW);
     |checked_verdict|::set_index_minimum_length(@mutable fixture.verdict, 6, 0);
     |helpers|::require_rejects(@fixture, buffers);
     |checked_verdict|::set_index_minimum_length(@mutable fixture.verdict, 6, 1);
@@ -2048,8 +2063,8 @@ public machine test_fixed_array_places_and_constant_projections(
     |helpers|::require_all_2(published_view.input.machines[0].structural_place_count == 1, published_view.input.ops[2].id == 3);
     |helpers|::require_ok(published_view.input.ops[2].constant == 0);
     |helpers|::require_ok(published_view.input.struct_op_results[0].place_id == published_view.input.structural_places[0].place_id);
-    |helpers|::require_all_2(published_view.input.struct_op_count == 2, published_view.input.struct_ops[0].op_tag == 64);
-    |helpers|::require_all_2(published_view.input.struct_ops[1].op_tag == 89, published_view.input.struct_id_count == 2);
+    |helpers|::require_all_2(published_view.input.struct_op_count == 2, published_view.input.struct_ops[0].op_tag == |structural|::OP_ESTABLISH_SCALAR_ARRAY);
+    |helpers|::require_all_2(published_view.input.struct_ops[1].op_tag == |structural|::OP_PRIMITIVE_SCALAR_READ, published_view.input.struct_id_count == 2);
     |helpers|::require_all_2(published_view.input.struct_ids[0] == 2, published_view.input.struct_ids[1] == 3);
     |helpers|::require_ok(published_view.input.struct_ops[1].id_a == published_view.input.structural_places[0].place_id);
     |helpers|::require_ok(published_view.input.path_segs[0].u64_a == 1);
@@ -3443,13 +3458,19 @@ public machine test_publish_shared_byte_fields_in_lifetime_record(
     |helpers|::require_rejects(@fixture, buffers);
     |typed_table|::byte_field_domains_set(@mutable fixture.typed, (label - 1) as u64, 0);
     |resolved_table|::symbol_parent_set(@mutable fixture.resolved, (owner - 1) as u64, |resolved_table|::ROOT_SYMBOL);
-    // A cached byte carrier cannot prove that a second field belongs to this lifetime.
+    // An ownerless shared view is allowed. An explicit foreign lifetime
+    // cannot use the same cached byte carrier to claim this field.
     |resolved_table|::stored_view_owner_set(@mutable fixture.resolved, (label - 1) as u64, 0);
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
+    |helpers|::require_publish_ok(@fixture, buffers);
+    let foreign: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Foreign");
+    |helpers|::set_data_lifetimes(@mutable fixture.resolved, @mutable fixture.typed, foreign, 1);
+    |resolved_table|::stored_view_owner_set(@mutable fixture.resolved, (label - 1) as u64, foreign);
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
     |helpers|::require_rejects(@fixture, buffers);
     |resolved_table|::stored_view_owner_set(@mutable fixture.resolved, (label - 1) as u64, owner);
     let wrong: u32 = |helpers|::shared_slice(@mutable fixture.typed, |typed_table|::TYPE_U16);
-    |helpers|::set_symbol_type(@mutable fixture.typed, label, wrong);
+    // The lowered field must still match the declared byte slice.
     |helpers|::set_field_type(@mutable fixture.program, 1, wrong);
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
     |helpers|::require_rejects(@fixture, buffers);
@@ -5239,7 +5260,7 @@ public machine test_indexed_record_reads_lend_the_original_path_or_copy_the_valu
     // Passing the element by value to a store needs a real copy, which
     // the affine declaration forbids even though its field was readable.
     _ = |helpers|::append_index_write(@mutable fixture.program, block, child, items, index, selected);
-    |helpers|::require_rejects(@fixture, buffers);
+    |helpers|::require_rejects_code(@fixture, buffers, |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND);
     |resolved_table|::multiplicity_set(@mutable fixture.resolved, inner - 1, |semantics|::MULTIPLICITY_UNRESTRICTED);
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
     |helpers|::require_publish_ok(@fixture, buffers);
