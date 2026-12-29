@@ -1,4 +1,5 @@
 use literals_test.omg as literal_tests;
+use opcodes_test.omg as opcode_tests;
 use {omega}/build/dependency.omg;
 
 machine build(
@@ -8,4 +9,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../function-identity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/runtime-abi" }));
     _ = builder.tests.group::<|literal_tests|::LiteralTests::run, |literal_tests|::run_literal_test>();
+    _ = builder.tests.group::<|opcode_tests|::OpcodeTests::run, |opcode_tests|::run_opcode_test>();
 }
