@@ -68,6 +68,10 @@ public machine trace(
                     path.root = slot;
                     true
                 },
+                depth > 0u64 && slot_instruction.op == |lowered_program|::OP_FIELD_READ && slot < values.length && values[slot].id != 0u64 -> {
+                    path.root = slot;
+                    true
+                },
                 write && depth != 0 -> false,
                 depth >= path.segments.length || base == 0 || base > slot || base > program.insts.length -> false,
                 _ -> {
@@ -225,10 +229,16 @@ public data Place [copy] {
     // Temporary whole-array view established beneath a direct array subslice,
     // released immediately after this subslice in LIFO order.
     parent_view: u64;
+    // Parent machine-local view place from which this view was derived (zero
+    // if borrowed from a parameter or non-view home). Used for LIFO NLL release.
+    borrowed_from: u64;
     storage: u64;
     // One-based instruction that issued this block-local host loan.
     // Local aliases carry the origin but never own its release.
     resident_source: u32;
+    // One-based resident_source of the block-local parent view from which this
+    // view was derived, so cross-block promotion and NLL keep parent >= child.
+    owner_view: u32;
     // An immutable scalar is retained by its lowered value until read.
     // It has no addressable place to pass, write through or return.
     scalar_source: u32;

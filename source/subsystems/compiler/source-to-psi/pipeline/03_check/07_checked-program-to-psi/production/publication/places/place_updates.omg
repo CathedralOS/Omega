@@ -1,5 +1,8 @@
 use {system}/virtual_memory/dynamic_buffer.omg;
 use publish_canonical_psiart.omg as publisher;
+use production/values/index_evidence.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {lowered_program_names}/publication_facts.omg as resolved_table;
 use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/block_state.omg;
 use production/publication/places/place_uses.omg;
@@ -158,4 +161,212 @@ machine observe_projection(
         }
     };
     outcome
+}
+
+// Write or rebind a reference-typed record field (`view.cell = right`) via
+// `StoreStructuralField { disposition: ReplaceDiscardable }`. Validates
+// referent compatibility and enforces strict borrow-access subtyping (failing
+// closed on `@shared -> @mutable` or `@shared -> @write` escalation).
+machine emit_reference_field_write(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    destination: u64,
+    path: @|projection|::Projection,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState
+    requires slot <= 2147483647u64
+{
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
+    let field_type: u32 = instruction.type_id as u32;
+    let field_referent: u32 = |typed_table|::type_data_a(@typed.pool, field_type);
+    let field_access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, field_type));
+    let rhs_id: u64 = instruction.arg_b as u64;
+    let outcome: |block_state|::MachineBlockState = match {
+        destination == 0u64 || field_access == 0u8 || field_referent == 0u32 -> invalid,
+        rhs_id == 0u64 || rhs_id > slot || rhs_id > program.insts.length || rhs_id > arenas.value_places.length -> invalid,
+        _ -> {
+            let rhs_inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, rhs_id - 1u64);
+            let rhs_type: u32 = rhs_inst.type_id as u32;
+            let rhs_access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, rhs_type));
+            let rhs_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, rhs_id - 1u64);
+            let type_access_ok: bool8 = |typed_table|::type_kind(@typed.pool, rhs_type) == |typed_table|::TY_KIND_REFERENCE && access_assignable(
+                field_access,
+                rhs_access
+            );
+            let cached_ref_storage: u64 = match (field_type as u64) > 0u64 && ((field_type as u64) - 1u64) < arenas.storage_types.ids.length {
+                true -> |storage|::id_at(@arenas.storage_types, (field_type as u64) - 1u64),
+                false -> 0u64
+            };
+            let referent_storage: u64 = match cached_ref_storage > 0u64 && cached_ref_storage <= workspace.input.structural_type_count && cached_ref_storage <= workspace.input.structural_types.length
+                    && workspace.input.structural_types[cached_ref_storage - 1u64].shape_tag == |stype|::TAG_REFERENCE {
+                true -> workspace.input.structural_types[cached_ref_storage - 1u64].target_type,
+                false -> {
+                    let cached_target: u64 = match (field_referent as u64) > 0u64 && ((field_referent as u64) - 1u64) < arenas.storage_types.ids.length {
+                        true -> |storage|::id_at(@arenas.storage_types, (field_referent as u64) - 1u64),
+                        false -> 0u64
+                    };
+                    match cached_target != 0u64 {
+                        true -> cached_target,
+                        false ->
+                            match |storage|::declare(resolved, typed, program, field_referent, false, @mutable arenas.storage_types, @mutable workspace.input) {
+                                |storage|::Declaration::Ready { id } -> id,
+                                _ -> 0u64
+                            }
+                    }
+                }
+            };
+            let ref_storage: u64 = match cached_ref_storage > 0u64 && cached_ref_storage <= workspace.input.structural_type_count && cached_ref_storage <= workspace.input.structural_types.length
+                    && workspace.input.structural_types[cached_ref_storage - 1u64].shape_tag == |stype|::TAG_REFERENCE && workspace.input.structural_types[cached_ref_storage - 1u64].has_target_access
+                    && workspace.input.structural_types[cached_ref_storage - 1u64].target_access == field_access {
+                true -> cached_ref_storage,
+                false -> find_existing_reference_type(@workspace.input, referent_storage, field_access, 0u64)
+            };
+            let valid_ref_spec: bool8 = ref_storage > 0u64 && ref_storage <= workspace.input.structural_type_count && ref_storage <= workspace.input.structural_types.length
+                && workspace.input.structural_types[ref_storage - 1u64].shape_tag == |stype|::TAG_REFERENCE && workspace.input.structural_types[ref_storage - 1u64].has_target_access
+                && workspace.input.structural_types[ref_storage - 1u64].target_access == field_access && workspace.input.structural_types[ref_storage - 1u64].target_type == referent_storage
+                && referent_storage != 0u64;
+            match {
+                !type_access_ok || !valid_ref_spec || rhs_place.id == 0u64 -> invalid,
+                rhs_place.storage == ref_storage && rhs_place.access == |declaration|::ACCESS_OWNED && rhs_place.seg_count == 0u32 ->
+                    emit_reference_store(destination, rhs_place.id, path, state, workspace, arenas),
+                rhs_place.storage != referent_storage || !place_access_assignable(field_access, rhs_place.access) -> invalid,
+                _ -> {
+                    let path_start: u64 = |index_evidence|::operand(@mutable workspace.input, rhs_place.first_seg, rhs_place.seg_count);
+                    let established: u64 = match path_start >= workspace.input.path_segs.length || path_start > 4294967295u64 {
+                        true -> 0u64,
+                        false ->
+                            |canonical_publish|::establish_projected_reference(
+                                @mutable workspace.input,
+                                state.next_op_id,
+                                ref_storage,
+                                |canonical_publish|::PublishedStructArg {
+                                    place_id: rhs_place.id,
+                                    access: field_access,
+                                    first_seg: path_start as u32,
+                                    seg_count: rhs_place.seg_count
+                                }
+                            )
+                    };
+                    match established == 0u64 {
+                        true -> invalid,
+                        false -> {
+                            let after_ref: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+                                state,
+                                |block_state|::increment_u64_clamped(state.next_op_id),
+                                state.next_value_id
+                            );
+                            emit_reference_store(destination, established, path, after_ref, workspace, arenas)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine access_assignable(
+        target_access: u8,
+        source_access: u8
+    ) -> bool8 {
+        transition target_access {
+            |declaration|::ACCESS_SHARED_BORROW -> source_access == |declaration|::ACCESS_SHARED_BORROW || source_access == |declaration|::ACCESS_MUTABLE_BORROW,
+            |declaration|::ACCESS_MUTABLE_BORROW -> source_access == |declaration|::ACCESS_MUTABLE_BORROW,
+            |declaration|::ACCESS_WRITE_ONLY_BORROW ->
+                source_access == |declaration|::ACCESS_WRITE_ONLY_BORROW || source_access == |declaration|::ACCESS_MUTABLE_BORROW,
+            _ -> false
+        }
+    }
+
+    machine place_access_assignable(
+        target_access: u8,
+        source_access: u8
+    ) -> bool8 {
+        transition target_access {
+            |declaration|::ACCESS_SHARED_BORROW ->
+                source_access == |declaration|::ACCESS_SHARED_BORROW || source_access == |declaration|::ACCESS_MUTABLE_BORROW || source_access == |declaration|::ACCESS_OWNED,
+            |declaration|::ACCESS_MUTABLE_BORROW -> source_access == |declaration|::ACCESS_MUTABLE_BORROW,
+            |declaration|::ACCESS_WRITE_ONLY_BORROW ->
+                source_access == |declaration|::ACCESS_WRITE_ONLY_BORROW || source_access == |declaration|::ACCESS_MUTABLE_BORROW,
+            _ -> false
+        }
+    }
+
+    machine find_existing_reference_type(
+        input: @|canonical_publish|::CanonicalPublishInput,
+        target: u64,
+        access: u8,
+        cursor: u64
+    ) -> u64
+        terminates by input.structural_type_count -| cursor
+    {
+        transition {
+            target == 0u64 || cursor >= input.structural_type_count || cursor >= input.structural_types.length -> 0u64,
+            input.structural_types[cursor].shape_tag == |stype|::TAG_REFERENCE && input.structural_types[cursor].has_target_access && input.structural_types[cursor].target_type == target && input.structural_types[cursor].target_access == access && input.structural_types[cursor].id == cursor + 1u64 ->
+                input.structural_types[cursor].id,
+            _ -> find_existing_reference_type(input, target, access, cursor + 1u64)
+        }
+    }
+
+    machine emit_reference_store(
+        destination: u64,
+        replacement: u64,
+        path: @|projection|::Projection,
+        state: |block_state|::MachineBlockState,
+        workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+        arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+    ) -> |block_state|::MachineBlockState {
+        let first: u64 = workspace.input.path_seg_count;
+        let argument: u64 = workspace.input.struct_arg_count;
+        let index: u64 = workspace.input.struct_op_count;
+        let target: u64 = workspace.input.op_count;
+        let store_outcome: |block_state|::MachineBlockState = match {
+            destination == 0u64 || replacement == 0u64 || replacement == destination ->
+                |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+            argument >= workspace.input.struct_args.length || argument > 4294967295u64 || index >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
+                |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+            path.count > 16u64 || first > workspace.input.path_segs.length || first > 4294967295u64 || path.count > workspace.input.path_segs.length - first || !|projection|::append_path(path, @mutable workspace.input, path.count, false) ->
+                |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+            _ -> {
+                workspace.input.struct_args[argument] = |canonical_publish|::PublishedStructArg {
+                    place_id: replacement,
+                    access: |declaration|::ACCESS_OWNED,
+                    ..
+                };
+                workspace.input.struct_arg_count = argument + 1u64;
+                workspace.input.struct_ops[index] = |canonical_publish|::PublishedStructOp {
+                    op_tag: |stores|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+                    result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
+                    id_a: destination,
+                    first_a: first as u32,
+                    count_a: path.count as u32,
+                    first_b: argument as u32,
+                    count_b: 1u32,
+                    ..
+                };
+                workspace.input.struct_op_count = index + 1u64;
+                workspace.input.ops[target] = |scalar_body|::ScalarOperation {
+                    id: state.next_op_id,
+                    result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: |scalar_body|::unit_result_type() },
+                    kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                    constant: index,
+                    ..
+                };
+                workspace.input.op_count = target + 1u64;
+                match destination > 0u64 && destination <= arenas.block.changed_homes.length {
+                    true -> {
+                        let changes: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes);
+                        changes[destination - 1u64] = true;
+                    },
+                    false -> {}
+                };
+                |block_state|::block_state_with_op_and_value(state, |block_state|::increment_u64_clamped(state.next_op_id), state.next_value_id)
+            }
+        };
+        store_outcome
+    }
 }
