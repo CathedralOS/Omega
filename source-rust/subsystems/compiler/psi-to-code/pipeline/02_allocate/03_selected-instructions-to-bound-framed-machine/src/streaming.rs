@@ -738,18 +738,17 @@ impl PreparedAllocationSession {
         let physical = self.environment.physical();
 
         // 1. Register allocation for this single function.
-        let use_special_single_fn = self.ordered_machines.len() <= 1
-            || matches!(
-                self.rule,
-                Some(
-                    AllocationRecoveryRule::FixedViewCopies(_)
-                        | AllocationRecoveryRule::PressureRematerialization { .. }
-                )
-            );
-        let allocated = if use_special_single_fn {
+        let use_staged_policy = matches!(
+            self.rule,
+            Some(
+                AllocationRecoveryRule::FixedViewCopies(_)
+                    | AllocationRecoveryRule::PressureRematerialization { .. }
+            )
+        );
+        let allocated = if use_staged_policy {
             self.allocate_single_function_via_staged_path(Arc::new(selected_fn))?
         } else {
-            self.allocate_multi_function_member(
+            self.allocate_streamed_member(
                 function_index,
                 selected_fn,
                 ipra,
@@ -2186,11 +2185,11 @@ impl PreparedAllocationSession {
         }
     }
 
-    /// Multi-function allocation member (default / O2 / O3 / IPRA) using
+    /// Streamed allocation member (default / O2 / O3 / IPRA) using
     /// borrowed function placement + fixed occurrence materialization +
     /// `recover_with_callees` matching `batch_loop.rs` identically.
     #[allow(clippy::too_many_arguments)]
-    fn allocate_multi_function_member(
+    fn allocate_streamed_member(
         &self,
         function_index: usize,
         selected_fn: SelectedFunction,
@@ -2401,8 +2400,7 @@ impl PreparedAllocationSession {
         }
     }
 
-    /// Single-function staged allocation path used when `count == 1` or when an
-    /// explicit special recovery rule (`FixedViewCopies`, `PressureRematerialization`)
+    /// Staged allocation path used when an explicit recovery rule (`FixedViewCopies`, `PressureRematerialization`)
     /// is selected.
     fn allocate_single_function_via_staged_path(
         &self,
