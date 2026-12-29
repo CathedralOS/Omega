@@ -12,6 +12,7 @@ use {wire}/hashes/digest_encoder.omg;
 use {psi_artifact_wire}/codecs/layout/place_set.omg as sets;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/machines/packed_selectors.omg as packed;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
@@ -3513,4 +3514,503 @@ public machine test_incoming_byte_view_block_param_release_reference_twins(
         @mutable out_ops[..]
     );
     require_ok(!second_block_release.ok);
+}
+
+public machine test_stage10_integer_bit_op_cpu_nop_and_deferred_refusal_twins(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+
+    bufs.program.identity.vocabulary_marker = 335u16;
+    bufs.program.identity.program_fingerprint[0u64] = 9u8;
+    bufs.program.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    bufs.program.count = 1u64;
+    bufs.machines[0u64].id = 1u64;
+    bufs.machines[0u64].first_parameter = 0u64;
+    bufs.machines[0u64].first_operation = 0u64;
+    bufs.machines[0u64].body.ok = true;
+    bufs.machines[0u64].body.parameter_count = 0u64;
+    bufs.machines[0u64].body.operation_count = 6u64;
+    bufs.machines[0u64].body.entry_block = 1u64;
+    bufs.machines[0u64].body.first_block = 0u64;
+    bufs.machines[0u64].body.block_count = 1u64;
+    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 5u64, scalar_type: u64_ty };
+    bufs.program.blocks.count = 1u64;
+    bufs.block_rows[0u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 6u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 5u64 },
+        ..
+    };
+
+    // Positive twins: const u64 + OP_INTEGER_BIT_OP 0..=3 + OP_REGISTER_ACCESS_PLAIN CpuNop lower cleanly!
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 9u64,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 0x0102_0304u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 10u64,
+        kind: |structural|::OP_INTEGER_BIT_OP,
+        constant: 0u64,
+        left: 1u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[2u64] = |scalar_body|::ScalarOperation {
+        id: 11u64,
+        kind: |structural|::OP_INTEGER_BIT_OP,
+        constant: 1u64,
+        left: 2u64,
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[3u64] = |scalar_body|::ScalarOperation {
+        id: 12u64,
+        kind: |structural|::OP_INTEGER_BIT_OP,
+        constant: 2u64,
+        left: 3u64,
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[4u64] = |scalar_body|::ScalarOperation {
+        id: 13u64,
+        kind: |structural|::OP_INTEGER_BIT_OP,
+        constant: 3u64,
+        left: 4u64,
+        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[5u64] = |scalar_body|::ScalarOperation {
+        id: 14u64,
+        kind: |scalar_body|::OP_REGISTER_ACCESS_PLAIN,
+        constant: 0x0509u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+
+    let ok_status: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(ok_status.ok && ok_status.total_ops == 6u64);
+    require_ok(bufs.ad_ops[1u64].operation_kind == |abstract_ir|::ADMIT_OP_TRAILING_ZEROS && bufs.ad_ops[2u64].operation_kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS
+        && bufs.ad_ops[3u64].operation_kind == |abstract_ir|::ADMIT_OP_SWAP_BYTES && bufs.ad_ops[4u64].operation_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES
+        && bufs.ad_ops[5u64].operation_kind == |abstract_ir|::ADMIT_OP_CPU_NOP);
+
+    // Negative & deferred refusal twins: op 0 defines value 1 (u64), op 1 is the tested operation.
+    bufs.machines[0u64].body.operation_count = 2u64;
+    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty };
+    bufs.block_rows[0u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 2u64,
+        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
+    };
+
+    // Negative twin 1: invalid OP_INTEGER_BIT_OP tag 4 -> BRIDGE_ERR_UNSUPPORTED_OP.
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 9u64,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 7u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 20u64,
+        kind: |structural|::OP_INTEGER_BIT_OP,
+        constant: 4u64,
+        left: 1u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        ..
+    };
+    let bad_bit: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!bad_bit.ok && bad_bit.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_OP);
+
+    // Negative twin 2: unknown opcode 250u8 -> BRIDGE_ERR_UNSUPPORTED_OP.
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 9u64,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 7u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 21u64,
+        kind: 250u8,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    let bad_unknown: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!bad_unknown.ok && bad_unknown.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_OP);
+
+    // Deferred Stage 10 refusal twins (each must fail closed cleanly with BRIDGE_ERR_UNSUPPORTED_SHAPE).
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 9u64,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 7u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 22u64,
+        kind: |scalar_body|::OP_CPU_SUPPORTS,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: bool_ty },
+        ..
+    };
+    let ref_cpu: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!ref_cpu.ok && ref_cpu.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
+
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 9u64,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 7u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 23u64,
+        kind: |scalar_body|::OP_ATOMIC_FENCE,
+        constant: 1u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    let ref_fence: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!ref_fence.ok && ref_fence.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
+
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 9u64,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 7u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 24u64,
+        kind: |scalar_body|::OP_ATOMIC_ACCESS,
+        left: 1u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        ..
+    };
+    let ref_atomic: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!ref_atomic.ok && ref_atomic.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
+
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 9u64,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 7u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 25u64,
+        kind: |packed|::OP_PACKED_INTEGER_BINARY,
+        left: 2u64,
+        right: 1u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    let ref_packed: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!ref_packed.ok && ref_packed.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
+
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 9u64,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 7u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 26u64,
+        kind: |scalar_body|::OP_BORROW_AT,
+        left: 2u64,
+        right: 1u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    let ref_borrow: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!ref_borrow.ok && ref_borrow.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
+
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 9u64,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 7u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 27u64,
+        kind: |scalar_body|::OP_READ_TASK_REGISTER,
+        constant_high: 9u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: |scalar_body|::unsigned_type(16u16) },
+        ..
+    };
+    let ref_hw: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!ref_hw.ok && ref_hw.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
+
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 9u64,
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 7u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 28u64,
+        kind: |scalar_body|::OP_REGISTER_ACCESS_SERVICE,
+        constant: 0x0400u64,
+        constant_high: 9u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    let ref_reg: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!ref_reg.ok && ref_reg.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
 }

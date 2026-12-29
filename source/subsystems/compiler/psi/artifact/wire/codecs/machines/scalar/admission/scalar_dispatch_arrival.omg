@@ -16,6 +16,7 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as formats;
 use {psi_declaration_encoding}/error.omg as codec_error;
 use codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_block_wire}/block_wire.omg as blocks;
 use codecs/layout/native_record_places.omg as local_records;
 use {wire}/cursor.omg;
 use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
@@ -189,10 +190,14 @@ machine checked_sites(
                     operations.length *| 2 +| 1,
                 runtime.value != 0 && runtime_obligation == 0 -> operations.length *| 2 +| 1,
                 (runtime.outer_value != 0) != (runtime_outer_obligation != 0) -> operations.length *| 2 +| 1,
-                (scalar_operation.store_obligation != 0) != (scalar_operation.store_predicates != 0) -> operations.length *| 2 +| 1,
-                scalar_operation.store_obligation != 0 && (scalar_operation.obligation != 0 || (scalar_operation.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && scalar_operation.kind != |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED)) ->
+                scalar_operation.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED && (scalar_operation.store_obligation != 0) != (scalar_operation.store_predicates != 0) ->
                     operations.length *| 2 +| 1,
-                scalar_operation.obligation != 0 && !|leaf_checks|::native_checked_integer(scalar_operation.kind) -> operations.length *| 2 +| 1,
+                scalar_operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED && scalar_operation.store_obligation == 0 ->
+                    operations.length *| 2 +| 1,
+                scalar_operation.store_obligation != 0 && (scalar_operation.obligation != 0 || (scalar_operation.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && scalar_operation.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED && scalar_operation.kind != |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED)) ->
+                    operations.length *| 2 +| 1,
+                scalar_operation.obligation != 0 && !|leaf_checks|::native_checked_integer(scalar_operation.kind) && scalar_operation.kind != |blocks|::OP_ATOMIC_ACCESS_RESTRICTED ->
+                    operations.length *| 2 +| 1,
                 primary != 0 && has_prior_obligation(runtime_index_pool, runtime_indices, operations, index, primary) -> operations.length *| 2 +| 1,
                 runtime_obligation != 0 && (runtime_obligation == primary || has_prior_obligation(runtime_index_pool, runtime_indices, operations, index, runtime_obligation)) ->
                     operations.length *| 2 +| 1,

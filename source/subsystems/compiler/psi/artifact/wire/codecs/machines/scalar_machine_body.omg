@@ -1,4 +1,6 @@
 use {psi_wire_call_operations}/call_operations.omg as register_ops;
+use {psi_wire_block_wire}/block_wire.omg as blocks;
+use codecs/machines/packed_selectors.omg as packed;
 use codecs/machines/scalar/calls/array_guarantees.omg;
 use codecs/machines/records/integer_predicates.omg as predicates;
 // Public scalar machine rows, operation tags and entry points.
@@ -77,9 +79,70 @@ public const INTEGER_BITWISE_NOT: u8 = 19;
 public const INTEGER_WIDEN: u8 = 20;
 public const SCALAR_CALL: u8 = 33;
 public const UNIT_CALL: u8 = 34;
+public const OP_ATOMIC_ACCESS: u8 = 93;
+public const OP_ATOMIC_FENCE: u8 = 119;
+public const OP_REGISTER_ACCESS_SERVICE: u8 = 121;
+public const OP_REGISTER_ACCESS_PLAIN: u8 = 126;
+public const OP_ATOMIC_ACCESS_RESTRICTED: u8 = 131;
+public const OP_GLOBAL_DESCRIPTOR_TABLE: u8 = 133;
+public const OP_ACTIVATE_TASK_REGISTER: u8 = 134;
+public const OP_READ_TASK_REGISTER: u8 = 135;
+public const OP_RELOAD_SEGMENT_DESCRIPTORS: u8 = 136;
+public const OP_READ_SEGMENT_SELECTOR: u8 = 137;
 public const SELECT_MACHINE: u8 = 138;
 public const CALL_MACHINE: u8 = 139;
+public const OP_DECOMPOSE_STRUCTURAL_VALUE: u8 = 140;
+public const OP_BORROW_AT: u8 = 145;
+public const OP_FX_STATE: u8 = 154;
+public const OP_BORROW_AT_BOUNDED_SLICE: u8 = 158;
+public const OP_CPU_SUPPORTS: u8 = 159;
 const UNIT_RESULT: u8 = 255;
+
+public machine is_packed_operation(
+    kind: u8
+) -> bool8 {
+    |packed|::is_packed_operation(kind)
+}
+
+public machine is_atomic_access(
+    kind: u8
+) -> bool8 {
+    kind == |blocks|::OP_ATOMIC_ACCESS || kind == |blocks|::OP_ATOMIC_ACCESS_RESTRICTED
+}
+
+public machine is_register_access(
+    kind: u8
+) -> bool8 {
+    kind == |register_ops|::OP_REGISTER_ACCESS_SERVICE || kind == |register_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED
+}
+
+public machine is_hardware_descriptor_operation(
+    kind: u8
+) -> bool8 {
+    kind == OP_GLOBAL_DESCRIPTOR_TABLE || kind == OP_ACTIVATE_TASK_REGISTER || kind == OP_READ_TASK_REGISTER || kind == OP_RELOAD_SEGMENT_DESCRIPTORS
+        || kind == OP_READ_SEGMENT_SELECTOR || kind == OP_FX_STATE
+}
+
+public machine is_borrow_at_operation(
+    kind: u8
+) -> bool8 {
+    kind == OP_BORROW_AT || kind == OP_BORROW_AT_BOUNDED_SLICE
+}
+
+public machine is_extended_structural_operation(
+    kind: u8
+) -> bool8 {
+    is_packed_operation(kind) || is_borrow_at_operation(kind) || is_atomic_access(kind) || kind == OP_DECOMPOSE_STRUCTURAL_VALUE || kind == |structural|::OP_MOVE_STRUCTURAL_FIELD
+        || kind == |structural|::OP_STRUCTURAL_CASE_LEAF_COPY || kind == |structural|::OP_RELEASE_REFERENCE_PROJECTED
+}
+
+public machine is_stage10_deferred_operation(
+    operation: @ScalarOperation
+) -> bool8 {
+    let kind: u8 = operation.kind;
+    is_extended_structural_operation(kind) || is_hardware_descriptor_operation(kind) || kind == OP_CPU_SUPPORTS || kind == OP_ATOMIC_FENCE || (is_register_access(kind)
+        && !cpu_pause(operation) && !cpu_nop(operation))
+}
 
 public machine case_constructor(
     kind: u8
@@ -90,7 +153,7 @@ public machine case_constructor(
 public machine record_copy(
     kind: u8
 ) -> bool8 {
-    kind == |structural|::OP_STRUCTURAL_LEAF_COPY || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE
+    kind == |structural|::OP_STRUCTURAL_LEAF_COPY || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING
 }
 
 public machine local_move(
@@ -123,9 +186,9 @@ public machine local_record_operation(
     kind: u8
 ) -> bool8 {
     kind == |structural|::OP_BYTE_SEQUENCE_READ || kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE || kind == |structural|::OP_BYTE_SEQUENCE_EQUAL
-        || kind == |structural|::OP_ELEMENT_VIEW_WRITE || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD
-        || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || local_constructor(kind)
-        || local_move(kind) || record_copy(kind) || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
+        || kind == |structural|::OP_ELEMENT_VIEW_WRITE || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED
+        || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL
+        || local_constructor(kind) || local_move(kind) || record_copy(kind) || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
         || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || storage_observation(kind) || reference_operation(kind) || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP
 }
 

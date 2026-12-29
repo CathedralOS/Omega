@@ -11,6 +11,7 @@ use codecs/sections/structure/layout_catalog_test.omg as layout_catalog_tests;
 use codecs/sections/structure/machine_body_catalog_test.omg as machine_body_tests;
 use codecs/machines/packed_selectors_test.omg as packed_tests;
 use codecs/machines/scalar/tests/scalar_machine_body_test.omg as scalar_body_tests;
+use codecs/machines/scalar/tests/scalar_extended_ops_test.omg as scalar_extended_tests;
 use codecs/machines/scalar/tests/scalar_ownership_test.omg as ownership_tests;
 use codecs/machines/scalar/tests/scalar_storage_test.omg as storage_tests;
 use codecs/machines/scalar/tests/scalar_calls_test.omg as calls_tests;
@@ -61,6 +62,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "semantic_module/machines/machine_wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/providers/service_schema_wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/storage/storage_operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/storage/atomic_operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/structural/field_wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/structural/place_wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/structural/result_wire" }));
@@ -81,6 +83,7 @@ machine build(
     _ = builder.tests.group::<|packed_tests|::PackedSelectorTests::run>();
     _ = builder.tests.group::<|prelude_tests|::PreludeAndProofScopeCatalogTests::run>();
     _ = builder.tests.group::<|scalar_body_tests|::ScalarMachineBodyTests::run>();
+    _ = builder.tests.group::<|scalar_extended_tests|::ScalarExtendedOpsTests::run>();
     _ = builder.tests.group::<|ownership_tests|::ScalarOwnershipTests::run>();
     _ = builder.tests.group::<|storage_tests|::ScalarStorageTests::run>();
     _ = builder.tests.group::<|calls_tests|::ScalarCallsTests::run>();

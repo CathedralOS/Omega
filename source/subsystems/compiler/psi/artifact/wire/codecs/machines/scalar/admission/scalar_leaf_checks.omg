@@ -1,6 +1,9 @@
 use codecs/structural/structural_operation_encode.omg as structural;
 use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as checked;
 use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar/rows/scalar_extended_ops.omg as extended_ops;
+use {wire}/cpu_feature_tags.omg as cpu_features;
+use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_ops;
 
 // BlockRow integer operations with an OperationSafety site share the
 // scalar operand encoding. Their final ID belongs to the obligation table.
@@ -73,7 +76,41 @@ public machine valid_scalar_operation(
     let kind: u8 = normal_return_kind(operation);
     let result: |scalar|::ScalarType = operation.result.scalar_type;
     let outcome: bool8 = match {
-        |scalar|::cpu_pause(operation) -> true,
+        |scalar|::cpu_pause(operation) || |scalar|::cpu_nop(operation) -> true,
+        |scalar|::is_register_access(kind) -> |extended_ops|::valid_register_access_types(operation, left, right),
+        kind == |scalar|::OP_CPU_SUPPORTS ->
+            operation.obligation == 0 && operation.constant_high == 0 && operation.left == 0 && operation.right == 0 && (operation.constant >> 16u64) == 0u64
+                && |scalar|::is_boolean(result) && |cpu_features|::is_valid(((operation.constant >> 8u64) & 255u64) as u8, (operation.constant & 255u64) as u8),
+        kind == |structural|::OP_INTEGER_BIT_OP ->
+            operation.obligation == 0 && operation.constant_high == 0 && operation.right == 0 && operation.constant <= 3u64 && |scalar|::fixed_integer(left)
+                && |scalar|::same_type(left, result),
+        kind == |scalar|::OP_ATOMIC_FENCE ->
+            operation.obligation == 0 && operation.constant_high == 0 && operation.left == 0 && operation.right == 0 && operation.result.id == 0
+                && result.tag == |scalar|::unit_result_type().tag && operation.constant <= 255u64 && |atomic_ops|::is_valid_fence_ordering(operation.constant as u8),
+        kind == |scalar|::OP_GLOBAL_DESCRIPTOR_TABLE ->
+            operation.obligation == 0 && operation.constant_high != 0 && operation.left == 0 && operation.right == 0 && operation.result.id == 0
+                && result.tag == |scalar|::unit_result_type().tag && (operation.constant & 255u64) <= 1u64 && (operation.constant >> 8u64) != 0u64,
+        kind == |scalar|::OP_FX_STATE ->
+            operation.obligation == 0 && operation.constant_high == 0 && operation.left == 0 && operation.right == 0 && operation.result.id == 0
+                && result.tag == |scalar|::unit_result_type().tag && (operation.constant & 255u64) <= 1u64 && (operation.constant >> 8u64) != 0u64,
+        kind == |scalar|::OP_ACTIVATE_TASK_REGISTER ->
+            operation.obligation == 0 && operation.constant_high != 0 && operation.left != 0 && operation.right == 0 && operation.constant >= 2u64
+                && operation.constant <= 8192u64 && |scalar|::same_type(left, |scalar|::unsigned_type(16u16)) && |scalar|::same_type(
+                result,
+                |scalar|::unsigned_type(8u16)
+            ),
+        kind == |scalar|::OP_RELOAD_SEGMENT_DESCRIPTORS ->
+            operation.obligation == 0 && operation.constant_high != 0 && operation.left != 0 && operation.right == 0 && (operation.constant & 65535u64) >= 1u64
+                && (operation.constant & 65535u64) <= 8192u64 && (operation.constant >> 16u64) <= 1u64 && |scalar|::same_type(
+                left,
+                |scalar|::unsigned_type(16u16)
+            ) && |scalar|::same_type(result, |scalar|::unsigned_type(8u16)),
+        kind == |scalar|::OP_READ_TASK_REGISTER ->
+            operation.obligation == 0 && operation.constant_high != 0 && operation.constant == 0 && operation.left == 0 && operation.right == 0
+                && |scalar|::same_type(result, |scalar|::unsigned_type(16u16)),
+        kind == |scalar|::OP_READ_SEGMENT_SELECTOR ->
+            operation.obligation == 0 && operation.constant_high != 0 && operation.constant <= 5u64 && operation.left == 0 && operation.right == 0
+                && |scalar|::same_type(result, |scalar|::unsigned_type(16u16)),
         kind == |scalar|::SELECT_MACHINE -> operation.callee != 0 && |scalar|::same_type(result, |scalar|::callable_type(result.contract_id)),
         kind == |scalar|::CALL_MACHINE -> |scalar|::same_qualified_type(left, |scalar|::callable_type(operation.callee)),
         kind == |structural|::OP_IEEE_FLOAT_CONSTANT ->

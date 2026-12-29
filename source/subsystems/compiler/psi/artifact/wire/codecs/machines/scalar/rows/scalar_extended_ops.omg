@@ -1,0 +1,715 @@
+// Stage 10 extended wire operation row decoders and fail-closed validators
+// for packed SIMD, CpuSupports, IntegerBitOp, atomics, BorrowAt, structural
+// field/case/reference ops, register access, and hardware descriptor ops.
+use {wire}/cursor.omg;
+use {wire}/cpu_feature_tags.omg as cpu_features;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as err;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
+use {psi_wire_structural_result_wire}/structural_result_wire.omg as result_wire;
+use {psi_wire_block_wire}/block_wire.omg as blocks;
+use {psi_wire_call_operations}/call_operations.omg as register_ops;
+use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_ops;
+use codecs/layout/native_record_places.omg as local_records;
+use codecs/machines/packed_selectors.omg as packed;
+use codecs/machines/scalar_machine_body.omg as scalar;
+
+// Returns the required unsigned scalar bit width (8/16/32/64) for register
+// access catalog tags that return a scalar value, or 0 for Unit results.
+public machine register_result_bits(
+    catalog_tag: u16
+) -> u16 {
+    transition {
+        catalog_tag <= 0x000du16 || catalog_tag == |register_ops|::TAG_MSR_READ || catalog_tag == |register_ops|::TAG_RDTSC -> 64u16,
+        catalog_tag == |register_ops|::TAG_PORT_READ -> 8u16,
+        catalog_tag == |register_ops|::TAG_PORT_READ16 -> 16u16,
+        catalog_tag == |register_ops|::TAG_PORT_READ32 -> 32u16,
+        _ -> 0u16
+    }
+}
+
+public machine valid_register_access_types(
+    operation: @|scalar|::ScalarOperation,
+    left: |scalar|::ScalarType,
+    right: |scalar|::ScalarType
+) -> bool8 {
+    let requires_service: bool8 = operation.kind == |register_ops|::OP_REGISTER_ACCESS_SERVICE;
+    let outcome: bool8 = match {
+        operation.obligation != 0 || operation.store_obligation != 0 || operation.constant > 0xffffu64 -> false,
+        requires_service && operation.constant_high == 0 -> false,
+        _ -> {
+            let tag: u16 = operation.constant as u16;
+            let info: |register_ops|::CatalogInfo = |register_ops|::classify_catalog_tag(tag);
+            let result_bits: u16 = register_result_bits(tag);
+            let result_ok: bool8 = match result_bits == 0u16 {
+                true -> operation.result.id == 0 && operation.result.scalar_type.tag == |scalar|::unit_result_type().tag,
+                false -> operation.result.id != 0 && |scalar|::same_type(operation.result.scalar_type, |scalar|::unsigned_type(result_bits))
+            };
+            let inputs_ok: bool8 = match {
+                info.operand_shape == |register_ops|::SHAPE_NONE ->
+                    operation.left == 0 && operation.right == 0 && operation.callee == 0 && (requires_service || operation.constant_high == 0),
+                info.operand_shape == |register_ops|::SHAPE_PREFETCH_SOURCE ->
+                    !requires_service && operation.left == 0 && operation.right == 0 && operation.callee == 0 && operation.constant_high != 0,
+                info.operand_shape == |register_ops|::SHAPE_MSR_ENTRY_TARGET ->
+                    operation.left != 0 && operation.right == 0 && operation.callee != 0 && |scalar|::same_type(left, |scalar|::unsigned_type(32u16)),
+                info.operand_shape == |register_ops|::SHAPE_ONE_VALUE ->
+                    operation.left != 0 && operation.right == 0 && operation.callee == 0 && match {
+                        tag >= 0x0100u16 && tag <= 0x010du16 -> |scalar|::same_type(left, |scalar|::unsigned_type(64u16)),
+                        tag == |register_ops|::TAG_PORT_READ || tag == |register_ops|::TAG_PORT_READ16 || tag == |register_ops|::TAG_PORT_READ32 ->
+                            |scalar|::same_type(left, |scalar|::unsigned_type(16u16)),
+                        tag == |register_ops|::TAG_MSR_READ -> |scalar|::same_type(left, |scalar|::unsigned_type(32u16)),
+                        _ -> false
+                    },
+                info.operand_shape == |register_ops|::SHAPE_TWO_VALUES ->
+                    operation.left != 0 && operation.right != 0 && operation.callee == 0 && match {
+                        tag == |register_ops|::TAG_PORT_WRITE ->
+                            |scalar|::same_type(left, |scalar|::unsigned_type(16u16)) && |scalar|::same_type(right, |scalar|::unsigned_type(8u16)),
+                        tag == |register_ops|::TAG_PORT_WRITE16 ->
+                            |scalar|::same_type(left, |scalar|::unsigned_type(16u16)) && |scalar|::same_type(right, |scalar|::unsigned_type(16u16)),
+                        tag == |register_ops|::TAG_PORT_WRITE32 ->
+                            |scalar|::same_type(left, |scalar|::unsigned_type(16u16)) && |scalar|::same_type(right, |scalar|::unsigned_type(32u16)),
+                        tag == |register_ops|::TAG_MSR_WRITE ->
+                            |scalar|::same_type(left, |scalar|::unsigned_type(32u16)) && |scalar|::same_type(right, |scalar|::unsigned_type(64u16)),
+                        _ -> false
+                    },
+                _ -> false
+            };
+            info.known && !info.descriptor_table && info.requires_service == requires_service && result_ok && inputs_ok
+        }
+    };
+    outcome
+}
+
+public machine atomic_ordering_is_legal(
+    event_tag: u8,
+    ordering_a: u8,
+    ordering_b: u8
+) -> bool8 {
+    let outcome: bool8 = match {
+        event_tag == |atomic_ops|::TAG_EVENT_LOAD ->
+            ordering_a == |atomic_ops|::TAG_ORD_NO_ORDERING || ordering_a == |atomic_ops|::TAG_ORD_RECEIVE || ordering_a == |atomic_ops|::TAG_ORD_GLOBAL_ORDER,
+        event_tag == |atomic_ops|::TAG_EVENT_STORE ->
+            ordering_a == |atomic_ops|::TAG_ORD_NO_ORDERING || ordering_a == |atomic_ops|::TAG_ORD_PUBLISH || ordering_a == |atomic_ops|::TAG_ORD_GLOBAL_ORDER,
+        event_tag == |atomic_ops|::TAG_EVENT_RMW || event_tag == |atomic_ops|::TAG_EVENT_SWAP -> |atomic_ops|::is_valid_memory_ordering(ordering_a),
+        event_tag == |atomic_ops|::TAG_EVENT_COMPARE_EXCHANGE || event_tag == |atomic_ops|::TAG_EVENT_COMPARE_EXCHANGE_ONCE ->
+            match ordering_a {
+                |atomic_ops|::TAG_ORD_NO_ORDERING -> ordering_b == |atomic_ops|::TAG_ORD_NO_ORDERING,
+                |atomic_ops|::TAG_ORD_RECEIVE -> ordering_b == |atomic_ops|::TAG_ORD_NO_ORDERING || ordering_b == |atomic_ops|::TAG_ORD_RECEIVE,
+                |atomic_ops|::TAG_ORD_PUBLISH -> ordering_b == |atomic_ops|::TAG_ORD_NO_ORDERING,
+                |atomic_ops|::TAG_ORD_RECEIVE_PUBLISH -> ordering_b == |atomic_ops|::TAG_ORD_NO_ORDERING || ordering_b == |atomic_ops|::TAG_ORD_RECEIVE,
+                |atomic_ops|::TAG_ORD_GLOBAL_ORDER ->
+                    ordering_b == |atomic_ops|::TAG_ORD_NO_ORDERING || ordering_b == |atomic_ops|::TAG_ORD_RECEIVE || ordering_b == |atomic_ops|::TAG_ORD_GLOBAL_ORDER,
+                _ -> false
+            },
+        _ -> false
+    };
+    outcome
+}
+
+public machine read_cpu_supports(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar|::ScalarOperation
+) -> bool8 {
+    let arch: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+    let feature: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+    operation.constant = ((arch.value as u64) << 8u64) | (feature.value as u64);
+    arch.ok && feature.ok && |cpu_features|::is_valid(arch.value, feature.value) && |scalar|::is_boolean(operation.result.scalar_type)
+}
+
+public machine read_integer_bit_op(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar|::ScalarOperation
+) -> bool8 {
+    let bit_op: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+    let operand: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+    operation.constant = bit_op.value as u64;
+    operation.left = operand.value;
+    operation.right = 0u64;
+    bit_op.ok && bit_op.value <= 3u8 && operand.ok && operand.value != 0u64 && |scalar|::fixed_integer(operation.result.scalar_type)
+}
+
+public machine read_atomic_fence(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar|::ScalarOperation
+) -> bool8 {
+    let ordering: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+    operation.constant = ordering.value as u64;
+    ordering.ok && |atomic_ops|::is_valid_fence_ordering(ordering.value)
+}
+
+public machine read_register_access(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar|::ScalarOperation,
+    locals: @|local_records|::Locals,
+    unit: bool8,
+    storage: bool8
+) -> bool8 {
+    let requires_service: bool8 = operation.kind == |register_ops|::OP_REGISTER_ACCESS_SERVICE;
+    let decoded: |register_ops|::DecodedRegisterAccess = |register_ops|::decode_register_access(bytes, cursor_position.offset, requires_service);
+    let outcome: bool8 = match {
+        storage || decoded.code != |register_ops|::OK -> false,
+        _ -> {
+            let row: |register_ops|::RegisterAccessRow = decoded.row;
+            let result_bits: u16 = register_result_bits(row.catalog_tag);
+            let shape_ok: bool8 = match result_bits == 0u16 {
+                true -> unit,
+                false -> !unit && operation.result.id != 0 && |scalar|::same_type(operation.result.scalar_type, |scalar|::unsigned_type(result_bits))
+            };
+            cursor_position.offset = decoded.offset;
+            operation.constant = row.catalog_tag as u64;
+            match {
+                !shape_ok -> false,
+                row.operand_shape == |register_ops|::SHAPE_PREFETCH_SOURCE -> {
+                    let place_id: u64 = |local_records|::local_id(locals, row.operand0);
+                    operation.left = 0u64;
+                    operation.right = 0u64;
+                    operation.callee = 0u64;
+                    operation.constant_high = place_id;
+                    place_id > 0u64 && place_id <= locals.slots.length && locals.slots[place_id - 1u64].live
+                },
+                row.operand_shape == |register_ops|::SHAPE_MSR_ENTRY_TARGET -> {
+                    operation.constant_high = row.service_id;
+                    operation.left = row.operand0;
+                    operation.right = 0u64;
+                    operation.callee = row.operand1;
+                    row.operand0 != 0u64 && row.operand1 != 0u64
+                },
+                row.operand_shape == |register_ops|::SHAPE_TWO_VALUES -> {
+                    operation.constant_high = row.service_id;
+                    operation.left = row.operand0;
+                    operation.right = row.operand1;
+                    operation.callee = 0u64;
+                    row.operand0 != 0u64 && row.operand1 != 0u64
+                },
+                row.operand_shape == |register_ops|::SHAPE_ONE_VALUE -> {
+                    operation.constant_high = row.service_id;
+                    operation.left = row.operand0;
+                    operation.right = 0u64;
+                    operation.callee = 0u64;
+                    row.operand0 != 0u64
+                },
+                row.operand_shape == |register_ops|::SHAPE_NONE -> {
+                    operation.constant_high = row.service_id;
+                    operation.left = 0u64;
+                    operation.right = 0u64;
+                    operation.callee = 0u64;
+                    true
+                },
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine accumulate_path_runtime_obligations(
+    path: @|places|::StructuralPathList,
+    runtime: @mutable |scalar|::RuntimeIndex,
+    seg_index: u64
+) -> bool8
+    requires seg_index <= path.segments.length
+    terminates by path.segments.length - seg_index
+{
+    let outcome: bool8 = match {
+        path.len > path.segments.length -> false,
+        seg_index >= path.len -> true,
+        _ -> {
+            let segment: |places|::StructuralPathSeg = path.segments[seg_index];
+            match segment.tag == |places|::SEG_RUNTIME_INDEX {
+                false -> accumulate_path_runtime_obligations(path, runtime, seg_index + 1u64),
+                true ->
+                    match {
+                        segment.u64_a == 0u64 || segment.u64_b == 0u64 -> false,
+                        runtime.value == 0u64 -> {
+                            runtime.value = segment.u64_a;
+                            runtime.obligation = segment.u64_b;
+                            accumulate_path_runtime_obligations(path, runtime, seg_index + 1u64)
+                        },
+                        runtime.outer_value == 0u64 && segment.u64_b != runtime.obligation -> {
+                            runtime.outer_value = segment.u64_a;
+                            runtime.outer_obligation = segment.u64_b;
+                            accumulate_path_runtime_obligations(path, runtime, seg_index + 1u64)
+                        },
+                        _ -> false
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine commit_runtime_obligations(
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    operation: @mutable |scalar|::ScalarOperation,
+    runtime: |scalar|::RuntimeIndex
+) -> bool8 {
+    transition runtime.value == 0u64 {
+        true -> true,
+        false -> |scalar|::alloc_runtime_index(runtime_indices, rt_rows, @mutable operation.runtime_index_slot, runtime)
+    }
+}
+
+machine path_contains_referent(
+    path: @|places|::StructuralPathList,
+    seg_index: u64
+) -> bool8
+    requires seg_index <= path.segments.length
+    terminates by path.segments.length - seg_index
+{
+    let outcome: bool8 = match {
+        path.len > path.segments.length || seg_index >= path.len -> false,
+        path.segments[seg_index].tag == |places|::SEG_REFERENT -> true,
+        _ -> path_contains_referent(path, seg_index + 1u64)
+    };
+    outcome
+}
+
+machine canonical_path_has_case(
+    path: @|local_records|::FieldPath,
+    seg_index: u64
+) -> bool8
+    requires seg_index <= path.segments.length
+    terminates by path.segments.length - seg_index
+{
+    let outcome: bool8 = match {
+        path.len > path.segments.length || seg_index >= path.len -> false,
+        path.segments[seg_index].tag == |paths|::SEG_CASE -> true,
+        _ -> canonical_path_has_case(path, seg_index + 1u64)
+    };
+    outcome
+}
+
+public machine read_atomic_access(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    operation: @mutable |scalar|::ScalarOperation,
+    locals: @mutable |local_records|::Locals,
+    produced: @|result_wire|::DecodeOperationResult,
+    unit: bool8,
+    storage: bool8
+) -> bool8 {
+    let restricted: bool8 = operation.kind == |blocks|::OP_ATOMIC_ACCESS_RESTRICTED;
+    let resident_obl: |cursor|::ReadU64Result = match restricted {
+        true -> |cursor|::cursor_u64(bytes, cursor_position),
+        false -> |cursor|::ReadU64Result { ok: true, value: 0u64 }
+    };
+    let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+    let place_id: u64 = |local_records|::local_id(locals, place.value);
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+    mutable path: |places|::StructuralPathList;
+    let path_status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
+    let event_res: |atomic_ops|::DecodeAtomicEvent = match path_status == |err|::CODEC_OK {
+        true -> |atomic_ops|::decode_atomic_event(bytes, reader.offset),
+        false -> |atomic_ops|::DecodeAtomicEvent { code: |atomic_ops|::ERR_INVALID_TAG, .. }
+    };
+    let outcome: bool8 = match {
+        !resident_obl.ok || (restricted && resident_obl.value == 0u64) -> false,
+        !place.ok || place_id == 0u64 || place_id > locals.slots.length || !locals.slots[place_id - 1u64].live -> false,
+        path_status != |err|::CODEC_OK || event_res.code != |atomic_ops|::OK -> false,
+        _ -> {
+            let ev: |atomic_ops|::AtomicEventRecord = event_res.value;
+            let legal_order: bool8 = atomic_ordering_is_legal(ev.tag, ev.ordering_a, ev.ordering_b);
+            let restricted_ok: bool8 = !restricted || ev.tag != |atomic_ops|::TAG_EVENT_LOAD;
+            let shape_ok: bool8 = match ev.tag {
+                |atomic_ops|::TAG_EVENT_STORE -> unit && !storage,
+                |atomic_ops|::TAG_EVENT_COMPARE_EXCHANGE_ONCE -> !unit && storage,
+                |atomic_ops|::TAG_EVENT_LOAD -> !unit && !storage && operation.result.id != 0u64,
+                |atomic_ops|::TAG_EVENT_RMW -> !unit && !storage && operation.result.id != 0u64,
+                |atomic_ops|::TAG_EVENT_SWAP -> !unit && !storage && operation.result.id != 0u64,
+                |atomic_ops|::TAG_EVENT_COMPARE_EXCHANGE -> !unit && !storage && operation.result.id != 0u64,
+                _ -> false
+            };
+            mutable rt: |scalar|::RuntimeIndex;
+            let path_obls_ok: bool8 = accumulate_path_runtime_obligations(@path, @mutable rt, 0u64);
+            let obl_distinct: bool8 = !restricted || (resident_obl.value != rt.obligation && resident_obl.value != rt.outer_obligation);
+            cursor_position.offset = event_res.offset;
+            operation.obligation = resident_obl.value;
+            operation.left = place_id;
+            operation.right = ev.value_a;
+            operation.constant_high = ev.value_b;
+            operation.constant = (ev.tag as u64) | ((ev.rmw_op as u64) << 8u64) | ((ev.ordering_a as u64) << 16u64) | ((ev.ordering_b as u64) << 24u64) | ((ev.custody.observation as u64) << 32u64) | ((ev.custody.outcome_identity as u64) << 40u64);
+            let est_ok: bool8 = match storage {
+                false -> true,
+                true -> {
+                    let home: |local_records|::Place = |local_records|::establish(produced, operation.id, locals);
+                    home.live && produced.prefix.slot_id != place_id && produced.qualifications.count == 0u32 && produced.projected_qualifications.count == 0u32
+                        && produced.claims.count == 0u32
+                }
+            };
+            legal_order && restricted_ok && shape_ok && path_obls_ok && obl_distinct && est_ok && commit_runtime_obligations(
+                runtime_indices,
+                rt_rows,
+                operation,
+                rt
+            )
+        }
+    };
+    outcome
+}
+
+public machine read_packed_operation(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    operation: @mutable |scalar|::ScalarOperation,
+    locals: @mutable |local_records|::Locals,
+    produced: @|result_wire|::DecodeOperationResult
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+    let detail: |packed|::SelectorDetail = |packed|::read_selector_detail(@mutable reader, bytes, operation.kind);
+    let outcome: bool8 = match detail.status != |err|::CODEC_OK || detail.count == 0u64 || detail.count > 3u64 {
+        true -> false,
+        false -> {
+            let dest_place: u64 = produced.prefix.slot_id;
+            let home: |local_records|::Place = |local_records|::establish(produced, operation.id, locals);
+            let dest_ok: bool8 = home.live && home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && !home.byte_view && home.referent == 0u64
+                && produced.qualifications.count == 0u32 && produced.projected_qualifications.count == 0u32 && produced.claims.count == 0u32;
+            mutable rt: |scalar|::RuntimeIndex;
+            mutable first_src: u64 = 0u64;
+            let args_ok: bool8 = match dest_ok {
+                false -> false,
+                true -> read_packed_operands(bytes, @mutable reader, locals, dest_place, @mutable rt, @mutable first_src, detail.count, 0u64)
+            };
+            cursor_position.offset = reader.offset;
+            operation.left = dest_place;
+            operation.right = first_src;
+            operation.constant = detail.selector as u64;
+            operation.constant_high = detail.immediate;
+            args_ok && commit_runtime_obligations(runtime_indices, rt_rows, operation, rt)
+        }
+    };
+    outcome
+
+    machine read_packed_operands(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        locals: @|local_records|::Locals,
+        dest_place: u64,
+        rt: @mutable |scalar|::RuntimeIndex,
+        first_src: @mutable u64,
+        total: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= total
+        terminates by total - idx
+    {
+        let res: bool8 = match idx == total {
+            true -> true,
+            false -> {
+                mutable arg: |operands|::StructuralArgument;
+                let status: u8 = |local_records|::read_argument(locals, reader, bytes, @mutable arg);
+                let ok_arg: bool8 = status == |err|::CODEC_OK && arg.place > 0u64 && arg.place <= locals.slots.length && arg.place != dest_place
+                    && locals.slots[arg.place - 1u64].live && arg.access == |tags|::ACCESS_SHARED_BORROW && !|local_records|::open_view_aliases(
+                    locals,
+                    arg.place,
+                    true
+                ) && accumulate_path_runtime_obligations(@arg.path, rt, 0u64);
+                match idx == 0u64 {
+                    true -> {
+                        $first_src = arg.place;
+                    },
+                    false -> {}
+                };
+                match ok_arg {
+                    false -> false,
+                    true -> read_packed_operands(bytes, reader, locals, dest_place, rt, first_src, total, idx + 1u64)
+                }
+            }
+        };
+        res
+    }
+}
+
+public machine read_decompose_structural_value(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    operation: @mutable |scalar|::ScalarOperation,
+    locals: @mutable |local_records|::Locals
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+    mutable subject: |operands|::StructuralArgument;
+    let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable subject);
+    cursor_position.offset = reader.offset;
+    mutable rt: |scalar|::RuntimeIndex;
+    let ok: bool8 = status == |err|::CODEC_OK && subject.access == |tags|::ACCESS_OWNED && !path_contains_referent(@subject.path, 0u64) && subject.place > 0u64
+        && subject.place <= locals.slots.length && locals.slots[subject.place - 1u64].live && accumulate_path_runtime_obligations(
+        @subject.path,
+        @mutable rt,
+        0u64
+    );
+    let root_ok: bool8 = match ok && subject.path.len == 0u64 {
+        true -> |local_records|::consume_decomposed_root(locals, subject.place),
+        false -> ok
+    };
+    operation.left = subject.place;
+    operation.right = 0u64;
+    root_ok && commit_runtime_obligations(runtime_indices, rt_rows, operation, rt)
+}
+
+public machine read_borrow_at(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar|::ScalarOperation,
+    locals: @mutable |local_records|::Locals,
+    produced: @|result_wire|::DecodeOperationResult
+) -> bool8 {
+    let is_slice: bool8 = operation.kind == |scalar|::OP_BORROW_AT_BOUNDED_SLICE;
+    let address: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+    let element_count: |cursor|::ReadU64Result = match is_slice {
+        true -> |cursor|::cursor_u64(bytes, cursor_position),
+        false -> |cursor|::ReadU64Result { ok: true, value: 0u64 }
+    };
+    let home: |local_records|::Place = |local_records|::establish(produced, operation.id, locals);
+    operation.left = produced.prefix.slot_id;
+    operation.right = address.value;
+    operation.constant = element_count.value;
+    let result_shape_ok: bool8 = home.live && home.multiplicity == |tags|::MULTIPLICITY_AFFINE && produced.qualifications.count == 0u32 && produced.projected_qualifications.count == 0u32
+        && produced.claims.count == 0u32 && match is_slice {
+        true -> home.byte_view,
+        false -> !home.byte_view && home.referent != 0u64
+    };
+    address.ok && address.value != 0u64 && element_count.ok && (!is_slice || element_count.value != 0u64) && result_shape_ok
+}
+
+public machine read_move_structural_field(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    operation: @mutable |scalar|::ScalarOperation,
+    locals: @mutable |local_records|::Locals,
+    produced: @|result_wire|::DecodeOperationResult
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+    let source: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+    let source_id: u64 = |local_records|::local_id(locals, source.value);
+    mutable path: |places|::StructuralPathList;
+    let path_status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
+    let field: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, bytes);
+    cursor_position.offset = reader.offset;
+    mutable rt: |scalar|::RuntimeIndex;
+    let home: |local_records|::Place = |local_records|::establish(produced, operation.id, locals);
+    operation.left = produced.prefix.slot_id;
+    operation.right = source_id;
+    operation.constant = field.value;
+    source.status == |err|::CODEC_OK && path_status == |err|::CODEC_OK && field.status == |err|::CODEC_OK && (path.len > 0u64 || field.value != 0u64)
+        && source_id > 0u64 && source_id <= locals.slots.length && source_id != produced.prefix.slot_id && locals.slots[source_id - 1u64].live
+        && home.live && accumulate_path_runtime_obligations(@path, @mutable rt, 0u64) && commit_runtime_obligations(runtime_indices, rt_rows, operation, rt)
+}
+
+public machine read_structural_case_leaf_copy(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar|::ScalarOperation,
+    locals: @mutable |local_records|::Locals,
+    produced: @|result_wire|::DecodeOperationResult
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+    let source: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+    let source_id: u64 = |local_records|::local_id(locals, source.value);
+    mutable path: |local_records|::FieldPath;
+    let path_status: u8 = |local_records|::read_field_path(@mutable reader, bytes, false, @mutable path);
+    cursor_position.offset = reader.offset;
+    let home: |local_records|::Place = |local_records|::establish(produced, operation.id, locals);
+    operation.left = produced.prefix.slot_id;
+    operation.right = source_id;
+    source.status == |err|::CODEC_OK && path_status == |err|::CODEC_OK && path.len > 0u64 && canonical_path_has_case(@path, 0u64) && source_id > 0u64
+        && source_id <= locals.slots.length && source_id != produced.prefix.slot_id && locals.slots[source_id - 1u64].live && home.live && !home.byte_view
+        && home.referent == 0u64
+}
+
+public machine read_release_reference_projected(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    operation: @mutable |scalar|::ScalarOperation,
+    locals: @|local_records|::Locals
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+    let source: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+    let source_id: u64 = |local_records|::local_id(locals, source.value);
+    mutable path: |places|::StructuralPathList;
+    let path_status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
+    cursor_position.offset = reader.offset;
+    mutable rt: |scalar|::RuntimeIndex;
+    operation.left = source_id;
+    operation.right = 0u64;
+    source.status == |err|::CODEC_OK && path_status == |err|::CODEC_OK && path.len > 0u64 && source_id > 0u64 && source_id <= locals.slots.length
+        && locals.slots[source_id - 1u64].live && accumulate_path_runtime_obligations(@path, @mutable rt, 0u64) && commit_runtime_obligations(
+        runtime_indices,
+        rt_rows,
+        operation,
+        rt
+    )
+}
+
+machine hardware_buffer_access_ok(
+    access: u8,
+    writes: bool8
+) -> bool8 {
+    transition writes {
+        true -> access == |tags|::ACCESS_MUTABLE_BORROW || access == |tags|::ACCESS_WRITE_ONLY_BORROW,
+        false -> access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_MUTABLE_BORROW
+    }
+}
+
+public machine read_hardware_descriptor_op(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    operation: @mutable |scalar|::ScalarOperation,
+    locals: @|local_records|::Locals
+) -> bool8 {
+    let outcome: bool8 = match {
+        operation.kind == |scalar|::OP_GLOBAL_DESCRIPTOR_TABLE -> {
+            let service: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+            let action: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+            mutable source: |operands|::StructuralArgument;
+            let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
+            cursor_position.offset = reader.offset;
+            mutable rt: |scalar|::RuntimeIndex;
+            let writes: bool8 = action.value == 0u8;
+            operation.constant = match source.place <= 0x00ff_ffff_ffff_ffffu64 {
+                true -> (action.value as u64) | (source.place << 8u64),
+                false -> 0u64
+            };
+            operation.constant_high = service.value;
+            operation.left = 0u64;
+            operation.right = 0u64;
+            service.ok && service.value != 0u64 && action.ok && action.value <= 1u8 && status == |err|::CODEC_OK && source.place > 0u64 && source.place <= locals.slots.length
+                && locals.slots[source.place - 1u64].live && hardware_buffer_access_ok(source.access, writes) && accumulate_path_runtime_obligations(
+                @source.path,
+                @mutable rt,
+                0u64
+            ) && commit_runtime_obligations(runtime_indices, rt_rows, operation, rt)
+        },
+        operation.kind == |scalar|::OP_FX_STATE -> {
+            let action: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+            mutable source: |operands|::StructuralArgument;
+            let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
+            cursor_position.offset = reader.offset;
+            mutable rt: |scalar|::RuntimeIndex;
+            let writes: bool8 = action.value == 0u8;
+            operation.constant = match source.place <= 0x00ff_ffff_ffff_ffffu64 {
+                true -> (action.value as u64) | (source.place << 8u64),
+                false -> 0u64
+            };
+            operation.constant_high = 0u64;
+            operation.left = 0u64;
+            operation.right = 0u64;
+            action.ok && action.value <= 1u8 && status == |err|::CODEC_OK && source.place > 0u64 && source.place <= locals.slots.length && locals.slots[source.place - 1u64].live
+                && hardware_buffer_access_ok(source.access, writes) && accumulate_path_runtime_obligations(@source.path, @mutable rt, 0u64) && commit_runtime_obligations(
+                runtime_indices,
+                rt_rows,
+                operation,
+                rt
+            )
+        },
+        operation.kind == |scalar|::OP_ACTIVATE_TASK_REGISTER -> {
+            let service: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+            let entries: |cursor|::ReadU16Result = |cursor|::cursor_u16(bytes, cursor_position);
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+            mutable gdt: |operands|::StructuralArgument;
+            let gdt_status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable gdt);
+            mutable task_state: |operands|::StructuralArgument;
+            let task_status: u8 = match gdt_status == |err|::CODEC_OK {
+                true -> |local_records|::read_argument(locals, @mutable reader, bytes, @mutable task_state),
+                false -> gdt_status
+            };
+            let selector: |wire|::ReadU64Result = match task_status == |err|::CODEC_OK {
+                true -> |wire|::read_id(@mutable reader, bytes),
+                false -> |wire|::ReadU64Result { status: task_status, value: 0u64 }
+            };
+            mutable scratch: |operands|::StructuralArgument;
+            let scratch_status: u8 = match selector.status == |err|::CODEC_OK {
+                true -> |local_records|::read_argument(locals, @mutable reader, bytes, @mutable scratch),
+                false -> selector.status
+            };
+            cursor_position.offset = reader.offset;
+            mutable rt: |scalar|::RuntimeIndex;
+            operation.constant = entries.value as u64;
+            operation.constant_high = service.value;
+            operation.left = selector.value;
+            operation.right = 0u64;
+            service.ok && service.value != 0u64 && entries.ok && entries.value >= 2u16 && entries.value <= 8192u16 && scratch_status == |err|::CODEC_OK
+                && gdt.place > 0u64 && gdt.place <= locals.slots.length && locals.slots[gdt.place - 1u64].live && gdt.access == |tags|::ACCESS_MUTABLE_BORROW
+                && task_state.place > 0u64 && task_state.place <= locals.slots.length && locals.slots[task_state.place - 1u64].live && (task_state.access == |tags|::ACCESS_SHARED_BORROW
+                || task_state.access == |tags|::ACCESS_MUTABLE_BORROW) && scratch.place > 0u64 && scratch.place <= locals.slots.length && locals.slots[scratch.place - 1u64].live
+                && scratch.access == |tags|::ACCESS_MUTABLE_BORROW && selector.value != 0u64 && |scalar|::same_type(
+                operation.result.scalar_type,
+                |scalar|::unsigned_type(8u16)
+            ) && accumulate_path_runtime_obligations(@gdt.path, @mutable rt, 0u64) && accumulate_path_runtime_obligations(@task_state.path, @mutable rt, 0u64)
+                && accumulate_path_runtime_obligations(@scratch.path, @mutable rt, 0u64) && commit_runtime_obligations(runtime_indices, rt_rows, operation, rt)
+        },
+        operation.kind == |scalar|::OP_READ_TASK_REGISTER -> {
+            let service: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+            operation.constant = 0u64;
+            operation.constant_high = service.value;
+            operation.left = 0u64;
+            operation.right = 0u64;
+            service.ok && service.value != 0u64 && |scalar|::same_type(operation.result.scalar_type, |scalar|::unsigned_type(16u16))
+        },
+        operation.kind == |scalar|::OP_RELOAD_SEGMENT_DESCRIPTORS -> {
+            let service: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+            let entries: |cursor|::ReadU16Result = |cursor|::cursor_u16(bytes, cursor_position);
+            let reload_kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+            mutable gdt: |operands|::StructuralArgument;
+            let gdt_status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable gdt);
+            let selector: |wire|::ReadU64Result = match gdt_status == |err|::CODEC_OK {
+                true -> |wire|::read_id(@mutable reader, bytes),
+                false -> |wire|::ReadU64Result { status: gdt_status, value: 0u64 }
+            };
+            mutable scratch: |operands|::StructuralArgument;
+            let scratch_status: u8 = match selector.status == |err|::CODEC_OK {
+                true -> |local_records|::read_argument(locals, @mutable reader, bytes, @mutable scratch),
+                false -> selector.status
+            };
+            cursor_position.offset = reader.offset;
+            mutable rt: |scalar|::RuntimeIndex;
+            operation.constant = (entries.value as u64) | ((reload_kind.value as u64) << 16u64);
+            operation.constant_high = service.value;
+            operation.left = selector.value;
+            operation.right = 0u64;
+            service.ok && service.value != 0u64 && entries.ok && entries.value >= 1u16 && entries.value <= 8192u16 && reload_kind.ok && reload_kind.value <= 1u8
+                && scratch_status == |err|::CODEC_OK && gdt.place > 0u64 && gdt.place <= locals.slots.length && locals.slots[gdt.place - 1u64].live
+                && gdt.access == |tags|::ACCESS_MUTABLE_BORROW && scratch.place > 0u64 && scratch.place <= locals.slots.length && locals.slots[scratch.place - 1u64].live
+                && scratch.access == |tags|::ACCESS_MUTABLE_BORROW && selector.value != 0u64 && |scalar|::same_type(
+                operation.result.scalar_type,
+                |scalar|::unsigned_type(8u16)
+            ) && accumulate_path_runtime_obligations(@gdt.path, @mutable rt, 0u64) && accumulate_path_runtime_obligations(@scratch.path, @mutable rt, 0u64)
+                && commit_runtime_obligations(runtime_indices, rt_rows, operation, rt)
+        },
+        operation.kind == |scalar|::OP_READ_SEGMENT_SELECTOR -> {
+            let service: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+            let register_tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+            operation.constant = register_tag.value as u64;
+            operation.constant_high = service.value;
+            operation.left = 0u64;
+            operation.right = 0u64;
+            service.ok && service.value != 0u64 && register_tag.ok && register_tag.value <= 5u8 && |scalar|::same_type(
+                operation.result.scalar_type,
+                |scalar|::unsigned_type(16u16)
+            )
+        },
+        _ -> false
+    };
+    outcome
+}

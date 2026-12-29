@@ -7,6 +7,7 @@ use codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use codecs/layout/native_record_places.omg as local_records;
 use codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_ops;
 use codecs/machines/scalar/rows/scalar_field_layout.omg as field_layout;
 use codecs/machines/scalar/admission/scalar_leaf_checks.omg as leaf_checks;
 use codecs/machines/scalar/storage/scalar_element_views.omg as element_views;
@@ -1092,7 +1093,7 @@ machine valid_ops(
                     false,
                 operation.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && !|scalar|::same_qualified_type(operation.result.scalar_type, |field_layout|::local_field_type(@body.layout, operation.left, operation.constant)) ->
                     false,
-                operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !|scalar|::same_qualified_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right), |field_layout|::local_field_type(@body.layout, operation.left, operation.constant)) ->
+                (operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED) && !|scalar|::same_qualified_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right), |field_layout|::local_field_type(@body.layout, operation.left, operation.constant)) ->
                     false,
                 operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && runtime_index.field == 0 && (operation.left == 0 || operation.left > body.layout.array_elements.length || !|scalar|::same_qualified_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right), body.layout.array_elements[operation.left - 1])) ->
                     false,
@@ -1106,7 +1107,13 @@ machine valid_ops(
                     false,
                 |scalar|::local_constructor(operation.kind) && !valid_initializers(definitions, locals, table, block_rows, block_parameters, record_rows, body, parameters, ops, arguments, block_slot, index, operation, 0) ->
                     false,
-                !|scalar|::local_record_operation(operation.kind) && !|scalar|::direct_call(operation.kind) && !|leaf_checks|::valid_scalar_operation(@operation, operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.left), operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right)) ->
+                operation.kind == |scalar|::OP_BORROW_AT && !|scalar|::same_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right), |scalar|::address_type()) ->
+                    false,
+                operation.kind == |scalar|::OP_BORROW_AT_BOUNDED_SLICE && (!|scalar|::same_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right), |scalar|::unsigned_type(64u16)) || !|scalar|::same_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.constant), |scalar|::unsigned_type(64u16))) ->
+                    false,
+                |scalar|::is_atomic_access(operation.kind) && !valid_atomic_access_operands(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, @operation) ->
+                    false,
+                !|scalar|::local_record_operation(operation.kind) && !|scalar|::is_extended_structural_operation(operation.kind) && !|scalar|::direct_call(operation.kind) && !|leaf_checks|::valid_scalar_operation(@operation, operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.left), operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right)) ->
                     false,
                 _ -> {
                     match !operation.invoke_no_normal && operation.id < definitions.operations.length {
@@ -1143,6 +1150,118 @@ machine valid_ops(
                 }
             }
         }
+    };
+    outcome
+}
+
+machine valid_atomic_scalar_carrier(
+    ty: |scalar|::ScalarType
+) -> bool8 {
+    |scalar|::fixed_integer(ty) || |scalar|::is_boolean(ty)
+}
+
+machine valid_atomic_access_operands(
+    definitions: @BlockDefinitions,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_parameters: @[|scalar|::ScalarValue],
+    block_slot: u64,
+    parameters: @[|scalar|::ScalarValue],
+    body: @|scalar|::ScalarBodyResult,
+    ops: @[|scalar|::ScalarOperation],
+    index: u64,
+    operation: @|scalar|::ScalarOperation
+) -> bool8 {
+    let event_tag: u8 = (operation.constant & 255u64) as u8;
+    let outcome: bool8 = match event_tag {
+        |atomic_ops|::TAG_EVENT_LOAD -> operation.right == 0u64 && operation.constant_high == 0u64 && valid_atomic_scalar_carrier(operation.result.scalar_type),
+        |atomic_ops|::TAG_EVENT_STORE ->
+            operation.right != 0u64 && operation.constant_high == 0u64 && valid_atomic_scalar_carrier(operand_type(
+                definitions,
+                block_rows,
+                block_parameters,
+                block_slot,
+                parameters,
+                body,
+                ops,
+                index,
+                operation.right
+            )),
+        |atomic_ops|::TAG_EVENT_RMW -> {
+            let op_ty: |scalar|::ScalarType = operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right);
+            operation.right != 0u64 && operation.constant_high == 0u64 && |scalar|::fixed_integer(op_ty) && |scalar|::same_type(
+                op_ty,
+                operation.result.scalar_type
+            )
+        },
+        |atomic_ops|::TAG_EVENT_SWAP -> {
+            let val_ty: |scalar|::ScalarType = operand_type(
+                definitions,
+                block_rows,
+                block_parameters,
+                block_slot,
+                parameters,
+                body,
+                ops,
+                index,
+                operation.right
+            );
+            operation.right != 0u64 && operation.constant_high == 0u64 && valid_atomic_scalar_carrier(val_ty) && |scalar|::same_type(
+                val_ty,
+                operation.result.scalar_type
+            )
+        },
+        |atomic_ops|::TAG_EVENT_COMPARE_EXCHANGE -> {
+            let exp_ty: |scalar|::ScalarType = operand_type(
+                definitions,
+                block_rows,
+                block_parameters,
+                block_slot,
+                parameters,
+                body,
+                ops,
+                index,
+                operation.right
+            );
+            let rep_ty: |scalar|::ScalarType = operand_type(
+                definitions,
+                block_rows,
+                block_parameters,
+                block_slot,
+                parameters,
+                body,
+                ops,
+                index,
+                operation.constant_high
+            );
+            operation.right != 0u64 && operation.constant_high != 0u64 && valid_atomic_scalar_carrier(exp_ty) && |scalar|::same_type(exp_ty, rep_ty)
+                && |scalar|::same_type(exp_ty, operation.result.scalar_type)
+        },
+        |atomic_ops|::TAG_EVENT_COMPARE_EXCHANGE_ONCE -> {
+            let exp_ty: |scalar|::ScalarType = operand_type(
+                definitions,
+                block_rows,
+                block_parameters,
+                block_slot,
+                parameters,
+                body,
+                ops,
+                index,
+                operation.right
+            );
+            let rep_ty: |scalar|::ScalarType = operand_type(
+                definitions,
+                block_rows,
+                block_parameters,
+                block_slot,
+                parameters,
+                body,
+                ops,
+                index,
+                operation.constant_high
+            );
+            operation.right != 0u64 && operation.constant_high != 0u64 && valid_atomic_scalar_carrier(exp_ty) && |scalar|::same_type(exp_ty, rep_ty)
+        },
+        _ -> false
     };
     outcome
 }
