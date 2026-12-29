@@ -1,0 +1,975 @@
+// Stage 05 direct lowering for single-block authored assembly hardware,
+// register, fence, scheduling-hint, port, MSR, system-register, GDT, and
+// FX-state instructions into typed `OP_REGISTER_ACCESS` (65) and
+// `OP_DESCRIPTOR_OP` (66) instructions.
+//
+// Authority requirements (`MachineControl`, `PortIo`, `InterruptControl`) are
+// checked strictly against the enclosing machine's declared `service_reaches`;
+// every operand count, carrier type, mutability, and target constraint fails
+// closed on mismatch.
+use {syntax_trees_text}/storage/string_pool.omg as strings;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/statements/assembly.omg;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/types/types.omg as references;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {compiler_foundation}/language-core/machine/inline_assembly.omg as inline_asm;
+use {compiler_foundation}/language-core/machine/register_operations.omg as reg_ops;
+use {compiler_foundation}/language-core/machine/scratch_registers.omg as scratch_regs;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use read/bodies/assembly_operands.omg;
+
+const WIRE_OP_GLOBAL_DESCRIPTOR_TABLE: u8 = 133u8;
+const WIRE_OP_FX_STATE: u8 = 154u8;
+
+const TAG_CPU_PAUSE: u16 = 0x0506u16;
+const TAG_CPU_NOP: u16 = 0x0509u16;
+const TAG_RDTSC: u16 = 0x0303u16;
+const TAG_MSR_READ: u16 = 0x0300u16;
+const TAG_MSR_WRITE: u16 = 0x0301u16;
+const TAG_PORT_READ: u16 = 0x0200u16;
+const TAG_PORT_WRITE: u16 = 0x0201u16;
+const TAG_PORT_READ16: u16 = 0x0202u16;
+const TAG_PORT_WRITE16: u16 = 0x0203u16;
+const TAG_PORT_READ32: u16 = 0x0204u16;
+const TAG_PORT_WRITE32: u16 = 0x0205u16;
+const TAG_PROCESSOR_HALT: u16 = 0x0400u16;
+const TAG_INTERRUPT_DISABLE: u16 = 0x0401u16;
+const TAG_INTERRUPT_ENABLE: u16 = 0x0402u16;
+const TAG_SWAP_GS_BASE: u16 = 0x0403u16;
+const TAG_SOFTWARE_INTERRUPT_BASE: u16 = 0x0700u16;
+
+// True when a catalog instruction shape is lowered directly by this module
+// into typed `OP_REGISTER_ACCESS` / `OP_DESCRIPTOR_OP` instructions.
+machine is_direct_hardware_shape(
+    shape: u8
+) -> bool8 {
+    shape == |inline_asm|::ASM_SHAPE_MEMORY_FENCE || shape == |inline_asm|::ASM_SHAPE_SCHEDULING_HINT || shape == |inline_asm|::ASM_SHAPE_HALT
+        || shape == |inline_asm|::ASM_SHAPE_SWAP_GS_BASE || shape == |inline_asm|::ASM_SHAPE_INTERRUPT_CONTROL || shape == |inline_asm|::ASM_SHAPE_SOFTWARE_INTERRUPT
+        || shape == |inline_asm|::ASM_SHAPE_TIME_STAMP_COUNTER_READ || shape == |inline_asm|::ASM_SHAPE_FLAGS_SNAPSHOT || shape == |inline_asm|::ASM_SHAPE_FLAGS_RESTORE
+        || shape == |inline_asm|::ASM_SHAPE_PORT_OUT || shape == |inline_asm|::ASM_SHAPE_PORT_OUT16 || shape == |inline_asm|::ASM_SHAPE_PORT_OUT32
+        || shape == |inline_asm|::ASM_SHAPE_PORT_IN || shape == |inline_asm|::ASM_SHAPE_PORT_IN16 || shape == |inline_asm|::ASM_SHAPE_PORT_IN32
+        || shape == |inline_asm|::ASM_SHAPE_MSR_READ || shape == |inline_asm|::ASM_SHAPE_MSR_WRITE || shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_READ
+        || shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_WRITE || shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_READ || shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_WRITE
+        || shape == |inline_asm|::ASM_SHAPE_GLOBAL_DESCRIPTOR_TABLE || shape == |inline_asm|::ASM_SHAPE_FX_STATE || shape == |inline_asm|::ASM_SHAPE_CHECKED_RETURN
+}
+
+// True when a single-block authored assembly graph has zero register bindings,
+// at least one source-backed instruction, and every instruction belongs to the
+// directly-lowered hardware/register/descriptor set.
+public machine is_directly_lowerable_graph(
+    tables: @|trees|::SyntaxTreeTables,
+    graph_blocks: |relocation|::PageHandleSpan,
+    registers: |relocation|::PageHandleSpan,
+    generation: u32
+) -> bool8 {
+    let block_index: u64 = graph_blocks.start.arena_index as u64;
+    let outcome: bool8 = match registers.count != 0u32 || graph_blocks.count != 1u32 || generation == 0u32 || graph_blocks.start.generation != generation
+            || block_index == 0u64 || block_index >(tables.statements.assembly.used.blocks as u64) || block_index > tables.statements.assembly.blocks.length {
+        true -> false,
+        false -> {
+            let block: |assembly|::Block = |assembly|::asm_blocks_get(@tables.statements.assembly, block_index - 1u64);
+            match block.instructions.count == 0u32 || block.adjacent.kind != |identifiers|::IDENT_KIND_MISSING {
+                true -> false,
+                false -> check_all_direct(tables, block.instructions, generation, 0u32)
+            }
+        }
+    };
+    outcome
+
+    machine check_all_direct(
+        tables: @|trees|::SyntaxTreeTables,
+        instructions: |relocation|::PageHandleSpan,
+        generation: u32,
+        offset: u32
+    ) -> bool8
+        requires offset <= instructions.count
+        terminates by instructions.count - offset
+    {
+        let index: u64 = (instructions.start.arena_index as u64) + (offset as u64);
+        let outcome: bool8 = match {
+            offset == instructions.count -> true,
+            instructions.start.generation != generation || index == 0u64 || index >(tables.statements.assembly.used.instructions as u64) || index > tables.statements.assembly.instructions.length ->
+                false,
+            _ -> {
+                let instruction: |assembly|::Instruction = |assembly|::asm_instructions_get(@tables.statements.assembly, index - 1u64);
+                let ok_inst: bool8 = match instruction.operands {
+                    |assembly|::AssemblyOperands::Transition { .. } -> false,
+                    |assembly|::AssemblyOperands::Expressions { .. } ->
+                        match instruction.mnemonic.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && instruction.mnemonic.source_gen == generation {
+                            false -> false,
+                            true -> {
+                                let span: |relocation|::SyntaxSpan = instruction.mnemonic.source_span.span;
+                                let mnemonic_name: @[u8] = |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64);
+                                let catalog: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(mnemonic_name);
+                                catalog.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && is_direct_hardware_shape(catalog.contract.shape)
+                            }
+                        }
+                };
+                match ok_inst {
+                    true -> check_all_direct(tables, instructions, generation, offset + 1u32),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Returns a 2-bit mask indicating which operand slots (bit 0 = operand 0,
+// bit 1 = operand 1) are rvalue expressions to expand on the Stage 05 worklist.
+public machine direct_instruction_source_mask(
+    tables: @|trees|::SyntaxTreeTables,
+    instruction: |assembly|::Instruction,
+    generation: u32
+) -> u8 {
+    let outcome: u8 = match instruction.mnemonic.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && instruction.mnemonic.source_gen == generation {
+        false -> 0u8,
+        true -> {
+            let span: |relocation|::SyntaxSpan = instruction.mnemonic.source_span.span;
+            let mnemonic_name: @[u8] = |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64);
+            let catalog: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(mnemonic_name);
+            match catalog.entry_kind != |inline_asm|::ASM_CATALOG_CONTRACT {
+                true -> 0u8,
+                false -> {
+                    let shape: u8 = catalog.contract.shape;
+                    match {
+                        shape == |inline_asm|::ASM_SHAPE_PORT_OUT || shape == |inline_asm|::ASM_SHAPE_PORT_OUT16 || shape == |inline_asm|::ASM_SHAPE_PORT_OUT32 || shape == |inline_asm|::ASM_SHAPE_MSR_WRITE ->
+                            3u8,
+                        shape == |inline_asm|::ASM_SHAPE_PORT_IN || shape == |inline_asm|::ASM_SHAPE_PORT_IN16 || shape == |inline_asm|::ASM_SHAPE_PORT_IN32 || shape == |inline_asm|::ASM_SHAPE_MSR_READ ->
+                            2u8,
+                        shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_WRITE || shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_WRITE || shape == |inline_asm|::ASM_SHAPE_FLAGS_RESTORE || shape == |inline_asm|::ASM_SHAPE_SOFTWARE_INTERRUPT || shape == |inline_asm|::ASM_SHAPE_GLOBAL_DESCRIPTOR_TABLE || shape == |inline_asm|::ASM_SHAPE_FX_STATE ->
+                            1u8,
+                        _ -> 0u8
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine find_reached_service(
+    type_refs: @|references|::TypeReferenceTable,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    reaches_span: |relocation|::PageHandleSpan,
+    expected_name: @[u8]
+) -> u32 {
+    let first: u64 = reaches_span.start.arena_index as u64;
+    let count: u64 = reaches_span.count as u64;
+    transition count == 0u64 || first == 0u64 || type_refs.argument_count > type_refs.arguments.length {
+        true -> 0u32,
+        false -> scan(type_refs, resolved, first - 1u64, count, expected_name)
+    }
+
+    machine scan(
+        type_refs: @|references|::TypeReferenceTable,
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        index: u64,
+        remaining: u64,
+        expected_name: @[u8]
+    ) -> u32
+        terminates by remaining
+    {
+        let outcome: u32 = match {
+            remaining == 0u64 || index >= type_refs.arguments.length || index >= type_refs.argument_count -> 0u32,
+            _ -> {
+                let handle: u64 = |references|::tref_arguments_get(type_refs, index).arena_index as u64;
+                let matched: u32 = match handle > 0u64 && handle <= resolved.type_syms.length {
+                    false -> 0u32,
+                    true -> {
+                        let owner: u32 = |resolved_table|::type_syms_get(resolved, handle - 1u64);
+                        let slot: u64 = (owner as u64) -| 1u64;
+                        match owner > 0u32 && owner <= resolved.symbol_count && slot < resolved.symbol_kind.length && slot < resolved.symbol_is_boundary_trait.length
+                                && slot < resolved.symbol_name.length && |resolved_table|::symbol_kind_get(resolved, slot) == |resolved_table|::KIND_TRAIT
+                                && |resolved_table|::symbol_is_boundary_trait_get(resolved, slot) && |resolved_table|::name_equals(
+                                @resolved.names,
+                                |resolved_table|::symbol_name_get(resolved, slot),
+                                expected_name
+                            ) {
+                            true -> owner,
+                            false -> 0u32
+                        }
+                    }
+                };
+                match matched != 0u32 {
+                    true -> matched,
+                    false -> scan(type_refs, resolved, index + 1u64, remaining - 1u64, expected_name)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+data AuthorityResolution [copy] {
+    ok: bool8;
+    service_sym: u32;
+}
+
+machine resolve_authority(
+    type_refs: @|references|::TypeReferenceTable,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    reaches_span: |relocation|::PageHandleSpan,
+    required_authority: u8
+) -> AuthorityResolution {
+    let outcome: AuthorityResolution = match {
+        required_authority == |inline_asm|::ASM_AUTHORITY_NONE -> AuthorityResolution { ok: true, service_sym: 0u32 },
+        required_authority == |inline_asm|::ASM_AUTHORITY_PORT_IO -> {
+            let sym: u32 = find_reached_service(type_refs, resolved, reaches_span, "PortIo");
+            AuthorityResolution { ok: sym != 0u32, service_sym: sym }
+        },
+        required_authority == |inline_asm|::ASM_AUTHORITY_MACHINE_OWNER -> {
+            let sym: u32 = find_reached_service(type_refs, resolved, reaches_span, "MachineControl");
+            AuthorityResolution { ok: sym != 0u32, service_sym: sym }
+        },
+        required_authority == |inline_asm|::ASM_AUTHORITY_MACHINE_AND_INTERRUPT_CONTROL || required_authority == |inline_asm|::ASM_AUTHORITY_IDT_CONTROL -> {
+            let machine_sym: u32 = find_reached_service(type_refs, resolved, reaches_span, "MachineControl");
+            let interrupt_sym: u32 = find_reached_service(type_refs, resolved, reaches_span, "InterruptControl");
+            AuthorityResolution {
+                ok: machine_sym != 0u32 && interrupt_sym != 0u32,
+                service_sym: machine_sym
+            }
+        },
+        _ -> AuthorityResolution { ok: false, service_sym: 0u32 }
+    };
+    outcome
+}
+
+machine operand_handle_at(
+    tables: @|trees|::SyntaxTreeTables,
+    operands: |relocation|::PageHandleSpan,
+    offset: u32
+) -> |relocation|::PageHandle {
+    let index: u64 = (operands.start.arena_index as u64) + (offset as u64);
+    transition offset < operands.count && index > 0u64 && index <= (tables.statements.assembly.used.operands as u64) && index <= tables.statements.assembly.operands.length {
+        true -> |assembly|::asm_operands_get(@tables.statements.assembly, index - 1u64),
+        false -> |relocation|::PageHandle { .. }
+    }
+}
+
+machine value_has_type(
+    program: @|lowered_program|::LoweredProgram,
+    value_id: u32,
+    expected_type: u32
+) -> bool8 {
+    let slot: u64 = (value_id as u64) -| 1u64;
+    value_id != |lowered_program|::VALUE_NONE && slot < (program.inst_count as u64) && slot < program.insts.length && |lowered_program|::insts_at(program, slot).type_id == expected_type
+}
+
+machine value_is_borrowed_byte_array(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    value_id: u32,
+    expected_len: u64,
+    requires_mutable: bool8
+) -> bool8 {
+    let slot: u64 = (value_id as u64) -| 1u64;
+    let outcome: bool8 = match value_id == |lowered_program|::VALUE_NONE || slot >= (program.inst_count as u64) || slot >= program.insts.length {
+        true -> false,
+        false -> {
+            let ref_type: u32 = |lowered_program|::insts_at(program, slot).type_id;
+            let ref_kind: u8 = |typed_table|::type_kind(@typed.pool, ref_type);
+            let ref_access: u32 = |typed_table|::type_data_b(@typed.pool, ref_type);
+            let referent: u32 = |typed_table|::type_data_a(@typed.pool, ref_type);
+            let access_ok: bool8 = match requires_mutable {
+                true -> ref_access == |typed_table|::REF_ACCESS_MUTABLE,
+                false -> ref_access == |typed_table|::REF_ACCESS_SHARED || ref_access == |typed_table|::REF_ACCESS_MUTABLE
+            };
+            let len_ok: bool8 = match |typed_table|::array_length(@typed.pool, referent) {
+                |typed_table|::FixedArrayLength::Literal { value } -> value == expected_len,
+                _ -> false
+            };
+            ref_kind == |typed_table|::TY_KIND_REFERENCE && access_ok && |typed_table|::type_kind(@typed.pool, referent) == |typed_table|::TY_KIND_ARRAY
+                && |typed_table|::type_data_a(@typed.pool, referent) == |typed_table|::TYPE_U8 && len_ok
+        }
+    };
+    outcome
+}
+
+machine resolve_mutable_destination_local(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    local_start: u32,
+    destination_handle: |relocation|::PageHandle,
+    expected_type: u32,
+    generation: u32
+) -> u32 {
+    let expr_index: u64 = destination_handle.arena_index as u64;
+    let outcome: u32 = match destination_handle.generation != generation || expr_index == 0u64 || expr_index > tables.expressions.count || expr_index > resolved.expr_syms.length {
+        true -> |lowered_program|::LOCAL_NONE,
+        false -> {
+            let sym_id: u32 = |resolved_table|::expr_syms_get(resolved, expr_index - 1u64);
+            let local_count: u32 = program.local_count -| local_start;
+            let local_id: u32 = |lowered_program|::find_local_by_sym(program, local_start, local_count, sym_id);
+            let local_slot: u64 = (local_id as u64) -| 1u64;
+            match local_id != |lowered_program|::LOCAL_NONE && local_slot < (program.local_count as u64) && local_slot < program.locals.length {
+                false -> |lowered_program|::LOCAL_NONE,
+                true -> {
+                    let row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_slot);
+                    match row.is_mutable && row.type_id == expected_type {
+                        true -> local_id,
+                        false -> |lowered_program|::LOCAL_NONE
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine is_flags_restore_place(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |relocation|::PageHandle,
+    generation: u32
+) -> bool8 {
+    let expr_index: u64 = handle.arena_index as u64;
+    let outcome: bool8 = match handle.generation != generation || expr_index == 0u64 || expr_index > tables.expressions.count || expr_index > tables.expressions.nodes.length {
+        true -> false,
+        false ->
+            match |exprs|::expr_nodes_get(@tables.expressions, expr_index - 1u64) {
+                |exprs|::ExpressionNode::Name { extra,.. } -> !|exprs|::has_application(|exprs|::name_application(@tables.expressions, extra)),
+                |exprs|::ExpressionNode::Member { .. } -> true,
+                |exprs|::ExpressionNode::Indexed { .. } -> true,
+                |exprs|::ExpressionNode::Unary { expression } -> expression.operator in |exprs|::UnaryOperator::Dereference,
+                _ -> false
+            }
+    };
+    outcome
+}
+
+machine emit_register_access_inst(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    result_type: u32,
+    catalog_tag: u16,
+    service_sym: u32,
+    arg_count: u64,
+    arg0: u32,
+    arg1: u32
+) -> u32 {
+    let args_start: u32 = match arg_count == 0u64 {
+        true -> 0u32,
+        false -> program.arg_count
+    };
+    let appended_ok: bool8 = match {
+        arg_count == 0u64 -> true,
+        arg_count == 1u64 -> |lowered_program|::append_arg(program, arg0),
+        arg_count == 2u64 -> |lowered_program|::append_arg(program, arg0) && |lowered_program|::append_arg(program, arg1),
+        _ -> false
+    };
+    let outcome: u32 = match appended_ok {
+        false -> {
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, catalog_tag as u32);
+            |lowered_program|::VALUE_NONE
+        },
+        true -> {
+            let inst_id: u32 = |lowered_program|::append_inst(
+                program,
+                block_id,
+                |lowered_program|::OP_REGISTER_ACCESS,
+                result_type,
+                catalog_tag as u32,
+                args_start,
+                arg_count
+            );
+            match inst_id > 0u32 && (inst_id as u64) <= program.insts.length {
+                true -> {
+                    let mutable_insts: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(program);
+                    mutable_insts[(inst_id - 1u32) as u64].selection = service_sym;
+                    inst_id
+                },
+                false -> |lowered_program|::VALUE_NONE
+            }
+        }
+    };
+    outcome
+}
+
+machine emit_descriptor_inst(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    result_type: u32,
+    wire_op_tag: u8,
+    sub_tag: u8,
+    entries: u16,
+    service_sym: u32,
+    arg0: u32
+) {
+    let args_start: u32 = program.arg_count;
+    match |lowered_program|::append_arg(program, arg0) {
+        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, wire_op_tag as u32),
+        true -> {
+            let packed_meta: u32 = |lowered_program|::pack_descriptor_op_meta(wire_op_tag, sub_tag, entries);
+            let inst_id: u32 = |lowered_program|::append_inst(
+                program,
+                block_id,
+                |lowered_program|::OP_DESCRIPTOR_OP,
+                result_type,
+                packed_meta,
+                args_start,
+                1u64
+            );
+            match inst_id > 0u32 && (inst_id as u64) <= program.insts.length {
+                true -> {
+                    let mutable_insts: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(program);
+                    mutable_insts[(inst_id - 1u32) as u64].selection = service_sym;
+                },
+                false -> {}
+            };
+        }
+    };
+}
+
+// Lowers one directly-lowerable authored assembly instruction into typed
+// `OP_REGISTER_ACCESS` (65) / `OP_DESCRIPTOR_OP` (66) instructions.
+public machine emit_direct_instruction(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    reaches_span: |relocation|::PageHandleSpan,
+    block_id: u32,
+    local_start: u32,
+    instruction: |assembly|::Instruction,
+    generation: u32,
+    lowered_operand_0: u32,
+    lowered_operand_1: u32,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    match instruction.operands {
+        |assembly|::AssemblyOperands::Transition { .. } ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, 0u32),
+        |assembly|::AssemblyOperands::Expressions { handles } -> {
+            let span: |relocation|::SyntaxSpan = instruction.mnemonic.source_span.span;
+            let mnemonic_name: @[u8] = |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64);
+            let catalog: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(mnemonic_name);
+            match catalog.entry_kind != |inline_asm|::ASM_CATALOG_CONTRACT {
+                true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start as u64, span.end as u64, 0u32),
+                false -> {
+                    let contract: |inline_asm|::AsmInstructionContract = catalog.contract;
+                    let auth: AuthorityResolution = resolve_authority(@tables.type_references, resolved, reaches_span, contract.required_authority);
+                    match !auth.ok {
+                        true ->
+                            |lowered_program|::record_refusal(
+                                program,
+                                |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                                span.start as u64,
+                                span.end as u64,
+                                contract.required_authority as u32
+                            ),
+                        false ->
+                            emit_contract_instruction(
+                                tables,
+                                resolved,
+                                typed,
+                                block_id,
+                                local_start,
+                                contract,
+                                auth.service_sym,
+                                handles,
+                                generation,
+                                lowered_operand_0,
+                                lowered_operand_1,
+                                span,
+                                program
+                            )
+                    }
+                }
+            }
+        }
+    };
+}
+
+machine emit_contract_instruction(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    block_id: u32,
+    local_start: u32,
+    contract: |inline_asm|::AsmInstructionContract,
+    service_sym: u32,
+    operands: |relocation|::PageHandleSpan,
+    generation: u32,
+    val0: u32,
+    val1: u32,
+    span: |relocation|::SyntaxSpan,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    let shape: u8 = contract.shape;
+    let payload: u8 = match contract.shape_payload <= 255u16 {
+        true -> contract.shape_payload as u8,
+        false -> 255u8
+    };
+    match {
+        shape == |inline_asm|::ASM_SHAPE_CHECKED_RETURN ->
+            match operands.count == 0u32 {
+                true -> {},
+                false ->
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        span.start as u64,
+                        span.end as u64,
+                        operands.count
+                    )
+            },
+        shape == |inline_asm|::ASM_SHAPE_MEMORY_FENCE -> {
+            let fence_code: u8 = match contract.target == |scratch_regs|::ASM_TARGET_AARCH64 {
+                true ->
+                    match operands.count == 1u32 {
+                        true -> |assembly_operands|::dmb_option_fence_code_at(tables, operand_handle_at(tables, operands, 0u32), generation),
+                        false -> 255u8
+                    },
+                false ->
+                    match operands.count == 0u32 && payload <= |reg_ops|::FENCE_FULL {
+                        true -> payload,
+                        false -> 255u8
+                    }
+            };
+            match fence_code <= |reg_ops|::FENCE_AARCH64_FULL {
+                true -> {
+                    _ = emit_register_access_inst(program, block_id, |typed_table|::TYPE_UNIT, 0x0500u16 | (fence_code as u16), 0u32, 0u64, 0u32, 0u32);
+                },
+                false ->
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        span.start as u64,
+                        span.end as u64,
+                        operands.count
+                    )
+            };
+        },
+        shape == |inline_asm|::ASM_SHAPE_SCHEDULING_HINT ->
+            match operands.count != 0u32 {
+                true ->
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        span.start as u64,
+                        span.end as u64,
+                        operands.count
+                    ),
+                false ->
+                    match {
+                        payload == |inline_asm|::ASM_HINT_NOP -> {
+                            _ = emit_register_access_inst(program, block_id, |typed_table|::TYPE_UNIT, TAG_CPU_NOP, 0u32, 0u64, 0u32, 0u32);
+                        },
+                        payload == |inline_asm|::ASM_HINT_SPIN_PAUSE -> {
+                            _ = emit_register_access_inst(program, block_id, |typed_table|::TYPE_UNIT, TAG_CPU_PAUSE, 0u32, 0u64, 0u32, 0u32);
+                        },
+                        _ -> {}
+                    }
+            },
+        shape == |inline_asm|::ASM_SHAPE_HALT || shape == |inline_asm|::ASM_SHAPE_SWAP_GS_BASE || shape == |inline_asm|::ASM_SHAPE_INTERRUPT_CONTROL -> {
+            let tag: u16 = match {
+                shape == |inline_asm|::ASM_SHAPE_HALT -> TAG_PROCESSOR_HALT,
+                shape == |inline_asm|::ASM_SHAPE_SWAP_GS_BASE -> TAG_SWAP_GS_BASE,
+                payload == |reg_ops|::INT_CTRL_DISABLE -> TAG_INTERRUPT_DISABLE,
+                _ -> TAG_INTERRUPT_ENABLE
+            };
+            match operands.count == 0u32 {
+                true -> {
+                    _ = emit_register_access_inst(program, block_id, |typed_table|::TYPE_UNIT, tag, service_sym, 0u64, 0u32, 0u32);
+                },
+                false ->
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        span.start as u64,
+                        span.end as u64,
+                        operands.count
+                    )
+            };
+        },
+        shape == |inline_asm|::ASM_SHAPE_SOFTWARE_INTERRUPT -> {
+            let val_slot: u64 = (val0 as u64) -| 1u64;
+            let has_inst: bool8 = operands.count == 1u32 && val0 != |lowered_program|::VALUE_NONE && val_slot < (program.inst_count as u64) && val_slot < program.insts.length;
+            match has_inst {
+                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start as u64, span.end as u64, val0),
+                true -> {
+                    let const_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, val_slot);
+                    let imm_value: u64 = const_inst.imm_u64;
+                    match (const_inst.op == |lowered_program|::OP_CONST_UINT || const_inst.op == |lowered_program|::OP_CONST_INT) && imm_value <= 255u64 {
+                        true -> {
+                            let vector: u16 = imm_value as u16;
+                            _ = emit_register_access_inst(
+                                program,
+                                block_id,
+                                |typed_table|::TYPE_UNIT,
+                                TAG_SOFTWARE_INTERRUPT_BASE | vector,
+                                service_sym,
+                                0u64,
+                                0u32,
+                                0u32
+                            );
+                        },
+                        false ->
+                            |lowered_program|::record_refusal(
+                                program,
+                                |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                                span.start as u64,
+                                span.end as u64,
+                                val0
+                            )
+                    };
+                }
+            };
+        },
+        shape == |inline_asm|::ASM_SHAPE_TIME_STAMP_COUNTER_READ || shape == |inline_asm|::ASM_SHAPE_FLAGS_SNAPSHOT -> {
+            let tag: u16 = match shape == |inline_asm|::ASM_SHAPE_TIME_STAMP_COUNTER_READ {
+                true -> TAG_RDTSC,
+                false -> |reg_ops|::SYSREG_RFLAGS as u16
+            };
+            let dest_local: u32 = match operands.count == 1u32 {
+                true ->
+                    resolve_mutable_destination_local(
+                        tables,
+                        resolved,
+                        program,
+                        local_start,
+                        operand_handle_at(tables, operands, 0u32),
+                        |typed_table|::TYPE_U64,
+                        generation
+                    ),
+                false -> |lowered_program|::LOCAL_NONE
+            };
+            match dest_local != |lowered_program|::LOCAL_NONE {
+                true -> {
+                    let read_id: u32 = emit_register_access_inst(program, block_id, |typed_table|::TYPE_U64, tag, 0u32, 0u64, 0u32, 0u32);
+                    match read_id != |lowered_program|::VALUE_NONE {
+                        true -> {
+                            _ = |lowered_program|::append_inst(
+                                program,
+                                block_id,
+                                |lowered_program|::OP_STORE_LOCAL,
+                                |typed_table|::TYPE_UNIT,
+                                dest_local,
+                                read_id,
+                                0u64
+                            );
+                        },
+                        false -> {}
+                    };
+                },
+                false ->
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        span.start as u64,
+                        span.end as u64,
+                        operands.count
+                    )
+            };
+        },
+        shape == |inline_asm|::ASM_SHAPE_FLAGS_RESTORE -> {
+            let place_ok: bool8 = operands.count == 1u32 && is_flags_restore_place(tables, operand_handle_at(tables, operands, 0u32), generation)
+                && value_has_type(program, val0, |typed_table|::TYPE_U64);
+            match place_ok {
+                true -> {
+                    _ = emit_register_access_inst(
+                        program,
+                        block_id,
+                        |typed_table|::TYPE_UNIT,
+                        0x0100u16 | (|reg_ops|::SYSREG_RFLAGS as u16),
+                        service_sym,
+                        1u64,
+                        val0,
+                        0u32
+                    );
+                },
+                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start as u64, span.end as u64, val0)
+            };
+        },
+        _ ->
+            emit_io_sysreg_descriptor_instruction(
+                tables,
+                resolved,
+                typed,
+                block_id,
+                local_start,
+                shape,
+                payload,
+                service_sym,
+                operands,
+                generation,
+                val0,
+                val1,
+                span,
+                program
+            )
+    };
+}
+
+machine emit_io_sysreg_descriptor_instruction(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    block_id: u32,
+    local_start: u32,
+    shape: u8,
+    payload: u8,
+    service_sym: u32,
+    operands: |relocation|::PageHandleSpan,
+    generation: u32,
+    val0: u32,
+    val1: u32,
+    span: |relocation|::SyntaxSpan,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    match {
+        shape == |inline_asm|::ASM_SHAPE_PORT_OUT || shape == |inline_asm|::ASM_SHAPE_PORT_OUT16 || shape == |inline_asm|::ASM_SHAPE_PORT_OUT32 -> {
+            let tag: u16 = match {
+                shape == |inline_asm|::ASM_SHAPE_PORT_OUT -> TAG_PORT_WRITE,
+                shape == |inline_asm|::ASM_SHAPE_PORT_OUT16 -> TAG_PORT_WRITE16,
+                _ -> TAG_PORT_WRITE32
+            };
+            let data_type: u32 = match {
+                shape == |inline_asm|::ASM_SHAPE_PORT_OUT -> |typed_table|::TYPE_U8,
+                shape == |inline_asm|::ASM_SHAPE_PORT_OUT16 -> |typed_table|::TYPE_U16,
+                _ -> |typed_table|::TYPE_U32
+            };
+            match operands.count == 2u32 && value_has_type(program, val0, |typed_table|::TYPE_U16) && value_has_type(program, val1, data_type) {
+                true -> {
+                    _ = emit_register_access_inst(program, block_id, |typed_table|::TYPE_UNIT, tag, service_sym, 2u64, val0, val1);
+                },
+                false ->
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        span.start as u64,
+                        span.end as u64,
+                        operands.count
+                    )
+            };
+        },
+        shape == |inline_asm|::ASM_SHAPE_PORT_IN || shape == |inline_asm|::ASM_SHAPE_PORT_IN16 || shape == |inline_asm|::ASM_SHAPE_PORT_IN32 -> {
+            let tag: u16 = match {
+                shape == |inline_asm|::ASM_SHAPE_PORT_IN -> TAG_PORT_READ,
+                shape == |inline_asm|::ASM_SHAPE_PORT_IN16 -> TAG_PORT_READ16,
+                _ -> TAG_PORT_READ32
+            };
+            let result_type: u32 = match {
+                shape == |inline_asm|::ASM_SHAPE_PORT_IN -> |typed_table|::TYPE_U8,
+                shape == |inline_asm|::ASM_SHAPE_PORT_IN16 -> |typed_table|::TYPE_U16,
+                _ -> |typed_table|::TYPE_U32
+            };
+            let dest_local: u32 = match operands.count == 2u32 {
+                true ->
+                    resolve_mutable_destination_local(
+                        tables,
+                        resolved,
+                        program,
+                        local_start,
+                        operand_handle_at(tables, operands, 0u32),
+                        result_type,
+                        generation
+                    ),
+                false -> |lowered_program|::LOCAL_NONE
+            };
+            match dest_local != |lowered_program|::LOCAL_NONE && value_has_type(program, val1, |typed_table|::TYPE_U16) {
+                true -> {
+                    let read_id: u32 = emit_register_access_inst(program, block_id, result_type, tag, service_sym, 1u64, val1, 0u32);
+                    match read_id != |lowered_program|::VALUE_NONE {
+                        true -> {
+                            _ = |lowered_program|::append_inst(
+                                program,
+                                block_id,
+                                |lowered_program|::OP_STORE_LOCAL,
+                                |typed_table|::TYPE_UNIT,
+                                dest_local,
+                                read_id,
+                                0u64
+                            );
+                        },
+                        false -> {}
+                    };
+                },
+                false ->
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        span.start as u64,
+                        span.end as u64,
+                        operands.count
+                    )
+            };
+        },
+        shape == |inline_asm|::ASM_SHAPE_MSR_READ -> {
+            let dest_local: u32 = match operands.count == 2u32 {
+                true ->
+                    resolve_mutable_destination_local(
+                        tables,
+                        resolved,
+                        program,
+                        local_start,
+                        operand_handle_at(tables, operands, 0u32),
+                        |typed_table|::TYPE_U64,
+                        generation
+                    ),
+                false -> |lowered_program|::LOCAL_NONE
+            };
+            match dest_local != |lowered_program|::LOCAL_NONE && value_has_type(program, val1, |typed_table|::TYPE_U32) {
+                true -> {
+                    let read_id: u32 = emit_register_access_inst(program, block_id, |typed_table|::TYPE_U64, TAG_MSR_READ, service_sym, 1u64, val1, 0u32);
+                    match read_id != |lowered_program|::VALUE_NONE {
+                        true -> {
+                            _ = |lowered_program|::append_inst(
+                                program,
+                                block_id,
+                                |lowered_program|::OP_STORE_LOCAL,
+                                |typed_table|::TYPE_UNIT,
+                                dest_local,
+                                read_id,
+                                0u64
+                            );
+                        },
+                        false -> {}
+                    };
+                },
+                false ->
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        span.start as u64,
+                        span.end as u64,
+                        operands.count
+                    )
+            };
+        },
+        shape == |inline_asm|::ASM_SHAPE_MSR_WRITE ->
+            match operands.count == 2u32 && value_has_type(program, val0, |typed_table|::TYPE_U32) && value_has_type(program, val1, |typed_table|::TYPE_U64) {
+                true -> {
+                    _ = emit_register_access_inst(program, block_id, |typed_table|::TYPE_UNIT, TAG_MSR_WRITE, service_sym, 2u64, val0, val1);
+                },
+                false ->
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        span.start as u64,
+                        span.end as u64,
+                        operands.count
+                    )
+            },
+        shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_READ || shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_READ -> {
+            let sysreg_id: u8 = match shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_READ {
+                true ->
+                    match payload <= |inline_asm|::ASM_CTRL_REG_CR4 {
+                        true -> |reg_ops|::SYSREG_CR0 + payload,
+                        false -> 255u8
+                    },
+                false -> payload
+            };
+            let dest_local: u32 = match operands.count == 1u32 && sysreg_id <= |reg_ops|::SYSREG_CR4 {
+                true ->
+                    resolve_mutable_destination_local(
+                        tables,
+                        resolved,
+                        program,
+                        local_start,
+                        operand_handle_at(tables, operands, 0u32),
+                        |typed_table|::TYPE_U64,
+                        generation
+                    ),
+                false -> |lowered_program|::LOCAL_NONE
+            };
+            match dest_local != |lowered_program|::LOCAL_NONE {
+                true -> {
+                    let read_id: u32 = emit_register_access_inst(program, block_id, |typed_table|::TYPE_U64, sysreg_id as u16, service_sym, 0u64, 0u32, 0u32);
+                    match read_id != |lowered_program|::VALUE_NONE {
+                        true -> {
+                            _ = |lowered_program|::append_inst(
+                                program,
+                                block_id,
+                                |lowered_program|::OP_STORE_LOCAL,
+                                |typed_table|::TYPE_UNIT,
+                                dest_local,
+                                read_id,
+                                0u64
+                            );
+                        },
+                        false -> {}
+                    };
+                },
+                false ->
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        span.start as u64,
+                        span.end as u64,
+                        operands.count
+                    )
+            };
+        },
+        shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_WRITE || shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_WRITE -> {
+            let sysreg_id: u8 = match shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_WRITE {
+                true ->
+                    match payload <= |inline_asm|::ASM_CTRL_REG_CR4 {
+                        true -> |reg_ops|::SYSREG_CR0 + payload,
+                        false -> 255u8
+                    },
+                false -> payload
+            };
+            match operands.count == 1u32 && |reg_ops|::sysreg_is_writable(sysreg_id) && value_has_type(program, val0, |typed_table|::TYPE_U64) {
+                true -> {
+                    _ = emit_register_access_inst(program, block_id, |typed_table|::TYPE_UNIT, 0x0100u16 | (sysreg_id as u16), service_sym, 1u64, val0, 0u32);
+                },
+                false ->
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        span.start as u64,
+                        span.end as u64,
+                        operands.count
+                    )
+            };
+        },
+        shape == |inline_asm|::ASM_SHAPE_GLOBAL_DESCRIPTOR_TABLE -> {
+            let writes_buf: bool8 = payload == |reg_ops|::GDT_STORE;
+            let valid_gdt: bool8 = operands.count == 1u32 && (payload == |reg_ops|::GDT_STORE || payload == |reg_ops|::GDT_LOAD) && value_is_borrowed_byte_array(
+                typed,
+                program,
+                val0,
+                10u64,
+                writes_buf
+            );
+            match valid_gdt {
+                true -> emit_descriptor_inst(program, block_id, |typed_table|::TYPE_UNIT, WIRE_OP_GLOBAL_DESCRIPTOR_TABLE, payload, 0u16, service_sym, val0),
+                false ->
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        span.start as u64,
+                        span.end as u64,
+                        operands.count
+                    )
+            };
+        },
+        shape == |inline_asm|::ASM_SHAPE_FX_STATE -> {
+            let writes_buf: bool8 = payload == |reg_ops|::FX_SAVE;
+            let valid_fx: bool8 = operands.count == 1u32 && (payload == |reg_ops|::FX_SAVE || payload == |reg_ops|::FX_RESTORE) && value_is_borrowed_byte_array(
+                typed,
+                program,
+                val0,
+                512u64,
+                writes_buf
+            );
+            match valid_fx {
+                true -> emit_descriptor_inst(program, block_id, |typed_table|::TYPE_UNIT, WIRE_OP_FX_STATE, payload, 0u16, 0u32, val0),
+                false ->
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        span.start as u64,
+                        span.end as u64,
+                        operands.count
+                    )
+            };
+        },
+        _ -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start as u64, span.end as u64, shape as u32)
+    };
+}

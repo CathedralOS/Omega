@@ -16,6 +16,7 @@ use read/typing/instance_types.omg;
 use read/bodies/saturating_shifts.omg;
 use read/bodies/casts.omg;
 use read/bodies/assembly_operands.omg;
+use lower/authored_assembly_lower.omg;
 use read/coverage/match_rows.omg as rows;
 use read/coverage/parameter_order.omg as order;
 use read/proofs/parameter_bounds.omg;
@@ -452,6 +453,8 @@ public data FieldOperand [copy] {
 // operands are live prefixes backed by growable `DynamicBuffer` storage.
 public data ExprValueMap [linear] {
     calls_open_callable: bool8;
+    assembly_target: u8;
+    service_reaches: |relocation|::PageHandleSpan;
     owner_spec: u32;
     substitutions: |instance_types|::Substitution;
     fact_result: u32;
@@ -584,6 +587,8 @@ public machine expr_value_map_create(
                                         ExprValueMapCreateOutcome::Ok {
                                             values: ExprValueMap {
                                                 calls_open_callable: false,
+                                                assembly_target: |lowered_program|::ASM_WIRE_TARGET_ANY,
+                                                service_reaches: |relocation|::PageHandleSpan { .. },
                                                 owner_spec: 0u32,
                                                 substitutions: move substitutions,
                                                 fact_result: |lowered_program|::VALUE_NONE,
@@ -624,6 +629,8 @@ public machine expr_value_map_release(
 {
     let {
         calls_open_callable as _,
+        assembly_target as _,
+        service_reaches as _,
         owner_spec as _,
         substitutions,
         fact_result as _,
@@ -672,6 +679,8 @@ public machine begin_instance(
     spec_id: u32
 ) {
     values.calls_open_callable = false;
+    values.assembly_target = |lowered_program|::ASM_WIRE_TARGET_ANY;
+    values.service_reaches = |relocation|::PageHandleSpan { .. };
     values.owner_spec = spec_id;
     values.fact_result = |lowered_program|::VALUE_NONE;
     values.binding_count = 0;
@@ -3403,58 +3412,277 @@ machine push_assembly_registers(
     }
 }
 
+machine push_direct_assembly_operands(
+    tables: @|trees|::SyntaxTreeTables,
+    graph_blocks: |relocation|::PageHandleSpan,
+    generation: u32,
+    stack: @mutable LowerWorkStack,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    let block_index: u64 = graph_blocks.start.arena_index as u64;
+    match block_index == 0u64 || block_index >(tables.statements.assembly.used.blocks as u64) || block_index > tables.statements.assembly.blocks.length {
+        true -> {},
+        false -> {
+            let instructions: |relocation|::PageHandleSpan = |assembly|::asm_blocks_get(@tables.statements.assembly, block_index - 1u64).instructions;
+            let inst_start: u64 = instructions.start.arena_index as u64;
+            let inst_count: u64 = instructions.count as u64;
+            match inst_count > 0u64 && inst_start > 0u64 && inst_start - 1u64 <= tables.statements.assembly.instructions.length && inst_count <= tables.statements.assembly.instructions.length - (inst_start - 1u64) {
+                true -> push_insts_rev(tables, inst_start - 1u64, inst_count, generation, stack, program),
+                false -> {}
+            };
+        }
+    };
+
+    machine push_insts_rev(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        remaining: u64,
+        generation: u32,
+        stack: @mutable LowerWorkStack,
+        program: @mutable |lowered_program|::LoweredProgram
+    )
+        requires base <= tables.statements.assembly.instructions.length && remaining <= tables.statements.assembly.instructions.length - base
+        terminates by remaining
+    {
+        match remaining == 0u64 || !|lowered_program|::is_ok(program) {
+            true -> {},
+            false -> {
+                let instruction: |assembly|::Instruction = |assembly|::asm_instructions_get(@tables.statements.assembly, base + (remaining - 1u64));
+                let mask: u8 = |authored_assembly_lower|::direct_instruction_source_mask(tables, instruction, generation);
+                match instruction.operands {
+                    |assembly|::AssemblyOperands::Expressions { handles } if mask != 0u8 -> {
+                        let op_base: u64 = handles.start.arena_index as u64;
+                        match (mask & 2u8) != 0u8 && handles.count >= 2u32 && op_base > 0u64 && op_base + 1u64 <= tables.statements.assembly.operands.length {
+                            true -> {
+                                let op1: |relocation|::PageHandle = |assembly|::asm_operands_get(@tables.statements.assembly, op_base);
+                                match op1.arena_index != 0u32 {
+                                    true -> push_work(stack, WORK_EXPR_EXPAND, op1, 0u32, program),
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                        match (mask & 1u8) != 0u8 && handles.count >= 1u32 && op_base > 0u64 && op_base <= tables.statements.assembly.operands.length {
+                            true -> {
+                                let op0: |relocation|::PageHandle = |assembly|::asm_operands_get(@tables.statements.assembly, op_base - 1u64);
+                                match op0.arena_index != 0u32 {
+                                    true -> push_work(stack, WORK_EXPR_EXPAND, op0, 0u32, program),
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                push_insts_rev(tables, base, remaining - 1u64, generation, stack, program)
+            }
+        };
+    }
+}
+
 machine finish_authored_assembly(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     block_id: u32,
+    local_start: u32,
     handle: |relocation|::PageHandle,
-    val_map: @ExprValueMap,
+    val_map: @mutable ExprValueMap,
     program: @mutable |lowered_program|::LoweredProgram
 ) {
     let index: u64 = handle.arena_index as u64;
     match index == 0u64 || index >(tables.statements.assembly.used.graphs as u64) || index > tables.statements.assembly.graphs.length {
         true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
         false -> {
-            let graph_blocks: |relocation|::PageHandleSpan = |assembly|::asm_graphs_get(@tables.statements.assembly, index - 1u64).blocks;
+            let graph: |assembly|::AuthoredAssembly = |assembly|::asm_graphs_get(@tables.statements.assembly, index - 1u64);
+            let graph_blocks: |relocation|::PageHandleSpan = graph.blocks;
+            let register_list: |relocation|::PageHandleSpan = graph.registers;
             |assembly_operands|::validate(tables, graph_blocks, handle.generation, program);
-            let register_list: |relocation|::PageHandleSpan = |assembly|::asm_graphs_get(@tables.statements.assembly, index - 1u64).registers;
-            let start: u64 = register_list.start.arena_index as u64;
-            let count: u64 = register_list.count as u64;
-            let arguments_start: u32 = program.arg_count;
-            let appended: u64 = match count == 0u64 {
-                true -> 0u64,
-                false ->
-                    match start > 0u64 && start - 1u64 <= tables.statements.assembly.registers.length && count <= tables.statements.assembly.registers.length - (start - 1u64) {
-                        true -> append_regs(tables, start - 1u64, 0u64, count, val_map, program, 0u64),
-                        false -> {
-                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32);
-                            0u64
-                        }
-                    }
-            };
-            let invalidates_vec: bool8 = |assembly_operands|::invalidates_vector_state(tables, graph_blocks, handle.generation);
             match |lowered_program|::is_ok(program) {
                 true -> {
-                    let asm_id: u32 = |lowered_program|::append_inst(
-                        program,
-                        block_id,
-                        |lowered_program|::OP_AUTHORED_ASSEMBLY,
-                        |typed_syntax_side_table|::TYPE_UNIT,
-                        handle.arena_index,
-                        arguments_start,
-                        appended
-                    );
-                    match invalidates_vec && asm_id > 0u32 && (asm_id as u64) <= program.insts.length {
+                    let block_target: u8 = |assembly_operands|::compute_assembly_target(tables, graph_blocks, register_list, handle.generation, program);
+                    let merged_target: u8 = |assembly_operands|::intersect_wire_targets(val_map.assembly_target, block_target);
+                    match |lowered_program|::is_ok(program) && merged_target != |assembly_operands|::WIRE_TARGET_CONFLICT {
                         true -> {
-                            let mutable_slice_1: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(program);
-                            mutable_slice_1[(asm_id - 1u32) as u64].selection = |lowered_program|::ASM_SEL_INVALIDATES_VECTOR_STATE;
+                            val_map.assembly_target = merged_target;
                         },
-                        false -> {}
+                        false ->
+                            match |lowered_program|::is_ok(program) {
+                                true ->
+                                    |lowered_program|::record_refusal(
+                                        program,
+                                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                                        0u64,
+                                        0u64,
+                                        handle.arena_index
+                                    ),
+                                false -> {}
+                            }
                     };
                 },
                 false -> {}
             };
+            match |lowered_program|::is_ok(program) {
+                false -> {},
+                true ->
+                    match |authored_assembly_lower|::is_directly_lowerable_graph(tables, graph_blocks, register_list, handle.generation) {
+                        true ->
+                            emit_direct_block(
+                                tables,
+                                resolved,
+                                typed,
+                                val_map.service_reaches,
+                                block_id,
+                                local_start,
+                                graph_blocks,
+                                handle.generation,
+                                val_map,
+                                program
+                            ),
+                        false -> {
+                            let start: u64 = register_list.start.arena_index as u64;
+                            let count: u64 = register_list.count as u64;
+                            let arguments_start: u32 = program.arg_count;
+                            let appended: u64 = match count == 0u64 {
+                                true -> 0u64,
+                                false ->
+                                    match start > 0u64 && start - 1u64 <= tables.statements.assembly.registers.length && count <= tables.statements.assembly.registers.length - (start - 1u64) {
+                                        true -> append_regs(tables, start - 1u64, 0u64, count, val_map, program, 0u64),
+                                        false -> {
+                                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32);
+                                            0u64
+                                        }
+                                    }
+                            };
+                            let invalidates_vec: bool8 = |assembly_operands|::invalidates_vector_state(tables, graph_blocks, handle.generation);
+                            match |lowered_program|::is_ok(program) {
+                                true -> {
+                                    let asm_id: u32 = |lowered_program|::append_inst(
+                                        program,
+                                        block_id,
+                                        |lowered_program|::OP_AUTHORED_ASSEMBLY,
+                                        |typed_syntax_side_table|::TYPE_UNIT,
+                                        handle.arena_index,
+                                        arguments_start,
+                                        appended
+                                    );
+                                    match invalidates_vec && asm_id > 0u32 && (asm_id as u64) <= program.insts.length {
+                                        true -> {
+                                            let mutable_slice_1: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(program);
+                                            mutable_slice_1[(asm_id - 1u32) as u64].selection = |lowered_program|::ASM_SEL_INVALIDATES_VECTOR_STATE;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        }
+                    }
+            };
         }
     };
+
+    machine emit_direct_block(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        reaches_span: |relocation|::PageHandleSpan,
+        block_id: u32,
+        local_start: u32,
+        graph_blocks: |relocation|::PageHandleSpan,
+        generation: u32,
+        val_map: @ExprValueMap,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) {
+        let block_index: u64 = graph_blocks.start.arena_index as u64;
+        match block_index > 0u64 && block_index <= (tables.statements.assembly.used.blocks as u64) && block_index <= tables.statements.assembly.blocks.length {
+            false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+            true -> {
+                let instructions: |relocation|::PageHandleSpan = |assembly|::asm_blocks_get(@tables.statements.assembly, block_index - 1u64).instructions;
+                let inst_start: u64 = instructions.start.arena_index as u64;
+                let inst_count: u64 = instructions.count as u64;
+                match inst_start > 0u64 && inst_start - 1u64 <= tables.statements.assembly.instructions.length && inst_count <= tables.statements.assembly.instructions.length - (inst_start - 1u64) {
+                    true ->
+                        step_insts(
+                            tables,
+                            resolved,
+                            typed,
+                            reaches_span,
+                            block_id,
+                            local_start,
+                            inst_start - 1u64,
+                            0u64,
+                            inst_count,
+                            generation,
+                            val_map,
+                            program
+                        ),
+                    false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
+                };
+            }
+        };
+
+        machine step_insts(
+            tables: @|trees|::SyntaxTreeTables,
+            resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+            typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+            reaches_span: |relocation|::PageHandleSpan,
+            block_id: u32,
+            local_start: u32,
+            base: u64,
+            offset: u64,
+            count: u64,
+            generation: u32,
+            val_map: @ExprValueMap,
+            program: @mutable |lowered_program|::LoweredProgram
+        )
+            requires offset <= count && base <= tables.statements.assembly.instructions.length && count <= tables.statements.assembly.instructions.length - base
+            terminates by count - offset
+        {
+            match offset == count || !|lowered_program|::is_ok(program) {
+                true -> {},
+                false -> {
+                    let instruction: |assembly|::Instruction = |assembly|::asm_instructions_get(@tables.statements.assembly, base + offset);
+                    let mask: u8 = |authored_assembly_lower|::direct_instruction_source_mask(tables, instruction, generation);
+                    let val0: u32 = match instruction.operands {
+                        |assembly|::AssemblyOperands::Expressions { handles } if (mask & 1u8) != 0u8 && handles.count >= 1u32 -> {
+                            let op_base: u64 = handles.start.arena_index as u64;
+                            match op_base > 0u64 && op_base <= tables.statements.assembly.operands.length {
+                                true -> get_expr_val(val_map, |assembly|::asm_operands_get(@tables.statements.assembly, op_base - 1u64)),
+                                false -> |lowered_program|::VALUE_NONE
+                            }
+                        },
+                        _ -> |lowered_program|::VALUE_NONE
+                    };
+                    let val1: u32 = match instruction.operands {
+                        |assembly|::AssemblyOperands::Expressions { handles } if (mask & 2u8) != 0u8 && handles.count >= 2u32 -> {
+                            let op_base: u64 = handles.start.arena_index as u64;
+                            match op_base > 0u64 && op_base + 1u64 <= tables.statements.assembly.operands.length {
+                                true -> get_expr_val(val_map, |assembly|::asm_operands_get(@tables.statements.assembly, op_base)),
+                                false -> |lowered_program|::VALUE_NONE
+                            }
+                        },
+                        _ -> |lowered_program|::VALUE_NONE
+                    };
+                    |authored_assembly_lower|::emit_direct_instruction(
+                        tables,
+                        resolved,
+                        typed,
+                        reaches_span,
+                        block_id,
+                        local_start,
+                        instruction,
+                        generation,
+                        val0,
+                        val1,
+                        program
+                    );
+                    step_insts(tables, resolved, typed, reaches_span, block_id, local_start, base, offset + 1u64, count, generation, val_map, program)
+                }
+            };
+        }
+    }
 
     machine append_regs(
         tables: @|trees|::SyntaxTreeTables,
@@ -7720,13 +7948,20 @@ machine drain_lower_worklist(
                                             match arena_index > 0u64 && arena_index <= (tables.statements.assembly.used.graphs as u64) && arena_index <= tables.statements.assembly.graphs.length
                                                     && |assembly|::asm_graphs_get(@tables.statements.assembly, arena_index - 1u64).blocks.count > 0u32 {
                                                 true -> {
-                                                    push_work(stack, WORK_ASSEMBLY_FINISH, handle, 0u32, program);
-                                                    push_assembly_registers(
-                                                        tables,
-                                                        |assembly|::asm_graphs_get(@tables.statements.assembly, arena_index - 1u64).registers,
-                                                        stack,
-                                                        program
+                                                    let asm_graph: |assembly|::AuthoredAssembly = |assembly|::asm_graphs_get(
+                                                        @tables.statements.assembly,
+                                                        arena_index - 1u64
                                                     );
+                                                    push_work(stack, WORK_ASSEMBLY_FINISH, handle, 0u32, program);
+                                                    match |authored_assembly_lower|::is_directly_lowerable_graph(
+                                                            tables,
+                                                            asm_graph.blocks,
+                                                            asm_graph.registers,
+                                                            handle.generation
+                                                        ) {
+                                                        true -> push_direct_assembly_operands(tables, asm_graph.blocks, handle.generation, stack, program),
+                                                        false -> push_assembly_registers(tables, asm_graph.registers, stack, program)
+                                                    };
                                                 },
                                                 false ->
                                                     |lowered_program|::record_refusal(
@@ -7747,7 +7982,7 @@ machine drain_lower_worklist(
                     block_id
                 },
                 work.kind == WORK_ASSEMBLY_FINISH -> {
-                    finish_authored_assembly(tables, block_id, work.handle, val_map, program);
+                    finish_authored_assembly(tables, resolved, typed, block_id, local_start, work.handle, val_map, program);
                     block_id
                 },
                 work.kind == WORK_DECOMPOSE -> {
@@ -9111,6 +9346,7 @@ machine lower_instance(
                     );
 
                     // Reuse caller-owned work stack instead of probing 45 KiB per instance.
+                    val_map.service_reaches = declaration.service_reaches;
                     work_stack.initializer = |lowered_program|::LOCAL_NONE;
                     work_stack.len = 0u64;
                     work_stack.declared_result = result;
@@ -9231,6 +9467,7 @@ machine lower_instance(
                                 false -> {}
                             };
                             _ = |lowered_program|::set_impossible_return(program, mslot, |record_storage|::uninhabited(@typed.pool, program, return_type));
+                            _ = |lowered_program|::set_assembly_target(program, mslot, val_map.assembly_target);
                             |ranking_inputs|::progress(tables, resolved, typed, prepared, @declaration, program, local_start, mslot);
                             match val_map.calls_open_callable {
                                 true -> {

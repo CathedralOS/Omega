@@ -114,6 +114,25 @@ machine find_service(
     }
 }
 
+// Registers or resolves a zero-parameter boundary service trait by source
+// symbol ID for hardware/register/descriptor operations (tags 121, 133..=137).
+public machine register_service(
+    resolved: @|symbols|::Publication,
+    owner: u32,
+    catalog: @mutable Catalog,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> u64 {
+    let slot: u64 = (owner as u64) -| 1u64;
+    let outcome: u64 = match {
+        owner == 0u32 || owner > resolved.symbol_count || slot >= resolved.symbol_kind.length -> 0u64,
+        |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_TRAIT || !|symbols|::symbol_flag_at(resolved, slot, |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT) ->
+            0u64,
+        |symbols|::parameter_count_at(resolved, slot) != 0u32 || |symbols|::lifetime_count_at(resolved, slot) != 0u32 -> 0u64,
+        _ -> service(resolved, owner, 0u32, catalog, input)
+    };
+    outcome
+}
+
 public machine service(
     resolved: @|symbols|::Publication,
     owner: u32,

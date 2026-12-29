@@ -1,0 +1,587 @@
+// Positive and negative twin tests for Stage 05 authored-assembly target
+// computation (`assembly_target`), authority checking (`MachineControl`,
+// `PortIo`, `InterruptControl`), and direct lowering into typed
+// `OP_REGISTER_ACCESS` (65) and `OP_DESCRIPTOR_OP` (66).
+use {syntax_trees_text}/statements/assembly.omg;
+use {syntax_trees_text}/types/types.omg as type_references;
+use {syntax_trees_text}/expressions/values.omg as expression_values;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/names/machine_declarations.omg;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/statements/control_flow.omg;
+use {syntax_trees_text}/syntax_trees.omg;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use {prepared_source}/prepared_syntax_side_table.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/virtual_memory.omg;
+use lower/lower_syntax.omg as syntax_lowerer;
+use lower/lower_test_support.omg as support;
+
+public trait AuthoredAssemblyLoweringTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine make_gen1_ident(
+    start_offset: u32,
+    end_offset: u32
+) -> |identifiers|::Identifier
+    reaches none
+{
+    |identifiers|::Identifier {
+        kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
+        source_gen: 1u32,
+        source_span: |relocation|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |relocation|::SyntaxSpan { start: start_offset, end: end_offset }
+        },
+        ..
+    }
+}
+
+machine declare_boundary_service_trait(
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    service_name: @[u8]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let sym: u32 = |support|::declare_trait(resolved, service_name, 0u32, 0u64, 1u64);
+    match sym > 0u32 {
+        true -> |resolved_syntax_side_table|::symbol_is_boundary_trait_set(resolved, (sym - 1u32) as u64, true),
+        false -> {}
+    };
+    sym
+}
+
+machine find_inst_op(
+    program: @|lowered_program|::LoweredProgram,
+    expected_op: u8,
+    expected_arg_a: u32,
+    index: u64
+) -> u32
+    requires index <= program.insts.length
+    terminates by program.insts.length - index
+{
+    let outcome: u32 = match {
+        index >= (program.inst_count as u64) || index >= program.insts.length || index >= 4294967294u64 -> 0u32,
+        |lowered_program|::insts_at(program, index).op == expected_op && |lowered_program|::insts_at(program, index).arg_a == expected_arg_a ->
+            (index + 1u64) as u32,
+        _ -> find_inst_op(program, expected_op, expected_arg_a, index + 1u64)
+    };
+    outcome
+}
+
+public machine test_assembly_target_and_fence_hint_twins()
+    satisfies AuthoredAssemblyLoweringTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Spellings buffer:
+    //  0..3:   "nop"
+    //  3..9:   "lfence"
+    //  9..14:  "pause"
+    //  14..17: "dmb"
+    //  17..19: "sy"
+    //  19..22: "bad"
+    //  22..29: "unknown"
+    let source: @[u8] = "noplfencepausedmbsybadunknown";
+    let decoded: @[u8] = "";
+
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable parameters: |machine_declarations|::ParameterPage = |support|::create_parameters();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+
+    let machine_sym: u32 = |support|::declare_machine(@mutable resolved, "asm_fence", 0u32, 0u64, 1u64);
+    let fn_ty: u32 = |support|::intern_machine_type(@mutable typed, 0u32, 0u32, |typed_syntax_side_table|::TYPE_UNIT);
+    |support|::require_ok(machine_sym > 0u32 && (machine_sym as u64) <= typed.sym_types.length);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (machine_sym - 1u32) as u64, fn_ty);
+    |support|::require_ok(|prepared_syntax_side_table|::register_monomorphic_spec(@mutable prepared, machine_sym, 0u32, false) != |prepared_syntax_side_table|::SPEC_NONE);
+
+    // Expression 0: bare identifier "sy" (17..19); Expression 1: bare identifier "bad" (19..22).
+    |expression_values|::expr_path_members_set(@mutable tables.expressions, 0u64, make_gen1_ident(17u32, 19u32));
+    |expression_values|::expr_path_members_set(@mutable tables.expressions, 1u64, make_gen1_ident(19u32, 22u32));
+    tables.expressions.path_count = 2u32;
+    |support|::set_name_node(@mutable tables.expressions, 0u64, |support|::make_span(0u64, 1u64));
+    |support|::set_name_node(@mutable tables.expressions, 1u64, |support|::make_span(1u64, 1u64));
+    tables.expressions.count = 2u64;
+
+    |control_flow|::stmt_statements_set(
+        @mutable tables.statements,
+        0u64,
+        |control_flow|::StatementNode::AuthoredAssembly { handle: |support|::make_handle(0u64) }
+    );
+    tables.statements.count = 1u32;
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, |support|::make_handle(0u64));
+
+    let declaration: |machine_declarations|::Machine = |machine_declarations|::Machine { statements: |support|::make_span(0u64, 1u64), .. };
+
+    // Positive 1: `nop` -> ASM_WIRE_TARGET_ANY (0) + OP_REGISTER_ACCESS(0x0509).
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        0u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(0u32, 3u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |relocation|::PageHandleSpan { .. } },
+            ..
+        }
+    );
+    tables.statements.assembly.used.instructions = 1u32;
+    |assembly|::asm_blocks_set(@mutable tables.statements.assembly, 0u64, |assembly|::Block { instructions: |support|::make_span(0u64, 1u64),.. });
+    tables.statements.assembly.used.blocks = 1u32;
+    |assembly|::asm_graphs_set(@mutable tables.statements.assembly, 0u64, |assembly|::AuthoredAssembly { blocks: |support|::make_span(0u64, 1u64),.. });
+    tables.statements.assembly.used.graphs = 1u32;
+
+    |support|::lower_machine_with_spellings(
+        decoded,
+        source,
+        @mutable tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        declaration,
+        machine_sym,
+        @mutable program
+    );
+    |support|::require_ok(|syntax_lowerer|::is_ok(@program));
+    |support|::require_ok(|lowered_program|::assembly_target_at(@program, 0u64) == |lowered_program|::ASM_WIRE_TARGET_ANY);
+    let nop_id: u32 = find_inst_op(@program, |lowered_program|::OP_REGISTER_ACCESS, 0x0509u32, 0u64);
+    |support|::require_ok(nop_id != 0u32);
+    |support|::require_ok(find_inst_op(@program, |lowered_program|::OP_AUTHORED_ASSEMBLY, 1u32, 0u64) == 0u32);
+
+    // Positive 2: `lfence` + `pause` -> ASM_WIRE_TARGET_X86_64 (1) + 0x0500 & 0x0506.
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        0u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(3u32, 9u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |relocation|::PageHandleSpan { .. } },
+            ..
+        }
+    );
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        1u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(9u32, 14u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |relocation|::PageHandleSpan { .. } },
+            ..
+        }
+    );
+    tables.statements.assembly.used.instructions = 2u32;
+    |assembly|::asm_blocks_set(@mutable tables.statements.assembly, 0u64, |assembly|::Block { instructions: |support|::make_span(0u64, 2u64),.. });
+    |support|::lower_machine_with_spellings(
+        decoded,
+        source,
+        @mutable tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        declaration,
+        machine_sym,
+        @mutable program
+    );
+    |support|::require_ok(|syntax_lowerer|::is_ok(@program));
+    |support|::require_ok(|lowered_program|::assembly_target_at(@program, 0u64) == |lowered_program|::ASM_WIRE_TARGET_X86_64);
+    |support|::require_ok(find_inst_op(@program, |lowered_program|::OP_REGISTER_ACCESS, 0x0500u32, 0u64) != 0u32);
+    |support|::require_ok(find_inst_op(@program, |lowered_program|::OP_REGISTER_ACCESS, 0x0506u32, 0u64) != 0u32);
+
+    // Positive 3: `dmb sy` -> ASM_WIRE_TARGET_AARCH64 (2) + 0x0505.
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 0u64, |support|::make_handle(0u64));
+    tables.statements.assembly.used.operands = 1u32;
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        0u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(14u32, 17u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |support|::make_span(0u64, 1u64) },
+            ..
+        }
+    );
+    tables.statements.assembly.used.instructions = 1u32;
+    |assembly|::asm_blocks_set(@mutable tables.statements.assembly, 0u64, |assembly|::Block { instructions: |support|::make_span(0u64, 1u64),.. });
+    |support|::lower_machine_with_spellings(
+        decoded,
+        source,
+        @mutable tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        declaration,
+        machine_sym,
+        @mutable program
+    );
+    |support|::require_ok(|syntax_lowerer|::is_ok(@program));
+    |support|::require_ok(|lowered_program|::assembly_target_at(@program, 0u64) == |lowered_program|::ASM_WIRE_TARGET_AARCH64);
+    |support|::require_ok(find_inst_op(@program, |lowered_program|::OP_REGISTER_ACCESS, 0x0505u32, 0u64) != 0u32);
+
+    // Negative twin 1: `dmb bad` fails closed with LOWER_REFUSAL_UNSUPPORTED_EXPR.
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 0u64, |support|::make_handle(1u64));
+    |support|::lower_machine_with_spellings(
+        decoded,
+        source,
+        @mutable tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        declaration,
+        machine_sym,
+        @mutable program
+    );
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    // Negative twin 2: mixing `lfence` (x86_64) + `dmb sy` (aarch64) fails closed.
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 0u64, |support|::make_handle(0u64));
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        0u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(3u32, 9u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |relocation|::PageHandleSpan { .. } },
+            ..
+        }
+    );
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        1u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(14u32, 17u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |support|::make_span(0u64, 1u64) },
+            ..
+        }
+    );
+    tables.statements.assembly.used.instructions = 2u32;
+    |assembly|::asm_blocks_set(@mutable tables.statements.assembly, 0u64, |assembly|::Block { instructions: |support|::make_span(0u64, 2u64),.. });
+    |support|::lower_machine_with_spellings(
+        decoded,
+        source,
+        @mutable tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        declaration,
+        machine_sym,
+        @mutable program
+    );
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    // Negative twin 3: unknown mnemonic `"unknown"` fails closed.
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        0u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(22u32, 29u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |relocation|::PageHandleSpan { .. } },
+            ..
+        }
+    );
+    tables.statements.assembly.used.instructions = 1u32;
+    |assembly|::asm_blocks_set(@mutable tables.statements.assembly, 0u64, |assembly|::Block { instructions: |support|::make_span(0u64, 1u64),.. });
+    |support|::lower_machine_with_spellings(
+        decoded,
+        source,
+        @mutable tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        declaration,
+        machine_sym,
+        @mutable program
+    );
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
+}
+
+public machine test_privileged_register_and_descriptor_lowering_twins()
+    satisfies AuthoredAssemblyLoweringTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Spellings buffer:
+    //  0..3:   "hlt"
+    //  3..6:   "out"
+    //  6..15:  "write_cr4"
+    //  15..19: "sgdt"
+    //  19..27: "fxsave64"
+    let source: @[u8] = "hltoutwrite_cr4sgdtfxsave64";
+    let decoded: @[u8] = "";
+
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable parameters: |machine_declarations|::ParameterPage = |support|::create_parameters();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+
+    let machine_ctrl_sym: u32 = declare_boundary_service_trait(@mutable resolved, "MachineControl");
+    let port_io_sym: u32 = declare_boundary_service_trait(@mutable resolved, "PortIo");
+    let machine_sym: u32 = |support|::declare_machine(@mutable resolved, "asm_priv", 0u32, 0u64, 1u64);
+
+    // Parameters: 0=port(u16), 1=byte(u8), 2=cr4(u64), 3=gdt(@mutable [u8; 10]), 4=fx(@mutable [u8; 512]), 5=shared_gdt(@[u8; 10]).
+    let arr10_ty: u32 = |typed_syntax_side_table|::intern_array(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TYPE_U8,
+        |typed_syntax_side_table|::FixedArrayLength::Literal { value: 10u64 }
+    );
+    let arr512_ty: u32 = |typed_syntax_side_table|::intern_array(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TYPE_U8,
+        |typed_syntax_side_table|::FixedArrayLength::Literal { value: 512u64 }
+    );
+    let mut_gdt_ty: u32 = |support|::intern_type(
+        @mutable typed,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        arr10_ty,
+        |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let shared_gdt_ty: u32 = |support|::intern_type(
+        @mutable typed,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        arr10_ty,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let mut_fx_ty: u32 = |support|::intern_type(
+        @mutable typed,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        arr512_ty,
+        |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+
+    let p0_sym: u32 = |support|::declare_parameter(@mutable resolved, machine_sym, "port", 0u32, 0u64, 1u64);
+    let p1_sym: u32 = |support|::declare_parameter(@mutable resolved, machine_sym, "byte", 1u32, 0u64, 1u64);
+    let p2_sym: u32 = |support|::declare_parameter(@mutable resolved, machine_sym, "cr4", 2u32, 0u64, 1u64);
+    let p3_sym: u32 = |support|::declare_parameter(@mutable resolved, machine_sym, "gdt", 3u32, 0u64, 1u64);
+    let p4_sym: u32 = |support|::declare_parameter(@mutable resolved, machine_sym, "fx", 4u32, 0u64, 1u64);
+    let p5_sym: u32 = |support|::declare_parameter(@mutable resolved, machine_sym, "ro_gdt", 5u32, 0u64, 1u64);
+
+    |support|::require_ok(machine_sym > 0u32 && (machine_sym as u64) <= typed.sym_types.length);
+    |support|::require_ok(p0_sym > 0u32 && p1_sym > 0u32 && p2_sym > 0u32 && p3_sym > 0u32 && p4_sym > 0u32 && p5_sym > 0u32);
+    |support|::require_ok((p5_sym as u64) <= typed.sym_types.length);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (p0_sym - 1u32) as u64, |typed_syntax_side_table|::TYPE_U16);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (p1_sym - 1u32) as u64, |typed_syntax_side_table|::TYPE_U8);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (p2_sym - 1u32) as u64, |typed_syntax_side_table|::TYPE_U64);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (p3_sym - 1u32) as u64, mut_gdt_ty);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (p4_sym - 1u32) as u64, mut_fx_ty);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (p5_sym - 1u32) as u64, shared_gdt_ty);
+
+    |machine_declarations|::param_items_set(@mutable parameters, 0u64, |machine_declarations|::StateParameterNode { .. });
+    |machine_declarations|::param_items_set(@mutable parameters, 1u64, |machine_declarations|::StateParameterNode { .. });
+    |machine_declarations|::param_items_set(@mutable parameters, 2u64, |machine_declarations|::StateParameterNode { .. });
+    |machine_declarations|::param_items_set(@mutable parameters, 3u64, |machine_declarations|::StateParameterNode { .. });
+    |machine_declarations|::param_items_set(@mutable parameters, 4u64, |machine_declarations|::StateParameterNode { .. });
+    |machine_declarations|::param_items_set(@mutable parameters, 5u64, |machine_declarations|::StateParameterNode { .. });
+    parameters.used = 6u32;
+
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, |typed_syntax_side_table|::TYPE_U16));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, |typed_syntax_side_table|::TYPE_U8));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, |typed_syntax_side_table|::TYPE_U64));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, mut_gdt_ty));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, mut_fx_ty));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, shared_gdt_ty));
+    let fn_ty: u32 = |support|::intern_machine_type(@mutable typed, 0u32, 6u32, |typed_syntax_side_table|::TYPE_UNIT);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (machine_sym - 1u32) as u64, fn_ty);
+    |support|::require_ok(|prepared_syntax_side_table|::register_monomorphic_spec(@mutable prepared, machine_sym, 0u32, false) != |prepared_syntax_side_table|::SPEC_NONE);
+
+    // Expressions 0..5 reference parameters p0..p5.
+    |support|::set_empty_name_node(@mutable tables.expressions, 0u64);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0u64, p0_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, |typed_syntax_side_table|::TYPE_U16);
+    |support|::set_empty_name_node(@mutable tables.expressions, 1u64);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 1u64, p1_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, |typed_syntax_side_table|::TYPE_U8);
+    |support|::set_empty_name_node(@mutable tables.expressions, 2u64);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 2u64, p2_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 2u64, |typed_syntax_side_table|::TYPE_U64);
+    |support|::set_empty_name_node(@mutable tables.expressions, 3u64);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 3u64, p3_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 3u64, mut_gdt_ty);
+    |support|::set_empty_name_node(@mutable tables.expressions, 4u64);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 4u64, p4_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 4u64, mut_fx_ty);
+    |support|::set_empty_name_node(@mutable tables.expressions, 5u64);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 5u64, p5_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 5u64, shared_gdt_ty);
+    tables.expressions.count = 6u64;
+
+    // Type-ref reaches entries: index 0 -> MachineControl, index 1 -> PortIo.
+    |type_references|::tref_arguments_set(@mutable tables.type_references, 0u64, |support|::make_handle(0u64));
+    |type_references|::tref_arguments_set(@mutable tables.type_references, 1u64, |support|::make_handle(1u64));
+    tables.type_references.argument_count = 2u64;
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 0u64, machine_ctrl_sym);
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 1u64, port_io_sym);
+
+    // Assembly operands table: [expr0(port), expr1(byte), expr2(cr4), expr3(gdt), expr4(fx), expr5(ro_gdt)].
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 0u64, |support|::make_handle(0u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 1u64, |support|::make_handle(1u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 2u64, |support|::make_handle(2u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 3u64, |support|::make_handle(3u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 4u64, |support|::make_handle(4u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 5u64, |support|::make_handle(5u64));
+    tables.statements.assembly.used.operands = 6u32;
+
+    // Instructions 0..4: hlt, out(port, byte), write_cr4(cr4), sgdt(gdt), fxsave64(fx).
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        0u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(0u32, 3u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |relocation|::PageHandleSpan { .. } },
+            ..
+        }
+    );
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        1u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(3u32, 6u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |support|::make_span(0u64, 2u64) },
+            ..
+        }
+    );
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        2u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(6u32, 15u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |support|::make_span(2u64, 1u64) },
+            ..
+        }
+    );
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        3u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(15u32, 19u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |support|::make_span(3u64, 1u64) },
+            ..
+        }
+    );
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        4u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(19u32, 27u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |support|::make_span(4u64, 1u64) },
+            ..
+        }
+    );
+    tables.statements.assembly.used.instructions = 5u32;
+    |assembly|::asm_blocks_set(@mutable tables.statements.assembly, 0u64, |assembly|::Block { instructions: |support|::make_span(0u64, 5u64),.. });
+    tables.statements.assembly.used.blocks = 1u32;
+    |assembly|::asm_graphs_set(@mutable tables.statements.assembly, 0u64, |assembly|::AuthoredAssembly { blocks: |support|::make_span(0u64, 1u64),.. });
+    tables.statements.assembly.used.graphs = 1u32;
+
+    |control_flow|::stmt_statements_set(
+        @mutable tables.statements,
+        0u64,
+        |control_flow|::StatementNode::AuthoredAssembly { handle: |support|::make_handle(0u64) }
+    );
+    tables.statements.count = 1u32;
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, |support|::make_handle(0u64));
+
+    let full_decl: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        parameters: |support|::make_span(0u64, 6u64),
+        service_reaches: |support|::make_span(0u64, 2u64),
+        statements: |support|::make_span(0u64, 1u64),
+        ..
+    };
+
+    // Positive: all 5 privileged/descriptor ops lower cleanly to OP_REGISTER_ACCESS & OP_DESCRIPTOR_OP.
+    |support|::lower_machine_with_spellings(
+        decoded,
+        source,
+        @mutable tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        full_decl,
+        machine_sym,
+        @mutable program
+    );
+    |support|::require_ok(|syntax_lowerer|::is_ok(@program));
+    |support|::require_ok(|lowered_program|::assembly_target_at(@program, 0u64) == |lowered_program|::ASM_WIRE_TARGET_X86_64);
+    let hlt_id: u32 = find_inst_op(@program, |lowered_program|::OP_REGISTER_ACCESS, 0x0400u32, 0u64);
+    let out_id: u32 = find_inst_op(@program, |lowered_program|::OP_REGISTER_ACCESS, 0x0201u32, 0u64);
+    let cr4_id: u32 = find_inst_op(@program, |lowered_program|::OP_REGISTER_ACCESS, 0x010du32, 0u64);
+    let gdt_id: u32 = find_inst_op(@program, |lowered_program|::OP_DESCRIPTOR_OP, |lowered_program|::pack_descriptor_op_meta(133u8, 0u8, 0u16), 0u64);
+    let fx_id: u32 = find_inst_op(@program, |lowered_program|::OP_DESCRIPTOR_OP, |lowered_program|::pack_descriptor_op_meta(154u8, 0u8, 0u16), 0u64);
+    |support|::require_ok(hlt_id > 0u32 && out_id > 0u32 && cr4_id > 0u32 && gdt_id > 0u32 && fx_id > 0u32);
+    |support|::require_ok(|lowered_program|::insts_at(@program, (hlt_id -| 1u32) as u64).selection == machine_ctrl_sym);
+    |support|::require_ok(|lowered_program|::insts_at(@program, (out_id -| 1u32) as u64).selection == port_io_sym);
+    |support|::require_ok(|lowered_program|::insts_at(@program, (cr4_id -| 1u32) as u64).selection == machine_ctrl_sym);
+    |support|::require_ok(|lowered_program|::insts_at(@program, (gdt_id -| 1u32) as u64).selection == machine_ctrl_sym);
+    |support|::require_ok(|lowered_program|::insts_at(@program, (fx_id -| 1u32) as u64).selection == 0u32);
+
+    // Negative twin 1: missing PortIo service reach on `out` fails closed.
+    let no_port_io_decl: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        parameters: |support|::make_span(0u64, 6u64),
+        service_reaches: |support|::make_span(0u64, 1u64),
+        statements: |support|::make_span(0u64, 1u64),
+        ..
+    };
+    |support|::lower_machine_with_spellings(
+        decoded,
+        source,
+        @mutable tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        no_port_io_decl,
+        machine_sym,
+        @mutable program
+    );
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    // Negative twin 2: `sgdt` on shared `@[u8; 10]` fails closed.
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        3u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(15u32, 19u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |support|::make_span(5u64, 1u64) },
+            ..
+        }
+    );
+    |support|::lower_machine_with_spellings(
+        decoded,
+        source,
+        @mutable tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        full_decl,
+        machine_sym,
+        @mutable program
+    );
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
+}

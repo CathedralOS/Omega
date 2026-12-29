@@ -10,7 +10,133 @@ use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {compiler_foundation}/language-core/machine/inline_assembly.omg as inline_asm;
+use {compiler_foundation}/language-core/machine/scratch_registers.omg as scratch_regs;
+use {compiler_foundation}/language-core/machine/register_operations.omg as reg_ops;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+
+public const WIRE_TARGET_CONFLICT: u8 = 255u8;
+
+// Converts foundation `AsmTargetApplicability` (X86_64=0, Aarch64=1, Any=2)
+// into canonical Psi wire `assembly_target` (Any=0, X86_64=1, Aarch64=2).
+public machine wire_target_from_asm(
+    asm_target: u8
+) -> u8 {
+    transition {
+        asm_target == |scratch_regs|::ASM_TARGET_X86_64 -> |lowered_program|::ASM_WIRE_TARGET_X86_64,
+        asm_target == |scratch_regs|::ASM_TARGET_AARCH64 -> |lowered_program|::ASM_WIRE_TARGET_AARCH64,
+        asm_target == |inline_asm|::ASM_TARGET_ANY -> |lowered_program|::ASM_WIRE_TARGET_ANY,
+        _ -> WIRE_TARGET_CONFLICT
+    }
+}
+
+public machine intersect_wire_targets(
+    left_target: u8,
+    right_target: u8
+) -> u8 {
+    transition {
+        left_target > |lowered_program|::ASM_WIRE_TARGET_AARCH64 || right_target > |lowered_program|::ASM_WIRE_TARGET_AARCH64 -> WIRE_TARGET_CONFLICT,
+        left_target == |lowered_program|::ASM_WIRE_TARGET_ANY -> right_target,
+        right_target == |lowered_program|::ASM_WIRE_TARGET_ANY || left_target == right_target -> left_target,
+        _ -> WIRE_TARGET_CONFLICT
+    }
+}
+
+// Maps an AArch64 `dmb` option identifier (`ld`, `st`, `sy`) to its
+// `register_operations::FENCE_AARCH64_*` code, or 255 on mismatch.
+public machine dmb_option_fence_code(
+    option_name: @[u8]
+) -> u8 {
+    let outcome: u8 = match {
+        option_name.length != 2u64 -> 255u8,
+        option_name[0] == 108u8 && option_name[1] == 100u8 -> |reg_ops|::FENCE_AARCH64_LOAD,
+        option_name[0] == 115u8 && option_name[1] == 116u8 -> |reg_ops|::FENCE_AARCH64_STORE,
+        option_name[0] == 115u8 && option_name[1] == 121u8 -> |reg_ops|::FENCE_AARCH64_FULL,
+        _ -> 255u8
+    };
+    outcome
+}
+
+// Reads a single-segment non-applied Name operand and maps it as an AArch64
+// `dmb` option (`ld`, `st`, `sy`) -> `FENCE_AARCH64_*`, or 255 on mismatch.
+public machine dmb_option_fence_code_at(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |relocation|::PageHandle,
+    generation: u32
+) -> u8 {
+    let expression_index: u64 = handle.arena_index as u64;
+    let outcome: u8 = match handle.generation != generation || expression_index == 0u64 || expression_index > tables.expressions.count || expression_index > tables.expressions.nodes.length {
+        true -> 255u8,
+        false ->
+            match |expressions|::expr_nodes_get(@tables.expressions, expression_index - 1u64) {
+                |expressions|::ExpressionNode::Name { members, extra } -> {
+                    let application: |expressions|::StaticSymbolApplication = |expressions|::name_application(@tables.expressions, extra);
+                    let member_index: u64 = members.start.arena_index as u64;
+                    match {
+                        |expressions|::has_application(application) || application.member.arena_index != 0u32 -> 255u8,
+                        members.count != 1u32 || members.start.generation != generation -> 255u8,
+                        member_index == 0u64 || member_index >(tables.expressions.path_count as u64) || member_index > tables.expressions.path_members.length ->
+                            255u8,
+                        _ -> {
+                            let ident: |identifiers|::Identifier = |expressions|::expr_path_members_get(@tables.expressions, member_index - 1u64);
+                            let span: |relocation|::SyntaxSpan = ident.source_span.span;
+                            match ident.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && ident.source_gen == generation {
+                                true -> dmb_option_fence_code(|strings|::spelling(@tables.spellings, span.start as u64, span.end as u64)),
+                                false -> 255u8
+                            }
+                        }
+                    }
+                },
+                _ -> 255u8
+            }
+    };
+    outcome
+}
+
+// Returns the wire target of a bare scratch-register Name operand, or
+// `ASM_WIRE_TARGET_ANY` when the operand is not a scratch register.
+machine operand_scratch_wire_target(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |relocation|::PageHandle,
+    generation: u32
+) -> u8 {
+    let expression_index: u64 = handle.arena_index as u64;
+    let outcome: u8 = match handle.generation != generation || expression_index == 0u64 || expression_index > tables.expressions.count || expression_index > tables.expressions.nodes.length {
+        true -> |lowered_program|::ASM_WIRE_TARGET_ANY,
+        false ->
+            match |expressions|::expr_nodes_get(@tables.expressions, expression_index - 1u64) {
+                |expressions|::ExpressionNode::Name { members, extra } -> {
+                    let application: |expressions|::StaticSymbolApplication = |expressions|::name_application(@tables.expressions, extra);
+                    let member_index: u64 = members.start.arena_index as u64;
+                    match {
+                        |expressions|::has_application(application) || application.member.arena_index != 0u32 -> |lowered_program|::ASM_WIRE_TARGET_ANY,
+                        members.count != 1u32 || members.start.generation != generation -> |lowered_program|::ASM_WIRE_TARGET_ANY,
+                        member_index == 0u64 || member_index >(tables.expressions.path_count as u64) || member_index > tables.expressions.path_members.length ->
+                            |lowered_program|::ASM_WIRE_TARGET_ANY,
+                        _ -> {
+                            let ident: |identifiers|::Identifier = |expressions|::expr_path_members_get(@tables.expressions, member_index - 1u64);
+                            let span: |relocation|::SyntaxSpan = ident.source_span.span;
+                            match ident.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && ident.source_gen == generation {
+                                false -> |lowered_program|::ASM_WIRE_TARGET_ANY,
+                                true -> {
+                                    let scratch: |scratch_regs|::ScratchRegisterResult = |scratch_regs|::scratch_register(|strings|::spelling(
+                                        @tables.spellings,
+                                        span.start as u64,
+                                        span.end as u64
+                                    ));
+                                    match scratch.found {
+                                        true -> wire_target_from_asm(scratch.target),
+                                        false -> |lowered_program|::ASM_WIRE_TARGET_ANY
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> |lowered_program|::ASM_WIRE_TARGET_ANY
+            }
+    };
+    outcome
+}
 
 public machine validate(
     tables: @|trees|::SyntaxTreeTables,
@@ -294,6 +420,203 @@ public machine invalidates_vector_state(
                     true -> true,
                     false -> scan_insts(tables, generation, instructions, offset + 1u32)
                 }
+            }
+        };
+        outcome
+    }
+}
+
+// Computes the canonical Psi wire `assembly_target` (0=Any, 1=X86_64, 2=Aarch64)
+// across all scratch register bindings, catalog mnemonics, and scratch register
+// operands in an authored assembly graph. Fails closed on refused/unknown
+// source-backed mnemonics or incompatible target architectures.
+public machine compute_assembly_target(
+    tables: @|trees|::SyntaxTreeTables,
+    graph_blocks: |relocation|::PageHandleSpan,
+    registers: |relocation|::PageHandleSpan,
+    generation: u32,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> u8 {
+    let after_registers: u8 = scan_register_bindings(tables, registers, generation, 0u32, |lowered_program|::ASM_WIRE_TARGET_ANY, program);
+    let outcome: u8 = match !|lowered_program|::is_ok(program) || after_registers == WIRE_TARGET_CONFLICT {
+        true -> WIRE_TARGET_CONFLICT,
+        false -> scan_graph_blocks(tables, graph_blocks, generation, 0u32, after_registers, program)
+    };
+    outcome
+
+    machine scan_register_bindings(
+        tables: @|trees|::SyntaxTreeTables,
+        register_span: |relocation|::PageHandleSpan,
+        generation: u32,
+        offset: u32,
+        current_target: u8,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> u8
+        requires offset <= register_span.count
+        terminates by register_span.count - offset
+    {
+        let index: u64 = (register_span.start.arena_index as u64) + (offset as u64);
+        let outcome: u8 = match {
+            offset == register_span.count || !|lowered_program|::is_ok(program) -> current_target,
+            index == 0u64 || index >(tables.statements.assembly.used.registers as u64) || index > tables.statements.assembly.registers.length -> {
+                invalid(program);
+                WIRE_TARGET_CONFLICT
+            },
+            _ -> {
+                let binding: |assembly|::RegisterBinding = |assembly|::asm_registers_get(@tables.statements.assembly, index - 1u64);
+                let next_target: u8 = match binding.name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && binding.name.source_gen == generation {
+                    false -> current_target,
+                    true -> {
+                        let span: |relocation|::SyntaxSpan = binding.name.source_span.span;
+                        let reg_name: @[u8] = |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64);
+                        let scratch: |scratch_regs|::ScratchRegisterResult = |scratch_regs|::scratch_register(reg_name);
+                        match scratch.found {
+                            false -> {
+                                |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, offset);
+                                WIRE_TARGET_CONFLICT
+                            },
+                            true -> {
+                                let merged: u8 = intersect_wire_targets(current_target, wire_target_from_asm(scratch.target));
+                                match merged == WIRE_TARGET_CONFLICT {
+                                    true -> {
+                                        |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, offset);
+                                        WIRE_TARGET_CONFLICT
+                                    },
+                                    false -> merged
+                                }
+                            }
+                        }
+                    }
+                };
+                scan_register_bindings(tables, register_span, generation, offset + 1u32, next_target, program)
+            }
+        };
+        outcome
+    }
+
+    machine scan_graph_blocks(
+        tables: @|trees|::SyntaxTreeTables,
+        blocks: |relocation|::PageHandleSpan,
+        generation: u32,
+        offset: u32,
+        current_target: u8,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> u8
+        requires offset <=
+        blocks.count
+        terminates by
+        blocks.count - offset
+    {
+        let index: u64 = (blocks.start.arena_index as u64) + (offset as u64);
+        let outcome: u8 = match {
+            offset == blocks.count || !|lowered_program|::is_ok(program) -> current_target,
+            index == 0u64 || index >(tables.statements.assembly.used.blocks as u64) || index > tables.statements.assembly.blocks.length -> {
+                invalid(program);
+                WIRE_TARGET_CONFLICT
+            },
+            _ -> {
+                let block_instructions: |relocation|::PageHandleSpan = |assembly|::asm_blocks_get(@tables.statements.assembly, index - 1u64).instructions;
+                let after_block: u8 = scan_block_insts(tables, block_instructions, generation, 0u32, current_target, program);
+                scan_graph_blocks(tables, blocks, generation, offset + 1u32, after_block, program)
+            }
+        };
+        outcome
+    }
+
+    machine scan_block_insts(
+        tables: @|trees|::SyntaxTreeTables,
+        instructions: |relocation|::PageHandleSpan,
+        generation: u32,
+        offset: u32,
+        current_target: u8,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> u8
+        terminates by 4294967295u32 - offset
+    {
+        let index: u64 = (instructions.start.arena_index as u64) + (offset as u64);
+        let outcome: u8 = match {
+            offset >= instructions.count || !|lowered_program|::is_ok(program) -> current_target,
+            instructions.start.generation != generation || index == 0u64 || index >(tables.statements.assembly.used.instructions as u64) || index > tables.statements.assembly.instructions.length -> {
+                invalid(program);
+                WIRE_TARGET_CONFLICT
+            },
+            _ -> {
+                let instruction: |assembly|::Instruction = |assembly|::asm_instructions_get(@tables.statements.assembly, index - 1u64);
+                let next_target: u8 = match instruction.operands {
+                    |assembly|::AssemblyOperands::Transition { .. } -> current_target,
+                    |assembly|::AssemblyOperands::Expressions { handles } ->
+                        match instruction.mnemonic.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && instruction.mnemonic.source_gen == generation {
+                            false -> current_target,
+                            true -> {
+                                let span: |relocation|::SyntaxSpan = instruction.mnemonic.source_span.span;
+                                let mnemonic_name: @[u8] = |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64);
+                                let catalog: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(mnemonic_name);
+                                match catalog.entry_kind != |inline_asm|::ASM_CATALOG_CONTRACT {
+                                    true -> {
+                                        |lowered_program|::record_refusal(
+                                            program,
+                                            |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                                            span.start as u64,
+                                            span.end as u64,
+                                            offset
+                                        );
+                                        WIRE_TARGET_CONFLICT
+                                    },
+                                    false -> {
+                                        let merged_mnemonic: u8 = intersect_wire_targets(current_target, wire_target_from_asm(catalog.contract.target));
+                                        match merged_mnemonic == WIRE_TARGET_CONFLICT {
+                                            true -> {
+                                                |lowered_program|::record_refusal(
+                                                    program,
+                                                    |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                                                    span.start as u64,
+                                                    span.end as u64,
+                                                    offset
+                                                );
+                                                WIRE_TARGET_CONFLICT
+                                            },
+                                            false -> scan_operand_targets(tables, handles, generation, 0u32, merged_mnemonic, program)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                };
+                scan_block_insts(tables, instructions, generation, offset + 1u32, next_target, program)
+            }
+        };
+        outcome
+    }
+
+    machine scan_operand_targets(
+        tables: @|trees|::SyntaxTreeTables,
+        operands: |relocation|::PageHandleSpan,
+        generation: u32,
+        offset: u32,
+        current_target: u8,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> u8
+        terminates by 4294967295u32 - offset
+    {
+        let index: u64 = (operands.start.arena_index as u64) + (offset as u64);
+        let outcome: u8 = match {
+            offset >= operands.count || !|lowered_program|::is_ok(program) -> current_target,
+            operands.start.generation != generation || index == 0u64 || index >(tables.statements.assembly.used.operands as u64) || index > tables.statements.assembly.operands.length -> {
+                invalid(program);
+                WIRE_TARGET_CONFLICT
+            },
+            _ -> {
+                let operand_handle: |relocation|::PageHandle = |assembly|::asm_operands_get(@tables.statements.assembly, index - 1u64);
+                let operand_target: u8 = operand_scratch_wire_target(tables, operand_handle, generation);
+                let merged: u8 = intersect_wire_targets(current_target, operand_target);
+                let next_target: u8 = match merged == WIRE_TARGET_CONFLICT {
+                    true -> {
+                        |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, operand_handle.arena_index);
+                        WIRE_TARGET_CONFLICT
+                    },
+                    false -> merged
+                };
+                scan_operand_targets(tables, operands, generation, offset + 1u32, next_target, program)
             }
         };
         outcome

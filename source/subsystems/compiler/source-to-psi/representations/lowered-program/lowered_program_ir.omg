@@ -98,6 +98,11 @@ public const OP_CONST_FLOAT: u8 = 47u8;
 public const OP_AUTHORED_ASSEMBLY: u8 = 48u8;
 public const ASM_SEL_NONE: u32 = 0u32;
 public const ASM_SEL_INVALIDATES_VECTOR_STATE: u32 = 1u32;
+// Canonical Psi wire `assembly_target` values on `PublishedMachineSpec`
+// (matching `encoding.md` and `machine_checks.omg`: 0 = Any, 1 = X86_64, 2 = Aarch64).
+public const ASM_WIRE_TARGET_ANY: u8 = 0u8;
+public const ASM_WIRE_TARGET_X86_64: u8 = 1u8;
+public const ASM_WIRE_TARGET_AARCH64: u8 = 2u8;
 public const OP_INDIRECT_CALL: u8 = 49u8;
 public const OP_SIZE_OF: u8 = 50u8;
 public const OP_ALIGN_OF: u8 = 51u8;
@@ -128,6 +133,51 @@ public const OP_UPGRADE_MUTABILITY: u8 = 63u8;
 // Exhaustive linear record destructuring (`let { ... } = move x;`):
 // `arg_a` is the owned linear record value being decomposed; `type_id` is its carrier type; unit result.
 public const OP_DECOMPOSE: u8 = 64u8;
+// Typed hardware/register operation lowered from authored assembly (wire tags 121 and 126):
+// `arg_a` = `u16` catalog tag (see `call_operations.omg`); `arg_b` = `args_start`; `imm_u64` = arg count (0..=2);
+// `selection` = source boundary service symbol ID (0 for unprivileged tag 126, non-zero for tag 121);
+// `type_id` = `TYPE_UNIT` or exact scalar result carrier (`TYPE_U8`/`TYPE_U16`/`TYPE_U32`/`TYPE_U64`).
+public const OP_REGISTER_ACCESS: u8 = 65u8;
+// Typed descriptor-table or FX-state operation lowered from authored assembly (wire tags 133..=137, 154):
+// `arg_a` = packed `(wire_op_tag as u32) | ((sub_tag as u32) << 8) | ((entries as u32) << 16)`;
+// `arg_b` = `args_start`; `imm_u64` = arg count (0, 1, 3, or 4);
+// `selection` = source boundary service symbol ID (0 for tag 154 FxState, non-zero for 133..=137);
+// `type_id` = `TYPE_UNIT` (133/154), `TYPE_U8` (134/136), or `TYPE_U16` (135/137).
+public const OP_DESCRIPTOR_OP: u8 = 66u8;
+
+public machine pack_descriptor_op_meta(
+    wire_op_tag: u8,
+    sub_tag: u8,
+    entries: u16
+) -> u32
+    reaches none
+{
+    (wire_op_tag as u32) | ((sub_tag as u32) << 8u32) | ((entries as u32) << 16u32)
+}
+
+public machine descriptor_op_wire_tag(
+    packed: u32
+) -> u8
+    reaches none
+{
+    (packed & 255u32) as u8
+}
+
+public machine descriptor_op_sub_tag(
+    packed: u32
+) -> u8
+    reaches none
+{
+    ((packed >> 8u32) & 255u32) as u8
+}
+
+public machine descriptor_op_entries(
+    packed: u32
+) -> u16
+    reaches none
+{
+    ((packed >> 16u32) & 65535u32) as u16
+}
 
 public const ATOMIC_OP_LOAD: u32 = 1u32;
 public const ATOMIC_OP_STORE: u32 = 2u32;
@@ -1099,6 +1149,7 @@ public data MachineContractRow [copy] {
     machine_requirement: u32;
     machine_result_lifetime_binder: bool8;
     machine_result_lifetime_params: u64;
+    assembly_target: u8;
     body: BodySummary;
 }
 
@@ -4490,6 +4541,37 @@ public machine machine_result_lifetime_params_at(
     reaches none
 {
     column_get::<MachineContractRow>(@program.machine_meta, slot).machine_result_lifetime_params
+}
+
+public machine assembly_target_at(
+    program: @LoweredProgram,
+    slot: u64
+) -> u8
+    reaches none
+{
+    column_get::<MachineContractRow>(@program.machine_meta, slot).assembly_target
+}
+
+public machine set_assembly_target(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    target: u8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match target > ASM_WIRE_TARGET_AARCH64 {
+        true -> false,
+        false ->
+            match column_ensure_slot::<MachineContractRow>(@mutable program.machine_meta, slot) {
+                false -> false,
+                true -> {
+                    let rows: @mutable [MachineContractRow] = |dynamic_buffer|::as_mut_slice::<MachineContractRow>(@mutable program.machine_meta);
+                    rows[slot].assembly_target = target;
+                    true
+                }
+            }
+    };
+    outcome
 }
 
 public machine set_machine_result_lifetime(

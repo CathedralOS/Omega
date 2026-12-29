@@ -21,6 +21,7 @@ use production/stored_views.omg as views;
 use production/publication/places/indexed_access.omg;
 use production/publication/places/atomic_access.omg;
 use production/publication/places/native_borrows.omg;
+use production/publication/places/hardware_ops.omg;
 use production/machines/machine_results.omg;
 use production/values/constructors.omg;
 use production/values/index_evidence.omg;
@@ -734,9 +735,37 @@ machine emit_one_inst(
             };
         },
         |lowered_ir|::OP_AUTHORED_ASSEMBLY -> {
-            // Arbitrary authored assembly graphs have no single Psi OperationKind
-            // wire tag; fail closed until Stage 05 lowers them to typed register ops.
+            // Unlowered multi-block authored assembly graphs have no single Psi
+            // OperationKind wire tag; fail closed until lowered to typed ops.
             state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_OP;
+        },
+        |lowered_ir|::OP_REGISTER_ACCESS -> {
+            let current: |block_state|::MachineBlockState = $state;
+            let next: |block_state|::MachineBlockState = |hardware_ops|::emit_register_access_op(
+                resolved,
+                typed,
+                program,
+                original,
+                instruction_slot,
+                current,
+                workspace,
+                arenas
+            );
+            apply_next_state(state, next);
+        },
+        |lowered_ir|::OP_DESCRIPTOR_OP -> {
+            let current: |block_state|::MachineBlockState = $state;
+            let next: |block_state|::MachineBlockState = |hardware_ops|::emit_descriptor_op(
+                resolved,
+                typed,
+                program,
+                original,
+                instruction_slot,
+                current,
+                workspace,
+                arenas
+            );
+            apply_next_state(state, next);
         },
         _ -> emit_other_op(resolved, typed, verdict, program, original, instruction_slot, inst_base, local_start, local_count, state, workspace, arenas)
     };

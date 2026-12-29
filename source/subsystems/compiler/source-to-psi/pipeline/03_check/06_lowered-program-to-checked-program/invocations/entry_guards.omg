@@ -10054,6 +10054,8 @@ machine block_has_vector_control_write(
             before_id != 0u64 && instruction_id >= before_id -> false,
             |lowered_program|::insts_at(program, position).op == |lowered_program|::OP_AUTHORED_ASSEMBLY && |lowered_program|::insts_at(program, position).selection == |lowered_program|::ASM_SEL_INVALIDATES_VECTOR_STATE ->
                 true,
+            |lowered_program|::insts_at(program, position).op == |lowered_program|::OP_REGISTER_ACCESS && (|lowered_program|::insts_at(program, position).arg_a == 0x010au32 || |lowered_program|::insts_at(program, position).arg_a == 0x010du32) ->
+                true,
             _ -> scan(program, start, count, offset + 1u64, before_id)
         };
         outcome
