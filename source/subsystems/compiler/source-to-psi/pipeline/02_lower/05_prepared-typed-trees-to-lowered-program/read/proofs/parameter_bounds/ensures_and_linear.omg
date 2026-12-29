@@ -110,19 +110,21 @@ public machine subject(
                                         |resolved_syntax_side_table|::expr_syms_get(resolved, slot)
                                     );
                                     let local_id: u64 = local as u64;
+                                    let local_carrier: u32 = match local_id > 0u64 && local_id <= program.locals.length {
+                                        true ->
+                                            |typed_syntax_side_table|::runtime_carrier(
+                                                typed,
+                                                |lowered_program|::locals_at(program, local_id - 1u64).type_id as u32
+                                            ),
+                                        false -> |typed_syntax_side_table|::TYPE_NONE
+                                    };
+                                    let expr_carrier: u32 = |typed_syntax_side_table|::runtime_carrier(
+                                        typed,
+                                        |pb_root|::substituted_expr_type(resolved, typed, prepared, row, |typed_syntax_side_table|::expr_types_get(typed, slot))
+                                    );
                                     match members.count == 1 && !|exprs|::has_application(application) && application.member.arena_index == 0
                                             && local_id > 0 && local_id <= program.locals.length && |lowered_program|::locals_at(program, local_id - 1).is_param
-                                            && |lowered_program|::locals_at(program, local_id - 1).type_id != |typed_syntax_side_table|::TYPE_NONE
-                                            && |lowered_program|::locals_at(program, local_id - 1).type_id == |policies|::lower_type(
-                                            typed,
-                                            |pb_root|::substituted_expr_type(
-                                                resolved,
-                                                typed,
-                                                prepared,
-                                                row,
-                                                |typed_syntax_side_table|::expr_types_get(typed, slot)
-                                            )
-                                        ).carrier {
+                                            && local_carrier != |typed_syntax_side_table|::TYPE_NONE && local_carrier == expr_carrier {
                                         true -> |lowered_program|::GuardSubject { local: local, .. },
                                         false -> |lowered_program|::GuardSubject { .. }
                                     }
@@ -200,11 +202,14 @@ machine deref_param_subject(
                         true -> |lowered_program|::GuardSubject { .. },
                         false -> {
                             let parameter_type: u32 = |lowered_program|::locals_at(program, local_id - 1u64).type_id as u32;
-                            let inner_type: u32 = |typed_syntax_side_table|::reference_carrier(@typed.pool, parameter_type);
-                            let expression_type: u32 = |policies|::lower_type(
+                            let inner_type: u32 = |typed_syntax_side_table|::runtime_carrier(
+                                typed,
+                                |typed_syntax_side_table|::reference_carrier(@typed.pool, parameter_type)
+                            );
+                            let expression_type: u32 = |typed_syntax_side_table|::runtime_carrier(
                                 typed,
                                 |pb_root|::substituted_expr_type(resolved, typed, prepared, row, |typed_syntax_side_table|::expr_types_get(typed, slot))
-                            ).carrier;
+                            );
                             match |typed_syntax_side_table|::type_kind(@typed.pool, parameter_type) == |typed_syntax_side_table|::TY_KIND_REFERENCE
                                     && inner_type != |typed_syntax_side_table|::TYPE_NONE && inner_type == expression_type {
                                 true -> |lowered_program|::GuardSubject { local: local, field: 0u32, is_length: false },
@@ -948,11 +953,16 @@ machine try_strict_field_or_dyn_len_bound(
     let has_field: bool8 = lower_subject.field != 0u32 || upper_subject.field != 0u32;
     let has_widening: bool8 = (lo_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, lo_slot) in |exprs|::ExpressionNode::Cast)
         || (hi_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, hi_slot) in |exprs|::ExpressionNode::Cast);
+    let signed_carrier: bool8 = |typed_syntax_side_table|::type_data_a(@typed.pool, carrier) == 1u32;
+    let shape_ok: bool8 = match signed_carrier {
+        true -> has_field && !has_widening,
+        false -> has_field || has_widening
+    };
     let lo_ok: bool8 = lower_subject.local != 0u32 && !lower_subject.is_length && (lower_subject.field == 0u32 || lower_subject.field >= 65536u32
         || record_parameter_or_ref(program, typed, lower_subject));
     let hi_ok: bool8 = upper_subject.local != 0u32 && !upper_subject.is_length && (upper_subject.field == 0u32 || upper_subject.field >= 65536u32
         || record_parameter_or_ref(program, typed, upper_subject));
-    (has_field || has_widening) && lo_ok && hi_ok && retain_guard(
+    shape_ok && lo_ok && hi_ok && retain_guard(
         program,
         target,
         carrier,
@@ -1036,6 +1046,23 @@ public machine compound(
         |pb_root|::Target::Machine { postcondition,.. } -> postcondition,
         _ -> false
     };
+    let left_carrier: u32 = match test.left < typed.expr_types.length {
+        true -> |typed_syntax_side_table|::runtime_carrier(typed, |typed_syntax_side_table|::expr_types_get(typed, test.left)),
+        false -> |typed_syntax_side_table|::TYPE_NONE
+    };
+    let right_carrier: u32 = match test.right < typed.expr_types.length {
+        true -> |typed_syntax_side_table|::runtime_carrier(typed, |typed_syntax_side_table|::expr_types_get(typed, test.right)),
+        false -> |typed_syntax_side_table|::TYPE_NONE
+    };
+    let same_int_carrier: bool8 = left_carrier != |typed_syntax_side_table|::TYPE_NONE && left_carrier == right_carrier && |typed_syntax_side_table|::type_kind(
+        @typed.pool,
+        left_carrier
+    ) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_b(@typed.pool, left_carrier) > 0u32 && |typed_syntax_side_table|::type_data_b(
+        @typed.pool,
+        left_carrier
+    ) <= 64u32;
+    let carrier_unsigned: bool8 = same_int_carrier && |typed_syntax_side_table|::type_data_a(@typed.pool, left_carrier) == 0u32;
+    let carrier_signed: bool8 = same_int_carrier && |typed_syntax_side_table|::type_data_a(@typed.pool, left_carrier) == 1u32;
     let outcome: bool8 = match {
         !test.valid || comparison == 0 || test.left >= typed.expr_types.length || test.right >= typed.expr_types.length || !(target in |pb_root|::Target::Machine) ->
             false,
@@ -1051,9 +1078,9 @@ public machine compound(
         // The same shape on result must be proved at every normal exit.
         ordered && |typed_syntax_side_table|::expr_types_get(typed, lower_slot) == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::expr_types_get(typed, upper_slot) == |typed_syntax_side_table|::TYPE_U64 && lower_slot < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, lower_slot) != 0 && upper_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, upper_slot) in |exprs|::ExpressionNode::Member && is_post ->
             retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, lower_slot, upper_slot, false, true, false, program),
-        !ordered && (comparison == |lowered_program|::OP_LT || comparison == |lowered_program|::OP_GT) && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::expr_types_get(typed, test.right) && |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == 0 && |typed_syntax_side_table|::type_data_b(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) <= 64 && (match target { |pb_root|::Target::Machine { postcondition,.. } -> !postcondition, _ -> false }) && try_strict_field_or_dyn_len_bound(tables, resolved, typed, prepared, target, |typed_syntax_side_table|::expr_types_get(typed, test.left), comparison, test.left, test.right, program) ->
+        !ordered && strict_cmp && (carrier_unsigned || carrier_signed) && !is_post && try_strict_field_or_dyn_len_bound(tables, resolved, typed, prepared, target, left_carrier, comparison, test.left, test.right, program) ->
             true,
-        ordered && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::expr_types_get(typed, test.right) && |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == 0 && |typed_syntax_side_table|::type_data_b(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) <= 64 && (match target { |pb_root|::Target::Machine { postcondition,.. } -> !postcondition, _ -> false }) && try_ordered_widening_bound(tables, resolved, typed, prepared, target, |typed_syntax_side_table|::expr_types_get(typed, test.left), lower_slot, upper_slot, program) ->
+        ordered && carrier_unsigned && !is_post && try_ordered_widening_bound(tables, resolved, typed, prepared, target, left_carrier, lower_slot, upper_slot, program) ->
             true,
         ordered && |typed_syntax_side_table|::expr_types_get(typed, lower_slot) == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::expr_types_get(typed, upper_slot) == |typed_syntax_side_table|::TYPE_U64 && lower_slot < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, lower_slot) != 0 && upper_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, upper_slot) in |exprs|::ExpressionNode::Name -> {
             match target {
@@ -1089,7 +1116,7 @@ public machine compound(
                 }
             )
         },
-        ordered && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::expr_types_get(typed, test.right) && upper_slot < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, upper_slot) != 0 && |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == |typed_syntax_side_table|::TY_KIND_INT && (|typed_syntax_side_table|::type_data_a(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == 0 || (|typed_syntax_side_table|::type_data_a(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == 1 && (match target { |pb_root|::Target::Machine { postcondition,.. } -> !postcondition, _ -> false }))) && |typed_syntax_side_table|::type_data_b(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) <= 64 -> {
+        ordered && (carrier_unsigned || (carrier_signed && !is_post)) && upper_slot < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, upper_slot) != 0 -> {
             match target {
                 |pb_root|::Target::Machine { postcondition,.. } if postcondition && |typed_syntax_side_table|::expr_types_get(typed, lower_slot) == |typed_syntax_side_table|::TYPE_U64 && lower_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, lower_slot) in |exprs|::ExpressionNode::Name ->
                     retain_ensures_field_bound_param_mode(tables, resolved, typed, prepared, target, upper_slot, lower_slot, true, false, false, true, program),
@@ -1100,7 +1127,7 @@ public machine compound(
                     lower.local != 0 && endpoint.local != 0 && endpoint.path.field != 0 && retain_guard(
                         program,
                         target,
-                        |typed_syntax_side_table|::expr_types_get(typed, test.left),
+                        left_carrier,
                         |lowered_program|::ScalarGuard::Ordered {
                             lower: lower,
                             upper: |lowered_program|::GuardSubject { local: endpoint.local, field: endpoint.path.field, .. },
@@ -1114,7 +1141,7 @@ public machine compound(
                     lower.local != 0 && upper.local != 0 && upper.field != 0 && retain_guard(
                         program,
                         target,
-                        |typed_syntax_side_table|::expr_types_get(typed, test.left),
+                        left_carrier,
                         |lowered_program|::ScalarGuard::Ordered { lower: lower, upper: upper, upper_prefix: 0 }
                     )
                 }
@@ -3823,23 +3850,37 @@ public machine retain_linear_relation(
     let is_ge: bool8 = test.operator in |exprs|::BinaryOperator::GreaterOrEqual;
     let is_lt: bool8 = test.operator in |exprs|::BinaryOperator::Less;
     let is_gt: bool8 = test.operator in |exprs|::BinaryOperator::Greater;
-    let left_type: u32 = match test.left < typed.expr_types.length {
-        true -> |typed_syntax_side_table|::runtime_carrier(typed, |typed_syntax_side_table|::expr_types_get(typed, test.left)),
+    let left_raw_type: u32 = match test.left < typed.expr_types.length {
+        true -> |typed_syntax_side_table|::expr_types_get(typed, test.left),
         false -> |typed_syntax_side_table|::TYPE_NONE
     };
-    let right_type: u32 = match test.right < typed.expr_types.length {
-        true -> |typed_syntax_side_table|::runtime_carrier(typed, |typed_syntax_side_table|::expr_types_get(typed, test.right)),
+    let right_raw_type: u32 = match test.right < typed.expr_types.length {
+        true -> |typed_syntax_side_table|::expr_types_get(typed, test.right),
         false -> |typed_syntax_side_table|::TYPE_NONE
     };
-    let left_uint: bool8 = |typed_syntax_side_table|::type_kind(@typed.pool, left_type) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(
+    let left_type: u32 = |typed_syntax_side_table|::runtime_carrier(typed, left_raw_type);
+    let right_type: u32 = |typed_syntax_side_table|::runtime_carrier(typed, right_raw_type);
+    let left_int: bool8 = |typed_syntax_side_table|::type_kind(@typed.pool, left_type) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(
         @typed.pool,
         left_type
-    ) == 0u32 && |typed_syntax_side_table|::type_data_b(@typed.pool, left_type) > 0u32 && |typed_syntax_side_table|::type_data_b(@typed.pool, left_type) <= 64u32;
-    let right_uint: bool8 = |typed_syntax_side_table|::type_kind(@typed.pool, right_type) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(
+    ) <= 1u32 && |typed_syntax_side_table|::type_data_b(@typed.pool, left_type) > 0u32 && |typed_syntax_side_table|::type_data_b(@typed.pool, left_type) <= 64u32;
+    let right_int: bool8 = |typed_syntax_side_table|::type_kind(@typed.pool, right_type) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(
         @typed.pool,
         right_type
-    ) == 0u32 && |typed_syntax_side_table|::type_data_b(@typed.pool, right_type) > 0u32 && |typed_syntax_side_table|::type_data_b(@typed.pool, right_type) <= 64u32;
+    ) <= 1u32 && |typed_syntax_side_table|::type_data_b(@typed.pool, right_type) > 0u32 && |typed_syntax_side_table|::type_data_b(@typed.pool, right_type) <= 64u32;
+    let left_uint: bool8 = left_int && |typed_syntax_side_table|::type_data_a(@typed.pool, left_type) == 0u32;
+    let right_uint: bool8 = right_int && |typed_syntax_side_table|::type_data_a(@typed.pool, right_type) == 0u32;
+    let left_bin: bool8 = test.left < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, test.left) in |exprs|::ExpressionNode::Binary;
+    let right_bin: bool8 = test.right < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, test.right) in |exprs|::ExpressionNode::Binary;
+    let field_eq_carrier: u32 = match !left_bin && !right_bin && is_eq && left_int && right_int && left_type == right_type {
+        true -> left_type,
+        false -> |typed_syntax_side_table|::TYPE_NONE
+    };
+    let arith_policy_wrapped: bool8 = (left_bin && |typed_syntax_side_table|::type_kind(@typed.pool, left_raw_type) == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER)
+        || (right_bin && |typed_syntax_side_table|::type_kind(@typed.pool, right_raw_type) == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER);
     let carrier: u32 = match {
+        field_eq_carrier != |typed_syntax_side_table|::TYPE_NONE -> field_eq_carrier,
+        arith_policy_wrapped -> |typed_syntax_side_table|::TYPE_NONE,
         left_uint && right_uint && left_type == right_type -> left_type,
         left_uint && !right_uint -> left_type,
         !left_uint && right_uint -> right_type,
@@ -3847,17 +3888,17 @@ public machine retain_linear_relation(
     };
     let left_nat: i128 = linear_const(tables, typed, prepared, test.left);
     let right_nat: i128 = linear_const(tables, typed, prepared, test.right);
-    let left_ok: bool8 = (left_uint && left_type == carrier) || (left_nat >= 0i128 && left_nat <= 18446744073709551615i128);
-    let right_ok: bool8 = (right_uint && right_type == carrier) || (right_nat >= 0i128 && right_nat <= 18446744073709551615i128);
+    let left_ok: bool8 = field_eq_carrier != |typed_syntax_side_table|::TYPE_NONE || (left_uint && left_type == carrier) || (left_nat >= 0i128
+        && left_nat <= 18446744073709551615i128);
+    let right_ok: bool8 = field_eq_carrier != |typed_syntax_side_table|::TYPE_NONE || (right_uint && right_type == carrier) || (right_nat >= 0i128
+        && right_nat <= 18446744073709551615i128);
     let outcome: bool8 = match !is_requires || !test.valid || (!is_eq && !is_le && !is_ge && !is_lt && !is_gt) || carrier == |typed_syntax_side_table|::TYPE_NONE
             || !left_ok || !right_ok {
         true -> false,
         false -> {
-            let left_bin: bool8 = test.left < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, test.left) in |exprs|::ExpressionNode::Binary;
-            let right_bin: bool8 = test.right < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, test.right) in |exprs|::ExpressionNode::Binary;
             match !left_bin && !right_bin {
                 true ->
-                    match is_eq && left_uint && right_uint && left_type == carrier && right_type == carrier {
+                    match is_eq && left_int && right_int && left_type == carrier && right_type == carrier {
                         false -> false,
                         true -> {
                             let ls: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, test.left);
@@ -3980,7 +4021,7 @@ public machine retain_linear_relation(
                         }
                     },
                     false -> {
-                        let local_type: u32 = local_slot.type_id as u32;
+                        let local_type: u32 = |typed_syntax_side_table|::runtime_carrier(typed, local_slot.type_id as u32);
                         let local_uint_widens: bool8 = carrier == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::type_kind(
                             @typed.pool,
                             local_type
