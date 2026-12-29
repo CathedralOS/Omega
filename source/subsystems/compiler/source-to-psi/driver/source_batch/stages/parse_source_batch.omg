@@ -16,19 +16,6 @@ public data BatchResult = |scalar_batch|::BatchResult;
 // The caller retains the byte pool and owns the packed output arena. Only
 // Complete publishes a prefix. All selected files participate, including files
 // whose bodies are not part of a Build subject request.
-public machine parse_selected(
-    files: @[|custody|::SourceFile],
-    bytes: @[u8],
-    selection: @|sources|::SourceSelection,
-    first_page: u32,
-    pages: @mutable ParsedSource
-) -> BatchResult
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    parse_selected_slices(files, bytes, selection.kind, @selection.flags[..], selection.flag_len, first_page, pages)
-}
-
 public machine parse_selected_slices(
     files: @[|custody|::SourceFile],
     bytes: @[u8],

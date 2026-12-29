@@ -61,7 +61,7 @@ public machine test_logical_name_grows_with_path_components()
     mutable entry: |custody|::SourceFile = file(0, 0, source.length);
     entry.path = |custody|::TextSpan { start: 12, len: 8202 };
     let files: [|custody|::SourceFile; 1] = [entry];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     let imports: [|sources|::SourceImportBinding; 0] = [];
     mutable bindings: [|resolve_batch|::ResolvedPage; 0] = [];
     mutable first: |resolve_batch|::ResolvedPage;
@@ -86,7 +86,7 @@ public machine test_logical_name_grows_with_path_components()
                         },
                         |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols } -> {
                             mutable resolved: |side|::ResolvedSyntaxSideTable = move symbols;
-                            check(|batch|::parse_selected(@files[..], @bytes[..], @all, 5u32, @mutable pages) in |batch|::BatchResult::Complete);
+                            check(|batch|::parse_selected_slices(@files[..], @bytes[..], |sources|::SEL_ALL, @no_flags[..], 0u64, 5u32, @mutable pages) in |batch|::BatchResult::Complete);
                             check(|packed|::read(|packed|::view(@pages), 0, @mutable parsed));
                             check(|resolve_batch|::resolve_imported_with_entry(
                                 source,
@@ -188,9 +188,7 @@ public machine test_build_entry_sees_later_declaration_without_aliasing_slots()
 {
     let bytes: @[u8] = "/*machine build(builder: @mutable BuildPlan) {}public data BuildPlan = u64;";
     let files: [|custody|::SourceFile; 3] = [file(0, 0, 2), file(1, 2, 45), file(2, 47, 28)];
-    mutable selection: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_EXPLICIT, flag_len: 3, .. };
-    selection.flags[1] = true;
-    selection.flags[2] = true;
+    let selection_flags: [bool8; 3] = [false, true, true];
     match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
             crash Trap;
@@ -211,7 +209,7 @@ public machine test_build_entry_sees_later_declaration_without_aliasing_slots()
                         },
                         |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                             mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                            check(|batch|::parse_selected(@files[..], bytes, @selection, 9u32, @mutable pages) in |batch|::BatchResult::Complete);
+                            check(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_EXPLICIT, @selection_flags[..], 3u64, 9u32, @mutable pages) in |batch|::BatchResult::Complete);
                             check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
                             check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
                             let plan: u32 = |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 0);
@@ -308,7 +306,7 @@ public machine test_duplicate_roots_and_invalid_module_pages()
 {
     let bytes: @[u8] = "data A = Later;data A = u32;";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 15), file(1, 15, 13)];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
             crash Trap;
@@ -322,7 +320,7 @@ public machine test_duplicate_roots_and_invalid_module_pages()
                 },
                 |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                     mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
+                    check(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
                     // Duplicate declarations are detected during indexing before resolving Later.
                     match |resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) {
                         |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
@@ -363,7 +361,7 @@ public machine test_named_constraint_uses_its_carrier_across_pages()
 {
     let bytes: @[u8] = "data Plan { seal: Seal in Issued; }data Seal {} data Other {} domain Other::Issued; domain Seal::Issued;";
     mutable files: [|custody|::SourceFile; 2] = [file(0, 0, 35), file(1, 35, 69)];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
             crash Trap;
@@ -377,7 +375,7 @@ public machine test_named_constraint_uses_its_carrier_across_pages()
                 },
                 |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                     mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                    check(|batch|::parse_selected(@files[..], bytes, @all, 3u32, @mutable pages) in |batch|::BatchResult::Complete);
+                    check(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 3u32, @mutable pages) in |batch|::BatchResult::Complete);
                     check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
                     check(symbols.domain_count == 2);
                     check(|resolve_batch|::symbol_at(@symbols, bindings[0].type_syms, 0) == |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 0));
@@ -385,7 +383,7 @@ public machine test_named_constraint_uses_its_carrier_across_pages()
                     // Keep Other::Issued visible while removing Seal::Issued. The bare
                     // constraint must still fail at the original spelling in the first file.
                     files[1] = file(1, 35, 48);
-                    check(|batch|::parse_selected(@files[..], bytes, @all, 3u32, @mutable pages) in |batch|::BatchResult::Complete);
+                    check(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 3u32, @mutable pages) in |batch|::BatchResult::Complete);
                     match |resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) {
                         |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
                             check(source_id == 0);
@@ -929,7 +927,7 @@ public machine test_measure_components_and_signature_across_pages()
 {
     let bytes: @[u8] = "measure Counter::Rank(subject: Counter) -> i32 { 0 }data Counter { value: i32; } measure Counter::Order lexicographic { value, inner.remaining, Slice::Length }";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 52), file(1, 52, 107)];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
             crash Trap;
@@ -943,7 +941,7 @@ public machine test_measure_components_and_signature_across_pages()
                 },
                 |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                     mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
+                    check(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
                     check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
                     check(|resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0) != 0);
                     check(|resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 1) != 0);
@@ -1114,7 +1112,7 @@ public machine test_ranking_calls_bind_later_pages_without_aliasing_parameters()
 {
     let bytes: @[u8] = "machine walk(n: u64) terminates by (n, size(n)) {}machine size(n: u64) -> u64 terminates by n { n }";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 50), file(1, 50, 49)];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
             crash Trap;
@@ -1128,7 +1126,7 @@ public machine test_ranking_calls_bind_later_pages_without_aliasing_parameters()
                 },
                 |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                     mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages) in |batch|::BatchResult::Complete);
+                    check(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 5u32, @mutable pages) in |batch|::BatchResult::Complete);
                     check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
                     let name: u32 = |side|::lookup_name_id(@symbols.names, "n");
                     let first: u32 = |side|::lookup_lexical(@symbols, |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0), name, |side|::NS_VALUE);
@@ -1322,7 +1320,7 @@ public machine test_boundary_member_uses_follow_resolved_identity_across_pages()
         file(0, 0, entry.length),
         file(1, entry.length, bytes.length -| entry.length)
     ];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
     match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
@@ -1345,7 +1343,7 @@ public machine test_boundary_member_uses_follow_resolved_identity_across_pages()
                         },
                         |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                             mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                            check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
+                            check(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 7, @mutable pages) in |batch|::BatchResult::Complete);
                             check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
                             check(|resolve_batch|::resolve_imported_with_entry(
                                 entry,
@@ -1397,7 +1395,7 @@ public machine test_private_roots_select_declarations_without_import_aliases()
 {
     let bytes: @[u8] = "machine start() {}public boundary trait TimeHost {}machine unrelated() {}";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 18), file(1, 18, 55)];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     let imports: [|sources|::SourceImportBinding; 0] = [];
     match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
@@ -1420,7 +1418,7 @@ public machine test_private_roots_select_declarations_without_import_aliases()
                         },
                         |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                             mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                            check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
+                            check(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 7, @mutable pages) in |batch|::BatchResult::Complete);
                             check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
                             check(|resolve_batch|::resolve_imported_with_entry(
                                 @bytes[..18],
@@ -1508,7 +1506,7 @@ public machine test_ranking_views_use_only_visible_imported_declarations()
 {
     let bytes: @[u8] = "use order.omg as ord; machine walk(n: u64) terminates by n -> |ord|::Counter :: Rank {} machine other(n: u64) terminates by n -> |ord|::Visible {} machine hidden(n: u64) terminates by n -> |ord|::Absent {} machine Absent() {}measure Counter::Rank(n: u64) -> u64 { n } public machine Visible() {}";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 225), file(1, 225, 70)];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
     match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
@@ -1531,7 +1529,7 @@ public machine test_ranking_views_use_only_visible_imported_declarations()
                         },
                         |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                             mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                            check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
+                            check(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 7, @mutable pages) in |batch|::BatchResult::Complete);
                             check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
                             check(|resolve_batch|::resolve_imported_with_entry(
                                 @bytes[..225],
@@ -1735,7 +1733,7 @@ public machine test_bind_parsed_imports_and_cross_file_conformance_and_domain_me
             ..
         }
     ];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
             crash Trap;
@@ -1749,7 +1747,7 @@ public machine test_bind_parsed_imports_and_cross_file_conformance_and_domain_me
                 },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
                     mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-                    check(|batch|::parse_selected(@files[..], bytes, @all, 7u32, @mutable pages) in |batch|::BatchResult::Complete);
+                    check(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 7u32, @mutable pages) in |batch|::BatchResult::Complete);
                     check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
 
                     // Positive: `bind_parsed_imports` matches `use helper.omg as helper;` to `pages[1]` and resolves `|helper|::read()`.
@@ -1808,7 +1806,15 @@ public machine test_bind_parsed_imports_and_cross_file_conformance_and_domain_me
                                         },
                                         |syntax|::ParsedTextCreateOutcome::Ok { parsed as missing_pages_entry_init } -> {
                                             mutable missing_pages_entry: |syntax|::ParsedText = move missing_pages_entry_init;
-                                            check(|batch|::parse_selected(@missing_files[..], missing_source, @all, 9u32, @mutable missing_pages) in |batch|::BatchResult::Complete);
+                                            check(|batch|::parse_selected_slices(
+                                                @missing_files[..],
+                                                missing_source,
+                                                |sources|::SEL_ALL,
+                                                @no_flags[..],
+                                                0u64,
+                                                9u32,
+                                                @mutable missing_pages
+                                            ) in |batch|::BatchResult::Complete);
                                             check(|packed|::read(|packed|::view(@missing_pages), 0, @mutable missing_pages_entry));
                                             match |resolve_batch|::bind_parsed_imports(
                                                     missing_source,
@@ -1916,7 +1922,7 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
             ..
         }
     ];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
             crash Trap;
@@ -1930,7 +1936,7 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
                 },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
                     mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-                    check(|batch|::parse_selected(@files[..], bytes, @all, 11u32, @mutable pages) in |batch|::BatchResult::Complete);
+                    check(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 11u32, @mutable pages) in |batch|::BatchResult::Complete);
                     check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
 
                     // Positive: binds explicit `as h`, `{omega}/language/core/numeric/numeric_policy.omg`,
@@ -2112,7 +2118,15 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
                                         },
                                         |syntax|::ParsedTextCreateOutcome::Ok { parsed as d_pages_entry_init } -> {
                                             mutable d_pages_entry: |syntax|::ParsedText = move d_pages_entry_init;
-                                            check(|batch|::parse_selected(@d_files[..], disambig_bytes, @all, 13u32, @mutable d_pages) in |batch|::BatchResult::Complete);
+                                            check(|batch|::parse_selected_slices(
+                                                @d_files[..],
+                                                disambig_bytes,
+                                                |sources|::SEL_ALL,
+                                                @no_flags[..],
+                                                0u64,
+                                                13u32,
+                                                @mutable d_pages
+                                            ) in |batch|::BatchResult::Complete);
                                             check(|packed|::read(|packed|::view(@d_pages), 0, @mutable d_pages_entry));
                                             match |resolve_batch|::bind_all_parsed_imports_from_entry(
                                                     d_entry_src,
@@ -2191,7 +2205,7 @@ public machine test_resolve_selected_package_pages()
     files[0].package_root = |custody|::TextSpan { start: 0, len: 3 };
     files[1].path = |custody|::TextSpan { start: 12, len: 14 };
     files[1].package_root = |custody|::TextSpan { start: 12, len: 4 };
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
             crash Trap;
@@ -2212,7 +2226,7 @@ public machine test_resolve_selected_package_pages()
                         },
                         |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                             mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                            check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
+                            check(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
                             check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
                             check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
                             check(bindings[1].module_scope > |side|::ROOT_SYMBOL);
@@ -2241,7 +2255,7 @@ public machine test_resolve_selected_package_pages()
                             // Drop only the public modifier. Neither the local declaration nor a
                             // previous successful resolution can satisfy the qualified reference.
                             files[1].source = |custody|::TextSpan { start: start + entry.length + 7, len: 12 };
-                            check(|batch|::parse_selected(@files[..], bytes, @all, 3u32, @mutable pages) in |batch|::BatchResult::Complete);
+                            check(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 3u32, @mutable pages) in |batch|::BatchResult::Complete);
                             check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
                             match |resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) {
                                 |resolve_batch|::ModuleResult::Refused { source_id, refusal } ->
@@ -2279,7 +2293,7 @@ machine package_case(
     files[0].package_root = |custody|::TextSpan { start: 0, len: 3 };
     files[1].path = |custody|::TextSpan { start: 12, len: 14 };
     files[1].package_root = |custody|::TextSpan { start: 12, len: 4 };
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
             crash Trap;
@@ -2293,7 +2307,7 @@ machine package_case(
                 },
                 |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                     mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
+                    check(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 1u32, @mutable pages) in |batch|::BatchResult::Complete);
                     match |resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) {
                         |resolve_batch|::ModuleResult::Complete -> check(expected == 0),
                         |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> check(expected != 0 && source_id == 0 && refusal.kind == expected),
@@ -2548,7 +2562,7 @@ public machine test_aliases_are_local_across_large_import_batches()
         file(1, 0, bytes.length),
         file(2, 0, 0)
     ];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
             crash Trap;
@@ -2570,7 +2584,7 @@ public machine test_aliases_are_local_across_large_import_batches()
                         },
                         |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                             mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                            check(|batch|::parse_selected(@files[..], @bytes[..], @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
+                            check(|batch|::parse_selected_slices(@files[..], @bytes[..], |sources|::SEL_ALL, @no_flags[..], 0u64, 7, @mutable pages) in |batch|::BatchResult::Complete);
                             check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
                             check(|resolve_batch|::resolve_imported_with_entry(
                                 @bytes[..],
@@ -2681,10 +2695,7 @@ public machine test_sparse_import_targets_keep_distinct_scopes()
         file(4, 0, 0),
         file(5, 0, 0)
     ];
-    mutable selection: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_EXPLICIT, flag_len: 6, .. };
-    selection.flags[0] = true;
-    selection.flags[1] = true;
-    selection.flags[5] = true;
+    let selection_flags: [bool8; 6] = [true, true, false, false, false, true];
     match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
             crash Trap;
@@ -2706,7 +2717,7 @@ public machine test_sparse_import_targets_keep_distinct_scopes()
                         },
                         |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                             mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                            check(|batch|::parse_selected(@files[..], bytes, @selection, 7, @mutable pages) in |batch|::BatchResult::Complete);
+                            check(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_EXPLICIT, @selection_flags[..], 6u64, 7, @mutable pages) in |batch|::BatchResult::Complete);
                             check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
                             mutable imports: [|sources|::SourceImportBinding; 2] = [
                                 |sources|::SourceImportBinding {
@@ -2811,7 +2822,6 @@ public machine test_deferred_nested_machines_and_multipage_completion()
             ..
         }
     ];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 2] = [
         |sources|::SourceImportBinding {
             importer_source_id: 0,
@@ -2830,7 +2840,7 @@ public machine test_deferred_nested_machines_and_multipage_completion()
         },
         |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
             mutable pages: |packed|::Block = move pages_init;
-            run_nested_case(entry_src, bytes, @files[..], @all, @imports[..], @mutable pages);
+            run_nested_case(entry_src, bytes, @files[..], @imports[..], @mutable pages);
             |packed|::block_release(move pages);
         }
     };
@@ -2839,7 +2849,6 @@ public machine test_deferred_nested_machines_and_multipage_completion()
         entry_src: @[u8],
         bytes: @[u8],
         files: @[|custody|::SourceFile],
-        all: @|sources|::SourceSelection,
         imports: @[|sources|::SourceImportBinding],
         pages: @mutable |packed|::Block
     )
@@ -2861,7 +2870,8 @@ public machine test_deferred_nested_machines_and_multipage_completion()
                     },
                     |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                         mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                        check(|batch|::parse_selected(files, bytes, all, 7, pages) in |batch|::BatchResult::Complete);
+                        let no_flags: [bool8; 0] = [];
+                        check(|batch|::parse_selected_slices(files, bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 7, pages) in |batch|::BatchResult::Complete);
                         check(|packed|::read(|packed|::view(pages), 0, @mutable pages_entry));
                         check(|resolve_batch|::resolve_imported_with_entry(
                             entry_src,
@@ -2999,7 +3009,6 @@ public machine test_deferral_gate_fails_closed_for_verify_floor_only_and_unverif
             ..
         }
     ];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
     match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
@@ -3007,7 +3016,7 @@ public machine test_deferral_gate_fails_closed_for_verify_floor_only_and_unverif
         },
         |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
             mutable pages: |packed|::Block = move pages_init;
-            run_gate_case(bytes, @files[..], @all, @imports[..], verified, with_verify, with_floor, unverified, @mutable pages);
+            run_gate_case(bytes, @files[..], @imports[..], verified, with_verify, with_floor, unverified, @mutable pages);
             |packed|::block_release(move pages);
         }
     };
@@ -3015,7 +3024,6 @@ public machine test_deferral_gate_fails_closed_for_verify_floor_only_and_unverif
     machine run_gate_case(
         bytes: @[u8],
         files: @[|custody|::SourceFile],
-        all: @|sources|::SourceSelection,
         imports: @[|sources|::SourceImportBinding],
         verified: |sources|::DeferralGate,
         with_verify: |sources|::DeferralGate,
@@ -3041,7 +3049,8 @@ public machine test_deferral_gate_fails_closed_for_verify_floor_only_and_unverif
                     },
                     |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
                         mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-                        check(|batch|::parse_selected(files, bytes, all, 7, pages) in |batch|::BatchResult::Complete);
+                        let no_flags: [bool8; 0] = [];
+                        check(|batch|::parse_selected_slices(files, bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 7, pages) in |batch|::BatchResult::Complete);
                         check(|packed|::read(|packed|::view(pages), 0, @mutable pages_entry));
                         let roots: |sources|::SourceRoots = |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Installed, .. };
                         // Positive: verified stdlib defers unused_bad().

@@ -5,7 +5,6 @@ for the result attached to a syntax node. The [resolution stage](../../pipeline/
 builds the table. [Typing](../typed-trees/README.md) consumes it.
 
 - Start with [source inputs](source_inputs/source_inputs.omg) to see what the resolver reads.
-- Follow a name through [lexical lookup](lookup_and_source_queries/lexical_lookup.omg) and [declaration selection](declarations/declaration_selection.omg).
-- Check [symbol table updates](lookup_and_source_queries/symbol_table_mutation.omg) to see how the result is recorded.
+- Follow a name through [lexical lookup](lookup_and_source_queries/lexical_lookup.omg) and [declaration selection](declarations/selections/declaration_selection.omg).
 
 [Source representations](../README.md) · [Rust resolved trees](../../../../../../source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol_resolved_trees.rs)

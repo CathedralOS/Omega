@@ -254,18 +254,11 @@ public machine decl_id_primitive_projections_and_sizes()
         && from_u64.found && from_u64.prim.int_width == 64u16 && !from_au64.found && !from_au128.found && !from_slice.found && sel_ok);
 }
 
-// 1:1 port of `FixedCoreDeclaration`, `BuiltinType`, `BuiltinTypeMember`, and `symbol::name::tests`
+// 1:1 port of `FixedCoreDeclaration`, `BuiltinTypeMember`, and `symbol::name::tests`
 public machine decl_id_core_decls_and_retained_symbol_names()
     satisfies DeclIdTests::run
     crashes? Trap
 {
-    // BuiltinType UInt/Int ordinals couple directly to BuiltinTypeAtom roster.
-    let bt_u: u8 = |builtin|::builtin_type_from_name("UInt");
-    let bt_i: u8 = |builtin|::builtin_type_from_name("Int");
-    let bt_bad: u8 = |builtin|::builtin_type_from_name("u64");
-    let unsigned_ordinal: |builtin|::OrdinalResult = |builtin|::builtin_type_ordinal(bt_u);
-    let signed_ordinal: |builtin|::OrdinalResult = |builtin|::builtin_type_ordinal(bt_i);
-
     // FixedCoreDeclaration roundtrips.
     let core_ok: bool8 = |builtin|::core_decl_from_foundation_member("Level") == |builtin|::CORE_LEVEL && |builtin|::core_decl_from_foundation_member("Type") == |builtin|::CORE_TYPE
         && |builtin|::core_decl_from_foundation_member("Strict") == |builtin|::CORE_STRICT && |builtin|::core_decl_from_foundation_member("Squash") == |builtin|::CORE_SQUASH
@@ -292,19 +285,14 @@ public machine decl_id_core_decls_and_retained_symbol_names()
 
     let symbol_def: |symbol|::Symbol = |symbol|::symbol_default();
 
-    require_true(bt_u == |builtin|::BUILTIN_TYPE_UINT && bt_i == |builtin|::BUILTIN_TYPE_INT && bt_bad == |builtin|::BUILTIN_TYPE_NONE && unsigned_ordinal.found
-        && unsigned_ordinal.ordinal == 15u64 && signed_ordinal.found && signed_ordinal.ordinal == 16u64 && core_ok && |symbol|::symbol_name_eq(
-        n_slice1,
-        @src1_buffer[..],
+    require_true(core_ok && |symbol|::symbol_name_eq(n_slice1, @src1_buffer[..], n_owned, @owned_buffer[..]) && |symbol|::symbol_name_eq(
+        n_slice2,
+        @src2_buffer[..],
         n_owned,
         @owned_buffer[..]
-    ) && |symbol|::symbol_name_eq(n_slice2, @src2_buffer[..], n_owned, @owned_buffer[..]) && !|symbol|::symbol_name_eq(
-        n_diff,
-        @wrong_buffer[..],
-        n_owned,
-        @owned_buffer[..]
-    ) && |symbol|::symbol_name_has_spelling(n_owned) && |symbol|::symbol_name_has_source_span(n_owned) && !|symbol|::symbol_name_has_spelling(|symbol|::symbol_name_source(source_span))
-        && !|symbol|::symbol_handle_is_valid(symbol_def.parent) && symbol_def.kind == |symbol|::SYM_UNKNOWN);
+    ) && !|symbol|::symbol_name_eq(n_diff, @wrong_buffer[..], n_owned, @owned_buffer[..]) && |symbol|::symbol_name_has_spelling(n_owned) && |symbol|::symbol_name_has_source_span(n_owned)
+        && !|symbol|::symbol_name_has_spelling(|symbol|::symbol_name_source(source_span)) && !|symbol|::symbol_handle_is_valid(symbol_def.parent)
+        && symbol_def.kind == |symbol|::SYM_UNKNOWN);
 }
 
 // 1:1 port of `fnv_table.rs::tests` (insert/overwrite/zero-reject, 70%-load growth, O(dirty) reset)

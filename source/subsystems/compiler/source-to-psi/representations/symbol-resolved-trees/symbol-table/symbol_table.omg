@@ -4,84 +4,16 @@
 // - `resolved_syntax_side_table.omg` — frozen syntax-tree side-table for resolved symbols and declarations
 // - `source_selection.omg`           — source root and package selection records
 // - `imported_interfaces.omg`        — imported package interface records
+// - `boundary_primitives.omg`        — bundled core boundary primitive bindings
 // - `storage.omg`                    — symbol storage arena and table carriers
-// - `tables/`                        — internal indexing and row storage (`indices`, `module_path_and_scope_index`, `owner_rows`, `source_tables`)
 // - `tests/`                         — package test groups
 
 use {compiler_foundation}/language-core/build_ops.omg;
-use tables/indices.omg;
-use tables/module_path_and_scope_index.omg as mpsi;
-use tables/owner_rows.omg;
 use resolved_syntax_side_table.omg as side;
 use source_selection.omg as ssel;
-use tables/source_tables.omg;
 use storage.omg as stor;
 
-// 1. indices.omg
-public machine symt_mcr_from_members_into(
-    pairs: @mutable [|indices|::ModuleMemberPair],
-    count: u64,
-    modules_out: @mutable [|indices|::ModuleRun],
-    children_out: @mutable [|owner_rows|::OwnerKey],
-    sort_scratch: @mutable [|indices|::ModuleMemberPair]
-) -> |indices|::ModuleChildRosterCounts
-    ensures result.module_len <= modules_out.length && result.child_len <= children_out.length
-{
-    |indices|::mcr_from_members_into(pairs, count, modules_out, children_out, sort_scratch)
-}
-
-public machine symt_mcr_members_range_slice(
-    modules: @[|indices|::ModuleRun],
-    module_len: u64,
-    module_key: |owner_rows|::OwnerKey
-) -> |owner_rows|::OwnerRange {
-    |indices|::mcr_members_range_slice(modules, module_len, module_key)
-}
-
-public machine symt_select_file_import_target(
-    files: @[|indices|::ImportCandidateFile],
-    file_len: u64,
-    owner_kind: u8,
-    target_package_id: u64,
-    importer_scope: u8,
-    relative_name_hash: u64
-) -> |indices|::ImportSelectResult {
-    |indices|::select_file_import_target(files, file_len, owner_kind, target_package_id, importer_scope, relative_name_hash)
-}
-
-// 2. module_path_and_scope_index.omg
-public machine symt_symbol_handles_equal(
-    left_symbol: |mpsi|::SymbolHandle,
-    right_symbol: |mpsi|::SymbolHandle
-) -> bool8 {
-    |mpsi|::symbol_handles_equal(left_symbol, right_symbol)
-}
-
-// 3. owner_rows.omg
-public machine symt_owner_key_eq(
-    left: |owner_rows|::OwnerKey,
-    right: |owner_rows|::OwnerKey
-) -> bool8 {
-    |owner_rows|::owner_key_eq(left, right)
-}
-
-public machine symt_osr_push_slice(
-    rows: @mutable [|owner_rows|::OwnedEntry],
-    length: u64,
-    entry: |owner_rows|::OwnedEntry
-) -> |owner_rows|::OsrPushSliceResult {
-    |owner_rows|::osr_push_slice(rows, length, entry)
-}
-
-public machine symt_osr_positions_owned_by_slice(
-    rows: @[|owner_rows|::OwnedEntry],
-    length: u64,
-    owner: |owner_rows|::OwnerKey
-) -> |owner_rows|::OwnerRange {
-    |owner_rows|::osr_positions_owned_by_slice(rows, length, owner)
-}
-
-// 4. source_selection.omg
+// 1. source_selection.omg
 public machine symt_source_selection_includes(
     sel: @|ssel|::SourceSelection,
     source_id: u32
@@ -138,64 +70,7 @@ public machine symt_build_selected_toolchain_identities_slices(
     |ssel|::build_selected_toolchain_identities_slices(files, file_len, selection_kind, flags, flag_len, out_entries)
 }
 
-// 5. source_tables.omg
-public machine symt_sdt_slice_init_default(
-    spans: @mutable [|source_tables|::DomainNameSpan],
-    byte_pool: @mutable [u8]
-) -> |source_tables|::SdtSliceInitResult {
-    |source_tables|::sdt_slice_init_default(spans, byte_pool)
-}
-
-public machine symt_sdt_slice_intern(
-    spans: @mutable [|source_tables|::DomainNameSpan],
-    domain_count: u64,
-    byte_pool: @mutable [u8],
-    byte_len: u64,
-    name: @[u8]
-) -> |source_tables|::SdtSliceInternResult {
-    |source_tables|::sdt_slice_intern(spans, domain_count, byte_pool, byte_len, name)
-}
-
-public machine symt_service_slice_normalize_into(
-    raw: @[u32],
-    out: @mutable [u32]
-) -> |source_tables|::ServiceSliceNormResult {
-    |source_tables|::service_slice_normalize_into(raw, out)
-}
-
-public machine symt_srr_slice_intern_concrete(
-    rows: @mutable [|source_tables|::ServiceReachRowSpan],
-    row_count: u64,
-    service_pool: @mutable [u32],
-    service_len: u64,
-    raw_services: @[u32],
-    norm_scratch: @mutable [u32]
-) -> |source_tables|::SrrSliceInternResult {
-    |source_tables|::srr_slice_intern_concrete(rows, row_count, service_pool, service_len, raw_services, norm_scratch)
-}
-
-public machine symt_srr_slice_intern_abstract(
-    rows: @mutable [|source_tables|::ServiceReachRowSpan],
-    row_count: u64,
-    service_len: u64,
-    bound: u32
-) -> |source_tables|::SrrSliceInternResult {
-    |source_tables|::srr_slice_intern_abstract(rows, row_count, service_len, bound)
-}
-
-public machine symt_srr_slice_resolve_services(
-    rows: @[|source_tables|::ServiceReachRowSpan],
-    row_count: u64,
-    service_pool: @[u32],
-    service_len: u64,
-    row_id: u32,
-    visited: @mutable [bool8],
-    out_services: @mutable [u32]
-) -> |source_tables|::SrrSliceResolveResult {
-    |source_tables|::srr_slice_resolve_services(rows, row_count, service_pool, service_len, row_id, visited, out_services)
-}
-
-// 6. storage.omg
+// 2. storage.omg
 public machine symt_sym_handle_invalid(
 ) -> |stor|::SymbolHandle {
     |stor|::sym_handle_invalid()
@@ -259,7 +134,7 @@ public machine symt_has_lexical_inheritance_path(
     |stor|::has_lexical_inheritance_path(symbols, generation, owner, declared_owner)
 }
 
-// 7. resolved_syntax_side_table.omg
+// 3. resolved_syntax_side_table.omg
 public machine symt_call_route_is_selection(
     route: |side|::CallRoute
 ) -> bool8 {
