@@ -15,7 +15,7 @@ use std::ops::{Index, IndexMut};
 use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone, Default)]
-pub struct SelectedBlocks(Vec<Arc<BlockEntry>>);
+pub struct SelectedBlocks(Vec<Arc<BlockEntry>>, OnceLock<crate::FunctionOptFlags>);
 
 impl PartialEq for SelectedBlocks {
     fn eq(&self, other: &Self) -> bool {
@@ -937,6 +937,29 @@ fn block_of(entry: &Arc<BlockEntry>) -> &SelectedBlock {
 }
 
 impl SelectedBlocks {
+    /// Classify the emitted blocks while moving them into shared storage.
+    pub fn from_emission(blocks: impl ExactSizeIterator<Item = SelectedBlock>) -> Self {
+        let mut flags = crate::FunctionOptFlags::default();
+        let multi = blocks.len() > 1;
+        let entries = blocks
+            .map(|block| {
+                flags.include(&block, multi);
+                BlockEntry::new(block)
+            })
+            .collect();
+        Self(entries, OnceLock::from(flags))
+    }
+
+    pub(crate) fn opt_flags(&self) -> crate::FunctionOptFlags {
+        *self.1.get_or_init(|| {
+            let mut flags = crate::FunctionOptFlags::default();
+            for block in self {
+                flags.include(block, self.len() > 1);
+            }
+            flags
+        })
+    }
+
     pub fn has_fixed_definition(&self, register: VirtualRegisterId) -> bool {
         self.0
             .iter()
@@ -1063,6 +1086,7 @@ impl SelectedBlocks {
         instructions: Vec<SelectedInstruction>,
         terminator: SelectedTerminator,
     ) {
+        self.1.take();
         let entry = &self.0[index];
         let id = entry.block.id;
         let origin = entry.block.origin;
@@ -1087,6 +1111,7 @@ impl SelectedBlocks {
         Vec<SelectedInstruction>,
         SelectedTerminator,
     ) {
+        self.1.take();
         if let Some(entry) = Arc::get_mut(&mut self.0[index]) {
             entry.lookup.take();
             entry.slot_summary.take();
@@ -1277,6 +1302,7 @@ impl SelectedBlocks {
     }
 
     pub fn get_mut(&mut self, index: usize) -> Option<&mut SelectedBlock> {
+        self.1.take();
         self.0.get_mut(index).map(detach)
     }
 
@@ -1295,23 +1321,28 @@ impl SelectedBlocks {
     pub fn iter_mut(
         &mut self,
     ) -> impl ExactSizeIterator<Item = &mut SelectedBlock> + DoubleEndedIterator {
+        self.1.take();
         self.0.iter_mut().map(detach)
     }
 
     pub fn push(&mut self, block: SelectedBlock) {
+        self.1.take();
         self.0.push(BlockEntry::new(block));
     }
 
     pub fn extend(&mut self, blocks: impl IntoIterator<Item = SelectedBlock>) {
+        self.1.take();
         self.0.extend(blocks.into_iter().map(BlockEntry::new));
     }
 
     pub fn truncate(&mut self, length: usize) {
+        self.1.take();
         self.0.truncate(length);
     }
 
     pub fn retain_indexed<F: FnMut(usize, &SelectedBlock) -> bool>(&mut self, mut keep: F) {
         let mut block_index = 0usize;
+        self.1.take();
         self.0.retain(|entry| {
             let keep_entry = keep(block_index, &entry.block);
             block_index += 1;
@@ -1336,7 +1367,10 @@ impl From<Vec<SelectedBlock>> for SelectedBlocks {
 
 impl FromIterator<SelectedBlock> for SelectedBlocks {
     fn from_iter<T: IntoIterator<Item = SelectedBlock>>(blocks: T) -> Self {
-        Self(blocks.into_iter().map(BlockEntry::new).collect())
+        Self(
+            blocks.into_iter().map(BlockEntry::new).collect(),
+            OnceLock::new(),
+        )
     }
 }
 
@@ -1350,6 +1384,7 @@ impl Index<usize> for SelectedBlocks {
 
 impl IndexMut<usize> for SelectedBlocks {
     fn index_mut(&mut self, index: usize) -> &mut Self::Output {
+        self.1.take();
         detach(&mut self.0[index])
     }
 }
@@ -1374,6 +1409,7 @@ impl<'storage> IntoIterator for &'storage mut SelectedBlocks {
     >;
 
     fn into_iter(self) -> Self::IntoIter {
+        self.1.take();
         self.0.iter_mut().map(detach)
     }
 }

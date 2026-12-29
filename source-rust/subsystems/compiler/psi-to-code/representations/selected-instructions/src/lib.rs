@@ -48,6 +48,8 @@ pub mod analysis;
 pub mod effects;
 pub mod operations;
 pub mod program;
+pub mod slab;
+pub use slab::{FunctionOptFlags, SelBlock, SelInst, SelOperand, SelSlab, SelSucc};
 pub mod test_support;
 
 pub use analysis::{compaction, constraints, invariants, live_ranges, liveness, scratch};

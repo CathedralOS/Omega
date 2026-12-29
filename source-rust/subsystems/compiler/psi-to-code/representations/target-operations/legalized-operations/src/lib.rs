@@ -382,6 +382,7 @@ pub use control_flow::{
     LegalizedStructuralCaseSuccessor, LegalizedValueDefinition, SaturatingCarrier,
     SaturatingOperation, TrappingForm, TrappingOperation,
 };
+pub use control_flow::{LegalizedOp32, LegalizedOpMeta, LegalizedOpView, LegalizedSlab};
 
 #[cfg(test)]
 mod tests;

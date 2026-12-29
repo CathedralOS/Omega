@@ -91,7 +91,9 @@ pub(crate) fn finish_blocks(
     if !pending.is_sorted_by_key(|row| row.block.id) {
         pending.sort_unstable_by_key(|row| row.block.id);
     }
-    Ok(pending.drain(..).map(|row| row.block).collect())
+    Ok(SelectedBlocks::from_emission(
+        pending.drain(..).map(|row| row.block),
+    ))
 }
 
 fn allocate(builder: &mut Builder<'_>) -> Result<SelectedBlockId, SelectedInstructionError> {
