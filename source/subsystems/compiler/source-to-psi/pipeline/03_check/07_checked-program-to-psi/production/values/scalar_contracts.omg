@@ -76,6 +76,37 @@ machine push_unique_require(
     outcome
 }
 
+machine has_ensure(
+    input: @|codec|::CanonicalPublishInput,
+    start: u64,
+    end: u64,
+    prop: |facts|::ScalarContractProp
+) -> bool8
+    requires start <= end, end <= input.contract_ensures.length
+    terminates by end - start
+{
+    let outcome: bool8 = match {
+        start == end -> false,
+        same_prop(input.contract_ensures[start], prop) -> true,
+        _ -> has_ensure(input, start + 1u64, end, prop)
+    };
+    outcome
+}
+
+machine push_unique_ensure(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first_ensure: u64,
+    prop: |facts|::ScalarContractProp
+) -> bool8 {
+    let end: u64 = input.contract_ensure_count;
+    let outcome: bool8 = match {
+        first_ensure > end || end > input.contract_ensures.length -> false,
+        has_ensure(input, first_ensure, end, prop) -> true,
+        _ -> |codec|::push_contract_ensure(input, prop)
+    };
+    outcome
+}
+
 machine emit_param_range(
     entry_range: |lowered_program|::EntryRange,
     val_id: u64,
@@ -629,11 +660,119 @@ public machine first_body_obligation(
     outcome
 }
 
+machine is_direct_scalar_upper_bound(
+    bound: |lowered_program|::ResultUpperBound
+) -> bool8 {
+    !bound.is_length && bound.offset == 0u64 && bound.field_offset == 0u32 && bound.field_offset_inner == 0u32 && !bound.has_sentinel && bound.sub_param_local == 0u32
+}
+
+machine is_direct_scalar_lower_bound(
+    bound: |lowered_program|::ResultLowerBound
+) -> bool8 {
+    !bound.allow_zero_param && !bound.has_zero_or_const && bound.param_local != 0u32
+}
+
+machine count_wire_result_upper_bounds(
+    program: @|lowered_program|::LoweredProgram,
+    owner: u64,
+    offset: u64,
+    total: u64
+) -> u64
+    requires offset <= program.result_upper_bounds.length
+    terminates by program.result_upper_bounds.length - offset
+{
+    let outcome: u64 = match {
+        offset >= program.result_upper_bound_count || offset >= program.result_upper_bounds.length -> total,
+        _ -> {
+            let bound: |lowered_program|::ResultUpperBound = |lowered_program|::result_upper_bounds_at(program, offset);
+            let step: u64 = match bound.owner == owner && is_direct_scalar_upper_bound(bound) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            count_wire_result_upper_bounds(program, owner, offset + 1u64, total +| step)
+        }
+    };
+    outcome
+}
+
+machine count_wire_result_lower_bounds(
+    program: @|lowered_program|::LoweredProgram,
+    owner: u64,
+    offset: u64,
+    total: u64
+) -> u64
+    requires offset <= program.result_lower_bounds.length
+    terminates by program.result_lower_bounds.length - offset
+{
+    let outcome: u64 = match {
+        offset >= program.result_lower_bound_count || offset >= program.result_lower_bounds.length -> total,
+        _ -> {
+            let bound: |lowered_program|::ResultLowerBound = |lowered_program|::result_lower_bounds_at(program, offset);
+            let step: u64 = match bound.owner == owner && is_direct_scalar_lower_bound(bound) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            count_wire_result_lower_bounds(program, owner, offset + 1u64, total +| step)
+        }
+    };
+    outcome
+}
+
+// Reserve enough entry guarantee obligation IDs for both normalized interval
+// clauses and wire-expressible Stage 06 scalar postcondition rows.
+public machine first_body_obligation_for_machine(
+    program: @|lowered_program|::LoweredProgram,
+    machine_slot: u64,
+    clause: |lowered_program|::ScalarGuarantee,
+    interval: |lowered_program|::EntryRange,
+    ty: |scalar|::ScalarType
+) -> u64 {
+    let base: u64 = first_body_obligation(clause, interval, ty);
+    let outcome: u64 = match {
+        machine_slot >= program.machine_meta.length -> base,
+        !(clause in |lowered_program|::ScalarGuarantee::Relation) && !(clause in |lowered_program|::ScalarGuarantee::Other) -> base,
+        !is_integer_carrier(ty) -> base,
+        _ -> {
+            let embedding_count: u64 = match |lowered_program|::result_embedding_at(program, machine_slot) != 0u32 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let upper_param_count: u64 = match |lowered_program|::result_upper_param_at(program, machine_slot) != 0u32 && !|lowered_program|::result_upper_param_is_length_at(
+                    program,
+                    machine_slot
+                ) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let upper_bound_count: u64 = count_wire_result_upper_bounds(program, machine_slot, 0u64, 0u64);
+            let lower_bound_count: u64 = count_wire_result_lower_bounds(program, machine_slot, 0u64, 0u64);
+            let stage06_count: u64 = embedding_count +| upper_param_count +| upper_bound_count +| lower_bound_count;
+            let interval_slots: u64 = match interval {
+                |lowered_program|::EntryRange::Bounded { minimum, maximum } -> {
+                    let shape: ResultBounds = result_bounds(|facts|::scalar_carrier_range(ty), minimum, maximum);
+                    match shape.lower && shape.upper {
+                        true -> 2u64,
+                        false -> 1u64
+                    }
+                },
+                |lowered_program|::EntryRange::Unrestricted -> 0u64
+            };
+            let needed: u64 = 1u64 +| interval_slots +| stage06_count;
+            match needed > base {
+                true -> needed,
+                false -> base
+            }
+        }
+    };
+    outcome
+}
+
 machine emit_result_bounds(
     declared_result_id: u64,
     return_scalar_type: |scalar|::ScalarType,
     minimum: i128,
     maximum: i128,
+    first_ens: u64,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8 {
     let range: |facts|::CarrierRange = |facts|::scalar_carrier_range(return_scalar_type);
@@ -642,8 +781,9 @@ machine emit_result_bounds(
         !range.valid || declared_result_id == 0u64 || !is_integer_carrier(return_scalar_type) || minimum > maximum || minimum < range.minimum || maximum > range.maximum ->
             false,
         shape.equal ->
-            |codec|::push_contract_ensure(
+            push_unique_ensure(
                 input,
+                first_ens,
                 |facts|::ScalarContractProp {
                     relation_tag: |facts|::SCALAR_PROP_EQUAL,
                     left_value_id: declared_result_id,
@@ -656,8 +796,9 @@ machine emit_result_bounds(
             let lower_ok: bool8 = match shape.lower {
                 false -> true,
                 true ->
-                    |codec|::push_contract_ensure(
+                    push_unique_ensure(
                         input,
+                        first_ens,
                         |facts|::ScalarContractProp {
                             relation_tag: |facts|::SCALAR_PROP_LESS_OR_EQUAL,
                             left_literal: minimum,
@@ -670,8 +811,9 @@ machine emit_result_bounds(
             match lower_ok && shape.upper {
                 false -> lower_ok,
                 true ->
-                    |codec|::push_contract_ensure(
+                    push_unique_ensure(
                         input,
+                        first_ens,
                         |facts|::ScalarContractProp {
                             relation_tag: |facts|::SCALAR_PROP_LESS_OR_EQUAL,
                             left_value_id: declared_result_id,
@@ -731,7 +873,8 @@ machine emit_bounded_ensures(
     let invalid: EmittedContract = EmittedContract { .. };
     let outcome: EmittedContract = match interval {
         |lowered_program|::EntryRange::Bounded { minimum, maximum } -> {
-            let emit_result_bounds_succeeded: bool8 = emit_result_bounds(declared_result_id, return_scalar_type, minimum, maximum, input) && input.contract_ensure_count > first_ens;
+            let emit_result_bounds_succeeded: bool8 = emit_result_bounds(declared_result_id, return_scalar_type, minimum, maximum, first_ens, input)
+                && input.contract_ensure_count > first_ens;
             match emit_result_bounds_succeeded {
                 false -> invalid,
                 true -> make_emitted(first_req, req_count, first_ens, input.contract_ensure_count -| first_ens)
@@ -1015,49 +1158,736 @@ machine boolean_result(
     outcome
 }
 
-// A checked result embedding names a one-based local. Only publish the
-// equality when the exit actually returns that immutable parameter's wire ID.
-machine emit_parameter_identity(
+// Resolve a one-based local to its immutable wire scalar parameter value ID
+// matching the machine's scalar return carrier. Returns 0 on any mismatch.
+machine resolve_immutable_scalar_param(
+    program: @|lowered_program|::LoweredProgram,
+    param_start: u64,
+    param_count: u64,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    return_scalar_type: |scalar|::ScalarType,
+    local_one_based: u32
+) -> u64 {
+    let parameter: u64 = local_one_based as u64;
+    let slot: u64 = parameter -| 1u64;
+    let outcome: u64 = match {
+        parameter == 0u64 || parameter <= param_start || slot >= param_start +| param_count || slot >= program.locals.length || slot >= (program.local_count as u64) ->
+            0u64,
+        !|arenas_mod|::contains_local(arenas, slot) || !|lowered_program|::locals_at(program, slot).is_param || |lowered_program|::locals_at(program, slot).is_mutable ->
+            0u64,
+        _ -> {
+            let value_id: u64 = |arenas_mod|::local_val_at(arenas, slot);
+            let carrier: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, slot));
+            match value_id != 0u64 && |scalar|::same_type(carrier, return_scalar_type) {
+                true -> value_id,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `contract_checks::caller_requires_directly_proves` so Stage 07 only
+// emits relational wire ensures that the codec's verifier independently proves.
+machine requires_proves_relation(
+    input: @|codec|::CanonicalPublishInput,
+    first_requirement: u64,
+    requirement_count: u64,
+    left_id: u64,
+    right_id: u64,
+    relation_tag: u8,
+    offset: u64
+) -> bool8
+    requires offset <= requirement_count
+    terminates by requirement_count - offset
+{
+    let outcome: bool8 = match offset == requirement_count {
+        true -> false,
+        false -> {
+            let slot: u64 = first_requirement +| offset;
+            match slot < input.contract_require_count && slot < input.contract_requires.length {
+                false -> false,
+                true -> {
+                    let req_prop: |facts|::ScalarContractProp = input.contract_requires[slot];
+                    let direct: bool8 = req_prop.left_value_id == left_id && req_prop.right_value_id == right_id && (req_prop.relation_tag == relation_tag
+                        || (relation_tag == |facts|::SCALAR_PROP_LESS_OR_EQUAL && (req_prop.relation_tag == |facts|::SCALAR_PROP_LESS_THAN || req_prop.relation_tag == |facts|::SCALAR_PROP_EQUAL)));
+                    let symmetric_equal: bool8 = req_prop.left_value_id == right_id && req_prop.right_value_id == left_id && req_prop.relation_tag == |facts|::SCALAR_PROP_EQUAL
+                        && (relation_tag == |facts|::SCALAR_PROP_EQUAL || relation_tag == |facts|::SCALAR_PROP_LESS_OR_EQUAL);
+                    match direct || symmetric_equal {
+                        true -> true,
+                        false -> requires_proves_relation(input, first_requirement, requirement_count, left_id, right_id, relation_tag, offset + 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine is_machine_scalar_param(
+    input: @|codec|::CanonicalPublishInput,
+    first_param: u64,
+    param_count: u64,
+    value_id: u64,
+    carrier: |scalar|::ScalarType,
+    offset: u64
+) -> bool8
+    requires offset <= param_count
+    terminates by param_count - offset
+{
+    let outcome: bool8 = match offset == param_count {
+        true -> false,
+        false -> {
+            let slot: u64 = first_param +| offset;
+            match slot < input.param_count && slot < input.params.length {
+                false -> false,
+                true ->
+                    match input.params[slot].value.id == value_id && |scalar|::same_type(input.params[slot].value.scalar_type, carrier) {
+                        true -> true,
+                        false -> is_machine_scalar_param(input, first_param, param_count, value_id, carrier, offset + 1u64)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine narrow_param_interval_from_requires(
+    input: @|codec|::CanonicalPublishInput,
+    first_requirement: u64,
+    requirement_count: u64,
+    target_id: u64,
+    current: |ranges|::ScalarInterval,
+    offset: u64
+) -> |ranges|::ScalarInterval
+    requires offset <= requirement_count
+    terminates by requirement_count - offset
+{
+    let outcome: |ranges|::ScalarInterval = match offset == requirement_count {
+        true -> current,
+        false -> {
+            let slot: u64 = first_requirement +| offset;
+            match slot < input.contract_require_count && slot < input.contract_requires.length {
+                false -> current,
+                true -> {
+                    let req_prop: |facts|::ScalarContractProp = input.contract_requires[slot];
+                    let narrowed: |ranges|::ScalarInterval = match {
+                        !current.valid || !|scalar|::same_type(current.ty, req_prop.carrier) -> current,
+                        req_prop.left_value_id == target_id && req_prop.right_value_id == 0u64 ->
+                            |ranges|::constrain(current, req_prop.relation_tag, true, req_prop.right_literal),
+                        req_prop.right_value_id == target_id && req_prop.left_value_id == 0u64 ->
+                            |ranges|::constrain(current, req_prop.relation_tag, false, req_prop.left_literal),
+                        _ -> current
+                    };
+                    narrow_param_interval_from_requires(input, first_requirement, requirement_count, target_id, narrowed, offset + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine find_constant_interval_in_ops(
+    input: @|codec|::CanonicalPublishInput,
+    first_op: u64,
+    remaining: u64,
+    value_id: u64,
+    carrier: |scalar|::ScalarType
+) -> |ranges|::ScalarInterval
+    terminates by remaining
+{
+    let empty_interval: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+    let slot: u64 = first_op +| (remaining -| 1u64);
+    let outcome: |ranges|::ScalarInterval = match {
+        remaining == 0u64 || slot >= input.op_count || slot >= input.ops.length -> empty_interval,
+        input.ops[slot].result.id != value_id -> find_constant_interval_in_ops(input, first_op, remaining - 1u64, value_id, carrier),
+        input.ops[slot].kind == |scalar|::INTEGER_CONSTANT && |scalar|::same_type(input.ops[slot].result.scalar_type, carrier) ->
+            |ranges|::leaf(input.ops[slot], empty_interval, empty_interval),
+        _ -> empty_interval
+    };
+    outcome
+}
+
+machine value_interval_for_block(
+    input: @|codec|::CanonicalPublishInput,
+    destination: u64,
+    first_requirement: u64,
+    requirement_count: u64,
+    first_block: u64,
+    row: |scalar|::ScalarBlock,
+    value_id: u64,
+    carrier: |scalar|::ScalarType
+) -> |ranges|::ScalarInterval {
+    let invalid_interval: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+    let outcome: |ranges|::ScalarInterval = match {
+        value_id == 0u64 || destination >= input.machines.length -> invalid_interval,
+        is_machine_scalar_param(input, input.machines[destination].first_param, input.machines[destination].param_count, value_id, carrier, 0u64) ->
+            narrow_param_interval_from_requires(input, first_requirement, requirement_count, value_id, |ranges|::full_range(carrier), 0u64),
+        _ -> {
+            let local_const: |ranges|::ScalarInterval = find_constant_interval_in_ops(input, row.first_op, row.op_count, value_id, carrier);
+            match local_const.valid {
+                true -> local_const,
+                false ->
+                    match first_block < input.blocks.count && first_block < input.blocks.rows.length {
+                        true -> {
+                            let entry_row: |scalar|::ScalarBlock = input.blocks.rows[first_block];
+                            find_constant_interval_in_ops(input, entry_row.first_op, entry_row.op_count, value_id, carrier)
+                        },
+                        false -> invalid_interval
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Verify that every normal return block in the published machine body satisfies
+// `prop` under the codec's exact `valid_conditional_guarantee` rules.
+machine prop_codec_verifiable(
+    input: @|codec|::CanonicalPublishInput,
+    destination: u64,
+    first_requirement: u64,
+    requirement_count: u64,
+    first_block: u64,
+    block_count: u64,
+    block_ext_count: u64,
+    declared_result_id: u64,
+    prop: |facts|::ScalarContractProp
+) -> bool8 {
+    let exts_ok: bool8 = block_ext_count == 0u64 || tail_exts_are_invoke_no_normal(input, block_ext_count);
+    let outcome: bool8 = match exts_ok && declared_result_id != 0u64 && destination < input.machines.length && block_count > 0u64 && first_block <= input.blocks.count
+            && block_count <= input.blocks.count - first_block && first_block <= input.blocks.rows.length && block_count <= input.blocks.rows.length - first_block {
+        false -> false,
+        true -> check_return_blocks(input, destination, first_requirement, requirement_count, first_block, block_count, declared_result_id, prop, 0u64, false)
+    };
+    outcome
+
+    machine check_return_blocks(
+        input: @|codec|::CanonicalPublishInput,
+        destination: u64,
+        first_requirement: u64,
+        requirement_count: u64,
+        first_block: u64,
+        block_count: u64,
+        declared_result_id: u64,
+        prop: |facts|::ScalarContractProp,
+        offset: u64,
+        found_return: bool8
+    ) -> bool8
+        requires offset <= block_count && first_block <= input.
+        blocks.rows.length && block_count <= input.
+        blocks.rows.length - first_block
+        terminates by block_count - offset
+    {
+        let outcome: bool8 = match offset == block_count {
+            true -> found_return,
+            false -> {
+                let row: |scalar|::ScalarBlock = input.blocks.rows[first_block + offset];
+                match row.param_count != 0u64 {
+                    true -> false,
+                    false ->
+                        match row.exit {
+                            |scalar|::ScalarExit::Return { value,.. } -> {
+                                let left_is_result: bool8 = prop.left_value_id == declared_result_id;
+                                let left_id: u64 = match left_is_result {
+                                    true -> value,
+                                    false -> prop.left_value_id
+                                };
+                                let right_id: u64 = match left_is_result {
+                                    true -> prop.right_value_id,
+                                    false -> value
+                                };
+                                let same_value_ok: bool8 = left_id != 0u64 && left_id == right_id && (prop.relation_tag == |facts|::SCALAR_PROP_EQUAL
+                                    || prop.relation_tag == |facts|::SCALAR_PROP_LESS_OR_EQUAL);
+                                let requires_ok: bool8 = left_id != 0u64 && right_id != 0u64 && requires_proves_relation(
+                                    input,
+                                    first_requirement,
+                                    requirement_count,
+                                    left_id,
+                                    right_id,
+                                    prop.relation_tag,
+                                    0u64
+                                );
+                                let interval_ok: bool8 = match same_value_ok || requires_ok {
+                                    true -> true,
+                                    false -> {
+                                        let left_interval: |ranges|::ScalarInterval = value_interval_for_block(
+                                            input,
+                                            destination,
+                                            first_requirement,
+                                            requirement_count,
+                                            first_block,
+                                            row,
+                                            left_id,
+                                            prop.carrier
+                                        );
+                                        let right_interval: |ranges|::ScalarInterval = value_interval_for_block(
+                                            input,
+                                            destination,
+                                            first_requirement,
+                                            requirement_count,
+                                            first_block,
+                                            row,
+                                            right_id,
+                                            prop.carrier
+                                        );
+                                        |ranges|::satisfy(left_interval, right_interval, false, prop.relation_tag)
+                                    }
+                                };
+                                match interval_ok {
+                                    true ->
+                                        check_return_blocks(
+                                            input,
+                                            destination,
+                                            first_requirement,
+                                            requirement_count,
+                                            first_block,
+                                            block_count,
+                                            declared_result_id,
+                                            prop,
+                                            offset + 1u64,
+                                            true
+                                        ),
+                                    false -> false
+                                }
+                            },
+                            |scalar|::ScalarExit::ReturnUnit { .. } -> false,
+                            |scalar|::ScalarExit::ReturnStructural { .. } -> false,
+                            |scalar|::ScalarExit::Jump { .. } ->
+                                check_return_blocks(
+                                    input,
+                                    destination,
+                                    first_requirement,
+                                    requirement_count,
+                                    first_block,
+                                    block_count,
+                                    declared_result_id,
+                                    prop,
+                                    offset + 1u64,
+                                    found_return
+                                ),
+                            |scalar|::ScalarExit::Conditional { .. } ->
+                                check_return_blocks(
+                                    input,
+                                    destination,
+                                    first_requirement,
+                                    requirement_count,
+                                    first_block,
+                                    block_count,
+                                    declared_result_id,
+                                    prop,
+                                    offset + 1u64,
+                                    found_return
+                                ),
+                            |scalar|::ScalarExit::StructuralCase { .. } ->
+                                check_return_blocks(
+                                    input,
+                                    destination,
+                                    first_requirement,
+                                    requirement_count,
+                                    first_block,
+                                    block_count,
+                                    declared_result_id,
+                                    prop,
+                                    offset + 1u64,
+                                    found_return
+                                ),
+                            |scalar|::ScalarExit::Crash { .. } ->
+                                check_return_blocks(
+                                    input,
+                                    destination,
+                                    first_requirement,
+                                    requirement_count,
+                                    first_block,
+                                    block_count,
+                                    declared_result_id,
+                                    prop,
+                                    offset + 1u64,
+                                    found_return
+                                ),
+                            |scalar|::ScalarExit::ExternalCompletion { .. } ->
+                                check_return_blocks(
+                                    input,
+                                    destination,
+                                    first_requirement,
+                                    requirement_count,
+                                    first_block,
+                                    block_count,
+                                    declared_result_id,
+                                    prop,
+                                    offset + 1u64,
+                                    found_return
+                                )
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+data Stage06WireEnsures [copy] {
+    ok: bool8;
+    has_valid_row: bool8;
+    has_invalid_row: bool8;
+}
+
+machine merge_stage06_wire_ensures(
+    first: Stage06WireEnsures,
+    second: Stage06WireEnsures
+) -> Stage06WireEnsures {
+    Stage06WireEnsures {
+        ok: first.ok && second.ok,
+        has_valid_row: first.has_valid_row || second.has_valid_row,
+        has_invalid_row: first.has_invalid_row || second.has_invalid_row
+    }
+}
+
+machine try_emit_stage06_param_ensure(
+    program: @|lowered_program|::LoweredProgram,
+    param_start: u64,
+    param_count: u64,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    destination: u64,
+    first_requirement: u64,
+    requirement_count: u64,
+    declared_result_id: u64,
+    return_scalar_type: |scalar|::ScalarType,
+    first_block: u64,
+    block_count: u64,
+    block_ext_count: u64,
+    first_ens: u64,
+    local_one_based: u32,
+    relation_tag: u8,
+    result_on_left: bool8,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> Stage06WireEnsures {
+    let parameter_value_id: u64 = resolve_immutable_scalar_param(program, param_start, param_count, arenas, return_scalar_type, local_one_based);
+    let outcome: Stage06WireEnsures = match parameter_value_id == 0u64 {
+        true -> Stage06WireEnsures { ok: true, has_valid_row: false, has_invalid_row: true },
+        false -> {
+            let prop: |facts|::ScalarContractProp = match result_on_left {
+                true ->
+                    |facts|::ScalarContractProp {
+                        relation_tag: relation_tag,
+                        left_value_id: declared_result_id,
+                        right_value_id: parameter_value_id,
+                        carrier: return_scalar_type,
+                        ..
+                    },
+                false ->
+                    |facts|::ScalarContractProp {
+                        relation_tag: relation_tag,
+                        left_value_id: parameter_value_id,
+                        right_value_id: declared_result_id,
+                        carrier: return_scalar_type,
+                        ..
+                    }
+            };
+            let verifiable: bool8 = prop_codec_verifiable(
+                @$input,
+                destination,
+                first_requirement,
+                requirement_count,
+                first_block,
+                block_count,
+                block_ext_count,
+                declared_result_id,
+                prop
+            );
+            let pushed: bool8 = match verifiable {
+                false -> true,
+                true -> push_unique_ensure(input, first_ens, prop)
+            };
+            Stage06WireEnsures { ok: pushed, has_valid_row: true, has_invalid_row: false }
+        }
+    };
+    outcome
+}
+
+machine emit_stage06_upper_bound_ensures(
     program: @|lowered_program|::LoweredProgram,
     machine_slot: u64,
     param_start: u64,
     param_count: u64,
     arenas: @|arenas_mod|::Stage07TranslationArenas,
+    destination: u64,
+    first_requirement: u64,
+    requirement_count: u64,
     declared_result_id: u64,
     return_scalar_type: |scalar|::ScalarType,
     first_block: u64,
+    block_count: u64,
+    block_ext_count: u64,
+    first_ens: u64,
+    offset: u64,
+    accumulated: Stage06WireEnsures,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool8 {
-    let outcome: bool8 = match {
-        machine_slot >= program.machine_meta.length || first_block >= input.blocks.count || first_block >= input.blocks.rows.length -> false,
+) -> Stage06WireEnsures
+    requires offset <= program.result_upper_bounds.length
+    terminates by program.result_upper_bounds.length - offset
+{
+    let outcome: Stage06WireEnsures = match {
+        !accumulated.ok || offset >= program.result_upper_bound_count || offset >= program.result_upper_bounds.length -> accumulated,
         _ -> {
-            let parameter: u64 = |lowered_program|::result_embedding_at(program, machine_slot) as u64;
-            let slot: u64 = parameter -| 1;
-            let result: u64 = match input.blocks.rows[first_block].exit {
-                |scalar|::ScalarExit::Return { value,.. } -> value,
-                _ -> 0
-            };
-            match {
-                parameter <= param_start || slot >= param_start +| param_count || slot >= program.locals.length || slot >= (program.local_count as u64) -> false,
-                !|arenas_mod|::contains_local(arenas, slot) || !|lowered_program|::locals_at(program, slot).is_param || |lowered_program|::locals_at(program, slot).is_mutable ->
-                    false,
-                |arenas_mod|::local_val_at(arenas, slot) == 0 || !|scalar|::same_type(|value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, slot)), return_scalar_type) ->
-                    false,
-                _ ->
-                    result == |arenas_mod|::local_val_at(arenas, slot) && |codec|::push_contract_ensure(
-                        input,
-                        |facts|::ScalarContractProp {
-                            relation_tag: |facts|::SCALAR_PROP_EQUAL,
-                            left_value_id: declared_result_id,
-                            right_value_id: result,
-                            carrier: return_scalar_type,
-                            ..
+            let bound: |lowered_program|::ResultUpperBound = |lowered_program|::result_upper_bounds_at(program, offset);
+            let next_state: Stage06WireEnsures = match bound.owner != machine_slot {
+                true -> accumulated,
+                false ->
+                    match is_direct_scalar_upper_bound(bound) {
+                        false -> merge_stage06_wire_ensures(accumulated, Stage06WireEnsures { ok: true, has_valid_row: true, has_invalid_row: false }),
+                        true -> {
+                            let relation_tag: u8 = match {
+                                bound.equal -> |facts|::SCALAR_PROP_EQUAL,
+                                bound.strict -> |facts|::SCALAR_PROP_LESS_THAN,
+                                _ -> |facts|::SCALAR_PROP_LESS_OR_EQUAL
+                            };
+                            merge_stage06_wire_ensures(
+                                accumulated,
+                                try_emit_stage06_param_ensure(
+                                    program,
+                                    param_start,
+                                    param_count,
+                                    arenas,
+                                    destination,
+                                    first_requirement,
+                                    requirement_count,
+                                    declared_result_id,
+                                    return_scalar_type,
+                                    first_block,
+                                    block_count,
+                                    block_ext_count,
+                                    first_ens,
+                                    bound.param_local,
+                                    relation_tag,
+                                    true,
+                                    input
+                                )
+                            )
                         }
-                    )
-            }
+                    }
+            };
+            emit_stage06_upper_bound_ensures(
+                program,
+                machine_slot,
+                param_start,
+                param_count,
+                arenas,
+                destination,
+                first_requirement,
+                requirement_count,
+                declared_result_id,
+                return_scalar_type,
+                first_block,
+                block_count,
+                block_ext_count,
+                first_ens,
+                offset + 1u64,
+                next_state,
+                input
+            )
         }
     };
     outcome
+}
+
+machine emit_stage06_lower_bound_ensures(
+    program: @|lowered_program|::LoweredProgram,
+    machine_slot: u64,
+    param_start: u64,
+    param_count: u64,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    destination: u64,
+    first_requirement: u64,
+    requirement_count: u64,
+    declared_result_id: u64,
+    return_scalar_type: |scalar|::ScalarType,
+    first_block: u64,
+    block_count: u64,
+    block_ext_count: u64,
+    first_ens: u64,
+    offset: u64,
+    accumulated: Stage06WireEnsures,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> Stage06WireEnsures
+    requires offset <= program.result_lower_bounds.length
+    terminates by program.result_lower_bounds.length - offset
+{
+    let outcome: Stage06WireEnsures = match {
+        !accumulated.ok || offset >= program.result_lower_bound_count || offset >= program.result_lower_bounds.length -> accumulated,
+        _ -> {
+            let bound: |lowered_program|::ResultLowerBound = |lowered_program|::result_lower_bounds_at(program, offset);
+            let next_state: Stage06WireEnsures = match bound.owner != machine_slot {
+                true -> accumulated,
+                false ->
+                    match is_direct_scalar_lower_bound(bound) {
+                        false -> merge_stage06_wire_ensures(accumulated, Stage06WireEnsures { ok: true, has_valid_row: true, has_invalid_row: false }),
+                        true -> {
+                            let relation_tag: u8 = match bound.strict {
+                                true -> |facts|::SCALAR_PROP_LESS_THAN,
+                                false -> |facts|::SCALAR_PROP_LESS_OR_EQUAL
+                            };
+                            merge_stage06_wire_ensures(
+                                accumulated,
+                                try_emit_stage06_param_ensure(
+                                    program,
+                                    param_start,
+                                    param_count,
+                                    arenas,
+                                    destination,
+                                    first_requirement,
+                                    requirement_count,
+                                    declared_result_id,
+                                    return_scalar_type,
+                                    first_block,
+                                    block_count,
+                                    block_ext_count,
+                                    first_ens,
+                                    bound.param_local,
+                                    relation_tag,
+                                    false,
+                                    input
+                                )
+                            )
+                        }
+                    }
+            };
+            emit_stage06_lower_bound_ensures(
+                program,
+                machine_slot,
+                param_start,
+                param_count,
+                arenas,
+                destination,
+                first_requirement,
+                requirement_count,
+                declared_result_id,
+                return_scalar_type,
+                first_block,
+                block_count,
+                block_ext_count,
+                first_ens,
+                offset + 1u64,
+                next_state,
+                input
+            )
+        }
+    };
+    outcome
+}
+
+// Emit canonical wire `ScalarContractProp` ensures for Stage-06-proved scalar
+// result postconditions (`result_embedding`, `result_upper_param`,
+// `result_upper_bounds`, `result_lower_bounds`) whenever codec-verifiable.
+machine emit_stage06_wire_ensures(
+    program: @|lowered_program|::LoweredProgram,
+    machine_slot: u64,
+    param_start: u64,
+    param_count: u64,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    destination: u64,
+    first_requirement: u64,
+    requirement_count: u64,
+    declared_result_id: u64,
+    return_scalar_type: |scalar|::ScalarType,
+    first_block: u64,
+    block_count: u64,
+    block_ext_count: u64,
+    first_ens: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> Stage06WireEnsures {
+    let initial: Stage06WireEnsures = Stage06WireEnsures { ok: true, has_valid_row: false, has_invalid_row: false };
+    let embedding_local: u32 = |lowered_program|::result_embedding_at(program, machine_slot);
+    let after_embedding: Stage06WireEnsures = match embedding_local == 0u32 {
+        true -> initial,
+        false ->
+            try_emit_stage06_param_ensure(
+                program,
+                param_start,
+                param_count,
+                arenas,
+                destination,
+                first_requirement,
+                requirement_count,
+                declared_result_id,
+                return_scalar_type,
+                first_block,
+                block_count,
+                block_ext_count,
+                first_ens,
+                embedding_local,
+                |facts|::SCALAR_PROP_EQUAL,
+                true,
+                input
+            )
+    };
+    let upper_param_local: u32 = |lowered_program|::result_upper_param_at(program, machine_slot);
+    let after_upper_param: Stage06WireEnsures = match {
+        !after_embedding.ok || upper_param_local == 0u32 -> after_embedding,
+        |lowered_program|::result_upper_param_is_length_at(program, machine_slot) ->
+            merge_stage06_wire_ensures(after_embedding, Stage06WireEnsures { ok: true, has_valid_row: true, has_invalid_row: false }),
+        _ ->
+            merge_stage06_wire_ensures(
+                after_embedding,
+                try_emit_stage06_param_ensure(
+                    program,
+                    param_start,
+                    param_count,
+                    arenas,
+                    destination,
+                    first_requirement,
+                    requirement_count,
+                    declared_result_id,
+                    return_scalar_type,
+                    first_block,
+                    block_count,
+                    block_ext_count,
+                    first_ens,
+                    upper_param_local,
+                    |facts|::SCALAR_PROP_LESS_OR_EQUAL,
+                    true,
+                    input
+                )
+            )
+    };
+    let after_upper_bounds: Stage06WireEnsures = emit_stage06_upper_bound_ensures(
+        program,
+        machine_slot,
+        param_start,
+        param_count,
+        arenas,
+        destination,
+        first_requirement,
+        requirement_count,
+        declared_result_id,
+        return_scalar_type,
+        first_block,
+        block_count,
+        block_ext_count,
+        first_ens,
+        0u64,
+        after_upper_param,
+        input
+    );
+    emit_stage06_lower_bound_ensures(
+        program,
+        machine_slot,
+        param_start,
+        param_count,
+        arenas,
+        destination,
+        first_requirement,
+        requirement_count,
+        declared_result_id,
+        return_scalar_type,
+        first_block,
+        block_count,
+        block_ext_count,
+        first_ens,
+        0u64,
+        after_upper_bounds,
+        input
+    )
 }
 
 // Check the exact source relation against its solved interval. In particular,
@@ -1759,55 +2589,62 @@ public machine emit(
                                 true -> make_emitted(first_requirement, requirement_count, first_ens, 0u64),
                                 false -> invalid
                             },
-                        declared_mask != 0u8 && interval in |lowered_program|::EntryRange::Unrestricted ->
-                            make_emitted(first_requirement, requirement_count, first_ens, 0u64),
-                        // The scalar wire cannot express relational, disjunctive,
-                        // boolean-guarded, sum-bounded, or field-projected result
-                        // postconditions. Publish no wire identity for the
-                        // Stage-06-proved contract.
-                        interval in |lowered_program|::EntryRange::Unrestricted && has_unwired_stage06_postcondition(program, machine_slot) ->
-                            make_emitted(first_requirement, requirement_count, first_ens, 0u64),
-                        interval in |lowered_program|::EntryRange::Unrestricted && block_count == 1 && block_ext_count == 0 ->
-                            match emit_parameter_identity(
-                                    program,
-                                    machine_slot,
-                                    param_start,
-                                    param_count,
-                                    arenas,
-                                    declared_result_id,
-                                    return_scalar_type,
-                                    first_block,
-                                    input
-                                ) {
-                                true -> make_emitted(first_requirement, requirement_count, first_ens, 1),
-                                false -> invalid
-                            },
-                        !interval_in_carrier_range(interval, return_scalar_type) -> invalid,
                         _ -> {
-                            let sources: ReturnSources = collect_return_sources(
-                                numbering,
+                            let stage06_wire: Stage06WireEnsures = emit_stage06_wire_ensures(
                                 program,
-                                verdict,
                                 machine_slot,
-                                declared_mask,
-                                block_ext_count,
+                                param_start,
+                                param_count,
+                                arenas,
+                                destination,
+                                first_requirement,
+                                requirement_count,
+                                declared_result_id,
+                                return_scalar_type,
                                 first_block,
                                 block_count,
-                                interval,
+                                block_ext_count,
+                                first_ens,
                                 input
                             );
-                            match !(sources.returned && sources.intervals) {
-                                true -> make_emitted(first_requirement, requirement_count, first_ens, 0u64),
-                                false ->
-                                    emit_bounded_ensures(
+                            match {
+                                !stage06_wire.ok || stage06_wire.has_invalid_row -> invalid,
+                                interval in |lowered_program|::EntryRange::Unrestricted ->
+                                    match {
+                                        input.contract_ensure_count > first_ens ->
+                                            make_emitted(first_requirement, requirement_count, first_ens, input.contract_ensure_count -| first_ens),
+                                        declared_mask != 0u8 || stage06_wire.has_valid_row || has_non_wire_stage06_postcondition(program, machine_slot) ->
+                                            make_emitted(first_requirement, requirement_count, first_ens, 0u64),
+                                        _ -> invalid
+                                    },
+                                !interval_in_carrier_range(interval, return_scalar_type) -> invalid,
+                                _ -> {
+                                    let sources: ReturnSources = collect_return_sources(
+                                        numbering,
+                                        program,
+                                        verdict,
+                                        machine_slot,
+                                        declared_mask,
+                                        block_ext_count,
+                                        first_block,
+                                        block_count,
                                         interval,
-                                        declared_result_id,
-                                        return_scalar_type,
-                                        first_requirement,
-                                        requirement_count,
-                                        first_ens,
                                         input
-                                    )
+                                    );
+                                    match !(sources.returned && sources.intervals) {
+                                        true -> make_emitted(first_requirement, requirement_count, first_ens, input.contract_ensure_count -| first_ens),
+                                        false ->
+                                            emit_bounded_ensures(
+                                                interval,
+                                                declared_result_id,
+                                                return_scalar_type,
+                                                first_requirement,
+                                                requirement_count,
+                                                first_ens,
+                                                input
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1868,38 +2705,6 @@ public machine emit(
         };
         outcome
     }
-}
-
-machine has_result_lower_bound(
-    program: @|lowered_program|::LoweredProgram,
-    owner: u64,
-    offset: u64
-) -> bool8
-    requires offset <= program.result_lower_bounds.length
-    terminates by program.result_lower_bounds.length - offset
-{
-    let outcome: bool8 = match {
-        offset >= program.result_lower_bound_count || offset >= program.result_lower_bounds.length -> false,
-        |lowered_program|::result_lower_bounds_at(program, offset).owner == owner -> true,
-        _ -> has_result_lower_bound(program, owner, offset + 1u64)
-    };
-    outcome
-}
-
-machine has_result_upper_bound(
-    program: @|lowered_program|::LoweredProgram,
-    owner: u64,
-    offset: u64
-) -> bool8
-    requires offset <= program.result_upper_bounds.length
-    terminates by program.result_upper_bounds.length - offset
-{
-    let outcome: bool8 = match {
-        offset >= program.result_upper_bound_count || offset >= program.result_upper_bounds.length -> false,
-        |lowered_program|::result_upper_bounds_at(program, offset).owner == owner -> true,
-        _ -> has_result_upper_bound(program, owner, offset + 1u64)
-    };
-    outcome
 }
 
 machine has_result_bool_guard(
@@ -2031,7 +2836,45 @@ machine has_result_field_identity(
     outcome
 }
 
-machine has_unwired_stage06_postcondition(
+machine has_result_excluded_variant(
+    program: @|lowered_program|::LoweredProgram,
+    owner: u64,
+    offset: u64
+) -> bool8
+    requires offset <= program.result_excluded_variants.length
+    terminates by program.result_excluded_variants.length - offset
+{
+    let rows: @[|lowered_program|::ResultExcludedVariant] = |lowered_program|::result_excluded_variants_slice(program);
+    let outcome: bool8 = match {
+        offset >= program.result_excluded_variant_count || offset >= rows.length -> false,
+        rows[offset].owner == owner -> true,
+        _ -> has_result_excluded_variant(program, owner, offset + 1u64)
+    };
+    outcome
+}
+
+machine has_result_case_disjunction(
+    program: @|lowered_program|::LoweredProgram,
+    owner: u64,
+    offset: u64
+) -> bool8
+    requires offset <= program.result_case_disjunctions.length
+    terminates by program.result_case_disjunctions.length - offset
+{
+    let rows: @[|lowered_program|::ResultCaseDisjunction] = |lowered_program|::result_case_disjunctions_slice(program);
+    let outcome: bool8 = match {
+        offset >= program.result_case_disjunction_count || offset >= rows.length -> false,
+        rows[offset].owner == owner -> true,
+        _ -> has_result_case_disjunction(program, owner, offset + 1u64)
+    };
+    outcome
+}
+
+// Covers Stage-06-proved postcondition classes that the scalar `ScalarContractProp`
+// wire format cannot encode directly (binary equations, boolean/const-set guards,
+// sum bounds, guarded equalities, parameter-vs-parameter comparisons, embed equations,
+// field bounds/identities, and variant exclusions/disjunctions).
+machine has_non_wire_stage06_postcondition(
     program: @|lowered_program|::LoweredProgram,
     machine_slot: u64
 ) -> bool8 {
@@ -2040,21 +2883,19 @@ machine has_unwired_stage06_postcondition(
         true -> (machine_slot + 1u64) as u32,
         false -> 0u32
     };
-    |lowered_program|::result_binary_at(program, machine_slot).left != 0 || |lowered_program|::result_upper_param_at(program, machine_slot) != 0u32
-        || |lowered_program|::result_embedding_at(program, machine_slot) != 0u32 || has_result_lower_bound(program, machine_slot, 0u64) || has_result_upper_bound(
+    |lowered_program|::result_binary_at(program, machine_slot).left != 0 || has_result_bool_guard(program, machine_slot, 0u64) || has_result_sum_bound(
         program,
         machine_slot,
         0u64
-    ) || has_result_bool_guard(program, machine_slot, 0u64) || has_result_sum_bound(program, machine_slot, 0u64) || has_result_guarded_equality(
+    ) || has_result_guarded_equality(program, machine_slot, 0u64) || has_ensures_comparison(program, machine_slot, 0u64) || (has_machine_id && has_ensures_guard(
+        program,
+        machine_id,
+        0u64
+    )) || (has_machine_id && has_embed_equation_ensure(program, machine_id, 0u64)) || has_ensures_field_bound(program, machine_slot, 0u64) || has_result_field_identity(
         program,
         machine_slot,
         0u64
-    ) || has_ensures_comparison(program, machine_slot, 0u64) || (has_machine_id && has_ensures_guard(program, machine_id, 0u64)) || (has_machine_id
-        && has_embed_equation_ensure(program, machine_id, 0u64)) || has_ensures_field_bound(program, machine_slot, 0u64) || has_result_field_identity(
-        program,
-        machine_slot,
-        0u64
-    )
+    ) || has_result_excluded_variant(program, machine_slot, 0u64) || has_result_case_disjunction(program, machine_slot, 0u64)
 }
 
 machine tail_exts_are_invoke_no_normal(
