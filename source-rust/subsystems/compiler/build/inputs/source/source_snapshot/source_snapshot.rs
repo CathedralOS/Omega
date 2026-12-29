@@ -41,6 +41,7 @@ use build_consent::filesystem_authority::{
     CanonicalFilesystemMetadataIndex, CanonicalFilesystemMetadataRow,
     CanonicalFilesystemMetadataRowKind, FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT,
 };
+use build_consent::sorted_slice::{first_sorted_index_by, lookup_sorted_by};
 use file_read::{hash_canonical_source_file, read_canonical_source_file};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -388,54 +389,6 @@ pub(crate) fn capture_scoped_source_input(
         }
     }
     source_input_from_rows(index, retained)
-}
-
-fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
-    let Some(first) = slice.first() else {
-        return 0;
-    };
-    if !is_less(first) {
-        return 0;
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return 1;
-    }
-    if is_less(&slice[last_index]) {
-        return slice.len();
-    }
-    if last_index == 1 || is_less(&slice[last_index - 1]) {
-        return last_index;
-    }
-    1 + slice[1..last_index].partition_point(is_less)
-}
-
-fn lookup_sorted_by<T>(
-    slice: &[T],
-    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
-) -> Option<usize> {
-    let first = slice.first()?;
-    match compare(first) {
-        std::cmp::Ordering::Equal => return Some(0),
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return None;
-    }
-    match compare(&slice[last_index]) {
-        std::cmp::Ordering::Equal => Some(last_index),
-        std::cmp::Ordering::Less => None,
-        std::cmp::Ordering::Greater => (last_index > 1)
-            .then(|| {
-                slice[1..last_index]
-                    .binary_search_by(compare)
-                    .ok()
-                    .map(|offset| 1 + offset)
-            })
-            .flatten(),
-    }
 }
 
 fn source_input_from_rows(

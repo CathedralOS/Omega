@@ -1,6 +1,7 @@
 // Validates authored `ProviderReadiness` backings before Build entry and prepares `TerminalComponentBinding`s on readiness pause.
 
 use crate::build_execution::host::bindings::BuildProviderRequest;
+use build_consent::sorted_slice::first_sorted_index_by;
 use build_time_evaluation::scalars::{ScalarScopeEvaluation, prepare_scalar_applications};
 use psi_provider_selections::ProviderInstallationSelection;
 use psi_provider_selections::{AdmittedComponentProvider, admit_component_provider};
@@ -298,26 +299,6 @@ fn unique_candidate_by_requirement<T: Copy>(
         return CandidateLookup::Ambiguous;
     }
     CandidateLookup::Unique(*candidate)
-}
-
-fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
-    let Some(first) = slice.first() else {
-        return 0;
-    };
-    if !is_less(first) {
-        return 0;
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return 1;
-    }
-    if is_less(&slice[last_index]) {
-        return slice.len();
-    }
-    if last_index == 1 || is_less(&slice[last_index - 1]) {
-        return last_index;
-    }
-    1 + slice[1..last_index].partition_point(is_less)
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 // Joins each published `TerminalModule` service ID to its receiver application and unique source-free declaration metadata.
 use super::super::declarations::unavailable;
+use build_consent::sorted_slice::{first_sorted_index_by, search_sorted_by_key};
 use diagnostics::Diagnostic;
 use review_evidence::record::{PackageReviewServiceIdentity, PackageReviewTypeIdentity};
 use semantic_vocabulary::ServiceId;
@@ -68,7 +69,7 @@ pub(in crate::planning::package_review) fn identities_from_declarations(
         .iter()
         .map(|service| {
             let (_, schema, owner_index) =
-                lookup_sorted_by_key(&surfaces, &service.identity, |&(app, _, _)| app)
+                search_sorted_by_key(&surfaces, &service.identity, |&(app, _, _)| app)
                     .map(|slot| surfaces[slot])
                     .map_err(|_| unavailable("the exported service's complete receiver schema"))?;
             let application = module
@@ -121,59 +122,6 @@ fn lookup_declaration_by_key<T: Copy>(entries: &[(&str, T)], key: &str) -> Decla
         return DeclarationLookup::Duplicate;
     }
     DeclarationLookup::Unique(value)
-}
-
-fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
-    let Some(first) = slice.first() else {
-        return 0;
-    };
-    if !is_less(first) {
-        return 0;
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return 1;
-    }
-    if is_less(&slice[last_index]) {
-        return slice.len();
-    }
-    if last_index == 1 || is_less(&slice[last_index - 1]) {
-        return last_index;
-    }
-    1 + slice[1..last_index].partition_point(is_less)
-}
-
-fn lookup_sorted_by_key<T, K: Ord>(
-    slice: &[T],
-    target: &K,
-    mut key: impl FnMut(&T) -> K,
-) -> Result<usize, usize> {
-    let Some(first) = slice.first() else {
-        return Err(0);
-    };
-    match key(first).cmp(target) {
-        std::cmp::Ordering::Equal => return Ok(0),
-        std::cmp::Ordering::Greater => return Err(0),
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return Err(1);
-    }
-    match key(&slice[last_index]).cmp(target) {
-        std::cmp::Ordering::Equal => Ok(last_index),
-        std::cmp::Ordering::Less => Err(slice.len()),
-        std::cmp::Ordering::Greater => {
-            if last_index == 1 {
-                Err(1)
-            } else {
-                match slice[1..last_index].binary_search_by_key(target, key) {
-                    Ok(offset) => Ok(1 + offset),
-                    Err(offset) => Err(1 + offset),
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]

@@ -1,5 +1,9 @@
 // Retains fail-closed issuance routes and AccessPolicy plans for public domains.
-use super::declarations::{nominal_identity_from_parts, unavailable};
+use super::declarations::{
+    declaration_nominal_identity, declaration_nominal_identity_with_sources,
+    nominal_identity_from_parts, selected_file_at, selected_owned_file_at, single_identifier_name,
+    unavailable, unique_root_item_for_symbol,
+};
 use diagnostics::Diagnostic;
 use language_core::ReferenceAccess;
 use review_evidence::record::{
@@ -24,6 +28,123 @@ use syntax_trees::{
 const LAYOUT_MODULE: &[&str] = &["language", "core", "memory", "layout"];
 const ACCESS_MODULE: &[&str] = &["language", "core", "memory", "access"];
 const REFLECT_MODULE: &[&str] = &["language", "core", "types", "reflect"];
+
+fn consumer_only_access_plan(
+    policy: PackageReviewNominalIdentity,
+    consumers: Vec<Vec<PackageReviewDomainAccessCaller>>,
+    auto_cleanup: Option<PackageReviewDomainAccessCaller>,
+) -> PackageReviewDomainAccessPlan {
+    PackageReviewDomainAccessPlan {
+        policy,
+        readers: Vec::new(),
+        writers: Vec::new(),
+        consumers,
+        auto_cleanup,
+        observations: Vec::new(),
+    }
+}
+
+fn resolve_counted_callable_routes(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    count_arg: &StaticMachineArgument,
+    list_arg: &StaticMachineArgument,
+    require_non_empty: bool,
+    domain_err: &impl Fn() -> Vec<Diagnostic>,
+) -> Result<Vec<ReviewedIssuer>, Vec<Diagnostic>> {
+    let expected = count_arg
+        .const_literal
+        .as_ref()
+        .and_then(|literal| literal.value_u64())
+        .ok_or_else(domain_err)?;
+    let list_expression = argument_value(declarations, list_arg).ok_or_else(domain_err)?;
+    let ExpressionNode::ArrayLiteral(elements) = declarations
+        .syntax
+        .ast
+        .expressions
+        .expression(list_expression)
+    else {
+        return Err(domain_err());
+    };
+    let handles = declarations
+        .syntax
+        .ast
+        .expressions
+        .expression_handles(*elements);
+    if (require_non_empty && expected == 0) || expected != handles.len() as u64 {
+        return Err(domain_err());
+    }
+    let mut resolved = Vec::with_capacity(handles.len());
+    for &handle in handles {
+        resolved.push(resolve_callable_route(declarations, files, handle)?);
+    }
+    Ok(resolved)
+}
+
+fn find_unique_access_policy_plan_state<'a>(
+    declarations: &'a PackageDeclarations,
+    files: &SourceMap,
+    alias: &Identifier,
+) -> Option<(&'a Identifier, &'a syntax_trees::item::State)> {
+    let ast = &declarations.syntax.ast;
+    let alias_name = alias.as_str(ast);
+    let caller_file = files.get(alias.source_span().source_id)?;
+    let mut matches = ast
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter_map(|handle| {
+            let Item::Conformance(witness) = ast.root_item(handle) else {
+                return None;
+            };
+            let witness_alias = witness.alias.as_ref()?;
+            if witness_alias.as_str(ast) != alias_name {
+                return None;
+            }
+            let witness_file = files.get(witness_alias.source_span().source_id)?;
+            if !files.source_is_selected(witness_file.source_id)
+                || witness_file.package_identity != caller_file.package_identity
+                || witness_file.origin != caller_file.origin
+            {
+                return None;
+            }
+            if !library_member(
+                declarations,
+                files,
+                std::slice::from_ref(&witness.trait_name),
+                LAYOUT_MODULE,
+                "AccessPolicy",
+            ) {
+                return None;
+            }
+            Some((witness_alias, witness))
+        });
+    let (policy_alias, witness) = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let mut plan_machines = ast
+        .items
+        .conformance_members(witness.members)
+        .iter()
+        .filter_map(|member| match member {
+            ConformanceMember::Machine(machine) if machine.name.as_str(ast) == "plan" => {
+                Some(machine)
+            }
+            ConformanceMember::Machine(_)
+            | ConformanceMember::TraitDefault { .. }
+            | ConformanceMember::Synthesized(_)
+            | ConformanceMember::Selection { .. } => None,
+        });
+    let plan_machine = plan_machines.next()?;
+    if plan_machines.next().is_some() {
+        return None;
+    }
+    let [state_handle] = ast.items.state_handles(plan_machine.states) else {
+        return None;
+    };
+    Some((policy_alias, ast.items.state(*state_handle)))
+}
 
 pub(super) fn issuance_and_access(
     declarations: &PackageDeclarations,
@@ -61,33 +182,14 @@ pub(super) fn issuance_and_access(
                     "IssuedByAny",
                 ) =>
             {
-                let expected = count
-                    .const_literal
-                    .as_ref()
-                    .and_then(|literal| literal.value_u64())
-                    .ok_or_else(domain_err)?;
-                let list_expression = argument_value(declarations, list).ok_or_else(domain_err)?;
-                let ExpressionNode::ArrayLiteral(elements) = declarations
-                    .syntax
-                    .ast
-                    .expressions
-                    .expression(list_expression)
-                else {
-                    return Err(domain_err());
-                };
-                let handles = declarations
-                    .syntax
-                    .ast
-                    .expressions
-                    .expression_handles(*elements);
-                if expected == 0 || expected != handles.len() as u64 {
-                    return Err(domain_err());
-                }
-                let mut resolved = Vec::with_capacity(handles.len());
-                for &handle in handles {
-                    resolved.push(resolve_callable_route(declarations, files, handle)?);
-                }
-                resolved
+                resolve_counted_callable_routes(
+                    declarations,
+                    files,
+                    count,
+                    list,
+                    true,
+                    &domain_err,
+                )?
             }
             [route]
                 if library_member(
@@ -107,14 +209,11 @@ pub(super) fn issuance_and_access(
                     resolve_core_layout_policy(declarations, files, "ConsumedBy")?;
                 return Ok((
                     None,
-                    Some(PackageReviewDomainAccessPlan {
-                        policy: policy_identity,
-                        readers: Vec::new(),
-                        writers: Vec::new(),
-                        consumers: vec![vec![caller]],
-                        auto_cleanup: None,
-                        observations: Vec::new(),
-                    }),
+                    Some(consumer_only_access_plan(
+                        policy_identity,
+                        vec![vec![caller]],
+                        None,
+                    )),
                 ));
             }
             [route]
@@ -134,14 +233,11 @@ pub(super) fn issuance_and_access(
                 let policy_identity = resolve_core_layout_policy(declarations, files, "DroppedBy")?;
                 return Ok((
                     None,
-                    Some(PackageReviewDomainAccessPlan {
-                        policy: policy_identity,
-                        readers: Vec::new(),
-                        writers: Vec::new(),
-                        consumers: vec![vec![caller.clone()]],
-                        auto_cleanup: Some(caller),
-                        observations: Vec::new(),
-                    }),
+                    Some(consumer_only_access_plan(
+                        policy_identity,
+                        vec![vec![caller.clone()]],
+                        Some(caller),
+                    )),
                 ));
             }
             [count, list]
@@ -153,49 +249,31 @@ pub(super) fn issuance_and_access(
                     "ConsumedByAny",
                 ) =>
             {
-                let expected = count
-                    .const_literal
-                    .as_ref()
-                    .and_then(|literal| literal.value_u64())
-                    .ok_or_else(domain_err)?;
-                let list_expression = argument_value(declarations, list).ok_or_else(domain_err)?;
-                let ExpressionNode::ArrayLiteral(elements) = declarations
-                    .syntax
-                    .ast
-                    .expressions
-                    .expression(list_expression)
-                else {
-                    return Err(domain_err());
-                };
-                let handles = declarations
-                    .syntax
-                    .ast
-                    .expressions
-                    .expression_handles(*elements);
-                if expected != handles.len() as u64 {
-                    return Err(domain_err());
-                }
-                let mut callers = Vec::with_capacity(handles.len());
-                for &handle in handles {
-                    callers.push(PackageReviewDomainAccessCaller {
-                        route: resolve_callable_route(declarations, files, handle)?,
-                        application: None,
-                    });
-                }
+                let mut callers: Vec<_> = resolve_counted_callable_routes(
+                    declarations,
+                    files,
+                    count,
+                    list,
+                    false,
+                    &domain_err,
+                )?
+                .into_iter()
+                .map(|route| PackageReviewDomainAccessCaller {
+                    route,
+                    application: None,
+                })
+                .collect();
                 callers.sort();
                 callers.dedup();
                 let policy_identity =
                     resolve_core_layout_policy(declarations, files, "ConsumedByAny")?;
                 return Ok((
                     None,
-                    Some(PackageReviewDomainAccessPlan {
-                        policy: policy_identity,
-                        readers: Vec::new(),
-                        writers: Vec::new(),
-                        consumers: vec![callers],
-                        auto_cleanup: None,
-                        observations: Vec::new(),
-                    }),
+                    Some(consumer_only_access_plan(
+                        policy_identity,
+                        vec![callers],
+                        None,
+                    )),
                 ));
             }
             _ => return Err(domain_err()),
@@ -282,64 +360,10 @@ pub(super) fn data_auto_cleanup_symbol(
     let [alias] = policy.path.as_ref() else {
         return Err(unavailable_error());
     };
-    let alias_name = alias.as_str(ast);
-    let caller_source = alias.source_span().source_id;
-    let caller_file = files.get(caller_source).ok_or_else(unavailable_error)?;
-    let mut matches = ast
-        .root_item_handles()
-        .iter()
-        .copied()
-        .filter_map(|handle| {
-            let Item::Conformance(witness) = ast.root_item(handle) else {
-                return None;
-            };
-            let witness_alias = witness.alias.as_ref()?;
-            if witness_alias.as_str(ast) != alias_name {
-                return None;
-            }
-            let witness_file = files.get(witness_alias.source_span().source_id)?;
-            if !files.source_is_selected(witness_file.source_id)
-                || witness_file.package_identity != caller_file.package_identity
-                || witness_file.origin != caller_file.origin
-            {
-                return None;
-            }
-            if !library_member(
-                declarations,
-                files,
-                std::slice::from_ref(&witness.trait_name),
-                LAYOUT_MODULE,
-                "AccessPolicy",
-            ) {
-                return None;
-            }
-            Some(witness)
-        });
-    let (Some(witness), None) = (matches.next(), matches.next()) else {
-        return Err(unavailable_error());
-    };
-    let mut plan_machines = ast
-        .items
-        .conformance_members(witness.members)
-        .iter()
-        .filter_map(|member| match member {
-            ConformanceMember::Machine(machine) if machine.name.as_str(ast) == "plan" => {
-                Some(machine)
-            }
-            ConformanceMember::Machine(_)
-            | ConformanceMember::TraitDefault { .. }
-            | ConformanceMember::Synthesized(_)
-            | ConformanceMember::Selection { .. } => None,
-        });
-    let (Some(plan_machine), None) = (plan_machines.next(), plan_machines.next()) else {
-        return Err(unavailable_error());
-    };
-    let [state_handle] = ast.items.state_handles(plan_machine.states) else {
-        return Err(unavailable_error());
-    };
-    let statements = ast
-        .items
-        .statements(ast.items.state(*state_handle).statements);
+    let (_policy_alias, plan_state) =
+        find_unique_access_policy_plan_state(declarations, files, alias)
+            .ok_or_else(unavailable_error)?;
+    let statements = ast.items.statements(plan_state.statements);
     let mut found: Option<u32> = None;
     for &statement in statements {
         if let StatementNode::Call(call_stmt) = ast.statements.statement(statement)
@@ -367,24 +391,15 @@ fn argument_value(
     if !argument.type_reference.is_valid() {
         return None;
     }
-    match declarations
+    if let TypeReferenceNode::ConstExpression(value) = declarations
         .syntax
         .ast
         .type_references
         .type_reference(argument.type_reference)
     {
-        TypeReferenceNode::ConstExpression(value) => Some(*value),
-        TypeReferenceNode::Reference { .. }
-        | TypeReferenceNode::Constrained { .. }
-        | TypeReferenceNode::FixedArray { .. }
-        | TypeReferenceNode::Slice { .. }
-        | TypeReferenceNode::Generic { .. }
-        | TypeReferenceNode::StaticSelection(_)
-        | TypeReferenceNode::ConstructorCarrier(_)
-        | TypeReferenceNode::Callable { .. }
-        | TypeReferenceNode::Named(_)
-        | TypeReferenceNode::SomeOpening(_)
-        | TypeReferenceNode::Unit => None,
+        Some(*value)
+    } else {
+        None
     }
 }
 
@@ -464,9 +479,7 @@ fn resolve_core_layout_policy(
             continue;
         }
         let span = alias.source_span();
-        if files.file_at(span).is_some_and(|file| {
-            files.source_is_selected(file.source_id) && file.origin.is_toolchain()
-        }) {
+        if selected_file_at(files, span).is_some_and(|file| file.origin.is_toolchain()) {
             return nominal_for_span(files, span, policy_name);
         }
     }
@@ -480,22 +493,9 @@ fn nominal_for_span(
     span: source_text::SourceSpan,
     suffix: &str,
 ) -> Result<PackageReviewNominalIdentity, Vec<Diagnostic>> {
-    let file = files
-        .file_at(span)
-        .filter(|file| {
-            files.source_is_selected(file.source_id)
-                && (file.origin.is_toolchain() || file.package_identity.is_some())
-        })
+    let file = selected_owned_file_at(files, span)
         .ok_or_else(|| unavailable("the domain policy declaration owner"))?;
-    let path = format!(
-        "{}::{suffix}",
-        file.logical_filename().map_err(unavailable)?
-    );
-    nominal_identity_from_parts(
-        file,
-        &path,
-        files.toolchain_source_identities().map_err(unavailable)?,
-    )
+    declaration_nominal_identity(files, file, suffix)
 }
 
 fn resolve_callable_route(
@@ -662,64 +662,9 @@ fn review_named_access_policy(
     let ast = &declarations.syntax.ast;
     let domain_err = || unavailable(format!("the public domain contract of {domain_path}"));
     let alias_name = alias.as_str(ast);
-    let caller_source = alias.source_span().source_id;
-    let caller_file = files.get(caller_source).ok_or_else(domain_err)?;
-
-    let mut matches = ast
-        .root_item_handles()
-        .iter()
-        .copied()
-        .filter_map(|handle| {
-            let Item::Conformance(witness) = ast.root_item(handle) else {
-                return None;
-            };
-            let witness_alias = witness.alias.as_ref()?;
-            if witness_alias.as_str(ast) != alias_name {
-                return None;
-            }
-            let witness_file = files.get(witness_alias.source_span().source_id)?;
-            if !files.source_is_selected(witness_file.source_id)
-                || witness_file.package_identity != caller_file.package_identity
-                || witness_file.origin != caller_file.origin
-            {
-                return None;
-            }
-            if !library_member(
-                declarations,
-                files,
-                std::slice::from_ref(&witness.trait_name),
-                LAYOUT_MODULE,
-                "AccessPolicy",
-            ) {
-                return None;
-            }
-            Some((witness_alias, witness))
-        });
-    let (Some((policy_alias, witness)), None) = (matches.next(), matches.next()) else {
-        return Err(domain_err());
-    };
+    let (policy_alias, state) =
+        find_unique_access_policy_plan_state(declarations, files, alias).ok_or_else(domain_err)?;
     let policy_identity = nominal_for_span(files, policy_alias.source_span(), alias_name)?;
-
-    let mut plan_machines = ast
-        .items
-        .conformance_members(witness.members)
-        .iter()
-        .filter_map(|member| match member {
-            ConformanceMember::Machine(machine) if machine.name.as_str(ast) == "plan" => {
-                Some(machine)
-            }
-            ConformanceMember::Machine(_)
-            | ConformanceMember::TraitDefault { .. }
-            | ConformanceMember::Synthesized(_)
-            | ConformanceMember::Selection { .. } => None,
-        });
-    let (Some(plan_machine), None) = (plan_machines.next(), plan_machines.next()) else {
-        return Err(domain_err());
-    };
-    let [state_handle] = ast.items.state_handles(plan_machine.states) else {
-        return Err(domain_err());
-    };
-    let state = ast.items.state(*state_handle);
     let [param_handle] = ast.items.state_parameters(state.parameters) else {
         return Err(domain_err());
     };
@@ -747,95 +692,64 @@ fn review_named_access_policy(
             if !rules.is_empty() && !local.is_mutable {
                 return Err(domain_err());
             }
+            let parse_plan_member_name = |handle: ExpressionHandle, expected_member: &str| {
+                let ExpressionNode::Member(member_handle) = ast.expressions.expression(handle)
+                else {
+                    return false;
+                };
+                let member = ast.expressions.member(*member_handle);
+                member.qualifier.is_none()
+                    && member.position.is_none()
+                    && member.case_variant.is_none()
+                    && member.member.as_str(ast) == expected_member
+                    && is_local_name(ast, member.receiver, plan_name)
+            };
+            let parse_usize_literal = |handle: ExpressionHandle| {
+                let ExpressionNode::Integer(literal) = ast.expressions.expression(handle) else {
+                    return None;
+                };
+                literal
+                    .value_bignum()
+                    .and_then(|value| value.to_string().parse::<usize>().ok())
+            };
             let mut explicit_field_count: Option<usize> = None;
             for &statement in rules {
                 if let StatementNode::Assignment(assign) = ast.statements.statement(statement) {
-                    match ast.expressions.expression(assign.target) {
-                        ExpressionNode::Indexed(indexed) => {
-                            let ExpressionNode::Member(member_handle) =
-                                ast.expressions.expression(indexed.collection)
-                            else {
-                                return Err(domain_err());
-                            };
-                            let member = ast.expressions.member(*member_handle);
-                            if member.qualifier.is_some()
-                                || member.position.is_some()
-                                || member.case_variant.is_some()
-                                || member.member.as_str(ast) != "fields"
-                                || !is_local_name(ast, member.receiver, plan_name)
-                            {
-                                return Err(domain_err());
-                            }
-                            let ExpressionNode::Integer(index_lit) =
-                                ast.expressions.expression(indexed.index)
-                            else {
-                                return Err(domain_err());
-                            };
-                            let index = index_lit
-                                .value_bignum()
-                                .and_then(|value| value.to_string().parse::<usize>().ok())
-                                .ok_or_else(domain_err)?;
-                            if index != observations.len() {
-                                return Err(domain_err());
-                            }
-                            let (case_name, field_name, demand) =
-                                parse_access_field_entry(declarations, files, assign.value)
-                                    .ok_or_else(domain_err)?;
-                            observations.push(PackageReviewDomainFieldObservation {
-                                case_name,
-                                field_name,
-                                demand,
-                            });
-                            continue;
+                    if let ExpressionNode::Indexed(indexed) =
+                        ast.expressions.expression(assign.target)
+                    {
+                        if !parse_plan_member_name(indexed.collection, "fields") {
+                            return Err(domain_err());
                         }
-                        ExpressionNode::Member(member_handle) => {
-                            let member = ast.expressions.member(*member_handle);
-                            if member.qualifier.is_some()
-                                || member.position.is_some()
-                                || member.case_variant.is_some()
-                                || member.member.as_str(ast) != "field_count"
-                                || !is_local_name(ast, member.receiver, plan_name)
-                            {
-                                return Err(domain_err());
-                            }
-                            let ExpressionNode::Integer(count_lit) =
-                                ast.expressions.expression(assign.value)
-                            else {
-                                return Err(domain_err());
-                            };
-                            let count = count_lit
-                                .value_bignum()
-                                .and_then(|value| value.to_string().parse::<usize>().ok())
-                                .ok_or_else(domain_err)?;
-                            explicit_field_count = Some(count);
-                            continue;
+                        let index = parse_usize_literal(indexed.index).ok_or_else(domain_err)?;
+                        if index != observations.len() {
+                            return Err(domain_err());
                         }
-                        ExpressionNode::Match(_)
-                        | ExpressionNode::Block(_)
-                        | ExpressionNode::SavedSubject(_)
-                        | ExpressionNode::ArrayLiteral(_)
-                        | ExpressionNode::Atomic(_)
-                        | ExpressionNode::Binary(_)
-                        | ExpressionNode::Boolean(_)
-                        | ExpressionNode::Cast(_)
-                        | ExpressionNode::Call(_)
-                        | ExpressionNode::Float(_)
-                        | ExpressionNode::UndeterminedNaN(_)
-                        | ExpressionNode::Integer(_)
-                        | ExpressionNode::Membership(_)
-                        | ExpressionNode::Borrow(_)
-                        | ExpressionNode::Name { .. }
-                        | ExpressionNode::Range(_)
-                        | ExpressionNode::RequirementBinding(_)
-                        | ExpressionNode::StructLiteral(_)
-                        | ExpressionNode::String(_)
-                        | ExpressionNode::Unary(_)
-                        | ExpressionNode::TypeExpression(_)
-                        | ExpressionNode::ZeroValue(_) => return Err(domain_err()),
+                        let (case_name, field_name, demand) =
+                            parse_access_field_entry(declarations, files, assign.value)
+                                .ok_or_else(domain_err)?;
+                        observations.push(PackageReviewDomainFieldObservation {
+                            case_name,
+                            field_name,
+                            demand,
+                        });
+                        continue;
                     }
+                    if parse_plan_member_name(assign.target, "field_count") {
+                        explicit_field_count =
+                            Some(parse_usize_literal(assign.value).ok_or_else(domain_err)?);
+                        continue;
+                    }
+                    return Err(domain_err());
                 }
                 let StatementNode::Call(call_stmt) = ast.statements.statement(statement) else {
                     return Err(domain_err());
+                };
+                let require_plan_borrow = |target: ExpressionHandle| {
+                    if !is_borrow_local(ast, target, ReferenceAccess::Mutable, plan_name) {
+                        return Err(domain_err());
+                    }
+                    Ok(())
                 };
                 if let Some(args) = call_arguments(
                     declarations,
@@ -847,9 +761,7 @@ fn review_named_access_policy(
                     let [target, key, access_expr] = args else {
                         return Err(domain_err());
                     };
-                    if !is_borrow_local(ast, *target, ReferenceAccess::Mutable, plan_name) {
-                        return Err(domain_err());
-                    }
+                    require_plan_borrow(*target)?;
                     let (case_name, field_name) =
                         reflect_field(declarations, files, *key).ok_or_else(domain_err)?;
                     let demand = parse_field_access(declarations, files, *access_expr)
@@ -859,40 +771,37 @@ fn review_named_access_policy(
                         field_name,
                         demand,
                     });
-                } else if let Some(args) = call_arguments(
+                } else if let Some((is_writer, args)) = call_arguments(
                     declarations,
                     files,
                     call_stmt.expression,
                     ACCESS_MODULE,
                     "allow_readers",
-                ) {
+                )
+                .map(|args| (false, args))
+                .or_else(|| {
+                    call_arguments(
+                        declarations,
+                        files,
+                        call_stmt.expression,
+                        ACCESS_MODULE,
+                        "allow_writers",
+                    )
+                    .map(|args| (true, args))
+                }) {
                     let [target, region_expr, callers_expr] = args else {
                         return Err(domain_err());
                     };
-                    if !is_borrow_local(ast, *target, ReferenceAccess::Mutable, plan_name) {
-                        return Err(domain_err());
-                    }
+                    require_plan_borrow(*target)?;
                     let region = parse_region(declarations, files, *region_expr, schema_parameter)
                         .ok_or_else(domain_err)?;
                     let callers = parse_callers(declarations, files, *callers_expr)?;
-                    readers.push(PackageReviewDomainAccessCallerRule { region, callers });
-                } else if let Some(args) = call_arguments(
-                    declarations,
-                    files,
-                    call_stmt.expression,
-                    ACCESS_MODULE,
-                    "allow_writers",
-                ) {
-                    let [target, region_expr, callers_expr] = args else {
-                        return Err(domain_err());
-                    };
-                    if !is_borrow_local(ast, *target, ReferenceAccess::Mutable, plan_name) {
-                        return Err(domain_err());
+                    let rule = PackageReviewDomainAccessCallerRule { region, callers };
+                    if is_writer {
+                        writers.push(rule);
+                    } else {
+                        readers.push(rule);
                     }
-                    let region = parse_region(declarations, files, *region_expr, schema_parameter)
-                        .ok_or_else(domain_err)?;
-                    let callers = parse_callers(declarations, files, *callers_expr)?;
-                    writers.push(PackageReviewDomainAccessCallerRule { region, callers });
                 } else if let Some(args) = call_arguments(
                     declarations,
                     files,
@@ -903,11 +812,8 @@ fn review_named_access_policy(
                     let [target, callers_expr] = args else {
                         return Err(domain_err());
                     };
-                    if !is_borrow_local(ast, *target, ReferenceAccess::Mutable, plan_name) {
-                        return Err(domain_err());
-                    }
-                    let callers = parse_callers(declarations, files, *callers_expr)?;
-                    consumers.push(callers);
+                    require_plan_borrow(*target)?;
+                    consumers.push(parse_callers(declarations, files, *callers_expr)?);
                 } else if let Some(args) = call_arguments(
                     declarations,
                     files,
@@ -918,9 +824,7 @@ fn review_named_access_policy(
                     let [target, cleanup_expr] = args else {
                         return Err(domain_err());
                     };
-                    if !is_borrow_local(ast, *target, ReferenceAccess::Mutable, plan_name) {
-                        return Err(domain_err());
-                    }
+                    require_plan_borrow(*target)?;
                     if auto_cleanup.is_some() {
                         return Err(domain_err());
                     }
@@ -1017,11 +921,7 @@ fn is_local_name(
     handle: ExpressionHandle,
     expected: &str,
 ) -> bool {
-    matches!(
-        ast.expressions.expression(handle),
-        ExpressionNode::Name { members, application: None }
-            if matches!(ast.expressions.identifier_path_members(*members), [name] if name.as_str(ast) == expected)
-    )
+    single_identifier_name(ast, handle) == Some(expected)
 }
 
 fn is_borrow_local(
@@ -1075,34 +975,31 @@ fn parse_issuance(
 ) -> Result<Option<Vec<ReviewedIssuer>>, Vec<Diagnostic>> {
     let ast = &declarations.syntax.ast;
     let incomplete = || unavailable("domain issuance authority");
-    match ast.expressions.expression(handle) {
-        ExpressionNode::Name {
-            members,
-            application: None,
-        } if is_layout_variant(
+    if let ExpressionNode::Name {
+        members,
+        application: None,
+    } = ast.expressions.expression(handle)
+        && is_layout_variant(
             declarations,
             files,
             ast.expressions.identifier_path_members(*members),
             "Issuance",
             "Unrestricted",
-        ) =>
+        )
+    {
+        return Ok(None);
+    }
+    if let ExpressionNode::StructLiteral(ctor_handle) = ast.expressions.expression(handle) {
+        let ctor = ast.expressions.struct_literal(*ctor_handle);
+        if !ctor.zero_omitted_fields
+            && is_layout_variant(
+                declarations,
+                files,
+                std::slice::from_ref(&ctor.constructor_name),
+                "Issuance",
+                "Only",
+            )
         {
-            Ok(None)
-        }
-        ExpressionNode::StructLiteral(ctor_handle)
-            if {
-                let ctor = ast.expressions.struct_literal(*ctor_handle);
-                !ctor.zero_omitted_fields
-                    && is_layout_variant(
-                        declarations,
-                        files,
-                        std::slice::from_ref(&ctor.constructor_name),
-                        "Issuance",
-                        "Only",
-                    )
-            } =>
-        {
-            let ctor = ast.expressions.struct_literal(*ctor_handle);
             let [field] = ast.expressions.struct_fields(ctor.fields) else {
                 return Err(incomplete());
             };
@@ -1120,33 +1017,10 @@ fn parse_issuance(
             }
             routes.sort();
             routes.dedup();
-            Ok(Some(routes))
+            return Ok(Some(routes));
         }
-        ExpressionNode::Match(_)
-        | ExpressionNode::Block(_)
-        | ExpressionNode::SavedSubject(_)
-        | ExpressionNode::ArrayLiteral(_)
-        | ExpressionNode::Atomic(_)
-        | ExpressionNode::Binary(_)
-        | ExpressionNode::Boolean(_)
-        | ExpressionNode::Cast(_)
-        | ExpressionNode::Call(_)
-        | ExpressionNode::Float(_)
-        | ExpressionNode::UndeterminedNaN(_)
-        | ExpressionNode::Indexed(_)
-        | ExpressionNode::Integer(_)
-        | ExpressionNode::Membership(_)
-        | ExpressionNode::Member(_)
-        | ExpressionNode::Borrow(_)
-        | ExpressionNode::Name { .. }
-        | ExpressionNode::Range(_)
-        | ExpressionNode::RequirementBinding(_)
-        | ExpressionNode::StructLiteral(_)
-        | ExpressionNode::String(_)
-        | ExpressionNode::Unary(_)
-        | ExpressionNode::TypeExpression(_)
-        | ExpressionNode::ZeroValue(_) => Err(incomplete()),
     }
+    Err(incomplete())
 }
 
 fn is_layout_variant(
@@ -1262,31 +1136,10 @@ fn parse_callers(
 }
 
 fn bool_literal(ast: &syntax_trees::SyntaxTrees, handle: ExpressionHandle) -> Option<bool> {
-    match ast.expressions.expression(handle) {
-        ExpressionNode::Boolean(value) => Some(*value),
-        ExpressionNode::Match(_)
-        | ExpressionNode::Block(_)
-        | ExpressionNode::SavedSubject(_)
-        | ExpressionNode::ArrayLiteral(_)
-        | ExpressionNode::Atomic(_)
-        | ExpressionNode::Binary(_)
-        | ExpressionNode::Cast(_)
-        | ExpressionNode::Call(_)
-        | ExpressionNode::Float(_)
-        | ExpressionNode::UndeterminedNaN(_)
-        | ExpressionNode::Indexed(_)
-        | ExpressionNode::Integer(_)
-        | ExpressionNode::Membership(_)
-        | ExpressionNode::Member(_)
-        | ExpressionNode::Borrow(_)
-        | ExpressionNode::Name { .. }
-        | ExpressionNode::Range(_)
-        | ExpressionNode::RequirementBinding(_)
-        | ExpressionNode::StructLiteral(_)
-        | ExpressionNode::String(_)
-        | ExpressionNode::Unary(_)
-        | ExpressionNode::TypeExpression(_)
-        | ExpressionNode::ZeroValue(_) => None,
+    if let ExpressionNode::Boolean(value) = ast.expressions.expression(handle) {
+        Some(*value)
+    } else {
+        None
     }
 }
 
@@ -1346,10 +1199,11 @@ fn field_by_name(
     let mut found = fields
         .iter()
         .filter_map(|field| (field.name.as_str(ast) == name).then_some(field.value));
-    match (found.next(), found.next()) {
-        (Some(value), None) => Some(value),
-        _ => None,
+    let first = found.next()?;
+    if found.next().is_some() {
+        return None;
     }
+    Some(first)
 }
 
 fn parse_field_access(
@@ -1358,120 +1212,73 @@ fn parse_field_access(
     handle: ExpressionHandle,
 ) -> Option<Option<PackageReviewDomainObservationDemand>> {
     let ast = &declarations.syntax.ast;
-    match ast.expressions.expression(handle) {
-        ExpressionNode::Name {
-            members,
-            application: None,
-        } if is_layout_variant(
+    if let ExpressionNode::Name {
+        members,
+        application: None,
+    } = ast.expressions.expression(handle)
+        && is_layout_variant(
             declarations,
             files,
             ast.expressions.identifier_path_members(*members),
             "FieldAccess",
             "Inaccessible",
-        ) =>
-        {
-            Some(None)
+        )
+    {
+        return Some(None);
+    }
+    let ExpressionNode::StructLiteral(ctor_handle) = ast.expressions.expression(handle) else {
+        return None;
+    };
+    let ctor = ast.expressions.struct_literal(*ctor_handle);
+    if ctor.zero_omitted_fields {
+        return None;
+    }
+    let path = std::slice::from_ref(&ctor.constructor_name);
+    let fields = ast.expressions.struct_fields(ctor.fields);
+    if is_layout_variant(declarations, files, path, "FieldAccess", "Stable") {
+        if fields.len() != 5 {
+            return None;
         }
-        ExpressionNode::StructLiteral(ctor_handle)
-            if !ast
-                .expressions
-                .struct_literal(*ctor_handle)
-                .zero_omitted_fields =>
-        {
-            let ctor = ast.expressions.struct_literal(*ctor_handle);
-            let path = std::slice::from_ref(&ctor.constructor_name);
-            let fields = ast.expressions.struct_fields(ctor.fields);
-            if is_layout_variant(declarations, files, path, "FieldAccess", "Stable") {
-                if fields.len() != 5 {
-                    return None;
-                }
-                let read = bool_literal(ast, field_by_name(ast, fields, "read")?)?;
-                let take = bool_literal(ast, field_by_name(ast, fields, "take")?)?;
-                let write = bool_literal(ast, field_by_name(ast, fields, "write")?)?;
-                let swap = bool_literal(ast, field_by_name(ast, fields, "swap")?)?;
-                let exposure =
-                    parse_exposure(declarations, files, field_by_name(ast, fields, "exposure")?)?;
-                Some(Some(PackageReviewDomainObservationDemand::Stable {
-                    read,
-                    take,
-                    write,
-                    swap,
-                    exposure,
-                }))
-            } else if is_layout_variant(declarations, files, path, "FieldAccess", "External") {
-                if fields.len() != 3 {
-                    return None;
-                }
-                let read =
-                    parse_external_read(declarations, files, field_by_name(ast, fields, "read")?)?;
-                let write = bool_literal(ast, field_by_name(ast, fields, "write")?)?;
-                let exposure =
-                    parse_exposure(declarations, files, field_by_name(ast, fields, "exposure")?)?;
-                Some(Some(PackageReviewDomainObservationDemand::External {
-                    read,
-                    write,
-                    exposure,
-                }))
-            } else if is_layout_variant(declarations, files, path, "FieldAccess", "Atomic") {
-                if fields.len() != 13 {
-                    return None;
-                }
-                Some(Some(PackageReviewDomainObservationDemand::Atomic {
-                    load: bool_literal(ast, field_by_name(ast, fields, "load")?)?,
-                    store: bool_literal(ast, field_by_name(ast, fields, "store")?)?,
-                    fetch_add: bool_literal(ast, field_by_name(ast, fields, "fetch_add")?)?,
-                    fetch_sub: bool_literal(ast, field_by_name(ast, fields, "fetch_sub")?)?,
-                    fetch_xor: bool_literal(ast, field_by_name(ast, fields, "fetch_xor")?)?,
-                    fetch_or: bool_literal(ast, field_by_name(ast, fields, "fetch_or")?)?,
-                    fetch_and: bool_literal(ast, field_by_name(ast, fields, "fetch_and")?)?,
-                    swap: bool_literal(ast, field_by_name(ast, fields, "swap")?)?,
-                    compare_exchange: bool_literal(
-                        ast,
-                        field_by_name(ast, fields, "compare_exchange")?,
-                    )?,
-                    compare_exchange_once: bool_literal(
-                        ast,
-                        field_by_name(ast, fields, "compare_exchange_once")?,
-                    )?,
-                    try_exchange: bool_literal(ast, field_by_name(ast, fields, "try_exchange")?)?,
-                    try_exchange_once: bool_literal(
-                        ast,
-                        field_by_name(ast, fields, "try_exchange_once")?,
-                    )?,
-                    exposure: parse_exposure(
-                        declarations,
-                        files,
-                        field_by_name(ast, fields, "exposure")?,
-                    )?,
-                }))
-            } else {
-                None
-            }
+        Some(Some(PackageReviewDomainObservationDemand::Stable {
+            read: bool_literal(ast, field_by_name(ast, fields, "read")?)?,
+            take: bool_literal(ast, field_by_name(ast, fields, "take")?)?,
+            write: bool_literal(ast, field_by_name(ast, fields, "write")?)?,
+            swap: bool_literal(ast, field_by_name(ast, fields, "swap")?)?,
+            exposure: parse_exposure(declarations, files, field_by_name(ast, fields, "exposure")?)?,
+        }))
+    } else if is_layout_variant(declarations, files, path, "FieldAccess", "External") {
+        if fields.len() != 3 {
+            return None;
         }
-        ExpressionNode::Match(_)
-        | ExpressionNode::Block(_)
-        | ExpressionNode::SavedSubject(_)
-        | ExpressionNode::ArrayLiteral(_)
-        | ExpressionNode::Atomic(_)
-        | ExpressionNode::Binary(_)
-        | ExpressionNode::Boolean(_)
-        | ExpressionNode::Cast(_)
-        | ExpressionNode::Call(_)
-        | ExpressionNode::Float(_)
-        | ExpressionNode::UndeterminedNaN(_)
-        | ExpressionNode::Indexed(_)
-        | ExpressionNode::Integer(_)
-        | ExpressionNode::Membership(_)
-        | ExpressionNode::Member(_)
-        | ExpressionNode::Borrow(_)
-        | ExpressionNode::Name { .. }
-        | ExpressionNode::Range(_)
-        | ExpressionNode::RequirementBinding(_)
-        | ExpressionNode::StructLiteral(_)
-        | ExpressionNode::String(_)
-        | ExpressionNode::Unary(_)
-        | ExpressionNode::TypeExpression(_)
-        | ExpressionNode::ZeroValue(_) => None,
+        Some(Some(PackageReviewDomainObservationDemand::External {
+            read: parse_external_read(declarations, files, field_by_name(ast, fields, "read")?)?,
+            write: bool_literal(ast, field_by_name(ast, fields, "write")?)?,
+            exposure: parse_exposure(declarations, files, field_by_name(ast, fields, "exposure")?)?,
+        }))
+    } else if is_layout_variant(declarations, files, path, "FieldAccess", "Atomic") {
+        if fields.len() != 13 {
+            return None;
+        }
+        Some(Some(PackageReviewDomainObservationDemand::Atomic {
+            load: bool_literal(ast, field_by_name(ast, fields, "load")?)?,
+            store: bool_literal(ast, field_by_name(ast, fields, "store")?)?,
+            fetch_add: bool_literal(ast, field_by_name(ast, fields, "fetch_add")?)?,
+            fetch_sub: bool_literal(ast, field_by_name(ast, fields, "fetch_sub")?)?,
+            fetch_xor: bool_literal(ast, field_by_name(ast, fields, "fetch_xor")?)?,
+            fetch_or: bool_literal(ast, field_by_name(ast, fields, "fetch_or")?)?,
+            fetch_and: bool_literal(ast, field_by_name(ast, fields, "fetch_and")?)?,
+            swap: bool_literal(ast, field_by_name(ast, fields, "swap")?)?,
+            compare_exchange: bool_literal(ast, field_by_name(ast, fields, "compare_exchange")?)?,
+            compare_exchange_once: bool_literal(
+                ast,
+                field_by_name(ast, fields, "compare_exchange_once")?,
+            )?,
+            try_exchange: bool_literal(ast, field_by_name(ast, fields, "try_exchange")?)?,
+            try_exchange_once: bool_literal(ast, field_by_name(ast, fields, "try_exchange_once")?)?,
+            exposure: parse_exposure(declarations, files, field_by_name(ast, fields, "exposure")?)?,
+        }))
+    } else {
+        None
     }
 }
 
@@ -1535,14 +1342,7 @@ fn parse_access_field_entry(
                 .resolved
                 .expression_symbol(&syntax.dense_index, call.callee)
         })?;
-    let mut owners = ast
-        .root_item_handles()
-        .iter()
-        .copied()
-        .filter(|&item| syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(symbol));
-    let (Some(owner), None) = (owners.next(), owners.next()) else {
-        return None;
-    };
+    let owner = unique_root_item_for_symbol(declarations, symbol.raw())?;
     let Item::Machine(helper) = ast.root_item(owner) else {
         return None;
     };
@@ -1574,7 +1374,7 @@ pub(super) fn populate_domain_uses(
         PackageReviewDomainUsePosition, PackageReviewNominalIdentity,
     };
     use syntax_trees::expression::{ExpressionHandle, ExpressionNode};
-    use syntax_trees::item::{DataMember, Item, ItemHandle, ProofFact};
+    use syntax_trees::item::{CapabilityContract, DataMember, Item, ItemHandle, ProofFact};
     use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 
     if domains.is_empty() {
@@ -1597,15 +1397,11 @@ pub(super) fn populate_domain_uses(
                 if !definition.is_public {
                     continue;
                 }
-                let Some(file) = files
-                    .file_at(definition.name.source_span())
-                    .filter(|file| files.source_is_selected(file.source_id))
+                let Some(file) = selected_file_at(files, definition.name.source_span())
+                    .filter(|file| file.package_identity == Some(package))
                 else {
                     continue;
                 };
-                if file.package_identity != Some(package) {
-                    continue;
-                }
                 let Ok(path) = super::declaration_review::declarations::domain_path(
                     declarations,
                     files,
@@ -1641,22 +1437,26 @@ pub(super) fn populate_domain_uses(
     alias_expansions.sort_unstable_by_key(|&(symbol, _)| symbol);
 
     let lookup_domain = |symbol: u32| -> Option<usize> {
-        domain_index
-            .binary_search_by_key(&symbol, |&(entry, _)| entry)
-            .ok()
-            .map(|position| domain_index[position].1)
+        build_consent::sorted_slice::lookup_sorted_by_key(&domain_index, &symbol, |&(entry, _)| {
+            entry
+        })
+        .map(|position| domain_index[position].1)
     };
     let lookup_domain_handle = |symbol: u32| -> Option<ItemHandle> {
-        domain_handles
-            .binary_search_by_key(&symbol, |&(entry, _)| entry)
-            .ok()
-            .map(|position| domain_handles[position].1)
+        build_consent::sorted_slice::lookup_sorted_by_key(
+            &domain_handles,
+            &symbol,
+            |&(entry, _)| entry,
+        )
+        .map(|position| domain_handles[position].1)
     };
     let lookup_alias = |symbol: u32| -> Option<TypeReferenceHandle> {
-        alias_expansions
-            .binary_search_by_key(&symbol, |&(entry, _)| entry)
-            .ok()
-            .map(|position| alias_expansions[position].1)
+        build_consent::sorted_slice::lookup_sorted_by_key(
+            &alias_expansions,
+            &symbol,
+            |&(entry, _)| entry,
+        )
+        .map(|position| alias_expansions[position].1)
     };
 
     let expand_domain_symbol = |initial: u32, found: &mut Vec<u32>| {
@@ -1871,22 +1671,12 @@ pub(super) fn populate_domain_uses(
         ast.type_references
             .type_reference_handles(span)
             .iter()
-            .any(
-                |&reference| match ast.type_references.type_reference(reference) {
-                    TypeReferenceNode::Named(name) => name.as_str(ast) != "none",
-                    TypeReferenceNode::Reference { .. }
-                    | TypeReferenceNode::Constrained { .. }
-                    | TypeReferenceNode::FixedArray { .. }
-                    | TypeReferenceNode::Slice { .. }
-                    | TypeReferenceNode::Generic { .. }
-                    | TypeReferenceNode::StaticSelection(_)
-                    | TypeReferenceNode::ConstructorCarrier(_)
-                    | TypeReferenceNode::Callable { .. }
-                    | TypeReferenceNode::ConstExpression(_)
-                    | TypeReferenceNode::SomeOpening(_)
-                    | TypeReferenceNode::Unit => true,
-                },
-            )
+            .any(|&reference| {
+                !matches!(
+                    ast.type_references.type_reference(reference),
+                    TypeReferenceNode::Named(name) if name.as_str(ast) == "none"
+                )
+            })
     };
 
     let mut boundary_or_service_callables: Vec<&PackageReviewNominalIdentity> = callables
@@ -1900,11 +1690,21 @@ pub(super) fn populate_domain_uses(
     boundary_or_service_callables.sort_unstable();
     boundary_or_service_callables.dedup();
 
-    let mut record = |symbols: &[u32],
-                      owner: &PackageReviewNominalIdentity,
-                      position: PackageReviewDomainUsePosition,
-                      at_boundary_or_service: bool| {
-        for &symbol in symbols {
+    enum DomainUseSource<'a> {
+        Type(TypeReferenceHandle),
+        Fact(&'a ProofFact),
+    }
+    let mut found = Vec::new();
+    let mut record_use = |source: DomainUseSource<'_>,
+                          owner: &PackageReviewNominalIdentity,
+                          position: PackageReviewDomainUsePosition,
+                          at_boundary_or_service: bool| {
+        found.clear();
+        match source {
+            DomainUseSource::Type(type_ref) => collect_type_domains(type_ref, &mut found),
+            DomainUseSource::Fact(fact) => collect_fact_domains(fact, &mut found),
+        }
+        for &symbol in &found {
             if let Some(index) = lookup_domain(symbol) {
                 domains[index].uses.push(PackageReviewDomainUse {
                     owner: owner.clone(),
@@ -1914,151 +1714,130 @@ pub(super) fn populate_domain_uses(
             }
         }
     };
+    let record_callable_uses = |parameters,
+                                return_type: TypeReferenceHandle,
+                                contract_spans: &[&[CapabilityContract]],
+                                owner: &PackageReviewNominalIdentity,
+                                at_boundary_or_service: bool,
+                                record_use: &mut dyn FnMut(
+        DomainUseSource<'_>,
+        &PackageReviewNominalIdentity,
+        PackageReviewDomainUsePosition,
+        bool,
+    )| {
+        for &param_handle in ast.items.state_parameters(parameters) {
+            let parameter = ast.items.state_parameter(param_handle);
+            record_use(
+                DomainUseSource::Type(parameter.type_reference),
+                owner,
+                PackageReviewDomainUsePosition::Parameter,
+                at_boundary_or_service,
+            );
+        }
+        record_use(
+            DomainUseSource::Type(return_type),
+            owner,
+            PackageReviewDomainUsePosition::Result,
+            at_boundary_or_service,
+        );
+        for clauses in contract_spans {
+            for clause in *clauses {
+                for fact in ast.items.proof_facts(clause.facts) {
+                    record_use(
+                        DomainUseSource::Fact(fact),
+                        owner,
+                        PackageReviewDomainUsePosition::Predicate,
+                        at_boundary_or_service,
+                    );
+                }
+            }
+        }
+    };
 
-    let mut found = Vec::new();
     for &handle in ast.root_item_handles() {
         match ast.root_item(handle) {
             Item::Machine(machine) => {
-                let Some(file) = files
-                    .file_at(machine.name.source_span())
-                    .filter(|file| files.source_is_selected(file.source_id))
+                let Some(file) = selected_file_at(files, machine.name.source_span())
+                    .filter(|file| file.package_identity == Some(package))
                 else {
                     continue;
                 };
-                if file.package_identity != Some(package) {
-                    continue;
-                }
-                let path = format!(
-                    "{}::{}",
-                    file.logical_filename().map_err(unavailable)?,
-                    machine.name.as_str(ast)
-                );
-                let owner = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
+                let owner = declaration_nominal_identity_with_sources(
+                    file,
+                    machine.name.as_str(ast),
+                    exact_toolchain_sources,
+                )?;
                 let at_boundary_or_service = machine.boundary
                     || has_non_none_service_reach(machine.service_reaches)
                     || boundary_or_service_callables.binary_search(&&owner).is_ok();
                 if let Some(&state_handle) = ast.items.state_handles(machine.states).first() {
                     let state = ast.items.state(state_handle);
-                    for &param_handle in ast.items.state_parameters(state.parameters) {
-                        let parameter = ast.items.state_parameter(param_handle);
-                        found.clear();
-                        collect_type_domains(parameter.type_reference, &mut found);
-                        record(
-                            &found,
-                            &owner,
-                            PackageReviewDomainUsePosition::Parameter,
-                            at_boundary_or_service,
-                        );
-                    }
-                    found.clear();
-                    collect_type_domains(state.return_type, &mut found);
-                    record(
-                        &found,
+                    record_callable_uses(
+                        state.parameters,
+                        state.return_type,
+                        &[
+                            ast.items.capability_contracts(machine.contracts),
+                            ast.items.capability_contracts(state.contracts),
+                        ],
                         &owner,
-                        PackageReviewDomainUsePosition::Result,
                         at_boundary_or_service,
+                        &mut record_use,
                     );
-                    for clause in ast
-                        .items
-                        .capability_contracts(machine.contracts)
-                        .iter()
-                        .chain(ast.items.capability_contracts(state.contracts).iter())
-                    {
-                        for fact in ast.items.proof_facts(clause.facts) {
-                            found.clear();
-                            collect_fact_domains(fact, &mut found);
-                            record(
-                                &found,
-                                &owner,
-                                PackageReviewDomainUsePosition::Predicate,
-                                at_boundary_or_service,
-                            );
-                        }
-                    }
                 }
             }
             Item::Trait(trait_def) => {
-                let Some(file) = files
-                    .file_at(trait_def.name.source_span())
-                    .filter(|file| files.source_is_selected(file.source_id))
+                let Some(file) = selected_file_at(files, trait_def.name.source_span())
+                    .filter(|file| file.package_identity == Some(package))
                 else {
                     continue;
                 };
-                if file.package_identity != Some(package) {
-                    continue;
-                }
-                let filename = file.logical_filename().map_err(unavailable)?;
                 let trait_name = trait_def.name.as_str(ast);
                 for &sig_handle in ast.items.state_signatures(trait_def.machines) {
                     let signature = ast.items.state_signature(sig_handle);
-                    let path = format!("{filename}::{trait_name}::{}", signature.name.as_str(ast));
-                    let owner = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
+                    let owner = declaration_nominal_identity_with_sources(
+                        file,
+                        &format!("{trait_name}::{}", signature.name.as_str(ast)),
+                        exact_toolchain_sources,
+                    )?;
                     let at_boundary_or_service = trait_def.is_boundary
                         || signature.service_reach_is_installation_bound
                         || has_non_none_service_reach(signature.service_reaches)
                         || boundary_or_service_callables.binary_search(&&owner).is_ok();
-                    for &param_handle in ast.items.state_parameters(signature.parameters) {
-                        let parameter = ast.items.state_parameter(param_handle);
-                        found.clear();
-                        collect_type_domains(parameter.type_reference, &mut found);
-                        record(
-                            &found,
-                            &owner,
-                            PackageReviewDomainUsePosition::Parameter,
-                            at_boundary_or_service,
-                        );
-                    }
-                    found.clear();
-                    collect_type_domains(signature.return_type, &mut found);
-                    record(
-                        &found,
+                    record_callable_uses(
+                        signature.parameters,
+                        signature.return_type,
+                        &[ast.items.capability_contracts(signature.contracts)],
                         &owner,
-                        PackageReviewDomainUsePosition::Result,
                         at_boundary_or_service,
+                        &mut record_use,
                     );
-                    for clause in ast.items.capability_contracts(signature.contracts) {
-                        for fact in ast.items.proof_facts(clause.facts) {
-                            found.clear();
-                            collect_fact_domains(fact, &mut found);
-                            record(
-                                &found,
-                                &owner,
-                                PackageReviewDomainUsePosition::Predicate,
-                                at_boundary_or_service,
-                            );
-                        }
-                    }
                 }
             }
             Item::Data(data) => {
-                let Some(file) = files
-                    .file_at(data.name.source_span())
-                    .filter(|file| files.source_is_selected(file.source_id))
+                let Some(file) = selected_file_at(files, data.name.source_span())
+                    .filter(|file| file.package_identity == Some(package))
                 else {
                     continue;
                 };
-                if file.package_identity != Some(package) {
-                    continue;
-                }
-                let path = format!(
-                    "{}::{}",
-                    file.logical_filename().map_err(unavailable)?,
-                    data.name.as_str(ast)
-                );
-                let owner = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
+                let owner = declaration_nominal_identity_with_sources(
+                    file,
+                    data.name.as_str(ast),
+                    exact_toolchain_sources,
+                )?;
                 for member in ast.items.data_members(data.members) {
                     match member {
                         DataMember::Field(field) => {
-                            found.clear();
-                            collect_type_domains(field.type_reference, &mut found);
-                            record(&found, &owner, PackageReviewDomainUsePosition::Field, false);
+                            record_use(
+                                DomainUseSource::Type(field.type_reference),
+                                &owner,
+                                PackageReviewDomainUsePosition::Field,
+                                false,
+                            );
                         }
                         DataMember::Variant(variant) => {
                             for field in ast.items.data_payload_fields(variant.payload) {
-                                found.clear();
-                                collect_type_domains(field.type_reference, &mut found);
-                                record(
-                                    &found,
+                                record_use(
+                                    DomainUseSource::Type(field.type_reference),
                                     &owner,
                                     PackageReviewDomainUsePosition::Field,
                                     false,

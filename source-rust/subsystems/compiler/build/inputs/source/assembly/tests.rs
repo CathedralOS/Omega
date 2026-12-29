@@ -156,23 +156,46 @@ fn collection_catalog_keeps_its_build_product_and_query_source_cohorts() {
     assert_ne!(consumer(query.parsed()), consumer(&product.parsed));
 }
 
+fn assemble_initial_from_sources(
+    root: &Path,
+    capture: Option<&crate::CapturedLocalSource>,
+    timings: &mut CompileTimings,
+    catalogue: &mut source_compiler::CompilationSources,
+) -> super::AssembledSyntax {
+    let checkpoint = ImmutableSourceParseCheckpoint::prepare_from_sources(
+        root, None, capture, timings, catalogue,
+    )
+    .expect("prepare initial Build source checkpoint");
+    checkpoint
+        .assemble(None, &Default::default(), timings, catalogue)
+        .expect("assemble initial Build source")
+        .1
+}
+
+fn assert_installed_build_scope_refusal<T>(
+    result: Result<T, Vec<diagnostics::Diagnostic>>,
+    context: &str,
+) {
+    let Err(diagnostics) = result else {
+        panic!("{context}");
+    };
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic
+                .message
+                .contains("installed Build files are available only in Build scope")
+        }),
+        "{diagnostics:?}"
+    );
+}
+
 #[test]
 fn side_table_build_stage_retains_assembled_sources_and_entry_without_typed_trees() {
     let root = fixture_repository::root()
         .join("tests/fixtures/generics/run/implementation_parameter_contract/build.omg");
     let mut catalogue = source_compiler::CompilationSources::default();
     let mut timings = CompileTimings::default();
-    let checkpoint = ImmutableSourceParseCheckpoint::prepare_from_sources(
-        &root,
-        None,
-        None,
-        &mut timings,
-        &mut catalogue,
-    )
-    .expect("the original program's source capture");
-    let (_, assembled) = checkpoint
-        .assemble(None, &Default::default(), &mut timings, &mut catalogue)
-        .expect("the ordinary Build source and real toolchain prelude");
+    let assembled = assemble_initial_from_sources(&root, None, &mut timings, &mut catalogue);
     let stage = assembled
         .build_stage_source()
         .expect("assembled Build stage source");
@@ -232,17 +255,8 @@ machine build(builder: @mutable Build) {
     let mut catalogue = source_compiler::CompilationSources::default();
     let mut timings = CompileTimings::default();
     let capture = crate::capture_anonymous_compilation_source(&root).unwrap();
-    let checkpoint = ImmutableSourceParseCheckpoint::prepare_from_sources(
-        &root,
-        None,
-        Some(&capture),
-        &mut timings,
-        &mut catalogue,
-    )
-    .unwrap();
-    let (_, assembled) = checkpoint
-        .assemble(None, &Default::default(), &mut timings, &mut catalogue)
-        .unwrap();
+    let assembled =
+        assemble_initial_from_sources(&root, Some(&capture), &mut timings, &mut catalogue);
     let source = assembled.build_stage_source().unwrap();
     let [required] = source.pending_imports.as_slice() else {
         panic!(
@@ -312,17 +326,8 @@ machine build(builder: @mutable BuildPlan) {
         let mut catalogue = source_compiler::CompilationSources::default();
         let mut timings = CompileTimings::default();
         let capture = crate::capture_anonymous_compilation_source(&root).unwrap();
-        let checkpoint = ImmutableSourceParseCheckpoint::prepare_from_sources(
-            &root,
-            None,
-            Some(&capture),
-            &mut timings,
-            &mut catalogue,
-        )
-        .unwrap();
-        let (_, assembled) = checkpoint
-            .assemble(None, &Default::default(), &mut timings, &mut catalogue)
-            .unwrap();
+        let assembled =
+            assemble_initial_from_sources(&root, Some(&capture), &mut timings, &mut catalogue);
         let source = assembled.build_stage_source().unwrap();
         if required {
             let [import] = source.pending_imports.as_slice() else {
@@ -720,16 +725,9 @@ fn alternate_build_entry_excludes_sibling_root_build_entry_from_product_scope() 
         build_import_use,
         "use {omega}/build/dependency.omg;\nmachine main() {\n    let description: DependencyDescription = |dependency|::from_source(Source::Path { location: \"dep\" });\n}",
     );
-    let Err(diagnostics) = direct_import_err else {
-        panic!("genuine Product import of installed Build file must be refused");
-    };
-    assert!(
-        diagnostics.iter().any(|diagnostic| {
-            diagnostic
-                .message
-                .contains("installed Build files are available only in Build scope")
-        }),
-        "{diagnostics:?}"
+    assert_installed_build_scope_refusal(
+        direct_import_err,
+        "genuine Product import of installed Build file must be refused",
     );
 
     // Negative 2: explicitly importing sibling `build.omg` from Product still enforces
@@ -739,16 +737,9 @@ fn alternate_build_entry_excludes_sibling_root_build_entry_from_product_scope() 
         build_import_use,
         "use build.omg;\nmachine main() {\n    |build|::build();\n}",
     );
-    let Err(diagnostics) = explicit_sibling_err else {
-        panic!("explicit Product import of sibling build.omg must still be refused");
-    };
-    assert!(
-        diagnostics.iter().any(|diagnostic| {
-            diagnostic
-                .message
-                .contains("installed Build files are available only in Build scope")
-        }),
-        "{diagnostics:?}"
+    assert_installed_build_scope_refusal(
+        explicit_sibling_err,
+        "explicit Product import of sibling build.omg must still be refused",
     );
 
     // Negative 3: a sibling `build.omg` that does NOT declare a free `build` machine
@@ -759,16 +750,9 @@ fn alternate_build_entry_excludes_sibling_root_build_entry_from_product_scope() 
         "machine main() {}",
     );
     assert!(ordinary_subject.contains(&ordinary_sibling));
-    let Err(diagnostics) = ordinary_err else {
-        panic!("ordinary root build.omg without a build entry must remain in Product scope");
-    };
-    assert!(
-        diagnostics.iter().any(|diagnostic| {
-            diagnostic
-                .message
-                .contains("installed Build files are available only in Build scope")
-        }),
-        "{diagnostics:?}"
+    assert_installed_build_scope_refusal(
+        ordinary_err,
+        "ordinary root build.omg without a build entry must remain in Product scope",
     );
 }
 
@@ -780,17 +764,7 @@ fn implicit_catalog_reuse_preserves_build_judgment_and_requires_identical_source
         .unwrap();
     let mut catalogue = source_compiler::CompilationSources::default();
     let mut timings = CompileTimings::default();
-    let checkpoint = ImmutableSourceParseCheckpoint::prepare_from_sources(
-        &root,
-        None,
-        None,
-        &mut timings,
-        &mut catalogue,
-    )
-    .unwrap();
-    let (_, build) = checkpoint
-        .assemble(None, &Default::default(), &mut timings, &mut catalogue)
-        .unwrap();
+    let build = assemble_initial_from_sources(&root, None, &mut timings, &mut catalogue);
     let stage = build.build_stage_source().unwrap();
     let mut checked = stage.implicit_build_catalog().unwrap();
     let judge = |stage: source_compiler::BuildStageSource| {
@@ -957,17 +931,7 @@ fn explicit_float_types_literals_and_imports_keep_the_full_catalog() {
         .unwrap();
         let mut catalogue = source_compiler::CompilationSources::default();
         let mut timings = CompileTimings::default();
-        let checkpoint = ImmutableSourceParseCheckpoint::prepare_from_sources(
-            &root,
-            None,
-            None,
-            &mut timings,
-            &mut catalogue,
-        )
-        .unwrap();
-        let (_, build) = checkpoint
-            .assemble(None, &Default::default(), &mut timings, &mut catalogue)
-            .unwrap();
+        let build = assemble_initial_from_sources(&root, None, &mut timings, &mut catalogue);
         let mut stage = build.build_stage_source().unwrap();
         if import.is_empty() {
             let catalog = stage.implicit_build_catalog().unwrap();

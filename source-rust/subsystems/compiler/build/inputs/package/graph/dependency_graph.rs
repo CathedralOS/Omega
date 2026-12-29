@@ -504,23 +504,65 @@ pub(in crate::package) fn dependency_cycle(
 mod selection_authority_tests {
     use super::*;
     use crate::PackageSourceBinding;
+    use platform_custody::temporary_directory::TemporaryDirectory;
+
+    fn package_id(byte: u8) -> PackageKeyIdentity {
+        PackageKeyIdentity::from_digest([byte; 32]).unwrap()
+    }
+
+    fn dep_edge(
+        requester: PackageKeyIdentity,
+        alias: &str,
+        target: PackageKeyIdentity,
+        purpose: DependencyPurpose,
+    ) -> PackageDependencyBinding {
+        PackageDependencyBinding::for_purpose(requester, alias, target, purpose)
+    }
+
+    fn temp_package_graph(
+        prefix: &str,
+        root: PackageKeyIdentity,
+        packages: &[(PackageKeyIdentity, &str)],
+        edges: &[(
+            PackageKeyIdentity,
+            &str,
+            PackageKeyIdentity,
+            DependencyPurpose,
+        )],
+    ) -> (TemporaryDirectory, PackageCompilationInputs) {
+        let directory = TemporaryDirectory::create(prefix, false).unwrap();
+        let source_bindings = packages
+            .iter()
+            .map(|&(owner, name)| {
+                let path = directory.path().join(name);
+                std::fs::create_dir(&path).unwrap();
+                PackageSourceBinding::new(owner, name, path)
+            })
+            .collect();
+        let dependency_bindings = edges
+            .iter()
+            .map(|&(from, alias, to, purpose)| dep_edge(from, alias, to, purpose))
+            .collect();
+        let inputs = PackageCompilationInputs::new(
+            root,
+            BuildDeclarationKind::Application,
+            source_bindings,
+            dependency_bindings,
+        )
+        .unwrap();
+        (directory, inputs)
+    }
 
     #[test]
     fn sealed_product_authority_retains_direct_edges_only() {
-        let identity = |byte| PackageKeyIdentity::from_digest([byte; 32]).unwrap();
-        let [root, dependency, transitive, absent] = [1, 2, 3, 4].map(identity);
+        let [root, dependency, transitive, absent] = [1, 2, 3, 4].map(package_id);
         let graph = PackageDependencyClosure::from_canonical_parts(
             root,
             BuildDeclarationKind::Application,
             vec![root, dependency, transitive],
             vec![
-                PackageDependencyBinding::for_purpose(
-                    root,
-                    "dependency",
-                    dependency,
-                    DependencyPurpose::Product,
-                ),
-                PackageDependencyBinding::for_purpose(
+                dep_edge(root, "dependency", dependency, DependencyPurpose::Product),
+                dep_edge(
                     dependency,
                     "transitive",
                     transitive,
@@ -540,11 +582,7 @@ mod selection_authority_tests {
 
     #[test]
     fn canonical_closure_csr_validates_dags_and_refuses_invalid_graphs() {
-        let identity = |byte| PackageKeyIdentity::from_digest([byte; 32]).unwrap();
-        let [p1, p2, p3, p4] = [1, 2, 3, 4].map(identity);
-        let edge = |req, alias, tgt, purpose| {
-            PackageDependencyBinding::for_purpose(req, alias, tgt, purpose)
-        };
+        let [p1, p2, p3, p4] = [1, 2, 3, 4].map(package_id);
 
         // Valid diamond DAG with parallel aliases (p1 -> p2 under two aliases).
         let diamond = PackageDependencyClosure::from_canonical_parts(
@@ -552,52 +590,32 @@ mod selection_authority_tests {
             BuildDeclarationKind::Application,
             vec![p1, p2, p3, p4],
             vec![
-                edge(p1, "dep_a", p2, DependencyPurpose::Product),
-                edge(p1, "dep_a_alt", p2, DependencyPurpose::Product),
-                edge(p1, "dep_b", p3, DependencyPurpose::Product),
-                edge(p2, "leaf", p4, DependencyPurpose::Product),
-                edge(p3, "leaf", p4, DependencyPurpose::Product),
+                dep_edge(p1, "dep_a", p2, DependencyPurpose::Product),
+                dep_edge(p1, "dep_a_alt", p2, DependencyPurpose::Product),
+                dep_edge(p1, "dep_b", p3, DependencyPurpose::Product),
+                dep_edge(p2, "leaf", p4, DependencyPurpose::Product),
+                dep_edge(p3, "leaf", p4, DependencyPurpose::Product),
             ],
         );
         assert!(diamond.is_ok());
 
-        // Workspace root refused.
-        assert!(
-            PackageDependencyClosure::from_canonical_parts(
-                p1,
-                BuildDeclarationKind::Workspace,
-                vec![p1],
-                vec![],
-            )
-            .is_err()
-        );
-        // Unsorted packages refused.
-        assert!(
-            PackageDependencyClosure::from_canonical_parts(
-                p1,
-                BuildDeclarationKind::Package,
-                vec![p2, p1],
-                vec![],
-            )
-            .is_err()
-        );
-        // Missing root refused.
-        assert!(
-            PackageDependencyClosure::from_canonical_parts(
-                p1,
-                BuildDeclarationKind::Package,
-                vec![p2, p3],
-                vec![],
-            )
-            .is_err()
-        );
+        // Workspace root, unsorted packages, and missing root refused.
+        for (kind, packages) in [
+            (BuildDeclarationKind::Workspace, vec![p1]),
+            (BuildDeclarationKind::Package, vec![p2, p1]),
+            (BuildDeclarationKind::Package, vec![p2, p3]),
+        ] {
+            assert!(
+                PackageDependencyClosure::from_canonical_parts(p1, kind, packages, vec![]).is_err()
+            );
+        }
         // Unreachable package refused.
         assert_eq!(
             PackageDependencyClosure::from_canonical_parts(
                 p1,
                 BuildDeclarationKind::Package,
                 vec![p1, p2, p3],
-                vec![edge(p1, "dep_a", p2, DependencyPurpose::Product)],
+                vec![dep_edge(p1, "dep_a", p2, DependencyPurpose::Product)],
             ),
             Err("package dependency closure contains an unreachable package")
         );
@@ -608,8 +626,8 @@ mod selection_authority_tests {
                 BuildDeclarationKind::Package,
                 vec![p1, p2],
                 vec![
-                    edge(p1, "dep_a", p2, DependencyPurpose::Product),
-                    edge(p2, "back", p1, DependencyPurpose::Product),
+                    dep_edge(p1, "dep_a", p2, DependencyPurpose::Product),
+                    dep_edge(p2, "back", p1, DependencyPurpose::Product),
                 ],
             ),
             Err("package dependency closure contains a cycle")
@@ -618,55 +636,27 @@ mod selection_authority_tests {
 
     #[test]
     fn source_purposes_keep_root_build_and_dependency_product_edges_separate() {
-        let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        let [root, helper, product, helper_dependency] = [1, 2, 3, 4].map(package_id);
+        let (_directory, inputs) = temp_package_graph(
             "purpose-declaration-authority",
-            false,
-        )
-        .expect("temporary package roots");
-        let identity = |byte| PackageKeyIdentity::from_digest([byte; 32]).unwrap();
-        let root = identity(1);
-        let helper = identity(2);
-        let product = identity(3);
-        let helper_dependency = identity(4);
-        let packages = [
-            (root, "root"),
-            (helper, "helper"),
-            (product, "product"),
-            (helper_dependency, "helper_dependency"),
-        ]
-        .into_iter()
-        .map(|(owner, name)| {
-            let path = directory.path().join(name);
-            std::fs::create_dir(&path).expect("package source root");
-            PackageSourceBinding::new(owner, name, path)
-        })
-        .collect();
-        let inputs = PackageCompilationInputs::new(
             root,
-            BuildDeclarationKind::Application,
-            packages,
-            vec![
-                PackageDependencyBinding::for_purpose(
-                    root,
-                    "service",
-                    helper,
-                    DependencyPurpose::Build,
-                ),
-                PackageDependencyBinding::for_purpose(
-                    root,
-                    "service",
-                    product,
-                    DependencyPurpose::Product,
-                ),
-                PackageDependencyBinding::for_purpose(
+            &[
+                (root, "root"),
+                (helper, "helper"),
+                (product, "product"),
+                (helper_dependency, "helper_dependency"),
+            ],
+            &[
+                (root, "service", helper, DependencyPurpose::Build),
+                (root, "service", product, DependencyPurpose::Product),
+                (
                     helper,
                     "helper_dependency",
                     helper_dependency,
                     DependencyPurpose::Product,
                 ),
             ],
-        )
-        .expect("closed purpose-specific package graph");
+        );
         let build = inputs.declaration_scope(DependencyPurpose::Build);
         let selected_product = inputs.declaration_scope(DependencyPurpose::Product);
         assert_eq!(
@@ -683,46 +673,29 @@ mod selection_authority_tests {
         assert!(!selected_product.allows_declaration_selection(root, helper));
         assert!(build.allows_declaration_selection(helper, helper_dependency));
         assert!(!build.allows_declaration_selection(helper, product));
-        assert!(!build.allows_declaration_selection(identity(5), identity(5)));
+        assert!(!build.allows_declaration_selection(package_id(5), package_id(5)));
     }
 
     #[test]
     fn component_selections_follow_the_supplying_products_own_dependencies() {
-        let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        let [root, component, leaf, sibling, helper] = [1, 2, 3, 4, 5].map(package_id);
+        let (_directory, inputs) = temp_package_graph(
             "component-supplier-graph",
-            false,
-        )
-        .unwrap();
-        let [root, component, leaf, sibling, helper] =
-            [1, 2, 3, 4, 5].map(|byte| PackageKeyIdentity::from_digest([byte; 32]).unwrap());
-        let packages = [
-            (root, "root"),
-            (component, "component"),
-            (leaf, "leaf"),
-            (sibling, "sibling"),
-            (helper, "helper"),
-        ]
-        .map(|(identity, name)| {
-            let path = directory.path().join(name);
-            std::fs::create_dir(&path).unwrap();
-            PackageSourceBinding::new(identity, name, path)
-        });
-        let edges = [
-            (root, "component", component, DependencyPurpose::Product),
-            (root, "sibling", sibling, DependencyPurpose::Product),
-            (component, "leaf", leaf, DependencyPurpose::Product),
-            (root, "helper", helper, DependencyPurpose::Build),
-        ]
-        .map(|(from, name, to, purpose)| {
-            PackageDependencyBinding::for_purpose(from, name, to, purpose)
-        });
-        let inputs = PackageCompilationInputs::new(
             root,
-            BuildDeclarationKind::Application,
-            packages.into(),
-            edges.into(),
-        )
-        .unwrap();
+            &[
+                (root, "root"),
+                (component, "component"),
+                (leaf, "leaf"),
+                (sibling, "sibling"),
+                (helper, "helper"),
+            ],
+            &[
+                (root, "component", component, DependencyPurpose::Product),
+                (root, "sibling", sibling, DependencyPurpose::Product),
+                (component, "leaf", leaf, DependencyPurpose::Product),
+                (root, "helper", helper, DependencyPurpose::Build),
+            ],
+        );
         let description = |supplier| {
             crate::IndependentComponentDescription::new(
                 component,
@@ -757,42 +730,25 @@ mod selection_authority_tests {
 
     #[test]
     fn dependency_closure_and_service_edges_follow_reachable_graph_only() {
-        let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        let [root, component, leaf, sibling, helper] = [1, 2, 3, 4, 5].map(package_id);
+        let (_directory, inputs) = temp_package_graph(
             "closure-and-service-edges",
-            false,
-        )
-        .unwrap();
-        let [root, component, leaf, sibling, helper] =
-            [1, 2, 3, 4, 5].map(|byte| PackageKeyIdentity::from_digest([byte; 32]).unwrap());
-        let packages = [
-            (root, "root"),
-            (component, "component"),
-            (leaf, "leaf"),
-            (sibling, "sibling"),
-            (helper, "helper"),
-        ]
-        .map(|(identity, name)| {
-            let path = directory.path().join(name);
-            std::fs::create_dir(&path).unwrap();
-            PackageSourceBinding::new(identity, name, path)
-        });
-        let edges = [
-            (root, "component", component, DependencyPurpose::Product),
-            (root, "sibling", sibling, DependencyPurpose::Product),
-            (component, "leaf", leaf, DependencyPurpose::Product),
-            (root, "helper", helper, DependencyPurpose::Build),
-            (helper, "leaf", leaf, DependencyPurpose::Product),
-        ]
-        .map(|(from, name, to, purpose)| {
-            PackageDependencyBinding::for_purpose(from, name, to, purpose)
-        });
-        let inputs = PackageCompilationInputs::new(
             root,
-            BuildDeclarationKind::Application,
-            packages.into(),
-            edges.into(),
-        )
-        .unwrap();
+            &[
+                (root, "root"),
+                (component, "component"),
+                (leaf, "leaf"),
+                (sibling, "sibling"),
+                (helper, "helper"),
+            ],
+            &[
+                (root, "component", component, DependencyPurpose::Product),
+                (root, "sibling", sibling, DependencyPurpose::Product),
+                (component, "leaf", leaf, DependencyPurpose::Product),
+                (root, "helper", helper, DependencyPurpose::Build),
+                (helper, "leaf", leaf, DependencyPurpose::Product),
+            ],
+        );
 
         let component_closure = inputs.dependency_closure_for(component);
         let product = DependencyPurpose::Product;

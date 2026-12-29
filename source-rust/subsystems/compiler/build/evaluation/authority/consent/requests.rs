@@ -15,6 +15,9 @@
 pub mod build_output;
 #[path = "../filesystem/filesystem_authority.rs"]
 pub mod filesystem_authority;
+#[doc(hidden)]
+#[path = "../../../inputs/sorted_slice.rs"]
+pub mod sorted_slice;
 #[path = "../../../../../package-manager/source-acquisition/source_acquisition.rs"]
 pub mod source_acquisition;
 

@@ -2,6 +2,7 @@
 // admitted dependency handoffs into `GeneratedFiles` while rejecting collisions
 // with authored or previously mounted generated paths.
 
+use build_consent::sorted_slice::search_sorted_by;
 use diagnostics::Diagnostic;
 use std::path::Path;
 
@@ -198,37 +199,6 @@ impl<'source> GeneratedFiles<'source> {
             }
         }
         Ok(files)
-    }
-}
-
-fn search_sorted_by<T>(
-    slice: &[T],
-    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
-) -> Result<usize, usize> {
-    let Some(first) = slice.first() else {
-        return Err(0);
-    };
-    match compare(first) {
-        std::cmp::Ordering::Equal => return Ok(0),
-        std::cmp::Ordering::Greater => return Err(0),
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return Err(1);
-    }
-    match compare(&slice[last_index]) {
-        std::cmp::Ordering::Equal => Ok(last_index),
-        std::cmp::Ordering::Less => Err(slice.len()),
-        std::cmp::Ordering::Greater => {
-            if last_index == 1 {
-                return Err(1);
-            }
-            match slice[1..last_index].binary_search_by(compare) {
-                Ok(offset) => Ok(1 + offset),
-                Err(offset) => Err(1 + offset),
-            }
-        }
     }
 }
 

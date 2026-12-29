@@ -97,30 +97,21 @@ pub(super) fn layout_query_operand(
     }
     let last = type_arg.path.last().ok_or_else(incomplete)?;
     let spelling = last.as_str(ast);
-    if type_arg.path.len() == 1 {
-        if let Some(position) = owner_parameters.iter().position(|parameter| {
-            matches!(parameter.kind, TypeParameterKind::Type)
-                && parameter.name.as_str(ast) == spelling
-        }) {
-            return Ok(PackageReviewTypeIdentity {
-                canonical: compound(
-                    TypeForm::Named,
-                    [atom(Label::Name, &format!("type-parameter:{position}"))],
-                ),
-            });
-        }
-        if let Some(position) = local_parameters.iter().position(|parameter| {
-            matches!(parameter.kind, TypeParameterKind::Type)
-                && parameter.name.as_str(ast) == spelling
-        }) {
-            let ordinal = owner_parameters.len() + position;
-            return Ok(PackageReviewTypeIdentity {
-                canonical: compound(
-                    TypeForm::Named,
-                    [atom(Label::Name, &format!("type-parameter:{ordinal}"))],
-                ),
-            });
-        }
+    if type_arg.path.len() == 1
+        && let Some(position) = owner_parameters
+            .iter()
+            .chain(local_parameters.iter())
+            .position(|parameter| {
+                matches!(parameter.kind, TypeParameterKind::Type)
+                    && parameter.name.as_str(ast) == spelling
+            })
+    {
+        return Ok(PackageReviewTypeIdentity {
+            canonical: compound(
+                TypeForm::Named,
+                [atom(Label::Name, &format!("type-parameter:{position}"))],
+            ),
+        });
     }
     if type_arg.path.len() == 1
         && matches!(
@@ -155,13 +146,8 @@ pub(super) fn layout_query_operand(
         .static_argument_symbol(&syntax.dense_index, type_arg)
         .or_else(|| syntax.resolved.static_machine_argument(last.source_span()))
         .ok_or_else(incomplete)?;
-    let mut owners =
-        ast.root_item_handles().iter().copied().filter(|&owner| {
-            syntax.resolved.item_symbol(&syntax.dense_index, owner) == Some(symbol)
-        });
-    let (Some(owner), None) = (owners.next(), owners.next()) else {
-        return Err(incomplete());
-    };
+    let owner = super::declarations::unique_root_item_for_symbol(declarations, symbol.raw())
+        .ok_or_else(incomplete)?;
     let name = match ast.root_item(owner) {
         Item::Data(data) => &data.name,
         Item::Domain(domain) => &domain.name,
@@ -175,36 +161,12 @@ pub(super) fn layout_query_operand(
         | Item::Machine(_)
         | Item::Trait(_) => return Err(incomplete()),
     };
-    let file = files
-        .file_at(name.source_span())
-        .filter(|file| {
-            files.source_is_selected(file.source_id)
-                && (file.origin.is_toolchain() || file.package_identity.is_some())
-        })
+    let file = super::declarations::selected_owned_file_at(files, name.source_span())
         .ok_or_else(incomplete)?;
-    let path = format!(
-        "{}::{}",
-        file.logical_filename().map_err(unavailable)?,
-        name.as_str(ast)
-    );
-    let identity = super::declarations::nominal_identity_from_parts(
-        file,
-        &path,
-        files.toolchain_source_identities().map_err(unavailable)?,
-    )?;
-    let owner_atom = match &identity.owner {
-        PackageReviewNominalOwner::Package(package) => {
-            byte_atom(OwnerForm::Package, &package.digest())
-        }
-        PackageReviewNominalOwner::ToolchainSource(source) => {
-            byte_atom(OwnerForm::ToolchainSource, &source.digest)
-        }
-        PackageReviewNominalOwner::Unresolved => return Err(incomplete()),
-    };
-    let nominal = compound(
-        NameForm::Nominal,
-        [owner_atom, atom(Label::Path, &identity.path)],
-    );
+    let identity =
+        super::declarations::declaration_nominal_identity(files, file, name.as_str(ast))?;
+    let nominal =
+        super::declarations::nominal_type_name_from_identity(&identity).ok_or_else(incomplete)?;
     Ok(PackageReviewTypeIdentity {
         canonical: compound(TypeForm::Named, [atom(Label::Name, &nominal)]),
     })
@@ -303,31 +265,21 @@ pub(super) fn target_dependent_const_expression(
                 .resolved
                 .expression_symbol(&syntax.dense_index, handle)
                 .ok_or_else(|| unavailable("the evaluated constant"))?;
-            let mut owners = ast.root_item_handles().iter().copied().filter(|&owner| {
-                syntax.resolved.item_symbol(&syntax.dense_index, owner) == Some(symbol)
-            });
-            let (Some(owner), None) = (owners.next(), owners.next()) else {
-                return Err(unavailable("the evaluated constant"));
-            };
+            let owner =
+                super::declarations::unique_root_item_for_symbol(declarations, symbol.raw())
+                    .ok_or_else(|| unavailable("the evaluated constant"))?;
             let Item::Const(referenced) = ast.root_item(owner) else {
                 return Err(unavailable("the evaluated constant"));
             };
-            let file = files
-                .file_at(referenced.declaration.name.source_span())
-                .filter(|file| {
-                    files.source_is_selected(file.source_id)
-                        && (file.origin.is_toolchain() || file.package_identity.is_some())
-                })
-                .ok_or_else(|| unavailable("the evaluated constant"))?;
-            let path = format!(
-                "{}::{}",
-                file.logical_filename().map_err(unavailable)?,
-                referenced.declaration.name.as_str(ast)
-            );
-            let const_identity = super::declarations::nominal_identity_from_parts(
+            let file = super::declarations::selected_owned_file_at(
+                files,
+                referenced.declaration.name.source_span(),
+            )
+            .ok_or_else(|| unavailable("the evaluated constant"))?;
+            let const_identity = super::declarations::declaration_nominal_identity(
+                files,
                 file,
-                &path,
-                files.toolchain_source_identities().map_err(unavailable)?,
+                referenced.declaration.name.as_str(ast),
             )?;
             Ok(PackageReviewContractExpression::Nominal(const_identity))
         }
@@ -372,12 +324,9 @@ pub(super) fn target_dependent_const_expression(
                         .expression_symbol(&syntax.dense_index, call.callee)
                 })
                 .ok_or_else(|| unavailable("the evaluated constant"))?;
-            let mut owners = ast.root_item_handles().iter().copied().filter(|&owner| {
-                syntax.resolved.item_symbol(&syntax.dense_index, owner) == Some(symbol)
-            });
-            let (Some(owner), None) = (owners.next(), owners.next()) else {
-                return Err(unavailable("the evaluated constant"));
-            };
+            let owner =
+                super::declarations::unique_root_item_for_symbol(declarations, symbol.raw())
+                    .ok_or_else(|| unavailable("the evaluated constant"))?;
             let Item::Machine(callee) = ast.root_item(owner) else {
                 return Err(unavailable("the evaluated constant"));
             };
@@ -388,23 +337,13 @@ pub(super) fn target_dependent_const_expression(
             {
                 return Err(unavailable("the evaluated constant"));
             }
-            let file = files
-                .file_at(callee.name.source_span())
-                .filter(|file| {
-                    files.source_is_selected(file.source_id)
-                        && !file.origin.is_toolchain()
-                        && file.package_identity.is_some()
-                })
+            let file = super::declarations::selected_file_at(files, callee.name.source_span())
+                .filter(|file| !file.origin.is_toolchain() && file.package_identity.is_some())
                 .ok_or_else(|| unavailable("the evaluated constant"))?;
-            let path = format!(
-                "{}::{}",
-                file.logical_filename().map_err(unavailable)?,
-                callee.name.as_str(ast)
-            );
-            let callee_identity = super::declarations::nominal_identity_from_parts(
+            let callee_identity = super::declarations::declaration_nominal_identity(
+                files,
                 file,
-                &path,
-                files.toolchain_source_identities().map_err(unavailable)?,
+                callee.name.as_str(ast),
             )?;
             Ok(PackageReviewContractExpression::Call {
                 receiver: None,
@@ -426,18 +365,13 @@ pub(super) fn target_dependent_const_expression(
                 .resolved
                 .expression_symbol(&syntax.dense_index, handle)
                 .ok_or_else(|| unavailable("the evaluated constant"))?;
-            let mut owners = ast.root_item_handles().iter().copied().filter(|&item| {
-                syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(symbol)
-            });
-            let (Some(item_handle), None) = (owners.next(), owners.next()) else {
-                return Err(unavailable("the evaluated constant"));
-            };
+            let item_handle =
+                super::declarations::unique_root_item_for_symbol(declarations, symbol.raw())
+                    .ok_or_else(|| unavailable("the evaluated constant"))?;
             let syntax_trees::item::Item::Data(data) = ast.root_item(item_handle) else {
                 return Err(unavailable("the evaluated constant"));
             };
-            let data_file = files
-                .file_at(data.name.source_span())
-                .filter(|file| files.source_is_selected(file.source_id))
+            let data_file = super::declarations::selected_file_at(files, data.name.source_span())
                 .ok_or_else(|| unavailable("the evaluated constant"))?;
             if !data.is_public && !data_file.origin.is_toolchain() {
                 return Err(unavailable(format!(
@@ -445,15 +379,10 @@ pub(super) fn target_dependent_const_expression(
                     data.name.as_str(ast)
                 )));
             }
-            let data_path = format!(
-                "{}::{}",
-                data_file.logical_filename().map_err(unavailable)?,
-                data.name.as_str(ast)
-            );
-            let data_identity = super::declarations::nominal_identity_from_parts(
+            let data_identity = super::declarations::declaration_nominal_identity(
+                files,
                 data_file,
-                &data_path,
-                files.toolchain_source_identities().map_err(unavailable)?,
+                data.name.as_str(ast),
             )?;
             let mut fields = Vec::new();
             for field_init in ast.expressions.struct_fields(ctor.fields) {
@@ -503,29 +432,7 @@ pub(super) fn target_dependent_const_expression(
 }
 
 pub(super) fn fixed_integer_admits_i128(canonical: &str, value: i128) -> bool {
-    if canonical == compiler_type_identity("i8") {
-        i8::try_from(value).is_ok()
-    } else if canonical == compiler_type_identity("i16") {
-        i16::try_from(value).is_ok()
-    } else if canonical == compiler_type_identity("i32") {
-        i32::try_from(value).is_ok()
-    } else if canonical == compiler_type_identity("i64") {
-        i64::try_from(value).is_ok()
-    } else if canonical == compiler_type_identity("i128") {
-        true
-    } else if canonical == compiler_type_identity("u8") {
-        u8::try_from(value).is_ok()
-    } else if canonical == compiler_type_identity("u16") {
-        u16::try_from(value).is_ok()
-    } else if canonical == compiler_type_identity("u32") {
-        u32::try_from(value).is_ok()
-    } else if canonical == compiler_type_identity("u64") {
-        u64::try_from(value).is_ok()
-    } else if canonical == compiler_type_identity("u128") {
-        value >= 0
-    } else {
-        false
-    }
+    fixed_integer_type(canonical).is_some_and(|integer_type| integer_type.admits_i128(value))
 }
 
 pub(super) fn evaluate_exact_integer_constant(
@@ -613,12 +520,8 @@ pub(super) fn evaluate_exact_integer_constant(
             let symbol = syntax
                 .resolved
                 .expression_symbol(&syntax.dense_index, handle)?;
-            let mut owners = ast.root_item_handles().iter().copied().filter(|&owner| {
-                syntax.resolved.item_symbol(&syntax.dense_index, owner) == Some(symbol)
-            });
-            let (Some(owner), None) = (owners.next(), owners.next()) else {
-                return None;
-            };
+            let owner =
+                super::declarations::unique_root_item_for_symbol(declarations, symbol.raw())?;
             let Item::Const(referenced) = ast.root_item(owner) else {
                 return None;
             };
@@ -780,34 +683,24 @@ pub(super) fn alias(
     if !alias.lifetime_parameters.is_empty() || !alias.conformance_bounds.is_empty() {
         return Err(unavailable("the alias bounds"));
     }
-    let syntax = &declarations.syntax;
-    let ast = &syntax.ast;
-    let parameters = ast.items.type_parameters(alias.type_parameters);
-    let mut type_parameters = Vec::with_capacity(parameters.len());
-    for parameter in parameters {
-        let kind = match parameter.kind {
-            TypeParameterKind::Type => PackagePolicyTypeParameterKind::Type,
-            TypeParameterKind::Const { type_reference } => {
-                let canonical =
-                    declared_type(declarations, files, type_reference, Some(&identity.path))?;
-                if canonical != compiler_type_identity("u64") {
-                    return Err(unavailable("an unsigned extent parameter"));
-                }
-                PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
-            }
-            TypeParameterKind::Implementation
-            | TypeParameterKind::Value { .. }
-            | TypeParameterKind::Proof { .. }
-            | TypeParameterKind::Machine { .. }
-            | TypeParameterKind::Proposition { .. }
-            | TypeParameterKind::SomeType => return Err(unavailable("the alias parameter kind")),
-        };
-        type_parameters.push(PackagePolicyTypeParameter {
-            kind,
-            bounds: PackageReviewDataProperties {
-                multiplicity: parameter.bounds.multiplicity,
-            },
-        });
+    let parameters = declarations
+        .syntax
+        .ast
+        .items
+        .type_parameters(alias.type_parameters);
+    let type_parameters = super::declarations::collect_type_and_const_parameters(
+        declarations,
+        files,
+        parameters,
+        &identity.path,
+        &|| unavailable("the alias parameter kind"),
+    )?;
+    for parameter in &type_parameters {
+        if let PackagePolicyTypeParameterKind::Const(const_type) = &parameter.kind
+            && const_type.canonical != compiler_type_identity("u64")
+        {
+            return Err(unavailable("an unsigned extent parameter"));
+        }
     }
     let canonical = open_type(
         declarations,
@@ -916,16 +809,9 @@ pub(super) fn open_type(
                 .resolved
                 .type_symbol(&syntax.dense_index, reference)
                 .ok_or_else(|| unavailable("a resolved open generic constructor"))?;
-            let mut matches = ast
-                .root_item_handles()
-                .iter()
-                .copied()
-                .filter(|&candidate| {
-                    syntax.resolved.item_symbol(&syntax.dense_index, candidate) == Some(symbol)
-                });
-            let (Some(candidate), None) = (matches.next(), matches.next()) else {
-                return Err(unavailable("one open generic constructor"));
-            };
+            let candidate =
+                super::declarations::unique_root_item_for_symbol(declarations, symbol.raw())
+                    .ok_or_else(|| unavailable("one open generic constructor"))?;
             let (target_name, is_public, target_parameters) = match ast.root_item(candidate) {
                 Item::Data(data)
                     if data.generic_instance.is_none() && data.lifetime_parameters.is_empty() =>
@@ -962,35 +848,13 @@ pub(super) fn open_type(
                 | Item::Trait(_)
                 | Item::TypeAlias(_) => return Err(unavailable("the open generic constructor")),
             };
-            let file = files
-                .file_at(target_name.source_span())
-                .filter(|file| files.source_is_selected(file.source_id))
-                .ok_or_else(|| unavailable("the open generic constructor source"))?;
-            let local = target_name.as_str(ast);
-            if !is_public && !file.origin.is_toolchain() {
-                return Err(unavailable(format!(
-                    "private declaration `{local}` in the public type of `{owner_path}`"
-                )));
-            }
-            let owner = if let Some(package) = file.package_identity {
-                byte_atom(OwnerForm::Package, &package.digest())
-            } else if file.origin.is_toolchain() {
-                let digest = files
-                    .toolchain_source_identity_digest(file.source_id)
-                    .map_err(unavailable)?;
-                byte_atom(OwnerForm::ToolchainSource, &digest)
-            } else {
-                return Err(unavailable("the open generic constructor owner"));
-            };
-            let path = match file.origin {
-                source_admission::SourceOrigin::Toolchain
-                | source_admission::SourceOrigin::ToolchainContract => local.to_owned(),
-                source_admission::SourceOrigin::User
-                | source_admission::SourceOrigin::ToolchainLibrary => {
-                    format!("{}::{local}", file.logical_filename().map_err(unavailable)?)
-                }
-            };
-            let nominal = compound(NameForm::Nominal, [owner, atom(Label::Path, &path)]);
+            let nominal = super::callables::signature_nominal(
+                declarations,
+                files,
+                target_name,
+                is_public,
+                Some(owner_path),
+            )?;
             let argument_handles = ast.type_references.type_reference_handles(*arguments);
             if argument_handles.len() != target_parameters.len() {
                 return Err(unavailable("the open generic argument count"));
@@ -1008,50 +872,35 @@ pub(super) fn open_type(
                         depth + 1,
                     )?,
                     TypeParameterKind::Const { .. } => {
-                        match ast.type_references.type_reference(arg_handle) {
-                            TypeReferenceNode::ConstExpression(expression) => Extent {
+                        if let TypeReferenceNode::ConstExpression(expression) =
+                            ast.type_references.type_reference(arg_handle)
+                        {
+                            Extent {
                                 declarations,
                                 files,
                                 parameters,
                             }
-                            .expression(*expression, 0)?,
-                            TypeReferenceNode::Named(name) => {
-                                if let Some(position) = parameters.iter().position(|parameter| {
-                                    matches!(parameter.kind, TypeParameterKind::Const { .. })
-                                        && parameter.name.as_str(ast) == name.as_str(ast)
-                                }) {
-                                    atom(
-                                        IndexForm::ConstName,
-                                        &format!("type-parameter:{position}"),
-                                    )
-                                } else if let Some(encoded) = open_unit_variant_const_argument(
-                                    declarations,
-                                    files,
-                                    owner_path,
-                                    arg_handle,
-                                )? {
-                                    encoded
-                                } else {
-                                    declared_type(
-                                        declarations,
-                                        files,
-                                        arg_handle,
-                                        Some(owner_path),
-                                    )?
-                                }
-                            }
-                            TypeReferenceNode::Reference { .. }
-                            | TypeReferenceNode::Constrained { .. }
-                            | TypeReferenceNode::FixedArray { .. }
-                            | TypeReferenceNode::Slice { .. }
-                            | TypeReferenceNode::Generic { .. }
-                            | TypeReferenceNode::StaticSelection(_)
-                            | TypeReferenceNode::ConstructorCarrier(_)
-                            | TypeReferenceNode::Callable { .. }
-                            | TypeReferenceNode::SomeOpening(_)
-                            | TypeReferenceNode::Unit => {
+                            .expression(*expression, 0)?
+                        } else if let TypeReferenceNode::Named(name) =
+                            ast.type_references.type_reference(arg_handle)
+                        {
+                            if let Some(position) = parameters.iter().position(|parameter| {
+                                matches!(parameter.kind, TypeParameterKind::Const { .. })
+                                    && parameter.name.as_str(ast) == name.as_str(ast)
+                            }) {
+                                atom(IndexForm::ConstName, &format!("type-parameter:{position}"))
+                            } else if let Some(encoded) = open_unit_variant_const_argument(
+                                declarations,
+                                files,
+                                owner_path,
+                                arg_handle,
+                            )? {
+                                encoded
+                            } else {
                                 declared_type(declarations, files, arg_handle, Some(owner_path))?
                             }
+                        } else {
+                            declared_type(declarations, files, arg_handle, Some(owner_path))?
                         }
                     }
                     TypeParameterKind::Implementation
@@ -1214,16 +1063,11 @@ impl Extent<'_> {
                     .resolved
                     .expression_symbol(&syntax.dense_index, handle)
                     .ok_or_else(|| unavailable("a resolved extent constant"))?;
-                let mut matches = ast
-                    .root_item_handles()
-                    .iter()
-                    .copied()
-                    .filter(|&candidate| {
-                        syntax.resolved.item_symbol(&syntax.dense_index, candidate) == Some(symbol)
-                    });
-                let (Some(candidate), None) = (matches.next(), matches.next()) else {
-                    return Err(unavailable("one extent constant"));
-                };
+                let candidate = super::declarations::unique_root_item_for_symbol(
+                    self.declarations,
+                    symbol.raw(),
+                )
+                .ok_or_else(|| unavailable("one extent constant"))?;
                 let Item::Const(value) = ast.root_item(candidate) else {
                     return Err(unavailable("a declared extent constant"));
                 };
@@ -1233,11 +1077,9 @@ impl Extent<'_> {
                 {
                     return Err(unavailable("a public unsigned extent constant"));
                 }
-                let file = self
-                    .files
-                    .file_at(value.name.source_span())
-                    .filter(|file| self.files.source_is_selected(file.source_id))
-                    .ok_or_else(|| unavailable("the extent constant source"))?;
+                let file =
+                    super::declarations::selected_file_at(self.files, value.name.source_span())
+                        .ok_or_else(|| unavailable("the extent constant source"))?;
                 let owner = file
                     .package_identity
                     .ok_or_else(|| unavailable("the extent constant owner"))?;

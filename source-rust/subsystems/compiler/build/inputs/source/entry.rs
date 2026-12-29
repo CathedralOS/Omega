@@ -71,13 +71,10 @@ impl NamedSource {
             return Ok(None);
         };
         if candidates.next().is_some() {
-            return Err(vec![
-                Diagnostic::error(format!(
-                    "multiple free main machines in {}",
-                    self.path.display()
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-            ]);
+            return Err(source_import_refusal(format!(
+                "multiple free main machines in {}",
+                self.path.display()
+            )));
         }
         Ok(Some(
             source_admission::RetainedDeclaration::from_source_occurrence(
@@ -137,12 +134,9 @@ impl<'a> CapturedBuildEntry<'a> {
                 .then_some(root)
             })
             .ok_or_else(|| {
-                vec![
-                    Diagnostic::error(
-                        "a successor Build entry requires its issuing stage's frozen source",
-                    )
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-                ]
+                source_import_refusal(
+                    "a successor Build entry requires its issuing stage's frozen source",
+                )
             })?;
         let filename = path.strip_prefix(package_root).ok().and_then(Path::to_str);
         if !filename.is_some_and(|name| {
@@ -151,13 +145,10 @@ impl<'a> CapturedBuildEntry<'a> {
             )
             .is_ok()
         }) {
-            return Err(vec![
-                Diagnostic::error(format!(
-                    "successor Build entry {} must name a normalized `.omg` file in its source",
-                    path.display()
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-            ]);
+            return Err(source_import_refusal(format!(
+                "successor Build entry {} must name a normalized `.omg` file in its source",
+                path.display()
+            )));
         }
         Ok(())
     }
@@ -176,8 +167,9 @@ pub fn list_build_profiles(root: &Path) -> Result<Vec<String>, Vec<Diagnostic>> 
     } else {
         root.to_owned()
     };
-    let source = std::fs::read_to_string(&path)
-        .map_err(|error| profile_error(format!("cannot read {}: {error}", path.display())))?;
+    let source = std::fs::read_to_string(&path).map_err(|error| {
+        source_import_refusal(format!("cannot read {}: {error}", path.display()))
+    })?;
     let syntax = parse_entry(&path, source.into(), &mut CompileTimings::default())?;
     let profiles = build_profiles(&syntax, &path)?;
     Ok(profiles
@@ -201,12 +193,7 @@ fn parse_entry(
     SourceInput([unit].into_iter().collect())
         .into_parsed_units(timings)?
         .pop()
-        .ok_or_else(|| {
-            vec![
-                Diagnostic::error("parser lost the selected source")
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-            ]
-        })
+        .ok_or_else(|| source_import_refusal("parser lost the selected source"))
 }
 
 /// A persisted entry must still name the exact free declaration in the
@@ -228,9 +215,9 @@ pub(crate) fn matches_build_entry(path: &Path, source: &str, span: source_text::
     })
 }
 
-fn profile_error(message: String) -> Vec<Diagnostic> {
+fn source_import_refusal(message: impl Into<String>) -> Vec<Diagnostic> {
     vec![
-        Diagnostic::error(message)
+        Diagnostic::error(message.into())
             .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
     ]
 }
@@ -242,7 +229,7 @@ fn build_profiles<'source>(
     let mut defaults = syntax.free_machines("build");
     let default = defaults.next();
     if defaults.next().is_some() {
-        return Err(profile_error(format!(
+        return Err(source_import_refusal(format!(
             "multiple free build machines in {}",
             path.display()
         )));
@@ -257,7 +244,7 @@ fn build_profiles<'source>(
             })
         {
             if name.is_empty() || profiles.iter().any(|(prior, _)| *prior == name) {
-                return Err(profile_error(format!(
+                return Err(source_import_refusal(format!(
                     "invalid or duplicate Build profile `{name}` in {}",
                     path.display()
                 )));
@@ -294,28 +281,19 @@ impl StageRoots {
             root.to_owned()
         };
         let path = filesystem.canonicalize(&path).map_err(|error| {
-            vec![
-                Diagnostic::error(format!("cannot select source {}: {error}", path.display()))
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-            ]
+            source_import_refusal(format!("cannot select source {}: {error}", path.display()))
         })?;
         if successor && (!same_file_spelling(&path, root) || !filesystem.is_file(&path)) {
-            return Err(vec![
-                Diagnostic::error(format!(
-                    "successor Build entry {} must select a regular file directly",
-                    root.display()
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-            ]);
+            return Err(source_import_refusal(format!(
+                "successor Build entry {} must select a regular file directly",
+                root.display()
+            )));
         }
         let source = filesystem.read_to_string(&path).map_err(|error| {
-            vec![
-                Diagnostic::error(format!(
-                    "cannot read selected source {}: {error}",
-                    path.display()
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-            ]
+            source_import_refusal(format!(
+                "cannot read selected source {}: {error}",
+                path.display()
+            ))
         })?;
         // Record discovery separately from the later admission of the chosen entry.
         let syntax = parse_entry(&path, source, timings)?;
@@ -334,19 +312,16 @@ impl StageRoots {
                     .map(|(name, _)| *name)
                     .collect::<Vec<_>>()
                     .join(", ");
-                profile_error(format!(
+                source_import_refusal(format!(
                     "unknown Build profile `{requested}` in {} (available: {names})",
                     path.display()
                 ))
             })?;
         if successor && build_name.is_none() {
-            return Err(vec![
-                Diagnostic::error(format!(
-                    "successor Build entry {} declares no free build machine",
-                    path.display()
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-            ]);
+            return Err(source_import_refusal(format!(
+                "successor Build entry {} declares no free build machine",
+                path.display()
+            )));
         }
         let has_main = syntax.free_machines("main").next().is_some();
         let product = if build_name.is_none() || has_main {
@@ -389,13 +364,10 @@ impl StageRoots {
                     })
                     .map(|file| file.source_span(*name))
                     .ok_or_else(|| {
-                        vec![
-                            Diagnostic::error(format!(
-                                "selected build source {} is not allowed",
-                                path.display()
-                            ))
-                            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-                        ]
+                        source_import_refusal(format!(
+                            "selected build source {} is not allowed",
+                            path.display()
+                        ))
                     })
             })
             .transpose()

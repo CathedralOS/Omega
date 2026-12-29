@@ -3,6 +3,7 @@
 // tags and per-target engine policies.
 
 use super::*;
+use build_consent::sorted_slice::search_sorted_tail_first_by_key;
 use build_model::accounting::EvaluationStorageLease;
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, ScalarType, StructuralFieldId, StructuralTypeId,
@@ -385,7 +386,7 @@ impl TerminalBuildBindingAdapter {
             ));
         };
         let target_code = target.code();
-        let lookup = lookup_sorted_tail_first_by_key(&group.engines, &target_code, |(row, _)| {
+        let lookup = search_sorted_tail_first_by_key(&group.engines, &target_code, |(row, _)| {
             row.target.code()
         });
         let index = match lookup {
@@ -426,39 +427,6 @@ impl TerminalBuildBindingAdapter {
             selection.psi = policy;
         }
         Ok(TerminalEffectResult::Unit)
-    }
-}
-
-fn lookup_sorted_tail_first_by_key<T, K: Ord>(
-    slice: &[T],
-    target: &K,
-    mut key: impl FnMut(&T) -> K,
-) -> Result<usize, usize> {
-    let Some(last) = slice.last() else {
-        return Err(0);
-    };
-    let last_index = slice.len() - 1;
-    match key(last).cmp(target) {
-        std::cmp::Ordering::Less => return Err(slice.len()),
-        std::cmp::Ordering::Equal => return Ok(last_index),
-        std::cmp::Ordering::Greater => {}
-    }
-    if last_index == 0 {
-        return Err(0);
-    }
-    match key(&slice[0]).cmp(target) {
-        std::cmp::Ordering::Greater => Err(0),
-        std::cmp::Ordering::Equal => Ok(0),
-        std::cmp::Ordering::Less => {
-            if last_index == 1 {
-                Err(1)
-            } else {
-                match slice[1..last_index].binary_search_by_key(target, key) {
-                    Ok(offset) => Ok(1 + offset),
-                    Err(offset) => Err(1 + offset),
-                }
-            }
-        }
     }
 }
 

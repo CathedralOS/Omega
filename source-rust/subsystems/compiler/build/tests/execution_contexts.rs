@@ -79,6 +79,34 @@ fn write_package(root: &Path, name: &str, dependencies: &[&str]) {
     .unwrap();
 }
 
+fn selected_package_name(
+    products: &package_manager::project::ProjectProducts,
+    target: TargetProfile,
+) -> String {
+    let Some(BuildDeclaration::Package(package)) = &products
+        .select(target)
+        .unwrap()
+        .evaluated()
+        .configuration
+        .project_declaration
+    else {
+        panic!("expected a package declaration");
+    };
+    package.name.as_str().to_owned()
+}
+
+fn assert_package_construction_refusal(diagnostics: &[diagnostics::Diagnostic]) {
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.refusal_kind
+                == Some(diagnostics::RefusalKind::Build(
+                    diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                ))
+        }),
+        "{diagnostics:?}"
+    );
+}
+
 /// Multi-target Build effects execute once, matching targets share the checked
 /// source and portable Psi, and diverging Psi cannot share one output file.
 #[test]
@@ -528,16 +556,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
             },
         )
         .unwrap();
-        let Some(BuildDeclaration::Package(package)) = &products
-            .select(host)
-            .unwrap()
-            .evaluated()
-            .configuration
-            .project_declaration
-        else {
-            panic!("expected a package declaration");
-        };
-        package.name.as_str().to_owned()
+        selected_package_name(&products, host)
     };
 
     assert_eq!(run_with_dir(Some(&dir_a), "out-a"), "from_a");
@@ -602,16 +621,7 @@ machine build(builder: @mutable BuildPlan) {
             Default::default(),
         )
         .unwrap();
-        let Some(BuildDeclaration::Package(package)) = &products
-            .select(host)
-            .unwrap()
-            .evaluated()
-            .configuration
-            .project_declaration
-        else {
-            panic!("expected package");
-        };
-        package.name.as_str().to_owned()
+        selected_package_name(&products, host)
     };
 
     assert_eq!(run_with_kit("kit_v1", "out-kit-1"), "selected_seven");
@@ -722,29 +732,13 @@ machine build(builder: @mutable BuildPlan) {{
         .expect_err(
             "handoffs produced under host profile must refuse a different execution profile",
         );
-    assert!(
-        profile_err.iter().any(|diagnostic| {
-            diagnostic.refusal_kind
-                == Some(diagnostics::RefusalKind::Build(
-                    diagnostics::BuildRefusalKind::PackageConstructionInvalid,
-                ))
-        }),
-        "{profile_err:?}"
-    );
+    assert_package_construction_refusal(&profile_err);
 
     // Negative twin 2: mismatched product target must refuse.
     let target_err = inputs
         .validate_execution_context(Some(other_target), Some(host))
         .expect_err("handoffs produced for product_target must refuse a different target");
-    assert!(
-        target_err.iter().any(|diagnostic| {
-            diagnostic.refusal_kind
-                == Some(diagnostics::RefusalKind::Build(
-                    diagnostics::BuildRefusalKind::PackageConstructionInvalid,
-                ))
-        }),
-        "{target_err:?}"
-    );
+    assert_package_construction_refusal(&target_err);
 
     // Negative twin 3: relabeling Product-purpose dependency handoffs as Build-purpose must refuse.
     let relabel_err = inputs
@@ -782,13 +776,5 @@ machine build(builder: @mutable BuildPlan) {{
         .expect_err(
             "Build-purpose compilation requires target == admitted build execution profile",
         );
-    assert!(
-        purpose_err.iter().any(|diagnostic| {
-            diagnostic.refusal_kind
-                == Some(diagnostics::RefusalKind::Build(
-                    diagnostics::BuildRefusalKind::PackageConstructionInvalid,
-                ))
-        }),
-        "{purpose_err:?}"
-    );
+    assert_package_construction_refusal(&purpose_err);
 }

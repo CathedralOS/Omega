@@ -1,7 +1,10 @@
 // Authenticates public, memberless representation witnesses against the bundled representation trait without coupling them to provider selection.
 use super::{
     callables,
-    declarations::{nominal_identity_from_parts, unavailable},
+    declarations::{
+        declaration_nominal_identity, declaration_nominal_identity_with_sources, selected_file_at,
+        unavailable, unique_root_item_for_symbol,
+    },
 };
 use diagnostics::Diagnostic;
 use review_evidence::record::*;
@@ -16,21 +19,17 @@ pub(super) fn is_representation_conformance(
     witness: &ConformanceItem,
 ) -> bool {
     let syntax = &declarations.syntax;
-    let ast = &syntax.ast;
     let Some((_, trait_symbol)) = syntax
         .resolved
         .static_conformance_argument(witness.trait_name.source_span())
     else {
         return false;
     };
-    let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
-        syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(trait_symbol)
-    });
-    let (Some(handle), None) = (matches.next(), matches.next()) else {
+    let Some(handle) = unique_root_item_for_symbol(declarations, trait_symbol.raw()) else {
         return false;
     };
     matches!(
-        ast.root_item(handle),
+        syntax.ast.root_item(handle),
         Item::Trait(schema) if declarations.is_representation_trait(files, schema)
     )
 }
@@ -59,36 +58,21 @@ pub(super) fn candidate(
         .resolved
         .static_conformance_argument(witness.trait_name.source_span())
         .ok_or_else(|| unavailable("the checked conformance target"))?;
-    let declaration = |symbol| {
-        let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
-            syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
-        });
-        let (Some(handle), None) = (matches.next(), matches.next()) else {
-            return Err(unavailable("one resolved representation declaration"));
-        };
-        Ok(ast.root_item(handle))
+    let declaration = |symbol_raw: u32| {
+        unique_root_item_for_symbol(declarations, symbol_raw)
+            .map(|handle| ast.root_item(handle))
+            .ok_or_else(|| unavailable("one resolved representation declaration"))
     };
-    if !matches!(declaration(witness_symbol)?, Item::Conformance(selected) if std::ptr::eq(selected,witness))
+    if !matches!(declaration(witness_symbol.raw())?, Item::Conformance(selected) if std::ptr::eq(selected, witness))
     {
         return Err(unavailable("the matching representation witness"));
     }
     let nominal = |name: &syntax_trees::identifier::Identifier| {
-        let file = files
-            .file_at(name.source_span())
-            .filter(|file| files.source_is_selected(file.source_id))
+        let file = selected_file_at(files, name.source_span())
             .ok_or_else(|| unavailable("the checked representation source"))?;
-        let path = format!(
-            "{}::{}",
-            file.logical_filename().map_err(unavailable)?,
-            name.as_str(ast)
-        );
-        nominal_identity_from_parts(
-            file,
-            &path,
-            files.toolchain_source_identities().map_err(unavailable)?,
-        )
+        declaration_nominal_identity(files, file, name.as_str(ast))
     };
-    let Item::Trait(schema) = declaration(trait_symbol)? else {
+    let Item::Trait(schema) = declaration(trait_symbol.raw())? else {
         return Err(unavailable("the representation trait"));
     };
     if !declarations.is_representation_trait(files, schema)
@@ -109,7 +93,7 @@ pub(super) fn candidate(
             .resolved
             .type_symbol(&syntax.dense_index, reference)
             .ok_or_else(|| unavailable("a checked representation argument"))?;
-        let Item::Data(data) = declaration(symbol)? else {
+        let Item::Data(data) = declaration(symbol.raw())? else {
             return Err(unavailable("a named representation data type"));
         };
         let arity_matches = match ast.type_references.type_reference(reference) {
@@ -181,22 +165,18 @@ pub(super) fn selected_representations(
     selections: &[source_compiler::compile_product::SideTableOpaqueRepresentationSelection],
     producer_availability: &[PackagePolicyRepresentationAvailability],
 ) -> Result<Vec<PackagePolicyRepresentationSelection>, Vec<Diagnostic>> {
-    let syntax = &declarations.syntax;
-    let ast = &syntax.ast;
+    let ast = &declarations.syntax.ast;
     let exact_toolchain = files.toolchain_source_identities().map_err(unavailable)?;
     let mut selected = Vec::with_capacity(selections.len());
     for selection in selections {
         let incomplete = || unavailable("the selected opaque representation");
-        let find_item = |symbol| {
-            let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
-                syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
-            });
-            let (Some(handle), None) = (matches.next(), matches.next()) else {
-                return Err(incomplete());
-            };
-            Ok(ast.root_item(handle))
+        let find_item = |symbol_raw: u32| {
+            unique_root_item_for_symbol(declarations, symbol_raw)
+                .map(|handle| ast.root_item(handle))
+                .ok_or_else(incomplete)
         };
-        let Item::Conformance(witness) = find_item(selection.witness.conformance_symbol)? else {
+        let Item::Conformance(witness) = find_item(selection.witness.conformance_symbol.raw())?
+        else {
             return Err(incomplete());
         };
         if witness.alias.is_none()
@@ -208,30 +188,22 @@ pub(super) fn selected_representations(
             return Err(incomplete());
         }
         let nominal = |name: &syntax_trees::identifier::Identifier| {
-            let file = files
-                .file_at(name.source_span())
-                .filter(|file| files.source_is_selected(file.source_id))
-                .ok_or_else(incomplete)?;
-            let path = format!(
-                "{}::{}",
-                file.logical_filename().map_err(unavailable)?,
-                name.as_str(ast)
-            );
-            nominal_identity_from_parts(file, &path, exact_toolchain)
+            let file = selected_file_at(files, name.source_span()).ok_or_else(incomplete)?;
+            declaration_nominal_identity_with_sources(file, name.as_str(ast), exact_toolchain)
         };
         let conf_alias = witness.alias.as_ref().ok_or_else(incomplete)?;
         let declaration = nominal(conf_alias)?;
-        let Item::Trait(schema) = find_item(selection.witness.trait_symbol)? else {
+        let Item::Trait(schema) = find_item(selection.witness.trait_symbol.raw())? else {
             return Err(incomplete());
         };
         if !declarations.is_representation_trait(files, schema) {
             return Err(incomplete());
         }
         let trait_identity = nominal(&schema.name)?;
-        let Item::Data(opaque_data) = find_item(selection.opaque_symbol)? else {
+        let Item::Data(opaque_data) = find_item(selection.opaque_symbol.raw())? else {
             return Err(incomplete());
         };
-        let Item::Data(carrier_data) = find_item(selection.witness.carrier_symbol)? else {
+        let Item::Data(carrier_data) = find_item(selection.witness.carrier_symbol.raw())? else {
             return Err(incomplete());
         };
         let opaque = nominal(&opaque_data.name)?;

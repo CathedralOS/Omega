@@ -33,6 +33,7 @@ mod source_result;
 pub use source_join::{BuildDependencySelection, DependencyBacking};
 pub use source_result::BuildSourceResult;
 
+use build_consent::sorted_slice::contains_sorted;
 use build_model::accounting::EvaluationInvocationAccount;
 use build_model::work::EvaluationWorkMeter;
 use package_compilation::normalized_build_settings::EvaluatedBuildSettings;
@@ -1150,28 +1151,6 @@ fn validate_query_dependency_ordinals(
         }
     }
     Ok(())
-}
-
-fn contains_sorted<T: Ord>(slice: &[T], target: &T) -> bool {
-    let Some(first) = slice.first() else {
-        return false;
-    };
-    match first.cmp(target) {
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Greater => return false,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return false;
-    }
-    match slice[last_index].cmp(target) {
-        std::cmp::Ordering::Equal => true,
-        std::cmp::Ordering::Less => false,
-        std::cmp::Ordering::Greater => {
-            last_index > 1 && slice[1..last_index].binary_search(target).is_ok()
-        }
-    }
 }
 
 fn describe(error: impl std::fmt::Debug) -> String {

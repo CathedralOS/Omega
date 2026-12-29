@@ -4,6 +4,7 @@ use super::runtime_directory::{BuildDirectory, FileReader};
 use build_consent::filesystem_authority::{
     FilesystemObservationProvider, filesystem_root_relative_path_is_canonical,
 };
+use build_consent::sorted_slice::{lookup_sorted_by, search_sorted_by};
 use build_model::accounting::EvaluationInvocationAccount;
 use platform_custody::directory_mappings::DirectoryAccess;
 use platform_custody::source_slab::SlabBytes;
@@ -143,65 +144,6 @@ impl MemoryFilesystemTree {
         lookup_sorted_by(&self.files, |(existing, _)| existing.as_slice().cmp(path))
             .map(|index| self.files[index].1.clone())
             .ok_or(ErrorKind::NotFound)
-    }
-}
-
-fn lookup_sorted_by<T>(
-    slice: &[T],
-    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
-) -> Option<usize> {
-    let first = slice.first()?;
-    match compare(first) {
-        std::cmp::Ordering::Equal => return Some(0),
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return None;
-    }
-    match compare(&slice[last_index]) {
-        std::cmp::Ordering::Equal => Some(last_index),
-        std::cmp::Ordering::Less => None,
-        std::cmp::Ordering::Greater => (last_index > 1)
-            .then(|| {
-                slice[1..last_index]
-                    .binary_search_by(compare)
-                    .ok()
-                    .map(|offset| 1 + offset)
-            })
-            .flatten(),
-    }
-}
-
-fn search_sorted_by<T>(
-    slice: &[T],
-    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
-) -> Result<usize, usize> {
-    let Some(first) = slice.first() else {
-        return Err(0);
-    };
-    match compare(first) {
-        std::cmp::Ordering::Equal => return Ok(0),
-        std::cmp::Ordering::Greater => return Err(0),
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return Err(1);
-    }
-    match compare(&slice[last_index]) {
-        std::cmp::Ordering::Equal => Ok(last_index),
-        std::cmp::Ordering::Less => Err(slice.len()),
-        std::cmp::Ordering::Greater => {
-            if last_index == 1 {
-                return Err(1);
-            }
-            match slice[1..last_index].binary_search_by(compare) {
-                Ok(offset) => Ok(1 + offset),
-                Err(offset) => Err(1 + offset),
-            }
-        }
     }
 }
 

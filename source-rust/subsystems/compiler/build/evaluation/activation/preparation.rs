@@ -1,6 +1,7 @@
 // Opens a single-use `PreparedBuildExecution` with its invocation work account and freezes `ReturnedBuild` into `ComputedBuildConfig`.
 
 use crate::build_execution::{ComputedBuildConfig, ReturnedBuild};
+use build_consent::sorted_slice::search_sorted_tail_first;
 use build_model::accounting::BuildEvaluationSponsor;
 use build_model::contracts::BuildEvaluationSponsorLimits;
 use diagnostics::Diagnostic;
@@ -523,7 +524,7 @@ fn validate_native_export_locators(
             let target_name = export.target.canonical_name();
             if let Some(name) = current_name {
                 let key = (target_name, name);
-                match lookup_sorted_tail_first(&seen_names, &key) {
+                match search_sorted_tail_first(&seen_names, &key) {
                     Ok(_) => {
                         return Err(format!(
                             "Build::export_native repeats export symbol name on target `{target_name}`"
@@ -535,7 +536,7 @@ fn validate_native_export_locators(
             }
             if let Some(ordinal) = current_ordinal {
                 let key = (target_name, ordinal);
-                match lookup_sorted_tail_first(&seen_ordinals, &key) {
+                match search_sorted_tail_first(&seen_ordinals, &key) {
                     Ok(_) => {
                         return Err(format!(
                             "Build::export_native repeats PE export ordinal {ordinal} on target `{target_name}`"
@@ -572,35 +573,6 @@ fn validate_native_export_locators(
         }
     }
     Ok(())
-}
-
-fn lookup_sorted_tail_first<T: Ord>(slice: &[T], target: &T) -> Result<usize, usize> {
-    let Some(last) = slice.last() else {
-        return Err(0);
-    };
-    let last_index = slice.len() - 1;
-    match last.cmp(target) {
-        std::cmp::Ordering::Less => return Err(slice.len()),
-        std::cmp::Ordering::Equal => return Ok(last_index),
-        std::cmp::Ordering::Greater => {}
-    }
-    if last_index == 0 {
-        return Err(0);
-    }
-    match slice[0].cmp(target) {
-        std::cmp::Ordering::Greater => Err(0),
-        std::cmp::Ordering::Equal => Ok(0),
-        std::cmp::Ordering::Less => {
-            if last_index == 1 {
-                Err(1)
-            } else {
-                match slice[1..last_index].binary_search(target) {
-                    Ok(offset) => Ok(1 + offset),
-                    Err(offset) => Err(1 + offset),
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]

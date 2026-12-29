@@ -4,6 +4,7 @@
 
 use super::frontier::RegisteredPackageRoot;
 use crate::source_assembly::RecordedPath;
+use build_consent::sorted_slice::lookup_sorted_by;
 use build_consent::source_acquisition::capture::SourceFileSystem;
 use diagnostics::Diagnostic;
 use source_admission::LoadedSource;
@@ -98,44 +99,15 @@ impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
             {
                 let fast_answer = {
                     let entries = shared.read().unwrap_or_else(|error| error.into_inner());
-                    let start = entries.partition_point(|entry| entry.root.as_ref() < root);
-                    entries[start..]
-                        .iter()
-                        .take_while(|entry| entry.root.as_ref() == root)
-                        .find(|entry| {
-                            entry.mount_root.as_ref() == mount_root.as_path()
-                                && (Arc::ptr_eq(&entry.tree, &tree) || entry.tree == tree)
-                        })
-                        .and_then(|entry| {
-                            if !can_filter_base_inventory(
-                                root,
-                                &entry.boundaries,
-                                &combined_excluded,
-                            ) {
-                                return None;
-                            }
-                            let contains = !excluded_by(&combined_excluded, source)
-                                && lookup_sorted_by(&entry.by_path, |&unit| {
-                                    entry.units[unit as usize].path.as_ref().cmp(source)
-                                })
-                                .is_some();
-                            if !selected_build && !contains {
-                                return Some(None);
-                            }
-                            if entry.operator_family_indices.is_empty() {
-                                return Some(Some(Vec::new()));
-                            }
-                            let paths = entry
-                                .operator_family_indices
-                                .iter()
-                                .filter_map(|&unit_index| {
-                                    let path = &entry.units[unit_index as usize].path;
-                                    (!excluded_by(&combined_excluded, path))
-                                        .then(|| path.to_path_buf())
-                                })
-                                .collect();
-                            Some(Some(paths))
-                        })
+                    fast_operator_family_lookup(
+                        &entries,
+                        root,
+                        mount_root.as_path(),
+                        &tree,
+                        &combined_excluded,
+                        source,
+                        selected_build,
+                    )
                 };
                 if let Some(result) = fast_answer {
                     return Ok(result);
@@ -188,6 +160,22 @@ pub(super) fn owner_inventory<'a>(
     )
 }
 
+fn find_shared_inventory_entry<'a>(
+    entries: &'a [crate::source_assembly::SharedLogicalInventoryRecord],
+    root: &Path,
+    mount_root: &Path,
+    tree: &Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
+) -> Option<&'a crate::source_assembly::SharedLogicalInventoryRecord> {
+    let start = entries.partition_point(|entry| entry.root.as_ref() < root);
+    entries[start..]
+        .iter()
+        .take_while(|entry| entry.root.as_ref() == root)
+        .find(|entry| {
+            entry.mount_root.as_ref() == mount_root
+                && (Arc::ptr_eq(&entry.tree, tree) || entry.tree == *tree)
+        })
+}
+
 fn owner_inventory_at<'a, P: AsRef<Path>>(
     owners: &'a mut Vec<RegisteredPackageRoot>,
     owner_index: Option<usize>,
@@ -226,21 +214,15 @@ fn owner_inventory_at<'a, P: AsRef<Path>>(
         if let (Some(shared), Some((mount_root, tree))) = (shared, exclusive_mount.as_ref()) {
             let shared_hit = {
                 let entries = shared.read().unwrap_or_else(|error| error.into_inner());
-                let start = entries.partition_point(|entry| entry.root.as_ref() < root);
-                entries[start..]
-                    .iter()
-                    .take_while(|entry| entry.root.as_ref() == root)
-                    .find(|entry| {
-                        entry.mount_root.as_ref() == mount_root.as_path()
-                            && (Arc::ptr_eq(&entry.tree, tree) || entry.tree == *tree)
-                    })
-                    .map(|entry| {
+                find_shared_inventory_entry(&entries, root, mount_root.as_path(), tree).map(
+                    |entry| {
                         (
                             Arc::clone(&entry.boundaries),
                             Arc::clone(&entry.units),
                             Arc::clone(&entry.by_path),
                         )
-                    })
+                    },
+                )
             };
             if let Some((boundaries, units, by_path)) = &shared_hit
                 && can_filter_base_inventory(root, boundaries, &combined_excluded)
@@ -291,15 +273,10 @@ fn owner_inventory_at<'a, P: AsRef<Path>>(
                         .collect();
                     {
                         let mut entries = shared.write().unwrap_or_else(|error| error.into_inner());
-                        let start = entries.partition_point(|entry| entry.root.as_ref() < root);
-                        let already_present = entries[start..]
-                            .iter()
-                            .take_while(|entry| entry.root.as_ref() == root)
-                            .any(|entry| {
-                                entry.mount_root.as_ref() == mount_root.as_path()
-                                    && (Arc::ptr_eq(&entry.tree, tree) || entry.tree == *tree)
-                            });
-                        if !already_present {
+                        if find_shared_inventory_entry(&entries, root, mount_root.as_path(), tree)
+                            .is_none()
+                        {
+                            let start = entries.partition_point(|entry| entry.root.as_ref() < root);
                             entries.insert(
                                 start,
                                 crate::source_assembly::SharedLogicalInventoryRecord {
@@ -348,39 +325,31 @@ pub(super) fn fast_operator_family_lookup<P: AsRef<Path>>(
     source: &Path,
     selected_build: bool,
 ) -> Option<Option<Vec<PathBuf>>> {
-    let start = entries.partition_point(|entry| entry.root.as_ref() < root);
-    entries[start..]
-        .iter()
-        .take_while(|entry| entry.root.as_ref() == root)
-        .find(|entry| {
-            entry.mount_root.as_ref() == mount_root
-                && (Arc::ptr_eq(&entry.tree, tree) || entry.tree == *tree)
-        })
-        .and_then(|entry| {
-            if !can_filter_base_inventory(root, &entry.boundaries, combined_excluded) {
-                return None;
-            }
-            let contains = !excluded_by(combined_excluded, source)
-                && lookup_sorted_by(&entry.by_path, |&unit| {
-                    entry.units[unit as usize].path.as_ref().cmp(source)
-                })
-                .is_some();
-            if !selected_build && !contains {
-                return Some(None);
-            }
-            if entry.operator_family_indices.is_empty() {
-                return Some(Some(Vec::new()));
-            }
-            let paths = entry
-                .operator_family_indices
-                .iter()
-                .filter_map(|&unit_index| {
-                    let path = &entry.units[unit_index as usize].path;
-                    (!excluded_by(combined_excluded, path)).then(|| path.to_path_buf())
-                })
-                .collect();
-            Some(Some(paths))
-        })
+    find_shared_inventory_entry(entries, root, mount_root, tree).and_then(|entry| {
+        if !can_filter_base_inventory(root, &entry.boundaries, combined_excluded) {
+            return None;
+        }
+        let contains = !excluded_by(combined_excluded, source)
+            && lookup_sorted_by(&entry.by_path, |&unit| {
+                entry.units[unit as usize].path.as_ref().cmp(source)
+            })
+            .is_some();
+        if !selected_build && !contains {
+            return Some(None);
+        }
+        if entry.operator_family_indices.is_empty() {
+            return Some(Some(Vec::new()));
+        }
+        let paths = entry
+            .operator_family_indices
+            .iter()
+            .filter_map(|&unit_index| {
+                let path = &entry.units[unit_index as usize].path;
+                (!excluded_by(combined_excluded, path)).then(|| path.to_path_buf())
+            })
+            .collect();
+        Some(Some(paths))
+    })
 }
 
 pub(super) struct PendingSharedInventory {
@@ -1335,34 +1304,6 @@ impl LogicalSourceInventory {
     }
 }
 
-fn lookup_sorted_by<T>(
-    slice: &[T],
-    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
-) -> Option<usize> {
-    let first = slice.first()?;
-    match compare(first) {
-        std::cmp::Ordering::Equal => return Some(0),
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return None;
-    }
-    match compare(&slice[last_index]) {
-        std::cmp::Ordering::Equal => Some(last_index),
-        std::cmp::Ordering::Less => None,
-        std::cmp::Ordering::Greater => (last_index > 1)
-            .then(|| {
-                slice[1..last_index]
-                    .binary_search_by(compare)
-                    .ok()
-                    .map(|offset| 1 + offset)
-            })
-            .flatten(),
-    }
-}
-
 /// Returns the cached parse for `path` if an owner's inventory holds it.
 /// Callers reuse it only when bytes match (`SourceInput::append_reusing_arcs`).
 #[cfg(test)]
@@ -1861,10 +1802,43 @@ public machine run() { let text = "machine +"; }"#
     fn operator_family_sources_fast_path_matches_full_inventory() {
         let root = capture_root();
         let excluded = vec![root.join("child")];
+        let prime_fast_path = |rows: &[(&str, &str)]| {
+            let filesystem = captured(rows);
+            let shared = crate::source_assembly::SharedLogicalInventories::default();
+            let mut owners = Vec::new();
+            let _ = owner_inventory(
+                &mut owners,
+                &root,
+                &filesystem,
+                &excluded,
+                Some(&shared),
+                &mut CompilationSources::default(),
+            )
+            .unwrap();
+            owners[0].logical_inventory = None;
+            (filesystem, shared, owners)
+        };
+        let lookup_fast =
+            |owners: &mut Vec<RegisteredPackageRoot>,
+             relative: &str,
+             filesystem: &SourceFileSystem,
+             shared: &crate::source_assembly::SharedLogicalInventories| {
+                owners
+                    .operator_family_sources_for_owner(
+                        Some(0),
+                        &root,
+                        &root.join(relative),
+                        filesystem,
+                        &excluded,
+                        Some(shared),
+                        &mut CompilationSources::default(),
+                    )
+                    .unwrap()
+            };
 
         // Case A: package without operator families -> no retained syntax, fast path answers
         // membership and empty operator list without cloning `LogicalSourceInventory`.
-        let plain_fs = captured(&[
+        let (plain_fs, plain_shared, mut fast_owners) = prime_fast_path(&[
             (
                 "unit.omg",
                 "public machine helper(value: i32) -> i32 { value }",
@@ -1874,51 +1848,21 @@ public machine run() { let text = "machine +"; }"#
                 "public machine * mul(left: i32, right: i32) -> i32 { left }",
             ),
         ]);
-        let plain_shared = crate::source_assembly::SharedLogicalInventories::default();
-        let mut prime_owners = Vec::new();
-        let _ = owner_inventory(
-            &mut prime_owners,
-            &root,
-            &plain_fs,
-            &excluded,
-            Some(&plain_shared),
-            &mut CompilationSources::default(),
-        )
-        .unwrap();
-        let mut fast_owners = prime_owners.clone();
-        fast_owners[0].logical_inventory = None;
-
-        let fast_paths = fast_owners
-            .operator_family_sources_for_owner(
-                Some(0),
-                &root,
-                &root.join("unit.omg"),
-                &plain_fs,
-                &excluded,
-                Some(&plain_shared),
-                &mut CompilationSources::default(),
-            )
-            .unwrap();
-        assert_eq!(fast_paths, Some(Vec::new()));
+        assert_eq!(
+            lookup_fast(&mut fast_owners, "unit.omg", &plain_fs, &plain_shared),
+            Some(Vec::new())
+        );
         assert!(
             fast_owners[0].logical_inventory.is_none(),
             "fast path must not materialize a cloned per-owner LogicalSourceInventory when no retained syntax exists"
         );
-        let outside = fast_owners
-            .operator_family_sources_for_owner(
-                Some(0),
-                &root,
-                &root.join("child/sub.omg"),
-                &plain_fs,
-                &excluded,
-                Some(&plain_shared),
-                &mut CompilationSources::default(),
-            )
-            .unwrap();
-        assert_eq!(outside, None);
+        assert_eq!(
+            lookup_fast(&mut fast_owners, "child/sub.omg", &plain_fs, &plain_shared),
+            None
+        );
 
         // Case B: package declaring an operator family -> returns exact operator file path.
-        let ops_fs = captured(&[
+        let (ops_fs, ops_shared, mut ops_owners) = prime_fast_path(&[
             (
                 "unit.omg",
                 "public machine helper(value: i32) -> i32 { value }",
@@ -1932,30 +1876,10 @@ public machine run() { let text = "machine +"; }"#
                 "public machine * mul(left: i32, right: i32) -> i32 { left }",
             ),
         ]);
-        let ops_shared = crate::source_assembly::SharedLogicalInventories::default();
-        let mut ops_owners = Vec::new();
-        let _ = owner_inventory(
-            &mut ops_owners,
-            &root,
-            &ops_fs,
-            &excluded,
-            Some(&ops_shared),
-            &mut CompilationSources::default(),
-        )
-        .unwrap();
-        ops_owners[0].logical_inventory = None;
-        let ops_paths = ops_owners
-            .operator_family_sources_for_owner(
-                Some(0),
-                &root,
-                &root.join("unit.omg"),
-                &ops_fs,
-                &excluded,
-                Some(&ops_shared),
-                &mut CompilationSources::default(),
-            )
-            .unwrap();
-        assert_eq!(ops_paths, Some(vec![root.join("ops.omg")]));
+        assert_eq!(
+            lookup_fast(&mut ops_owners, "unit.omg", &ops_fs, &ops_shared),
+            Some(vec![root.join("ops.omg")])
+        );
         assert!(
             ops_owners[0].logical_inventory.is_none(),
             "fast path must also serve operator-bearing shared inventories without cloning LogicalSourceInventory"

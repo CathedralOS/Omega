@@ -51,15 +51,19 @@ fn test_planning_records_one_judgment_for_single_and_shared_programs() {
     }
 }
 
-#[test]
-fn storing_a_mutable_byte_parameter_reborrows_its_exact_window() {
-    let rows = interpret(VIEW_BUILD, VIEW_PRODUCT).unwrap();
+fn assert_interpreted_test_passed(build: &str, product: &str, expected_test_name: &str) {
+    let rows = interpret(build, product).unwrap();
     assert!(
-        rows.iter()
-            .any(|row| row.contains("check_mutable_view_field")
-                && row.contains("passed on Psi interpreter")),
+        rows.iter().any(|row| {
+            row.contains(expected_test_name) && row.contains("passed on Psi interpreter")
+        }),
         "{rows:?}"
     );
+}
+
+#[test]
+fn storing_a_mutable_byte_parameter_reborrows_its_exact_window() {
+    assert_interpreted_test_passed(VIEW_BUILD, VIEW_PRODUCT, "check_mutable_view_field");
 }
 
 #[test]
@@ -80,13 +84,7 @@ const WINDOW_PRODUCT: &str =
 
 #[test]
 fn replacing_an_array_parameter_writes_only_the_lent_elements() {
-    let rows = interpret(WINDOW_BUILD, WINDOW_PRODUCT).unwrap();
-    assert!(
-        rows.iter()
-            .any(|row| row.contains("check_array_window_store")
-                && row.contains("passed on Psi interpreter")),
-        "{rows:?}"
-    );
+    assert_interpreted_test_passed(WINDOW_BUILD, WINDOW_PRODUCT, "check_array_window_store");
 }
 
 #[test]
@@ -107,13 +105,7 @@ const FLOAT_PRODUCT: &str =
 
 #[test]
 fn core_float_conversions_dispatch_on_the_expected_result_policy() {
-    let rows = interpret(FLOAT_BUILD, FLOAT_PRODUCT).unwrap();
-    assert!(
-        rows.iter()
-            .any(|row| row.contains("check_conversions")
-                && row.contains("passed on Psi interpreter")),
-        "{rows:?}"
-    );
+    assert_interpreted_test_passed(FLOAT_BUILD, FLOAT_PRODUCT, "check_conversions");
 }
 
 #[test]
@@ -126,17 +118,14 @@ fn later_cohort_group_retains_host_provider_bindings() {
         "{FLOAT_PRODUCT}\npublic trait PlainChecks {{\n    machine run()\n        crashes? Trap;\n}}\n\npublic machine check_plain()\n    satisfies PlainChecks::run\n    crashes? Trap\n{{\n}}\n"
     );
     let rows = interpret(&build, &source).unwrap();
-    assert!(
-        rows.iter()
-            .any(|row| row.contains("check_plain") && row.contains("passed on Psi interpreter")),
-        "{rows:?}"
-    );
-    assert!(
-        rows.iter()
-            .any(|row| row.contains("check_conversions")
-                && row.contains("passed on Psi interpreter")),
-        "{rows:?}"
-    );
+    for expected_test_name in ["check_plain", "check_conversions"] {
+        assert!(
+            rows.iter().any(|row| {
+                row.contains(expected_test_name) && row.contains("passed on Psi interpreter")
+            }),
+            "{rows:?}"
+        );
+    }
 }
 
 #[test]
@@ -176,13 +165,7 @@ fn user_conversions_cannot_claim_a_core_overload_by_name() {
 
 #[test]
 fn byte_words_use_the_lent_storage_in_little_endian_order() {
-    let rows = interpret(WORD_BUILD, WORD_PRODUCT).unwrap();
-    assert!(
-        rows.iter().any(
-            |row| row.contains("check_byte_words") && row.contains("passed on Psi interpreter")
-        ),
-        "{rows:?}"
-    );
+    assert_interpreted_test_passed(WORD_BUILD, WORD_PRODUCT, "check_byte_words");
 }
 
 #[test]
@@ -234,12 +217,7 @@ fn an_untrusted_word_load_still_requires_provider_admission() {
 
 #[test]
 fn streaming_stores_replace_whole_arrays_and_borrowed_windows() {
-    let rows = interpret(STORE_BUILD, STORE_PRODUCT).unwrap();
-    assert!(
-        rows.iter().any(|row| row.contains("check_streaming_stores")
-            && row.contains("passed on Psi interpreter")),
-        "{rows:?}"
-    );
+    assert_interpreted_test_passed(STORE_BUILD, STORE_PRODUCT, "check_streaming_stores");
 }
 
 #[test]
@@ -350,13 +328,7 @@ fn interpret(build: &str, source: &str) -> Result<Vec<String>, String> {
 
 #[test]
 fn registered_adapter_lends_local_storage_and_executes_core_observations() {
-    let rows = interpret(BUILD, PRODUCT).expect("run the selected adapter");
-    assert!(
-        rows.iter()
-            .any(|row| row.contains("check_observations")
-                && row.contains("passed on Psi interpreter")),
-        "{rows:?}"
-    );
+    assert_interpreted_test_passed(BUILD, PRODUCT, "check_observations");
 }
 
 #[test]

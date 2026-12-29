@@ -19,6 +19,43 @@ struct ReselectedSources {
     build_source: Option<BuildSourceSelection>, // Build entry rejoined onto the reselected `SourceMap`.
 }
 
+fn source_assembly_refusal(message: impl Into<String>) -> Vec<Diagnostic> {
+    vec![
+        Diagnostic::error(message.into())
+            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+    ]
+}
+
+fn collect_build_scope_sources(storage: &SourceStorage) -> Vec<source_text::SourceId> {
+    super::collect_sorted_source_ids(
+        storage
+            .sources
+            .selected_files()
+            .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
+            .map(|file| file.source_id),
+    )
+}
+
+fn load_core_vocabulary_for_query(
+    storage: &mut SourceStorage,
+    imports: &mut ImportQueue,
+    inputs: &crate::source::source_imports::ProductQueryInputs,
+    scope: source_provenance::DependencyScope,
+    timings: &mut CompileTimings,
+    catalogue: &mut source_compiler::CompilationSources,
+) -> Result<(), Vec<Diagnostic>> {
+    let core_root = crate::source::source_imports::bundled_core_root()?;
+    seed_core_vocabulary(imports, &core_root, scope);
+    let _ = load_source_frontiers(
+        storage,
+        imports,
+        SourceRouting::Query(inputs),
+        timings,
+        catalogue,
+    )?;
+    Ok(())
+}
+
 impl super::ImmutableSourceParseCheckpoint {
     fn reselect(
         &self,
@@ -41,14 +78,9 @@ impl super::ImmutableSourceParseCheckpoint {
                     .and_then(|file| storage.sources.rejoined_source_id(file))
                     .map(|source_id| original.rejoined(source_id))
                     .ok_or_else(|| {
-                        vec![
-                            Diagnostic::error(
-                                "source assembly lost its selected Build declaration",
-                            )
-                            .with_refusal_kind(
-                                diagnostics::BuildRefusalKind::SourceAssemblyInvalid,
-                            ),
-                        ]
+                        source_assembly_refusal(
+                            "source assembly lost its selected Build declaration",
+                        )
                     })
             })
             .transpose()?;
@@ -114,12 +146,9 @@ impl DeferredProductSources {
         let mut storage = checkpoint.source_storage.as_ref().clone();
         storage.sources = selected.as_ref().clone();
         let capture = storage.retain_anonymous_owner(&[])?.ok_or_else(|| {
-            vec![
-                Diagnostic::error(
-                    "unowned successor declarations require their original source capture",
-                )
-                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
-            ]
+            source_assembly_refusal(
+                "unowned successor declarations require their original source capture",
+            )
         })?;
         let sealed = capture.complete_product(inputs.resolved_edges()?)?;
         let mut returned = self.clone();
@@ -169,16 +198,11 @@ impl DeferredProductSources {
             timings,
             catalogue,
         )?;
-        let core_root = crate::source::source_imports::bundled_core_root()?;
-        seed_core_vocabulary(
-            &mut imports,
-            &core_root,
-            source_provenance::DependencyScope::Product,
-        );
-        load_source_frontiers(
+        load_core_vocabulary_for_query(
             &mut storage,
             &mut imports,
-            SourceRouting::Query(inputs),
+            inputs,
+            source_provenance::DependencyScope::Product,
             timings,
             catalogue,
         )?;
@@ -195,19 +219,10 @@ impl DeferredProductSources {
             Some(inputs),
         )?);
         let root_sources = storage.root_sources();
-        let build_scope_sources = super::collect_sorted_source_ids(
-            storage
-                .sources
-                .selected_files()
-                .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
-                .map(|file| file.source_id),
-        );
+        let build_scope_sources = collect_build_scope_sources(&storage);
         storage.syntax_trees.share_pages();
         let entry = build_source.ok_or_else(|| {
-            vec![
-                Diagnostic::error("Product query requires a selected Build declaration")
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
-            ]
+            source_assembly_refusal("Product query requires a selected Build declaration")
         })?;
         Ok(source_compiler::ProductDeclarationSource::new(
             source_compiler::BuildStageSource {
@@ -241,12 +256,9 @@ impl super::ImmutableSourceParseCheckpoint {
                 .packages()
                 .any(|(_, package)| package == root)
             {
-                return Err(vec![
-                    Diagnostic::error(
-                        "a Build library cannot supply an owner for the receiving source",
-                    )
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
-                ]);
+                return Err(source_assembly_refusal(
+                    "a Build library cannot supply an owner for the receiving source",
+                ));
             }
         }
         let mounted = libraries
@@ -254,20 +266,14 @@ impl super::ImmutableSourceParseCheckpoint {
             .map(|library| library.dependency().clone())
             .collect();
         let inputs = crate::source_imports::ProductQueryInputs::for_build_stage(None, mounted)
-            .map_err(|why| {
-                vec![
-                    Diagnostic::error(why)
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
-                ]
-            })?;
+            .map_err(source_assembly_refusal)?;
         let mut assembled = self
             .assemble_build_stage(&inputs, providers, timings, catalogue)?
             .1;
         let acquisition = assembled.build_source_acquisition.as_mut().ok_or_else(|| {
-            vec![
-                Diagnostic::error("a supplied Build library requires its receiving source capture")
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
-            ]
+            source_assembly_refusal(
+                "a supplied Build library requires its receiving source capture",
+            )
         })?;
         acquisition.supplied_libraries = libraries;
         Ok(assembled)
@@ -302,16 +308,11 @@ impl super::ImmutableSourceParseCheckpoint {
             timings,
             catalogue,
         )?;
-        let core_root = crate::source::source_imports::bundled_core_root()?;
-        seed_core_vocabulary(
-            &mut imports,
-            &core_root,
-            source_provenance::DependencyScope::Build,
-        );
-        load_source_frontiers(
+        load_core_vocabulary_for_query(
             &mut storage,
             &mut imports,
-            SourceRouting::Query(inputs),
+            inputs,
+            source_provenance::DependencyScope::Build,
             timings,
             catalogue,
         )?;
@@ -332,13 +333,7 @@ impl super::ImmutableSourceParseCheckpoint {
         let root_sources = storage.root_sources();
         let source_file_count = storage.file_count();
         let pending_build_imports = crate::source::source_imports::pending_build_imports(&storage);
-        let build_scope_sources = super::collect_sorted_source_ids(
-            storage
-                .sources
-                .selected_files()
-                .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
-                .map(|file| file.source_id),
-        );
+        let build_scope_sources = collect_build_scope_sources(&storage);
         let acquisition = storage.unbound_acquisition.clone();
         let capture = storage.retain_anonymous_owner(&generated_source_custody)?;
         let (sources, anonymous_owner) = match capture {

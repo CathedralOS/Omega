@@ -1217,11 +1217,10 @@ mod tests {
     use source_provenance::DependencyScope;
     use source_text::{SourceSpan, Span};
 
-    fn standalone_build_stage_with_prelude(
-        source_text: &str,
-        entry_name: &str,
-    ) -> BuildStageSource {
-        let prelude = r#"
+    struct NoServices;
+    impl crate::PlanningServices for NoServices {}
+
+    const BUILD_PLAN_PRELUDE: &str = r#"
 public data BuildProduct<'storage> {
     case Unselected;
     case Package(name: @'storage [u8]);
@@ -1236,18 +1235,42 @@ public data BuildPlan<'storage> {
     directories: BuildDirectories;
 }
 "#;
+
+    const USER_BUILD_PLAN_TYPES: &str = r#"
+data BuildProduct<'storage> {
+    case Unselected;
+    case Package(name: @'storage [u8]);
+}
+data BuildPackageRoot { case Current; }
+data BuildDirectories {}
+data BuildPlan<'storage> {
+    product: BuildProduct<'storage>;
+    package_root: BuildPackageRoot;
+    directories: BuildDirectories;
+}
+"#;
+
+    fn build_stage_fixture(
+        prelude: Option<&str>,
+        source_text: &str,
+        entry_name: &str,
+    ) -> BuildStageSource {
         let mut files = SourceMap::default();
-        let prelude_id = files
-            .add_checked_instance(
-                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
-                prelude,
-                source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
-                None,
-                SourceOrigin::Toolchain,
-                SourceResolutionStratum::Base,
-                DependencyScope::Build,
-            )
-            .source_id;
+        let mut roots = Vec::with_capacity(2);
+        if let Some(prelude_text) = prelude {
+            let prelude_id = files
+                .add_checked_instance(
+                    source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
+                    prelude_text,
+                    source_admission::source_identity::BUILD_PRELUDE_ROOT.into(),
+                    None,
+                    SourceOrigin::Toolchain,
+                    SourceResolutionStratum::Base,
+                    DependencyScope::Build,
+                )
+                .source_id;
+            roots.push(prelude_id);
+        }
         let build_id = files
             .add_checked_instance(
                 Path::new("planning_source_side_table").join("build.omg"),
@@ -1259,9 +1282,9 @@ public data BuildPlan<'storage> {
                 DependencyScope::Build,
             )
             .source_id;
-        let parsed =
-            ParsedStageSources::parse(Arc::new(files), vec![prelude_id, build_id], Vec::new())
-                .expect("parse standalone build.omg fixture");
+        roots.push(build_id);
+        let parsed = ParsedStageSources::parse(Arc::new(files), roots, Vec::new())
+            .expect("parse standalone build.omg fixture");
         let start = source_text
             .find(entry_name)
             .expect("entry machine name in fixture");
@@ -1274,31 +1297,69 @@ public data BuildPlan<'storage> {
         }
     }
 
+    fn standalone_build_stage_with_prelude(
+        source_text: &str,
+        entry_name: &str,
+    ) -> BuildStageSource {
+        build_stage_fixture(Some(BUILD_PLAN_PRELUDE), source_text, entry_name)
+    }
+
     fn standalone_build_stage(source_text: &str, entry_name: &str) -> BuildStageSource {
-        let mut files = SourceMap::default();
-        let build_id = files
-            .add_checked_instance(
-                Path::new("planning_source_side_table").join("build.omg"),
-                source_text,
-                "planning_source_side_table".into(),
-                None,
-                SourceOrigin::User,
-                SourceResolutionStratum::Base,
-                DependencyScope::Build,
-            )
-            .source_id;
-        let parsed = ParsedStageSources::parse(Arc::new(files), vec![build_id], Vec::new())
-            .expect("parse standalone build.omg fixture");
-        let start = source_text
-            .find(entry_name)
-            .expect("entry machine name in fixture");
-        let entry = SourceSpan::new(build_id, Span::new(start, start + entry_name.len()));
-        BuildStageSource {
-            parsed,
-            build_sources: vec![build_id],
-            pending_imports: Vec::new(),
-            entry,
-        }
+        build_stage_fixture(None, source_text, entry_name)
+    }
+
+    fn publish_build_stage(
+        stage: BuildStageSource,
+        publication: terminal_codec::TerminalPublication,
+        timings: &mut CompileTimings,
+    ) -> Result<source_compiler::SideTableBuildJudgment, Vec<Diagnostic>> {
+        stage
+            .prepare_side_table(&Default::default(), timings)
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    source_compiler::BuildEntry::Selected,
+                    publication,
+                    timings,
+                )
+            })
+    }
+
+    fn write_and_capture_temp_build(
+        prefix: &str,
+        file_name: &str,
+        source: &str,
+    ) -> (
+        platform_custody::temporary_directory::TemporaryDirectory,
+        std::path::PathBuf,
+        package_compilation::CapturedLocalSource,
+    ) {
+        let dir = platform_custody::temporary_directory::TemporaryDirectory::create(prefix, false)
+            .expect("create temp dir");
+        let path = dir.path().join(file_name);
+        std::fs::write(&path, source).expect("write fixture source");
+        let captured = package_compilation::capture_anonymous_compilation_source(&path)
+            .expect("capture fixture source");
+        (dir, path, captured)
+    }
+
+    fn prepare_captured_linux_build(
+        root: &Path,
+        captured: &package_compilation::CapturedLocalSource,
+    ) -> Result<PreparedPlanningStage, CompileFailure> {
+        prepare_in_project(
+            PlanningRequest {
+                root,
+                sources: PlanningSources::Captured(captured),
+                execution: BuildExecutionInputs {
+                    profile: Some(TargetProfile::LinuxX64),
+                    ..Default::default()
+                },
+                artifact_only: false,
+            },
+            SourcePreparation::default(),
+            &mut package_compilation::source_assembly::ProjectCore::default(),
+            CompileTimings::default(),
+        )
     }
 
     #[test]
@@ -1331,16 +1392,12 @@ machine build() -> u64 { PORT }
         assert_eq!(interval.rejoinable_const_declarations().len(), 1);
 
         // 2. Compile end-to-end through Stages 02 -> 07 (Invocation publication) without TypedTrees.
-        let compiled = standalone_build_stage(valid_build, "build")
-            .prepare_side_table(&Default::default(), &mut timings)
-            .and_then(|interval| {
-                interval.judge_and_publish(
-                    source_compiler::BuildEntry::Selected,
-                    terminal_codec::TerminalPublication::Invocation,
-                    &mut timings,
-                )
-            })
-            .expect("selected Build entry publishes");
+        let compiled = publish_build_stage(
+            standalone_build_stage(valid_build, "build"),
+            terminal_codec::TerminalPublication::Invocation,
+            &mut timings,
+        )
+        .expect("selected Build entry publishes");
         assert!(compiled.invocation.accepted.is_invocation());
         assert_eq!(compiled.invocation.rejoinable_constants.len(), 1);
         assert!(compiled.stats.resolved.symbol_count > 0);
@@ -1363,14 +1420,12 @@ machine build() -> u64 { PORT }
 machine build() -> u64 ensures result == 1 { 2 }
 ";
         assert!(
-            standalone_build_stage(invalid_build, "build")
-                .prepare_side_table(&Default::default(), &mut timings)
-                .and_then(|interval| interval.judge_and_publish(
-                    source_compiler::BuildEntry::Selected,
-                    terminal_codec::TerminalPublication::Invocation,
-                    &mut timings
-                ))
-                .is_err(),
+            publish_build_stage(
+                standalone_build_stage(invalid_build, "build"),
+                terminal_codec::TerminalPublication::Invocation,
+                &mut timings,
+            )
+            .is_err(),
             "invalid Build postcondition must fail closed"
         );
     }
@@ -1384,17 +1439,12 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
 "#;
         let stage = standalone_build_stage_with_prelude(source_text, "build");
         let mut timings = CompileTimings::enabled();
-        let judgment = stage
-            .clone()
-            .prepare_side_table(&Default::default(), &mut timings)
-            .and_then(|interval| {
-                interval.judge_and_publish(
-                    source_compiler::BuildEntry::Selected,
-                    terminal_codec::TerminalPublication::Invocation,
-                    &mut timings,
-                )
-            })
-            .unwrap();
+        let judgment = publish_build_stage(
+            stage.clone(),
+            terminal_codec::TerminalPublication::Invocation,
+            &mut timings,
+        )
+        .unwrap();
         let evaluated = crate::build_execution::run_self_contained(judgment)
             .expect("execute checked Build and retain its declaration for rejoin");
         match evaluated.configuration.project_declaration.as_ref() {
@@ -1444,98 +1494,62 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
         };
 
         // 1. Invocation publication is admitted by `prepare_build_evaluation`.
-        let valid_judgment = standalone_build_stage_with_prelude(valid_source, "build")
-            .prepare_side_table(&Default::default(), &mut timings)
-            .and_then(|interval| {
-                interval.judge_and_publish(
-                    source_compiler::BuildEntry::Selected,
-                    terminal_codec::TerminalPublication::Invocation,
-                    &mut timings,
-                )
-            })
-            .expect("compile valid build");
+        let valid_judgment = publish_build_stage(
+            standalone_build_stage_with_prelude(valid_source, "build"),
+            terminal_codec::TerminalPublication::Invocation,
+            &mut timings,
+        )
+        .expect("compile valid build");
         assert!(valid_judgment.invocation.accepted.source_map().is_some());
         assert!(admit(valid_judgment));
 
         // 1b. Spoofed user BuildPlan fails closed even when structurally identical.
-        let spoof_source = r#"
-data BuildProduct<'storage> {
-    case Unselected;
-    case Package(name: @'storage [u8]);
-}
-data BuildPackageRoot { case Current; }
-data BuildDirectories {}
-data BuildPlan<'storage> {
-    product: BuildProduct<'storage>;
-    package_root: BuildPackageRoot;
-    directories: BuildDirectories;
-}
-machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
-    plan.product = BuildProduct::Package { name: "spoof_pkg" };
-}
-"#;
-        let spoof_judgment = standalone_build_stage(spoof_source, "build")
-            .prepare_side_table(&Default::default(), &mut timings)
-            .and_then(|interval| {
-                interval.judge_and_publish(
-                    source_compiler::BuildEntry::Selected,
-                    terminal_codec::TerminalPublication::Invocation,
-                    &mut timings,
-                )
-            })
-            .expect("compile spoof build");
+        let spoof_source = format!(
+            "{USER_BUILD_PLAN_TYPES}\n\
+machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {{\n\
+    plan.product = BuildProduct::Package {{ name: \"spoof_pkg\" }};\n\
+}}\n"
+        );
+        let spoof_judgment = publish_build_stage(
+            standalone_build_stage(&spoof_source, "build"),
+            terminal_codec::TerminalPublication::Invocation,
+            &mut timings,
+        )
+        .expect("compile spoof build");
         assert!(
             !admit(spoof_judgment),
             "spoofed user BuildPlan must fail closed for Build execution"
         );
 
         // 2. Portable publication fails closed (must be Invocation).
-        let interval = standalone_build_stage_with_prelude(valid_source, "build")
-            .prepare_side_table(&Default::default(), &mut timings)
-            .expect("prepare side-table interval");
-        let portable = interval
-            .judge_and_publish(
-                source_compiler::BuildEntry::Selected,
-                terminal_codec::TerminalPublication::Portable,
-                &mut timings,
-            )
-            .expect("publish portable");
+        let portable = publish_build_stage(
+            standalone_build_stage_with_prelude(valid_source, "build"),
+            terminal_codec::TerminalPublication::Portable,
+            &mut timings,
+        )
+        .expect("publish portable");
         assert!(
             !admit(portable),
             "Portable publication must fail closed for Build execution"
         );
 
         // 3. Unbound foreign boundary trait call fails closed (not in host_imports or awaited).
-        let unbound_boundary_source = r#"
-boundary trait ForeignHostOp {
-    machine ping() -> u64 reaches none;
-}
-data BuildProduct<'storage> {
-    case Unselected;
-    case Package(name: @'storage [u8]);
-}
-data BuildPackageRoot { case Current; }
-data BuildDirectories {}
-data BuildPlan<'storage> {
-    product: BuildProduct<'storage>;
-    package_root: BuildPackageRoot;
-    directories: BuildDirectories;
-}
-machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches ForeignHostOp terminates? {
-    _ = ForeignHostOp::ping();
-    plan.product = BuildProduct::Package { name: "demo" };
-}
-"#;
-        let unbound_judgment = standalone_build_stage(unbound_boundary_source, "build")
-            .prepare_side_table(&Default::default(), &mut timings)
-            .and_then(|interval| {
-                interval.judge_and_publish(
-                    source_compiler::BuildEntry::Selected,
-                    terminal_codec::TerminalPublication::Invocation,
-                    &mut timings,
-                )
-            })
-            .expect("compile build with foreign boundary trait");
+        let unbound_boundary_source = format!(
+            "boundary trait ForeignHostOp {{\n\
+    machine ping() -> u64 reaches none;\n\
+}}\n\
+{USER_BUILD_PLAN_TYPES}\n\
+machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches ForeignHostOp terminates? {{\n\
+    _ = ForeignHostOp::ping();\n\
+    plan.product = BuildProduct::Package {{ name: \"demo\" }};\n\
+}}\n"
+        );
+        let unbound_judgment = publish_build_stage(
+            standalone_build_stage(&unbound_boundary_source, "build"),
+            terminal_codec::TerminalPublication::Invocation,
+            &mut timings,
+        )
+        .expect("compile build with foreign boundary trait");
         assert!(
             !admit(unbound_judgment),
             "unbound foreign boundary import must fail closed"
@@ -1544,54 +1558,19 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches ForeignHostO
 
     #[test]
     fn side_table_captured_build_retains_original_source_acquisition_and_refuses_foreign_capture() {
-        struct NoServices;
-        impl crate::PlanningServices for NoServices {}
-
-        let owner_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        let (_owner_dir, build_path, captured) = write_and_capture_temp_build(
             "side-table-captured-owner",
-            false,
-        )
-        .expect("create owner temp dir");
-        let build_path = owner_dir.path().join("build.omg");
-        std::fs::write(
-            &build_path,
+            "build.omg",
             "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"owner_identity_library\" }; }\n",
-        )
-        .expect("write owner build.omg");
-        let captured = package_compilation::capture_anonymous_compilation_source(&build_path)
-            .expect("capture owner build source");
-
-        let other_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        );
+        let (_other_dir, _other_build_path, foreign_captured) = write_and_capture_temp_build(
             "side-table-captured-foreign",
-            false,
-        )
-        .expect("create foreign temp dir");
-        let other_build_path = other_dir.path().join("build.omg");
-        std::fs::write(
-            &other_build_path,
+            "build.omg",
             "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"foreign_library\" }; }\n",
-        )
-        .expect("write foreign build.omg");
-        let foreign_captured =
-            package_compilation::capture_anonymous_compilation_source(&other_build_path)
-                .expect("capture foreign build source");
+        );
 
-        let execution = BuildExecutionInputs {
-            profile: Some(TargetProfile::LinuxX64),
-            ..Default::default()
-        };
-        let stage = prepare_in_project(
-            PlanningRequest {
-                root: &build_path,
-                sources: PlanningSources::Captured(&captured),
-                execution,
-                artifact_only: false,
-            },
-            SourcePreparation::default(),
-            &mut package_compilation::source_assembly::ProjectCore::default(),
-            CompileTimings::default(),
-        )
-        .expect("prepare captured library Build via side-table path");
+        let stage = prepare_captured_linux_build(&build_path, &captured)
+            .expect("prepare captured library Build via side-table path");
         let returned =
             crate::interpret(stage, &mut NoServices).expect("interpret captured library Build");
 
@@ -1625,19 +1604,11 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches ForeignHostO
 
     #[test]
     fn side_table_provisional_subject_check_admits_valid_helper_and_refuses_invalid_helper() {
-        struct NoServices;
-        impl crate::PlanningServices for NoServices {}
-
         // Positive twin: valid non-entry helper machine + toolchain target constant
         // passes provisional check on the side-table path and retains NeedsOwnerCheck.
-        let valid_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        let (_valid_dir, valid_build, captured) = write_and_capture_temp_build(
             "side-table-provisional-valid",
-            false,
-        )
-        .expect("create valid provisional temp dir");
-        let valid_build = valid_dir.path().join("build.omg");
-        std::fs::write(
-            &valid_build,
+            "build.omg",
             r#"machine helper() -> u64 { 42u64 }
 machine build(builder: @mutable BuildPlan) {
     let _target: BuildTarget = linux_x86_64;
@@ -1645,26 +1616,9 @@ machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "provisional_valid_pkg" };
 }
 "#,
-        )
-        .expect("write valid build.omg");
-        let captured = package_compilation::capture_anonymous_compilation_source(&valid_build)
-            .expect("capture valid build");
-        let execution = BuildExecutionInputs {
-            profile: Some(TargetProfile::LinuxX64),
-            ..Default::default()
-        };
-        let stage = prepare_in_project(
-            PlanningRequest {
-                root: &valid_build,
-                sources: PlanningSources::Captured(&captured),
-                execution,
-                artifact_only: false,
-            },
-            SourcePreparation::default(),
-            &mut package_compilation::source_assembly::ProjectCore::default(),
-            CompileTimings::default(),
-        )
-        .expect("prepare valid provisional build via side-table path");
+        );
+        let stage = prepare_captured_linux_build(&valid_build, &captured)
+            .expect("prepare valid provisional build via side-table path");
         let returned = crate::interpret(stage, &mut NoServices).expect("interpret valid build");
         returned
             .returned()
@@ -1677,39 +1631,16 @@ machine build(builder: @mutable BuildPlan) {
         ));
 
         // Negative twin: invalid unused helper machine must fail closed before Build executes.
-        let invalid_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        let (_invalid_dir, invalid_build, invalid_captured) = write_and_capture_temp_build(
             "side-table-provisional-invalid",
-            false,
-        )
-        .expect("create invalid provisional temp dir");
-        let invalid_build = invalid_dir.path().join("build.omg");
-        std::fs::write(
-            &invalid_build,
+            "build.omg",
             r#"machine unused_invalid() { let bad: u8 = true; }
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "provisional_invalid_pkg" };
 }
 "#,
-        )
-        .expect("write invalid build.omg");
-        let invalid_captured =
-            package_compilation::capture_anonymous_compilation_source(&invalid_build)
-                .expect("capture invalid build");
-        let invalid_execution = BuildExecutionInputs {
-            profile: Some(TargetProfile::LinuxX64),
-            ..Default::default()
-        };
-        let failure = prepare_in_project(
-            PlanningRequest {
-                root: &invalid_build,
-                sources: PlanningSources::Captured(&invalid_captured),
-                execution: invalid_execution,
-                artifact_only: false,
-            },
-            SourcePreparation::default(),
-            &mut package_compilation::source_assembly::ProjectCore::default(),
-            CompileTimings::default(),
         );
+        let failure = prepare_captured_linux_build(&invalid_build, &invalid_captured);
         assert!(
             failure.is_err(),
             "invalid non-entry helper machine must fail closed during provisional check"
@@ -1718,36 +1649,15 @@ machine build(builder: @mutable BuildPlan) {
 
     #[test]
     fn side_table_default_build_and_mismatched_source_acquisition_custody() {
-        struct NoServices;
-        impl crate::PlanningServices for NoServices {}
-
         // Positive twin: synthesized default Build (main.omg without build.omg)
         // runs on the side-table path and retains its original source acquisition.
-        let default_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        let (_default_dir, main_path, captured) = write_and_capture_temp_build(
             "side-table-default-build",
-            false,
-        )
-        .expect("create default build temp dir");
-        let main_path = default_dir.path().join("main.omg");
-        std::fs::write(&main_path, "public machine main() {}\n").expect("write main.omg");
-        let captured = package_compilation::capture_anonymous_compilation_source(&main_path)
-            .expect("capture default build source");
-        let execution = BuildExecutionInputs {
-            profile: Some(TargetProfile::LinuxX64),
-            ..Default::default()
-        };
-        let stage = prepare_in_project(
-            PlanningRequest {
-                root: &main_path,
-                sources: PlanningSources::Captured(&captured),
-                execution,
-                artifact_only: false,
-            },
-            SourcePreparation::default(),
-            &mut package_compilation::source_assembly::ProjectCore::default(),
-            CompileTimings::default(),
-        )
-        .expect("prepare synthesized default Build via side-table path");
+            "main.omg",
+            "public machine main() {}\n",
+        );
+        let stage = prepare_captured_linux_build(&main_path, &captured)
+            .expect("prepare synthesized default Build via side-table path");
         let returned =
             crate::interpret(stage, &mut NoServices).expect("interpret synthesized default Build");
         assert!(
@@ -1756,25 +1666,20 @@ machine build(builder: @mutable BuildPlan) {
         );
 
         // Negative twin: a BuildStageAcquisition bound to another capture must fail closed.
-        let stage = standalone_build_stage_with_prelude(
-            r#"
+        let mut timings = CompileTimings::default();
+        let judgment = publish_build_stage(
+            standalone_build_stage_with_prelude(
+                r#"
 machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
     plan.product = BuildProduct::Package { name: "demo" };
 }
 "#,
-            "build",
-        );
-        let mut timings = CompileTimings::default();
-        let judgment = stage
-            .prepare_side_table(&Default::default(), &mut timings)
-            .and_then(|interval| {
-                interval.judge_and_publish(
-                    source_compiler::BuildEntry::Selected,
-                    terminal_codec::TerminalPublication::Invocation,
-                    &mut timings,
-                )
-            })
-            .expect("compile standalone build");
+                "build",
+            ),
+            terminal_codec::TerminalPublication::Invocation,
+            &mut timings,
+        )
+        .expect("compile standalone build");
         let foreign_checkpoint =
             package_compilation::source_assembly::ImmutableSourceParseCheckpoint::prepare_in_project(
                 package_compilation::source_assembly::CapturedBuildEntry::Initial(&main_path),
@@ -1819,26 +1724,16 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
     #[test]
     fn side_table_user_const_evaluation_and_whole_subject_check() {
         let mut timings = CompileTimings::default();
-        let build_with_const = r#"
-const TARGET_LIMIT: u64 = 42u64;
-data BuildProduct<'storage> {
-    case Unselected;
-    case Package(name: @'storage [u8]);
-}
-data BuildPackageRoot { case Current; }
-data BuildDirectories {}
-data BuildPlan<'storage> {
-    product: BuildProduct<'storage>;
-    package_root: BuildPackageRoot;
-    directories: BuildDirectories;
-}
-machine helper() -> u64 { TARGET_LIMIT }
-machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
-    let _limit: u64 = helper();
-    plan.product = BuildProduct::Package { name: "const_pkg" };
-}
-"#;
-        let stage = standalone_build_stage(build_with_const, "build");
+        let build_with_const = format!(
+            "const TARGET_LIMIT: u64 = 42u64;\n\
+{USER_BUILD_PLAN_TYPES}\n\
+machine helper() -> u64 {{ TARGET_LIMIT }}\n\
+machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {{\n\
+    let _limit: u64 = helper();\n\
+    plan.product = BuildProduct::Package {{ name: \"const_pkg\" }};\n\
+}}\n"
+        );
+        let stage = standalone_build_stage(&build_with_const, "build");
         let (whole_constants, _usage) = stage
             .clone()
             .prepare_side_table(&Default::default(), &mut timings)
@@ -1849,16 +1744,12 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
         assert_eq!(whole_constants[0].name.as_ref(), "TARGET_LIMIT");
         assert!(whole_constants[0].value.is_some());
 
-        let judgment = stage
-            .prepare_side_table(&Default::default(), &mut timings)
-            .and_then(|interval| {
-                interval.judge_and_publish(
-                    source_compiler::BuildEntry::Selected,
-                    terminal_codec::TerminalPublication::Invocation,
-                    &mut timings,
-                )
-            })
-            .expect("compile side-table build with user const");
+        let judgment = publish_build_stage(
+            stage,
+            terminal_codec::TerminalPublication::Invocation,
+            &mut timings,
+        )
+        .expect("compile side-table build with user const");
         assert_eq!(judgment.invocation.evaluated_constants.len(), 1);
         assert_eq!(
             judgment.invocation.evaluated_constants[0].name.as_ref(),

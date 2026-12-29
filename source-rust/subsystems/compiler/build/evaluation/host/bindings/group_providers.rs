@@ -3,6 +3,7 @@
 // configuration against the registration that issued it.
 
 use super::*;
+use build_consent::sorted_slice::lookup_sorted_by;
 use terminal_interpreter::{
     TerminalOriginalScalarBackings, TerminalOriginalStorageRequest, TerminalOriginalStorageRoot,
 };
@@ -111,35 +112,5 @@ impl BindingState {
             return Err(TerminalEffectRejection::new(ISSUED_GROUP));
         };
         registration.select_provider(selection)
-    }
-}
-
-// Check the first and last elements before binary-searching the interior so
-// small or endpoint-heavy field lists avoid extra comparisons.
-fn lookup_sorted_by<T>(
-    slice: &[T],
-    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
-) -> Option<usize> {
-    let first = slice.first()?;
-    match compare(first) {
-        std::cmp::Ordering::Equal => return Some(0),
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return None;
-    }
-    match compare(&slice[last_index]) {
-        std::cmp::Ordering::Equal => Some(last_index),
-        std::cmp::Ordering::Less => None,
-        std::cmp::Ordering::Greater => (last_index > 1)
-            .then(|| {
-                slice[1..last_index]
-                    .binary_search_by(compare)
-                    .ok()
-                    .map(|offset| 1 + offset)
-            })
-            .flatten(),
     }
 }

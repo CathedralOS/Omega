@@ -36,40 +36,105 @@ impl<'a> Scope<'a> {
         }
     }
 
+    fn project_indexed_expression(
+        &self,
+        declarations: &PackageDeclarations,
+        handle: ExpressionHandle,
+        indexed: &syntax_trees::expression::TableIndexedExpression,
+        peel_depth: Option<usize>,
+        write_only_policy: super::super::declarations::WriteOnlyReferencePolicy,
+    ) -> Result<(Expression, TypeReferenceHandle), Vec<Diagnostic>> {
+        let syntax = &declarations.syntax;
+        let ast = &syntax.ast;
+        if syntax
+            .resolved
+            .call_route_for_expression(&syntax.dense_index, handle)
+            .is_some()
+        {
+            return Err(unavailable("a checked predicate operand"));
+        }
+        let (collection_expr, collection_ref) =
+            self.place_expression(declarations, indexed.collection)?;
+        let peeled_ref = super::super::declarations::peel_constrained_and_reference_type(
+            ast,
+            collection_ref,
+            peel_depth,
+            write_only_policy,
+        )
+        .map_err(|()| unavailable("a readable field receiver"))?;
+        let element_type = super::super::declarations::collection_element_type(ast, peeled_ref)
+            .ok_or_else(|| unavailable("a checked predicate operand"))?;
+        let (index_expression, index_carrier) =
+            self.arithmetic_operand(declarations, indexed.index, 0)?;
+        if !matches!(
+            index_carrier,
+            OperandType::Integer(_) | OperandType::Literal(_)
+        ) {
+            return Err(unavailable("a checked predicate operand"));
+        }
+        Ok((
+            Expression::Indexed {
+                meaning: PackageReviewContractOperatorMeaning::Builtin,
+                collection: Box::new(collection_expr),
+                index: Box::new(index_expression),
+            },
+            element_type,
+        ))
+    }
+
+    fn walk_member_field_chain(
+        &self,
+        declarations: &PackageDeclarations,
+        files: &SourceMap,
+        mut current: Expression,
+        mut reference: TypeReferenceHandle,
+        fields: &mut Vec<&str>,
+        require_typed_receiver: bool,
+        peel_references: bool,
+    ) -> Result<(Expression, TypeReferenceHandle), Vec<Diagnostic>> {
+        let syntax = &declarations.syntax;
+        let ast = &syntax.ast;
+        while let Some(next_field) = fields.pop() {
+            if require_typed_receiver && syntax.type_reference_type(reference).is_none() {
+                return Err(unavailable("a checked field receiver"));
+            }
+            let owner = if peel_references {
+                super::super::declarations::peel_constrained_and_reference_type(
+                    ast,
+                    reference,
+                    Some(8),
+                    super::super::declarations::WriteOnlyReferencePolicy::RejectWriteOnly,
+                )
+                .map_err(|()| unavailable("a readable field receiver"))?
+            } else {
+                reference
+            };
+            let (field_identity, case_variant, child) = comparison_field(
+                declarations,
+                files,
+                owner,
+                next_field,
+                self.active_case_for(&current),
+            )?;
+            current = Expression::Member {
+                receiver: Box::new(current),
+                member: field_identity,
+                case_variant,
+            };
+            reference = child;
+        }
+        Ok((current, reference))
+    }
+
     pub(super) fn place_expression(
         &self,
         declarations: &PackageDeclarations,
         handle: ExpressionHandle,
     ) -> Result<(Expression, TypeReferenceHandle), Vec<Diagnostic>> {
-        let syntax = &declarations.syntax;
-        let ast = &syntax.ast;
-        let name = |expression| {
-            if let ExpressionNode::Name {
-                members,
-                application: None,
-            } = ast.expressions.expression(expression)
-                && let [name] = ast.expressions.identifier_path_members(*members)
-            {
-                Some(name.as_str(ast))
-            } else {
-                None
-            }
-        };
-        let mut root = handle;
-        let mut fields = Vec::new();
-        while let ExpressionNode::Member(field_handle) = ast.expressions.expression(root) {
-            let field = ast.expressions.member(*field_handle);
-            if fields.len() >= 64
-                || field.qualifier.is_some()
-                || field.position.is_some()
-                || field.case_variant.is_some()
-            {
-                return Err(unavailable("a direct field path in a comparison"));
-            }
-            fields.push(field.member.as_str(ast));
-            root = field.receiver;
-        }
-        let receiver = name(root).ok_or_else(|| unavailable("a checked predicate operand"))?;
+        let ast = &declarations.syntax.ast;
+        let (root, mut fields) = unwind_direct_member_chain(ast, handle)?;
+        let receiver = super::super::declarations::single_identifier_name(ast, root)
+            .ok_or_else(|| unavailable("a checked predicate operand"))?;
         if fields.is_empty()
             && let Some((ordinal, reference)) = self.value_parameter(declarations, receiver)
         {
@@ -92,163 +157,68 @@ impl<'a> Scope<'a> {
                 } else {
                     receiver
                 };
-                let active_case = self.active_case_for(&Expression::DomainSubject);
-                let mut matching = ast
-                    .items
-                    .data_members(data.members)
-                    .iter()
-                    .flat_map(|declaration| {
-                        let (case, members) = match declaration {
-                            DataMember::Field(field) => (None, std::slice::from_ref(field)),
-                            DataMember::Variant(variant) => {
-                                let name = variant.name.as_str(ast);
-                                if let Some(expected) = active_case {
-                                    let mut variant_identity = identity.clone();
-                                    variant_identity.path.push_str("::");
-                                    variant_identity.path.push_str(name);
-                                    if variant_identity != *expected {
-                                        (None, &[][..])
-                                    } else {
-                                        (Some(name), ast.items.data_payload_fields(variant.payload))
-                                    }
-                                } else {
-                                    (Some(name), ast.items.data_payload_fields(variant.payload))
-                                }
-                            }
-                            DataMember::Retired(_) => (None, &[][..]),
-                        };
-                        members.iter().map(move |field| (case, field))
-                    })
-                    .filter(|(_, field)| field.name.as_str(ast) == first_field);
-                let (Some((case, field)), None) = (matching.next(), matching.next()) else {
-                    return Err(unavailable("the invariant field on its exact owner"));
-                };
-                let case_variant = case.map(|name| {
-                    let mut variant = identity.clone();
-                    variant.path.push_str("::");
-                    variant.path.push_str(name);
-                    variant
-                });
-                let mut member = case_variant.as_ref().unwrap_or(identity).clone();
-                member.path.push_str("::");
-                member.path.push_str(first_field);
-                let mut current = Expression::Member {
+                let (member, case_variant, field) = find_unique_data_field(
+                    ast,
+                    data,
+                    identity,
+                    first_field,
+                    self.active_case_for(&Expression::DomainSubject),
+                    false,
+                )
+                .ok_or_else(|| unavailable("the invariant field on its exact owner"))?;
+                let current = Expression::Member {
                     receiver: Box::new(Expression::DomainSubject),
                     member,
                     case_variant,
                 };
-                let mut reference = field.type_reference;
-                while let Some(next_field) = fields.pop() {
-                    let (field_identity, case_variant, child) = comparison_field(
-                        declarations,
-                        files,
-                        reference,
-                        next_field,
-                        self.active_case_for(&current),
-                    )?;
-                    current = Expression::Member {
-                        receiver: Box::new(current),
-                        member: field_identity,
-                        case_variant,
-                    };
-                    reference = child;
-                }
-                Ok((current, reference))
+                self.walk_member_field_chain(
+                    declarations,
+                    files,
+                    current,
+                    field.type_reference,
+                    &mut fields,
+                    false,
+                    false,
+                )
             }
             ScopeKind::Domain(domain, files) => {
                 if receiver != "self" {
                     return Err(unavailable("the domain predicate receiver"));
                 }
-                let mut current = Expression::DomainSubject;
-                let mut reference = domain.target_type;
-                while let Some(next_field) = fields.pop() {
-                    let (field_identity, case_variant, child) = comparison_field(
-                        declarations,
-                        files,
-                        reference,
-                        next_field,
-                        self.active_case_for(&current),
-                    )?;
-                    current = Expression::Member {
-                        receiver: Box::new(current),
-                        member: field_identity,
-                        case_variant,
-                    };
-                    reference = child;
-                }
-                Ok((current, reference))
+                self.walk_member_field_chain(
+                    declarations,
+                    files,
+                    Expression::DomainSubject,
+                    domain.target_type,
+                    &mut fields,
+                    false,
+                    false,
+                )
             }
             ScopeKind::Callable(state, kind, files, _, _, _, _arm_bindings, _) => {
-                let (mut current, mut reference) =
-                    comparison_binding(declarations, state, kind, receiver)?;
-                while let Some(next_field) = fields.pop() {
-                    if syntax.type_reference_type(reference).is_none() {
-                        return Err(unavailable("a checked field receiver"));
-                    }
-                    let mut owner = reference;
-                    for _ in 0..8 {
-                        match ast.type_references.type_reference(owner) {
-                            TypeReferenceNode::Constrained { base_type, .. } => {
-                                owner = *base_type;
-                            }
-                            TypeReferenceNode::Reference {
-                                referee, access, ..
-                            } => {
-                                if *access == language_core::ReferenceAccess::WriteOnly {
-                                    return Err(unavailable("a readable field receiver"));
-                                }
-                                owner = *referee;
-                            }
-                            TypeReferenceNode::FixedArray { .. }
-                            | TypeReferenceNode::Slice { .. }
-                            | TypeReferenceNode::Generic { .. }
-                            | TypeReferenceNode::StaticSelection(_)
-                            | TypeReferenceNode::ConstructorCarrier(_)
-                            | TypeReferenceNode::Callable { .. }
-                            | TypeReferenceNode::ConstExpression(_)
-                            | TypeReferenceNode::Named(_)
-                            | TypeReferenceNode::SomeOpening(_)
-                            | TypeReferenceNode::Unit => break,
-                        }
-                    }
-                    let (field_identity, case_variant, child) = comparison_field(
-                        declarations,
-                        files,
-                        owner,
-                        next_field,
-                        self.active_case_for(&current),
-                    )?;
-                    current = Expression::Member {
-                        receiver: Box::new(current),
-                        member: field_identity,
-                        case_variant,
-                    };
-                    reference = child;
-                }
-                Ok((current, reference))
+                let (current, reference) = comparison_binding(declarations, state, kind, receiver)?;
+                self.walk_member_field_chain(
+                    declarations,
+                    files,
+                    current,
+                    reference,
+                    &mut fields,
+                    true,
+                    true,
+                )
             }
             ScopeKind::MathematicalDefinition(definition, _, files) => {
-                let (mut current, mut reference) =
+                let (current, reference) =
                     mathematical_binding(declarations, definition, receiver)?;
-                while let Some(next_field) = fields.pop() {
-                    if syntax.type_reference_type(reference).is_none() {
-                        return Err(unavailable("a checked field receiver"));
-                    }
-                    let (field_identity, case_variant, child) = comparison_field(
-                        declarations,
-                        files,
-                        reference,
-                        next_field,
-                        self.active_case_for(&current),
-                    )?;
-                    current = Expression::Member {
-                        receiver: Box::new(current),
-                        member: field_identity,
-                        case_variant,
-                    };
-                    reference = child;
-                }
-                Ok((current, reference))
+                self.walk_member_field_chain(
+                    declarations,
+                    files,
+                    current,
+                    reference,
+                    &mut fields,
+                    true,
+                    false,
+                )
             }
         }
     }
@@ -400,18 +370,6 @@ impl<'a> Scope<'a> {
     ) -> Result<(Expression, OperandType), Vec<Diagnostic>> {
         let syntax = &declarations.syntax;
         let ast = &syntax.ast;
-        let name = |expression| {
-            if let ExpressionNode::Name {
-                members,
-                application: None,
-            } = ast.expressions.expression(expression)
-                && let [name] = ast.expressions.identifier_path_members(*members)
-            {
-                Some(name.as_str(ast))
-            } else {
-                None
-            }
-        };
         if matches!(
             ast.expressions.expression(handle),
             ExpressionNode::Membership(_)
@@ -430,80 +388,23 @@ impl<'a> Scope<'a> {
             );
         }
         if let ExpressionNode::Indexed(indexed) = ast.expressions.expression(handle) {
-            if syntax
-                .resolved
-                .call_route_for_expression(&syntax.dense_index, handle)
-                .is_some()
-            {
-                return Err(unavailable("a checked predicate operand"));
-            }
-            let (collection_expr, mut collection_ref) =
-                self.place_expression(declarations, indexed.collection)?;
-            loop {
-                match ast.type_references.type_reference(collection_ref) {
-                    TypeReferenceNode::Reference {
-                        referee, access, ..
-                    } => {
-                        if *access == language_core::ReferenceAccess::WriteOnly {
-                            return Err(unavailable("a readable field receiver"));
-                        }
-                        collection_ref = *referee;
-                    }
-                    TypeReferenceNode::Constrained { base_type, .. } => {
-                        collection_ref = *base_type;
-                    }
-                    TypeReferenceNode::FixedArray { .. }
-                    | TypeReferenceNode::Slice { .. }
-                    | TypeReferenceNode::Generic { .. }
-                    | TypeReferenceNode::StaticSelection(_)
-                    | TypeReferenceNode::ConstructorCarrier(_)
-                    | TypeReferenceNode::Callable { .. }
-                    | TypeReferenceNode::ConstExpression(_)
-                    | TypeReferenceNode::Named(_)
-                    | TypeReferenceNode::SomeOpening(_)
-                    | TypeReferenceNode::Unit => break,
-                }
-            }
-            let element_type = match ast.type_references.type_reference(collection_ref) {
-                TypeReferenceNode::FixedArray { element_type, .. }
-                | TypeReferenceNode::Slice { element_type } => *element_type,
-                TypeReferenceNode::Reference { .. }
-                | TypeReferenceNode::Constrained { .. }
-                | TypeReferenceNode::Generic { .. }
-                | TypeReferenceNode::StaticSelection(_)
-                | TypeReferenceNode::ConstructorCarrier(_)
-                | TypeReferenceNode::Callable { .. }
-                | TypeReferenceNode::ConstExpression(_)
-                | TypeReferenceNode::Named(_)
-                | TypeReferenceNode::SomeOpening(_)
-                | TypeReferenceNode::Unit => {
-                    return Err(unavailable("a checked predicate operand"));
-                }
-            };
+            let (indexed_expr, element_type) = self.project_indexed_expression(
+                declarations,
+                handle,
+                indexed,
+                None,
+                super::super::declarations::WriteOnlyReferencePolicy::RejectWriteOnly,
+            )?;
             let element_carrier = comparison_scalar(declarations, element_type)?;
-            let (index_expression, index_carrier) =
-                self.arithmetic_operand(declarations, indexed.index, 0)?;
-            if !matches!(
-                index_carrier,
-                OperandType::Integer(_) | OperandType::Literal(_)
-            ) {
-                return Err(unavailable("a checked predicate operand"));
-            }
-            return Ok((
-                Expression::Indexed {
-                    meaning: PackageReviewContractOperatorMeaning::Builtin,
-                    collection: Box::new(collection_expr),
-                    index: Box::new(index_expression),
-                },
-                element_carrier,
-            ));
+            return Ok((indexed_expr, element_carrier));
         }
         if let ExpressionNode::Cast(cast_handle) = ast.expressions.expression(handle) {
             let cast = ast.expressions.cast(*cast_handle);
             use language_core::cast_form::{CastEntryKind, CastForm};
             if matches!(cast.form, CastForm::Entry(entry) if entry.kind == CastEntryKind::Remove)
                 && let ScopeKind::Callable(state, kind, files, public_owner, _, _, _, _) = self.kind
-                && let Some(subject) = name(cast.value)
+                && let Some(subject) =
+                    super::super::declarations::single_identifier_name(ast, cast.value)
             {
                 let (value, reference) = comparison_binding(declarations, state, kind, subject)?;
                 return domain_removal(
@@ -584,38 +485,14 @@ impl<'a> Scope<'a> {
         }
         // Keep the dereference in the review expression. A parameter's
         // reference identity and its current scalar contents are distinct.
-        let dereferenced = match ast.expressions.expression(handle) {
-            ExpressionNode::Unary(unary)
-                if unary.operator == UnaryOperator::Dereference
-                    && matches!(self.kind, ScopeKind::Callable(..))
-                    && name(unary.operand).is_some() =>
-            {
-                Some(unary.operand)
-            }
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Cast(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::Membership(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Name { .. }
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
+        let dereferenced = if let ExpressionNode::Unary(unary) = ast.expressions.expression(handle)
+            && unary.operator == UnaryOperator::Dereference
+            && matches!(self.kind, ScopeKind::Callable(..))
+            && super::super::declarations::single_identifier_name(ast, unary.operand).is_some()
+        {
+            Some(unary.operand)
+        } else {
+            None
         };
         let member = match ast.expressions.expression(dereferenced.unwrap_or(handle)) {
             ExpressionNode::Integer(value) => {
@@ -648,75 +525,10 @@ impl<'a> Scope<'a> {
                 } =>
             {
                 let member = ast.expressions.member(*member_handle);
-                Some((name(member.receiver), member.member.as_str(ast)))
-            }
-            ExpressionNode::Indexed(indexed)
-                if dereferenced.is_none() && matches!(self.kind, ScopeKind::Callable(..)) =>
-            {
-                let ScopeKind::Callable(state, kind, files, _, _, _, _, _) = self.kind else {
-                    unreachable!();
-                };
-                let (collection, collection_ref) = callable_place(
-                    declarations,
-                    state,
-                    kind,
-                    files,
-                    self.case_guards,
-                    indexed.collection,
-                )?;
-                let target = match ast.type_references.type_reference(collection_ref) {
-                    TypeReferenceNode::Reference {
-                        referee, access, ..
-                    } => {
-                        if *access == language_core::ReferenceAccess::WriteOnly {
-                            return Err(unavailable("a readable indexed collection"));
-                        }
-                        *referee
-                    }
-                    TypeReferenceNode::Constrained { .. }
-                    | TypeReferenceNode::FixedArray { .. }
-                    | TypeReferenceNode::Slice { .. }
-                    | TypeReferenceNode::Generic { .. }
-                    | TypeReferenceNode::StaticSelection(_)
-                    | TypeReferenceNode::ConstructorCarrier(_)
-                    | TypeReferenceNode::Callable { .. }
-                    | TypeReferenceNode::ConstExpression(_)
-                    | TypeReferenceNode::Named(_)
-                    | TypeReferenceNode::SomeOpening(_)
-                    | TypeReferenceNode::Unit => collection_ref,
-                };
-                let element_type = match ast.type_references.type_reference(target) {
-                    TypeReferenceNode::FixedArray { element_type, .. }
-                    | TypeReferenceNode::Slice { element_type } => *element_type,
-                    TypeReferenceNode::Reference { .. }
-                    | TypeReferenceNode::Constrained { .. }
-                    | TypeReferenceNode::Generic { .. }
-                    | TypeReferenceNode::StaticSelection(_)
-                    | TypeReferenceNode::ConstructorCarrier(_)
-                    | TypeReferenceNode::Callable { .. }
-                    | TypeReferenceNode::ConstExpression(_)
-                    | TypeReferenceNode::Named(_)
-                    | TypeReferenceNode::SomeOpening(_)
-                    | TypeReferenceNode::Unit => {
-                        return Err(unavailable("an indexed collection element type"));
-                    }
-                };
-                let (index_expression, index_carrier) =
-                    self.arithmetic_operand(declarations, indexed.index, 0)?;
-                if !matches!(
-                    index_carrier,
-                    OperandType::Integer(_) | OperandType::Literal(_)
-                ) {
-                    return Err(unavailable("an integer collection index"));
-                }
-                return Ok((
-                    Expression::Indexed {
-                        meaning: PackageReviewContractOperatorMeaning::Builtin,
-                        collection: Box::new(collection),
-                        index: Box::new(index_expression),
-                    },
-                    comparison_scalar(declarations, element_type)?,
-                ));
+                Some((
+                    super::super::declarations::single_identifier_name(ast, member.receiver),
+                    member.member.as_str(ast),
+                ))
             }
             ExpressionNode::Name { .. } => None,
             ExpressionNode::Match(_)
@@ -756,48 +568,26 @@ impl<'a> Scope<'a> {
                 Ok((expression, comparison_scalar(declarations, reference)?))
             }
             ScopeKind::MathematicalDefinition(definition, owner, files) => {
-                let mut root = handle;
-                let mut fields = Vec::new();
-                while let ExpressionNode::Member(field_handle) = ast.expressions.expression(root) {
-                    let field = ast.expressions.member(*field_handle);
-                    if fields.len() >= 64
-                        || field.qualifier.is_some()
-                        || field.position.is_some()
-                        || field.case_variant.is_some()
-                    {
-                        return Err(unavailable("a direct field path in a comparison"));
-                    }
-                    fields.push(field.member.as_str(ast));
-                    root = field.receiver;
-                }
+                let (root, mut fields) = unwind_direct_member_chain(ast, handle)?;
                 if fields.is_empty()
                     && let Some(constant) =
                         constant_operand(declarations, files, Some(owner), root)?
                 {
                     return Ok(constant);
                 }
-                let receiver = name(root)
+                let receiver = super::super::declarations::single_identifier_name(ast, root)
                     .ok_or_else(|| unavailable("a complete public mathematical definition"))?;
-                let (mut current, mut reference) =
+                let (current, reference) =
                     mathematical_binding(declarations, definition, receiver)?;
-                while let Some(next_field) = fields.pop() {
-                    if syntax.type_reference_type(reference).is_none() {
-                        return Err(unavailable("a checked field receiver"));
-                    }
-                    let (field_identity, case_variant, child) = comparison_field(
-                        declarations,
-                        files,
-                        reference,
-                        next_field,
-                        self.active_case_for(&current),
-                    )?;
-                    current = Expression::Member {
-                        receiver: Box::new(current),
-                        member: field_identity,
-                        case_variant,
-                    };
-                    reference = child;
-                }
+                let (current, reference) = self.walk_member_field_chain(
+                    declarations,
+                    files,
+                    current,
+                    reference,
+                    &mut fields,
+                    true,
+                    false,
+                )?;
                 Ok((current, comparison_scalar(declarations, reference)?))
             }
             ScopeKind::Domain(domain, files) => {
@@ -813,10 +603,14 @@ impl<'a> Scope<'a> {
                     return Ok(constant);
                 }
                 match member {
-                    None if name(handle) == Some("self") => Ok((
-                        Expression::DomainSubject,
-                        comparison_scalar(declarations, domain.target_type)?,
-                    )),
+                    None if super::super::declarations::single_identifier_name(ast, handle)
+                        == Some("self") =>
+                    {
+                        Ok((
+                            Expression::DomainSubject,
+                            comparison_scalar(declarations, domain.target_type)?,
+                        ))
+                    }
                     Some((Some("self"), field_name)) => {
                         let (field_identity, case_variant, field_type) = comparison_field(
                             declarations,
@@ -847,20 +641,8 @@ impl<'a> Scope<'a> {
                 arm_bindings,
                 owner_trait_arguments,
             ) => {
-                let mut root = dereferenced.unwrap_or(handle);
-                let mut fields = Vec::new();
-                while let ExpressionNode::Member(field_handle) = ast.expressions.expression(root) {
-                    let field = ast.expressions.member(*field_handle);
-                    if fields.len() >= 64
-                        || field.qualifier.is_some()
-                        || field.position.is_some()
-                        || field.case_variant.is_some()
-                    {
-                        return Err(unavailable("a direct field path in a comparison"));
-                    }
-                    fields.push(field.member.as_str(ast));
-                    root = field.receiver;
-                }
+                let (root, mut fields) =
+                    unwind_direct_member_chain(ast, dereferenced.unwrap_or(handle))?;
                 if fields.is_empty()
                     && dereferenced.is_none()
                     && let Some(constant) =
@@ -901,125 +683,58 @@ impl<'a> Scope<'a> {
                         },
                         payload_field.type_reference,
                     )
+                } else if dereferenced.is_none()
+                    && let ExpressionNode::Indexed(indexed) = ast.expressions.expression(root)
+                {
+                    self.project_indexed_expression(
+                        declarations,
+                        root,
+                        indexed,
+                        Some(8),
+                        super::super::declarations::WriteOnlyReferencePolicy::StopAtWriteOnly,
+                    )?
                 } else {
-                    if dereferenced.is_none()
-                        && let ExpressionNode::Indexed(indexed) = ast.expressions.expression(root)
+                    let receiver = super::super::declarations::single_identifier_name(ast, root)
+                        .ok_or_else(|| unavailable("the parameter of a comparison"))?;
+                    if fields.is_empty()
+                        && dereferenced.is_none()
+                        && let Some((ordinal, type_reference)) =
+                            self.value_parameter(declarations, receiver)
                     {
-                        if syntax
-                            .resolved
-                            .call_route_for_expression(&syntax.dense_index, root)
-                            .is_some()
-                        {
-                            return Err(unavailable("a checked predicate operand"));
-                        }
-                        let (collection_expr, mut collection_ref) =
-                            self.place_expression(declarations, indexed.collection)?;
-                        for _ in 0..8 {
-                            match ast.type_references.type_reference(collection_ref) {
-                                TypeReferenceNode::Constrained { base_type, .. } => {
-                                    collection_ref = *base_type;
-                                }
-                                TypeReferenceNode::Reference {
-                                    referee, access, ..
-                                } if *access != language_core::ReferenceAccess::WriteOnly => {
-                                    collection_ref = *referee;
-                                }
-                                TypeReferenceNode::Reference { .. }
-                                | TypeReferenceNode::FixedArray { .. }
-                                | TypeReferenceNode::Slice { .. }
-                                | TypeReferenceNode::Generic { .. }
-                                | TypeReferenceNode::StaticSelection(_)
-                                | TypeReferenceNode::ConstructorCarrier(_)
-                                | TypeReferenceNode::Callable { .. }
-                                | TypeReferenceNode::ConstExpression(_)
-                                | TypeReferenceNode::Named(_)
-                                | TypeReferenceNode::SomeOpening(_)
-                                | TypeReferenceNode::Unit => break,
-                            }
-                        }
-                        let element_type = match ast.type_references.type_reference(collection_ref)
-                        {
-                            TypeReferenceNode::FixedArray { element_type, .. }
-                            | TypeReferenceNode::Slice { element_type } => *element_type,
-                            TypeReferenceNode::Reference { .. }
-                            | TypeReferenceNode::Constrained { .. }
-                            | TypeReferenceNode::Generic { .. }
-                            | TypeReferenceNode::StaticSelection(_)
-                            | TypeReferenceNode::ConstructorCarrier(_)
-                            | TypeReferenceNode::Callable { .. }
-                            | TypeReferenceNode::ConstExpression(_)
-                            | TypeReferenceNode::Named(_)
-                            | TypeReferenceNode::SomeOpening(_)
-                            | TypeReferenceNode::Unit => {
-                                return Err(unavailable("a checked predicate operand"));
-                            }
-                        };
-                        let (index_expression, index_carrier) =
-                            self.arithmetic_operand(declarations, indexed.index, 0)?;
-                        if !matches!(
-                            index_carrier,
-                            OperandType::Integer(_) | OperandType::Literal(_)
-                        ) {
-                            return Err(unavailable("a checked predicate operand"));
-                        }
-                        (
-                            Expression::Indexed {
-                                meaning: PackageReviewContractOperatorMeaning::Builtin,
-                                collection: Box::new(collection_expr),
-                                index: Box::new(index_expression),
-                            },
-                            element_type,
-                        )
-                    } else {
-                        let receiver = name(root)
-                            .ok_or_else(|| unavailable("the parameter of a comparison"))?;
-                        if fields.is_empty()
-                            && dereferenced.is_none()
-                            && let Some((ordinal, type_reference)) =
-                                self.value_parameter(declarations, receiver)
-                        {
-                            if ordinal < owner_parameters.len() && !owner_trait_arguments.is_empty()
-                            {
-                                let Some(&arg_ref) = owner_trait_arguments.get(ordinal) else {
-                                    return Err(unavailable(
-                                        "a concrete owner const argument for inherited requirement",
-                                    ));
-                                };
-                                let syntax_trees::types::TypeReferenceNode::ConstExpression(
-                                    expr_handle,
-                                ) = ast.type_references.type_reference(arg_ref)
-                                else {
-                                    return Err(unavailable(
-                                        "a concrete owner const argument for inherited requirement",
-                                    ));
-                                };
-                                let witness_scope = Scope::new(ScopeKind::Callable(
-                                    state,
-                                    kind,
-                                    files,
-                                    public_owner,
-                                    &[],
-                                    &[],
-                                    &[],
-                                    &[],
+                        if ordinal < owner_parameters.len() && !owner_trait_arguments.is_empty() {
+                            let Some(&arg_ref) = owner_trait_arguments.get(ordinal) else {
+                                return Err(unavailable(
+                                    "a concrete owner const argument for inherited requirement",
                                 ));
-                                let (expr, _carrier) = witness_scope.arithmetic_operand(
-                                    declarations,
-                                    *expr_handle,
-                                    0,
-                                )?;
-                                return Ok((
-                                    expr,
-                                    comparison_scalar(declarations, type_reference)?,
+                            };
+                            let syntax_trees::types::TypeReferenceNode::ConstExpression(
+                                expr_handle,
+                            ) = ast.type_references.type_reference(arg_ref)
+                            else {
+                                return Err(unavailable(
+                                    "a concrete owner const argument for inherited requirement",
                                 ));
-                            }
-                            return Ok((
-                                Expression::GenericBinder(ordinal as u32),
-                                comparison_scalar(declarations, type_reference)?,
+                            };
+                            let witness_scope = Scope::new(ScopeKind::Callable(
+                                state,
+                                kind,
+                                files,
+                                public_owner,
+                                &[],
+                                &[],
+                                &[],
+                                &[],
                             ));
+                            let (expr, _carrier) =
+                                witness_scope.arithmetic_operand(declarations, *expr_handle, 0)?;
+                            return Ok((expr, comparison_scalar(declarations, type_reference)?));
                         }
-                        comparison_binding(declarations, state, kind, receiver)?
+                        return Ok((
+                            Expression::GenericBinder(ordinal as u32),
+                            comparison_scalar(declarations, type_reference)?,
+                        ));
                     }
+                    comparison_binding(declarations, state, kind, receiver)?
                 };
                 if dereferenced.is_some() {
                     let TypeReferenceNode::Reference {
@@ -1043,32 +758,13 @@ impl<'a> Scope<'a> {
                     if syntax.type_reference_type(reference).is_none() {
                         return Err(unavailable("a checked field receiver"));
                     }
-                    let mut owner = reference;
-                    for _ in 0..8 {
-                        match ast.type_references.type_reference(owner) {
-                            TypeReferenceNode::Constrained { base_type, .. } => {
-                                owner = *base_type;
-                            }
-                            TypeReferenceNode::Reference {
-                                referee, access, ..
-                            } => {
-                                if *access == language_core::ReferenceAccess::WriteOnly {
-                                    return Err(unavailable("a readable field receiver"));
-                                }
-                                owner = *referee;
-                            }
-                            TypeReferenceNode::FixedArray { .. }
-                            | TypeReferenceNode::Slice { .. }
-                            | TypeReferenceNode::Generic { .. }
-                            | TypeReferenceNode::StaticSelection(_)
-                            | TypeReferenceNode::ConstructorCarrier(_)
-                            | TypeReferenceNode::Callable { .. }
-                            | TypeReferenceNode::ConstExpression(_)
-                            | TypeReferenceNode::Named(_)
-                            | TypeReferenceNode::SomeOpening(_)
-                            | TypeReferenceNode::Unit => break,
-                        }
-                    }
+                    let owner = super::super::declarations::peel_constrained_and_reference_type(
+                        ast,
+                        reference,
+                        Some(8),
+                        super::super::declarations::WriteOnlyReferencePolicy::RejectWriteOnly,
+                    )
+                    .map_err(|()| unavailable("a readable field receiver"))?;
                     if field == "length"
                         && fields.is_empty()
                         && matches!(
@@ -1103,16 +799,10 @@ impl<'a> Scope<'a> {
     }
 }
 
-pub(super) fn callable_place(
-    declarations: &PackageDeclarations,
-    state: &State,
-    kind: PackageReviewContractKind,
-    files: &SourceMap,
-    case_guards: &[CaseGuard],
-    handle: ExpressionHandle,
-) -> Result<(Expression, TypeReferenceHandle), Vec<Diagnostic>> {
-    let ast = &declarations.syntax.ast;
-    let mut root = handle;
+fn unwind_direct_member_chain(
+    ast: &syntax_trees::SyntaxTrees,
+    mut root: ExpressionHandle,
+) -> Result<(ExpressionHandle, Vec<&str>), Vec<Diagnostic>> {
     let mut fields = Vec::new();
     while let ExpressionNode::Member(field_handle) = ast.expressions.expression(root) {
         let field = ast.expressions.member(*field_handle);
@@ -1126,54 +816,71 @@ pub(super) fn callable_place(
         fields.push(field.member.as_str(ast));
         root = field.receiver;
     }
-    let ExpressionNode::Name {
-        members,
-        application: None,
-    } = ast.expressions.expression(root)
-    else {
-        return Err(unavailable("the parameter of a comparison"));
-    };
-    let [receiver] = ast.expressions.identifier_path_members(*members) else {
-        return Err(unavailable("the parameter of a comparison"));
-    };
-    let (mut expression, mut reference) =
-        comparison_binding(declarations, state, kind, receiver.as_str(ast))?;
-    while let Some(field) = fields.pop() {
-        let owner = match ast.type_references.type_reference(reference) {
-            TypeReferenceNode::Reference {
-                referee, access, ..
-            } => {
-                if *access == language_core::ReferenceAccess::WriteOnly {
-                    return Err(unavailable("a readable field receiver"));
+    Ok((root, fields))
+}
+
+fn find_unique_data_field<'a>(
+    ast: &'a syntax_trees::SyntaxTrees,
+    data: &DataDefinition,
+    data_identity: &PackageReviewNominalIdentity,
+    field_name: &str,
+    active_case: Option<&PackageReviewNominalIdentity>,
+    exclude_mathematical_fields: bool,
+) -> Option<(
+    PackageReviewNominalIdentity,
+    Option<PackageReviewNominalIdentity>,
+    &'a syntax_trees::item::DataField,
+)> {
+    let mut matching = ast
+        .items
+        .data_members(data.members)
+        .iter()
+        .flat_map(|member| {
+            let (case_name, members) = match member {
+                DataMember::Field(value) => (None, std::slice::from_ref(value)),
+                DataMember::Variant(variant) => {
+                    let variant_name = variant.name.as_str(ast);
+                    if let Some(expected) = active_case {
+                        let mut variant_identity = data_identity.clone();
+                        variant_identity.path.push_str("::");
+                        variant_identity.path.push_str(variant_name);
+                        if variant_identity != *expected {
+                            (None, &[][..])
+                        } else {
+                            (
+                                Some(variant_name),
+                                ast.items.data_payload_fields(variant.payload),
+                            )
+                        }
+                    } else {
+                        (
+                            Some(variant_name),
+                            ast.items.data_payload_fields(variant.payload),
+                        )
+                    }
                 }
-                *referee
-            }
-            TypeReferenceNode::Constrained { .. }
-            | TypeReferenceNode::FixedArray { .. }
-            | TypeReferenceNode::Slice { .. }
-            | TypeReferenceNode::Generic { .. }
-            | TypeReferenceNode::StaticSelection(_)
-            | TypeReferenceNode::ConstructorCarrier(_)
-            | TypeReferenceNode::Callable { .. }
-            | TypeReferenceNode::ConstExpression(_)
-            | TypeReferenceNode::Named(_)
-            | TypeReferenceNode::SomeOpening(_)
-            | TypeReferenceNode::Unit => reference,
-        };
-        let active_case = case_guards
-            .iter()
-            .rev()
-            .find_map(|guard| (guard.subject == expression).then_some(&guard.case));
-        let (identity, case_variant, child) =
-            comparison_field(declarations, files, owner, field, active_case)?;
-        expression = Expression::Member {
-            receiver: Box::new(expression),
-            member: identity,
-            case_variant,
-        };
-        reference = child;
+                DataMember::Retired(_) => (None, &[][..]),
+            };
+            members.iter().map(move |value| (case_name, value))
+        })
+        .filter(|(_, value)| {
+            value.name.as_str(ast) == field_name
+                && (!exclude_mathematical_fields || value.mathematical_type.is_none())
+        });
+    let (case_name, field) = matching.next()?;
+    if matching.next().is_some() {
+        return None;
     }
-    Ok((expression, reference))
+    let case_variant = case_name.map(|variant_name| {
+        let mut variant = data_identity.clone();
+        variant.path.push_str("::");
+        variant.path.push_str(variant_name);
+        variant
+    });
+    let mut identity = case_variant.as_ref().unwrap_or(data_identity).clone();
+    identity.path.push_str("::");
+    identity.path.push_str(field_name);
+    Some((identity, case_variant, field))
 }
 
 pub(super) fn constant_operand(
@@ -1190,21 +897,19 @@ pub(super) fn constant_operand(
     else {
         return Ok(None);
     };
-    let mut matches = ast
-        .root_item_handles()
-        .iter()
-        .copied()
-        .filter(|&item| syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(symbol));
-    let (Some(item_handle), None) = (matches.next(), matches.next()) else {
+    let Some(item_handle) =
+        super::super::declarations::unique_root_item_for_symbol(declarations, symbol.raw())
+    else {
         return Ok(None);
     };
     let syntax_trees::item::Item::Const(definition) = ast.root_item(item_handle) else {
         return Ok(None);
     };
-    let _file = files
-        .file_at(definition.declaration.name.source_span())
-        .filter(|file| files.source_is_selected(file.source_id))
-        .ok_or_else(|| unavailable("a checked constant declaration"))?;
+    let _file = super::super::declarations::selected_file_at(
+        files,
+        definition.declaration.name.source_span(),
+    )
+    .ok_or_else(|| unavailable("a checked constant declaration"))?;
     let carrier = comparison_scalar(declarations, definition.type_reference)?;
     if let OperandType::Float(format) = carrier {
         use numeric_literals::FloatFormat;
@@ -1227,6 +932,18 @@ pub(super) fn constant_operand(
         definition.type_reference,
         public_owner,
     )?;
+    let target_dependent_meaning = || {
+        let owner_path = public_owner.unwrap_or("");
+        super::super::extent::target_dependent_const_expression(
+            declarations,
+            files,
+            owner_path,
+            definition.value(),
+            0,
+        )
+        .map(PackageReviewConstMeaning::TargetDependent)
+        .map_err(|_| unavailable("the evaluated constant in a predicate"))
+    };
     let meaning = match (ast.expressions.expression(definition.value()), carrier) {
         (ExpressionNode::Integer(literal), OperandType::Integer(landed)) => {
             let number = literal
@@ -1253,30 +970,10 @@ pub(super) fn constant_operand(
                 }
                 PackageReviewConstMeaning::Evaluated(number.to_string())
             } else {
-                let owner_path = public_owner.unwrap_or("");
-                let expression = super::super::extent::target_dependent_const_expression(
-                    declarations,
-                    files,
-                    owner_path,
-                    definition.value(),
-                    0,
-                )
-                .map_err(|_| unavailable("the evaluated constant in a predicate"))?;
-                PackageReviewConstMeaning::TargetDependent(expression)
+                target_dependent_meaning()?
             }
         }
-        _ => {
-            let owner_path = public_owner.unwrap_or("");
-            let expression = super::super::extent::target_dependent_const_expression(
-                declarations,
-                files,
-                owner_path,
-                definition.value(),
-                0,
-            )
-            .map_err(|_| unavailable("the evaluated constant in a predicate"))?;
-            PackageReviewConstMeaning::TargetDependent(expression)
-        }
+        _ => target_dependent_meaning()?,
     };
     Ok(Some((
         Expression::Constant {
@@ -1448,22 +1145,12 @@ pub(super) fn domain_removal(
     {
         return Err(incomplete());
     }
-    let mut owners =
-        ast.root_item_handles().iter().copied().filter(|&owner| {
-            syntax.resolved.item_symbol(&syntax.dense_index, owner) == Some(symbol)
-        });
-    let (Some(owner), None) = (owners.next(), owners.next()) else {
-        return Err(incomplete());
-    };
+    let owner = super::super::declarations::unique_root_item_for_symbol(declarations, symbol.raw())
+        .ok_or_else(incomplete)?;
     let syntax_trees::item::Item::Domain(domain) = ast.root_item(owner) else {
         return Err(incomplete());
     };
-    let file = files
-        .file_at(domain.name.source_span())
-        .filter(|file| {
-            files.source_is_selected(file.source_id)
-                && (file.origin.is_toolchain() || file.package_identity.is_some())
-        })
+    let file = super::super::declarations::selected_owned_file_at(files, domain.name.source_span())
         .ok_or_else(incomplete)?;
     if let Some(owner_name) = public_owner
         && !domain.is_public
@@ -1474,15 +1161,10 @@ pub(super) fn domain_removal(
             domain.name.as_str(ast)
         )));
     }
-    let path = format!(
-        "{}::{}",
-        file.logical_filename().map_err(unavailable)?,
-        domain.name.as_str(ast)
-    );
-    let identity = super::super::declarations::nominal_identity_from_parts(
+    let identity = super::super::declarations::declaration_nominal_identity(
+        files,
         file,
-        &path,
-        files.toolchain_source_identities().map_err(unavailable)?,
+        domain.name.as_str(ast),
     )?;
     let carrier = comparison_scalar(declarations, reference)?;
     let OperandType::Integer(integer) = carrier else {
@@ -1524,39 +1206,20 @@ pub(super) fn comparison_field(
     let incomplete = || unavailable("the comparison field on its checked owner");
     let mut data = None;
     for _ in 0..16 {
-        match ast.type_references.type_reference(owner) {
-            TypeReferenceNode::Constrained { base_type, .. } => {
-                owner = *base_type;
-                continue;
-            }
-            TypeReferenceNode::Reference {
-                referee, access, ..
-            } if *access != language_core::ReferenceAccess::WriteOnly => {
-                owner = *referee;
-                continue;
-            }
-            TypeReferenceNode::Reference { .. }
-            | TypeReferenceNode::FixedArray { .. }
-            | TypeReferenceNode::Slice { .. }
-            | TypeReferenceNode::Generic { .. }
-            | TypeReferenceNode::StaticSelection(_)
-            | TypeReferenceNode::ConstructorCarrier(_)
-            | TypeReferenceNode::Callable { .. }
-            | TypeReferenceNode::ConstExpression(_)
-            | TypeReferenceNode::Named(_)
-            | TypeReferenceNode::SomeOpening(_)
-            | TypeReferenceNode::Unit => {}
-        }
+        owner = super::super::declarations::peel_constrained_and_reference_type(
+            ast,
+            owner,
+            Some(16),
+            super::super::declarations::WriteOnlyReferencePolicy::StopAtWriteOnly,
+        )
+        .expect("stop-at-write-only never rejects");
         let symbol = syntax
             .resolved
             .type_symbol(&syntax.dense_index, owner)
             .ok_or_else(incomplete)?;
-        let mut owners = ast.root_item_handles().iter().copied().filter(|&handle| {
-            syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
-        });
-        let (Some(handle), None) = (owners.next(), owners.next()) else {
-            return Err(incomplete());
-        };
+        let handle =
+            super::super::declarations::unique_root_item_for_symbol(declarations, symbol.raw())
+                .ok_or_else(incomplete)?;
         match ast.root_item(handle) {
             syntax_trees::item::Item::TypeAlias(alias) => {
                 owner = alias.expansion;
@@ -1596,65 +1259,16 @@ pub(super) fn comparison_field(
     if data.generic_instance.is_some() {
         return Err(incomplete());
     }
-    let file = files
-        .file_at(data.name.source_span())
-        .filter(|file| files.source_is_selected(file.source_id))
+    let file = super::super::declarations::selected_file_at(files, data.name.source_span())
         .ok_or_else(incomplete)?;
-    let data_path = format!(
-        "{}::{}",
-        file.logical_filename().map_err(unavailable)?,
-        data.name.as_str(ast)
-    );
-    let data_identity = super::super::declarations::nominal_identity_from_parts(
+    let data_identity = super::super::declarations::declaration_nominal_identity(
+        files,
         file,
-        &data_path,
-        files.toolchain_source_identities().map_err(unavailable)?,
+        data.name.as_str(ast),
     )?;
-    let mut fields = ast
-        .items
-        .data_members(data.members)
-        .iter()
-        .flat_map(|member| {
-            let (case_name, members) = match member {
-                DataMember::Field(value) => (None, std::slice::from_ref(value)),
-                DataMember::Variant(variant) => {
-                    let variant_name = variant.name.as_str(ast);
-                    if let Some(expected) = active_case {
-                        let mut variant_identity = data_identity.clone();
-                        variant_identity.path.push_str("::");
-                        variant_identity.path.push_str(variant_name);
-                        if variant_identity != *expected {
-                            (None, &[][..])
-                        } else {
-                            (
-                                Some(variant_name),
-                                ast.items.data_payload_fields(variant.payload),
-                            )
-                        }
-                    } else {
-                        (
-                            Some(variant_name),
-                            ast.items.data_payload_fields(variant.payload),
-                        )
-                    }
-                }
-                DataMember::Retired(_) => (None, &[][..]),
-            };
-            members.iter().map(move |value| (case_name, value))
-        })
-        .filter(|(_, value)| value.name.as_str(ast) == field && value.mathematical_type.is_none());
-    let (Some((case_name, value)), None) = (fields.next(), fields.next()) else {
-        return Err(incomplete());
-    };
-    let case_variant = case_name.map(|variant_name| {
-        let mut variant = data_identity.clone();
-        variant.path.push_str("::");
-        variant.path.push_str(variant_name);
-        variant
-    });
-    let mut identity = case_variant.as_ref().unwrap_or(&data_identity).clone();
-    identity.path.push_str("::");
-    identity.path.push_str(field);
+    let (identity, case_variant, value) =
+        find_unique_data_field(ast, data, &data_identity, field, active_case, true)
+            .ok_or_else(incomplete)?;
     let mut field_type = value.type_reference;
     if let TypeReferenceNode::Generic { arguments, .. } = ast.type_references.type_reference(owner)
         && let TypeReferenceNode::Named(param_name) = ast.type_references.type_reference(field_type)

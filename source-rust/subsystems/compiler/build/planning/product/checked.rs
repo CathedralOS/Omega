@@ -523,20 +523,69 @@ mod tests {
         }
     }
 
+    macro_rules! open_sample_product {
+        ($sample_relative_path:expr, $temp_prefix:expr, $target:expr) => {{
+            let root = repo_root();
+            let _ = package_compilation::toolchain_library::configure(&root.join("source/library"));
+            let output = TemporaryDirectory::create($temp_prefix, false).unwrap();
+            let product = package_manager::project::open_product(
+                &root.join($sample_relative_path),
+                $target,
+                true,
+                output.path(),
+                None,
+            )
+            .expect("execute sample and dependency Builds");
+            (output, product)
+        }};
+    }
+
+    fn write_standalone_product(
+        temp_prefix: &str,
+        filename: &str,
+        source: &str,
+        target: TargetProfile,
+    ) -> (TemporaryDirectory, crate::PlannedProduct) {
+        let project = TemporaryDirectory::create(temp_prefix, false).unwrap();
+        let path = project.path().join(filename);
+        std::fs::write(&path, source).unwrap();
+        let product = open_standalone_product(&path, target);
+        (project, product)
+    }
+
+    fn publish_and_verify_target<'a>(
+        stage: crate::ProductStage<'a>,
+        target: TargetProfile,
+    ) -> crate::PublishedProduct<'a> {
+        let mut publish_advisories = Vec::new();
+        let mut publish_usage = source_compiler::DeclarationUsageAdvisories::default();
+        let mut publish_timings = source_compiler::CompileTimings::enabled();
+        let published = stage
+            .publish(
+                &mut publish_advisories,
+                &mut publish_usage,
+                &mut publish_timings,
+            )
+            .expect("valid ProductStage should publish");
+        let mut target_timings = source_compiler::CompileTimings::default();
+        published
+            .program(target, Vec::new())
+            .expect("published deployment should build Program")
+            .check_target(None, &mut target_timings)
+            .expect("published Program should pass check_target")
+            .require_complete()
+            .expect("published Program should be complete");
+        published
+    }
+
     #[test]
     fn macos_arm64_wave_playback_admits_serial_psi_and_emits_native_audio() {
-        let root = repo_root();
-        let _ = package_compilation::toolchain_library::configure(&root.join("source/library"));
-        let output = TemporaryDirectory::create("darwin-audio", false).unwrap();
         let target = TargetProfile::MacosArm64;
-        let product = package_manager::project::open_product(
-            &root.join("samples/programs/audio/scale_melody/build.omg"),
-            target,
-            true,
-            output.path(),
-            None,
-        )
-        .expect("execute the audio sample and its dependencies' Builds");
+        let (_output, product) = open_sample_product!(
+            "samples/programs/audio/scale_melody/build.omg",
+            "darwin-audio",
+            target
+        );
         let stage = product.product_stage(&[target]).unwrap();
         let published = stage
             .publish(
@@ -579,18 +628,12 @@ mod tests {
 
     #[test]
     fn bubble_sort_admits_the_system_build_native_bindings() {
-        let root = repo_root();
-        let _ = package_compilation::toolchain_library::configure(&root.join("source/library"));
-        let output = TemporaryDirectory::create("system-native-bindings", false).unwrap();
         let target = TargetProfile::WindowsX64;
-        let product = package_manager::project::open_product(
-            &root.join("samples/programs/algorithms/bubble_sort/build.omg"),
-            target,
-            true,
-            output.path(),
-            None,
-        )
-        .expect("execute the application and bundled system Builds");
+        let (_output, product) = open_sample_product!(
+            "samples/programs/algorithms/bubble_sort/build.omg",
+            "system-native-bindings",
+            target
+        );
         let stage = product.product_stage(&[target]).unwrap();
         let checked = stage
             .check_targets(&[target], None, &mut Default::default())
@@ -622,28 +665,18 @@ mod tests {
 
     #[test]
     fn bubble_sort_side_table_publish_retains_system_native_bindings() {
-        let root = repo_root();
-        let _ = package_compilation::toolchain_library::configure(&root.join("source/library"));
-        let output =
-            TemporaryDirectory::create("system-side-table-native-bindings", false).unwrap();
         let target = TargetProfile::WindowsX64;
-        let product = package_manager::project::open_product(
-            &root.join("samples/programs/algorithms/bubble_sort/build.omg"),
-            target,
-            true,
-            output.path(),
-            None,
-        )
-        .expect("execute the application and bundled system Builds");
+        let (_output, product) = open_sample_product!(
+            "samples/programs/algorithms/bubble_sort/build.omg",
+            "system-side-table-native-bindings",
+            target
+        );
         let stage = product.product_stage(&[target]).unwrap();
-        let mut advisories = Vec::new();
-        let mut declaration_usage = source_compiler::DeclarationUsageAdvisories::default();
-        let mut publish_timings = source_compiler::CompileTimings::default();
         let published = stage
             .publish(
-                &mut advisories,
-                &mut declaration_usage,
-                &mut publish_timings,
+                &mut Vec::new(),
+                &mut Default::default(),
+                &mut Default::default(),
             )
             .expect("publish bubble_sort via side-table product pipeline");
         let program = published
@@ -659,9 +692,8 @@ mod tests {
             !native_bindings.is_empty(),
             "side-table publication must retain bundled system native bindings"
         );
-        let mut target_timings = source_compiler::CompileTimings::default();
         program
-            .check_target(None, &mut target_timings)
+            .check_target(None, &mut Default::default())
             .expect("side-table native demand must resolve WindowsConsoleIo bindings");
     }
 
@@ -669,12 +701,11 @@ mod tests {
     fn standalone_product_check_and_publish_route_through_side_tables_and_refuse_invalid_contract()
     {
         let target = TargetProfile::host();
-        let project = TemporaryDirectory::create("product-side-table-routing", false).unwrap();
 
         // 1. Positive standalone program with proved contract.
-        let ok_path = project.path().join("ok.omg");
-        std::fs::write(
-            &ok_path,
+        let (_project, ok_product) = write_standalone_product(
+            "product-side-table-routing",
+            "ok.omg",
             "machine add_one(value: i32) -> i32\n\
              requires value >= 0\n\
              requires value < 100\n\
@@ -686,9 +717,8 @@ mod tests {
              machine main() {\n\
                  let answer: i32 = add_one(41);\n\
              }\n",
-        )
-        .unwrap();
-        let ok_product = open_standalone_product(&ok_path, target);
+            target,
+        );
         let ok_stage = ok_product.product_stage(&[target]).unwrap();
         let diagnostics = ok_stage
             .check_targets_source_only(&[target], None, &mut Default::default(), false)
@@ -719,24 +749,7 @@ mod tests {
             "enabled CompileTimings should record Product phases"
         );
 
-        let mut publish_advisories = Vec::new();
-        let mut publish_usage = source_compiler::DeclarationUsageAdvisories::default();
-        let mut publish_timings = source_compiler::CompileTimings::enabled();
-        let published = ok_stage
-            .publish(
-                &mut publish_advisories,
-                &mut publish_usage,
-                &mut publish_timings,
-            )
-            .expect("valid standalone Product should publish");
-        let mut target_timings = source_compiler::CompileTimings::default();
-        published
-            .program(target, Vec::new())
-            .expect("published standalone deployment should build Program")
-            .check_target(None, &mut target_timings)
-            .expect("published standalone Program should pass check_target")
-            .require_complete()
-            .expect("published standalone Program should be complete");
+        let published = publish_and_verify_target(ok_stage, target);
 
         // Borrowed and detached deployments must retain the same judgment.
         let compiler::Program::SideTableCheckedSource { compiled, .. } =
@@ -760,10 +773,9 @@ mod tests {
             .unwrap();
 
         // 2. Negative twin: invalid contract must fail closed.
-        let bad_dir = TemporaryDirectory::create("product-side-table-invalid", false).unwrap();
-        let bad_path = bad_dir.path().join("bad.omg");
-        std::fs::write(
-            &bad_path,
+        let (_bad_dir, bad_product) = write_standalone_product(
+            "product-side-table-invalid",
+            "bad.omg",
             "machine positive(value: i32) -> i32\n\
              requires value > 0\n\
              {\n\
@@ -773,14 +785,12 @@ mod tests {
              machine main() {\n\
                  let answer: i32 = positive(0);\n\
              }\n",
-        )
-        .unwrap();
-        let bad_product = open_standalone_product(&bad_path, target);
+            target,
+        );
         let bad_stage = bad_product.product_stage(&[target]).unwrap();
-        let mut bad_timings = source_compiler::CompileTimings::default();
         assert!(
             bad_stage
-                .check_targets(&[target], None, &mut bad_timings)
+                .check_targets(&[target], None, &mut Default::default())
                 .is_err(),
             "invalid contract must fail closed in ProductStage::check_targets"
         );
@@ -797,10 +807,9 @@ mod tests {
         let sample_product = open_standalone_product(&sample_path, target);
         let sample_stage = sample_product.product_stage(&[target]).unwrap();
         let mut sample_timings = source_compiler::CompileTimings::enabled();
-        let sample_checked = sample_stage
+        sample_stage
             .check_targets(&[target], None, &mut sample_timings)
-            .expect("abstract_signature_call/local sample should pass check_targets");
-        sample_checked
+            .expect("abstract_signature_call/local sample should pass check_targets")
             .for_target(target)
             .expect("abstract_signature_call/local sample should pass for_target");
     }
@@ -808,10 +817,9 @@ mod tests {
     #[test]
     fn boundary_trait_product_stage_checks_and_publishes() {
         let target = TargetProfile::host();
-        let project = TemporaryDirectory::create("product-side-table-boundary", false).unwrap();
-        let console_path = project.path().join("console_app.omg");
-        std::fs::write(
-            &console_path,
+        let (_project, product) = write_standalone_product(
+            "product-side-table-boundary",
+            "console_app.omg",
             "boundary trait Console {\n\
                  machine write(code: u64) -> u64 reaches none;\n\
              }\n\
@@ -819,35 +827,15 @@ mod tests {
              machine main() {\n\
                  let value: u64 = 42u64;\n\
              }\n",
-        )
-        .unwrap();
-        let product = open_standalone_product(&console_path, target);
+            target,
+        );
         let stage = product.product_stage(&[target]).unwrap();
         let mut check_timings = source_compiler::CompileTimings::enabled();
-        let checked = stage
+        stage
             .check_targets(&[target], None, &mut check_timings)
-            .expect("boundary-trait ProductStage should pass check_targets");
-        checked
+            .expect("boundary-trait ProductStage should pass check_targets")
             .for_target(target)
             .expect("boundary-trait target row should pass");
-
-        let mut publish_advisories = Vec::new();
-        let mut publish_usage = source_compiler::DeclarationUsageAdvisories::default();
-        let mut publish_timings = source_compiler::CompileTimings::enabled();
-        let published = stage
-            .publish(
-                &mut publish_advisories,
-                &mut publish_usage,
-                &mut publish_timings,
-            )
-            .expect("boundary-trait ProductStage should publish");
-        let mut target_timings = source_compiler::CompileTimings::default();
-        published
-            .program(target, Vec::new())
-            .expect("published boundary-trait deployment should build Program")
-            .check_target(None, &mut target_timings)
-            .expect("published boundary-trait Program should pass check_target")
-            .require_complete()
-            .expect("published boundary-trait Program should be complete");
+        let _ = publish_and_verify_target(stage, target);
     }
 }
