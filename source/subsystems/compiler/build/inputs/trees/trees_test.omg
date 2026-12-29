@@ -14,50 +14,204 @@ public trait BuildInputTreesTests {
         crashes? Trap;
 }
 
-machine require_true(
-    cond: bool8
+data CommitmentScratch8 {
+    digests: [[u8; 32]; 8];
+    lengths: [u64; 8];
+}
+
+data MemoryFsFixture4 {
+    files: [|namespace_and_memory_tree|::MemFileEntry; 4];
+    directories: [|namespace_and_memory_tree|::PathSpan; 4];
+    file_count: u64;
+    directory_count: u64;
+}
+
+machine expect(
+    condition: bool8
 )
     crashes? Trap
+    ensures condition
 {
-    transition cond {
-        true -> ok(),
-        _ -> fail()
-    }
-
-    machine ok() {
-    }
-
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
-    }
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
 }
 
 machine digests_equal(
-    left_slice: @[u8; 32],
-    bytes: @[u8; 32]
+    first_digest: @[u8; 32],
+    second_digest: @[u8; 32]
 ) -> bool8 {
-    scan(left_slice, bytes, 0)
+    scan(first_digest, second_digest, 0u64)
 
     machine scan(
         first_value: @[u8; 32],
         second_value: @[u8; 32],
         byte_index: u64
     ) -> bool8
-        requires byte_index <= 32
+        requires byte_index <= 32u64
         terminates by 32u64 - byte_index
     {
-        let outcome: bool8 = match byte_index < 32 {
+        let outcome: bool8 = match byte_index < 32u64 {
             true ->
                 match first_value[byte_index] == second_value[byte_index] {
-                    true -> scan(first_value, second_value, byte_index + 1),
-                    _ -> false
+                    true -> scan(first_value, second_value, byte_index + 1u64),
+                    false -> false
                 },
-            _ -> true
+            false -> true
         };
         outcome
     }
+}
+
+machine make_path_span(
+    start: u64,
+    length: u64
+) -> |namespace_and_memory_tree|::PathSpan
+    ensures result.start == start && result.len == length
+{
+    |namespace_and_memory_tree|::PathSpan { start: start, len: length }
+}
+
+machine make_tree_entry(
+    path_start: u64,
+    path_length: u64,
+    kind: u8,
+    executable: bool8,
+    payload_start: u64,
+    payload_length: u64
+) -> |staged_output_tree|::TreeEntryRef {
+    |staged_output_tree|::TreeEntryRef {
+        path_start: path_start,
+        path_len: path_length,
+        kind: kind,
+        executable: executable,
+        payload_start: payload_start,
+        payload_len: payload_length
+    }
+}
+
+machine make_directory_entry(
+    path_start: u64,
+    path_length: u64
+) -> |staged_output_tree|::TreeEntryRef {
+    make_tree_entry(path_start, path_length, |staged_output_tree|::ENTRY_DIRECTORY, false, 0u64, 0u64)
+}
+
+machine make_file_entry(
+    path_start: u64,
+    path_length: u64,
+    executable: bool8,
+    payload_start: u64,
+    payload_length: u64
+) -> |staged_output_tree|::TreeEntryRef {
+    make_tree_entry(path_start, path_length, |staged_output_tree|::ENTRY_FILE, executable, payload_start, payload_length)
+}
+
+machine make_symlink_entry(
+    path_start: u64,
+    path_length: u64,
+    payload_start: u64,
+    payload_length: u64
+) -> |staged_output_tree|::TreeEntryRef {
+    make_tree_entry(path_start, path_length, |staged_output_tree|::ENTRY_SYMLINK, false, payload_start, payload_length)
+}
+
+machine make_snapshot_row(
+    path: |namespace_and_memory_tree|::PathSpan,
+    kind: u8,
+    executable: bool8,
+    logical_byte_length: u64,
+    digest_tag: u64
+) -> |source_snapshot_rows|::SnapshotMetadataRow {
+    |source_snapshot_rows|::SnapshotMetadataRow {
+        path: path,
+        kind: kind,
+        executable: executable,
+        logical_byte_length: logical_byte_length,
+        digest_tag: digest_tag
+    }
+}
+
+machine commit_small_tree(
+    entries: @[|staged_output_tree|::TreeEntryRef],
+    paths: @[u8],
+    payloads: @[u8],
+    scratch: @mutable CommitmentScratch8
+) -> |staged_output_tree|::CommitmentResult {
+    |staged_output_tree|::checked_retained_commitment(entries, paths, payloads, @mutable scratch.digests[..], @mutable scratch.lengths[..])
+}
+
+machine write_memory_file(
+    fixture: @mutable MemoryFsFixture4,
+    pool: @[u8],
+    path: |namespace_and_memory_tree|::PathSpan,
+    content_id: u32
+) -> |namespace_and_memory_tree|::MemFsResult
+    requires path.start <= pool.length && path.len <= pool.length - path.start
+    crashes? Trap
+{
+    expect(fixture.file_count <= 4u64);
+    expect(fixture.directory_count <= 4u64);
+    let result: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_write_file(
+        pool,
+        @mutable fixture.files[..],
+        fixture.file_count,
+        @mutable fixture.directories[..],
+        fixture.directory_count,
+        path,
+        content_id
+    );
+    match result.status == |namespace_and_memory_tree|::MEMFS_OK {
+        true -> {
+            fixture.file_count = result.new_files;
+            fixture.directory_count = result.new_dirs;
+        },
+        false -> {}
+    };
+    result
+}
+
+machine read_memory_file(
+    fixture: @MemoryFsFixture4,
+    pool: @[u8],
+    path: |namespace_and_memory_tree|::PathSpan
+) -> |namespace_and_memory_tree|::MemFsResult
+    requires path.start <= pool.length && path.len <= pool.length - path.start
+    crashes? Trap
+{
+    expect(fixture.file_count <= 4u64);
+    expect(fixture.directory_count <= 4u64);
+    |namespace_and_memory_tree|::memfs_read_file(pool, @fixture.files[..], fixture.file_count, @fixture.directories[..], fixture.directory_count, path)
+}
+
+machine create_memory_directory(
+    fixture: @mutable MemoryFsFixture4,
+    pool: @[u8],
+    path: |namespace_and_memory_tree|::PathSpan
+) -> |namespace_and_memory_tree|::MemFsResult
+    requires path.start <= pool.length && path.len <= pool.length - path.start
+    crashes? Trap
+{
+    expect(fixture.file_count <= 4u64);
+    expect(fixture.directory_count <= 4u64);
+    let result: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_create_dir(
+        pool,
+        @fixture.files[..],
+        fixture.file_count,
+        @mutable fixture.directories[..],
+        fixture.directory_count,
+        path
+    );
+    match result.status == |namespace_and_memory_tree|::MEMFS_OK {
+        true -> {
+            fixture.directory_count = result.new_dirs;
+        },
+        false -> {}
+    };
+    result
 }
 
 public machine test_portable_paths_and_symlinks()
@@ -65,195 +219,98 @@ public machine test_portable_paths_and_symlinks()
     crashes? Trap
 {
     // Reserved DOS device names (case-insensitive, with or without extension)
-    let nul_txt: [u8; 7] = "NUL.txt";
-    require_true(|portable_paths|::validate_portable_component(@nul_txt[..]) == |portable_paths|::PATH_RESERVED_DEVICE);
-    let com1: [u8; 4] = "COM1";
-    require_true(|portable_paths|::validate_portable_component(@com1[..]) == |portable_paths|::PATH_RESERVED_DEVICE);
-    let lpt9_bin: [u8; 8] = "lpt9.bin";
-    require_true(|portable_paths|::validate_portable_component(@lpt9_bin[..]) == |portable_paths|::PATH_RESERVED_DEVICE);
-    let conin: [u8; 6] = "conin$";
-    require_true(|portable_paths|::validate_portable_component(@conin[..]) == |portable_paths|::PATH_RESERVED_DEVICE);
-    let conout: [u8; 7] = "CONOUT$";
-    require_true(|portable_paths|::validate_portable_component(@conout[..]) == |portable_paths|::PATH_RESERVED_DEVICE);
-    let con_spaced: [u8; 8] = "CON .txt";
-    require_true(|portable_paths|::validate_portable_component(@con_spaced[..]) == |portable_paths|::PATH_RESERVED_DEVICE);
-    let nul_spaced: [u8; 10] = "nul   .omg";
-    require_true(|portable_paths|::validate_portable_component(@nul_spaced[..]) == |portable_paths|::PATH_RESERVED_DEVICE);
-    let com1_spaced: [u8; 9] = "COM1 .bin";
-    require_true(|portable_paths|::validate_portable_component(@com1_spaced[..]) == |portable_paths|::PATH_RESERVED_DEVICE);
+    expect(|portable_paths|::validate_portable_component("NUL.txt") == |portable_paths|::PATH_RESERVED_DEVICE);
+    expect(|portable_paths|::validate_portable_component("COM1") == |portable_paths|::PATH_RESERVED_DEVICE);
+    expect(|portable_paths|::validate_portable_component("lpt9.bin") == |portable_paths|::PATH_RESERVED_DEVICE);
+    expect(|portable_paths|::validate_portable_component("conin$") == |portable_paths|::PATH_RESERVED_DEVICE);
+    expect(|portable_paths|::validate_portable_component("CONOUT$") == |portable_paths|::PATH_RESERVED_DEVICE);
+    expect(|portable_paths|::validate_portable_component("CON .txt") == |portable_paths|::PATH_RESERVED_DEVICE);
+    expect(|portable_paths|::validate_portable_component("nul   .omg") == |portable_paths|::PATH_RESERVED_DEVICE);
+    expect(|portable_paths|::validate_portable_component("COM1 .bin") == |portable_paths|::PATH_RESERVED_DEVICE);
 
     // Non-reserved neighbors pass
-    let com0: [u8; 4] = "COM0";
-    require_true(|portable_paths|::validate_portable_component(@com0[..]) == |portable_paths|::PATH_OK);
-    let com0_spaced: [u8; 9] = "COM0 .txt";
-    require_true(|portable_paths|::validate_portable_component(@com0_spaced[..]) == |portable_paths|::PATH_OK);
-    let normal: [u8; 10] = "module.omg";
-    require_true(|portable_paths|::validate_portable_component(@normal[..]) == |portable_paths|::PATH_OK);
+    expect(|portable_paths|::validate_portable_component("COM0") == |portable_paths|::PATH_OK);
+    expect(|portable_paths|::validate_portable_component("COM0 .txt") == |portable_paths|::PATH_OK);
+    expect(|portable_paths|::validate_portable_component("module.omg") == |portable_paths|::PATH_OK);
 
     // Trailing dot / space, forbidden chars, dots
-    let trailing_dot: [u8; 9] = "trailing.";
-    require_true(|portable_paths|::validate_portable_component(@trailing_dot[..]) == |portable_paths|::PATH_NON_PORTABLE);
-    let trailing_sp: [u8; 5] = "name ";
-    require_true(|portable_paths|::validate_portable_component(@trailing_sp[..]) == |portable_paths|::PATH_NON_PORTABLE);
-    let bad_colon: [u8; 3] = "a:b";
-    require_true(|portable_paths|::validate_portable_component(@bad_colon[..]) == |portable_paths|::PATH_NON_PORTABLE);
-    let dotdot: [u8; 2] = "..";
-    require_true(|portable_paths|::validate_portable_component(@dotdot[..]) == |portable_paths|::PATH_NON_PORTABLE);
+    expect(|portable_paths|::validate_portable_component("trailing.") == |portable_paths|::PATH_NON_PORTABLE);
+    expect(|portable_paths|::validate_portable_component("name ") == |portable_paths|::PATH_NON_PORTABLE);
+    expect(|portable_paths|::validate_portable_component("a:b") == |portable_paths|::PATH_NON_PORTABLE);
+    expect(|portable_paths|::validate_portable_component("..") == |portable_paths|::PATH_NON_PORTABLE);
 
     // Canonical relative paths
-    let ok_rel: [u8; 18] = "generated/data.bin";
-    require_true(|portable_paths|::validate_canonical_relative_path(@ok_rel[..]) == |portable_paths|::PATH_OK);
-    let bad_double: [u8; 10] = "gen//a.bin";
-    require_true(|portable_paths|::validate_canonical_relative_path(@bad_double[..]) == |portable_paths|::PATH_NON_PORTABLE);
-    let bad_lead: [u8; 6] = "/a.bin";
-    require_true(|portable_paths|::validate_canonical_relative_path(@bad_lead[..]) == |portable_paths|::PATH_NON_PORTABLE);
+    expect(|portable_paths|::validate_canonical_relative_path("generated/data.bin") == |portable_paths|::PATH_OK);
+    expect(|portable_paths|::validate_canonical_relative_path("gen//a.bin") == |portable_paths|::PATH_NON_PORTABLE);
+    expect(|portable_paths|::validate_canonical_relative_path("/a.bin") == |portable_paths|::PATH_NON_PORTABLE);
 
     // Symlink target validation and root-escape checks
-    let top_link: [u8; 4] = "link";
-    let nested_link: [u8; 14] = "generated/link";
-    let t_abs: [u8; 9] = "/absolute";
-    require_true(|portable_paths|::validate_symlink_target(@t_abs[..], @top_link[..]) == |portable_paths|::PATH_NON_CANONICAL_SYMLINK);
-    let t_dot: [u8; 10] = "./artifact";
-    require_true(|portable_paths|::validate_symlink_target(@t_dot[..], @top_link[..]) == |portable_paths|::PATH_NON_CANONICAL_SYMLINK);
-    let t_esc1: [u8; 10] = "../outside";
-    require_true(|portable_paths|::validate_symlink_target(@t_esc1[..], @top_link[..]) == |portable_paths|::PATH_SYMLINK_ESCAPES_ROOT);
-    let t_esc2: [u8; 13] = "../../outside";
-    require_true(|portable_paths|::validate_symlink_target(@t_esc2[..], @nested_link[..]) == |portable_paths|::PATH_SYMLINK_ESCAPES_ROOT);
-    let t_ok: [u8; 7] = "../tool";
-    require_true(|portable_paths|::validate_symlink_target(@t_ok[..], @nested_link[..]) == |portable_paths|::PATH_OK);
+    let top_link: @[u8] = "link";
+    let nested_link: @[u8] = "generated/link";
+    expect(|portable_paths|::validate_symlink_target("/absolute", top_link) == |portable_paths|::PATH_NON_CANONICAL_SYMLINK);
+    expect(|portable_paths|::validate_symlink_target("./artifact", top_link) == |portable_paths|::PATH_NON_CANONICAL_SYMLINK);
+    expect(|portable_paths|::validate_symlink_target("../outside", top_link) == |portable_paths|::PATH_SYMLINK_ESCAPES_ROOT);
+    expect(|portable_paths|::validate_symlink_target("../../outside", nested_link) == |portable_paths|::PATH_SYMLINK_ESCAPES_ROOT);
+    expect(|portable_paths|::validate_symlink_target("../tool", nested_link) == |portable_paths|::PATH_OK);
 
     // Ceiling arithmetic
-    let success_reserve_path_result: |portable_paths|::ReservePathResult = |portable_paths|::reserve_path_bytes(16777216u64, 4);
-    require_true(success_reserve_path_result.ok && success_reserve_path_result.total == 16777220u64);
-    let over_result: |portable_paths|::ReservePathResult = |portable_paths|::reserve_path_bytes(18446744073709551615u64, 1);
-    require_true(!over_result.ok && over_result.total == 18446744073709551615u64);
+    let within_ceiling: |portable_paths|::ReservePathResult = |portable_paths|::reserve_path_bytes(16777216u64, 4u64);
+    expect(within_ceiling.ok && within_ceiling.total == 16777220u64);
+    let overflow_result: |portable_paths|::ReservePathResult = |portable_paths|::reserve_path_bytes(18446744073709551615u64, 1u64);
+    expect(!overflow_result.ok && overflow_result.total == 18446744073709551615u64);
 }
 
 public machine test_tree_commitment_and_lookup()
     satisfies BuildInputTreesTests::run
     crashes? Trap
 {
-    mutable s_digests: [[u8; 32]; 8];
-    mutable s_lens: [u64; 8];
+    mutable scratch: CommitmentScratch8;
 
     // Empty tree commitment succeeds with 0 entries and 0 file_bytes
-    let empty_entries: [|staged_output_tree|::TreeEntryRef; 1] = [|staged_output_tree|::TreeEntryRef { path_start: 0, path_len: 0, kind: |staged_output_tree|::ENTRY_DIRECTORY, executable: false, payload_start: 0, payload_len: 0 }];
+    let empty_entries: [|staged_output_tree|::TreeEntryRef; 1] = [make_directory_entry(0u64, 0u64)];
     let empty_bytes: [u8; 1] = [0u8];
-    let empty_result: |staged_output_tree|::CommitmentResult = |staged_output_tree|::checked_retained_commitment(
-        @empty_entries[0..0],
-        @empty_bytes[0..0],
-        @empty_bytes[0..0],
-        @mutable s_digests[..],
-        @mutable s_lens[..]
-    );
-    require_true(empty_result.ok);
-    require_true(empty_result.commitment.entry_count == 0);
-    require_true(empty_result.commitment.file_bytes == 0);
+    let empty_result: |staged_output_tree|::CommitmentResult = commit_small_tree(@empty_entries[0..0], @empty_bytes[0..0], @empty_bytes[0..0], @mutable scratch);
+    expect(empty_result.ok && empty_result.commitment.entry_count == 0u64 && empty_result.commitment.file_bytes == 0u64);
 
     // Mixed sorted tree with duplicate file content (deduped in file_bytes) + symlink:
-    //   0: "generated" (dir)
-    //   1: "generated/a.bin" (file, "data", len 4)
-    //   2: "generated/b.bin" (file, "data", len 4 -> duplicate content!)
-    //   3: "generated/link"  (symlink -> "../tool")
-    //   4: "tool"            (file, "ordinary", len 8, executable=true)
-    let paths: [u8; 57] = "generatedgenerated/a.bingenerated/b.bingenerated/linktool";
-    let payloads: [u8; 19] = "data../toolordinary";
+    //   0: "generated" (dir), 1: "generated/a.bin" ("data"), 2: "generated/b.bin" ("data"),
+    //   3: "generated/link" -> "../tool", 4: "tool" ("ordinary", executable)
+    let paths: @[u8] = "generatedgenerated/a.bingenerated/b.bingenerated/linktool";
+    let payloads: @[u8] = "data../toolordinary";
     let entries: [|staged_output_tree|::TreeEntryRef; 5] = [
-        |staged_output_tree|::TreeEntryRef {
-            path_start: 0,
-            path_len: 9,
-            kind: |staged_output_tree|::ENTRY_DIRECTORY,
-            executable: false,
-            payload_start: 0,
-            payload_len: 0
-        },
-        |staged_output_tree|::TreeEntryRef {
-            path_start: 9,
-            path_len: 15,
-            kind: |staged_output_tree|::ENTRY_FILE,
-            executable: false,
-            payload_start: 0,
-            payload_len: 4
-        },
-        |staged_output_tree|::TreeEntryRef {
-            path_start: 24,
-            path_len: 15,
-            kind: |staged_output_tree|::ENTRY_FILE,
-            executable: false,
-            payload_start: 0,
-            payload_len: 4
-        },
-        |staged_output_tree|::TreeEntryRef {
-            path_start: 39,
-            path_len: 14,
-            kind: |staged_output_tree|::ENTRY_SYMLINK,
-            executable: false,
-            payload_start: 4,
-            payload_len: 7
-        },
-        |staged_output_tree|::TreeEntryRef {
-            path_start: 53,
-            path_len: 4,
-            kind: |staged_output_tree|::ENTRY_FILE,
-            executable: true,
-            payload_start: 11,
-            payload_len: 8
-        }
+        make_directory_entry(0u64, 9u64),
+        make_file_entry(9u64, 15u64, false, 0u64, 4u64),
+        make_file_entry(24u64, 15u64, false, 0u64, 4u64),
+        make_symlink_entry(39u64, 14u64, 4u64, 7u64),
+        make_file_entry(53u64, 4u64, true, 11u64, 8u64)
     ];
 
-    let outcome: |staged_output_tree|::CommitmentResult = |staged_output_tree|::checked_retained_commitment(
-        @entries[..],
-        @paths[..],
-        @payloads[..],
-        @mutable s_digests[..],
-        @mutable s_lens[..]
-    );
-    require_true(outcome.ok);
-    require_true(outcome.commitment.entry_count == 5);
+    let outcome: |staged_output_tree|::CommitmentResult = commit_small_tree(@entries[..], paths, payloads, @mutable scratch);
     // "data" (4) + "ordinary" (8) = 12 (duplicate "data" counted once)
-    require_true(outcome.commitment.file_bytes == 12);
-    require_true(!digests_equal(@outcome.commitment.digest, @empty_result.commitment.digest));
+    expect(outcome.ok && outcome.commitment.entry_count == 5u64 && outcome.commitment.file_bytes == 12u64);
+    expect(!digests_equal(@outcome.commitment.digest, @empty_result.commitment.digest));
 
     // Lookup checks: head, interior, tail, below-head, interior-gap, and above-tail.
-    let q_head: [u8; 9] = "generated";
-    let lk_head: |staged_output_tree|::LookupResult = |staged_output_tree|::lookup_entry(@entries[..], @paths[..], @q_head[..]);
-    require_true(lk_head.found && lk_head.index == 0);
-    let q_link: [u8; 14] = "generated/link";
-    let lookup_result: |staged_output_tree|::LookupResult = |staged_output_tree|::lookup_entry(@entries[..], @paths[..], @q_link[..]);
-    require_true(lookup_result.found && lookup_result.index == 3);
-    let q_tail: [u8; 4] = "tool";
-    let lk_tail: |staged_output_tree|::LookupResult = |staged_output_tree|::lookup_entry(@entries[..], @paths[..], @q_tail[..]);
-    require_true(lk_tail.found && lk_tail.index == 4);
-    let q_below: [u8; 1] = "a";
-    require_true(!|staged_output_tree|::lookup_entry(@entries[..], @paths[..], @q_below[..]).found);
-    let q_missing: [u8; 14] = "generated/none";
-    let lookup_result_2: |staged_output_tree|::LookupResult = |staged_output_tree|::lookup_entry(@entries[..], @paths[..], @q_missing[..]);
-    require_true(!lookup_result_2.found);
-    let q_above: [u8; 3] = "zzz";
-    require_true(!|staged_output_tree|::lookup_entry(@entries[..], @paths[..], @q_above[..]).found);
+    let head_lookup: |staged_output_tree|::LookupResult = |staged_output_tree|::lookup_entry(@entries[..], paths, "generated");
+    expect(head_lookup.found && head_lookup.index == 0u64);
+    let link_lookup: |staged_output_tree|::LookupResult = |staged_output_tree|::lookup_entry(@entries[..], paths, "generated/link");
+    expect(link_lookup.found && link_lookup.index == 3u64);
+    let tail_lookup: |staged_output_tree|::LookupResult = |staged_output_tree|::lookup_entry(@entries[..], paths, "tool");
+    expect(tail_lookup.found && tail_lookup.index == 4u64);
+    expect(!|staged_output_tree|::lookup_entry(@entries[..], paths, "a").found);
+    expect(!|staged_output_tree|::lookup_entry(@entries[..], paths, "generated/none").found);
+    expect(!|staged_output_tree|::lookup_entry(@entries[..], paths, "zzz").found);
 
     // Reject missing parent directory
-    let missing_parent_entries: [|staged_output_tree|::TreeEntryRef; 1] = [entries[1]];
-    let commitment_result: |staged_output_tree|::CommitmentResult = |staged_output_tree|::checked_retained_commitment(
-        @missing_parent_entries[..],
-        @paths[..],
-        @payloads[..],
-        @mutable s_digests[..],
-        @mutable s_lens[..]
-    );
-    require_true(!commitment_result.ok && commitment_result.status == |staged_output_tree|::TREE_MISSING_DIRECTORY_PARENT);
+    let missing_parent_entries: [|staged_output_tree|::TreeEntryRef; 1] = [entries[1u64]];
+    let missing_parent_result: |staged_output_tree|::CommitmentResult = commit_small_tree(@missing_parent_entries[..], paths, payloads, @mutable scratch);
+    expect(!missing_parent_result.ok && missing_parent_result.status == |staged_output_tree|::TREE_MISSING_DIRECTORY_PARENT);
 
     // Reject unsorted entries in commitment and fail closed in lookup_entry
-    let unsorted_entries: [|staged_output_tree|::TreeEntryRef; 2] = [entries[4], entries[0]];
-    let commitment_result_2: |staged_output_tree|::CommitmentResult = |staged_output_tree|::checked_retained_commitment(
-        @unsorted_entries[..],
-        @paths[..],
-        @payloads[..],
-        @mutable s_digests[..],
-        @mutable s_lens[..]
-    );
-    require_true(!commitment_result_2.ok && commitment_result_2.status == |staged_output_tree|::TREE_NOT_STRICTLY_ORDERED);
-    require_true(!|staged_output_tree|::lookup_entry(@unsorted_entries[..], @paths[..], @q_tail[..]).found);
+    let unsorted_entries: [|staged_output_tree|::TreeEntryRef; 2] = [entries[4u64], entries[0u64]];
+    let unsorted_result: |staged_output_tree|::CommitmentResult = commit_small_tree(@unsorted_entries[..], paths, payloads, @mutable scratch);
+    expect(!unsorted_result.ok && unsorted_result.status == |staged_output_tree|::TREE_NOT_STRICTLY_ORDERED);
+    expect(!|staged_output_tree|::lookup_entry(@unsorted_entries[..], paths, "tool").found);
 }
 
 public machine test_captured_source_snapshot_and_subset()
@@ -261,157 +318,73 @@ public machine test_captured_source_snapshot_and_subset()
     crashes? Trap
 {
     // Sorted canonical entries including sibling prefixes around '/' (47):
-    //   0: "dir"         (dir)
-    //   1: "dir-a"       (file, "a")        '-' = 45 < '/'
-    //   2: "dir.b"       (file, "b")        '.' = 46 < '/'
-    //   3: "dir/sub"     (dir)              '/' = 47
-    //   4: "dir/sub/d"   (file, "deep")
-    //   5: "dir/top"     (file, "HELLO WORLD")
-    //   6: "dir0"        (file, "0")        '0' = 48 > '/'
-    //   7: "link"        (symlink -> "dir")
-    let paths: [u8; 44] = "dirdir-adir.bdir/subdir/sub/ddir/topdir0link";
-    let payloads: [u8; 21] = "abdeepHELLO WORLD0dir";
+    //   0: "dir" (dir), 1: "dir-a" ('-'=45), 2: "dir.b" ('.'=46), 3: "dir/sub" (dir),
+    //   4: "dir/sub/d" ("deep"), 5: "dir/top" ("HELLO WORLD"), 6: "dir0" ('0'=48, exec), 7: "link" -> "dir"
+    let paths: @[u8] = "dirdir-adir.bdir/subdir/sub/ddir/topdir0link";
+    let payloads: @[u8] = "abdeepHELLO WORLD0dir";
     let entries: [|staged_output_tree|::TreeEntryRef; 8] = [
-        |staged_output_tree|::TreeEntryRef {
-            path_start: 0u64,
-            path_len: 3u64,
-            kind: |staged_output_tree|::ENTRY_DIRECTORY,
-            executable: false,
-            payload_start: 0u64,
-            payload_len: 0u64
-        },
-        |staged_output_tree|::TreeEntryRef {
-            path_start: 3u64,
-            path_len: 5u64,
-            kind: |staged_output_tree|::ENTRY_FILE,
-            executable: false,
-            payload_start: 0u64,
-            payload_len: 1u64
-        },
-        |staged_output_tree|::TreeEntryRef {
-            path_start: 8u64,
-            path_len: 5u64,
-            kind: |staged_output_tree|::ENTRY_FILE,
-            executable: false,
-            payload_start: 1u64,
-            payload_len: 1u64
-        },
-        |staged_output_tree|::TreeEntryRef {
-            path_start: 13u64,
-            path_len: 7u64,
-            kind: |staged_output_tree|::ENTRY_DIRECTORY,
-            executable: false,
-            payload_start: 0u64,
-            payload_len: 0u64
-        },
-        |staged_output_tree|::TreeEntryRef {
-            path_start: 20u64,
-            path_len: 9u64,
-            kind: |staged_output_tree|::ENTRY_FILE,
-            executable: false,
-            payload_start: 2u64,
-            payload_len: 4u64
-        },
-        |staged_output_tree|::TreeEntryRef {
-            path_start: 29u64,
-            path_len: 7u64,
-            kind: |staged_output_tree|::ENTRY_FILE,
-            executable: false,
-            payload_start: 6u64,
-            payload_len: 11u64
-        },
-        |staged_output_tree|::TreeEntryRef {
-            path_start: 36u64,
-            path_len: 4u64,
-            kind: |staged_output_tree|::ENTRY_FILE,
-            executable: true,
-            payload_start: 17u64,
-            payload_len: 1u64
-        },
-        |staged_output_tree|::TreeEntryRef {
-            path_start: 40u64,
-            path_len: 4u64,
-            kind: |staged_output_tree|::ENTRY_SYMLINK,
-            executable: false,
-            payload_start: 18u64,
-            payload_len: 3u64
-        }
+        make_directory_entry(0u64, 3u64),
+        make_file_entry(3u64, 5u64, false, 0u64, 1u64),
+        make_file_entry(8u64, 5u64, false, 1u64, 1u64),
+        make_directory_entry(13u64, 7u64),
+        make_file_entry(20u64, 9u64, false, 2u64, 4u64),
+        make_file_entry(29u64, 7u64, false, 6u64, 11u64),
+        make_file_entry(36u64, 4u64, true, 17u64, 1u64),
+        make_symlink_entry(40u64, 4u64, 18u64, 3u64)
     ];
 
     // Read clamped slice & overflow-checked range.
-    let q_top: [u8; 7] = "dir/top";
-    let rd: |captured_source|::SnapshotReadResult = |captured_source|::captured_source_read(@entries[..], @paths[..], @q_top[..], 6u64, 20u64);
-    require_true(rd.status == |captured_source|::SNAP_OK && rd.start == 12u64 && rd.len == 5u64);
-    let rd_ovf: |captured_source|::SnapshotReadResult = |captured_source|::captured_source_read(
-        @entries[..],
-        @paths[..],
-        @q_top[..],
-        18446744073709551615u64,
-        1u64
-    );
-    require_true(rd_ovf.status == |captured_source|::SNAP_ERR_INVALID_RANGE);
+    let clamped_read: |captured_source|::SnapshotReadResult = |captured_source|::captured_source_read(@entries[..], paths, "dir/top", 6u64, 20u64);
+    expect(clamped_read.status == |captured_source|::SNAP_OK && clamped_read.start == 12u64 && clamped_read.len == 5u64);
+    expect(|captured_source|::captured_source_read(@entries[..], paths, "dir/top", 18446744073709551615u64, 1u64).status == |captured_source|::SNAP_ERR_INVALID_RANGE);
 
     // Symlink metadata, read_link, and non-following traversal rejection.
-    let q_link: [u8; 4] = "link";
-    let meta_link: |captured_source|::SnapshotMetadataResult = |captured_source|::captured_source_metadata(@entries[..], @paths[..], @q_link[..]);
-    require_true(meta_link.status == |captured_source|::SNAP_OK && meta_link.kind == |staged_output_tree|::ENTRY_SYMLINK && meta_link.byte_length == 3u64);
-    let rl: |captured_source|::SnapshotReadResult = |captured_source|::captured_source_read_link(@entries[..], @paths[..], @q_link[..]);
-    require_true(rl.status == |captured_source|::SNAP_OK && rl.start == 18u64 && rl.len == 3u64);
-    let q_trav: [u8; 8] = "link/top";
-    require_true(|captured_source|::captured_source_lookup(@entries[..], @paths[..], @q_trav[..]).status == |captured_source|::SNAP_ERR_SYMLINK_TRAVERSAL);
-    let q_file_parent: [u8; 9] = "dir-a/sub";
-    require_true(|captured_source|::captured_source_lookup(@entries[..], @paths[..], @q_file_parent[..]).status == |captured_source|::SNAP_ERR_NOT_DIRECTORY);
-    let q_missing_parent: [u8; 9] = "ghost/sub";
-    require_true(|captured_source|::captured_source_lookup(@entries[..], @paths[..], @q_missing_parent[..]).status == |captured_source|::SNAP_ERR_NOT_FOUND);
-    let q_deep: [u8; 9] = "dir/sub/d";
-    let lk_deep: |captured_source|::SnapshotLookupResult = |captured_source|::captured_source_lookup(@entries[..], @paths[..], @q_deep[..]);
-    require_true(lk_deep.status == |captured_source|::SNAP_OK && lk_deep.index == 4u64 && lk_deep.kind == |staged_output_tree|::ENTRY_FILE);
-    require_true(|captured_source|::captured_source_read(@entries[..], @paths[..], @q_link[..], 0u64, 1u64).status == |captured_source|::SNAP_ERR_SYMLINK_TRAVERSAL);
-    let q_bad: [u8; 9] = "dir/../d0";
-    require_true(|captured_source|::captured_source_lookup(@entries[..], @paths[..], @q_bad[..]).status == |captured_source|::SNAP_ERR_INVALID_PATH);
+    let link_metadata: |captured_source|::SnapshotMetadataResult = |captured_source|::captured_source_metadata(@entries[..], paths, "link");
+    expect(link_metadata.status == |captured_source|::SNAP_OK && link_metadata.kind == |staged_output_tree|::ENTRY_SYMLINK && link_metadata.byte_length == 3u64);
+    let link_read: |captured_source|::SnapshotReadResult = |captured_source|::captured_source_read_link(@entries[..], paths, "link");
+    expect(link_read.status == |captured_source|::SNAP_OK && link_read.start == 18u64 && link_read.len == 3u64);
+    expect(|captured_source|::captured_source_lookup(@entries[..], paths, "link/top").status == |captured_source|::SNAP_ERR_SYMLINK_TRAVERSAL);
+    expect(|captured_source|::captured_source_lookup(@entries[..], paths, "dir-a/sub").status == |captured_source|::SNAP_ERR_NOT_DIRECTORY);
+    expect(|captured_source|::captured_source_lookup(@entries[..], paths, "ghost/sub").status == |captured_source|::SNAP_ERR_NOT_FOUND);
+    let deep_lookup: |captured_source|::SnapshotLookupResult = |captured_source|::captured_source_lookup(@entries[..], paths, "dir/sub/d");
+    expect(deep_lookup.status == |captured_source|::SNAP_OK && deep_lookup.index == 4u64 && deep_lookup.kind == |staged_output_tree|::ENTRY_FILE);
+    expect(|captured_source|::captured_source_read(@entries[..], paths, "link", 0u64, 1u64).status == |captured_source|::SNAP_ERR_SYMLINK_TRAVERSAL);
+    expect(|captured_source|::captured_source_lookup(@entries[..], paths, "dir/../d0").status == |captured_source|::SNAP_ERR_INVALID_PATH);
 
     // O(log N + subtree) list across '-', '.', '/', '0' sibling prefixes!
-    mutable list_out: [u64; 8];
-    let q_dir: [u8; 3] = "dir";
-    let l_dir: |captured_source|::SnapshotListResult = |captured_source|::captured_source_list(@entries[..], @paths[..], @q_dir[..], @mutable list_out[..]);
-    require_true(l_dir.status == |captured_source|::SNAP_OK && l_dir.count == 2u64 && list_out[0u64] == 3u64 && list_out[1u64] == 5u64);
+    mutable list_output: [u64; 8];
+    let dir_list: |captured_source|::SnapshotListResult = |captured_source|::captured_source_list(@entries[..], paths, "dir", @mutable list_output[..]);
+    expect(dir_list.status == |captured_source|::SNAP_OK && dir_list.count == 2u64 && list_output[0u64] == 3u64 && list_output[1u64] == 5u64);
 
     // Root listing returns only top-level entries (0, 1, 2, 6, 7).
-    let l_root: |captured_source|::SnapshotListResult = |captured_source|::captured_source_list(@entries[..], @paths[..], @q_dir[0..0], @mutable list_out[..]);
-    require_true(l_root.status == |captured_source|::SNAP_OK && l_root.count == 5u64 && list_out[0u64] == 0u64 && list_out[4u64] == 7u64);
+    let root_list: |captured_source|::SnapshotListResult = |captured_source|::captured_source_list(@entries[..], paths, "", @mutable list_output[..]);
+    expect(root_list.status == |captured_source|::SNAP_OK && root_list.count == 5u64 && list_output[0u64] == 0u64 && list_output[4u64] == 7u64);
 
     // Subset verification checks exact bytes (same length with different bytes is rejected!).
-    let sub_entries: [|staged_output_tree|::TreeEntryRef; 2] = [entries[0u64], entries[5u64]];
-    require_true(|captured_source|::captured_source_is_subset_of(@sub_entries[..], @paths[..], @payloads[..], @entries[..], @paths[..], @payloads[..]));
-    let alt_payloads: [u8; 21] = "abdeepOTHER BYTES0dir";
-    require_true(!|captured_source|::captured_source_is_subset_of(@sub_entries[..], @paths[..], @alt_payloads[..], @entries[..], @paths[..], @payloads[..]));
-    require_true(!|captured_source|::captured_source_is_subset_of(@entries[..], @paths[..], @payloads[..], @sub_entries[..], @paths[..], @payloads[..]));
+    let subset_entries: [|staged_output_tree|::TreeEntryRef; 2] = [entries[0u64], entries[5u64]];
+    expect(|captured_source|::captured_source_is_subset_of(@subset_entries[..], paths, payloads, @entries[..], paths, payloads));
+    let alternate_payloads: @[u8] = "abdeepOTHER BYTES0dir";
+    expect(!|captured_source|::captured_source_is_subset_of(@subset_entries[..], paths, alternate_payloads, @entries[..], paths, payloads));
+    expect(!|captured_source|::captured_source_is_subset_of(@entries[..], paths, payloads, @subset_entries[..], paths, payloads));
 
     // Negative twins: unknown kind rejected by read and subset, unsorted entries rejected by list and subset,
     // and list capacity overflow leaves out_indices untouched.
-    let bad_kind_entries: [|staged_output_tree|::TreeEntryRef; 1] = [|staged_output_tree|::TreeEntryRef { path_start: 29u64, path_len: 7u64, kind: 99u8, executable: false, payload_start: 6u64, payload_len: 11u64 }];
-    require_true(|captured_source|::captured_source_read(@bad_kind_entries[..], @paths[..], @q_top[..], 0u64, 4u64).status == |captured_source|::SNAP_ERR_NOT_FILE);
-    require_true(!|captured_source|::captured_source_is_subset_of(
-        @bad_kind_entries[..],
-        @paths[..],
-        @payloads[..],
-        @bad_kind_entries[..],
-        @paths[..],
-        @payloads[..]
-    ));
+    let invalid_kind_entries: [|staged_output_tree|::TreeEntryRef; 1] = [make_tree_entry(29u64, 7u64, 99u8, false, 6u64, 11u64)];
+    expect(|captured_source|::captured_source_read(@invalid_kind_entries[..], paths, "dir/top", 0u64, 4u64).status == |captured_source|::SNAP_ERR_NOT_FILE);
+    expect(!|captured_source|::captured_source_is_subset_of(@invalid_kind_entries[..], paths, payloads, @invalid_kind_entries[..], paths, payloads));
 
-    let unsorted_sub: [|staged_output_tree|::TreeEntryRef; 2] = [entries[5u64], entries[0u64]];
-    require_true(!|captured_source|::captured_source_is_subset_of(@unsorted_sub[..], @paths[..], @payloads[..], @entries[..], @paths[..], @payloads[..]));
-    mutable small_out: [u64; 1] = [777u64];
-    let l_unsorted: |captured_source|::SnapshotListResult = |captured_source|::captured_source_list(
-        @unsorted_sub[..],
-        @paths[..],
-        @q_dir[0..0],
-        @mutable small_out[..]
+    let unsorted_subset: [|staged_output_tree|::TreeEntryRef; 2] = [entries[5u64], entries[0u64]];
+    expect(!|captured_source|::captured_source_is_subset_of(@unsorted_subset[..], paths, payloads, @entries[..], paths, payloads));
+    mutable small_output: [u64; 1] = [777u64];
+    let unsorted_list: |captured_source|::SnapshotListResult = |captured_source|::captured_source_list(
+        @unsorted_subset[..],
+        paths,
+        "",
+        @mutable small_output[..]
     );
-    require_true(l_unsorted.status == |captured_source|::SNAP_ERR_INVALID_PATH && l_unsorted.count == 0u64 && small_out[0u64] == 777u64);
-    let l_small: |captured_source|::SnapshotListResult = |captured_source|::captured_source_list(@entries[..], @paths[..], @q_dir[..], @mutable small_out[..]);
-    require_true(l_small.status == |captured_source|::SNAP_ERR_BUFFER_TOO_SMALL && l_small.count == 0u64 && small_out[0u64] == 777u64);
+    expect(unsorted_list.status == |captured_source|::SNAP_ERR_INVALID_PATH && unsorted_list.count == 0u64 && small_output[0u64] == 777u64);
+    let overflow_list: |captured_source|::SnapshotListResult = |captured_source|::captured_source_list(@entries[..], paths, "dir", @mutable small_output[..]);
+    expect(overflow_list.status == |captured_source|::SNAP_ERR_BUFFER_TOO_SMALL && overflow_list.count == 0u64 && small_output[0u64] == 777u64);
 }
 
 public machine test_namespace_digest_and_memory_tree()
@@ -419,78 +392,70 @@ public machine test_namespace_digest_and_memory_tree()
     crashes? Trap
 {
     // Pool: "gen"(0..3) + "gen/a.bin"(3..12) + "tool"(12..16) + "tool/sub"(16..24) + "gen/sub/x"(24..33)
-    let pool: [u8; 33] = "gengen/a.bintooltool/subgen/sub/x";
-    let p_gen: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 0u64, len: 3u64 };
-    let p_gen_a: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 3u64, len: 9u64 };
-    let p_tool: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 12u64, len: 4u64 };
-    let p_tool_sub: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 16u64, len: 8u64 };
-    let p_gen_sub_x: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 24u64, len: 9u64 };
-    let empty_span: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 0u64, len: 0u64 };
+    let pool: @[u8] = "gengen/a.bintooltool/subgen/sub/x";
+    let gen_span: |namespace_and_memory_tree|::PathSpan = make_path_span(0u64, 3u64);
+    let gen_a_span: |namespace_and_memory_tree|::PathSpan = make_path_span(3u64, 9u64);
+    let tool_span: |namespace_and_memory_tree|::PathSpan = make_path_span(12u64, 4u64);
+    let tool_sub_span: |namespace_and_memory_tree|::PathSpan = make_path_span(16u64, 8u64);
+    let gen_sub_x_span: |namespace_and_memory_tree|::PathSpan = make_path_span(24u64, 9u64);
+    let empty_span: |namespace_and_memory_tree|::PathSpan = make_path_span(0u64, 0u64);
 
     // 1. Namespace parent-before-child & duplicate/non-dir-parent checks.
-    let empty_ns: |namespace_and_memory_tree|::NamespaceEntry = |namespace_and_memory_tree|::NamespaceEntry { path: empty_span, kind: 0u8 };
-    mutable ns: [|namespace_and_memory_tree|::NamespaceEntry; 4] = [empty_ns, empty_ns, empty_ns, empty_ns];
-    // Child before parent rejected.
-    let n_missing: |namespace_and_memory_tree|::NamespaceInsertResult = |namespace_and_memory_tree|::admit_namespace_entry(
-        @pool[..],
-        @mutable ns[..],
+    mutable namespace_rows: [|namespace_and_memory_tree|::NamespaceEntry; 4];
+    let missing_parent: |namespace_and_memory_tree|::NamespaceInsertResult = |namespace_and_memory_tree|::admit_namespace_entry(
+        pool,
+        @mutable namespace_rows[..],
         0u64,
-        p_gen_a,
+        gen_a_span,
         |namespace_and_memory_tree|::NS_KIND_FILE
     );
-    require_true(n_missing.status == |namespace_and_memory_tree|::NS_ERR_MISSING_PARENT && n_missing.new_len == 0u64);
-    // Admit dir "gen", file "gen/a.bin", file "tool".
-    let namespace_insert_result: |namespace_and_memory_tree|::NamespaceInsertResult = |namespace_and_memory_tree|::admit_namespace_entry(
-        @pool[..],
-        @mutable ns[..],
+    expect(missing_parent.status == |namespace_and_memory_tree|::NS_ERR_MISSING_PARENT && missing_parent.new_len == 0u64);
+
+    let first_admit: |namespace_and_memory_tree|::NamespaceInsertResult = |namespace_and_memory_tree|::admit_namespace_entry(
+        pool,
+        @mutable namespace_rows[..],
         0u64,
-        p_gen,
+        gen_span,
         |namespace_and_memory_tree|::NS_KIND_DIR
     );
-    require_true(namespace_insert_result.status == |namespace_and_memory_tree|::NS_OK && namespace_insert_result.new_len == 1u64);
-    let namespace_insert_result_2: |namespace_and_memory_tree|::NamespaceInsertResult = |namespace_and_memory_tree|::admit_namespace_entry(
-        @pool[..],
-        @mutable ns[..],
+    expect(first_admit.status == |namespace_and_memory_tree|::NS_OK && first_admit.new_len == 1u64);
+    let second_admit: |namespace_and_memory_tree|::NamespaceInsertResult = |namespace_and_memory_tree|::admit_namespace_entry(
+        pool,
+        @mutable namespace_rows[..],
         1u64,
-        p_gen_a,
+        gen_a_span,
         |namespace_and_memory_tree|::NS_KIND_FILE
     );
-    require_true(namespace_insert_result_2.status == |namespace_and_memory_tree|::NS_OK && namespace_insert_result_2.new_len == 2u64);
-    let namespace_insert_result_3: |namespace_and_memory_tree|::NamespaceInsertResult = |namespace_and_memory_tree|::admit_namespace_entry(
-        @pool[..],
-        @mutable ns[..],
+    expect(second_admit.status == |namespace_and_memory_tree|::NS_OK && second_admit.new_len == 2u64);
+    let third_admit: |namespace_and_memory_tree|::NamespaceInsertResult = |namespace_and_memory_tree|::admit_namespace_entry(
+        pool,
+        @mutable namespace_rows[..],
         2u64,
-        p_tool,
+        tool_span,
         |namespace_and_memory_tree|::NS_KIND_FILE
     );
-    require_true(namespace_insert_result_3.status == |namespace_and_memory_tree|::NS_OK && namespace_insert_result_3.new_len == 3u64);
-    // Duplicate rejected.
-    let n_dup: |namespace_and_memory_tree|::NamespaceInsertResult = |namespace_and_memory_tree|::admit_namespace_entry(
-        @pool[..],
-        @mutable ns[..],
+    expect(third_admit.status == |namespace_and_memory_tree|::NS_OK && third_admit.new_len == 3u64);
+
+    let duplicate_admit: |namespace_and_memory_tree|::NamespaceInsertResult = |namespace_and_memory_tree|::admit_namespace_entry(
+        pool,
+        @mutable namespace_rows[..],
         3u64,
-        p_gen_a,
+        gen_a_span,
         |namespace_and_memory_tree|::NS_KIND_FILE
     );
-    require_true(n_dup.status == |namespace_and_memory_tree|::NS_ERR_DUPLICATE && n_dup.new_len == 3u64);
-    // Child under regular file "tool" rejected.
-    let n_ndir: |namespace_and_memory_tree|::NamespaceInsertResult = |namespace_and_memory_tree|::admit_namespace_entry(
-        @pool[..],
-        @mutable ns[..],
+    expect(duplicate_admit.status == |namespace_and_memory_tree|::NS_ERR_DUPLICATE && duplicate_admit.new_len == 3u64);
+    let non_dir_parent: |namespace_and_memory_tree|::NamespaceInsertResult = |namespace_and_memory_tree|::admit_namespace_entry(
+        pool,
+        @mutable namespace_rows[..],
         3u64,
-        p_tool_sub,
+        tool_sub_span,
         |namespace_and_memory_tree|::NS_KIND_FILE
     );
-    require_true(n_ndir.status == |namespace_and_memory_tree|::NS_ERR_NON_DIR_PARENT && n_ndir.new_len == 3u64);
+    expect(non_dir_parent.status == |namespace_and_memory_tree|::NS_ERR_NON_DIR_PARENT && non_dir_parent.new_len == 3u64);
 
     // 2. Direct-indexed open-addressed digest table (with hash collision probe!).
-    let empty_dk: |namespace_and_memory_tree|::ContentDigestKey = |namespace_and_memory_tree|::ContentDigestKey {
-        prefix_lo: 0u64,
-        prefix_hi: 0u64,
-        length: 0u64
-    };
-    mutable dk_rows: [|namespace_and_memory_tree|::ContentDigestKey; 4] = [empty_dk, empty_dk, empty_dk, empty_dk];
-    mutable dk_slots: [u32; 8] = [
+    mutable digest_rows: [|namespace_and_memory_tree|::ContentDigestKey; 4];
+    mutable digest_slots: [u32; 8] = [
         |namespace_and_memory_tree|::EMPTY_SLOT,
         |namespace_and_memory_tree|::EMPTY_SLOT,
         |namespace_and_memory_tree|::EMPTY_SLOT,
@@ -500,175 +465,115 @@ public machine test_namespace_digest_and_memory_tree()
         |namespace_and_memory_tree|::EMPTY_SLOT,
         |namespace_and_memory_tree|::EMPTY_SLOT
     ];
-    let content_digest_key: |namespace_and_memory_tree|::ContentDigestKey = |namespace_and_memory_tree|::ContentDigestKey {
+    let first_key: |namespace_and_memory_tree|::ContentDigestKey = |namespace_and_memory_tree|::ContentDigestKey {
         prefix_lo: 7u64,
         prefix_hi: 100u64,
         length: 16u64
     };
-    let k2_collide: |namespace_and_memory_tree|::ContentDigestKey = |namespace_and_memory_tree|::ContentDigestKey {
+    let colliding_key: |namespace_and_memory_tree|::ContentDigestKey = |namespace_and_memory_tree|::ContentDigestKey {
         prefix_lo: 15u64,
         prefix_hi: 200u64,
         length: 32u64
     }; // 15 % 8 == 7 % 8
-    let digest_insert_result: |namespace_and_memory_tree|::DigestInsertResult = |namespace_and_memory_tree|::insert_distinct_content(
-        @mutable dk_rows[..],
+    let first_digest: |namespace_and_memory_tree|::DigestInsertResult = |namespace_and_memory_tree|::insert_distinct_content(
+        @mutable digest_rows[..],
         0u64,
-        @mutable dk_slots[..],
-        content_digest_key
+        @mutable digest_slots[..],
+        first_key
     );
-    require_true(digest_insert_result.status == |namespace_and_memory_tree|::DIGEST_INSERTED_NEW && digest_insert_result.new_len == 1u64);
-    let digest_insert_result_2: |namespace_and_memory_tree|::DigestInsertResult = |namespace_and_memory_tree|::insert_distinct_content(
-        @mutable dk_rows[..],
+    expect(first_digest.status == |namespace_and_memory_tree|::DIGEST_INSERTED_NEW && first_digest.new_len == 1u64);
+    let second_digest: |namespace_and_memory_tree|::DigestInsertResult = |namespace_and_memory_tree|::insert_distinct_content(
+        @mutable digest_rows[..],
         1u64,
-        @mutable dk_slots[..],
-        k2_collide
+        @mutable digest_slots[..],
+        colliding_key
     );
-    require_true(digest_insert_result_2.status == |namespace_and_memory_tree|::DIGEST_INSERTED_NEW && digest_insert_result_2.new_len == 2u64);
-    let d_dup: |namespace_and_memory_tree|::DigestInsertResult = |namespace_and_memory_tree|::insert_distinct_content(
-        @mutable dk_rows[..],
+    expect(second_digest.status == |namespace_and_memory_tree|::DIGEST_INSERTED_NEW && second_digest.new_len == 2u64);
+    let duplicate_digest: |namespace_and_memory_tree|::DigestInsertResult = |namespace_and_memory_tree|::insert_distinct_content(
+        @mutable digest_rows[..],
         2u64,
-        @mutable dk_slots[..],
-        k2_collide
+        @mutable digest_slots[..],
+        colliding_key
     );
-    require_true(d_dup.status == |namespace_and_memory_tree|::DIGEST_ALREADY_PRESENT && d_dup.new_len == 2u64);
+    expect(duplicate_digest.status == |namespace_and_memory_tree|::DIGEST_ALREADY_PRESENT && duplicate_digest.new_len == 2u64);
 
     // 3. Sorted MemoryFilesystemTree: auto-creates parent dirs, rejects IsADirectory & file ancestors, overwrites cleanly.
-    let empty_mf: |namespace_and_memory_tree|::MemFileEntry = |namespace_and_memory_tree|::MemFileEntry { path: empty_span, content_id: 0u32 };
-    mutable m_files: [|namespace_and_memory_tree|::MemFileEntry; 4] = [empty_mf, empty_mf, empty_mf, empty_mf];
-    mutable m_dirs: [|namespace_and_memory_tree|::PathSpan; 4] = [empty_span, empty_span, empty_span, empty_span];
+    mutable memory_fs: MemoryFsFixture4;
+    let first_write: |namespace_and_memory_tree|::MemFsResult = write_memory_file(@mutable memory_fs, pool, gen_sub_x_span, 42u32);
+    expect(first_write.status == |namespace_and_memory_tree|::MEMFS_OK && memory_fs.file_count == 1u64 && memory_fs.directory_count == 2u64);
+    let second_write: |namespace_and_memory_tree|::MemFsResult = write_memory_file(@mutable memory_fs, pool, tool_span, 99u32);
+    expect(second_write.status == |namespace_and_memory_tree|::MEMFS_OK && memory_fs.file_count == 2u64 && memory_fs.directory_count == 2u64);
+    expect(write_memory_file(@mutable memory_fs, pool, gen_span, 1u32).status == |namespace_and_memory_tree|::MEMFS_ERR_IS_A_DIR);
+    expect(write_memory_file(@mutable memory_fs, pool, tool_sub_span, 1u32).status == |namespace_and_memory_tree|::MEMFS_ERR_FILE_ANCESTOR);
 
-    let memory_filesystem_result: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_write_file(
-        @pool[..],
-        @mutable m_files[..],
-        0u64,
-        @mutable m_dirs[..],
-        0u64,
-        p_gen_sub_x,
-        42u32
-    );
-    require_true(memory_filesystem_result.status == |namespace_and_memory_tree|::MEMFS_OK && memory_filesystem_result.new_files == 1u64 && memory_filesystem_result.new_dirs == 2u64);
-    let memory_filesystem_result_2: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_write_file(
-        @pool[..],
-        @mutable m_files[..],
-        1u64,
-        @mutable m_dirs[..],
-        2u64,
-        p_tool,
-        99u32
-    );
-    require_true(memory_filesystem_result_2.status == |namespace_and_memory_tree|::MEMFS_OK && memory_filesystem_result_2.new_files == 2u64 && memory_filesystem_result_2.new_dirs == 2u64);
-    // Writing over auto-created dir "gen" rejected as IsADirectory.
-    let w_dir: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_write_file(
-        @pool[..],
-        @mutable m_files[..],
-        2u64,
-        @mutable m_dirs[..],
-        2u64,
-        p_gen,
-        1u32
-    );
-    require_true(w_dir.status == |namespace_and_memory_tree|::MEMFS_ERR_IS_A_DIR);
-    // Writing under file "tool" rejected as file ancestor.
-    let w_anc: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_write_file(
-        @pool[..],
-        @mutable m_files[..],
-        2u64,
-        @mutable m_dirs[..],
-        2u64,
-        p_tool_sub,
-        1u32
-    );
-    require_true(w_anc.status == |namespace_and_memory_tree|::MEMFS_ERR_FILE_ANCESTOR);
-    // Read back exact content_id and verify dir/missing errors.
-    let r_ok: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_read_file(
-        @pool[..],
-        @m_files[..],
-        2u64,
-        @m_dirs[..],
-        2u64,
-        p_gen_sub_x
-    );
-    require_true(r_ok.status == |namespace_and_memory_tree|::MEMFS_OK && r_ok.content_id == 42u32);
-    let r_dir: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_read_file(@pool[..], @m_files[..], 2u64, @m_dirs[..], 2u64, p_gen);
-    require_true(r_dir.status == |namespace_and_memory_tree|::MEMFS_ERR_IS_A_DIR);
-    let r_miss: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_read_file(
-        @pool[..],
-        @m_files[..],
-        2u64,
-        @m_dirs[..],
-        2u64,
-        p_gen_a
-    );
-    require_true(r_miss.status == |namespace_and_memory_tree|::MEMFS_ERR_NOT_FOUND);
+    let read_ok: |namespace_and_memory_tree|::MemFsResult = read_memory_file(@memory_fs, pool, gen_sub_x_span);
+    expect(read_ok.status == |namespace_and_memory_tree|::MEMFS_OK && read_ok.content_id == 42u32);
+    expect(read_memory_file(@memory_fs, pool, gen_span).status == |namespace_and_memory_tree|::MEMFS_ERR_IS_A_DIR);
+    expect(read_memory_file(@memory_fs, pool, gen_a_span).status == |namespace_and_memory_tree|::MEMFS_ERR_NOT_FOUND);
 
     // 4. Negative twins: unknown namespace kind, unsorted namespace/memfs tables, and atomic capacity overflow.
-    let n_bad_kind: |namespace_and_memory_tree|::NamespaceInsertResult = |namespace_and_memory_tree|::admit_namespace_entry(
-        @pool[..],
-        @mutable ns[..],
+    let bad_kind: |namespace_and_memory_tree|::NamespaceInsertResult = |namespace_and_memory_tree|::admit_namespace_entry(
+        pool,
+        @mutable namespace_rows[..],
         3u64,
-        p_gen_sub_x,
+        gen_sub_x_span,
         3u8
     );
-    require_true(n_bad_kind.status == |namespace_and_memory_tree|::NS_ERR_INVALID_INPUT && n_bad_kind.new_len == 3u64);
-    mutable unsorted_ns: [|namespace_and_memory_tree|::NamespaceEntry; 2] = [
+    expect(bad_kind.status == |namespace_and_memory_tree|::NS_ERR_INVALID_INPUT && bad_kind.new_len == 3u64);
+    mutable unsorted_namespace: [|namespace_and_memory_tree|::NamespaceEntry; 2] = [
         |namespace_and_memory_tree|::NamespaceEntry {
-            path: p_tool,
+            path: tool_span,
             kind: |namespace_and_memory_tree|::NS_KIND_FILE
         },
-        |namespace_and_memory_tree|::NamespaceEntry { path: p_gen, kind: |namespace_and_memory_tree|::NS_KIND_DIR }
+        |namespace_and_memory_tree|::NamespaceEntry {
+            path: gen_span,
+            kind: |namespace_and_memory_tree|::NS_KIND_DIR
+        }
     ];
-    let n_unsorted: |namespace_and_memory_tree|::NamespaceInsertResult = |namespace_and_memory_tree|::admit_namespace_entry(
-        @pool[..],
-        @mutable unsorted_ns[..],
+    let unsorted_admit: |namespace_and_memory_tree|::NamespaceInsertResult = |namespace_and_memory_tree|::admit_namespace_entry(
+        pool,
+        @mutable unsorted_namespace[..],
         2u64,
-        p_gen_a,
+        gen_a_span,
         |namespace_and_memory_tree|::NS_KIND_FILE
     );
-    require_true(n_unsorted.status == |namespace_and_memory_tree|::NS_ERR_INVALID_INPUT && n_unsorted.new_len == 2u64);
+    expect(unsorted_admit.status == |namespace_and_memory_tree|::NS_ERR_INVALID_INPUT && unsorted_admit.new_len == 2u64);
 
     // Parent-dir capacity overflow fails closed without mutating dirs or files.
-    mutable tiny_dirs: [|namespace_and_memory_tree|::PathSpan; 1] = [p_tool];
-    mutable tiny_files: [|namespace_and_memory_tree|::MemFileEntry; 2] = [empty_mf, empty_mf];
-    let w_dir_cap: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_write_file(
-        @pool[..],
+    mutable tiny_directories: [|namespace_and_memory_tree|::PathSpan; 1] = [tool_span];
+    mutable tiny_files: [|namespace_and_memory_tree|::MemFileEntry; 2];
+    let dir_capacity_overflow: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_write_file(
+        pool,
         @mutable tiny_files[..],
         0u64,
-        @mutable tiny_dirs[..],
+        @mutable tiny_directories[..],
         0u64,
-        p_gen_sub_x,
+        gen_sub_x_span,
         7u32
     );
-    require_true(w_dir_cap.status == |namespace_and_memory_tree|::MEMFS_ERR_CAPACITY && w_dir_cap.new_files == 0u64 && w_dir_cap.new_dirs == 0u64);
-    require_true(tiny_dirs[0u64].start == p_tool.start && tiny_dirs[0u64].len == p_tool.len);
+    expect(dir_capacity_overflow.status == |namespace_and_memory_tree|::MEMFS_ERR_CAPACITY && dir_capacity_overflow.new_files == 0u64 && dir_capacity_overflow.new_dirs == 0u64);
+    expect(tiny_directories[0u64].start == tool_span.start && tiny_directories[0u64].len == tool_span.len);
 
     // File-table capacity overflow fails closed without inserting parent directories into dirs.
-    mutable cap_dirs: [|namespace_and_memory_tree|::PathSpan; 4] = [p_tool, empty_span, empty_span, empty_span];
-    mutable full_files: [|namespace_and_memory_tree|::MemFileEntry; 1] = [|namespace_and_memory_tree|::MemFileEntry { path: p_tool, content_id: 1u32 }];
-    let w_file_cap: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_write_file(
-        @pool[..],
+    mutable capacity_directories: [|namespace_and_memory_tree|::PathSpan; 4] = [tool_span, empty_span, empty_span, empty_span];
+    mutable full_files: [|namespace_and_memory_tree|::MemFileEntry; 1] = [|namespace_and_memory_tree|::MemFileEntry { path: tool_span, content_id: 1u32 }];
+    let file_capacity_overflow: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_write_file(
+        pool,
         @mutable full_files[..],
         1u64,
-        @mutable cap_dirs[..],
+        @mutable capacity_directories[..],
         0u64,
-        p_gen_sub_x,
+        gen_sub_x_span,
         9u32
     );
-    require_true(w_file_cap.status == |namespace_and_memory_tree|::MEMFS_ERR_CAPACITY && w_file_cap.new_files == 1u64 && w_file_cap.new_dirs == 0u64);
-    require_true(cap_dirs[0u64].start == p_tool.start && cap_dirs[0u64].len == p_tool.len);
+    expect(file_capacity_overflow.status == |namespace_and_memory_tree|::MEMFS_ERR_CAPACITY && file_capacity_overflow.new_files == 1u64 && file_capacity_overflow.new_dirs == 0u64);
+    expect(capacity_directories[0u64].start == tool_span.start && capacity_directories[0u64].len == tool_span.len);
 
     let unsorted_files: [|namespace_and_memory_tree|::MemFileEntry; 2] = [
-        |namespace_and_memory_tree|::MemFileEntry { path: p_tool, content_id: 1u32 },
-        |namespace_and_memory_tree|::MemFileEntry { path: p_gen, content_id: 2u32 }
+        |namespace_and_memory_tree|::MemFileEntry { path: tool_span, content_id: 1u32 },
+        |namespace_and_memory_tree|::MemFileEntry { path: gen_span, content_id: 2u32 }
     ];
-    let r_unsorted: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_read_file(
-        @pool[..],
-        @unsorted_files[..],
-        2u64,
-        @m_dirs[..],
-        0u64,
-        p_tool
-    );
-    require_true(r_unsorted.status == |namespace_and_memory_tree|::MEMFS_ERR_INVALID_INPUT);
+    expect(|namespace_and_memory_tree|::memfs_read_file(pool, @unsorted_files[..], 2u64, @memory_fs.directories[..], 0u64, tool_span).status == |namespace_and_memory_tree|::MEMFS_ERR_INVALID_INPUT);
 }
 
 public machine test_flat_source_snapshot_rows()
@@ -676,52 +581,22 @@ public machine test_flat_source_snapshot_rows()
     crashes? Trap
 {
     // Pool: "" (0..0) + "a.omg" (0..5) + "dir" (5..8) + "dir/b.omg" (8..17) + "z.omg" (17..22)
-    let pool: [u8; 22] = "a.omgdirdir/b.omgz.omg";
-    let p_root: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 0u64, len: 0u64 };
-    let p_a: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 0u64, len: 5u64 };
-    let p_dir: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 5u64, len: 3u64 };
-    let p_b: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 8u64, len: 9u64 };
-    let p_z: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 17u64, len: 5u64 };
+    let pool: @[u8] = "a.omgdirdir/b.omgz.omg";
+    let root_span: |namespace_and_memory_tree|::PathSpan = make_path_span(0u64, 0u64);
+    let file_a_span: |namespace_and_memory_tree|::PathSpan = make_path_span(0u64, 5u64);
+    let dir_span: |namespace_and_memory_tree|::PathSpan = make_path_span(5u64, 3u64);
+    let file_b_span: |namespace_and_memory_tree|::PathSpan = make_path_span(8u64, 9u64);
+    let link_z_span: |namespace_and_memory_tree|::PathSpan = make_path_span(17u64, 5u64);
 
-    let r_root: |source_snapshot_rows|::SnapshotMetadataRow = |source_snapshot_rows|::SnapshotMetadataRow {
-        path: p_root,
-        kind: |source_snapshot_rows|::SNAP_ROW_DIR,
-        executable: false,
-        logical_byte_length: 0u64,
-        digest_tag: 0u64
-    };
-    let r_a: |source_snapshot_rows|::SnapshotMetadataRow = |source_snapshot_rows|::SnapshotMetadataRow {
-        path: p_a,
-        kind: |source_snapshot_rows|::SNAP_ROW_FILE,
-        executable: false,
-        logical_byte_length: 10u64,
-        digest_tag: 101u64
-    };
-    let r_dir: |source_snapshot_rows|::SnapshotMetadataRow = |source_snapshot_rows|::SnapshotMetadataRow {
-        path: p_dir,
-        kind: |source_snapshot_rows|::SNAP_ROW_DIR,
-        executable: false,
-        logical_byte_length: 0u64,
-        digest_tag: 0u64
-    };
-    let r_b: |source_snapshot_rows|::SnapshotMetadataRow = |source_snapshot_rows|::SnapshotMetadataRow {
-        path: p_b,
-        kind: |source_snapshot_rows|::SNAP_ROW_FILE,
-        executable: true,
-        logical_byte_length: 25u64,
-        digest_tag: 202u64
-    };
-    let r_z: |source_snapshot_rows|::SnapshotMetadataRow = |source_snapshot_rows|::SnapshotMetadataRow {
-        path: p_z,
-        kind: |source_snapshot_rows|::SNAP_ROW_SYMLINK,
-        executable: false,
-        logical_byte_length: 5u64,
-        digest_tag: 303u64
-    };
+    let root_row: |source_snapshot_rows|::SnapshotMetadataRow = make_snapshot_row(root_span, |source_snapshot_rows|::SNAP_ROW_DIR, false, 0u64, 0u64);
+    let file_a_row: |source_snapshot_rows|::SnapshotMetadataRow = make_snapshot_row(file_a_span, |source_snapshot_rows|::SNAP_ROW_FILE, false, 10u64, 101u64);
+    let dir_row: |source_snapshot_rows|::SnapshotMetadataRow = make_snapshot_row(dir_span, |source_snapshot_rows|::SNAP_ROW_DIR, false, 0u64, 0u64);
+    let file_b_row: |source_snapshot_rows|::SnapshotMetadataRow = make_snapshot_row(file_b_span, |source_snapshot_rows|::SNAP_ROW_FILE, true, 25u64, 202u64);
+    let link_z_row: |source_snapshot_rows|::SnapshotMetadataRow = make_snapshot_row(link_z_span, |source_snapshot_rows|::SNAP_ROW_SYMLINK, false, 5u64, 303u64);
 
     // 1. Already-sorted flat capture takes O(N) fast path without sorting.
-    mutable sorted_rows: [|source_snapshot_rows|::SnapshotMetadataRow; 5] = [r_root, r_root, r_root, r_root, r_root];
-    let root_row_result: |source_snapshot_rows|::AppendRowResult = |source_snapshot_rows|::append_capture_row(
+    mutable sorted_rows: [|source_snapshot_rows|::SnapshotMetadataRow; 5] = [root_row, root_row, root_row, root_row, root_row];
+    let step_0: |source_snapshot_rows|::AppendRowResult = |source_snapshot_rows|::append_capture_row(
         @mutable sorted_rows[..],
         0u64,
         5u64,
@@ -729,119 +604,85 @@ public machine test_flat_source_snapshot_rows()
         64u64,
         0u64,
         100u64,
-        r_root
+        root_row
     );
-    require_true(root_row_result.status == |source_snapshot_rows|::CANON_OK && root_row_result.new_len == 1u64);
-    let r_a_write_result: |source_snapshot_rows|::AppendRowResult = |source_snapshot_rows|::append_capture_row(
+    expect(step_0.status == |source_snapshot_rows|::CANON_OK && step_0.new_len == 1u64);
+    let step_1: |source_snapshot_rows|::AppendRowResult = |source_snapshot_rows|::append_capture_row(
         @mutable sorted_rows[..],
         1u64,
         5u64,
-        root_row_result.path_bytes,
+        step_0.path_bytes,
         64u64,
-        root_row_result.content_bytes,
+        step_0.content_bytes,
         100u64,
-        r_a
+        file_a_row
     );
-    require_true(r_a_write_result.status == |source_snapshot_rows|::CANON_OK && r_a_write_result.new_len == 2u64 && r_a_write_result.path_bytes == 5u64
-        && r_a_write_result.content_bytes == 10u64);
-    let directory_row_result: |source_snapshot_rows|::AppendRowResult = |source_snapshot_rows|::append_capture_row(
+    expect(step_1.status == |source_snapshot_rows|::CANON_OK && step_1.new_len == 2u64 && step_1.path_bytes == 5u64 && step_1.content_bytes == 10u64);
+    let step_2: |source_snapshot_rows|::AppendRowResult = |source_snapshot_rows|::append_capture_row(
         @mutable sorted_rows[..],
         2u64,
         5u64,
-        r_a_write_result.path_bytes,
+        step_1.path_bytes,
         64u64,
-        r_a_write_result.content_bytes,
+        step_1.content_bytes,
         100u64,
-        r_dir
+        dir_row
     );
-    require_true(directory_row_result.status == |source_snapshot_rows|::CANON_OK && directory_row_result.new_len == 3u64 && directory_row_result.path_bytes == 8u64
-        && directory_row_result.content_bytes == 10u64);
-    let r_b_write_result: |source_snapshot_rows|::AppendRowResult = |source_snapshot_rows|::append_capture_row(
+    expect(step_2.status == |source_snapshot_rows|::CANON_OK && step_2.new_len == 3u64 && step_2.path_bytes == 8u64 && step_2.content_bytes == 10u64);
+    let step_3: |source_snapshot_rows|::AppendRowResult = |source_snapshot_rows|::append_capture_row(
         @mutable sorted_rows[..],
         3u64,
         5u64,
-        directory_row_result.path_bytes,
+        step_2.path_bytes,
         64u64,
-        directory_row_result.content_bytes,
+        step_2.content_bytes,
         100u64,
-        r_b
+        file_b_row
     );
-    require_true(r_b_write_result.status == |source_snapshot_rows|::CANON_OK && r_b_write_result.new_len == 4u64 && r_b_write_result.path_bytes == 17u64
-        && r_b_write_result.content_bytes == 35u64);
-    let c_fast: |source_snapshot_rows|::CanonicalizeRowsResult = |source_snapshot_rows|::canonicalize_capture_rows(@pool[..], @mutable sorted_rows[..], 4u64);
-    require_true(c_fast.status == |source_snapshot_rows|::CANON_OK && c_fast.fast_path);
+    expect(step_3.status == |source_snapshot_rows|::CANON_OK && step_3.new_len == 4u64 && step_3.path_bytes == 17u64 && step_3.content_bytes == 35u64);
+    let fast_canonical: |source_snapshot_rows|::CanonicalizeRowsResult = |source_snapshot_rows|::canonicalize_capture_rows(pool, @mutable sorted_rows[..], 4u64);
+    expect(fast_canonical.status == |source_snapshot_rows|::CANON_OK && fast_canonical.fast_path);
 
     // Required-member verification: head, interior, tail, and missing.
-    require_true(|source_snapshot_rows|::contains_required_member(@pool[..], @sorted_rows[..], 4u64, p_root));
-    require_true(|source_snapshot_rows|::contains_required_member(@pool[..], @sorted_rows[..], 4u64, p_a));
-    require_true(|source_snapshot_rows|::contains_required_member(@pool[..], @sorted_rows[..], 4u64, p_dir));
-    require_true(|source_snapshot_rows|::contains_required_member(@pool[..], @sorted_rows[..], 4u64, p_b));
-    require_true(!|source_snapshot_rows|::contains_required_member(@pool[..], @sorted_rows[..], 4u64, p_z));
+    expect(|source_snapshot_rows|::contains_required_member(pool, @sorted_rows[..], 4u64, root_span));
+    expect(|source_snapshot_rows|::contains_required_member(pool, @sorted_rows[..], 4u64, file_a_span));
+    expect(|source_snapshot_rows|::contains_required_member(pool, @sorted_rows[..], 4u64, dir_span));
+    expect(|source_snapshot_rows|::contains_required_member(pool, @sorted_rows[..], 4u64, file_b_span));
+    expect(!|source_snapshot_rows|::contains_required_member(pool, @sorted_rows[..], 4u64, link_z_span));
 
     // 2. Unsorted capture sorts in place into canonical byte order.
-    mutable unsorted_rows: [|source_snapshot_rows|::SnapshotMetadataRow; 5] = [r_z, r_b, r_root, r_dir, r_a];
-    require_true(!|source_snapshot_rows|::contains_required_member(@pool[..], @unsorted_rows[..], 5u64, p_z));
-    let c_sort: |source_snapshot_rows|::CanonicalizeRowsResult = |source_snapshot_rows|::canonicalize_capture_rows(@pool[..], @mutable unsorted_rows[..], 5u64);
-    require_true(c_sort.status == |source_snapshot_rows|::CANON_OK && !c_sort.fast_path);
-    require_true(unsorted_rows[0u64].path.len == 0u64);
-    require_true(unsorted_rows[1u64].digest_tag == 101u64);
-    require_true(unsorted_rows[2u64].kind == |source_snapshot_rows|::SNAP_ROW_DIR);
-    require_true(unsorted_rows[3u64].digest_tag == 202u64);
-    require_true(unsorted_rows[4u64].digest_tag == 303u64);
-    require_true(|source_snapshot_rows|::contains_required_member(@pool[..], @unsorted_rows[..], 5u64, p_z));
+    mutable unsorted_rows: [|source_snapshot_rows|::SnapshotMetadataRow; 5] = [link_z_row, file_b_row, root_row, dir_row, file_a_row];
+    expect(!|source_snapshot_rows|::contains_required_member(pool, @unsorted_rows[..], 5u64, link_z_span));
+    let sorted_canonical: |source_snapshot_rows|::CanonicalizeRowsResult = |source_snapshot_rows|::canonicalize_capture_rows(
+        pool,
+        @mutable unsorted_rows[..],
+        5u64
+    );
+    expect(sorted_canonical.status == |source_snapshot_rows|::CANON_OK && !sorted_canonical.fast_path);
+    expect(unsorted_rows[0u64].path.len == 0u64 && unsorted_rows[1u64].digest_tag == 101u64 && unsorted_rows[2u64].kind == |source_snapshot_rows|::SNAP_ROW_DIR
+        && unsorted_rows[3u64].digest_tag == 202u64 && unsorted_rows[4u64].digest_tag == 303u64);
+    expect(|source_snapshot_rows|::contains_required_member(pool, @unsorted_rows[..], 5u64, link_z_span));
 
     // 3. Negative twin: duplicate path is rejected after canonicalization.
-    mutable dup_rows: [|source_snapshot_rows|::SnapshotMetadataRow; 4] = [r_b, r_root, r_a, r_b];
-    let c_dup: |source_snapshot_rows|::CanonicalizeRowsResult = |source_snapshot_rows|::canonicalize_capture_rows(@pool[..], @mutable dup_rows[..], 4u64);
-    require_true(c_dup.status == |source_snapshot_rows|::CANON_ERR_DUPLICATE && !c_dup.fast_path && c_dup.duplicate_index == 2u64);
+    mutable duplicate_rows: [|source_snapshot_rows|::SnapshotMetadataRow; 4] = [file_b_row, root_row, file_a_row, file_b_row];
+    let duplicate_canonical: |source_snapshot_rows|::CanonicalizeRowsResult = |source_snapshot_rows|::canonicalize_capture_rows(
+        pool,
+        @mutable duplicate_rows[..],
+        4u64
+    );
+    expect(duplicate_canonical.status == |source_snapshot_rows|::CANON_ERR_DUPLICATE && !duplicate_canonical.fast_path && duplicate_canonical.duplicate_index == 2u64);
 
     // 4. Negative twins: row-limit, path-byte ceiling, content-byte ceiling, unknown kind, and single-row OOB span rejections.
-    let e_row: |source_snapshot_rows|::AppendRowResult = |source_snapshot_rows|::append_capture_row(
-        @mutable sorted_rows[..],
-        4u64,
-        4u64,
-        17u64,
-        64u64,
-        35u64,
-        100u64,
-        r_z
-    );
-    require_true(e_row.status == |source_snapshot_rows|::CANON_ERR_ROW_LIMIT);
-    let e_path: |source_snapshot_rows|::AppendRowResult = |source_snapshot_rows|::append_capture_row(
-        @mutable sorted_rows[..],
-        4u64,
-        5u64,
-        17u64,
-        20u64,
-        35u64,
-        100u64,
-        r_z
-    );
-    require_true(e_path.status == |source_snapshot_rows|::CANON_ERR_PATH_BYTES);
-    let e_content: |source_snapshot_rows|::AppendRowResult = |source_snapshot_rows|::append_capture_row(
-        @mutable sorted_rows[..],
-        4u64,
-        5u64,
-        17u64,
-        64u64,
-        35u64,
-        39u64,
-        r_z
-    );
-    require_true(e_content.status == |source_snapshot_rows|::CANON_ERR_CONTENT_BYTES);
+    expect(|source_snapshot_rows|::append_capture_row(@mutable sorted_rows[..], 4u64, 4u64, 17u64, 64u64, 35u64, 100u64, link_z_row).status == |source_snapshot_rows|::CANON_ERR_ROW_LIMIT);
+    expect(|source_snapshot_rows|::append_capture_row(@mutable sorted_rows[..], 4u64, 5u64, 17u64, 20u64, 35u64, 100u64, link_z_row).status == |source_snapshot_rows|::CANON_ERR_PATH_BYTES);
+    expect(|source_snapshot_rows|::append_capture_row(@mutable sorted_rows[..], 4u64, 5u64, 17u64, 64u64, 35u64, 39u64, link_z_row).status == |source_snapshot_rows|::CANON_ERR_CONTENT_BYTES);
 
-    let r_bad_kind: |source_snapshot_rows|::SnapshotMetadataRow = |source_snapshot_rows|::SnapshotMetadataRow {
-        path: p_z,
-        kind: 3u8,
-        executable: false,
-        logical_byte_length: 1u64,
-        digest_tag: 0u64
-    };
-    require_true(|source_snapshot_rows|::append_capture_row(@mutable sorted_rows[..], 4u64, 5u64, 17u64, 64u64, 35u64, 100u64, r_bad_kind).status == |source_snapshot_rows|::CANON_ERR_INVALID_ROW);
-    mutable bad_single: [|source_snapshot_rows|::SnapshotMetadataRow; 1] = [r_bad_kind];
-    require_true(|source_snapshot_rows|::canonicalize_capture_rows(@pool[..], @mutable bad_single[..], 1u64).status == |source_snapshot_rows|::CANON_ERR_INVALID_ROW);
-    mutable oob_single: [|source_snapshot_rows|::SnapshotMetadataRow; 1] = [|source_snapshot_rows|::SnapshotMetadataRow { path: |namespace_and_memory_tree|::PathSpan { start: 20u64, len: 5u64 }, kind: |source_snapshot_rows|::SNAP_ROW_FILE, executable: false, logical_byte_length: 1u64, digest_tag: 0u64 }];
-    require_true(|source_snapshot_rows|::canonicalize_capture_rows(@pool[..], @mutable oob_single[..], 1u64).status == |source_snapshot_rows|::CANON_ERR_INVALID_ROW);
+    let invalid_kind_row: |source_snapshot_rows|::SnapshotMetadataRow = make_snapshot_row(link_z_span, 3u8, false, 1u64, 0u64);
+    expect(|source_snapshot_rows|::append_capture_row(@mutable sorted_rows[..], 4u64, 5u64, 17u64, 64u64, 35u64, 100u64, invalid_kind_row).status == |source_snapshot_rows|::CANON_ERR_INVALID_ROW);
+    mutable invalid_single: [|source_snapshot_rows|::SnapshotMetadataRow; 1] = [invalid_kind_row];
+    expect(|source_snapshot_rows|::canonicalize_capture_rows(pool, @mutable invalid_single[..], 1u64).status == |source_snapshot_rows|::CANON_ERR_INVALID_ROW);
+    mutable out_of_bounds_single: [|source_snapshot_rows|::SnapshotMetadataRow; 1] = [make_snapshot_row(make_path_span(20u64, 5u64), |source_snapshot_rows|::SNAP_ROW_FILE, false, 1u64, 0u64)];
+    expect(|source_snapshot_rows|::canonicalize_capture_rows(pool, @mutable out_of_bounds_single[..], 1u64).status == |source_snapshot_rows|::CANON_ERR_INVALID_ROW);
 }
 
 public machine test_required_outputs_roster()
@@ -849,78 +690,48 @@ public machine test_required_outputs_roster()
     crashes? Trap
 {
     // Pool: "dir"(0..3) + "dir-a"(3..8) + "dir.b"(8..13) + "dir/a.bin"(13..22) + "dir/z.bin"(22..31) + "dir0"(31..35) + "../bad"(35..41)
-    let pool: [u8; 41] = "dirdir-adir.bdir/a.bindir/z.bindir0../bad";
-    let p_dir: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 0u64, len: 3u64 };
-    let p_dir_a: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 3u64, len: 5u64 };
-    let p_dir_b: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 8u64, len: 5u64 };
-    let p_child_a: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 13u64, len: 9u64 };
-    let p_child_z: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 22u64, len: 9u64 };
-    let p_dir0: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 31u64, len: 4u64 };
-    let p_bad: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 35u64, len: 6u64 };
+    let pool: @[u8] = "dirdir-adir.bdir/a.bindir/z.bindir0../bad";
+    let dir_span: |namespace_and_memory_tree|::PathSpan = make_path_span(0u64, 3u64);
+    let dir_a_span: |namespace_and_memory_tree|::PathSpan = make_path_span(3u64, 5u64);
+    let dir_b_span: |namespace_and_memory_tree|::PathSpan = make_path_span(8u64, 5u64);
+    let child_a_span: |namespace_and_memory_tree|::PathSpan = make_path_span(13u64, 9u64);
+    let child_z_span: |namespace_and_memory_tree|::PathSpan = make_path_span(22u64, 9u64);
+    let dir0_span: |namespace_and_memory_tree|::PathSpan = make_path_span(31u64, 4u64);
+    let invalid_span: |namespace_and_memory_tree|::PathSpan = make_path_span(35u64, 6u64);
 
-    mutable stack: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable stack: [u64; 5];
 
     // 1. Positive twin: disjoint siblings around '-' (45), '.' (46), '/' (47), '0' (48) canonicalize cleanly.
-    mutable ok_roster: [|namespace_and_memory_tree|::PathSpan; 5] = [p_child_z, p_dir_a, p_dir0, p_child_a, p_dir_b];
-    let success_roster_canonicalize_result: |required_outputs_roster|::RosterCanonicalizeResult = |required_outputs_roster|::canonicalize_required_outputs(
-        @pool[..],
-        @mutable ok_roster[..],
-        5u64,
-        16u64,
-        @mutable stack[..]
-    );
-    require_true(success_roster_canonicalize_result.status == |required_outputs_roster|::ROSTER_OK);
-    require_true(ok_roster[0u64].start == 3u64 && ok_roster[1u64].start == 8u64 && ok_roster[2u64].start == 13u64 && ok_roster[3u64].start == 22u64
-        && ok_roster[4u64].start == 31u64);
+    mutable valid_roster: [|namespace_and_memory_tree|::PathSpan; 5] = [child_z_span, dir_a_span, dir0_span, child_a_span, dir_b_span];
+    expect(|required_outputs_roster|::canonicalize_required_outputs(pool, @mutable valid_roster[..], 5u64, 16u64, @mutable stack[..]).status == |required_outputs_roster|::ROSTER_OK);
+    expect(valid_roster[0u64].start == 3u64 && valid_roster[1u64].start == 8u64 && valid_roster[2u64].start == 13u64 && valid_roster[3u64].start == 22u64
+        && valid_roster[4u64].start == 31u64);
 
     // Binary-search settlement check (positive & negative twins).
-    let completed_full: [|namespace_and_memory_tree|::PathSpan; 5] = [p_dir_a, p_dir_b, p_child_a, p_child_z, p_dir0];
-    require_true(|required_outputs_roster|::all_required_outputs_produced(@pool[..], @ok_roster[..], 5u64, @completed_full[..], 5u64));
-    let completed_missing: [|namespace_and_memory_tree|::PathSpan; 4] = [p_dir_a, p_dir_b, p_child_a, p_dir0];
-    require_true(!|required_outputs_roster|::all_required_outputs_produced(@pool[..], @ok_roster[..], 5u64, @completed_missing[..], 4u64));
-    let completed_unsorted: [|namespace_and_memory_tree|::PathSpan; 5] = [p_dir0, p_dir_b, p_child_a, p_child_z, p_dir_a];
-    require_true(!|required_outputs_roster|::all_required_outputs_produced(@pool[..], @ok_roster[..], 5u64, @completed_unsorted[..], 5u64));
+    let completed_full: [|namespace_and_memory_tree|::PathSpan; 5] = [dir_a_span, dir_b_span, child_a_span, child_z_span, dir0_span];
+    expect(|required_outputs_roster|::all_required_outputs_produced(pool, @valid_roster[..], 5u64, @completed_full[..], 5u64));
+    let completed_missing: [|namespace_and_memory_tree|::PathSpan; 4] = [dir_a_span, dir_b_span, child_a_span, dir0_span];
+    expect(!|required_outputs_roster|::all_required_outputs_produced(pool, @valid_roster[..], 5u64, @completed_missing[..], 4u64));
+    let completed_unsorted: [|namespace_and_memory_tree|::PathSpan; 5] = [dir0_span, dir_b_span, child_a_span, child_z_span, dir_a_span];
+    expect(!|required_outputs_roster|::all_required_outputs_produced(pool, @valid_roster[..], 5u64, @completed_unsorted[..], 5u64));
 
     // 2. Negative twin: ancestor "dir" collides with "dir/a.bin" even across intervening "dir-a" and "dir.b"!
-    mutable col_roster: [|namespace_and_memory_tree|::PathSpan; 4] = [p_child_a, p_dir_a, p_dir_b, p_dir];
-    let column_result: |required_outputs_roster|::RosterCanonicalizeResult = |required_outputs_roster|::canonicalize_required_outputs(
-        @pool[..],
-        @mutable col_roster[..],
+    mutable colliding_roster: [|namespace_and_memory_tree|::PathSpan; 4] = [child_a_span, dir_a_span, dir_b_span, dir_span];
+    let collision_result: |required_outputs_roster|::RosterCanonicalizeResult = |required_outputs_roster|::canonicalize_required_outputs(
+        pool,
+        @mutable colliding_roster[..],
         4u64,
         16u64,
         @mutable stack[..]
     );
-    require_true(column_result.status == |required_outputs_roster|::ROSTER_ERR_COLLISION && column_result.collision_left == 0u64 && column_result.collision_right == 3u64);
+    expect(collision_result.status == |required_outputs_roster|::ROSTER_ERR_COLLISION && collision_result.collision_left == 0u64 && collision_result.collision_right == 3u64);
 
-    // 3. Negative twin: exact duplicate rejected.
-    mutable dup_roster: [|namespace_and_memory_tree|::PathSpan; 3] = [p_dir0, p_dir_a, p_dir0];
-    let duplicate_result: |required_outputs_roster|::RosterCanonicalizeResult = |required_outputs_roster|::canonicalize_required_outputs(
-        @pool[..],
-        @mutable dup_roster[..],
-        3u64,
-        16u64,
-        @mutable stack[..]
-    );
-    require_true(duplicate_result.status == |required_outputs_roster|::ROSTER_ERR_COLLISION);
-
-    // 4. Negative twins: non-canonical path and entry-limit overflow rejected.
-    mutable bad_roster: [|namespace_and_memory_tree|::PathSpan; 2] = [p_dir_a, p_bad];
-    let bad_result: |required_outputs_roster|::RosterCanonicalizeResult = |required_outputs_roster|::canonicalize_required_outputs(
-        @pool[..],
-        @mutable bad_roster[..],
-        2u64,
-        16u64,
-        @mutable stack[..]
-    );
-    require_true(bad_result.status == |required_outputs_roster|::ROSTER_ERR_INVALID_PATH);
-    let limit_result: |required_outputs_roster|::RosterCanonicalizeResult = |required_outputs_roster|::canonicalize_required_outputs(
-        @pool[..],
-        @mutable ok_roster[..],
-        5u64,
-        4u64,
-        @mutable stack[..]
-    );
-    require_true(limit_result.status == |required_outputs_roster|::ROSTER_ERR_LIMIT);
+    // 3. Negative twins: exact duplicate, non-canonical path, and entry-limit overflow rejected.
+    mutable duplicate_roster: [|namespace_and_memory_tree|::PathSpan; 3] = [dir0_span, dir_a_span, dir0_span];
+    expect(|required_outputs_roster|::canonicalize_required_outputs(pool, @mutable duplicate_roster[..], 3u64, 16u64, @mutable stack[..]).status == |required_outputs_roster|::ROSTER_ERR_COLLISION);
+    mutable invalid_roster: [|namespace_and_memory_tree|::PathSpan; 2] = [dir_a_span, invalid_span];
+    expect(|required_outputs_roster|::canonicalize_required_outputs(pool, @mutable invalid_roster[..], 2u64, 16u64, @mutable stack[..]).status == |required_outputs_roster|::ROSTER_ERR_INVALID_PATH);
+    expect(|required_outputs_roster|::canonicalize_required_outputs(pool, @mutable valid_roster[..], 5u64, 4u64, @mutable stack[..]).status == |required_outputs_roster|::ROSTER_ERR_LIMIT);
 }
 
 public machine test_memfs_create_dir_and_tail_fastpaths()
@@ -928,125 +739,41 @@ public machine test_memfs_create_dir_and_tail_fastpaths()
     crashes? Trap
 {
     // Pool: "a/one.txt"(0..9) + "b/two.txt"(9..18) + "a/alpha.txt"(18..29) + "c/sub"(29..34) + "a/one.txt/sub"(34..47)
-    let pool: [u8; 47] = "a/one.txtb/two.txta/alpha.txtc/suba/one.txt/sub";
-    let p_a_one: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 0u64, len: 9u64 };
-    let p_b_two: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 9u64, len: 9u64 };
-    let p_a_alpha: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 18u64, len: 11u64 };
-    let p_c_sub: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 29u64, len: 5u64 };
-    let p_under_file: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 34u64, len: 13u64 };
+    let pool: @[u8] = "a/one.txtb/two.txta/alpha.txtc/suba/one.txt/sub";
+    let a_one_span: |namespace_and_memory_tree|::PathSpan = make_path_span(0u64, 9u64);
+    let b_two_span: |namespace_and_memory_tree|::PathSpan = make_path_span(9u64, 9u64);
+    let a_alpha_span: |namespace_and_memory_tree|::PathSpan = make_path_span(18u64, 11u64);
+    let c_sub_span: |namespace_and_memory_tree|::PathSpan = make_path_span(29u64, 5u64);
+    let under_file_span: |namespace_and_memory_tree|::PathSpan = make_path_span(34u64, 13u64);
 
-    let empty_span: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 0u64, len: 0u64 };
-    let empty_file: |namespace_and_memory_tree|::MemFileEntry = |namespace_and_memory_tree|::MemFileEntry { path: empty_span, content_id: 0u32 };
-    mutable files: [|namespace_and_memory_tree|::MemFileEntry; 4] = [empty_file, empty_file, empty_file, empty_file];
-    mutable dirs: [|namespace_and_memory_tree|::PathSpan; 4] = [empty_span, empty_span, empty_span, empty_span];
+    mutable memory_fs: MemoryFsFixture4;
 
-    // 1. Ascending-tail writes and tail overwrite.
-    let memory_filesystem_result: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_write_file(
-        @pool[..],
-        @mutable files[..],
-        0u64,
-        @mutable dirs[..],
-        0u64,
-        p_a_one,
-        10u32
-    );
-    require_true(memory_filesystem_result.status == |namespace_and_memory_tree|::MEMFS_OK && memory_filesystem_result.new_files == 1u64 && memory_filesystem_result.new_dirs == 1u64);
-    let memory_filesystem_result_2: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_write_file(
-        @pool[..],
-        @mutable files[..],
-        1u64,
-        @mutable dirs[..],
-        1u64,
-        p_b_two,
-        20u32
-    );
-    require_true(memory_filesystem_result_2.status == |namespace_and_memory_tree|::MEMFS_OK && memory_filesystem_result_2.new_files == 2u64 && memory_filesystem_result_2.new_dirs == 2u64);
-    let memory_filesystem_result_3: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_write_file(
-        @pool[..],
-        @mutable files[..],
-        2u64,
-        @mutable dirs[..],
-        2u64,
-        p_b_two,
-        25u32
-    );
-    require_true(memory_filesystem_result_3.status == |namespace_and_memory_tree|::MEMFS_OK && memory_filesystem_result_3.new_files == 2u64 && memory_filesystem_result_3.new_dirs == 2u64);
-    // Out-of-order middle/front insert.
-    let memory_filesystem_result_4: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_write_file(
-        @pool[..],
-        @mutable files[..],
-        2u64,
-        @mutable dirs[..],
-        2u64,
-        p_a_alpha,
-        5u32
-    );
-    require_true(memory_filesystem_result_4.status == |namespace_and_memory_tree|::MEMFS_OK && memory_filesystem_result_4.new_files == 3u64 && memory_filesystem_result_4.new_dirs == 2u64);
+    // 1. Ascending-tail writes, tail overwrite, and out-of-order front insert.
+    expect(write_memory_file(@mutable memory_fs, pool, a_one_span, 10u32).status == |namespace_and_memory_tree|::MEMFS_OK && memory_fs.file_count == 1u64
+        && memory_fs.directory_count == 1u64);
+    expect(write_memory_file(@mutable memory_fs, pool, b_two_span, 20u32).status == |namespace_and_memory_tree|::MEMFS_OK && memory_fs.file_count == 2u64
+        && memory_fs.directory_count == 2u64);
+    expect(write_memory_file(@mutable memory_fs, pool, b_two_span, 25u32).status == |namespace_and_memory_tree|::MEMFS_OK && memory_fs.file_count == 2u64
+        && memory_fs.directory_count == 2u64);
+    expect(write_memory_file(@mutable memory_fs, pool, a_alpha_span, 5u32).status == |namespace_and_memory_tree|::MEMFS_OK && memory_fs.file_count == 3u64
+        && memory_fs.directory_count == 2u64);
 
-    let r_alpha: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_read_file(
-        @pool[..],
-        @files[..],
-        3u64,
-        @dirs[..],
-        2u64,
-        p_a_alpha
-    );
-    require_true(r_alpha.status == |namespace_and_memory_tree|::MEMFS_OK && r_alpha.content_id == 5u32);
-    let r_two: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_read_file(@pool[..], @files[..], 3u64, @dirs[..], 2u64, p_b_two);
-    require_true(r_two.status == |namespace_and_memory_tree|::MEMFS_OK && r_two.content_id == 25u32);
+    let read_alpha: |namespace_and_memory_tree|::MemFsResult = read_memory_file(@memory_fs, pool, a_alpha_span);
+    expect(read_alpha.status == |namespace_and_memory_tree|::MEMFS_OK && read_alpha.content_id == 5u32);
+    let read_two: |namespace_and_memory_tree|::MemFsResult = read_memory_file(@memory_fs, pool, b_two_span);
+    expect(read_two.status == |namespace_and_memory_tree|::MEMFS_OK && read_two.content_id == 25u32);
 
     // 2. Positive twin: create_dir inserts in ascending tail and is idempotent on repeat.
-    let memory_filesystem_result_5: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_create_dir(
-        @pool[..],
-        @files[..],
-        3u64,
-        @mutable dirs[..],
-        2u64,
-        p_c_sub
-    );
-    require_true(memory_filesystem_result_5.status == |namespace_and_memory_tree|::MEMFS_OK && memory_filesystem_result_5.new_dirs == 3u64);
-    let memory_filesystem_result_6: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_create_dir(
-        @pool[..],
-        @files[..],
-        3u64,
-        @mutable dirs[..],
-        3u64,
-        p_c_sub
-    );
-    require_true(memory_filesystem_result_6.status == |namespace_and_memory_tree|::MEMFS_OK && memory_filesystem_result_6.new_dirs == 3u64);
-    let r_dir: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_read_file(@pool[..], @files[..], 3u64, @dirs[..], 3u64, p_c_sub);
-    require_true(r_dir.status == |namespace_and_memory_tree|::MEMFS_ERR_IS_A_DIR);
+    expect(create_memory_directory(@mutable memory_fs, pool, c_sub_span).status == |namespace_and_memory_tree|::MEMFS_OK && memory_fs.directory_count == 3u64);
+    expect(create_memory_directory(@mutable memory_fs, pool, c_sub_span).status == |namespace_and_memory_tree|::MEMFS_OK && memory_fs.directory_count == 3u64);
+    expect(read_memory_file(@memory_fs, pool, c_sub_span).status == |namespace_and_memory_tree|::MEMFS_ERR_IS_A_DIR);
 
     // 3. Negative twins: create_dir rejects existing file and file ancestor, and missing/interior file reads agree.
-    let r_mid: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_read_file(@pool[..], @files[..], 3u64, @dirs[..], 3u64, p_a_one);
-    require_true(r_mid.status == |namespace_and_memory_tree|::MEMFS_OK && r_mid.content_id == 10u32);
-    let r_miss: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_read_file(
-        @pool[..],
-        @files[..],
-        3u64,
-        @dirs[..],
-        3u64,
-        p_under_file
-    );
-    require_true(r_miss.status == |namespace_and_memory_tree|::MEMFS_ERR_NOT_FOUND);
-    let d_exists: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_create_dir(
-        @pool[..],
-        @files[..],
-        3u64,
-        @mutable dirs[..],
-        3u64,
-        p_a_one
-    );
-    require_true(d_exists.status == |namespace_and_memory_tree|::MEMFS_ERR_ALREADY_EXISTS);
-    let d_ancestor: |namespace_and_memory_tree|::MemFsResult = |namespace_and_memory_tree|::memfs_create_dir(
-        @pool[..],
-        @files[..],
-        3u64,
-        @mutable dirs[..],
-        3u64,
-        p_under_file
-    );
-    require_true(d_ancestor.status == |namespace_and_memory_tree|::MEMFS_ERR_FILE_ANCESTOR);
+    let read_middle: |namespace_and_memory_tree|::MemFsResult = read_memory_file(@memory_fs, pool, a_one_span);
+    expect(read_middle.status == |namespace_and_memory_tree|::MEMFS_OK && read_middle.content_id == 10u32);
+    expect(read_memory_file(@memory_fs, pool, under_file_span).status == |namespace_and_memory_tree|::MEMFS_ERR_NOT_FOUND);
+    expect(create_memory_directory(@mutable memory_fs, pool, a_one_span).status == |namespace_and_memory_tree|::MEMFS_ERR_ALREADY_EXISTS);
+    expect(create_memory_directory(@mutable memory_fs, pool, under_file_span).status == |namespace_and_memory_tree|::MEMFS_ERR_FILE_ANCESTOR);
 }
 
 public machine test_toolchain_tree_identity()
@@ -1055,61 +782,47 @@ public machine test_toolchain_tree_identity()
 {
     // BLAKE3 over the Rust source-tree-v4 framing, including the domain NUL,
     // 0555 directory mode, two binary octets and the installed catalog.
-    let paths: [u8; 16] = "aa/bpackages.tsv";
+    let paths: @[u8] = "aa/bpackages.tsv";
     let payloads: [u8; 6] = [0u8, 255u8, 97u8, 9u8, 97u8, 10u8];
-    let directory: |staged_output_tree|::TreeEntryRef = |staged_output_tree|::TreeEntryRef {
-        path_start: 0,
-        path_len: 1,
-        kind: |staged_output_tree|::ENTRY_DIRECTORY,
-        ..
-    };
-    let binary: |staged_output_tree|::TreeEntryRef = |staged_output_tree|::TreeEntryRef {
-        path_start: 1,
-        path_len: 3,
-        kind: |staged_output_tree|::ENTRY_FILE,
-        executable: true,
-        payload_start: 0,
-        payload_len: 2
-    };
-    let catalog: |staged_output_tree|::TreeEntryRef = |staged_output_tree|::TreeEntryRef {
-        path_start: 4,
-        path_len: 12,
-        kind: |staged_output_tree|::ENTRY_FILE,
-        payload_start: 2,
-        payload_len: 4,
-        ..
-    };
+    let directory: |staged_output_tree|::TreeEntryRef = make_directory_entry(0u64, 1u64);
+    let binary: |staged_output_tree|::TreeEntryRef = make_file_entry(1u64, 3u64, true, 0u64, 2u64);
+    let catalog: |staged_output_tree|::TreeEntryRef = make_file_entry(4u64, 12u64, false, 2u64, 4u64);
     mutable entries: [|staged_output_tree|::TreeEntryRef; 3] = [directory, binary, catalog];
     let expected: [u8; 32] = [
-        173, 153, 210, 190, 132, 218, 39, 174, 44, 215, 86, 184, 165, 88, 213, 226, 196, 65, 26, 53, 101, 143, 83, 238, 235, 62, 59, 99, 70, 33, 51, 79
+        173u8, 153u8, 210u8, 190u8, 132u8, 218u8, 39u8, 174u8, 44u8, 215u8, 86u8, 184u8, 165u8, 88u8, 213u8, 226u8, 196u8, 65u8, 26u8, 53u8, 101u8, 143u8, 83u8,
+        238u8, 235u8, 62u8, 59u8, 99u8, 70u8, 33u8, 51u8, 79u8
     ];
-    let original: |captured_source|::ToolchainTreeIdentity = |captured_source|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..]);
-    require_true(original.ok && digests_equal(@original.digest, @expected));
-    entries[1].executable = false;
-    let plain: |captured_source|::ToolchainTreeIdentity = |captured_source|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..]);
-    require_true(plain.ok && !digests_equal(@plain.digest, @expected));
-    entries[1] = binary;
+
+    let original: |captured_source|::ToolchainTreeIdentity = |captured_source|::toolchain_tree_identity(@entries[..], paths, @payloads[..]);
+    expect(original.ok && digests_equal(@original.digest, @expected));
+
+    entries[1u64].executable = false;
+    let plain: |captured_source|::ToolchainTreeIdentity = |captured_source|::toolchain_tree_identity(@entries[..], paths, @payloads[..]);
+    expect(plain.ok && !digests_equal(@plain.digest, @expected));
+    entries[1u64] = binary;
+
     let changed_catalog: [u8; 6] = [0u8, 255u8, 97u8, 9u8, 98u8, 10u8];
-    let changed: |captured_source|::ToolchainTreeIdentity = |captured_source|::toolchain_tree_identity(@entries[..], @paths[..], @changed_catalog[..]);
-    require_true(changed.ok && !digests_equal(@changed.digest, @expected));
-    require_true(!|captured_source|::toolchain_tree_identity(@entries[1..], @paths[..], @payloads[..]).ok);
-    require_true(!|captured_source|::toolchain_tree_identity(@entries[..], @paths[..15], @payloads[..]).ok);
-    require_true(!|captured_source|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..5]).ok);
-    let bad_path: [u8; 16] = "aa/.packages.tsv";
-    require_true(!|captured_source|::toolchain_tree_identity(@entries[..], @bad_path[..], @payloads[..]).ok);
-    entries[0].kind = |staged_output_tree|::ENTRY_FILE;
-    require_true(!|captured_source|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..]).ok);
-    entries[0] = directory;
-    entries[0].payload_len = 1;
-    require_true(!|captured_source|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..]).ok);
-    entries[0] = directory;
-    entries[2] = binary;
-    require_true(!|captured_source|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..]).ok);
-    entries[2] = directory;
-    require_true(!|captured_source|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..]).ok);
-    entries[2] = catalog;
-    entries[1].kind = |staged_output_tree|::ENTRY_SYMLINK;
-    require_true(!|captured_source|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..]).ok);
+    let changed: |captured_source|::ToolchainTreeIdentity = |captured_source|::toolchain_tree_identity(@entries[..], paths, @changed_catalog[..]);
+    expect(changed.ok && !digests_equal(@changed.digest, @expected));
+
+    expect(!|captured_source|::toolchain_tree_identity(@entries[1..], paths, @payloads[..]).ok);
+    expect(!|captured_source|::toolchain_tree_identity(@entries[..], @paths[..15], @payloads[..]).ok);
+    expect(!|captured_source|::toolchain_tree_identity(@entries[..], paths, @payloads[..5]).ok);
+    expect(!|captured_source|::toolchain_tree_identity(@entries[..], "aa/.packages.tsv", @payloads[..]).ok);
+
+    entries[0u64].kind = |staged_output_tree|::ENTRY_FILE;
+    expect(!|captured_source|::toolchain_tree_identity(@entries[..], paths, @payloads[..]).ok);
+    entries[0u64] = directory;
+    entries[0u64].payload_len = 1u64;
+    expect(!|captured_source|::toolchain_tree_identity(@entries[..], paths, @payloads[..]).ok);
+    entries[0u64] = directory;
+    entries[2u64] = binary;
+    expect(!|captured_source|::toolchain_tree_identity(@entries[..], paths, @payloads[..]).ok);
+    entries[2u64] = directory;
+    expect(!|captured_source|::toolchain_tree_identity(@entries[..], paths, @payloads[..]).ok);
+    entries[2u64] = catalog;
+    entries[1u64].kind = |staged_output_tree|::ENTRY_SYMLINK;
+    expect(!|captured_source|::toolchain_tree_identity(@entries[..], paths, @payloads[..]).ok);
 }
 
 public machine test_wired_all_trees_entrypoints()
@@ -1117,50 +830,42 @@ public machine test_wired_all_trees_entrypoints()
     crashes? Trap
 {
     // 1. captured_source.omg
-    require_true(|trees|::trees_snapshot_path_is_canonical("src/main.omg", false));
-    require_true(!|trees|::trees_snapshot_path_is_canonical("", false));
-    require_true(|trees|::trees_snapshot_path_is_canonical("", true));
+    expect(|trees|::trees_snapshot_path_is_canonical("src/main.omg", false));
+    expect(!|trees|::trees_snapshot_path_is_canonical("", false));
+    expect(|trees|::trees_snapshot_path_is_canonical("", true));
 
     // 2. namespace_and_memory_tree.omg (positive root dir + fail-closed duplicate)
-    let pool: [u8; 3] = "src";
-    let span: |namespace_and_memory_tree|::PathSpan = |namespace_and_memory_tree|::PathSpan { start: 0u64, len: 3u64 };
+    let pool: @[u8] = "src";
+    let span: |namespace_and_memory_tree|::PathSpan = make_path_span(0u64, 3u64);
     mutable rows: [|namespace_and_memory_tree|::NamespaceEntry; 2];
-    let trees_admit_namespace_entry_result: |namespace_and_memory_tree|::NamespaceInsertResult = |trees|::trees_admit_namespace_entry(
-        @pool[..],
+    let first_admit: |namespace_and_memory_tree|::NamespaceInsertResult = |trees|::trees_admit_namespace_entry(
+        pool,
         @mutable rows[..],
         0u64,
         span,
         |namespace_and_memory_tree|::NS_KIND_DIR
     );
-    require_true(trees_admit_namespace_entry_result.status == |namespace_and_memory_tree|::NS_OK && trees_admit_namespace_entry_result.new_len == 1u64);
-    let namespace_insert_result: |namespace_and_memory_tree|::NamespaceInsertResult = |trees|::trees_admit_namespace_entry(
-        @pool[..],
-        @mutable rows[..],
-        1u64,
-        span,
-        |namespace_and_memory_tree|::NS_KIND_DIR
-    );
-    require_true(namespace_insert_result.status == |namespace_and_memory_tree|::NS_ERR_DUPLICATE);
+    expect(first_admit.status == |namespace_and_memory_tree|::NS_OK && first_admit.new_len == 1u64);
+    expect(|trees|::trees_admit_namespace_entry(pool, @mutable rows[..], 1u64, span, |namespace_and_memory_tree|::NS_KIND_DIR).status == |namespace_and_memory_tree|::NS_ERR_DUPLICATE);
 
     // 3. portable_paths.omg
-    require_true(|trees|::trees_validate_canonical_relative_path("a/b.omg") == |portable_paths|::PATH_OK);
-    require_true(|trees|::trees_validate_canonical_relative_path("../escape") != |portable_paths|::PATH_OK);
+    expect(|trees|::trees_validate_canonical_relative_path("a/b.omg") == |portable_paths|::PATH_OK);
+    expect(|trees|::trees_validate_canonical_relative_path("../escape") != |portable_paths|::PATH_OK);
 
     // 4. required_outputs_roster.omg
-    let reqs: [|namespace_and_memory_tree|::PathSpan; 1] = [span];
+    let required_spans: [|namespace_and_memory_tree|::PathSpan; 1] = [span];
     let empty_spans: [|namespace_and_memory_tree|::PathSpan; 0] = [];
-    require_true(|trees|::trees_all_required_outputs_produced(@pool[..], @reqs[..], 1u64, @reqs[..], 1u64));
-    require_true(!|trees|::trees_all_required_outputs_produced(@pool[..], @reqs[..], 1u64, @empty_spans[..], 0u64));
+    expect(|trees|::trees_all_required_outputs_produced(pool, @required_spans[..], 1u64, @required_spans[..], 1u64));
+    expect(!|trees|::trees_all_required_outputs_produced(pool, @required_spans[..], 1u64, @empty_spans[..], 0u64));
 
     // 5. source_snapshot_rows.omg (positive within ceiling vs fail-closed over ceiling)
-    let c_ok: |source_snapshot_rows|::CeilingChargeResult = |trees|::trees_charge_capture_path_bytes(10u64, 5u64, 20u64);
-    let c_over: |source_snapshot_rows|::CeilingChargeResult = |trees|::trees_charge_capture_path_bytes(18u64, 5u64, 20u64);
-    require_true(c_ok.ok && c_ok.total == 15u64);
-    require_true(!c_over.ok);
+    let charge_ok: |source_snapshot_rows|::CeilingChargeResult = |trees|::trees_charge_capture_path_bytes(10u64, 5u64, 20u64);
+    expect(charge_ok.ok && charge_ok.total == 15u64);
+    expect(!|trees|::trees_charge_capture_path_bytes(18u64, 5u64, 20u64).ok);
 
     // 6. staged_output_tree.omg
-    let zc: |staged_output_tree|::BuildStagedOutputTreeCommitment = |trees|::trees_zero_commitment();
-    require_true(zc.digest[0u64] == 0u8 && zc.digest[31u64] == 0u8 && zc.entry_count == 0u64);
+    let zero_commitment: |staged_output_tree|::BuildStagedOutputTreeCommitment = |trees|::trees_zero_commitment();
+    expect(zero_commitment.digest[0u64] == 0u8 && zero_commitment.digest[31u64] == 0u8 && zero_commitment.entry_count == 0u64);
 }
 
 machine poison_slot_scratch(
@@ -1196,63 +901,48 @@ machine build_multi_dir_tree_loop(
             let base_path: u64 = directory_index * 122u64;
             paths[base_path] = 100u8; // 'd'
             paths[base_path + 1u64] = (48u64 + directory_index) as u8;
-            entries[base_entry] = |staged_output_tree|::TreeEntryRef {
-                path_start: base_path,
-                path_len: 2u64,
-                kind: |staged_output_tree|::ENTRY_DIRECTORY,
-                executable: false,
-                payload_start: 0u64,
-                payload_len: 0u64
-            };
-            fill_dir_files(paths, payloads, entries, directory_index, base_entry, base_path + 2u64, 0u64);
+            entries[base_entry] = make_directory_entry(base_path, 2u64);
+            fill_directory_files(paths, payloads, entries, directory_index, base_entry, base_path + 2u64, 0u64);
             build_multi_dir_tree_loop(paths, payloads, entries, directory_index + 1u64)
         }
     };
 
-    machine fill_dir_files(
+    machine fill_directory_files(
         paths: @mutable [u8],
         payloads: @mutable [u8],
         entries: @mutable [|staged_output_tree|::TreeEntryRef],
-        d_idx: u64,
+        directory_index: u64,
         base_entry: u64,
         file_path_base: u64,
-        f_idx: u64
+        file_index: u64
     )
         requires paths.length == 488u64 && payloads.length == 160u64 && entries.length == 64u64
-        requires d_idx < 4u64 && base_entry == d_idx * 16u64 && file_path_base == d_idx * 122u64 + 2u64 && f_idx <= 15u64
-        terminates by 15u64 - f_idx
+        requires directory_index < 4u64 && base_entry == directory_index * 16u64 && file_path_base == directory_index * 122u64 + 2u64 && file_index <= 15u64
+        terminates by 15u64 - file_index
     {
-        match f_idx < 15u64 {
+        match file_index < 15u64 {
             false -> {},
             true -> {
-                let p_off: u64 = file_path_base + f_idx * 8u64;
-                paths[p_off] = 100u8; // 'd'
-                paths[p_off + 1u64] = (48u64 + d_idx) as u8;
-                paths[p_off + 2u64] = 47u8; // '/'
-                paths[p_off + 3u64] = 102u8; // 'f'
-                paths[p_off + 4u64] = 95u8; // '_'
-                paths[p_off + 5u64] = (48u64 + (f_idx / 10u64)) as u8;
-                paths[p_off + 6u64] = (48u64 + (f_idx % 10u64)) as u8;
-                paths[p_off + 7u64] = 97u8; // 'a'
+                let path_offset: u64 = file_path_base + file_index * 8u64;
+                paths[path_offset] = 100u8; // 'd'
+                paths[path_offset + 1u64] = (48u64 + directory_index) as u8;
+                paths[path_offset + 2u64] = 47u8; // '/'
+                paths[path_offset + 3u64] = 102u8; // 'f'
+                paths[path_offset + 4u64] = 95u8; // '_'
+                paths[path_offset + 5u64] = (48u64 + (file_index / 10u64)) as u8;
+                paths[path_offset + 6u64] = (48u64 + (file_index % 10u64)) as u8;
+                paths[path_offset + 7u64] = 97u8; // 'a'
 
                 // 40 distinct 4-byte payloads (0..39); remaining 20 files duplicate earlier payloads (global_file % 40).
-                let global_file: u64 = d_idx * 15u64 + f_idx;
-                let payload_id: u64 = global_file % 40u64;
-                let pl_off: u64 = payload_id * 4u64;
-                payloads[pl_off] = (payload_id & 255u64) as u8;
-                payloads[pl_off + 1u64] = ((payload_id * 7u64 + 3u64) & 255u64) as u8;
-                payloads[pl_off + 2u64] = ((payload_id * 13u64 + 11u64) & 255u64) as u8;
-                payloads[pl_off + 3u64] = 90u8;
+                let payload_id: u64 = (directory_index * 15u64 + file_index) % 40u64;
+                let payload_offset: u64 = payload_id * 4u64;
+                payloads[payload_offset] = (payload_id & 255u64) as u8;
+                payloads[payload_offset + 1u64] = ((payload_id * 7u64 + 3u64) & 255u64) as u8;
+                payloads[payload_offset + 2u64] = ((payload_id * 13u64 + 11u64) & 255u64) as u8;
+                payloads[payload_offset + 3u64] = 90u8;
 
-                entries[base_entry + 1u64 + f_idx] = |staged_output_tree|::TreeEntryRef {
-                    path_start: p_off,
-                    path_len: 8u64,
-                    kind: |staged_output_tree|::ENTRY_FILE,
-                    executable: (f_idx % 3u64) == 0u64,
-                    payload_start: pl_off,
-                    payload_len: 4u64
-                };
-                fill_dir_files(paths, payloads, entries, d_idx, base_entry, file_path_base, f_idx + 1u64)
+                entries[base_entry + 1u64 + file_index] = make_file_entry(path_offset, 8u64, (file_index % 3u64) == 0u64, payload_offset, 4u64);
+                fill_directory_files(paths, payloads, entries, directory_index, base_entry, file_path_base, file_index + 1u64)
             }
         };
     }
@@ -1268,7 +958,7 @@ public machine test_staged_output_tree_indexed_commitment_and_prefix_lookup()
     build_multi_dir_tree_loop(@mutable paths[..], @mutable payloads[..], @mutable entries[..], 0u64);
 
     mutable scratch_digests: [[u8; 32]; 64];
-    mutable scratch_lens: [u64; 64];
+    mutable scratch_lengths: [u64; 64];
     mutable prime_slots: [u64; 67];
     poison_slot_scratch(@mutable prime_slots[..], 0u64);
 
@@ -1278,22 +968,23 @@ public machine test_staged_output_tree_indexed_commitment_and_prefix_lookup()
         @paths[..],
         @payloads[..],
         @mutable scratch_digests[..],
-        @mutable scratch_lens[..]
+        @mutable scratch_lengths[..]
     );
-    let index_result: |staged_output_tree|::CommitmentResult = |trees|::trees_checked_retained_commitment_indexed(
+    let indexed_result: |staged_output_tree|::CommitmentResult = |trees|::trees_checked_retained_commitment_indexed(
         @entries[..],
         @paths[..],
         @payloads[..],
         @mutable scratch_digests[..],
-        @mutable scratch_lens[..],
+        @mutable scratch_lengths[..],
         @mutable prime_slots[..]
     );
-    require_true(base_result.ok && base_result.status == |staged_output_tree|::TREE_OK);
-    require_true(index_result.ok && index_result.status == |staged_output_tree|::TREE_OK);
-    require_true(index_result.commitment.entry_count == 64u64);
+    expect(base_result.ok && base_result.status == |staged_output_tree|::TREE_OK);
+    expect(indexed_result.ok && indexed_result.status == |staged_output_tree|::TREE_OK && indexed_result.commitment.entry_count == 64u64);
     // 40 distinct 4-byte payloads = 160 unique bytes (20 duplicate files deduplicated).
-    require_true(base_result.commitment.file_bytes == 160u64 && index_result.commitment.file_bytes == 160u64);
-    require_true(digests_equal(@base_result.commitment.digest, @index_result.commitment.digest));
+    expect(base_result.commitment.file_bytes == 160u64 && indexed_result.commitment.file_bytes == 160u64 && digests_equal(
+        @base_result.commitment.digest,
+        @indexed_result.commitment.digest
+    ));
 
     // 2. Dirty-buffer reuse with exact-size 64-slot table (entries.length == scratch_slots.length).
     let exact_result: |staged_output_tree|::CommitmentResult = |trees|::trees_checked_retained_commitment_indexed(
@@ -1301,20 +992,17 @@ public machine test_staged_output_tree_indexed_commitment_and_prefix_lookup()
         @paths[..],
         @payloads[..],
         @mutable scratch_digests[..],
-        @mutable scratch_lens[..],
+        @mutable scratch_lengths[..],
         @mutable prime_slots[0u64..64u64]
     );
-    require_true(exact_result.ok && exact_result.commitment.file_bytes == 160u64 && digests_equal(
-        @base_result.commitment.digest,
-        @exact_result.commitment.digest
-    ));
+    expect(exact_result.ok && exact_result.commitment.file_bytes == 160u64 && digests_equal(@base_result.commitment.digest, @exact_result.commitment.digest));
 
     // 3. Wired lookup_entry positive and fail-closed unsorted negative twin.
-    let found_dir: |staged_output_tree|::LookupResult = |trees|::trees_lookup_entry(@entries[..], @paths[..], "d2");
-    require_true(found_dir.found && found_dir.index == 32u64);
+    let found_directory: |staged_output_tree|::LookupResult = |trees|::trees_lookup_entry(@entries[..], @paths[..], "d2");
+    expect(found_directory.found && found_directory.index == 32u64);
     let found_file: |staged_output_tree|::LookupResult = |trees|::trees_lookup_entry(@entries[..], @paths[..], "d3/f_14a");
-    require_true(found_file.found && found_file.index == 63u64);
-    require_true(!|trees|::trees_lookup_entry(@entries[..], @paths[..], "d3/f_99a").found);
+    expect(found_file.found && found_file.index == 63u64);
+    expect(!|trees|::trees_lookup_entry(@entries[..], @paths[..], "d3/f_99a").found);
 
     // 4. Negative twins: undersized scratch_slots and missing directory parent fail closed.
     let short_slots: |staged_output_tree|::CommitmentResult = |trees|::trees_checked_retained_commitment_indexed(
@@ -1322,28 +1010,21 @@ public machine test_staged_output_tree_indexed_commitment_and_prefix_lookup()
         @paths[..],
         @payloads[..],
         @mutable scratch_digests[..],
-        @mutable scratch_lens[..],
+        @mutable scratch_lengths[..],
         @mutable prime_slots[0u64..63u64]
     );
-    require_true(!short_slots.ok && short_slots.status == |staged_output_tree|::TREE_SCRATCH_TOO_SMALL);
+    expect(!short_slots.ok && short_slots.status == |staged_output_tree|::TREE_SCRATCH_TOO_SMALL);
 
     // Corrupt directory entry `d2` (index 32) into a file -> child `d2/f_00a` has no directory parent.
-    let saved_d2: |staged_output_tree|::TreeEntryRef = entries[32u64];
-    entries[32u64] = |staged_output_tree|::TreeEntryRef {
-        path_start: saved_d2.path_start,
-        path_len: saved_d2.path_len,
-        kind: |staged_output_tree|::ENTRY_FILE,
-        executable: false,
-        payload_start: 0u64,
-        payload_len: 4u64
-    };
-    let bad_parent: |staged_output_tree|::CommitmentResult = |trees|::trees_checked_retained_commitment_indexed(
+    let saved_directory: |staged_output_tree|::TreeEntryRef = entries[32u64];
+    entries[32u64] = make_file_entry(saved_directory.path_start, saved_directory.path_len, false, 0u64, 4u64);
+    let missing_parent: |staged_output_tree|::CommitmentResult = |trees|::trees_checked_retained_commitment_indexed(
         @entries[..],
         @paths[..],
         @payloads[..],
         @mutable scratch_digests[..],
-        @mutable scratch_lens[..],
+        @mutable scratch_lengths[..],
         @mutable prime_slots[..]
     );
-    require_true(!bad_parent.ok && bad_parent.status == |staged_output_tree|::TREE_MISSING_DIRECTORY_PARENT);
+    expect(!missing_parent.ok && missing_parent.status == |staged_output_tree|::TREE_MISSING_DIRECTORY_PARENT);
 }

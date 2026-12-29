@@ -6,14 +6,14 @@ use {compiler_foundation}/semantic-records/source/dependency_reach.omg as reach;
 use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as contracts;
 use {build_planning_product}/checked_product.omg as checked;
-use {backend_target}/target_profile.omg as target_prof;
-use {build_inputs}/dependency_graph.omg as dep_graph;
-use {build_inputs_declarations_and_library}/build_declarations.omg as build_decls;
-use {compiler_build_settings}/normalized_settings.omg as settings_norm;
-use {compiler_build_settings}/optimization_requests.omg as settings_opt;
-use {compiler_foundation}/optimization-selections/catalog.omg as opt_catalog;
+use {backend_target}/target_profile.omg;
+use {build_inputs}/dependency_graph.omg;
+use {build_inputs_declarations_and_library}/build_declarations.omg;
+use {compiler_build_settings}/normalized_settings.omg as settings_normalized;
+use {compiler_build_settings}/optimization_requests.omg as settings_optimization;
+use {compiler_foundation}/optimization-selections/catalog.omg as optimization_catalog;
 use {compiler_foundation}/optimization-selections/selections.omg;
-use {wire}/hashes/digest_encoder.omg as digest_enc;
+use {wire}/hashes/digest_encoder.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public data TestBuffers [linear] {
@@ -31,18 +31,18 @@ public machine with_planner_buffers<const Test: TestFunction>()
         |planner|::DynamicManifestBuffersOutcome::Failed -> {
             crash Trap;
         },
-        |planner|::DynamicManifestBuffersOutcome::Ok { buffers as mb } ->
+        |planner|::DynamicManifestBuffersOutcome::Ok { buffers as manifest_buffers } ->
             match |planner|::allocate_dynamic_plan_buffers() {
                 |planner|::DynamicPlanBuffersOutcome::Failed -> {
-                    |planner|::release_dynamic_manifest_buffers(move mb);
+                    |planner|::release_dynamic_manifest_buffers(move manifest_buffers);
                     crash Trap;
                 },
-                |planner|::DynamicPlanBuffersOutcome::Ok { buffers as pb } -> {
-                    mutable tb: TestBuffers = TestBuffers { manifest: move mb, plan: move pb };
-                    Test(@mutable tb);
-                    let { manifest as rm, plan as rp } = move tb;
-                    |planner|::release_dynamic_manifest_buffers(move rm);
-                    |planner|::release_dynamic_plan_buffers(move rp);
+                |planner|::DynamicPlanBuffersOutcome::Ok { buffers as plan_buffers } -> {
+                    mutable buffers: TestBuffers = TestBuffers { manifest: move manifest_buffers, plan: move plan_buffers };
+                    Test(@mutable buffers);
+                    let { manifest as released_manifest, plan as released_plan } = move buffers;
+                    |planner|::release_dynamic_manifest_buffers(move released_manifest);
+                    |planner|::release_dynamic_plan_buffers(move released_plan);
                 }
             }
     };
@@ -56,18 +56,18 @@ public trait ManifestPlannerTests {
         crashes? Trap;
 }
 
-machine require_true(
+machine expect(
     condition: bool8
 )
     crashes? Trap
     ensures condition
 {
-    transition condition {
+    match condition {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine digest_is_nonzero(
@@ -90,21 +90,21 @@ machine digest_is_nonzero(
 
 machine make_test_digest(
     label: @[u8]
-) -> |dep_graph|::PackageKeyDigest {
-    mutable encoder: |digest_enc|::DomainDigestEncoder;
-    |digest_enc|::dde_init(@mutable encoder, "OMEGA-TEST-PKG-V1\0");
-    |digest_enc|::dde_bytes(@mutable encoder, label);
-    |dep_graph|::PackageKeyDigest { bytes: |digest_enc|::dde_finish(@encoder) }
+) -> |dependency_graph|::PackageKeyDigest {
+    mutable encoder: |digest_encoder|::DomainDigestEncoder;
+    |digest_encoder|::dde_init(@mutable encoder, "OMEGA-TEST-PKG-V1\0");
+    |digest_encoder|::dde_bytes(@mutable encoder, label);
+    |dependency_graph|::PackageKeyDigest { bytes: |digest_encoder|::dde_finish(@encoder) }
 }
 
-machine set_dep_service_end(
-    mb: @mutable |planner|::DynamicManifestBuffers,
+machine set_dependency_service_end(
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     slot: u64,
     value: u64
 )
     crashes? Trap
 {
-    let rows: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(mb);
+    let rows: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(manifest_buffers);
     match slot < rows.length {
         false -> {
             crash Trap;
@@ -116,13 +116,13 @@ machine set_dep_service_end(
 }
 
 machine set_service_offset(
-    mb: @mutable |planner|::DynamicManifestBuffers,
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     slot: u64,
     value: u64
 )
     crashes? Trap
 {
-    let rows: @mutable [|reach|::ServiceByteSpan] = |planner|::manifest_services_mut(mb);
+    let rows: @mutable [|reach|::ServiceByteSpan] = |planner|::manifest_services_mut(manifest_buffers);
     match slot < rows.length {
         false -> {
             crash Trap;
@@ -133,14 +133,14 @@ machine set_service_offset(
     };
 }
 
-machine set_binding_contract_pkg(
-    mb: @mutable |planner|::DynamicManifestBuffers,
+machine set_binding_contract_package(
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     slot: u64,
     value: u8
 )
     crashes? Trap
 {
-    let rows: @mutable [|planner|::AuthoredBinding] = |planner|::manifest_bindings_mut(mb);
+    let rows: @mutable [|planner|::AuthoredBinding] = |planner|::manifest_bindings_mut(manifest_buffers);
     match slot < rows.length {
         false -> {
             crash Trap;
@@ -151,14 +151,14 @@ machine set_binding_contract_pkg(
     };
 }
 
-machine set_dep_purpose(
-    mb: @mutable |planner|::DynamicManifestBuffers,
+machine set_dependency_purpose(
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     slot: u64,
     value: u8
 )
     crashes? Trap
 {
-    let rows: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(mb);
+    let rows: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(manifest_buffers);
     match slot < rows.length {
         false -> {
             crash Trap;
@@ -169,14 +169,14 @@ machine set_dep_purpose(
     };
 }
 
-machine copy_dep_alias_to_locator(
-    mb: @mutable |planner|::DynamicManifestBuffers,
+machine copy_dependency_alias_to_locator(
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     source_slot: u64,
     destination_slot: u64
 )
     crashes? Trap
 {
-    let rows: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(mb);
+    let rows: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(manifest_buffers);
     match source_slot < rows.length && destination_slot < rows.length {
         false -> {
             crash Trap;
@@ -187,14 +187,14 @@ machine copy_dep_alias_to_locator(
     };
 }
 
-machine set_dep_identity(
-    mb: @mutable |planner|::DynamicManifestBuffers,
+machine set_dependency_identity(
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     slot: u64,
     value: |planner|::DependencyIdentity
 )
     crashes? Trap
 {
-    let rows: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(mb);
+    let rows: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(manifest_buffers);
     match slot < rows.length {
         false -> {
             crash Trap;
@@ -205,13 +205,13 @@ machine set_dep_identity(
     };
 }
 
-machine get_dep_locator(
-    mb: @|planner|::DynamicManifestBuffers,
+machine get_dependency_locator(
+    manifest_buffers: @|planner|::DynamicManifestBuffers,
     slot: u64
 ) -> |planner|::ManifestTextSpan
     crashes? Trap
 {
-    let rows: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(mb);
+    let rows: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(manifest_buffers);
     transition slot < rows.length {
         false -> {
             crash Trap;
@@ -220,14 +220,14 @@ machine get_dep_locator(
     }
 }
 
-machine set_dep_locator(
-    mb: @mutable |planner|::DynamicManifestBuffers,
+machine set_dependency_locator(
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     slot: u64,
     value: |planner|::ManifestTextSpan
 )
     crashes? Trap
 {
-    let rows: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(mb);
+    let rows: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(manifest_buffers);
     match slot < rows.length {
         false -> {
             crash Trap;
@@ -236,6 +236,19 @@ machine set_dep_locator(
             rows[slot].locator = value;
         }
     };
+}
+
+machine append_manifest_text(
+    manifest: @mutable |planner|::ParsedBuildManifest,
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
+    text: @[u8]
+) -> |planner|::ManifestTextSpan
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let appended: |planner|::TextAppendResult = |planner|::manifest_append_text(manifest, manifest_buffers, text);
+    expect(appended.ok);
+    appended.span
 }
 
 machine init_single_product_manifest(
@@ -252,301 +265,289 @@ machine init_single_product_manifest(
     manifest.free_build_machine_count = 1u64;
     manifest.product_count = 1u64;
     manifest.product_kind = product_kind;
-    let appended: |planner|::TextAppendResult = |planner|::manifest_append_text(manifest, manifest_buffers, product_name);
-    require_true(appended.ok);
-    manifest.product_name = appended.span;
+    manifest.product_name = append_manifest_text(manifest, manifest_buffers, product_name);
+}
+
+machine plan_manifest(
+    manifest: @|planner|::ParsedBuildManifest,
+    buffers: @mutable TestBuffers,
+    manifest_path: @[u8],
+    target_name: @[u8],
+    request: |planner|::BuildPlanRequest,
+    plan: @mutable |planner|::ValidatedBuildPlan
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |planner|::plan_build_manifest(manifest, @buffers.manifest, manifest_path, target_name, request, plan, @mutable buffers.plan);
+}
+
+machine plan_default(
+    manifest: @|planner|::ParsedBuildManifest,
+    buffers: @mutable TestBuffers,
+    manifest_path: @[u8],
+    target_name: @[u8],
+    plan: @mutable |planner|::ValidatedBuildPlan
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    plan_manifest(manifest, buffers, manifest_path, target_name, |planner|::default_plan_request(), plan);
+}
+
+machine add_product_path_dependency(
+    manifest: @mutable |planner|::ParsedBuildManifest,
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
+    locator: @[u8],
+    has_alias: bool8,
+    alias: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    expect(|planner|::manifest_add_dependency(
+        manifest,
+        manifest_buffers,
+        |planner|::DEP_SOURCE_PATH,
+        |build_declarations|::PURPOSE_PRODUCT,
+        locator,
+        has_alias,
+        alias
+    ));
+}
+
+machine add_bundled_dependency(
+    manifest: @mutable |planner|::ParsedBuildManifest,
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
+    purpose: u8,
+    locator: @[u8],
+    has_alias: bool8,
+    alias: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    expect(|planner|::manifest_add_dependency(manifest, manifest_buffers, |planner|::DEP_SOURCE_BUNDLED, purpose, locator, has_alias, alias));
+}
+
+machine expect_normalized_path(
+    base_directory: @[u8],
+    external_budget: u64,
+    relative_path: @[u8],
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    mutable output: [u8; 256];
+    let outcome: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path(
+        base_directory,
+        external_budget,
+        relative_path,
+        @mutable output[..]
+    );
+    match outcome.status == |planner|::PLAN_OK && outcome.normalized_len == expected.length && outcome.normalized_len <= output.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            expect(!outcome.is_self_directory && |target_profile|::bytes_eq(@output[0u64..outcome.normalized_len], expected));
+        }
+    };
+}
+
+machine fill_chain_graph(
+    packages: @mutable [|dependency_graph|::PackageKeyDigest],
+    edges: @mutable [|planner|::GraphEdgeInput],
+    index: u64
+)
+    requires packages.length >= 1u64 && packages.length <= 254u64 && edges.length == packages.length - 1u64 && index <= packages.length
+    terminates by packages.length - index
+{
+    match index < packages.length {
+        false -> {},
+        true -> {
+            packages[index].bytes[0u64] = (index + 1u64) as u8;
+            match index < edges.length {
+                true -> {
+                    edges[index] = |planner|::GraphEdgeInput {
+                        requester_index: index,
+                        target_index: index + 1u64,
+                        alias_offset: 0u64,
+                        alias_length: 5u64
+                    };
+                },
+                false -> {}
+            };
+            fill_chain_graph(packages, edges, index + 1u64)
+        }
+    };
 }
 
 public machine test_workspace_member_path_components(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
 {
-    require_true(|planner|::manifest_directory_slice("build.omg").length == 0);
+    expect(|planner|::manifest_directory_slice("build.omg").length == 0u64);
     let base: @[u8] = |planner|::manifest_directory_slice("source/application/stage.omg");
-    require_true(|target_prof|::bytes_eq(base, "source/application"));
+    expect(|target_profile|::bytes_eq(base, "source/application"));
+    expect_normalized_path(base, 0u64, "../subsystems/./compiler", "source/subsystems/compiler");
     mutable output: [u8; 256];
-    let sibling: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path(base, 0, "../subsystems/./compiler", @mutable output[..]);
-    require_true(sibling.status == |planner|::PLAN_OK && sibling.normalized_len == 26);
-    require_true(|target_prof|::bytes_eq(@output[..26], "source/subsystems/compiler"));
-    let below: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("app", 0, "lib/", @mutable output[..]);
-    require_true(below.status == |planner|::PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH);
-    let root: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("app", 0, "..", @mutable output[..]);
-    require_true(root.status == |planner|::PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH);
-    let invalid: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("app/../pkg", 0, "lib", @mutable output[..]);
-    require_true(invalid.status == |planner|::PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH);
+    expect(|planner|::normalize_relative_dependency_path("app", 0u64, "lib/", @mutable output[..]).status == |planner|::PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH);
+    expect(|planner|::normalize_relative_dependency_path("app", 0u64, "..", @mutable output[..]).status == |planner|::PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH);
+    expect(|planner|::normalize_relative_dependency_path("app/../pkg", 0u64, "lib", @mutable output[..]).status == |planner|::PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH);
 }
 
 public machine test_external_parent_components_keep_their_identity_and_budget(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
 {
+    expect_normalized_path("", 1u64, "../tmp/../lib", "../lib");
+    expect_normalized_path("", 1u64, "lib", "lib");
+    expect_normalized_path("pkg", 2u64, "../../../lib", "../../lib");
+    expect_normalized_path("", 1u64, "..", "..");
     mutable output: [u8; 64];
-    let sibling: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("", 1, "../tmp/../lib", @mutable output[..]);
-    require_true(sibling.status == |planner|::PLAN_OK && sibling.normalized_len == 6 && !sibling.is_self_directory);
-    require_true(|target_prof|::bytes_eq(@output[..6], "../lib"));
-    let child: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("", 1, "lib", @mutable output[..]);
-    require_true(child.status == |planner|::PLAN_OK && child.normalized_len == 3 && |target_prof|::bytes_eq(@output[..3], "lib"));
-    let nested: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("pkg", 2, "../../../lib", @mutable output[..]);
-    require_true(nested.status == |planner|::PLAN_OK && nested.normalized_len == 9 && |target_prof|::bytes_eq(@output[..9], "../../lib"));
-    let denied: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("pkg", 1, "../../../lib", @mutable output[..]);
-    require_true(denied.status == |planner|::PLAN_ERR_DEPENDENCY_PATH_ESCAPE);
-    let parent: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("", 1, "..", @mutable output[..]);
-    require_true(parent.status == |planner|::PLAN_OK && parent.normalized_len == 2 && !parent.is_self_directory);
+    expect(|planner|::normalize_relative_dependency_path("pkg", 1u64, "../../../lib", @mutable output[..]).status == |planner|::PLAN_ERR_DEPENDENCY_PATH_ESCAPE);
 }
 
 public machine test_deep_member_preserves_the_entire_requester(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
 {
-    mutable output: [u8; 256];
-    // The two member paths have 64 and 65 components respectively.
-    let last: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path(
-        "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/app",
-        0,
+    let deep_64: @[u8] = "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/app";
+    let deep_65: @[u8] = "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/app/child";
+    expect_normalized_path(
+        deep_64,
+        0u64,
         "../lib",
-        @mutable output[..]
-    );
-    require_true(last.status == |planner|::PLAN_OK && last.normalized_len == 129);
-    require_true(|target_prof|::bytes_eq(
-        @output[..129],
         "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/lib"
-    ));
-    let beyond: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path(
-        "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/app/child",
-        0,
-        "../lib",
-        @mutable output[..]
     );
-    require_true(beyond.status == |planner|::PLAN_OK && beyond.normalized_len == 133);
-    require_true(|target_prof|::bytes_eq(
-        @output[..133],
+    expect_normalized_path(
+        deep_65,
+        0u64,
+        "../lib",
         "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/app/lib"
-    ));
-    let overflow: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path(
-        "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/app",
-        0,
-        "../lib",
-        @mutable output[..128]
     );
-    require_true(overflow.status == |planner|::PLAN_ERR_CAPACITY_EXCEEDED && overflow.normalized_len == 0);
+    mutable output: [u8; 128];
+    let overflow: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path(deep_64, 0u64, "../lib", @mutable output[..]);
+    expect(overflow.status == |planner|::PLAN_ERR_CAPACITY_EXCEEDED && overflow.normalized_len == 0u64);
 }
 
 public machine test_positive_package_and_application_manifests(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
 {
     // 1. Package manifest with Path + Bundled dependencies, settings, optimizations, and tests.
-    mutable parsed_manifest: |planner|::ParsedBuildManifest;
-    mutable validated_plan: |planner|::ValidatedBuildPlan;
-    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    mutable manifest: |planner|::ParsedBuildManifest;
+    mutable plan: |planner|::ValidatedBuildPlan;
 
-    init_single_product_manifest(@mutable parsed_manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "sample_library");
-    let root_span: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable parsed_manifest, @mutable tb.manifest, "src");
-    require_true(root_span.ok);
-    parsed_manifest.has_package_root = true;
-    parsed_manifest.package_root = root_span.span;
-    parsed_manifest.has_proof_terms = true;
-    parsed_manifest.proof_index_expansion_terms = 128u64;
-    require_true(|planner|::manifest_add_dependency(
-        @mutable parsed_manifest,
-        @mutable tb.manifest,
-        |planner|::DEP_SOURCE_PATH,
-        |build_decls|::PURPOSE_PRODUCT,
-        "../foundation",
-        false,
-        ""
-    ));
-    require_true(|planner|::manifest_add_service(@mutable parsed_manifest, @mutable tb.manifest, 0, "Write", false));
-    require_true(|planner|::manifest_add_service(@mutable parsed_manifest, @mutable tb.manifest, 0, "Read", false));
-    require_true(|planner|::manifest_add_service(@mutable parsed_manifest, @mutable tb.manifest, 0, "Read", false));
-    require_true(|planner|::manifest_add_dependency(
-        @mutable parsed_manifest,
-        @mutable tb.manifest,
-        |planner|::DEP_SOURCE_BUNDLED,
-        |build_decls|::PURPOSE_PRODUCT,
-        "system",
-        false,
-        ""
-    ));
-    require_true(|planner|::manifest_add_service(@mutable parsed_manifest, @mutable tb.manifest, 1, "|io|::Print", true));
-    require_true(|planner|::manifest_enable_optimization(@mutable parsed_manifest, "ControlFlowCleanup"));
-    |planner|::manifest_emit_optimization_report(@mutable parsed_manifest);
-    parsed_manifest.test_group_count = 1u64;
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "sample_library");
+    manifest.has_package_root = true;
+    manifest.package_root = append_manifest_text(@mutable manifest, @mutable buffers.manifest, "src");
+    manifest.has_proof_terms = true;
+    manifest.proof_index_expansion_terms = 128u64;
+    add_product_path_dependency(@mutable manifest, @mutable buffers.manifest, "../foundation", false, "");
+    expect(|planner|::manifest_add_service(@mutable manifest, @mutable buffers.manifest, 0u64, "Write", false));
+    expect(|planner|::manifest_add_service(@mutable manifest, @mutable buffers.manifest, 0u64, "Read", false));
+    expect(|planner|::manifest_add_service(@mutable manifest, @mutable buffers.manifest, 0u64, "Read", false));
+    add_bundled_dependency(@mutable manifest, @mutable buffers.manifest, |build_declarations|::PURPOSE_PRODUCT, "system", false, "");
+    expect(|planner|::manifest_add_service(@mutable manifest, @mutable buffers.manifest, 1u64, "|io|::Print", true));
+    expect(|planner|::manifest_enable_optimization(@mutable manifest, "ControlFlowCleanup"));
+    |planner|::manifest_emit_optimization_report(@mutable manifest);
+    manifest.test_group_count = 1u64;
 
-    |planner|::plan_build_manifest(
-        @parsed_manifest,
-        @tb.manifest,
-        "source/subsystems/sample/build.omg",
-        "windows_x86_64",
-        request,
-        @mutable validated_plan,
-        @mutable tb.plan
-    );
-    require_true(validated_plan.status == |planner|::PLAN_OK);
-    require_true(validated_plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE);
-    require_true(validated_plan.declaration_kind == |build_decls|::BUILD_DECL_PACKAGE);
-    require_true(validated_plan.has_package_root);
-    require_true(validated_plan.selected_target_profile == |target_prof|::PROFILE_WINDOWS_X64);
-    require_true(validated_plan.dependency_count == 2u64);
-    require_true(validated_plan.path_dependency_count == 1u64);
-    require_true(validated_plan.bundled_dependency_count == 1u64);
-    require_true(validated_plan.test_group_count == 1u64);
-    require_true(validated_plan.entry_contracts.count == |contracts|::CONTRACT_COUNT && validated_plan.entry_contracts.mask == 65535);
-    require_true(validated_plan.evaluated_settings.proof_index_expansion_terms == 128u64);
-    require_true(|selections|::opt_selections_contains(validated_plan.evaluated_settings.optimizations, |opt_catalog|::OPT_CONTROL_FLOW_CLEANUP));
-    require_true(validated_plan.optimization_report_request == |settings_opt|::OPT_REPORT_EMIT_HUMAN_TEXT);
-    require_true(digest_is_nonzero(@validated_plan.root_owner_digest, 0u64));
+    plan_default(@manifest, buffers, "source/subsystems/sample/build.omg", "windows_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE && plan.declaration_kind == |build_declarations|::BUILD_DECL_PACKAGE);
+    expect(plan.has_package_root && plan.selected_target_profile == |target_profile|::PROFILE_WINDOWS_X64);
+    expect(plan.dependency_count == 2u64 && plan.path_dependency_count == 1u64 && plan.bundled_dependency_count == 1u64 && plan.test_group_count == 1u64);
+    expect(plan.entry_contracts.count == |contracts|::CONTRACT_COUNT && plan.entry_contracts.mask == 65535u16);
+    expect(plan.evaluated_settings.proof_index_expansion_terms == 128u64);
+    expect(|selections|::opt_selections_contains(plan.evaluated_settings.optimizations, |optimization_catalog|::OPT_CONTROL_FLOW_CLEANUP));
+    expect(plan.optimization_report_request == |settings_optimization|::OPT_REPORT_EMIT_HUMAN_TEXT && digest_is_nonzero(@plan.root_owner_digest, 0u64));
 
-    require_true(validated_plan.service_count == 3);
-    let plan_deps_1: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(@tb.plan);
-    let plan_svcs_1: @[|reach|::ServiceByteSpan] = |planner|::plan_services_slice(@tb.plan);
-    let plan_text_1: @[u8] = |planner|::plan_text_slice(@tb.plan);
-    require_true(plan_deps_1.length >= 2 && plan_svcs_1.length >= 3);
-    require_true(plan_deps_1[0].service_start == 0 && plan_deps_1[0].service_count == 2);
-    require_true(plan_deps_1[1].service_start == 2 && plan_deps_1[1].service_count == 1);
-    require_true(plan_svcs_1[0].length == 4 && plan_svcs_1[1].length == 5);
-    let pending: |reach|::ServiceByteSpan = plan_svcs_1[2];
-    match pending.offset <= plan_text_1.length && pending.length <= plan_text_1.length - pending.offset {
+    expect(plan.service_count == 3u64);
+    let planned_dependencies: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(@buffers.plan);
+    let planned_services: @[|reach|::ServiceByteSpan] = |planner|::plan_services_slice(@buffers.plan);
+    let planned_text: @[u8] = |planner|::plan_text_slice(@buffers.plan);
+    expect(planned_dependencies.length >= 2u64 && planned_services.length >= 3u64);
+    expect(planned_dependencies[0u64].service_start == 0u64 && planned_dependencies[0u64].service_count == 2u64);
+    expect(planned_dependencies[1u64].service_start == 2u64 && planned_dependencies[1u64].service_count == 1u64);
+    expect(planned_services[0u64].length == 4u64 && planned_services[1u64].length == 5u64);
+    let pending: |reach|::ServiceByteSpan = planned_services[2u64];
+    match pending.offset <= planned_text.length && pending.length <= planned_text.length - pending.offset {
         true -> {
-            let inner: |reach|::DeferredPathSlice = |reach|::extract_deferred_service_path(@plan_text_1[pending.offset..pending.offset + pending.length]);
-            require_true(inner.is_deferred && inner.length == 11);
+            let inner: |reach|::DeferredPathSlice = |reach|::extract_deferred_service_path(@planned_text[pending.offset..pending.offset + pending.length]);
+            expect(inner.is_deferred && inner.length == 11u64);
         },
         false -> {
             crash Trap;
         }
     };
-    require_true(validated_plan.measurement_current && validated_plan.can_retain_psi);
-    set_dep_service_end(@mutable tb.manifest, 1, 3);
-    |planner|::plan_build_manifest(
-        @parsed_manifest,
-        @tb.manifest,
-        "source/subsystems/sample/build.omg",
-        "windows_x86_64",
-        request,
-        @mutable validated_plan,
-        @mutable tb.plan
-    );
-    require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_DEPENDENCY_SOURCE);
-    // This refusal follows a successful plan in the same output storage.
-    // Neither prior evidence nor this attempt's partially resolved edges survive.
-    require_true(validated_plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE && validated_plan.selected_target_profile == |target_prof|::PROFILE_WINDOWS_X64);
-    require_true(!validated_plan.measurement_current && !validated_plan.can_retain_psi);
-    require_true(!digest_is_nonzero(@validated_plan.root_owner_digest, 0u64));
-    require_true(!digest_is_nonzero(@validated_plan.root_package_digest.bytes, 0u64));
-    require_true(validated_plan.dependency_count == 0 && validated_plan.service_count == 0 && validated_plan.normalized_pool_len == 0);
-    require_true(validated_plan.path_dependency_count == 0 && validated_plan.bundled_dependency_count == 0 && validated_plan.test_group_count == 0);
-    require_true(validated_plan.product_name.length == 0 && !validated_plan.has_package_root && validated_plan.entry_contracts.count == 0);
-    require_true(validated_plan.optimization_report_request == |settings_opt|::OPT_REPORT_SUPPRESSED);
-    require_true(validated_plan.evaluated_settings.proof_index_expansion_terms == 0);
-    set_dep_service_end(@mutable tb.manifest, 1, 4);
-    set_service_offset(@mutable tb.manifest, 1, parsed_manifest.text_len);
-    |planner|::plan_build_manifest(
-        @parsed_manifest,
-        @tb.manifest,
-        "source/subsystems/sample/build.omg",
-        "windows_x86_64",
-        request,
-        @mutable validated_plan,
-        @mutable tb.plan
-    );
-    require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_DEPENDENCY_SOURCE);
-    require_true(!|planner|::manifest_add_service(@mutable parsed_manifest, @mutable tb.manifest, 0, "late", false));
-    require_true(parsed_manifest.has_invalid_dependency);
+    expect(plan.measurement_current && plan.can_retain_psi);
+
+    set_dependency_service_end(@mutable buffers.manifest, 1u64, 3u64);
+    plan_default(@manifest, buffers, "source/subsystems/sample/build.omg", "windows_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_INVALID_DEPENDENCY_SOURCE);
+    // Neither prior evidence nor partially resolved edges survive a refusal in reused output storage.
+    expect(plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE && plan.selected_target_profile == |target_profile|::PROFILE_WINDOWS_X64);
+    expect(!plan.measurement_current && !plan.can_retain_psi && !digest_is_nonzero(@plan.root_owner_digest, 0u64) && !digest_is_nonzero(
+        @plan.root_package_digest.bytes,
+        0u64
+    ));
+    expect(plan.dependency_count == 0u64 && plan.service_count == 0u64 && plan.normalized_pool_len == 0u64);
+    expect(plan.path_dependency_count == 0u64 && plan.bundled_dependency_count == 0u64 && plan.test_group_count == 0u64);
+    expect(plan.product_name.length == 0u64 && !plan.has_package_root && plan.entry_contracts.count == 0u64);
+    expect(plan.optimization_report_request == |settings_optimization|::OPT_REPORT_SUPPRESSED && plan.evaluated_settings.proof_index_expansion_terms == 0u64);
+
+    set_dependency_service_end(@mutable buffers.manifest, 1u64, 4u64);
+    set_service_offset(@mutable buffers.manifest, 1u64, manifest.text_len);
+    plan_default(@manifest, buffers, "source/subsystems/sample/build.omg", "windows_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_INVALID_DEPENDENCY_SOURCE);
+    expect(!|planner|::manifest_add_service(@mutable manifest, @mutable buffers.manifest, 0u64, "late", false) && manifest.has_invalid_dependency);
 
     // 2. Application manifest with Build::bind targets, subsystem, identifier, and x86 claim.
-    init_single_product_manifest(@mutable parsed_manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "omega_tool");
-    let subsystem_span: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable parsed_manifest, @mutable tb.manifest, "Gui");
-    require_true(subsystem_span.ok);
-    parsed_manifest.has_subsystem = true;
-    parsed_manifest.subsystem_variant = subsystem_span.span;
-    let identifier_span: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable parsed_manifest, @mutable tb.manifest, "org.omega.tool");
-    require_true(identifier_span.ok);
-    parsed_manifest.has_identifier = true;
-    parsed_manifest.identifier = identifier_span.span;
-    let claim_span: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable parsed_manifest, @mutable tb.manifest, "AvxFma3");
-    require_true(claim_span.ok);
-    parsed_manifest.has_x86_claim = true;
-    parsed_manifest.x86_claim_variant = claim_span.span;
-    require_true(|planner|::manifest_add_dependency(
-        @mutable parsed_manifest,
-        @mutable tb.manifest,
-        |planner|::DEP_SOURCE_BUNDLED,
-        |build_decls|::PURPOSE_PRODUCT,
-        "system",
-        false,
-        ""
-    ));
-    require_true(|planner|::manifest_bind_target(@mutable parsed_manifest, @mutable tb.manifest, "linux_x86_64", "ProgramEntry", 1u32, 1u32));
-    require_true(|planner|::manifest_bind_target(@mutable parsed_manifest, @mutable tb.manifest, "windows_x86_64", "ProgramEntry", 1u32, 1u32));
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_APPLICATION, "omega_tool");
+    manifest.has_subsystem = true;
+    manifest.subsystem_variant = append_manifest_text(@mutable manifest, @mutable buffers.manifest, "Gui");
+    manifest.has_identifier = true;
+    manifest.identifier = append_manifest_text(@mutable manifest, @mutable buffers.manifest, "org.omega.tool");
+    manifest.has_x86_claim = true;
+    manifest.x86_claim_variant = append_manifest_text(@mutable manifest, @mutable buffers.manifest, "AvxFma3");
+    add_bundled_dependency(@mutable manifest, @mutable buffers.manifest, |build_declarations|::PURPOSE_PRODUCT, "system", false, "");
+    expect(|planner|::manifest_bind_target(@mutable manifest, @mutable buffers.manifest, "linux_x86_64", "ProgramEntry", 1u32, 1u32));
+    expect(|planner|::manifest_bind_target(@mutable manifest, @mutable buffers.manifest, "windows_x86_64", "ProgramEntry", 1u32, 1u32));
 
-    |planner|::plan_build_manifest(
-        @parsed_manifest,
-        @tb.manifest,
-        "source/application/product.omg",
-        "linux_x86_64",
-        request,
-        @mutable validated_plan,
-        @mutable tb.plan
-    );
-    require_true(validated_plan.status == |planner|::PLAN_OK);
-    require_true(validated_plan.product_kind == |planner|::PRODUCT_KIND_APPLICATION);
-    require_true(validated_plan.declaration_kind == |build_decls|::BUILD_DECL_APPLICATION);
-    require_true(validated_plan.evaluated_settings.application_intent == |target_prof|::INTENT_GUI);
-    require_true(validated_plan.evaluated_settings.subsystem == 2u16);
-    require_true(validated_plan.evaluated_settings.has_application_identifier);
-    require_true(validated_plan.evaluated_settings.x86_deployment_claim == |settings_norm|::X86_CLAIM_AVX_FMA3);
-    require_true(validated_plan.target_check_plan.publishes_shared_psi);
+    plan_default(@manifest, buffers, "source/application/product.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.product_kind == |planner|::PRODUCT_KIND_APPLICATION && plan.declaration_kind == |build_declarations|::BUILD_DECL_APPLICATION);
+    expect(plan.evaluated_settings.application_intent == |target_profile|::INTENT_GUI && plan.evaluated_settings.subsystem == 2u16);
+    expect(plan.evaluated_settings.has_application_identifier && plan.evaluated_settings.x86_deployment_claim == |settings_normalized|::X86_CLAIM_AVX_FMA3
+        && plan.target_check_plan.publishes_shared_psi);
 
     // 3. InterpretedBuild manifest (same pattern as `source/application/build.omg`).
-    |planner|::manifest_init(@mutable parsed_manifest);
-    parsed_manifest.free_build_machine_count = 1u64;
-    parsed_manifest.product_count = 1u64;
-    parsed_manifest.product_kind = |planner|::PRODUCT_KIND_INTERPRETED_BUILD;
-    let entry_span: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable parsed_manifest, @mutable tb.manifest, "product.omg");
-    require_true(entry_span.ok);
-    parsed_manifest.entry_path = entry_span.span;
-    require_true(|planner|::manifest_add_dependency(
-        @mutable parsed_manifest,
-        @mutable tb.manifest,
-        |planner|::DEP_SOURCE_BUNDLED,
-        |build_decls|::PURPOSE_PRODUCT,
-        "system",
-        false,
-        ""
-    ));
-    |planner|::plan_build_manifest(
-        @parsed_manifest,
-        @tb.manifest,
-        "source/application/build.omg",
-        "wasm32_wasi",
-        request,
-        @mutable validated_plan,
-        @mutable tb.plan
-    );
-    require_true(validated_plan.status == |planner|::PLAN_OK);
-    require_true(validated_plan.product_kind == |planner|::PRODUCT_KIND_INTERPRETED_BUILD);
-    require_true(validated_plan.selected_target_profile == |target_prof|::PROFILE_WASM32_WASI);
-    require_true(validated_plan.target_check_plan.status == 0u8);
+    |planner|::manifest_init(@mutable manifest);
+    manifest.free_build_machine_count = 1u64;
+    manifest.product_count = 1u64;
+    manifest.product_kind = |planner|::PRODUCT_KIND_INTERPRETED_BUILD;
+    manifest.entry_path = append_manifest_text(@mutable manifest, @mutable buffers.manifest, "product.omg");
+    add_bundled_dependency(@mutable manifest, @mutable buffers.manifest, |build_declarations|::PURPOSE_PRODUCT, "system", false, "");
+    plan_default(@manifest, buffers, "source/application/build.omg", "wasm32_wasi", @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.product_kind == |planner|::PRODUCT_KIND_INTERPRETED_BUILD && plan.selected_target_profile == |target_profile|::PROFILE_WASM32_WASI
+        && plan.target_check_plan.status == 0u8);
 
     // 4. 32-bit Wasm application manifest verifies 32-bit CheckedProduct partitioning.
-    init_single_product_manifest(@mutable parsed_manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "wasm_guest");
-    |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "source/guest/build.omg", "wasm32_wasi", request, @mutable validated_plan, @mutable tb.plan);
-    require_true(validated_plan.status == |planner|::PLAN_OK);
-    require_true(validated_plan.selected_target_profile == |target_prof|::PROFILE_WASM32_WASI);
-    require_true(validated_plan.target_check_plan.checked_mask == |checked|::target_profile_bit(|target_prof|::PROFILE_WASM32_WASI));
-    require_true(validated_plan.target_check_plan.publishes_shared_psi);
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_APPLICATION, "wasm_guest");
+    plan_default(@manifest, buffers, "source/guest/build.omg", "wasm32_wasi", @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.selected_target_profile == |target_profile|::PROFILE_WASM32_WASI);
+    expect(plan.target_check_plan.checked_mask == |checked|::target_profile_bit(|target_profile|::PROFILE_WASM32_WASI) && plan.target_check_plan.publishes_shared_psi);
 }
 
 public machine test_default_build_selects_named_file_and_target(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
@@ -555,284 +556,243 @@ public machine test_default_build_selects_named_file_and_target(
     mutable plan: |planner|::ValidatedBuildPlan;
     mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
     |planner|::manifest_init(@mutable manifest);
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_MISSING_MAIN);
-    request.check_only = true;
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "helpers.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK && !plan.default_main_slot.exists && !plan.stage_selection.has_build_root);
-    require_true(plan.selected_target_profile == |target_prof|::PROFILE_LINUX_X64);
-    require_true(plan.entry_contracts.count == 0 && plan.entry_contracts.mask == 0);
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "helpers.omg", "unknown", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_INVALID_TARGET);
-    manifest.free_main_machine_count = 2;
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_MULTIPLE_MAIN);
-    manifest.free_main_machine_count = 1;
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK && plan.default_main_slot.exists);
-    require_true(plan.entry_contracts.count == |contracts|::CONTRACT_COUNT && plan.entry_contracts.mask == 65535);
-    require_true(plan.entry_contracts.contracts[0] == |contracts|::CONTRACT_LINUX_ARM64);
-    require_true(plan.entry_contracts.contracts[1] == |contracts|::CONTRACT_LINUX_X86_64);
-    request.check_only = false;
-    manifest.free_main_machine_count = 1u64;
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK);
-    require_true(plan.product_kind == |planner|::PRODUCT_KIND_APPLICATION);
-    require_true(!plan.stage_selection.has_build_root && plan.stage_selection.product_root_kind == |build_decls|::PRODUCT_ROOT_SAME_AS_ENTRY);
-    require_true(plan.default_main_slot.exists && plan.default_main_slot.owner == |target_prof|::PROFILE_LINUX_X64);
-    require_true(plan.target_check_plan.realization_targets_mask == |checked|::target_profile_bit(|target_prof|::PROFILE_LINUX_X64));
-    require_true(plan.entry_path.offset == 0u64 && plan.entry_path.length == 7u64);
-    let plan_text_app: @[u8] = |planner|::plan_text_slice(@tb.plan);
-    require_true(plan_text_app.length >= 7u64 && |target_prof|::bytes_eq(@plan_text_app[..7u64], "app.omg"));
 
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app.omg", "alpha_bootstrap", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK && plan.default_main_slot.owner == |target_prof|::PROFILE_ALPHA_BOOTSTRAP);
-    require_true(plan.default_main_slot.physical_contract_package == |target_prof|::ENTRY_CONTRACT_PKG_ALPHA_BOOTSTRAP);
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "windows_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK && plan.default_main_slot.owner == |target_prof|::PROFILE_WINDOWS_X64);
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app.omg", "unknown", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_INVALID_TARGET && !plan.default_main_slot.exists);
-    require_true(plan.entry_contracts.count == 0 && plan.entry_contracts.mask == 0);
+    plan_manifest(@manifest, buffers, "app.omg", "linux_x86_64", request, @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_MISSING_MAIN);
+
+    request.check_only = true;
+    plan_manifest(@manifest, buffers, "helpers.omg", "linux_x86_64", request, @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && !plan.default_main_slot.exists && !plan.stage_selection.has_build_root);
+    expect(plan.selected_target_profile == |target_profile|::PROFILE_LINUX_X64 && plan.entry_contracts.count == 0u64 && plan.entry_contracts.mask == 0u16);
+
+    plan_manifest(@manifest, buffers, "helpers.omg", "unknown", request, @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_INVALID_TARGET);
+
+    manifest.free_main_machine_count = 2u64;
+    plan_manifest(@manifest, buffers, "app.omg", "linux_x86_64", request, @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_MULTIPLE_MAIN);
+
+    manifest.free_main_machine_count = 1u64;
+    plan_manifest(@manifest, buffers, "app.omg", "linux_x86_64", request, @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.default_main_slot.exists && plan.entry_contracts.count == |contracts|::CONTRACT_COUNT && plan.entry_contracts.mask == 65535u16);
+    expect(plan.entry_contracts.contracts[0u64] == |contracts|::CONTRACT_LINUX_ARM64 && plan.entry_contracts.contracts[1u64] == |contracts|::CONTRACT_LINUX_X86_64);
+
+    request.check_only = false;
+    plan_manifest(@manifest, buffers, "app.omg", "linux_x86_64", request, @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.product_kind == |planner|::PRODUCT_KIND_APPLICATION);
+    expect(!plan.stage_selection.has_build_root && plan.stage_selection.product_root_kind == |build_declarations|::PRODUCT_ROOT_SAME_AS_ENTRY);
+    expect(plan.default_main_slot.exists && plan.default_main_slot.owner == |target_profile|::PROFILE_LINUX_X64);
+    expect(plan.target_check_plan.realization_targets_mask == |checked|::target_profile_bit(|target_profile|::PROFILE_LINUX_X64) && plan.entry_path.offset == 0u64
+        && plan.entry_path.length == 7u64);
+    let plan_text: @[u8] = |planner|::plan_text_slice(@buffers.plan);
+    expect(plan_text.length >= 7u64 && |target_profile|::bytes_eq(@plan_text[..7u64], "app.omg"));
+
+    plan_manifest(@manifest, buffers, "app.omg", "alpha_bootstrap", request, @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.default_main_slot.owner == |target_profile|::PROFILE_ALPHA_BOOTSTRAP && plan.default_main_slot.physical_contract_package == |target_profile|::ENTRY_CONTRACT_PKG_ALPHA_BOOTSTRAP);
+    plan_manifest(@manifest, buffers, "build.omg", "windows_x86_64", request, @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.default_main_slot.owner == |target_profile|::PROFILE_WINDOWS_X64);
+    plan_manifest(@manifest, buffers, "app.omg", "unknown", request, @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_INVALID_TARGET && !plan.default_main_slot.exists && plan.entry_contracts.count == 0u64 && plan.entry_contracts.mask == 0u16);
+
     request.is_successor = true;
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_MISSING_BUILD_MACHINE);
+    plan_manifest(@manifest, buffers, "app.omg", "linux_x86_64", request, @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_MISSING_BUILD_MACHINE);
     request.is_successor = false;
     manifest.free_build_machine_count = 1u64;
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_MISSING_PRODUCT && !plan.default_main_slot.exists);
+    plan_manifest(@manifest, buffers, "app.omg", "linux_x86_64", request, @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_MISSING_PRODUCT && !plan.default_main_slot.exists);
 }
 
 public machine test_negative_malformed_and_missing_product_twins(
-    tb: @mutable TestBuffers
-)
-    satisfies ManifestPlannerTests::run
-    crashes? Trap
-{
-    mutable parsed_manifest: |planner|::ParsedBuildManifest;
-    mutable validated_plan: |planner|::ValidatedBuildPlan;
-    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
-
-    // Malformed syntax flagged by upstream Stage 00/01 parser.
-    |planner|::manifest_init(@mutable parsed_manifest);
-    parsed_manifest.has_malformed_statement = true;
-    |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable validated_plan, @mutable tb.plan);
-    require_true(validated_plan.status == |planner|::PLAN_ERR_SYNTAX_OR_MALFORMED);
-
-    // Duplicate free `build` machines.
-    init_single_product_manifest(@mutable parsed_manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "dup_build");
-    parsed_manifest.free_build_machine_count = 2u64;
-    |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable validated_plan, @mutable tb.plan);
-    require_true(validated_plan.status == |planner|::PLAN_ERR_MULTIPLE_BUILD_MACHINES);
-
-    // A Build root can be selected before its execution produces a Product.
-    |planner|::manifest_init(@mutable parsed_manifest);
-    parsed_manifest.free_build_machine_count = 1u64;
-    let stage: |planner|::SelectedStage = |planner|::select_stage(|planner|::manifest_entries(@parsed_manifest), "build.omg", "linux_x86_64", request);
-    require_true(stage.status == |planner|::PLAN_OK && stage.stage_selection.has_build_root);
-    |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable validated_plan, @mutable tb.plan);
-    require_true(validated_plan.status == |planner|::PLAN_ERR_MISSING_PRODUCT);
-
-    // Duplicate `builder.product`.
-    init_single_product_manifest(@mutable parsed_manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "first_pkg");
-    parsed_manifest.product_count = 2u64;
-    |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable validated_plan, @mutable tb.plan);
-    require_true(validated_plan.status == |planner|::PLAN_ERR_DUPLICATE_PRODUCT);
-
-    // Invalid (non-snake_case) product name.
-    init_single_product_manifest(@mutable parsed_manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "Bad-Name");
-    |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable validated_plan, @mutable tb.plan);
-    require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_PRODUCT_NAME);
-
-    // Workspace root cannot be built as a single product.
-    |planner|::manifest_init(@mutable parsed_manifest);
-    parsed_manifest.free_build_machine_count = 1u64;
-    parsed_manifest.product_count = 1u64;
-    parsed_manifest.product_kind = |planner|::PRODUCT_KIND_WORKSPACE;
-    |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable validated_plan, @mutable tb.plan);
-    require_true(validated_plan.status == |planner|::PLAN_ERR_WORKSPACE_NO_PRODUCT);
-}
-
-public machine test_settings_refusal_follows_build_value_order(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
 {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
-    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
-    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "unknown");
+
+    // Malformed syntax flagged by upstream Stage 00/01 parser.
+    |planner|::manifest_init(@mutable manifest);
+    manifest.has_malformed_statement = true;
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_SYNTAX_OR_MALFORMED);
+
+    // Duplicate free `build` machines.
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "dup_build");
+    manifest.free_build_machine_count = 2u64;
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_MULTIPLE_BUILD_MACHINES);
+
+    // A Build root can be selected before its execution produces a Product.
+    |planner|::manifest_init(@mutable manifest);
+    manifest.free_build_machine_count = 1u64;
+    let stage: |planner|::SelectedStage = |planner|::select_stage(
+        |planner|::manifest_entries(@manifest),
+        "build.omg",
+        "linux_x86_64",
+        |planner|::default_plan_request()
+    );
+    expect(stage.status == |planner|::PLAN_OK && stage.stage_selection.has_build_root);
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_MISSING_PRODUCT);
+
+    // Duplicate `builder.product`.
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "first_pkg");
+    manifest.product_count = 2u64;
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_DUPLICATE_PRODUCT);
+
+    // Invalid (non-snake_case) product name.
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "Bad-Name");
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_INVALID_PRODUCT_NAME);
+
+    // Workspace root cannot be built as a single product.
+    |planner|::manifest_init(@mutable manifest);
+    manifest.free_build_machine_count = 1u64;
+    manifest.product_count = 1u64;
+    manifest.product_kind = |planner|::PRODUCT_KIND_WORKSPACE;
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_WORKSPACE_NO_PRODUCT);
+}
+
+public machine test_settings_refusal_follows_build_value_order(
+    buffers: @mutable TestBuffers
+)
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    mutable manifest: |planner|::ParsedBuildManifest;
+    mutable plan: |planner|::ValidatedBuildPlan;
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "unknown");
     manifest.has_subsystem = true;
     manifest.subsystem_variant = manifest.product_name;
     manifest.has_x86_claim = true;
     manifest.x86_claim_variant = manifest.product_name;
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_INVALID_X86_CLAIM);
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_INVALID_X86_CLAIM);
 
     manifest.has_x86_claim = false;
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_INVALID_SUBSYSTEM);
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_INVALID_SUBSYSTEM);
 
     manifest.has_subsystem = false;
     manifest.has_subsystem_unspec_value = true;
-    manifest.subsystem_unspec_value = 2;
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_INVALID_SUBSYSTEM);
+    manifest.subsystem_unspec_value = 2i64;
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_INVALID_SUBSYSTEM);
 
     manifest.has_subsystem_unspec_value = false;
     manifest.has_identifier = true;
-    manifest.identifier = |planner|::ManifestTextSpan { offset: manifest.text_len, length: 1 };
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_INVALID_IDENTIFIER);
+    manifest.identifier = |planner|::ManifestTextSpan { offset: manifest.text_len, length: 1u64 };
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_INVALID_IDENTIFIER);
 }
 
 public machine test_build_optimization_overrides(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
 {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
-    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
-    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "overrides");
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "pkg/build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK);
-    require_true(|selections|::opt_selections_eq(plan.evaluated_settings.optimizations, |selections|::opt_selections_default_enabled()));
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "overrides");
+    plan_default(@manifest, buffers, "pkg/build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && |selections|::opt_selections_eq(
+        plan.evaluated_settings.optimizations,
+        |selections|::opt_selections_default_enabled()
+    ));
 
     manifest.optimization_slots.selected[0u64] = 2i64;
-    require_true(|planner|::manifest_enable_optimization(@mutable manifest, "SelectedLoopOptimization"));
-    require_true(|planner|::manifest_enable_optimization(@mutable manifest, "SelectedLoopOptimization"));
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "pkg/build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK);
-    require_true(!|selections|::opt_selections_contains(plan.evaluated_settings.optimizations, |opt_catalog|::OPT_CONTROL_FLOW_CLEANUP));
-    require_true(|selections|::opt_selections_contains(plan.evaluated_settings.optimizations, |opt_catalog|::OPT_SELECTED_LOOP_OPTIMIZATION));
+    expect(|planner|::manifest_enable_optimization(@mutable manifest, "SelectedLoopOptimization"));
+    expect(|planner|::manifest_enable_optimization(@mutable manifest, "SelectedLoopOptimization"));
+    plan_default(@manifest, buffers, "pkg/build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && !|selections|::opt_selections_contains(
+        plan.evaluated_settings.optimizations,
+        |optimization_catalog|::OPT_CONTROL_FLOW_CLEANUP
+    ));
+    expect(|selections|::opt_selections_contains(plan.evaluated_settings.optimizations, |optimization_catalog|::OPT_SELECTED_LOOP_OPTIMIZATION));
 }
 
 public machine test_negative_targets_paths_and_settings_twins(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
 {
-    mutable parsed_manifest: |planner|::ParsedBuildManifest;
-    mutable validated_plan: |planner|::ValidatedBuildPlan;
-    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    mutable manifest: |planner|::ParsedBuildManifest;
+    mutable plan: |planner|::ValidatedBuildPlan;
 
-    // Invalid target name.
-    init_single_product_manifest(@mutable parsed_manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "clean_pkg");
-    |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "pkg/build.omg", "mars_riscv64", request, @mutable validated_plan, @mutable tb.plan);
-    require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_TARGET);
+    // Invalid target name, then Alpha package planning without native image requirement.
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "clean_pkg");
+    plan_default(@manifest, buffers, "pkg/build.omg", "mars_riscv64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_INVALID_TARGET);
+    plan_default(@manifest, buffers, "pkg/build.omg", "alpha_bootstrap", @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.selected_target_profile == |target_profile|::PROFILE_ALPHA_BOOTSTRAP);
 
-    // A package can be planned for Alpha without requiring native image support.
-    |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "pkg/build.omg", "alpha_bootstrap", request, @mutable validated_plan, @mutable tb.plan);
-    require_true(validated_plan.status == |planner|::PLAN_OK && validated_plan.selected_target_profile == |target_prof|::PROFILE_ALPHA_BOOTSTRAP);
+    // Relative path escape, non-portable DOS device name, and self-dependency.
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "escape_pkg");
+    add_product_path_dependency(@mutable manifest, @mutable buffers.manifest, "../../outside", false, "");
+    plan_default(@manifest, buffers, "pkg/build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_DEPENDENCY_PATH_ESCAPE);
 
-    // Disallowed relative path escape above workspace root.
-    init_single_product_manifest(@mutable parsed_manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "escape_pkg");
-    require_true(|planner|::manifest_add_dependency(
-        @mutable parsed_manifest,
-        @mutable tb.manifest,
-        |planner|::DEP_SOURCE_PATH,
-        |build_decls|::PURPOSE_PRODUCT,
-        "../../outside",
-        false,
-        ""
-    ));
-    |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan, @mutable tb.plan);
-    require_true(validated_plan.status == |planner|::PLAN_ERR_DEPENDENCY_PATH_ESCAPE);
-
-    // Non-portable Windows reserved device name in path dependency.
-    init_single_product_manifest(@mutable parsed_manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "dos_pkg");
-    require_true(|planner|::manifest_add_dependency(
-        @mutable parsed_manifest,
-        @mutable tb.manifest,
-        |planner|::DEP_SOURCE_PATH,
-        |build_decls|::PURPOSE_PRODUCT,
-        "CON",
-        false,
-        ""
-    ));
-    |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan, @mutable tb.plan);
-    require_true(validated_plan.status == |planner|::PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH);
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "dos_pkg");
+    add_product_path_dependency(@mutable manifest, @mutable buffers.manifest, "CON", false, "");
+    plan_default(@manifest, buffers, "pkg/build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH);
 
     // Disallowed `package_root` escape.
-    init_single_product_manifest(@mutable parsed_manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "root_escape");
-    let bad_root: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable parsed_manifest, @mutable tb.manifest, "../secret");
-    require_true(bad_root.ok);
-    parsed_manifest.has_package_root = true;
-    parsed_manifest.package_root = bad_root.span;
-    |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan, @mutable tb.plan);
-    require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_PACKAGE_ROOT);
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "root_escape");
+    manifest.has_package_root = true;
+    manifest.package_root = append_manifest_text(@mutable manifest, @mutable buffers.manifest, "../secret");
+    plan_default(@manifest, buffers, "pkg/build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_INVALID_PACKAGE_ROOT);
 
     // Self-dependency (`Source::Path { location: "." }`).
-    init_single_product_manifest(@mutable parsed_manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "self_dep");
-    require_true(|planner|::manifest_add_dependency(
-        @mutable parsed_manifest,
-        @mutable tb.manifest,
-        |planner|::DEP_SOURCE_PATH,
-        |build_decls|::PURPOSE_PRODUCT,
-        ".",
-        false,
-        ""
-    ));
-    |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan, @mutable tb.plan);
-    require_true(validated_plan.status == |planner|::PLAN_ERR_SELF_DEPENDENCY);
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "self_dep");
+    add_product_path_dependency(@mutable manifest, @mutable buffers.manifest, ".", false, "");
+    plan_default(@manifest, buffers, "pkg/build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_SELF_DEPENDENCY);
 
     // Duplicate dependency registration.
-    init_single_product_manifest(@mutable parsed_manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "dup_dep");
-    require_true(|planner|::manifest_add_dependency(
-        @mutable parsed_manifest,
-        @mutable tb.manifest,
-        |planner|::DEP_SOURCE_BUNDLED,
-        |build_decls|::PURPOSE_PRODUCT,
-        "system",
-        false,
-        ""
-    ));
-    require_true(|planner|::manifest_add_dependency(
-        @mutable parsed_manifest,
-        @mutable tb.manifest,
-        |planner|::DEP_SOURCE_BUNDLED,
-        |build_decls|::PURPOSE_PRODUCT,
-        "system",
-        false,
-        ""
-    ));
-    |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan, @mutable tb.plan);
-    require_true(validated_plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "dup_dep");
+    add_bundled_dependency(@mutable manifest, @mutable buffers.manifest, |build_declarations|::PURPOSE_PRODUCT, "system", false, "");
+    add_bundled_dependency(@mutable manifest, @mutable buffers.manifest, |build_declarations|::PURPOSE_PRODUCT, "system", false, "");
+    plan_default(@manifest, buffers, "pkg/build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
 
-    // Invalid optimization rule.
-    init_single_product_manifest(@mutable parsed_manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "bad_opt");
-    require_true(!|planner|::manifest_enable_optimization(@mutable parsed_manifest, "NotARealPass"));
-    |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan, @mutable tb.plan);
-    require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_OPTIMIZATION);
+    // Invalid optimization rule, duplicate report, and zero proof index expansion terms.
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "bad_opt");
+    expect(!|planner|::manifest_enable_optimization(@mutable manifest, "NotARealPass"));
+    plan_default(@manifest, buffers, "pkg/build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_INVALID_OPTIMIZATION);
 
-    // Repeated report requests remain invalid even though rule selection is idempotent.
-    init_single_product_manifest(@mutable parsed_manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "duplicate_report");
-    |planner|::manifest_emit_optimization_report(@mutable parsed_manifest);
-    |planner|::manifest_emit_optimization_report(@mutable parsed_manifest);
-    |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan, @mutable tb.plan);
-    require_true(validated_plan.status == |planner|::PLAN_ERR_DUPLICATE_OPTIMIZATION_REPORT);
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "duplicate_report");
+    |planner|::manifest_emit_optimization_report(@mutable manifest);
+    |planner|::manifest_emit_optimization_report(@mutable manifest);
+    plan_default(@manifest, buffers, "pkg/build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_DUPLICATE_OPTIMIZATION_REPORT);
 
-    // Zero proof index expansion terms rejected.
-    init_single_product_manifest(@mutable parsed_manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "bad_proof");
-    parsed_manifest.has_proof_terms = true;
-    parsed_manifest.proof_index_expansion_terms = 0u64;
-    |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan, @mutable tb.plan);
-    require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_PROOF_POLICY);
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "bad_proof");
+    manifest.has_proof_terms = true;
+    manifest.proof_index_expansion_terms = 0u64;
+    plan_default(@manifest, buffers, "pkg/build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_INVALID_PROOF_POLICY);
 }
 
 public machine test_package_graph_acyclic_and_cyclic_twins(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
 {
-    let digest_root: |dep_graph|::PackageKeyDigest = make_test_digest("pkg_root");
-    let digest_mid: |dep_graph|::PackageKeyDigest = make_test_digest("pkg_mid");
-    let digest_leaf: |dep_graph|::PackageKeyDigest = make_test_digest("pkg_leaf");
-    let packages: [|dep_graph|::PackageKeyDigest; 3] = [digest_root, digest_mid, digest_leaf];
+    let packages: [|dependency_graph|::PackageKeyDigest; 3] = [
+        make_test_digest("pkg_root"),
+        make_test_digest("pkg_mid"),
+        make_test_digest("pkg_leaf")
+    ];
     let alias_pool: @[u8] = "mid_dep_leaf_dep_back_dep";
 
     // Positive: acyclic chain root -> mid -> leaf.
@@ -851,29 +811,18 @@ public machine test_package_graph_acyclic_and_cyclic_twins(
         }
     ];
     let acyclic_outcome: |planner|::GraphPlanOutcome = |planner|::plan_package_graph(
-        |build_decls|::BUILD_DECL_APPLICATION,
+        |build_declarations|::BUILD_DECL_APPLICATION,
         @packages[..],
         0u64,
         @acyclic_edges[..],
         alias_pool
     );
-    require_true(acyclic_outcome.status == |planner|::PLAN_OK);
-    require_true(acyclic_outcome.package_count == 3u64 && acyclic_outcome.edge_count == 2u64);
+    expect(acyclic_outcome.status == |planner|::PLAN_OK && acyclic_outcome.package_count == 3u64 && acyclic_outcome.edge_count == 2u64);
 
     // Negative twin: cycle root -> mid -> leaf -> mid.
     let cyclic_edges: [|planner|::GraphEdgeInput; 3] = [
-        |planner|::GraphEdgeInput {
-            requester_index: 0u64,
-            target_index: 1u64,
-            alias_offset: 0u64,
-            alias_length: 7u64
-        },
-        |planner|::GraphEdgeInput {
-            requester_index: 1u64,
-            target_index: 2u64,
-            alias_offset: 8u64,
-            alias_length: 8u64
-        },
+        acyclic_edges[0u64],
+        acyclic_edges[1u64],
         |planner|::GraphEdgeInput {
             requester_index: 2u64,
             target_index: 1u64,
@@ -882,125 +831,109 @@ public machine test_package_graph_acyclic_and_cyclic_twins(
         }
     ];
     let cyclic_outcome: |planner|::GraphPlanOutcome = |planner|::plan_package_graph(
-        |build_decls|::BUILD_DECL_APPLICATION,
+        |build_declarations|::BUILD_DECL_APPLICATION,
         @packages[..],
         0u64,
         @cyclic_edges[..],
         alias_pool
     );
-    require_true(cyclic_outcome.status == |planner|::PLAN_ERR_DEPENDENCY_CYCLE);
-    require_true(cyclic_outcome.closure_code == |dep_graph|::CLOSURE_ERR_CYCLE);
+    expect(cyclic_outcome.status == |planner|::PLAN_ERR_DEPENDENCY_CYCLE && cyclic_outcome.closure_code == |dependency_graph|::CLOSURE_ERR_CYCLE);
 }
 
 public machine test_target_identity_through_manifest_planning(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
 {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
-    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "catalog");
-    check_profiles(@manifest, @tb.manifest, @mutable plan, @mutable tb.plan, 0);
-    require_true(|planner|::manifest_bind_target(@mutable manifest, @mutable tb.manifest, "alpha_bootstrap", "ProgramEntry", 1u32, 1u32));
-    require_true(manifest.bound_profiles_mask == |checked|::target_profile_bit(|target_prof|::PROFILE_ALPHA_BOOTSTRAP));
-    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "catalog");
-    require_true(|planner|::manifest_bind_target(@mutable manifest, @mutable tb.manifest, "uefi_x86_64", "ProgramEntry", 1u32, 1u32));
-    require_true(|planner|::manifest_bind_target(@mutable manifest, @mutable tb.manifest, "local_unchecked", "ProgramEntry", 1u32, 1u32));
-    let firmware: u16 = |checked|::target_profile_bit(|target_prof|::PROFILE_UEFI_X64);
-    let local: u16 = |checked|::target_profile_bit(|target_prof|::PROFILE_LOCAL_UNCHECKED);
-    let cli: u16 = |checked|::target_profile_bit(|target_prof|::PROFILE_CROSS_PLATFORM_CLI);
-    require_true(manifest.bound_profiles_mask == (firmware | local));
-    |planner|::plan_build_manifest(
-        @manifest,
-        @tb.manifest,
-        "build.omg",
-        "cross_platform_cli",
-        |planner|::default_plan_request(),
-        @mutable plan,
-        @mutable tb.plan
-    );
-    require_true(plan.status == |planner|::PLAN_OK && plan.target_check_plan.checked_mask == (firmware | cli));
-    require_true(plan.target_check_plan.realization_targets_mask == cli);
-    require_true(plan.entry_contracts.count == 1 && plan.entry_contracts.contracts[0] == |contracts|::CONTRACT_UEFI_X64);
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_APPLICATION, "catalog");
+    check_profiles(@manifest, buffers, @mutable plan, 0u64);
+    expect(|planner|::manifest_bind_target(@mutable manifest, @mutable buffers.manifest, "alpha_bootstrap", "ProgramEntry", 1u32, 1u32));
+    expect(manifest.bound_profiles_mask == |checked|::target_profile_bit(|target_profile|::PROFILE_ALPHA_BOOTSTRAP));
+
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_APPLICATION, "catalog");
+    expect(|planner|::manifest_bind_target(@mutable manifest, @mutable buffers.manifest, "uefi_x86_64", "ProgramEntry", 1u32, 1u32));
+    expect(|planner|::manifest_bind_target(@mutable manifest, @mutable buffers.manifest, "local_unchecked", "ProgramEntry", 1u32, 1u32));
+    let firmware_bit: u16 = |checked|::target_profile_bit(|target_profile|::PROFILE_UEFI_X64);
+    let local_bit: u16 = |checked|::target_profile_bit(|target_profile|::PROFILE_LOCAL_UNCHECKED);
+    let cli_bit: u16 = |checked|::target_profile_bit(|target_profile|::PROFILE_CROSS_PLATFORM_CLI);
+    expect(manifest.bound_profiles_mask == (firmware_bit | local_bit));
+
+    plan_default(@manifest, buffers, "build.omg", "cross_platform_cli", @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.target_check_plan.checked_mask == (firmware_bit | cli_bit) && plan.target_check_plan.realization_targets_mask == cli_bit);
+    expect(plan.entry_contracts.count == 1u64 && plan.entry_contracts.contracts[0u64] == |contracts|::CONTRACT_UEFI_X64);
 
     machine check_profiles(
         input: @|planner|::ParsedBuildManifest,
-        mb: @|planner|::DynamicManifestBuffers,
+        buffers: @mutable TestBuffers,
         output: @mutable |planner|::ValidatedBuildPlan,
-        pb: @mutable |planner|::DynamicPlanBuffers,
         index: u64
     )
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        requires index <= 15
-        terminates by 15 - index
+        requires index <= 15u64
+        terminates by 15u64 - index
     {
-        match index < 15 {
+        match index < 15u64 {
             false -> {},
             true -> {
-                let profile: u8 = |target_prof|::PROFILE_ALL_ORDER[index];
-                |planner|::plan_build_manifest(
-                    input,
-                    mb,
-                    "build.omg",
-                    |target_prof|::profile_target_name(profile),
-                    |planner|::default_plan_request(),
-                    output,
-                    pb
-                );
+                let profile: u8 = |target_profile|::PROFILE_ALL_ORDER[index];
+                plan_default(input, buffers, "build.omg", |target_profile|::profile_target_name(profile), output);
                 let expected: u16 = |checked|::target_profile_bit(profile);
-                require_true(output.status == |planner|::PLAN_OK && output.selected_target_profile == profile);
-                require_true(output.target_check_plan.checked_mask == expected && output.target_check_plan.realization_targets_mask == expected);
-                check_profiles(input, mb, output, pb, index + 1)
+                expect(output.status == |planner|::PLAN_OK && output.selected_target_profile == profile);
+                expect(output.target_check_plan.checked_mask == expected && output.target_check_plan.realization_targets_mask == expected);
+                check_profiles(input, buffers, output, index + 1u64)
             }
         };
     }
 }
 
 public machine test_binding_occurrences_are_target_specific(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
 {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
-    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
-    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "multi");
-    require_true(|planner|::manifest_bind_target(@mutable manifest, @mutable tb.manifest, "linux_x86_64", "ProgramEntry", 41u32, 3u32));
-    require_true(|planner|::manifest_bind_target(@mutable manifest, @mutable tb.manifest, "uefi_x86_64", "PhysicalEntry", 55u32, 8u32));
-    require_true(|planner|::manifest_bind_target(@mutable manifest, @mutable tb.manifest, "linux_x86_64", "ProgramEntry", 63u32, 5u32));
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK && plan.binding_count == 2);
-    let bi_linux: @[u64] = |planner|::plan_binding_indices_slice(@tb.plan);
-    let mb_linux: @[|planner|::AuthoredBinding] = |planner|::manifest_bindings_slice(@tb.manifest);
-    require_true(bi_linux.length >= 2 && mb_linux.length >= 3);
-    require_true(bi_linux[0] == 0 && bi_linux[1] == 2);
-    require_true(plan.entry_contracts.count == 2 && plan.entry_contracts.contracts[0] == |contracts|::CONTRACT_LINUX_X86_64);
-    require_true(plan.entry_contracts.contracts[1] == |contracts|::CONTRACT_UEFI_X64);
-    require_true(mb_linux[2].implementation_index == 63u32 && mb_linux[2].implementation_generation == 5u32);
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "uefi_x86_64", request, @mutable plan, @mutable tb.plan);
-    let bi_uefi: @[u64] = |planner|::plan_binding_indices_slice(@tb.plan);
-    let mb_uefi: @[|planner|::AuthoredBinding] = |planner|::manifest_bindings_slice(@tb.manifest);
-    require_true(plan.status == |planner|::PLAN_OK && plan.binding_count == 1 && bi_uefi.length >= 1 && bi_uefi[0] == 1);
-    require_true(mb_uefi.length >= 2 && |target_prof|::entry_slot_eq(
-        mb_uefi[1].slot,
-        |target_prof|::profile_alternate_entry_slot(|target_prof|::PROFILE_UEFI_X64)
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_APPLICATION, "multi");
+    expect(|planner|::manifest_bind_target(@mutable manifest, @mutable buffers.manifest, "linux_x86_64", "ProgramEntry", 41u32, 3u32));
+    expect(|planner|::manifest_bind_target(@mutable manifest, @mutable buffers.manifest, "uefi_x86_64", "PhysicalEntry", 55u32, 8u32));
+    expect(|planner|::manifest_bind_target(@mutable manifest, @mutable buffers.manifest, "linux_x86_64", "ProgramEntry", 63u32, 5u32));
+
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.binding_count == 2u64);
+    let linux_indices: @[u64] = |planner|::plan_binding_indices_slice(@buffers.plan);
+    let linux_bindings: @[|planner|::AuthoredBinding] = |planner|::manifest_bindings_slice(@buffers.manifest);
+    expect(linux_indices.length >= 2u64 && linux_bindings.length >= 3u64 && linux_indices[0u64] == 0u64 && linux_indices[1u64] == 2u64);
+    expect(plan.entry_contracts.count == 2u64 && plan.entry_contracts.contracts[0u64] == |contracts|::CONTRACT_LINUX_X86_64 && plan.entry_contracts.contracts[1u64] == |contracts|::CONTRACT_UEFI_X64);
+    expect(linux_bindings[2u64].implementation_index == 63u32 && linux_bindings[2u64].implementation_generation == 5u32);
+
+    plan_default(@manifest, buffers, "build.omg", "uefi_x86_64", @mutable plan);
+    let uefi_indices: @[u64] = |planner|::plan_binding_indices_slice(@buffers.plan);
+    let uefi_bindings: @[|planner|::AuthoredBinding] = |planner|::manifest_bindings_slice(@buffers.manifest);
+    expect(plan.status == |planner|::PLAN_OK && plan.binding_count == 1u64 && uefi_indices.length >= 1u64 && uefi_indices[0u64] == 1u64);
+    expect(uefi_bindings.length >= 2u64 && |target_profile|::entry_slot_eq(
+        uefi_bindings[1u64].slot,
+        |target_profile|::profile_alternate_entry_slot(|target_profile|::PROFILE_UEFI_X64)
     ));
-    require_true(!|planner|::manifest_bind_target(@mutable manifest, @mutable tb.manifest, "linux_x86_64", "PhysicalEntry", 55u32, 8u32));
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_INVALID_ROOT_SLOT && plan.binding_count == 0);
-    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "multi");
-    require_true(manifest.authored_binding_count == 0);
+
+    expect(!|planner|::manifest_bind_target(@mutable manifest, @mutable buffers.manifest, "linux_x86_64", "PhysicalEntry", 55u32, 8u32));
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_INVALID_ROOT_SLOT && plan.binding_count == 0u64);
+
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_APPLICATION, "multi");
+    expect(manifest.authored_binding_count == 0u64);
     manifest.authored_binding_count = 0x7FFF_FFFF_FFFF_FFFFu64;
-    require_true(!|planner|::manifest_bind_target(@mutable manifest, @mutable tb.manifest, "linux_x86_64", "ProgramEntry", 1u32, 1u32));
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_CAPACITY_EXCEEDED && plan.binding_count == 0);
+    expect(!|planner|::manifest_bind_target(@mutable manifest, @mutable buffers.manifest, "linux_x86_64", "ProgramEntry", 1u32, 1u32));
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_CAPACITY_EXCEEDED && plan.binding_count == 0u64);
 }
 
 public machine test_standalone_test_build_keeps_the_product(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
@@ -1010,200 +943,190 @@ public machine test_standalone_test_build_keeps_the_product(
     mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
     |planner|::manifest_init(@mutable manifest);
     request.run_tests = true;
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_MISSING_MAIN);
-    manifest.free_main_machine_count = 1;
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK && plan.default_main_slot.exists && plan.test_group_count == 0);
+
+    plan_manifest(@manifest, buffers, "app.omg", "linux_x86_64", request, @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_MISSING_MAIN);
+
+    manifest.free_main_machine_count = 1u64;
+    plan_manifest(@manifest, buffers, "app.omg", "linux_x86_64", request, @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.default_main_slot.exists && plan.test_group_count == 0u64);
+
     request.compare_tests = true;
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK && plan.product_kind == |planner|::PRODUCT_KIND_APPLICATION);
-    require_true(plan.default_main_slot.exists && !plan.stage_selection.has_build_root && plan.test_group_count == 0);
+    plan_manifest(@manifest, buffers, "app.omg", "linux_x86_64", request, @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.product_kind == |planner|::PRODUCT_KIND_APPLICATION && plan.default_main_slot.exists && !plan.stage_selection.has_build_root
+        && plan.test_group_count == 0u64);
+
     // A test group requires a registration by the selected Build.
-    manifest.test_group_count = 1;
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_SYNTAX_OR_MALFORMED);
+    manifest.test_group_count = 1u64;
+    plan_manifest(@manifest, buffers, "app.omg", "linux_x86_64", request, @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_SYNTAX_OR_MALFORMED);
 }
 
 public machine test_product_source_contract_handoff(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
 {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
-    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
-    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "physical");
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_APPLICATION, "physical");
     // A free main in an explicit Build is not the default main.
-    manifest.free_main_machine_count = 1;
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK && plan.entry_contracts.count == 0);
-    require_true(|planner|::manifest_bind_target(@mutable manifest, @mutable tb.manifest, "uefi_x86_64", "PhysicalEntry", 1u32, 1u32));
-    require_true(|planner|::manifest_bind_target(@mutable manifest, @mutable tb.manifest, "linux_x86_64", "ProgramEntry", 2u32, 1u32));
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    let bi_handoff: @[u64] = |planner|::plan_binding_indices_slice(@tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK && plan.binding_count == 1 && bi_handoff.length >= 1 && bi_handoff[0] == 1);
-    require_true(plan.entry_contracts.count == 2 && plan.entry_contracts.contracts[0] == |contracts|::CONTRACT_UEFI_X64);
+    manifest.free_main_machine_count = 1u64;
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.entry_contracts.count == 0u64);
+
+    expect(|planner|::manifest_bind_target(@mutable manifest, @mutable buffers.manifest, "uefi_x86_64", "PhysicalEntry", 1u32, 1u32));
+    expect(|planner|::manifest_bind_target(@mutable manifest, @mutable buffers.manifest, "linux_x86_64", "ProgramEntry", 2u32, 1u32));
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    let handoff_indices: @[u64] = |planner|::plan_binding_indices_slice(@buffers.plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.binding_count == 1u64 && handoff_indices.length >= 1u64 && handoff_indices[0u64] == 1u64);
+    expect(plan.entry_contracts.count == 2u64 && plan.entry_contracts.contracts[0u64] == |contracts|::CONTRACT_UEFI_X64);
 
     mutable sources: |seed|::EntryContractSeeds;
     mutable suppliers: [u8; |contracts|::CONTRACT_COUNT];
-    suppliers[0] = |contracts|::SUPPLIER_UNIQUE;
+    suppliers[0u64] = |contracts|::SUPPLIER_UNIQUE;
     mutable bytes: [u8; 65536];
-    let status: u8 = |seed|::seed_entry_contracts(@plan.entry_contracts, @suppliers[..], 71, 3, @mutable bytes[..], 0, @mutable sources);
-    require_true(status == |contracts|::SEED_OK && sources.file_count == 3);
-    require_true(sources.installed_mask == |contracts|::contract_bit(|contracts|::CONTRACT_LINUX_X86_64));
-    require_true(sources.plan.package_seeded_count == 1 && sources.package_contracts[0] == |contracts|::CONTRACT_UEFI_X64);
+    let status: u8 = |seed|::seed_entry_contracts(@plan.entry_contracts, @suppliers[..], 71u64, 3u64, @mutable bytes[..], 0u64, @mutable sources);
+    expect(status == |contracts|::SEED_OK && sources.file_count == 3u64 && sources.installed_mask == |contracts|::contract_bit(|contracts|::CONTRACT_LINUX_X86_64));
+    expect(sources.plan.package_seeded_count == 1u64 && sources.package_contracts[0u64] == |contracts|::CONTRACT_UEFI_X64);
 
-    manifest.test_group_count = 1;
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK && plan.entry_contracts.count == |contracts|::CONTRACT_COUNT && plan.binding_count == 1);
-    require_true(plan.entry_contracts.contracts[0] == |contracts|::CONTRACT_LINUX_ARM64);
+    manifest.test_group_count = 1u64;
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.entry_contracts.count == |contracts|::CONTRACT_COUNT && plan.binding_count == 1u64 && plan.entry_contracts.contracts[0u64] == |contracts|::CONTRACT_LINUX_ARM64);
 
     // Reject a corrupted off-target entry even when tests already selected its contract.
-    set_binding_contract_pkg(@mutable tb.manifest, 0, |target_prof|::ENTRY_CONTRACT_PKG_LINUX_X64);
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_INVALID_ROOT_SLOT && plan.entry_contracts.count == 0 && plan.binding_count == 0);
+    set_binding_contract_package(@mutable buffers.manifest, 0u64, |target_profile|::ENTRY_CONTRACT_PKG_LINUX_X64);
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_INVALID_ROOT_SLOT && plan.entry_contracts.count == 0u64 && plan.binding_count == 0u64);
 }
 
 // One package can supply two aliases. Keep the service ceilings on their
 // individual edges, even when the other purpose reuses the same name.
 public machine test_parallel_aliases_share_a_package_and_keep_their_service_ranges(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
 {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
-    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "consumer");
-    let bundled: u8 = |planner|::DEP_SOURCE_BUNDLED;
-    let product: u8 = |build_decls|::PURPOSE_PRODUCT;
-    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
-    require_true(|planner|::manifest_add_dependency(@mutable manifest, @mutable tb.manifest, bundled, product, "system", false, ""));
-    require_true(|planner|::manifest_add_service(@mutable manifest, @mutable tb.manifest, 0, "Read", false));
-    require_true(|planner|::manifest_add_dependency(@mutable manifest, @mutable tb.manifest, bundled, product, "system", true, "output"));
-    require_true(|planner|::manifest_add_service(@mutable manifest, @mutable tb.manifest, 1, "Write", false));
-    require_true(|planner|::manifest_add_dependency(@mutable manifest, @mutable tb.manifest, bundled, |build_decls|::PURPOSE_BUILD, "system", true, "output"));
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK && plan.dependency_count == 3);
-    let p_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(@tb.plan);
-    let p_svcs: @[|reach|::ServiceByteSpan] = |planner|::plan_services_slice(@tb.plan);
-    require_true(p_deps.length >= 3 && p_svcs.length >= 2);
-    let first: |planner|::ResolvedDependencyPlan = p_deps[0];
-    let second: |planner|::ResolvedDependencyPlan = p_deps[1];
-    require_true(|dep_graph|::digest_eq(@first.package_digest, @second.package_digest));
-    require_true(first.service_start == 0 && first.service_count == 1);
-    require_true(second.service_start == 1 && second.service_count == 1);
-    require_true(plan.service_count == 2 && p_svcs[0].length == 4 && p_svcs[1].length == 5);
-    require_true(p_deps[2].purpose == |build_decls|::PURPOSE_BUILD && p_deps[2].service_count == 0);
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "consumer");
+    add_bundled_dependency(@mutable manifest, @mutable buffers.manifest, |build_declarations|::PURPOSE_PRODUCT, "system", false, "");
+    expect(|planner|::manifest_add_service(@mutable manifest, @mutable buffers.manifest, 0u64, "Read", false));
+    add_bundled_dependency(@mutable manifest, @mutable buffers.manifest, |build_declarations|::PURPOSE_PRODUCT, "system", true, "output");
+    expect(|planner|::manifest_add_service(@mutable manifest, @mutable buffers.manifest, 1u64, "Write", false));
+    add_bundled_dependency(@mutable manifest, @mutable buffers.manifest, |build_declarations|::PURPOSE_BUILD, "system", true, "output");
+
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.dependency_count == 3u64);
+    let planned_dependencies: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(@buffers.plan);
+    let planned_services: @[|reach|::ServiceByteSpan] = |planner|::plan_services_slice(@buffers.plan);
+    expect(planned_dependencies.length >= 3u64 && planned_services.length >= 2u64);
+    let first: |planner|::ResolvedDependencyPlan = planned_dependencies[0u64];
+    let second: |planner|::ResolvedDependencyPlan = planned_dependencies[1u64];
+    expect(|dependency_graph|::digest_eq(@first.package_digest, @second.package_digest));
+    expect(first.service_start == 0u64 && first.service_count == 1u64 && second.service_start == 1u64 && second.service_count == 1u64);
+    expect(plan.service_count == 2u64 && planned_services[0u64].length == 4u64 && planned_services[1u64].length == 5u64);
+    expect(planned_dependencies[2u64].purpose == |build_declarations|::PURPOSE_BUILD && planned_dependencies[2u64].service_count == 0u64);
 
     // Unknown purposes cannot introduce a new alias scope.
-    set_dep_purpose(@mutable tb.manifest, 2, 255);
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_INVALID_DEPENDENCY_SOURCE);
+    set_dependency_purpose(@mutable buffers.manifest, 2u64, 255u8);
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_INVALID_DEPENDENCY_SOURCE);
 
     // An alias collision still fails when the package keys differ.
-    set_dep_purpose(@mutable tb.manifest, 2, product);
-    copy_dep_alias_to_locator(@mutable tb.manifest, 1, 2);
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
+    set_dependency_purpose(@mutable buffers.manifest, 2u64, |build_declarations|::PURPOSE_PRODUCT);
+    copy_dependency_alias_to_locator(@mutable buffers.manifest, 1u64, 2u64);
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
 }
 
 public machine test_acquired_keys_survive_aliases_and_cannot_outlive_their_registration(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
 {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
-    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "consumer");
-    let path: u8 = |planner|::DEP_SOURCE_PATH;
-    let product: u8 = |build_decls|::PURPOSE_PRODUCT;
-    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
-    require_true(|planner|::manifest_add_dependency(@mutable manifest, @mutable tb.manifest, path, product, "lib", true, "first"));
-    require_true(|planner|::manifest_add_dependency(@mutable manifest, @mutable tb.manifest, path, product, "lib", true, "second"));
-    mutable key: |dep_graph|::PackageKeyDigest;
-    key.bytes[0] = 17;
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "consumer");
+    add_product_path_dependency(@mutable manifest, @mutable buffers.manifest, "lib", true, "first");
+    add_product_path_dependency(@mutable manifest, @mutable buffers.manifest, "lib", true, "second");
+
+    mutable key: |dependency_graph|::PackageKeyDigest;
+    key.bytes[0u64] = 17u8;
     let acquired: |planner|::DependencyIdentity = |planner|::DependencyIdentity::Acquired { digest: key.bytes };
-    set_dep_identity(@mutable tb.manifest, 0, acquired);
-    set_dep_identity(@mutable tb.manifest, 1, acquired);
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    let acq_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(@tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK && plan.dependency_count == 2 && acq_deps.length >= 2);
-    require_true(|dep_graph|::digest_eq(@acq_deps[0].package_digest, @key));
-    require_true(|dep_graph|::digest_eq(@acq_deps[1].package_digest, @key));
+    set_dependency_identity(@mutable buffers.manifest, 0u64, acquired);
+    set_dependency_identity(@mutable buffers.manifest, 1u64, acquired);
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    let acquired_dependencies: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(@buffers.plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.dependency_count == 2u64 && acquired_dependencies.length >= 2u64);
+    expect(|dependency_graph|::digest_eq(@acquired_dependencies[0u64].package_digest, @key) && |dependency_graph|::digest_eq(
+        @acquired_dependencies[1u64].package_digest,
+        @key
+    ));
 
     // A missing acquired key cannot fall back to a locator hash.
-    key.bytes[0] = 0;
-    set_dep_identity(@mutable tb.manifest, 1, |planner|::DependencyIdentity::Acquired { digest: key.bytes });
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_INVALID_DEPENDENCY_SOURCE);
-    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "consumer");
-    require_true(|planner|::manifest_add_dependency(@mutable manifest, @mutable tb.manifest, path, product, "lib", true, "first"));
-    let prov_deps: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(@tb.manifest);
-    require_true(prov_deps.length >= 1 && prov_deps[0].identity in |planner|::DependencyIdentity::Provisional);
+    key.bytes[0u64] = 0u8;
+    set_dependency_identity(@mutable buffers.manifest, 1u64, |planner|::DependencyIdentity::Acquired { digest: key.bytes });
+    plan_default(@manifest, buffers, "build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_INVALID_DEPENDENCY_SOURCE);
+
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "consumer");
+    add_product_path_dependency(@mutable manifest, @mutable buffers.manifest, "lib", true, "first");
+    let provisional_dependencies: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(@buffers.manifest);
+    expect(provisional_dependencies.length >= 1u64 && provisional_dependencies[0u64].identity in |planner|::DependencyIdentity::Provisional);
 }
 
 // The compiler's own Build exceeds 32 requests. Exercise the whole
 // closure and normalized text, including the last row and its alias.
 public machine test_compiler_sized_direct_dependency_set(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
 {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
-    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "compiler_package");
-    fill(@mutable manifest, @mutable tb.manifest, 0);
-    let path: @[u8] = "source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/build.omg";
-    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, path, "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK && plan.dependency_count == 256 && plan.path_dependency_count == 256);
-    let large_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(@tb.plan);
-    require_true(plan.normalized_pool_len > 4096 && large_deps.length >= 256 && large_deps[255].alias.length == 2);
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "compiler_package");
+    fill_two_letter_dependencies(@mutable manifest, @mutable buffers.manifest, 0u64);
+    let manifest_path: @[u8] = "source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/build.omg";
+
+    plan_default(@manifest, buffers, manifest_path, "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.dependency_count == 256u64 && plan.path_dependency_count == 256u64);
+    let large_dependencies: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(@buffers.plan);
+    expect(plan.normalized_pool_len > 4096u64 && large_dependencies.length >= 256u64 && large_dependencies[255u64].alias.length == 2u64);
 
     // The last locator must participate in the same duplicate check.
-    let last: |planner|::ManifestTextSpan = get_dep_locator(@tb.manifest, 255);
-    set_dep_locator(@mutable tb.manifest, 255, get_dep_locator(@tb.manifest, 0));
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, path, "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
-    set_dep_locator(@mutable tb.manifest, 255, last);
+    let last_locator: |planner|::ManifestTextSpan = get_dependency_locator(@buffers.manifest, 255u64);
+    set_dependency_locator(@mutable buffers.manifest, 255u64, get_dependency_locator(@buffers.manifest, 0u64));
+    plan_default(@manifest, buffers, manifest_path, "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
+    set_dependency_locator(@mutable buffers.manifest, 255u64, last_locator);
 
     // Dynamic arena growth now accepts dependencies past the legacy 256 cap.
-    require_true(|planner|::manifest_add_dependency(
-        @mutable manifest,
-        @mutable tb.manifest,
-        |planner|::DEP_SOURCE_PATH,
-        |build_decls|::PURPOSE_PRODUCT,
-        "extra",
-        false,
-        ""
-    ));
-    require_true(!manifest.has_capacity_overflow && manifest.dependency_count == 257);
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, path, "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK && plan.dependency_count == 257);
+    add_product_path_dependency(@mutable manifest, @mutable buffers.manifest, "extra", false, "");
+    expect(!manifest.has_capacity_overflow && manifest.dependency_count == 257u64);
+    plan_default(@manifest, buffers, manifest_path, "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.dependency_count == 257u64);
 
-    machine fill(
+    machine fill_two_letter_dependencies(
         manifest: @mutable |planner|::ParsedBuildManifest,
-        mb: @mutable |planner|::DynamicManifestBuffers,
+        manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
         index: u64
     )
-        requires index <= 256
-        terminates by 256 - index
+        requires index <= 256u64
+        terminates by 256u64 - index
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
-        match index < 256 {
+        match index < 256u64 {
             true -> {
                 let letters: @[u8] = "abcdefghijklmnop";
-                let high: u64 = index / 16u64;
-                let low: u64 = index % 16u64;
-                let name: [u8; 2] = [letters[high], letters[low]];
-                require_true(|planner|::manifest_add_dependency(manifest, mb, |planner|::DEP_SOURCE_PATH, |build_decls|::PURPOSE_PRODUCT, @name[..], false, ""));
-                fill(manifest, mb, index + 1)
+                let name: [u8; 2] = [letters[index / 16u64], letters[index % 16u64]];
+                add_product_path_dependency(manifest, manifest_buffers, @name[..], false, "");
+                fill_two_letter_dependencies(manifest, manifest_buffers, index + 1u64)
             },
             false -> {}
         };
@@ -1211,57 +1134,39 @@ public machine test_compiler_sized_direct_dependency_set(
 }
 
 public machine test_graph_across_manifest_capacity_boundaries(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
 {
-    mutable packages: [|dep_graph|::PackageKeyDigest; 66];
+    mutable packages: [|dependency_graph|::PackageKeyDigest; 66];
     mutable edges: [|planner|::GraphEdgeInput; 65];
-    fill(@mutable packages, @mutable edges, 0);
-    let chain: |planner|::GraphPlanOutcome = |planner|::plan_package_graph(|build_decls|::BUILD_DECL_APPLICATION, @packages[..], 0, @edges[..], "child");
-    require_true(chain.status == |planner|::PLAN_OK && chain.package_count == 66 && chain.edge_count == 65);
-    edges[64].target_index = 0;
-    let cycle: |planner|::GraphPlanOutcome = |planner|::plan_package_graph(|build_decls|::BUILD_DECL_APPLICATION, @packages[..65], 0, @edges[..], "child");
-    require_true(cycle.status == |planner|::PLAN_ERR_DEPENDENCY_CYCLE);
-
-    machine fill(
-        packages: @mutable [|dep_graph|::PackageKeyDigest; 66],
-        edges: @mutable [|planner|::GraphEdgeInput; 65],
-        index: u64
-    )
-        requires index <= 65
-        terminates by 65 - index
-    {
-        packages[index].bytes[0] = (index + 1) as u8;
-        match index < 65 {
-            true -> {
-                edges[index] = |planner|::GraphEdgeInput {
-                    requester_index: index,
-                    target_index: index + 1,
-                    alias_offset: 0,
-                    alias_length: 5
-                };
-                fill(packages, edges, index + 1)
-            },
-            false -> {}
-        };
-    }
+    fill_chain_graph(@mutable packages[..], @mutable edges[..], 0u64);
+    let chain: |planner|::GraphPlanOutcome = |planner|::plan_package_graph(
+        |build_declarations|::BUILD_DECL_APPLICATION,
+        @packages[..],
+        0u64,
+        @edges[..],
+        "child"
+    );
+    expect(chain.status == |planner|::PLAN_OK && chain.package_count == 66u64 && chain.edge_count == 65u64);
+    edges[64u64].target_index = 0u64;
+    expect(|planner|::plan_package_graph(|build_declarations|::BUILD_DECL_APPLICATION, @packages[..65], 0u64, @edges[..], "child").status == |planner|::PLAN_ERR_DEPENDENCY_CYCLE);
 }
 
 public machine test_plan_package_graph_slices_above_257_packages(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     crashes? Trap
 {
-    // 264 packages (> MAX_GRAPH_PACKAGES = 257) and 263 reverse-ordered edges (> MAX_GRAPH_EDGES = 256).
-    mutable packages: [|dep_graph|::PackageKeyDigest; 264];
+    // 264 packages (> legacy 257) and 263 reverse-ordered edges (> legacy 256).
+    mutable packages: [|dependency_graph|::PackageKeyDigest; 264];
     mutable edges: [|planner|::GraphEdgeInput; 263];
     fill_reverse(@mutable packages[..], @mutable edges[..], 0u64);
 
-    mutable sorted_packages: [|dep_graph|::PackageKeyDigest; 264];
-    mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; 263];
+    mutable sorted_packages: [|dependency_graph|::PackageKeyDigest; 264];
+    mutable sorted_edges: [|dependency_graph|::PackageDependencyEdge; 263];
     mutable offsets: [u64; 265];
     mutable targets: [u64; 263];
     mutable inbound: [u64; 264];
@@ -1270,17 +1175,17 @@ public machine test_plan_package_graph_slices_above_257_packages(
 
     // Dynamic-buffer-backed plan_package_graph validates 264 packages cleanly with zero fixed cap.
     let dynamic_chain: |planner|::GraphPlanOutcome = |planner|::plan_package_graph(
-        |build_decls|::BUILD_DECL_APPLICATION,
+        |build_declarations|::BUILD_DECL_APPLICATION,
         @packages[..],
         0u64,
         @edges[..],
         "child"
     );
-    require_true(dynamic_chain.status == |planner|::PLAN_OK && dynamic_chain.package_count == 264u64 && dynamic_chain.edge_count == 263u64);
+    expect(dynamic_chain.status == |planner|::PLAN_OK && dynamic_chain.package_count == 264u64 && dynamic_chain.edge_count == 263u64);
 
     // Unbounded plan_package_graph_slices validates the 264-package reverse-ordered chain cleanly.
     let chain: |planner|::GraphPlanOutcome = |planner|::plan_package_graph_slices(
-        |build_decls|::BUILD_DECL_APPLICATION,
+        |build_declarations|::BUILD_DECL_APPLICATION,
         @packages[..],
         0u64,
         @edges[..],
@@ -1293,11 +1198,11 @@ public machine test_plan_package_graph_slices_above_257_packages(
         @mutable visited[..],
         @mutable stack[..]
     );
-    require_true(chain.status == |planner|::PLAN_OK && chain.package_count == 264u64 && chain.edge_count == 263u64);
+    expect(chain.status == |planner|::PLAN_OK && chain.package_count == 264u64 && chain.edge_count == 263u64);
 
     // Undersized offsets slice fails closed with PLAN_ERR_CAPACITY_EXCEEDED.
-    let short_offsets: |planner|::GraphPlanOutcome = |planner|::plan_package_graph_slices(
-        |build_decls|::BUILD_DECL_APPLICATION,
+    expect(|planner|::plan_package_graph_slices(
+        |build_declarations|::BUILD_DECL_APPLICATION,
         @packages[..],
         0u64,
         @edges[..],
@@ -1309,13 +1214,12 @@ public machine test_plan_package_graph_slices_above_257_packages(
         @mutable inbound[..],
         @mutable visited[..],
         @mutable stack[..]
-    );
-    require_true(short_offsets.status == |planner|::PLAN_ERR_CAPACITY_EXCEEDED);
+    ).status == |planner|::PLAN_ERR_CAPACITY_EXCEEDED);
 
     // Closing the tail back to root detects the 264-node cycle cleanly.
     edges[0u64].target_index = 0u64;
-    let cycle: |planner|::GraphPlanOutcome = |planner|::plan_package_graph_slices(
-        |build_decls|::BUILD_DECL_APPLICATION,
+    expect(|planner|::plan_package_graph_slices(
+        |build_declarations|::BUILD_DECL_APPLICATION,
         @packages[..263u64],
         0u64,
         @edges[..],
@@ -1327,11 +1231,10 @@ public machine test_plan_package_graph_slices_above_257_packages(
         @mutable inbound[..],
         @mutable visited[..],
         @mutable stack[..]
-    );
-    require_true(cycle.status == |planner|::PLAN_ERR_DEPENDENCY_CYCLE);
+    ).status == |planner|::PLAN_ERR_DEPENDENCY_CYCLE);
 
     machine fill_reverse(
-        packages: @mutable [|dep_graph|::PackageKeyDigest],
+        packages: @mutable [|dependency_graph|::PackageKeyDigest],
         edges: @mutable [|planner|::GraphEdgeInput],
         index: u64
     )
@@ -1341,13 +1244,12 @@ public machine test_plan_package_graph_slices_above_257_packages(
         match index < 264u64 {
             false -> {},
             true -> {
-                let rev: u64 = 264u64 - index;
-                packages[index].bytes[0u64] = (rev / 256u64) as u8;
-                packages[index].bytes[1u64] = (rev % 256u64) as u8;
+                let reversed: u64 = 264u64 - index;
+                packages[index].bytes[0u64] = (reversed / 256u64) as u8;
+                packages[index].bytes[1u64] = (reversed % 256u64) as u8;
                 match index < 263u64 {
                     true -> {
-                        let edge_slot: u64 = 262u64 - index;
-                        edges[edge_slot] = |planner|::GraphEdgeInput {
+                        edges[262u64 - index] = |planner|::GraphEdgeInput {
                             requester_index: index,
                             target_index: index + 1u64,
                             alias_offset: 0u64,
@@ -1363,50 +1265,33 @@ public machine test_plan_package_graph_slices_above_257_packages(
 }
 
 public machine test_plan_build_manifest_handles_300_deps_and_long_path(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable manifest: |planner|::ParsedBuildManifest;
-    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "big_app");
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_APPLICATION, "big_app");
     // 1. Add 300 distinct dependencies (exceeding the inline 256-dep alias fast path).
-    add_many_deps(@mutable manifest, @mutable tb.manifest, 0u64, 300u64);
+    add_numbered_dependencies(@mutable manifest, @mutable buffers.manifest, 0u64, 300u64);
     // 2. Also add a dependency whose normalized relative path exceeds 512 bytes (exercises dynamic path buffer).
-    mutable long_loc: [u8; 600];
-    fill_long_path(@mutable long_loc[..], 0u64);
-    require_true(|planner|::manifest_add_dependency(
-        @mutable manifest,
-        @mutable tb.manifest,
-        |planner|::DEP_SOURCE_PATH,
-        |build_decls|::PURPOSE_PRODUCT,
-        @long_loc[..],
-        true,
-        "deep_dep"
-    ));
+    mutable long_locator: [u8; 600];
+    fill_long_path(@mutable long_locator[..], 0u64);
+    add_product_path_dependency(@mutable manifest, @mutable buffers.manifest, @long_locator[..], true, "deep_dep");
 
     mutable plan: |planner|::ValidatedBuildPlan;
-    let build_plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app/build.omg", "linux_x86_64", build_plan_request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK && plan.dependency_count == 301u64);
+    plan_default(@manifest, buffers, "app/build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.dependency_count == 301u64);
 
     // Negative twin: adding a duplicate alias at dep #302 fails closed in the dynamic alias hash table.
-    require_true(|planner|::manifest_add_dependency(
-        @mutable manifest,
-        @mutable tb.manifest,
-        |planner|::DEP_SOURCE_PATH,
-        |build_decls|::PURPOSE_PRODUCT,
-        "pkgs/dup_target",
-        true,
-        "dep_000"
-    ));
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app/build.omg", "linux_x86_64", build_plan_request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
+    add_product_path_dependency(@mutable manifest, @mutable buffers.manifest, "pkgs/dup_target", true, "dep_000");
+    plan_default(@manifest, buffers, "app/build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
 
-    machine add_many_deps(
+    machine add_numbered_dependencies(
         manifest: @mutable |planner|::ParsedBuildManifest,
-        mb: @mutable |planner|::DynamicManifestBuffers,
+        manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
         index: u64,
         limit: u64
     )
@@ -1418,154 +1303,118 @@ public machine test_plan_build_manifest_handles_300_deps_and_long_path(
         match index < limit {
             false -> {},
             true -> {
-                mutable name: [u8; 7];
-                name[0] = 100u8;
-                name[1] = 101u8;
-                name[2] = 112u8;
-                name[3] = 95u8;
-                name[4] = (48u64 + (index / 100u64) % 10u64) as u8;
-                name[5] = (48u64 + (index / 10u64) % 10u64) as u8;
-                name[6] = (48u64 + index % 10u64) as u8;
-                require_true(|planner|::manifest_add_dependency(
-                    manifest,
-                    mb,
-                    |planner|::DEP_SOURCE_PATH,
-                    |build_decls|::PURPOSE_PRODUCT,
-                    @name[..],
-                    true,
-                    @name[..]
-                ));
-                add_many_deps(manifest, mb, index + 1u64, limit)
+                let name: [u8; 7] = [
+                    100u8,
+                    101u8,
+                    112u8,
+                    95u8,
+                    (48u64 + (index / 100u64) % 10u64) as u8,
+                    (48u64 + (index / 10u64) % 10u64) as u8,
+                    (48u64 + index % 10u64) as u8
+                ];
+                add_product_path_dependency(manifest, manifest_buffers, @name[..], true, @name[..]);
+                add_numbered_dependencies(manifest, manifest_buffers, index + 1u64, limit)
             }
         };
     }
 
     machine fill_long_path(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         index: u64
     )
-        requires buf.length == 600u64 && index <= 600u64
+        requires buffer.length == 600u64 && index <= 600u64
         terminates by 600u64 - index
     {
         match index < 600u64 {
             false -> {},
             true -> {
-                let remainder: u64 = index % 10u64;
-                buf[index] = match remainder == 9u64 && index + 1u64 < 600u64 {
+                buffer[index] = match index % 10u64 == 9u64 && index + 1u64 < 600u64 {
                     true -> 47u8,
                     false -> 97u8
                 };
-                fill_long_path(buf, index + 1u64)
+                fill_long_path(buffer, index + 1u64)
             }
         };
     }
 }
 
 public machine test_long_aliases_and_inline_graph_spill_twins(
-    tb: @mutable TestBuffers
+    buffers: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable manifest: |planner|::ParsedBuildManifest;
-    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "long_alias_app");
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_APPLICATION, "long_alias_app");
 
     // Positive 1: explicit alias > 256 bytes (300 bytes) succeeds with zero fixed alias cap.
     mutable long_explicit_alias: [u8; 300];
     fill_repeated_byte(@mutable long_explicit_alias[..], 97u8, 0u64);
-    require_true(|planner|::manifest_add_dependency(
-        @mutable manifest,
-        @mutable tb.manifest,
-        |planner|::DEP_SOURCE_PATH,
-        |build_decls|::PURPOSE_PRODUCT,
-        "pkgs/explicit_long",
-        true,
-        @long_explicit_alias[..]
-    ));
+    add_product_path_dependency(@mutable manifest, @mutable buffers.manifest, "pkgs/explicit_long", true, @long_explicit_alias[..]);
 
     // Positive 2: default alias derived from a > 256-byte path segment (300 bytes) spills to DynamicBuffer<u8>.
     mutable long_default_path: [u8; 300];
     fill_repeated_byte(@mutable long_default_path[..], 98u8, 0u64);
     long_default_path[150u64] = 45u8; // '-' -> '_'
-    require_true(|planner|::manifest_add_dependency(
-        @mutable manifest,
-        @mutable tb.manifest,
-        |planner|::DEP_SOURCE_PATH,
-        |build_decls|::PURPOSE_PRODUCT,
-        @long_default_path[..],
-        false,
-        ""
-    ));
+    add_product_path_dependency(@mutable manifest, @mutable buffers.manifest, @long_default_path[..], false, "");
 
-    // Positive 3: add 18 more deps (20 total > GRAPH_INLINE_PKGS = 16) to exercise direct inline -> DynamicGraphScratch spill.
-    add_extra_deps(@mutable manifest, @mutable tb.manifest, 0u64, 18u64);
+    // Positive 3: add 18 more deps (20 total > inline 16) to exercise direct inline -> DynamicGraphScratch spill.
+    add_extra_dependencies(@mutable manifest, @mutable buffers.manifest, 0u64, 18u64);
 
     mutable plan: |planner|::ValidatedBuildPlan;
-    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app/build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK && plan.dependency_count == 20u64);
-    let resolved_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(@tb.plan);
-    require_true(resolved_deps.length >= 2u64 && resolved_deps[0u64].alias.length == 300u64 && resolved_deps[1u64].alias.length == 300u64);
+    plan_default(@manifest, buffers, "app/build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && plan.dependency_count == 20u64);
+    let resolved_dependencies: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(@buffers.plan);
+    expect(resolved_dependencies.length >= 2u64 && resolved_dependencies[0u64].alias.length == 300u64 && resolved_dependencies[1u64].alias.length == 300u64);
 
     // Negative 1: duplicating the 300-byte explicit alias fails closed with PLAN_ERR_DUPLICATE_DEPENDENCY.
-    require_true(|planner|::manifest_add_dependency(
-        @mutable manifest,
-        @mutable tb.manifest,
-        |planner|::DEP_SOURCE_PATH,
-        |build_decls|::PURPOSE_PRODUCT,
-        "pkgs/explicit_long_dup",
-        true,
-        @long_explicit_alias[..]
-    ));
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app/build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
+    add_product_path_dependency(@mutable manifest, @mutable buffers.manifest, "pkgs/explicit_long_dup", true, @long_explicit_alias[..]);
+    plan_default(@manifest, buffers, "app/build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
 
     // Negative 2: non-snake-case > 256-byte explicit alias fails closed with PLAN_ERR_CLOSURE_INVALID.
-    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "bad_long_alias_app");
+    init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_APPLICATION, "bad_long_alias_app");
     long_explicit_alias[299u64] = 65u8; // uppercase 'A' is invalid snake_case
-    require_true(|planner|::manifest_add_dependency(
-        @mutable manifest,
-        @mutable tb.manifest,
-        |planner|::DEP_SOURCE_PATH,
-        |build_decls|::PURPOSE_PRODUCT,
-        "pkgs/explicit_bad",
-        true,
-        @long_explicit_alias[..]
-    ));
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app/build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_ERR_CLOSURE_INVALID);
+    add_product_path_dependency(@mutable manifest, @mutable buffers.manifest, "pkgs/explicit_bad", true, @long_explicit_alias[..]);
+    plan_default(@manifest, buffers, "app/build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_ERR_CLOSURE_INVALID);
 
-    // Positive + negative twin for plan_package_graph crossing GRAPH_INLINE_PKGS (20 packages).
-    mutable pkgs: [|dep_graph|::PackageKeyDigest; 20];
+    // Positive + negative twin for plan_package_graph crossing inline threshold (20 packages).
+    mutable packages: [|dependency_graph|::PackageKeyDigest; 20];
     mutable edges: [|planner|::GraphEdgeInput; 19];
-    fill_chain_graph(@mutable pkgs[..], @mutable edges[..], 0u64);
-    let ok_graph: |planner|::GraphPlanOutcome = |planner|::plan_package_graph(|build_decls|::BUILD_DECL_APPLICATION, @pkgs[..], 0u64, @edges[..], "dep_a");
-    require_true(ok_graph.status == |planner|::PLAN_OK && ok_graph.package_count == 20u64 && ok_graph.edge_count == 19u64);
+    fill_chain_graph(@mutable packages[..], @mutable edges[..], 0u64);
+    let valid_graph: |planner|::GraphPlanOutcome = |planner|::plan_package_graph(
+        |build_declarations|::BUILD_DECL_APPLICATION,
+        @packages[..],
+        0u64,
+        @edges[..],
+        "dep_a"
+    );
+    expect(valid_graph.status == |planner|::PLAN_OK && valid_graph.package_count == 20u64 && valid_graph.edge_count == 19u64);
     edges[18u64].target_index = 0u64;
-    let cyclic_graph: |planner|::GraphPlanOutcome = |planner|::plan_package_graph(|build_decls|::BUILD_DECL_APPLICATION, @pkgs[..19], 0u64, @edges[..], "dep_a");
-    require_true(cyclic_graph.status == |planner|::PLAN_ERR_DEPENDENCY_CYCLE);
+    expect(|planner|::plan_package_graph(|build_declarations|::BUILD_DECL_APPLICATION, @packages[..19], 0u64, @edges[..], "dep_a").status == |planner|::PLAN_ERR_DEPENDENCY_CYCLE);
 
     machine fill_repeated_byte(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         byte_value: u8,
         index: u64
     )
-        requires index <= buf.length
-        terminates by buf.length - index
+        requires index <= buffer.length
+        terminates by buffer.length - index
     {
-        match index < buf.length {
+        match index < buffer.length {
             false -> {},
             true -> {
-                buf[index] = byte_value;
-                fill_repeated_byte(buf, byte_value, index + 1u64)
+                buffer[index] = byte_value;
+                fill_repeated_byte(buffer, byte_value, index + 1u64)
             }
         };
     }
 
-    machine add_extra_deps(
+    machine add_extra_dependencies(
         manifest: @mutable |planner|::ParsedBuildManifest,
-        mb: @mutable |planner|::DynamicManifestBuffers,
+        manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
         index: u64,
         limit: u64
     )
@@ -1577,51 +1426,16 @@ public machine test_long_aliases_and_inline_graph_spill_twins(
         match index < limit {
             false -> {},
             true -> {
-                mutable dep_name: [u8; 6];
-                dep_name[0] = 101u8;
-                dep_name[1] = 120u8;
-                dep_name[2] = 116u8;
-                dep_name[3] = 95u8;
-                dep_name[4] = (48u64 + (index / 10u64) % 10u64) as u8;
-                dep_name[5] = (48u64 + index % 10u64) as u8;
-                require_true(|planner|::manifest_add_dependency(
-                    manifest,
-                    mb,
-                    |planner|::DEP_SOURCE_PATH,
-                    |build_decls|::PURPOSE_PRODUCT,
-                    @dep_name[..],
-                    true,
-                    @dep_name[..]
-                ));
-                add_extra_deps(manifest, mb, index + 1u64, limit)
-            }
-        };
-    }
-
-    machine fill_chain_graph(
-        pkgs: @mutable [|dep_graph|::PackageKeyDigest],
-        edges: @mutable [|planner|::GraphEdgeInput],
-        index: u64
-    )
-        requires pkgs.length == 20u64 && edges.length == 19u64 && index <= 20u64
-        terminates by 20u64 - index
-    {
-        match index < 20u64 {
-            false -> {},
-            true -> {
-                pkgs[index].bytes[0u64] = (index + 1u64) as u8;
-                match index < 19u64 {
-                    true -> {
-                        edges[index] = |planner|::GraphEdgeInput {
-                            requester_index: index,
-                            target_index: index + 1u64,
-                            alias_offset: 0u64,
-                            alias_length: 5u64
-                        };
-                    },
-                    false -> {}
-                };
-                fill_chain_graph(pkgs, edges, index + 1u64)
+                let dependency_name: [u8; 6] = [
+                    101u8,
+                    120u8,
+                    116u8,
+                    95u8,
+                    (48u64 + (index / 10u64) % 10u64) as u8,
+                    (48u64 + index % 10u64) as u8
+                ];
+                add_product_path_dependency(manifest, manifest_buffers, @dependency_name[..], true, @dependency_name[..]);
+                add_extra_dependencies(manifest, manifest_buffers, index + 1u64, limit)
             }
         };
     }

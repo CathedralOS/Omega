@@ -1,7 +1,7 @@
 use activation_handles.omg;
 use registrations.omg;
 use workspace_catalogs.omg;
-use dependency_options.omg as opts;
+use dependency_options.omg;
 use requests.omg;
 
 public trait BuildHostRequestsTests {
@@ -9,918 +9,636 @@ public trait BuildHostRequestsTests {
         crashes? Trap;
 }
 
-machine fail()
-    crashes? Trap
-{
-    crash Trap;
+data OptionsResolveScratch {
+    visited: [u8; 4];
+    work_stack: [u64; 8];
+    output_services: [u32; 8];
+    output_deferred: [|workspace_catalogs|::PathSpan; 4];
+    output_programs: [|workspace_catalogs|::PathSpan; 8];
+    output_remaps: [|dependency_options|::DirectoryRemapSpan; 8];
 }
 
-machine require_true(
+machine expect(
     condition: bool8
 )
     crashes? Trap
+    ensures condition
 {
-    transition condition {
+    match condition {
         true -> {},
-        false -> fail()
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine make_path_span(
+    offset: u64,
+    length: u64
+) -> |workspace_catalogs|::PathSpan {
+    |workspace_catalogs|::PathSpan { offset: offset, len: length }
+}
+
+machine make_service_node(
+    identity_index: u32,
+    parent_start: u64,
+    parent_count: u64
+) -> |dependency_options|::ServiceNode {
+    |dependency_options|::ServiceNode {
+        identity_index: identity_index,
+        parent_start: parent_start,
+        parent_count: parent_count
     }
+}
+
+machine extend_catalog(
+    members: @mutable [|workspace_catalogs|::WorkspaceMemberEntry],
+    member_count: @mutable u64,
+    prior_identity: u64,
+    span: |workspace_catalogs|::PathSpan
+) -> |workspace_catalogs|::CatalogExtendResult {
+    |workspace_catalogs|::extend_workspace_catalog(members, member_count, prior_identity, 7u64, span.offset, span.len, 7u64)
+}
+
+machine resolve_options(
+    pool: @[u8],
+    services: @[|dependency_options|::ServiceNode],
+    parent_slots: @[u64],
+    sets: @[|dependency_options|::IssuedOptionRow],
+    set_count: u64,
+    marker_identity: u64,
+    scratch: @mutable OptionsResolveScratch
+) -> |dependency_options|::ResolvedOptionsSummary {
+    |dependency_options|::resolve_registration_options(
+        pool,
+        services,
+        services.length,
+        parent_slots,
+        sets,
+        set_count,
+        marker_identity,
+        22u64,
+        @mutable scratch.visited[..],
+        @mutable scratch.work_stack[..],
+        @mutable scratch.output_services[..],
+        @mutable scratch.output_deferred[..],
+        @mutable scratch.output_programs[..],
+        @mutable scratch.output_remaps[..]
+    )
 }
 
 public machine test_registration_markers_follow_the_issued_dependency()
     satisfies BuildHostRequestsTests::run
     crashes? Trap
 {
-    let owner: |activation_handles|::ActivationHandles = |activation_handles|::ActivationHandles { activation_id: 7 };
+    let owner: |activation_handles|::ActivationHandles = |activation_handles|::ActivationHandles { activation_id: 7u64 };
     mutable state: |registrations|::Registrations = |registrations|::Registrations { owner: owner, .. };
     mutable issued: [|registrations|::Registration; 3];
-    require_true(!|registrations|::dependency_prepared(@mutable state, @mutable issued[..]));
-    let invalid: |activation_handles|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Product, 0);
-    require_true(invalid.status != |activation_handles|::HANDLE_OK && state.count == 0);
-    let first: |activation_handles|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Product, 11);
-    let second: |activation_handles|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Build, 11);
-    let third: |activation_handles|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Product, 11);
-    require_true(first.status == |activation_handles|::HANDLE_OK && second.status == |activation_handles|::HANDLE_OK && third.status == |activation_handles|::HANDLE_OK);
-    let full: |activation_handles|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Build, 11);
-    require_true(full.status == |activation_handles|::HANDLE_ERR_CAPACITY && state.count == 3 && state.product_count == 2);
-    match |registrations|::lookup(@state, @issued[..], second.opaque_identity, 11) {
+    expect(!|registrations|::dependency_prepared(@mutable state, @mutable issued[..]));
+    let invalid: |activation_handles|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Product, 0u64);
+    expect(invalid.status != |activation_handles|::HANDLE_OK && state.count == 0u64);
+
+    let first: |activation_handles|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Product, 11u64);
+    let second: |activation_handles|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Build, 11u64);
+    let third: |activation_handles|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Product, 11u64);
+    expect(first.status == |activation_handles|::HANDLE_OK && second.status == |activation_handles|::HANDLE_OK && third.status == |activation_handles|::HANDLE_OK);
+
+    let full: |activation_handles|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Build, 11u64);
+    expect(full.status == |activation_handles|::HANDLE_ERR_CAPACITY && state.count == 3u64 && state.product_count == 2u64);
+
+    match |registrations|::lookup(@state, @issued[..], second.opaque_identity, 11u64) {
         |registrations|::Lookup::Registered { dependency, prepared,.. } ->
-            require_true(!prepared && dependency.purpose in |registrations|::Purpose::Build && dependency.request_ordinal == 0),
-        _ -> fail()
+            expect(!prepared && dependency.purpose in |registrations|::Purpose::Build && dependency.request_ordinal == 0u64),
+        |registrations|::Lookup::Unknown -> {
+            crash Trap;
+        }
     };
-    let parked: |registrations|::Readiness = |registrations|::prepare(@mutable state, @issued[..], third.opaque_identity, 11);
+    let parked: |registrations|::Readiness = |registrations|::prepare(@mutable state, @issued[..], third.opaque_identity, 11u64);
     match parked {
         |registrations|::Readiness::Awaiting { dependency } ->
-            require_true(dependency.purpose in |registrations|::Purpose::Product && dependency.request_ordinal == 1),
-        _ -> fail()
+            expect(dependency.purpose in |registrations|::Purpose::Product && dependency.request_ordinal == 1u64),
+        |registrations|::Readiness::Invalid -> {
+            crash Trap;
+        },
+        |registrations|::Readiness::Ready -> {
+            crash Trap;
+        }
     };
-    require_true(|registrations|::prepare(@mutable state, @issued[..], third.opaque_identity, 11) in |registrations|::Readiness::Awaiting);
-    require_true(|registrations|::prepare(@mutable state, @issued[..], second.opaque_identity, 11) in |registrations|::Readiness::Invalid);
-    require_true(!|registrations|::dependency_prepared(@mutable state, @mutable issued[..2]));
-    require_true(|registrations|::dependency_prepared(@mutable state, @mutable issued[..]));
-    require_true(!|registrations|::dependency_prepared(@mutable state, @mutable issued[..]));
-    require_true(|registrations|::prepare(@mutable state, @issued[..], third.opaque_identity, 11) in |registrations|::Readiness::Ready);
-    require_true(|registrations|::prepare(@mutable state, @issued[..], first.opaque_identity, 11) in |registrations|::Readiness::Awaiting);
+    expect(|registrations|::prepare(@mutable state, @issued[..], third.opaque_identity, 11u64) in |registrations|::Readiness::Awaiting);
+    expect(|registrations|::prepare(@mutable state, @issued[..], second.opaque_identity, 11u64) in |registrations|::Readiness::Invalid);
+    expect(!|registrations|::dependency_prepared(@mutable state, @mutable issued[..2]));
+    expect(|registrations|::dependency_prepared(@mutable state, @mutable issued[..]));
+    expect(!|registrations|::dependency_prepared(@mutable state, @mutable issued[..]));
+    expect(|registrations|::prepare(@mutable state, @issued[..], third.opaque_identity, 11u64) in |registrations|::Readiness::Ready);
+    expect(|registrations|::prepare(@mutable state, @issued[..], first.opaque_identity, 11u64) in |registrations|::Readiness::Awaiting);
 }
 
 public machine test_registration_requires_this_activation_and_exact_marker()
     satisfies BuildHostRequestsTests::run
     crashes? Trap
 {
-    let owner: |activation_handles|::ActivationHandles = |activation_handles|::ActivationHandles { activation_id: 8 };
-    let prior: |activation_handles|::ActivationHandles = |activation_handles|::ActivationHandles { activation_id: 7 };
+    let owner: |activation_handles|::ActivationHandles = |activation_handles|::ActivationHandles { activation_id: 8u64 };
+    let prior: |activation_handles|::ActivationHandles = |activation_handles|::ActivationHandles { activation_id: 7u64 };
     mutable state: |registrations|::Registrations = |registrations|::Registrations { owner: owner, .. };
     mutable issued: [|registrations|::Registration; 2];
-    let marker: |activation_handles|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Product, 11);
-    let expired: |activation_handles|::MintedMarker = |activation_handles|::mint_activation_handle(prior, |activation_handles|::HANDLE_KIND_REGISTRATION, 0, 11);
+    let marker: |activation_handles|::MintedMarker = |registrations|::issue(@mutable state, @mutable issued[..], |registrations|::Purpose::Product, 11u64);
+    let expired: |activation_handles|::MintedMarker = |activation_handles|::mint_activation_handle(
+        prior,
+        |activation_handles|::HANDLE_KIND_REGISTRATION,
+        0u64,
+        11u64
+    );
     let binding: |activation_handles|::MintedMarker = |activation_handles|::mint_activation_handle(
         owner,
         |activation_handles|::HANDLE_KIND_INPUT_BINDING,
-        0,
-        11
+        0u64,
+        11u64
     );
     let unissued: |activation_handles|::MintedMarker = |activation_handles|::mint_activation_handle(
         owner,
         |activation_handles|::HANDLE_KIND_REGISTRATION,
-        1,
-        11
+        1u64,
+        11u64
     );
-    require_true(|registrations|::lookup(@state, @issued[..], 0, 11) in |registrations|::Lookup::Unknown);
-    require_true(|registrations|::lookup(@state, @issued[..], expired.opaque_identity, 11) in |registrations|::Lookup::Unknown);
-    require_true(|registrations|::lookup(@state, @issued[..], binding.opaque_identity, 11) in |registrations|::Lookup::Unknown);
-    require_true(|registrations|::lookup(@state, @issued[..], unissued.opaque_identity, 11) in |registrations|::Lookup::Unknown);
-    require_true(|registrations|::lookup(@state, @issued[..], marker.opaque_identity, 12) in |registrations|::Lookup::Unknown);
-    issued[0].marker = expired;
-    require_true(|registrations|::prepare(@mutable state, @issued[..], marker.opaque_identity, 11) in |registrations|::Readiness::Invalid);
-    require_true(!state.awaiting.found);
+
+    expect(|registrations|::lookup(@state, @issued[..], 0u64, 11u64) in |registrations|::Lookup::Unknown);
+    expect(|registrations|::lookup(@state, @issued[..], expired.opaque_identity, 11u64) in |registrations|::Lookup::Unknown);
+    expect(|registrations|::lookup(@state, @issued[..], binding.opaque_identity, 11u64) in |registrations|::Lookup::Unknown);
+    expect(|registrations|::lookup(@state, @issued[..], unissued.opaque_identity, 11u64) in |registrations|::Lookup::Unknown);
+    expect(|registrations|::lookup(@state, @issued[..], marker.opaque_identity, 12u64) in |registrations|::Lookup::Unknown);
+
+    issued[0u64].marker = expired;
+    expect(|registrations|::prepare(@mutable state, @issued[..], marker.opaque_identity, 11u64) in |registrations|::Readiness::Invalid);
+    expect(!state.awaiting.found);
 }
 
 public machine test_activation_handles_and_log()
     satisfies BuildHostRequestsTests::run
     crashes? Trap
 {
-    let activation_handles_2: |activation_handles|::ActivationHandles = |activation_handles|::ActivationHandles { activation_id: 1u64 };
-    let activation_handles_3: |activation_handles|::ActivationHandles = |activation_handles|::ActivationHandles { activation_id: 2u64 };
+    let prior_activation: |activation_handles|::ActivationHandles = |activation_handles|::ActivationHandles { activation_id: 1u64 };
+    let current_activation: |activation_handles|::ActivationHandles = |activation_handles|::ActivationHandles { activation_id: 2u64 };
 
     mutable issued: [|activation_handles|::IssuedInputBinding; 8];
     mutable issued_length: u64 = 0u64;
 
-    let minted_marker: |activation_handles|::MintedMarker = |activation_handles|::select_input_binding(
-        activation_handles_3,
+    let first_marker: |activation_handles|::MintedMarker = |activation_handles|::select_input_binding(
+        current_activation,
         3u64,
         1u64,
         13u64,
         @mutable issued[..],
         @mutable issued_length
     );
-    match minted_marker.status == |activation_handles|::HANDLE_OK {
-        true -> {},
-        false -> fail()
-    };
-    match issued_length == 1u64 {
-        true -> {},
-        false -> fail()
-    };
+    expect(first_marker.status == |activation_handles|::HANDLE_OK && issued_length == 1u64);
 
-    let m0_again: |activation_handles|::MintedMarker = |activation_handles|::select_input_binding(
-        activation_handles_3,
+    let repeated_marker: |activation_handles|::MintedMarker = |activation_handles|::select_input_binding(
+        current_activation,
         3u64,
         1u64,
         13u64,
         @mutable issued[..],
         @mutable issued_length
     );
-    match m0_again.opaque_identity == minted_marker.opaque_identity {
-        true -> {},
-        false -> fail()
-    };
-    match issued_length == 1u64 {
-        true -> {},
-        false -> fail()
-    };
+    expect(repeated_marker.opaque_identity == first_marker.opaque_identity && issued_length == 1u64);
 
-    let required_input_binding: |activation_handles|::InputBindingResult = |activation_handles|::require_input_binding(
-        activation_handles_3,
+    let verified_binding: |activation_handles|::InputBindingResult = |activation_handles|::require_input_binding(
+        current_activation,
         @issued[..],
         issued_length,
-        minted_marker.opaque_identity,
+        first_marker.opaque_identity,
         13u64
     );
-    match required_input_binding.status == |activation_handles|::HANDLE_OK {
-        true -> {},
-        false -> fail()
-    };
-    match required_input_binding.ordinal == 1u64 {
-        true -> {},
-        false -> fail()
-    };
+    expect(verified_binding.status == |activation_handles|::HANDLE_OK && verified_binding.ordinal == 1u64);
 
-    let truncated: |activation_handles|::InputBindingResult = |activation_handles|::require_input_binding(
-        activation_handles_3,
-        @issued[..],
-        9,
-        minted_marker.opaque_identity,
-        13
-    );
-    require_true(truncated.status == |activation_handles|::HANDLE_ERR_FOREIGN_MARKER);
-    let foreign: |activation_handles|::MintedMarker = |activation_handles|::mint_activation_handle(
-        activation_handles_2,
+    expect(|activation_handles|::require_input_binding(current_activation, @issued[..], 9u64, first_marker.opaque_identity, 13u64).status == |activation_handles|::HANDLE_ERR_FOREIGN_MARKER);
+
+    let foreign_marker: |activation_handles|::MintedMarker = |activation_handles|::mint_activation_handle(
+        prior_activation,
         |activation_handles|::HANDLE_KIND_INPUT_BINDING,
         0u64,
         13u64
     );
-    let rej_foreign: |activation_handles|::InputBindingResult = |activation_handles|::require_input_binding(
-        activation_handles_3,
-        @issued[..],
-        issued_length,
-        foreign.opaque_identity,
-        13u64
-    );
-    match rej_foreign.status == |activation_handles|::HANDLE_ERR_FOREIGN_MARKER {
-        true -> {},
-        false -> fail()
-    };
+    expect(|activation_handles|::require_input_binding(current_activation, @issued[..], issued_length, foreign_marker.opaque_identity, 13u64).status == |activation_handles|::HANDLE_ERR_FOREIGN_MARKER);
 
-    let wrong_kind: |activation_handles|::MintedMarker = |activation_handles|::mint_activation_handle(
-        activation_handles_3,
+    let wrong_kind_marker: |activation_handles|::MintedMarker = |activation_handles|::mint_activation_handle(
+        current_activation,
         |activation_handles|::HANDLE_KIND_REGISTRATION,
         0u64,
         13u64
     );
-    let rej_kind: |activation_handles|::InputBindingResult = |activation_handles|::require_input_binding(
-        activation_handles_3,
-        @issued[..],
-        issued_length,
-        wrong_kind.opaque_identity,
-        13u64
-    );
-    match rej_kind.status == |activation_handles|::HANDLE_ERR_FOREIGN_MARKER {
-        true -> {},
-        false -> fail()
-    };
+    expect(|activation_handles|::require_input_binding(current_activation, @issued[..], issued_length, wrong_kind_marker.opaque_identity, 13u64).status == |activation_handles|::HANDLE_ERR_FOREIGN_MARKER);
 
     mutable log_state: |activation_handles|::BuildLogState;
-    mutable log_buf: [u8; 16];
-    let hi: [u8; 2] = [104u8, 105u8];
-    let build_log_write_status: u8 = |activation_handles|::append_build_log(@mutable log_state, @mutable log_buf[..], @hi[..], true);
-    match build_log_write_status == |activation_handles|::LOG_OK {
-        true -> {},
-        false -> fail()
-    };
-    match log_state.byte_len == 3u64 {
-        true -> {},
-        false -> fail()
-    };
-    match log_buf[2u64] == 10u8 {
-        true -> {},
-        false -> fail()
-    };
+    mutable log_buffer: [u8; 16];
+    let greeting: @[u8] = "hi";
+    expect(|activation_handles|::append_build_log(@mutable log_state, @mutable log_buffer[..], greeting, true) == |activation_handles|::LOG_OK);
+    expect(log_state.byte_len == 3u64 && log_buffer[2u64] == 10u8);
 
-    let build_stream_write_status: u8 = |activation_handles|::write_build_stream(@mutable log_state, @mutable log_buf[..], @hi[..], 3u64);
-    match build_stream_write_status == |activation_handles|::LOG_OK {
-        true -> {},
-        false -> fail()
-    };
-    match log_state.stream_bytes == 2u64 {
-        true -> {},
-        false -> fail()
-    };
-
-    let build_stream_write_status_2: u8 = |activation_handles|::write_build_stream(@mutable log_state, @mutable log_buf[..], @hi[..], 3u64);
-    match build_stream_write_status_2 == |activation_handles|::LOG_ERR_LIMIT {
-        true -> {},
-        false -> fail()
-    };
-    match log_state.byte_len == 5u64 {
-        true -> {},
-        false -> fail()
-    };
+    expect(|activation_handles|::write_build_stream(@mutable log_state, @mutable log_buffer[..], greeting, 3u64) == |activation_handles|::LOG_OK);
+    expect(log_state.stream_bytes == 2u64);
+    expect(|activation_handles|::write_build_stream(@mutable log_state, @mutable log_buffer[..], greeting, 3u64) == |activation_handles|::LOG_ERR_LIMIT);
+    expect(log_state.byte_len == 5u64);
 
     // Exact-fit fill up to caller buffer capacity succeeds, then one more byte fails closed.
-    let fill_chunk: [u8; 11] = [
-        97u8, 98u8, 99u8, 100u8, 101u8, 102u8, 103u8, 104u8, 105u8, 106u8, 107u8
-    ];
-    match |activation_handles|::write_build_stream(@mutable log_state, @mutable log_buf[..], @fill_chunk[..], 13u64) == |activation_handles|::LOG_OK {
-        true -> {},
-        false -> fail()
-    };
-    match log_state.byte_len == 16u64 && log_state.stream_bytes == 13u64 {
-        true -> {},
-        false -> fail()
-    };
-    match |activation_handles|::append_build_log(@mutable log_state, @mutable log_buf[..], @hi[0u64..1u64], false) == |activation_handles|::LOG_ERR_CAPACITY {
-        true -> {},
-        false -> fail()
-    };
+    expect(|activation_handles|::write_build_stream(@mutable log_state, @mutable log_buffer[..], "abcdefghijk", 13u64) == |activation_handles|::LOG_OK);
+    expect(log_state.byte_len == 16u64 && log_state.stream_bytes == 13u64);
+    expect(|activation_handles|::append_build_log(@mutable log_state, @mutable log_buffer[..], @greeting[0u64..1u64], false) == |activation_handles|::LOG_ERR_CAPACITY);
 }
 
 public machine test_workspace_catalogs_and_dependency_options()
     satisfies BuildHostRequestsTests::run
     crashes? Trap
 {
-    let pool: [u8; 12] = [
-        97u8, 112u8, 112u8, 47u8, 108u8, 105u8, 98u8, 47u8, 116u8, 111u8, 111u8, 108u8
-    ];
-    let sp_app: |workspace_catalogs|::PathSpan = |workspace_catalogs|::PathSpan { offset: 0u64, len: 3u64 };
-    let sp_lib: |workspace_catalogs|::PathSpan = |workspace_catalogs|::PathSpan { offset: 4u64, len: 3u64 };
-    let sp_tool: |workspace_catalogs|::PathSpan = |workspace_catalogs|::PathSpan { offset: 8u64, len: 4u64 };
+    let pool: @[u8] = "app/lib/tool";
+    let app_span: |workspace_catalogs|::PathSpan = make_path_span(0u64, 3u64);
+    let lib_span: |workspace_catalogs|::PathSpan = make_path_span(4u64, 3u64);
+    let tool_span: |workspace_catalogs|::PathSpan = make_path_span(8u64, 4u64);
 
     mutable members: [|workspace_catalogs|::WorkspaceMemberEntry; 8];
     mutable member_count: u64 = 0u64;
-    let workspace_catalog_write_result: |workspace_catalogs|::CatalogExtendResult = |workspace_catalogs|::extend_workspace_catalog(
+    let first_member: |workspace_catalogs|::CatalogExtendResult = extend_catalog(@mutable members[..], @mutable member_count, 0u64, app_span);
+    expect(first_member.status == |workspace_catalogs|::CATALOG_OK);
+    let second_member: |workspace_catalogs|::CatalogExtendResult = extend_catalog(
         @mutable members[..],
         @mutable member_count,
-        0u64,
-        7u64,
-        sp_app.offset,
-        sp_app.len,
-        7u64
+        first_member.opaque_identity,
+        lib_span
     );
-    match workspace_catalog_write_result.status == |workspace_catalogs|::CATALOG_OK {
-        true -> {},
-        false -> fail()
-    };
-
-    let workspace_catalog_write_result_2: |workspace_catalogs|::CatalogExtendResult = |workspace_catalogs|::extend_workspace_catalog(
-        @mutable members[..],
-        @mutable member_count,
-        workspace_catalog_write_result.opaque_identity,
-        7u64,
-        sp_lib.offset,
-        sp_lib.len,
-        7u64
-    );
-    match workspace_catalog_write_result_2.status == |workspace_catalogs|::CATALOG_OK {
-        true -> {},
-        false -> fail()
-    };
-
-    let foreign_ext: |workspace_catalogs|::CatalogExtendResult = |workspace_catalogs|::extend_workspace_catalog(
-        @mutable members[..],
-        @mutable member_count,
-        |workspace_catalogs|::FIRST_SNAPSHOT + 99u64,
-        7u64,
-        sp_tool.offset,
-        sp_tool.len,
-        7u64
-    );
-    match foreign_ext.status == |workspace_catalogs|::CATALOG_ERR_FOREIGN_PREFIX {
-        true -> {},
-        false -> fail()
-    };
+    expect(second_member.status == |workspace_catalogs|::CATALOG_OK);
+    expect(extend_catalog(@mutable members[..], @mutable member_count, |workspace_catalogs|::FIRST_SNAPSHOT + 99u64, tool_span).status == |workspace_catalogs|::CATALOG_ERR_FOREIGN_PREFIX);
 
     mutable resolved_paths: [|workspace_catalogs|::PathSpan; 8];
-    let result_ok: |workspace_catalogs|::CatalogResolveResult = |workspace_catalogs|::resolve_workspace_paths(
+    let resolved_ok: |workspace_catalogs|::CatalogResolveResult = |workspace_catalogs|::resolve_workspace_paths(
         @members[..],
         member_count,
-        @pool[..],
-        workspace_catalog_write_result_2.opaque_identity,
+        pool,
+        second_member.opaque_identity,
         7u64,
         @mutable resolved_paths[..]
     );
-    match result_ok.status == |workspace_catalogs|::CATALOG_OK {
-        true -> {},
-        false -> fail()
-    };
-    match result_ok.count == 2u64 {
-        true -> {},
-        false -> fail()
-    };
-    match resolved_paths[0u64].offset == 0u64 {
-        true -> {},
-        false -> fail()
-    };
-    match resolved_paths[1u64].offset == 4u64 {
-        true -> {},
-        false -> fail()
-    };
+    expect(resolved_ok.status == |workspace_catalogs|::CATALOG_OK && resolved_ok.count == 2u64 && resolved_paths[0u64].offset == 0u64 && resolved_paths[1u64].offset == 4u64);
 
-    let c_dup: |workspace_catalogs|::CatalogExtendResult = |workspace_catalogs|::extend_workspace_catalog(
+    let duplicate_member: |workspace_catalogs|::CatalogExtendResult = extend_catalog(
         @mutable members[..],
         @mutable member_count,
-        workspace_catalog_write_result_2.opaque_identity,
-        7u64,
-        sp_app.offset,
-        sp_app.len,
-        7u64
+        second_member.opaque_identity,
+        app_span
     );
-    let result_duplicate: |workspace_catalogs|::CatalogResolveResult = |workspace_catalogs|::resolve_workspace_paths(
-        @members[..],
-        member_count,
-        @pool[..],
-        c_dup.opaque_identity,
-        7u64,
-        @mutable resolved_paths[..]
-    );
-    match result_duplicate.status == |workspace_catalogs|::CATALOG_ERR_DUPLICATE {
-        true -> {},
-        false -> fail()
-    };
+    expect(|workspace_catalogs|::resolve_workspace_paths(@members[..], member_count, pool, duplicate_member.opaque_identity, 7u64, @mutable resolved_paths[..]).status == |workspace_catalogs|::CATALOG_ERR_DUPLICATE);
 
-    let services: [|opts|::ServiceNode; 3] = [
-        |opts|::ServiceNode {
-            identity_index: 10u32,
-            parent_start: 0u64,
-            parent_count: 0u64
-        },
-        |opts|::ServiceNode {
-            identity_index: 20u32,
-            parent_start: 0u64,
-            parent_count: 1u64
-        },
-        |opts|::ServiceNode {
-            identity_index: 30u32,
-            parent_start: 1u64,
-            parent_count: 1u64
-        }
+    let services: [|dependency_options|::ServiceNode; 3] = [
+        make_service_node(10u32, 0u64, 0u64),
+        make_service_node(20u32, 0u64, 1u64),
+        make_service_node(30u32, 1u64, 1u64)
     ];
     let parent_slots: [u64; 2] = [0u64, 1u64];
 
-    mutable issued_svcs: [|opts|::IssuedServiceRow; 8];
-    mutable issued_svc_count: u64 = 0u64;
-    let option_issue_result: |opts|::OptionIssueResult = |opts|::issue_reflected_service(@mutable issued_svcs[..], @mutable issued_svc_count, 30u32, 11u64);
-    let option_issue_result_2: |opts|::OptionIssueResult = |opts|::issue_reflected_service(@mutable issued_svcs[..], @mutable issued_svc_count, 10u32, 11u64);
-    let option_issue_result_3: |opts|::OptionIssueResult = |opts|::issue_reflected_service(@mutable issued_svcs[..], @mutable issued_svc_count, 20u32, 11u64);
-    let option_issue_result_4: |opts|::OptionIssueResult = |opts|::issue_reflected_service(@mutable issued_svcs[..], @mutable issued_svc_count, 40u32, 11u64);
-    let svc40_dup: |opts|::OptionIssueResult = |opts|::issue_reflected_service(@mutable issued_svcs[..], @mutable issued_svc_count, 40u32, 11u64);
-    match option_issue_result.status == |opts|::OPT_OK && option_issue_result_2.status == |opts|::OPT_OK && option_issue_result_3.status == |opts|::OPT_OK
-            && option_issue_result_4.status == |opts|::OPT_OK && svc40_dup.status == |opts|::OPT_OK && issued_svc_count == 4u64 && |opts|::lookup_service_slot(
-            @services[..],
-            3u64,
-            10u32
-        ) == 0u64 && |opts|::lookup_service_slot(@services[..], 3u64, 20u32) == 1u64 && |opts|::lookup_service_slot(@services[..], 3u64, 30u32) == 2u64
-            && |opts|::lookup_service_slot(@services[..], 3u64, 5u32) == |opts|::NO_PRIOR_SET && |opts|::lookup_service_slot(@services[..], 3u64, 15u32) == |opts|::NO_PRIOR_SET
-            && |opts|::lookup_service_slot(@services[..], 3u64, 99u32) == |opts|::NO_PRIOR_SET {
-        true -> {},
-        false -> fail()
-    };
-
-    mutable deferred: [|opts|::DeferredServiceRow; 4];
-    mutable deferred_count: u64 = 0u64;
-    let def_m: |opts|::OptionIssueResult = |opts|::issue_deferred_service(@pool[..], @mutable deferred[..], @mutable deferred_count, sp_tool, 11u64);
-    match def_m.status == |opts|::OPT_OK {
-        true -> {},
-        false -> fail()
-    };
-
-    mutable sets: [|opts|::IssuedOptionRow; 16];
-    mutable set_count: u64 = 0u64;
-
-    let o_net: |opts|::OptionIssueResult = |opts|::inherit_network_option(@mutable sets[..], @mutable set_count, 22u64);
-    let o_p1: |opts|::OptionIssueResult = |opts|::delegate_program_option(@mutable sets[..], @mutable set_count, o_net.opaque_identity, 22u64, sp_app, 22u64);
-    let o_p2: |opts|::OptionIssueResult = |opts|::delegate_program_option(@mutable sets[..], @mutable set_count, o_p1.opaque_identity, 22u64, sp_lib, 22u64);
-    let o_rm: |opts|::OptionIssueResult = |opts|::remap_directory_option(
-        @mutable sets[..],
-        @mutable set_count,
-        o_p2.opaque_identity,
-        22u64,
-        sp_app,
-        sp_tool,
-        22u64
+    mutable issued_services: [|dependency_options|::IssuedServiceRow; 8];
+    mutable issued_service_count: u64 = 0u64;
+    let service_30: |dependency_options|::OptionIssueResult = |dependency_options|::issue_reflected_service(
+        @mutable issued_services[..],
+        @mutable issued_service_count,
+        30u32,
+        11u64
     );
-    let o_svc: |opts|::OptionIssueResult = |opts|::extend_service_option(
-        @services[..],
-        3u64,
-        @issued_svcs[..],
-        issued_svc_count,
-        @deferred[..],
-        deferred_count,
-        @mutable sets[..],
-        @mutable set_count,
-        o_rm.opaque_identity,
-        22u64,
-        option_issue_result.opaque_identity,
-        11u64,
-        22u64
+    let service_10: |dependency_options|::OptionIssueResult = |dependency_options|::issue_reflected_service(
+        @mutable issued_services[..],
+        @mutable issued_service_count,
+        10u32,
+        11u64
     );
-    match o_svc.status == |opts|::OPT_OK {
-        true -> {},
-        false -> fail()
-    };
-
-    let o_def: |opts|::OptionIssueResult = |opts|::extend_service_option(
-        @services[..],
-        3u64,
-        @issued_svcs[..],
-        issued_svc_count,
-        @deferred[..],
-        deferred_count,
-        @mutable sets[..],
-        @mutable set_count,
-        o_svc.opaque_identity,
-        22u64,
-        def_m.opaque_identity,
-        11u64,
-        22u64
-    );
-    match o_def.status == |opts|::OPT_OK {
-        true -> {},
-        false -> fail()
-    };
-
-    mutable visited: [u8; 4];
-    mutable work: [u64; 8];
-    mutable out_svcs: [u32; 8];
-    mutable out_def: [|workspace_catalogs|::PathSpan; 4];
-    mutable out_progs: [|workspace_catalogs|::PathSpan; 8];
-    mutable out_remaps: [|opts|::DirectoryRemapSpan; 8];
-
-    let summary: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
-        @pool[..],
-        @services[..],
-        3u64,
-        @parent_slots[..],
-        @sets[..],
-        set_count,
-        o_def.opaque_identity,
-        22u64,
-        @mutable visited[..],
-        @mutable work[..],
-        @mutable out_svcs[..],
-        @mutable out_def[..],
-        @mutable out_progs[..],
-        @mutable out_remaps[..]
-    );
-    match summary.status == |opts|::OPT_OK {
-        true -> {},
-        false -> fail()
-    };
-    match summary.inherit_network {
-        true -> {},
-        false -> fail()
-    };
-    match summary.service_count == 3u64 {
-        true -> {},
-        false -> fail()
-    };
-    match summary.deferred_count == 1u64 {
-        true -> {},
-        false -> fail()
-    };
-    match summary.program_count == 2u64 {
-        true -> {},
-        false -> fail()
-    };
-    match summary.remap_count == 1u64 {
-        true -> {},
-        false -> fail()
-    };
-    match out_progs[0u64].offset == 0u64 {
-        true -> {},
-        false -> fail()
-    };
-    match out_progs[1u64].offset == 4u64 {
-        true -> {},
-        false -> fail()
-    };
-
-    let empty_summary: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
-        @pool[..],
-        @services[..],
-        3u64,
-        @parent_slots[..],
-        @sets[..],
-        set_count,
-        0u64,
-        22u64,
-        @mutable visited[..],
-        @mutable work[..],
-        @mutable out_svcs[..],
-        @mutable out_def[..],
-        @mutable out_progs[..],
-        @mutable out_remaps[..]
-    );
-    match empty_summary.status == |opts|::OPT_OK {
-        true -> {},
-        false -> fail()
-    };
-    match empty_summary.inherit_network {
-        true -> fail(),
-        false -> {}
-    };
-    match empty_summary.service_count == 0u64 {
-        true -> {},
-        false -> fail()
-    };
-
-    let dup_prog: |opts|::OptionIssueResult = |opts|::delegate_program_option(@mutable sets[..], @mutable set_count, o_p2.opaque_identity, 22u64, sp_app, 22u64);
-    let dup_summary: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
-        @pool[..],
-        @services[..],
-        3u64,
-        @parent_slots[..],
-        @sets[..],
-        set_count,
-        dup_prog.opaque_identity,
-        22u64,
-        @mutable visited[..],
-        @mutable work[..],
-        @mutable out_svcs[..],
-        @mutable out_def[..],
-        @mutable out_progs[..],
-        @mutable out_remaps[..]
-    );
-    match dup_summary.status == |opts|::OPT_ERR_DUPLICATE_PROGRAM {
-        true -> {},
-        false -> fail()
-    };
-
-    // Undersized out_services buffer fails closed with OPT_ERR_CAPACITY instead of truncating the service closure.
-    mutable out_svcs_small: [u32; 2];
-    let small_out_summary: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
-        @pool[..],
-        @services[..],
-        3u64,
-        @parent_slots[..],
-        @sets[..],
-        set_count,
-        o_def.opaque_identity,
-        22u64,
-        @mutable visited[..],
-        @mutable work[..],
-        @mutable out_svcs_small[..],
-        @mutable out_def[..],
-        @mutable out_progs[..],
-        @mutable out_remaps[..]
-    );
-    match small_out_summary.status == |opts|::OPT_ERR_CAPACITY {
-        true -> {},
-        false -> fail()
-    };
-
-    // Undersized work stack buffer fails closed with OPT_ERR_CAPACITY when a node pushes more parents than fit.
-    let services_branch: [|opts|::ServiceNode; 3] = [
-        |opts|::ServiceNode {
-            identity_index: 10u32,
-            parent_start: 0u64,
-            parent_count: 0u64
-        },
-        |opts|::ServiceNode {
-            identity_index: 20u32,
-            parent_start: 0u64,
-            parent_count: 0u64
-        },
-        |opts|::ServiceNode {
-            identity_index: 30u32,
-            parent_start: 0u64,
-            parent_count: 2u64
-        }
-    ];
-    mutable work_small: [u64; 1];
-    let small_work_summary: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
-        @pool[..],
-        @services_branch[..],
-        3u64,
-        @parent_slots[..],
-        @sets[..],
-        set_count,
-        o_def.opaque_identity,
-        22u64,
-        @mutable visited[..],
-        @mutable work_small[..],
-        @mutable out_svcs[..],
-        @mutable out_def[..],
-        @mutable out_progs[..],
-        @mutable out_remaps[..]
-    );
-    match small_work_summary.status == |opts|::OPT_ERR_CAPACITY {
-        true -> {},
-        false -> fail()
-    };
-
-    // Unknown option kind must fail closed with OPT_ERR_INVALID_OPTION instead of granting inherit_network.
-    mutable bad_sets: [|opts|::IssuedOptionRow; 1];
-    bad_sets[0u64] = |opts|::IssuedOptionRow {
-        opaque_identity: |opts|::SET_BASE,
-        structural_type: 22u64,
-        prior: |opts|::NO_PRIOR_SET,
-        kind: 99u8,
-        service_slot: 0u64,
-        span_a: sp_app,
-        span_b: sp_app
-    };
-    let bad_kind_summary: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
-        @pool[..],
-        @services[..],
-        3u64,
-        @parent_slots[..],
-        @bad_sets[..],
-        1u64,
-        |opts|::SET_BASE,
-        22u64,
-        @mutable visited[..],
-        @mutable work[..],
-        @mutable out_svcs[..],
-        @mutable out_def[..],
-        @mutable out_progs[..],
-        @mutable out_remaps[..]
-    );
-    match bad_kind_summary.status == |opts|::OPT_ERR_INVALID_OPTION && !bad_kind_summary.inherit_network {
-        true -> {},
-        false -> fail()
-    };
-
-    // Out-of-bounds PathSpans fail closed instead of bypassing duplicate detection.
-    let oob_span: |workspace_catalogs|::PathSpan = |workspace_catalogs|::PathSpan { offset: 10u64, len: 5u64 };
-    let bad_def: |opts|::OptionIssueResult = |opts|::issue_deferred_service(@pool[..], @mutable deferred[..], @mutable deferred_count, oob_span, 11u64);
-    match bad_def.status == |opts|::OPT_ERR_INVALID_PATH {
-        true -> {},
-        false -> fail()
-    };
-
-    bad_sets[0u64].kind = |opts|::OPTION_PROGRAM;
-    bad_sets[0u64].span_a = oob_span;
-    let bad_prog_summary: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
-        @pool[..],
-        @services[..],
-        3u64,
-        @parent_slots[..],
-        @bad_sets[..],
-        1u64,
-        |opts|::SET_BASE,
-        22u64,
-        @mutable visited[..],
-        @mutable work[..],
-        @mutable out_svcs[..],
-        @mutable out_def[..],
-        @mutable out_progs[..],
-        @mutable out_remaps[..]
-    );
-    match bad_prog_summary.status == |opts|::OPT_ERR_INVALID_PATH {
-        true -> {},
-        false -> fail()
-    };
-
-    let c_oob: |workspace_catalogs|::CatalogExtendResult = |workspace_catalogs|::extend_workspace_catalog(
-        @mutable members[..],
-        @mutable member_count,
-        0u64,
-        7u64,
-        oob_span.offset,
-        oob_span.len,
-        7u64
-    );
-    mutable oob_out: [|workspace_catalogs|::PathSpan; 4];
-    let result_out_of_bounds: |workspace_catalogs|::CatalogResolveResult = |workspace_catalogs|::resolve_workspace_paths(
-        @members[..],
-        member_count,
-        @pool[..],
-        c_oob.opaque_identity,
-        7u64,
-        @mutable oob_out[..]
-    );
-    match result_out_of_bounds.status == |workspace_catalogs|::CATALOG_ERR_INVALID_PATH {
-        true -> {},
-        false -> fail()
-    };
-
-    // Unknown handle kind, zero activation, and cached structural_type/activation mismatch fail closed.
-    let activation_handles_2: |activation_handles|::ActivationHandles = |activation_handles|::ActivationHandles { activation_id: 1u64 };
-    let activation_handles_3: |activation_handles|::ActivationHandles = |activation_handles|::ActivationHandles { activation_id: 2u64 };
-    let act_zero: |activation_handles|::ActivationHandles = |activation_handles|::ActivationHandles { activation_id: 0u64 };
-    let bad_kind_mint: |activation_handles|::MintedMarker = |activation_handles|::mint_activation_handle(activation_handles_3, 99u8, 0u64, 13u64);
-    let bad_kind_dec: |activation_handles|::DecodedSlot = |activation_handles|::decode_activation_slot(activation_handles_3, 99u8, 0u64);
-    match bad_kind_mint.status == |activation_handles|::HANDLE_ERR_FOREIGN_MARKER && !bad_kind_dec.found {
-        true -> {},
-        false -> fail()
-    };
-    mutable cached_issued: [|activation_handles|::IssuedInputBinding; 4];
-    mutable cached_length: u64 = 0u64;
-    let first_bind: |activation_handles|::MintedMarker = |activation_handles|::select_input_binding(
-        activation_handles_3,
-        3u64,
-        1u64,
-        13u64,
-        @mutable cached_issued[..],
-        @mutable cached_length
-    );
-    let zero_act_bind: |activation_handles|::MintedMarker = |activation_handles|::select_input_binding(
-        act_zero,
-        3u64,
-        1u64,
-        13u64,
-        @mutable cached_issued[..],
-        @mutable cached_length
-    );
-    let wrong_type_bind: |activation_handles|::MintedMarker = |activation_handles|::select_input_binding(
-        activation_handles_3,
-        3u64,
-        1u64,
-        99u64,
-        @mutable cached_issued[..],
-        @mutable cached_length
-    );
-    let wrong_act_bind: |activation_handles|::MintedMarker = |activation_handles|::select_input_binding(
-        activation_handles_2,
-        3u64,
-        1u64,
-        13u64,
-        @mutable cached_issued[..],
-        @mutable cached_length
-    );
-    match first_bind.status == |activation_handles|::HANDLE_OK && zero_act_bind.status == |activation_handles|::HANDLE_ERR_INVALID_ACTIVATION
-            && wrong_type_bind.status == |activation_handles|::HANDLE_ERR_FOREIGN_MARKER && wrong_act_bind.status == |activation_handles|::HANDLE_ERR_FOREIGN_MARKER {
-        true -> {},
-        false -> fail()
-    };
-
-    // Non-zero prior_identity below FIRST_SNAPSHOT is rejected as foreign rather than empty root,
-    // and failed resolve_workspace_paths leaves out_spans untouched.
-    let low_foreign_ext: |workspace_catalogs|::CatalogExtendResult = |workspace_catalogs|::extend_workspace_catalog(
-        @mutable members[..],
-        @mutable member_count,
-        42u64,
-        7u64,
-        sp_tool.offset,
-        sp_tool.len,
-        7u64
-    );
-    match low_foreign_ext.status == |workspace_catalogs|::CATALOG_ERR_FOREIGN_PREFIX {
-        true -> {},
-        false -> fail()
-    };
-    mutable sentinel_paths: [|workspace_catalogs|::PathSpan; 8];
-    sentinel_paths[0u64] = |workspace_catalogs|::PathSpan { offset: 777u64, len: 5u64 };
-    let result_duplicate_atomic: |workspace_catalogs|::CatalogResolveResult = |workspace_catalogs|::resolve_workspace_paths(
-        @members[..],
-        member_count,
-        @pool[..],
-        c_dup.opaque_identity,
-        7u64,
-        @mutable sentinel_paths[..]
-    );
-    match result_duplicate_atomic.status == |workspace_catalogs|::CATALOG_ERR_DUPLICATE && sentinel_paths[0u64].offset == 777u64 && sentinel_paths[0u64].len == 5u64 {
-        true -> {},
-        false -> fail()
-    };
-
-    // Non-zero unissued prior_identity / marker_identity fail closed with OPT_ERR_INVALID_OPTION.
-    let bad_prog_prior: |opts|::OptionIssueResult = |opts|::delegate_program_option(@mutable sets[..], @mutable set_count, 42u64, 22u64, sp_app, 22u64);
-    let bad_rm_prior: |opts|::OptionIssueResult = |opts|::remap_directory_option(@mutable sets[..], @mutable set_count, 42u64, 22u64, sp_app, sp_tool, 22u64);
-    let bad_svc_prior: |opts|::OptionIssueResult = |opts|::extend_service_option(
-        @services[..],
-        3u64,
-        @issued_svcs[..],
-        issued_svc_count,
-        @deferred[..],
-        deferred_count,
-        @mutable sets[..],
-        @mutable set_count,
-        42u64,
-        22u64,
-        option_issue_result.opaque_identity,
-        11u64,
-        22u64
-    );
-    let bad_marker_result: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
-        @pool[..],
-        @services[..],
-        3u64,
-        @parent_slots[..],
-        @sets[..],
-        set_count,
-        42u64,
-        22u64,
-        @mutable visited[..],
-        @mutable work[..],
-        @mutable out_svcs[..],
-        @mutable out_def[..],
-        @mutable out_progs[..],
-        @mutable out_remaps[..]
-    );
-    match bad_prog_prior.status == |opts|::OPT_ERR_INVALID_OPTION && bad_rm_prior.status == |opts|::OPT_ERR_INVALID_OPTION && bad_svc_prior.status == |opts|::OPT_ERR_INVALID_OPTION
-            && bad_marker_result.status == |opts|::OPT_ERR_INVALID_OPTION {
-        true -> {},
-        false -> fail()
-    };
-
-    // Unsorted services and issued_svcs tables fail closed.
-    let unsorted_services: [|opts|::ServiceNode; 2] = [
-        |opts|::ServiceNode {
-            identity_index: 30u32,
-            parent_start: 0u64,
-            parent_count: 0u64
-        },
-        |opts|::ServiceNode {
-            identity_index: 10u32,
-            parent_start: 0u64,
-            parent_count: 0u64
-        }
-    ];
-    match |opts|::lookup_service_slot(@unsorted_services[..], 2u64, 10u32) == |opts|::NO_PRIOR_SET {
-        true -> {},
-        false -> fail()
-    };
-    mutable unsorted_issued: [|opts|::IssuedServiceRow; 4];
-    unsorted_issued[0u64] = |opts|::IssuedServiceRow {
-        identity_index: 30u32,
-        opaque_identity: |opts|::SERVICE_BASE + 30u64,
-        structural_type: 11u64
-    };
-    unsorted_issued[1u64] = |opts|::IssuedServiceRow {
-        identity_index: 10u32,
-        opaque_identity: |opts|::SERVICE_BASE + 10u64,
-        structural_type: 11u64
-    };
-    mutable unsorted_issued_count: u64 = 2u64;
-    let bad_issue_unsorted: |opts|::OptionIssueResult = |opts|::issue_reflected_service(
-        @mutable unsorted_issued[..],
-        @mutable unsorted_issued_count,
+    let service_20: |dependency_options|::OptionIssueResult = |dependency_options|::issue_reflected_service(
+        @mutable issued_services[..],
+        @mutable issued_service_count,
         20u32,
         11u64
     );
-    let bad_ext_unsorted: |opts|::OptionIssueResult = |opts|::extend_service_option(
+    let service_40: |dependency_options|::OptionIssueResult = |dependency_options|::issue_reflected_service(
+        @mutable issued_services[..],
+        @mutable issued_service_count,
+        40u32,
+        11u64
+    );
+    let service_40_duplicate: |dependency_options|::OptionIssueResult = |dependency_options|::issue_reflected_service(
+        @mutable issued_services[..],
+        @mutable issued_service_count,
+        40u32,
+        11u64
+    );
+    expect(service_30.status == |dependency_options|::OPT_OK && service_10.status == |dependency_options|::OPT_OK && service_20.status == |dependency_options|::OPT_OK
+        && service_40.status == |dependency_options|::OPT_OK && service_40_duplicate.status == |dependency_options|::OPT_OK && issued_service_count == 4u64);
+    expect(|dependency_options|::lookup_service_slot(@services[..], 3u64, 10u32) == 0u64 && |dependency_options|::lookup_service_slot(
+        @services[..],
+        3u64,
+        20u32
+    ) == 1u64 && |dependency_options|::lookup_service_slot(@services[..], 3u64, 30u32) == 2u64);
+    expect(|dependency_options|::lookup_service_slot(@services[..], 3u64, 5u32) == |dependency_options|::NO_PRIOR_SET && |dependency_options|::lookup_service_slot(
+        @services[..],
+        3u64,
+        15u32
+    ) == |dependency_options|::NO_PRIOR_SET && |dependency_options|::lookup_service_slot(@services[..], 3u64, 99u32) == |dependency_options|::NO_PRIOR_SET);
+
+    mutable deferred: [|dependency_options|::DeferredServiceRow; 4];
+    mutable deferred_count: u64 = 0u64;
+    let deferred_marker: |dependency_options|::OptionIssueResult = |dependency_options|::issue_deferred_service(
+        pool,
+        @mutable deferred[..],
+        @mutable deferred_count,
+        tool_span,
+        11u64
+    );
+    expect(deferred_marker.status == |dependency_options|::OPT_OK);
+
+    mutable option_sets: [|dependency_options|::IssuedOptionRow; 16];
+    mutable option_set_count: u64 = 0u64;
+
+    let network_option: |dependency_options|::OptionIssueResult = |dependency_options|::inherit_network_option(
+        @mutable option_sets[..],
+        @mutable option_set_count,
+        22u64
+    );
+    let first_program_option: |dependency_options|::OptionIssueResult = |dependency_options|::delegate_program_option(
+        @mutable option_sets[..],
+        @mutable option_set_count,
+        network_option.opaque_identity,
+        22u64,
+        app_span,
+        22u64
+    );
+    let second_program_option: |dependency_options|::OptionIssueResult = |dependency_options|::delegate_program_option(
+        @mutable option_sets[..],
+        @mutable option_set_count,
+        first_program_option.opaque_identity,
+        22u64,
+        lib_span,
+        22u64
+    );
+    let remap_option: |dependency_options|::OptionIssueResult = |dependency_options|::remap_directory_option(
+        @mutable option_sets[..],
+        @mutable option_set_count,
+        second_program_option.opaque_identity,
+        22u64,
+        app_span,
+        tool_span,
+        22u64
+    );
+    let reflected_service_option: |dependency_options|::OptionIssueResult = |dependency_options|::extend_service_option(
+        @services[..],
+        3u64,
+        @issued_services[..],
+        issued_service_count,
+        @deferred[..],
+        deferred_count,
+        @mutable option_sets[..],
+        @mutable option_set_count,
+        remap_option.opaque_identity,
+        22u64,
+        service_30.opaque_identity,
+        11u64,
+        22u64
+    );
+    expect(reflected_service_option.status == |dependency_options|::OPT_OK);
+
+    let deferred_service_option: |dependency_options|::OptionIssueResult = |dependency_options|::extend_service_option(
+        @services[..],
+        3u64,
+        @issued_services[..],
+        issued_service_count,
+        @deferred[..],
+        deferred_count,
+        @mutable option_sets[..],
+        @mutable option_set_count,
+        reflected_service_option.opaque_identity,
+        22u64,
+        deferred_marker.opaque_identity,
+        11u64,
+        22u64
+    );
+    expect(deferred_service_option.status == |dependency_options|::OPT_OK);
+
+    mutable scratch: OptionsResolveScratch;
+    let summary: |dependency_options|::ResolvedOptionsSummary = resolve_options(
+        pool,
+        @services[..],
+        @parent_slots[..],
+        @option_sets[..],
+        option_set_count,
+        deferred_service_option.opaque_identity,
+        @mutable scratch
+    );
+    expect(summary.status == |dependency_options|::OPT_OK && summary.inherit_network && summary.service_count == 3u64 && summary.deferred_count == 1u64
+        && summary.program_count == 2u64 && summary.remap_count == 1u64 && scratch.output_programs[0u64].offset == 0u64 && scratch.output_programs[1u64].offset == 4u64);
+
+    let empty_summary: |dependency_options|::ResolvedOptionsSummary = resolve_options(
+        pool,
+        @services[..],
+        @parent_slots[..],
+        @option_sets[..],
+        option_set_count,
+        0u64,
+        @mutable scratch
+    );
+    expect(empty_summary.status == |dependency_options|::OPT_OK && !empty_summary.inherit_network && empty_summary.service_count == 0u64);
+
+    let duplicate_program: |dependency_options|::OptionIssueResult = |dependency_options|::delegate_program_option(
+        @mutable option_sets[..],
+        @mutable option_set_count,
+        second_program_option.opaque_identity,
+        22u64,
+        app_span,
+        22u64
+    );
+    expect(resolve_options(pool, @services[..], @parent_slots[..], @option_sets[..], option_set_count, duplicate_program.opaque_identity, @mutable scratch).status == |dependency_options|::OPT_ERR_DUPLICATE_PROGRAM);
+
+    // Undersized out_services buffer fails closed with OPT_ERR_CAPACITY instead of truncating the service closure.
+    mutable small_output_services: [u32; 2];
+    expect(|dependency_options|::resolve_registration_options(
+        pool,
+        @services[..],
+        3u64,
+        @parent_slots[..],
+        @option_sets[..],
+        option_set_count,
+        deferred_service_option.opaque_identity,
+        22u64,
+        @mutable scratch.visited[..],
+        @mutable scratch.work_stack[..],
+        @mutable small_output_services[..],
+        @mutable scratch.output_deferred[..],
+        @mutable scratch.output_programs[..],
+        @mutable scratch.output_remaps[..]
+    ).status == |dependency_options|::OPT_ERR_CAPACITY);
+
+    // Undersized work stack buffer fails closed with OPT_ERR_CAPACITY when a node pushes more parents than fit.
+    let branching_services: [|dependency_options|::ServiceNode; 3] = [
+        make_service_node(10u32, 0u64, 0u64),
+        make_service_node(20u32, 0u64, 0u64),
+        make_service_node(30u32, 0u64, 2u64)
+    ];
+    mutable small_work_stack: [u64; 1];
+    expect(|dependency_options|::resolve_registration_options(
+        pool,
+        @branching_services[..],
+        3u64,
+        @parent_slots[..],
+        @option_sets[..],
+        option_set_count,
+        deferred_service_option.opaque_identity,
+        22u64,
+        @mutable scratch.visited[..],
+        @mutable small_work_stack[..],
+        @mutable scratch.output_services[..],
+        @mutable scratch.output_deferred[..],
+        @mutable scratch.output_programs[..],
+        @mutable scratch.output_remaps[..]
+    ).status == |dependency_options|::OPT_ERR_CAPACITY);
+
+    // Unknown option kind must fail closed with OPT_ERR_INVALID_OPTION instead of granting inherit_network.
+    mutable invalid_sets: [|dependency_options|::IssuedOptionRow; 1];
+    invalid_sets[0u64] = |dependency_options|::IssuedOptionRow {
+        opaque_identity: |dependency_options|::SET_BASE,
+        structural_type: 22u64,
+        prior: |dependency_options|::NO_PRIOR_SET,
+        kind: 99u8,
+        service_slot: 0u64,
+        span_a: app_span,
+        span_b: app_span
+    };
+    let bad_kind_summary: |dependency_options|::ResolvedOptionsSummary = resolve_options(
+        pool,
+        @services[..],
+        @parent_slots[..],
+        @invalid_sets[..],
+        1u64,
+        |dependency_options|::SET_BASE,
+        @mutable scratch
+    );
+    expect(bad_kind_summary.status == |dependency_options|::OPT_ERR_INVALID_OPTION && !bad_kind_summary.inherit_network);
+
+    // Out-of-bounds PathSpans fail closed instead of bypassing duplicate detection.
+    let out_of_bounds_span: |workspace_catalogs|::PathSpan = make_path_span(10u64, 5u64);
+    expect(|dependency_options|::issue_deferred_service(pool, @mutable deferred[..], @mutable deferred_count, out_of_bounds_span, 11u64).status == |dependency_options|::OPT_ERR_INVALID_PATH);
+
+    invalid_sets[0u64].kind = |dependency_options|::OPTION_PROGRAM;
+    invalid_sets[0u64].span_a = out_of_bounds_span;
+    expect(resolve_options(pool, @services[..], @parent_slots[..], @invalid_sets[..], 1u64, |dependency_options|::SET_BASE, @mutable scratch).status == |dependency_options|::OPT_ERR_INVALID_PATH);
+
+    let out_of_bounds_member: |workspace_catalogs|::CatalogExtendResult = extend_catalog(@mutable members[..], @mutable member_count, 0u64, out_of_bounds_span);
+    mutable out_of_bounds_paths: [|workspace_catalogs|::PathSpan; 4];
+    expect(|workspace_catalogs|::resolve_workspace_paths(
+        @members[..],
+        member_count,
+        pool,
+        out_of_bounds_member.opaque_identity,
+        7u64,
+        @mutable out_of_bounds_paths[..]
+    ).status == |workspace_catalogs|::CATALOG_ERR_INVALID_PATH);
+
+    // Unknown handle kind, zero activation, and cached structural_type/activation mismatch fail closed.
+    let prior_activation: |activation_handles|::ActivationHandles = |activation_handles|::ActivationHandles { activation_id: 1u64 };
+    let current_activation: |activation_handles|::ActivationHandles = |activation_handles|::ActivationHandles { activation_id: 2u64 };
+    let zero_activation: |activation_handles|::ActivationHandles = |activation_handles|::ActivationHandles { activation_id: 0u64 };
+    expect(|activation_handles|::mint_activation_handle(current_activation, 99u8, 0u64, 13u64).status == |activation_handles|::HANDLE_ERR_FOREIGN_MARKER
+        && !|activation_handles|::decode_activation_slot(current_activation, 99u8, 0u64).found);
+
+    mutable cached_issued: [|activation_handles|::IssuedInputBinding; 4];
+    mutable cached_length: u64 = 0u64;
+    expect(|activation_handles|::select_input_binding(current_activation, 3u64, 1u64, 13u64, @mutable cached_issued[..], @mutable cached_length).status == |activation_handles|::HANDLE_OK);
+    expect(|activation_handles|::select_input_binding(zero_activation, 3u64, 1u64, 13u64, @mutable cached_issued[..], @mutable cached_length).status == |activation_handles|::HANDLE_ERR_INVALID_ACTIVATION);
+    expect(|activation_handles|::select_input_binding(current_activation, 3u64, 1u64, 99u64, @mutable cached_issued[..], @mutable cached_length).status == |activation_handles|::HANDLE_ERR_FOREIGN_MARKER);
+    expect(|activation_handles|::select_input_binding(prior_activation, 3u64, 1u64, 13u64, @mutable cached_issued[..], @mutable cached_length).status == |activation_handles|::HANDLE_ERR_FOREIGN_MARKER);
+
+    // Non-zero prior_identity below FIRST_SNAPSHOT is rejected as foreign rather than empty root,
+    // and failed resolve_workspace_paths leaves out_spans untouched.
+    expect(extend_catalog(@mutable members[..], @mutable member_count, 42u64, tool_span).status == |workspace_catalogs|::CATALOG_ERR_FOREIGN_PREFIX);
+    mutable sentinel_paths: [|workspace_catalogs|::PathSpan; 8];
+    sentinel_paths[0u64] = make_path_span(777u64, 5u64);
+    expect(|workspace_catalogs|::resolve_workspace_paths(@members[..], member_count, pool, duplicate_member.opaque_identity, 7u64, @mutable sentinel_paths[..]).status == |workspace_catalogs|::CATALOG_ERR_DUPLICATE);
+    expect(sentinel_paths[0u64].offset == 777u64 && sentinel_paths[0u64].len == 5u64);
+
+    // Non-zero unissued prior_identity / marker_identity fail closed with OPT_ERR_INVALID_OPTION.
+    expect(|dependency_options|::delegate_program_option(@mutable option_sets[..], @mutable option_set_count, 42u64, 22u64, app_span, 22u64).status == |dependency_options|::OPT_ERR_INVALID_OPTION);
+    expect(|dependency_options|::remap_directory_option(@mutable option_sets[..], @mutable option_set_count, 42u64, 22u64, app_span, tool_span, 22u64).status == |dependency_options|::OPT_ERR_INVALID_OPTION);
+    expect(|dependency_options|::extend_service_option(
+        @services[..],
+        3u64,
+        @issued_services[..],
+        issued_service_count,
+        @deferred[..],
+        deferred_count,
+        @mutable option_sets[..],
+        @mutable option_set_count,
+        42u64,
+        22u64,
+        service_30.opaque_identity,
+        11u64,
+        22u64
+    ).status == |dependency_options|::OPT_ERR_INVALID_OPTION);
+    expect(resolve_options(pool, @services[..], @parent_slots[..], @option_sets[..], option_set_count, 42u64, @mutable scratch).status == |dependency_options|::OPT_ERR_INVALID_OPTION);
+
+    // Unsorted services and issued_services tables fail closed.
+    let unsorted_services: [|dependency_options|::ServiceNode; 2] = [
+        make_service_node(30u32, 0u64, 0u64),
+        make_service_node(10u32, 0u64, 0u64)
+    ];
+    expect(|dependency_options|::lookup_service_slot(@unsorted_services[..], 2u64, 10u32) == |dependency_options|::NO_PRIOR_SET);
+    mutable unsorted_issued: [|dependency_options|::IssuedServiceRow; 4];
+    unsorted_issued[0u64] = |dependency_options|::IssuedServiceRow {
+        identity_index: 30u32,
+        opaque_identity: |dependency_options|::SERVICE_BASE + 30u64,
+        structural_type: 11u64
+    };
+    unsorted_issued[1u64] = |dependency_options|::IssuedServiceRow {
+        identity_index: 10u32,
+        opaque_identity: |dependency_options|::SERVICE_BASE + 10u64,
+        structural_type: 11u64
+    };
+    mutable unsorted_issued_count: u64 = 2u64;
+    expect(|dependency_options|::issue_reflected_service(@mutable unsorted_issued[..], @mutable unsorted_issued_count, 20u32, 11u64).status == |dependency_options|::OPT_ERR_INVALID_OPTION);
+    expect(|dependency_options|::extend_service_option(
         @services[..],
         3u64,
         @unsorted_issued[..],
         2u64,
         @deferred[..],
         deferred_count,
-        @mutable sets[..],
-        @mutable set_count,
+        @mutable option_sets[..],
+        @mutable option_set_count,
         0u64,
         22u64,
-        |opts|::SERVICE_BASE + 30u64,
+        |dependency_options|::SERVICE_BASE + 30u64,
         11u64,
         22u64
-    );
-    match bad_issue_unsorted.status == |opts|::OPT_ERR_INVALID_OPTION && bad_ext_unsorted.status == |opts|::OPT_ERR_UNISSUED_SERVICE {
-        true -> {},
-        false -> fail()
-    };
+    ).status == |dependency_options|::OPT_ERR_UNISSUED_SERVICE);
 
     // Failed resolve_registration_options leaves all output slices untouched.
-    mutable atomic_svcs: [u32; 2];
-    atomic_svcs[0u64] = 888u32;
-    mutable atomic_def: [|workspace_catalogs|::PathSpan; 4];
-    atomic_def[0u64] = |workspace_catalogs|::PathSpan { offset: 111u64, len: 1u64 };
-    mutable atomic_progs: [|workspace_catalogs|::PathSpan; 8];
-    atomic_progs[0u64] = |workspace_catalogs|::PathSpan { offset: 222u64, len: 2u64 };
-    mutable atomic_remaps: [|opts|::DirectoryRemapSpan; 8];
-    atomic_remaps[0u64] = |opts|::DirectoryRemapSpan {
-        from_span: |workspace_catalogs|::PathSpan { offset: 333u64, len: 3u64 },
-        to_span: |workspace_catalogs|::PathSpan { offset: 444u64, len: 4u64 }
+    mutable atomic_services: [u32; 2];
+    atomic_services[0u64] = 888u32;
+    scratch.output_deferred[0u64] = make_path_span(111u64, 1u64);
+    scratch.output_programs[0u64] = make_path_span(222u64, 2u64);
+    scratch.output_remaps[0u64] = |dependency_options|::DirectoryRemapSpan {
+        from_span: make_path_span(333u64, 3u64),
+        to_span: make_path_span(444u64, 4u64)
     };
-    let atomic_fail: |opts|::ResolvedOptionsSummary = |opts|::resolve_registration_options(
-        @pool[..],
+    let atomic_failure: |dependency_options|::ResolvedOptionsSummary = |dependency_options|::resolve_registration_options(
+        pool,
         @services[..],
         3u64,
         @parent_slots[..],
-        @sets[..],
-        set_count,
-        o_def.opaque_identity,
+        @option_sets[..],
+        option_set_count,
+        deferred_service_option.opaque_identity,
         22u64,
-        @mutable visited[..],
-        @mutable work[..],
-        @mutable atomic_svcs[..],
-        @mutable atomic_def[..],
-        @mutable atomic_progs[..],
-        @mutable atomic_remaps[..]
+        @mutable scratch.visited[..],
+        @mutable scratch.work_stack[..],
+        @mutable atomic_services[..],
+        @mutable scratch.output_deferred[..],
+        @mutable scratch.output_programs[..],
+        @mutable scratch.output_remaps[..]
     );
-    match atomic_fail.status == |opts|::OPT_ERR_CAPACITY && atomic_svcs[0u64] == 888u32 && atomic_def[0u64].offset == 111u64 && atomic_progs[0u64].offset == 222u64
-            && atomic_remaps[0u64].from_span.offset == 333u64 {
-        true -> {},
-        false -> fail()
-    };
+    expect(atomic_failure.status == |dependency_options|::OPT_ERR_CAPACITY && atomic_services[0u64] == 888u32 && scratch.output_deferred[0u64].offset == 111u64
+        && scratch.output_programs[0u64].offset == 222u64 && scratch.output_remaps[0u64].from_span.offset == 333u64);
 }
 
 public machine test_wired_all_host_requests_entrypoints()
@@ -929,23 +647,20 @@ public machine test_wired_all_host_requests_entrypoints()
 {
     // 1. activation_handles.omg
     mutable handles: |activation_handles|::ActivationHandles;
-    let first_parameter: u64 = |requests|::host_req_activation_prefix(handles, 0u8);
-    let second_parameter: u64 = |requests|::host_req_activation_prefix(handles, 1u8);
-    require_true(first_parameter != second_parameter);
+    expect(|requests|::host_req_activation_prefix(handles, 0u8) != |requests|::host_req_activation_prefix(handles, 1u8));
 
     // 2. dependency_options.omg (fail-closed empty services)
-    let empty_svcs: [|opts|::ServiceNode; 0] = [];
-    require_true(|requests|::host_req_lookup_service_slot(@empty_svcs[..], 0u64, 1u32) == |opts|::NO_PRIOR_SET);
+    let empty_services: [|dependency_options|::ServiceNode; 0] = [];
+    expect(|requests|::host_req_lookup_service_slot(@empty_services[..], 0u64, 1u32) == |dependency_options|::NO_PRIOR_SET);
 
     // 3. registrations.omg (fail-closed empty registrations)
-    mutable reg_state: |registrations|::Registrations;
+    mutable registration_state: |registrations|::Registrations;
     let empty_issued: [|registrations|::Registration; 0] = [];
-    let lookup: |registrations|::Lookup = |requests|::host_req_lookup_registration(@reg_state, @empty_issued[..], 1u64, 2u64);
-    require_true(lookup in |registrations|::Lookup::Unknown);
+    expect(|requests|::host_req_lookup_registration(@registration_state, @empty_issued[..], 1u64, 2u64) in |registrations|::Lookup::Unknown);
 
     // 4. workspace_catalogs.omg (fail-closed empty members)
     let empty_members: [|workspace_catalogs|::WorkspaceMemberEntry; 0] = [];
-    require_true(|requests|::host_req_lookup_snapshot_index(@empty_members[..], 0u64, 1u64, 2u64) == |workspace_catalogs|::NO_PRIOR_MEMBER);
+    expect(|requests|::host_req_lookup_snapshot_index(@empty_members[..], 0u64, 1u64, 2u64) == |workspace_catalogs|::NO_PRIOR_MEMBER);
 }
 
 public machine test_delegated_programs_remap_and_filesystem_scope()
@@ -953,25 +668,22 @@ public machine test_delegated_programs_remap_and_filesystem_scope()
     crashes? Trap
 {
     // "/tools/packer" (0..13), "/tools" (0..6), "/sdk" (13..17), "/tools2/packer" (17..31), "/missing" (31..39)
-    let pool: [u8; 39] = [
-        47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 112u8, 97u8, 99u8, 107u8, 101u8, 114u8, 47u8, 115u8, 100u8, 107u8, 47u8, 116u8, 111u8, 111u8, 108u8,
-        115u8, 50u8, 47u8, 112u8, 97u8, 99u8, 107u8, 101u8, 114u8, 47u8, 109u8, 105u8, 115u8, 115u8, 105u8, 110u8, 103u8
-    ];
-    let packer: |workspace_catalogs|::PathSpan = |workspace_catalogs|::PathSpan { offset: 0u64, len: 13u64 };
-    let tools_dir: |workspace_catalogs|::PathSpan = |workspace_catalogs|::PathSpan { offset: 0u64, len: 6u64 };
-    let sdk_dir: |workspace_catalogs|::PathSpan = |workspace_catalogs|::PathSpan { offset: 13u64, len: 4u64 };
-    let tools2_packer: |workspace_catalogs|::PathSpan = |workspace_catalogs|::PathSpan { offset: 17u64, len: 14u64 };
-    let missing: |workspace_catalogs|::PathSpan = |workspace_catalogs|::PathSpan { offset: 31u64, len: 8u64 };
+    let pool: @[u8] = "/tools/packer/sdk/tools2/packer/missing";
+    let packer: |workspace_catalogs|::PathSpan = make_path_span(0u64, 13u64);
+    let tools_directory: |workspace_catalogs|::PathSpan = make_path_span(0u64, 6u64);
+    let sdk_directory: |workspace_catalogs|::PathSpan = make_path_span(13u64, 4u64);
+    let tools2_packer: |workspace_catalogs|::PathSpan = make_path_span(17u64, 14u64);
+    let missing: |workspace_catalogs|::PathSpan = make_path_span(31u64, 8u64);
 
-    let parent: [|opts|::DelegatedProgramGrant; 2] = [
-        |opts|::DelegatedProgramGrant {
+    let parent_grants: [|dependency_options|::DelegatedProgramGrant; 2] = [
+        |dependency_options|::DelegatedProgramGrant {
             logical_path: packer,
             executable_digest_lo: 11u64,
             executable_digest_hi: 22u64,
             max_timeout_ms: 5000u64,
             read_only_mapping: false
         },
-        |opts|::DelegatedProgramGrant {
+        |dependency_options|::DelegatedProgramGrant {
             logical_path: tools2_packer,
             executable_digest_lo: 33u64,
             executable_digest_hi: 44u64,
@@ -979,48 +691,66 @@ public machine test_delegated_programs_remap_and_filesystem_scope()
             read_only_mapping: true
         }
     ];
-    let remaps: [|opts|::DirectoryRemapSpan; 1] = [|opts|::DirectoryRemapSpan { from_span: tools_dir, to_span: sdk_dir }];
-    let ok_paths: [|workspace_catalogs|::PathSpan; 1] = [packer];
-    let ok_timeouts: [u64; 1] = [2000u64];
-    mutable out_grants: [|opts|::RemappedProgramGrant; 2];
-    let success_delegated_program_validation_result: |opts|::DelegatedProgramValidationResult = |opts|::validate_and_remap_delegated_programs(
-        @pool[..],
-        @ok_paths[..],
-        @ok_timeouts[..],
-        @parent[..],
+    let remaps: [|dependency_options|::DirectoryRemapSpan; 1] = [|dependency_options|::DirectoryRemapSpan { from_span: tools_directory, to_span: sdk_directory }];
+    let valid_paths: [|workspace_catalogs|::PathSpan; 1] = [packer];
+    let valid_timeouts: [u64; 1] = [2000u64];
+    mutable output_grants: [|dependency_options|::RemappedProgramGrant; 2];
+
+    let remapped_result: |dependency_options|::DelegatedProgramValidationResult = |dependency_options|::validate_and_remap_delegated_programs(
+        pool,
+        @valid_paths[..],
+        @valid_timeouts[..],
+        @parent_grants[..],
         @remaps[..],
-        @mutable out_grants[..]
+        @mutable output_grants[..]
     );
-    require_true(success_delegated_program_validation_result.status == |opts|::DELEG_OK && success_delegated_program_validation_result.count == 1u64
-        && out_grants[0u64].remap_to.offset == 13u64 && out_grants[0u64].executable_digest_lo == 11u64);
+    expect(remapped_result.status == |dependency_options|::DELEG_OK && remapped_result.count == 1u64 && output_grants[0u64].remap_to.offset == 13u64
+        && output_grants[0u64].executable_digest_lo == 11u64);
 
-    // Parent missing grant rejects.
-    let miss_paths: [|workspace_catalogs|::PathSpan; 1] = [missing];
-    require_true(|opts|::validate_and_remap_delegated_programs(@pool[..], @miss_paths[..], @ok_timeouts[..], @parent[..], @remaps[..], @mutable out_grants[..]).status == |opts|::DELEG_ERR_PARENT_MISSING_GRANT);
-
-    // Read-only mapping conveys no launch grant.
-    let ro_paths: [|workspace_catalogs|::PathSpan; 1] = [tools2_packer];
-    require_true(|opts|::validate_and_remap_delegated_programs(@pool[..], @ro_paths[..], @ok_timeouts[..], @parent[..], @remaps[..], @mutable out_grants[..]).status == |opts|::DELEG_ERR_READ_ONLY_NOT_EXECUTABLE);
-
-    // Timeout exceeding parent ceiling rejects.
-    let too_long: [u64; 1] = [9000u64];
-    require_true(|opts|::validate_and_remap_delegated_programs(@pool[..], @ok_paths[..], @too_long[..], @parent[..], @remaps[..], @mutable out_grants[..]).status == |opts|::DELEG_ERR_TIMEOUT_EXCEEDS_PARENT);
+    // Parent missing grant, read-only mapping, and timeout overflow reject.
+    let missing_paths: [|workspace_catalogs|::PathSpan; 1] = [missing];
+    expect(|dependency_options|::validate_and_remap_delegated_programs(
+        pool,
+        @missing_paths[..],
+        @valid_timeouts[..],
+        @parent_grants[..],
+        @remaps[..],
+        @mutable output_grants[..]
+    ).status == |dependency_options|::DELEG_ERR_PARENT_MISSING_GRANT);
+    let read_only_paths: [|workspace_catalogs|::PathSpan; 1] = [tools2_packer];
+    expect(|dependency_options|::validate_and_remap_delegated_programs(
+        pool,
+        @read_only_paths[..],
+        @valid_timeouts[..],
+        @parent_grants[..],
+        @remaps[..],
+        @mutable output_grants[..]
+    ).status == |dependency_options|::DELEG_ERR_READ_ONLY_NOT_EXECUTABLE);
+    let excessive_timeouts: [u64; 1] = [9000u64];
+    expect(|dependency_options|::validate_and_remap_delegated_programs(
+        pool,
+        @valid_paths[..],
+        @excessive_timeouts[..],
+        @parent_grants[..],
+        @remaps[..],
+        @mutable output_grants[..]
+    ).status == |dependency_options|::DELEG_ERR_TIMEOUT_EXCEEDS_PARENT);
 
     // Segment boundary check: "/tools" remap must NOT remap "/tools2/packer".
-    let parent_exec2: [|opts|::DelegatedProgramGrant; 1] = [|opts|::DelegatedProgramGrant { logical_path: tools2_packer, executable_digest_lo: 33u64, executable_digest_hi: 44u64, max_timeout_ms: 5000u64, read_only_mapping: false }];
-    let no_remap_result: |opts|::DelegatedProgramValidationResult = |opts|::validate_and_remap_delegated_programs(
-        @pool[..],
-        @ro_paths[..],
-        @ok_timeouts[..],
-        @parent_exec2[..],
+    let executable_tools2_grants: [|dependency_options|::DelegatedProgramGrant; 1] = [|dependency_options|::DelegatedProgramGrant { logical_path: tools2_packer, executable_digest_lo: 33u64, executable_digest_hi: 44u64, max_timeout_ms: 5000u64, read_only_mapping: false }];
+    let no_remap_result: |dependency_options|::DelegatedProgramValidationResult = |dependency_options|::validate_and_remap_delegated_programs(
+        pool,
+        @read_only_paths[..],
+        @valid_timeouts[..],
+        @executable_tools2_grants[..],
         @remaps[..],
-        @mutable out_grants[..]
+        @mutable output_grants[..]
     );
-    require_true(no_remap_result.status == |opts|::DELEG_OK && out_grants[0u64].remap_from.len == 0u64);
+    expect(no_remap_result.status == |dependency_options|::DELEG_OK && output_grants[0u64].remap_from.len == 0u64);
 
     // Filesystem delegation scope checks.
-    require_true(|opts|::validate_filesystem_delegation_scope(false, |opts|::FS_SCOPE_READ_ONLY, false, true, false) == |opts|::FS_DELEG_OK);
-    require_true(|opts|::validate_filesystem_delegation_scope(false, |opts|::FS_SCOPE_SUBTREE, true, true, false) == |opts|::FS_DELEG_ERR_WIDENS_WRITABILITY);
-    require_true(|opts|::validate_filesystem_delegation_scope(true, |opts|::FS_SCOPE_SUBTREE, true, false, false) == |opts|::FS_DELEG_ERR_ESCAPES_PARENT_ROOT);
-    require_true(|opts|::validate_filesystem_delegation_scope(false, |opts|::FS_SCOPE_SNAPSHOT, false, true, true) == |opts|::FS_DELEG_ERR_SNAPSHOT_CLAIMS_HOST);
+    expect(|dependency_options|::validate_filesystem_delegation_scope(false, |dependency_options|::FS_SCOPE_READ_ONLY, false, true, false) == |dependency_options|::FS_DELEG_OK);
+    expect(|dependency_options|::validate_filesystem_delegation_scope(false, |dependency_options|::FS_SCOPE_SUBTREE, true, true, false) == |dependency_options|::FS_DELEG_ERR_WIDENS_WRITABILITY);
+    expect(|dependency_options|::validate_filesystem_delegation_scope(true, |dependency_options|::FS_SCOPE_SUBTREE, true, false, false) == |dependency_options|::FS_DELEG_ERR_ESCAPES_PARENT_ROOT);
+    expect(|dependency_options|::validate_filesystem_delegation_scope(false, |dependency_options|::FS_SCOPE_SNAPSHOT, false, true, true) == |dependency_options|::FS_DELEG_ERR_SNAPSHOT_CLAIMS_HOST);
 }
