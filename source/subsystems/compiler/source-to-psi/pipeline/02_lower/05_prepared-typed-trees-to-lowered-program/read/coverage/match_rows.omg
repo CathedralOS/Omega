@@ -310,7 +310,8 @@ machine select_head_in(
             };
         },
         destructure -> {
-            match symbol > 0 && symbol as u64 <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(resolved, (symbol - 1) as u64) == |symbols|::KIND_DATA {
+            let target: u32 = |symbols|::named_declaration(resolved, symbol);
+            match target > 0u32 && (target as u64) <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(resolved, (target -1u32) as u64) == |symbols|::KIND_DATA {
                 true -> {},
                 false -> {
                     state.refusal = |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR;

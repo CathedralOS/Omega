@@ -11,7 +11,12 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/stages/parse_source_batch.omg as batch;
+use driver/source_batch/semantics/declared_boundary_types.omg as declared_boundary;
 use driver/source_batch/support/packed_syntax.omg as packed;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/types/types.omg as refs;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {stage01_data_and_domain_declarations}/imports.omg;
 
 public trait ParseSourceBatchTests {
@@ -535,4 +540,300 @@ machine test_packed_zero_copy_accessors_and_mask_restore()
     |syntax|::parsed_text_release(move masked_page);
     |syntax|::parsed_text_release(move full_page);
     |packed|::block_release(move blocks);
+}
+
+machine ident_at(
+    start: u32,
+    end: u32
+) -> |identifiers|::Identifier {
+    |identifiers|::Identifier {
+        kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
+        source_span: |relocation|::SyntaxSourceSpan { span: |relocation|::SyntaxSpan { start: start, end: end }, .. },
+        ..
+    }
+}
+
+machine page_handle(
+    slot: u64
+) -> |relocation|::PageHandle
+    requires slot < 1000u64
+{
+    |relocation|::PageHandle { arena_index: (slot + 1u64) as u32, generation: 1u32 }
+}
+
+machine page_span(
+    start_slot: u64,
+    count: u32
+) -> |relocation|::PageHandleSpan
+    requires start_slot < 1000u64
+{
+    |relocation|::PageHandleSpan { start: page_handle(start_slot), count: count }
+}
+
+machine boundary_bytes_equal(
+    pool: @|types|::BoundaryTypes,
+    span: |relocation|::SyntaxSpan,
+    expected: @[u8]
+) -> bool8 {
+    let raw: @[u8] = |types|::bnd_bytes_slice(pool);
+    let start: u64 = span.start as u64;
+    let end: u64 = span.end as u64;
+    let outcome: bool8 = match start <= end && end <= raw.length {
+        true -> slice_bytes_equal(@raw[start..end], expected, 0u64),
+        false -> false
+    };
+    outcome
+
+    machine slice_bytes_equal(
+        left: @[u8],
+        right: @[u8],
+        offset: u64
+    ) -> bool8
+        requires offset <= left.length
+        terminates by left.length - offset
+    {
+        let outcome: bool8 = match {
+            left.length != right.length -> false,
+            offset == left.length -> true,
+            left[offset] != right[offset] -> false,
+            _ -> slice_bytes_equal(left, right, offset + 1u64)
+        };
+        outcome
+    }
+}
+
+machine test_declared_boundary_types_static_selection_twins()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap
+{
+    // Offsets:
+    //  0..3  "Pkg"
+    //  4..8  "Item"
+    //  9..10 "a"
+    // 11..13 "ev"
+    // 14..17 "mem"
+    // 18..21 "u64"
+    // 22..27 "Inner"
+    let source: @[u8] = "Pkg Item a ev mem u64 Inner";
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    page.roots.tables.text.count = 1u64;
+    page.roots.tables.text.sources[0u64].generation = 1u32;
+
+    // Named("u64") at tref 0
+    |refs|::tref_names_set(@mutable page.roots.tables.type_references, 0u64, ident_at(18u32, 21u32));
+    page.roots.tables.type_references.used = 1u64;
+    |refs|::tref_nodes_set(
+        @mutable page.roots.tables.type_references,
+        0u64,
+        |refs|::TypeReferenceNode::Named { name: |refs|::StaticName { path: page_span(0u64, 1u32),.. } }
+    );
+
+    // Path members: [0]="Pkg", [1]="Item", [2]="Inner"; lifetimes: [0]="a"
+    |values|::expr_path_members_set(@mutable page.roots.tables.expressions, 0u64, ident_at(0u32, 3u32));
+    |values|::expr_path_members_set(@mutable page.roots.tables.expressions, 1u64, ident_at(4u32, 8u32));
+    |values|::expr_path_members_set(@mutable page.roots.tables.expressions, 2u64, ident_at(22u32, 27u32));
+    page.roots.tables.expressions.path_count = 3u32;
+    |values|::expr_lifetimes_set(@mutable page.roots.tables.expressions, 0u64, ident_at(9u32, 10u32));
+    page.roots.tables.expressions.lifetime_count = 1u32;
+
+    // static 0: TypeReference(tref 0 -> "u64")
+    |values|::expr_static_arguments_set(
+        @mutable page.roots.tables.expressions,
+        0u64,
+        |values|::StaticMachineArgument::TypeReference { type_reference: page_handle(0u64) }
+    );
+    // static 1: ConstLiteral(42)
+    |values|::expr_static_arguments_set(
+        @mutable page.roots.tables.expressions,
+        1u64,
+        |values|::StaticMachineArgument::ConstLiteral {
+            value: |numbers|::IntegerLiteral { magnitude: 42u64, radix: |numbers|::RADIX_DECIMAL, .. },
+            digits: |relocation|::SyntaxSpan { .. }
+        }
+    );
+    // static 2: EvidenceProjection(ev.mem)
+    |values|::expr_static_arguments_set(
+        @mutable page.roots.tables.expressions,
+        2u64,
+        |values|::StaticMachineArgument::EvidenceProjection { term: ident_at(11u32, 13u32), member: ident_at(14u32, 17u32) }
+    );
+    // static 3: Name("Inner")
+    |values|::expr_static_arguments_set(
+        @mutable page.roots.tables.expressions,
+        3u64,
+        |values|::StaticMachineArgument::Name {
+            path: page_span(2u64, 1u32),
+            application: |values|::StaticSymbolApplication { .. }
+        }
+    );
+    // static 4: Name("Pkg::Item", lifetimes: ["a"], args: [42, ev.mem], member: Inner)
+    |values|::expr_static_arguments_set(
+        @mutable page.roots.tables.expressions,
+        4u64,
+        |values|::StaticMachineArgument::Name {
+            path: page_span(0u64, 2u32),
+            application: |values|::StaticSymbolApplication {
+                member: page_handle(3u64),
+                lifetime_arguments: page_span(0u64, 1u32),
+                arguments: page_span(1u64, 2u32)
+            }
+        }
+    );
+    // static 5: empty-path Name (fail closed -> Unsupported)
+    |values|::expr_static_arguments_set(
+        @mutable page.roots.tables.expressions,
+        5u64,
+        |values|::StaticMachineArgument::Name {
+            path: |relocation|::PageHandleSpan { .. },
+            application: |values|::StaticSymbolApplication { .. }
+        }
+    );
+    // static 6: TypeReference(tref 4 -> cyclic StaticSelection!)
+    |values|::expr_static_arguments_set(
+        @mutable page.roots.tables.expressions,
+        6u64,
+        |values|::StaticMachineArgument::TypeReference { type_reference: page_handle(4u64) }
+    );
+    page.roots.tables.expressions.static_count = 7u32;
+
+    // tref 1: StaticSelection(static 0 -> "u64")
+    |refs|::tref_nodes_set(@mutable page.roots.tables.type_references, 1u64, |refs|::TypeReferenceNode::StaticSelection { selection: page_handle(0u64) });
+    // tref 2: ConstructorCarrier(static 4 -> "Pkg::Item<a, 42, ev.mem>::Inner")
+    |refs|::tref_nodes_set(@mutable page.roots.tables.type_references, 2u64, |refs|::TypeReferenceNode::ConstructorCarrier { selection: page_handle(4u64) });
+    // tref 3: StaticSelection(static 5 -> empty path, must fail closed)
+    |refs|::tref_nodes_set(@mutable page.roots.tables.type_references, 3u64, |refs|::TypeReferenceNode::StaticSelection { selection: page_handle(5u64) });
+    // tref 4: StaticSelection(static 6 -> cycle, must fail closed)
+    |refs|::tref_nodes_set(@mutable page.roots.tables.type_references, 4u64, |refs|::TypeReferenceNode::StaticSelection { selection: page_handle(6u64) });
+    page.roots.tables.type_references.count = 5u64;
+
+    mutable pool: |types|::BoundaryTypes = match |types|::boundarytypes_create() {
+        |types|::BoundaryTypesCreateOutcome::Ok { value } -> move value,
+        |types|::BoundaryTypesCreateOutcome::Failed -> {
+            |syntax|::parsed_text_release(move page);
+            crash Trap;
+        }
+    };
+
+    // Positive 1: StaticSelection(TypeReference(Named("u64"))) -> "u64"
+    let decl_ref: |machines|::Machine = |machines|::Machine { return_type: page_handle(1u64), .. };
+    |test_helpers|::require_true(|declared_boundary|::retain(source, @page.roots, decl_ref, 1u32, @mutable pool));
+    match |types|::bnd_methods_get(@pool, 0u64) {
+        |types|::DeclaredBoundary::Method { result,.. } -> |test_helpers|::require_true(boundary_bytes_equal(@pool, result, "u64")),
+        _ -> |test_helpers|::require_true(false)
+    };
+
+    // Positive 2: ConstructorCarrier(Name("Pkg::Item<a, 42, ev.mem>::Inner"))
+    let decl_name: |machines|::Machine = |machines|::Machine { return_type: page_handle(2u64), .. };
+    |test_helpers|::require_true(|declared_boundary|::retain(source, @page.roots, decl_name, 2u32, @mutable pool));
+    match |types|::bnd_methods_get(@pool, 1u64) {
+        |types|::DeclaredBoundary::Method { result,.. } -> |test_helpers|::require_true(boundary_bytes_equal(@pool, result, "Pkg::Item<a, 42, ev.mem>::Inner")),
+        _ -> |test_helpers|::require_true(false)
+    };
+
+    // Negative 1: empty path -> DeclaredBoundary::Unsupported
+    let decl_empty: |machines|::Machine = |machines|::Machine { return_type: page_handle(3u64), .. };
+    |test_helpers|::require_true(|declared_boundary|::retain(source, @page.roots, decl_empty, 3u32, @mutable pool));
+    |test_helpers|::require_true(|types|::bnd_methods_get(@pool, 2u64) in |types|::DeclaredBoundary::Unsupported);
+
+    // Negative 2: cyclic StaticSelection -> DeclaredBoundary::Unsupported
+    let decl_cycle: |machines|::Machine = |machines|::Machine { return_type: page_handle(4u64), .. };
+    |test_helpers|::require_true(|declared_boundary|::retain(source, @page.roots, decl_cycle, 4u32, @mutable pool));
+    |test_helpers|::require_true(|types|::bnd_methods_get(@pool, 3u64) in |types|::DeclaredBoundary::Unsupported);
+
+    |types|::boundarytypes_release(move pool);
+    |syntax|::parsed_text_release(move page);
+}
+
+machine test_packed_syntax_static_selection_type_expr_summary_twins()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap
+{
+    mutable blocks: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    let file0: |custody|::SourceFile = |test_helpers|::source_file_span(0u64, 0u64, 0u64);
+
+    // Case 0 (Positive 1): StaticSelection -> Name(args: [ConstLiteral(4)]) sets KIND_TYPE_EXPRS | KIND_HEADER_EXPRS
+    page.roots.tables.text.count = 1u64;
+    page.roots.tables.text.sources[0u64].generation = 1u32;
+    |values|::expr_static_arguments_set(
+        @mutable page.roots.tables.expressions,
+        0u64,
+        |values|::StaticMachineArgument::ConstLiteral {
+            value: |numbers|::IntegerLiteral { magnitude: 4u64, radix: |numbers|::RADIX_DECIMAL, .. },
+            digits: |relocation|::SyntaxSpan { .. }
+        }
+    );
+    |values|::expr_static_arguments_set(
+        @mutable page.roots.tables.expressions,
+        1u64,
+        |values|::StaticMachineArgument::Name {
+            path: page_span(0u64, 1u32),
+            application: |values|::StaticSymbolApplication { arguments: page_span(0u64, 1u32), .. }
+        }
+    );
+    page.roots.tables.expressions.static_count = 2u32;
+    |refs|::tref_nodes_set(@mutable page.roots.tables.type_references, 0u64, |refs|::TypeReferenceNode::StaticSelection { selection: page_handle(1u64) });
+    page.roots.tables.type_references.count = 1u64;
+    |test_helpers|::require_true(|packed|::append(@mutable blocks, 0u64, file0, @page));
+
+    // Case 1 (Positive 2): ConstructorCarrier -> TypeReference(ConstExpression) sets KIND_TYPE_EXPRS | KIND_HEADER_EXPRS
+    |refs|::tref_nodes_set(@mutable page.roots.tables.type_references, 0u64, |refs|::TypeReferenceNode::ConstExpression { expression: page_handle(0u64) });
+    |values|::expr_static_arguments_set(
+        @mutable page.roots.tables.expressions,
+        0u64,
+        |values|::StaticMachineArgument::TypeReference { type_reference: page_handle(0u64) }
+    );
+    page.roots.tables.expressions.static_count = 1u32;
+    |refs|::tref_nodes_set(@mutable page.roots.tables.type_references, 1u64, |refs|::TypeReferenceNode::ConstructorCarrier { selection: page_handle(0u64) });
+    page.roots.tables.type_references.count = 2u64;
+    |test_helpers|::require_true(|packed|::append(@mutable blocks, 1u64, file0, @page));
+
+    // Case 2 (Negative 1 - clear): StaticSelection -> plain Name (no exprs) leaves KIND_TYPE_EXPRS clear
+    |values|::expr_static_arguments_set(
+        @mutable page.roots.tables.expressions,
+        0u64,
+        |values|::StaticMachineArgument::Name {
+            path: page_span(0u64, 1u32),
+            application: |values|::StaticSymbolApplication { .. }
+        }
+    );
+    page.roots.tables.expressions.static_count = 1u32;
+    |refs|::tref_nodes_set(@mutable page.roots.tables.type_references, 0u64, |refs|::TypeReferenceNode::StaticSelection { selection: page_handle(0u64) });
+    page.roots.tables.type_references.count = 1u64;
+    |test_helpers|::require_true(|packed|::append(@mutable blocks, 2u64, file0, @page));
+
+    // Case 3 (Negative 2 - cyclic fail-safe): cyclic StaticSelection terminates and conservatively sets KIND_TYPE_EXPRS
+    |values|::expr_static_arguments_set(
+        @mutable page.roots.tables.expressions,
+        0u64,
+        |values|::StaticMachineArgument::TypeReference { type_reference: page_handle(0u64) }
+    );
+    page.roots.tables.expressions.static_count = 1u32;
+    |refs|::tref_nodes_set(@mutable page.roots.tables.type_references, 0u64, |refs|::TypeReferenceNode::StaticSelection { selection: page_handle(0u64) });
+    page.roots.tables.type_references.count = 1u64;
+    |test_helpers|::require_true(|packed|::append(@mutable blocks, 3u64, file0, @page));
+
+    verify_static_selection_type_expr_summaries(@blocks);
+
+    |syntax|::parsed_text_release(move page);
+    |packed|::block_release(move blocks);
+}
+
+machine verify_static_selection_type_expr_summaries(
+    block: @|packed|::Block
+)
+    crashes? Trap
+{
+    let view: |packed|::View = |packed|::view(block);
+    let summary_const_lit: |packed|::FileSummary = |packed|::file_summary(view, 0u64);
+    let summary_const_expr: |packed|::FileSummary = |packed|::file_summary(view, 1u64);
+    let summary_plain_name: |packed|::FileSummary = |packed|::file_summary(view, 2u64);
+    let summary_cyclic: |packed|::FileSummary = |packed|::file_summary(view, 3u64);
+
+    |test_helpers|::require_true(summary_const_lit.known && !|packed|::lacks_kinds(summary_const_lit, |packed|::KIND_TYPE_EXPRS));
+    |test_helpers|::require_true(!|packed|::lacks_kinds(summary_const_lit, |packed|::KIND_HEADER_EXPRS));
+    |test_helpers|::require_true(summary_const_expr.known && !|packed|::lacks_kinds(summary_const_expr, |packed|::KIND_TYPE_EXPRS));
+    |test_helpers|::require_true(!|packed|::lacks_kinds(summary_const_expr, |packed|::KIND_HEADER_EXPRS));
+    |test_helpers|::require_true(summary_plain_name.known && |packed|::lacks_kinds(summary_plain_name, |packed|::KIND_TYPE_EXPRS));
+    |test_helpers|::require_true(summary_cyclic.known && !|packed|::lacks_kinds(summary_cyclic, |packed|::KIND_TYPE_EXPRS));
 }

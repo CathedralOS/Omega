@@ -204,6 +204,7 @@ machine integer(
 data Frame [copy] {
     node: |relocation|::PageHandle;
     next: u64;
+    is_static: bool8;
 }
 
 const SMALL_RENDER_STACK: u64 = 64u64;
@@ -212,6 +213,147 @@ data RenderAttempt [copy] {
     case Ok;
     case Failed;
     case Overflow;
+}
+
+machine static_const_literal(
+    source: @[u8],
+    value: |numbers|::IntegerLiteral,
+    digits: |relocation|::SyntaxSpan,
+    pool: @mutable |types|::BoundaryTypes
+) -> bool8 {
+    let outcome: bool8 = match {
+        !value.is_large -> integer(pool, value),
+        digits.start >= digits.end || (digits.end as u64) > source.length -> false,
+        _ -> {
+            let raw: @[u8] = @source[(digits.start as u64)..(digits.end as u64)];
+            let parsed: |numbers|::IntegerDigits = |numbers|::int_lit_digits(value.negative, value.radix, raw);
+            match {
+                !parsed.ok || parsed.significant_start >= raw.length -> false,
+                value.negative && !append(pool, "-") -> false,
+                value.radix == |numbers|::RADIX_HEXADECIMAL && !append(pool, "0x") -> false,
+                value.radix == |numbers|::RADIX_BINARY && !append(pool, "0b") -> false,
+                value.radix == |numbers|::RADIX_OCTAL && !append(pool, "0o") -> false,
+                _ -> write_large_digits(raw, parsed.significant_start, pool)
+            }
+        }
+    };
+    outcome
+
+    machine write_large_digits(
+        raw: @[u8],
+        index: u64,
+        pool: @mutable |types|::BoundaryTypes
+    ) -> bool8
+        requires index <= raw.length
+        terminates by raw.length - index
+    {
+        let outcome: bool8 = match index == raw.length {
+            true -> true,
+            false -> {
+                let byte_val: u8 = raw[index];
+                match byte_val == 95u8 {
+                    true -> write_large_digits(raw, index + 1u64, pool),
+                    false ->
+                        match append(pool, @raw[index..(index + 1u64)]) {
+                            true -> write_large_digits(raw, index + 1u64, pool),
+                            false -> false
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine expr_path(
+    source: @[u8],
+    expressions: @|exprs|::ExpressionTable,
+    path: |relocation|::PageHandleSpan,
+    pool: @mutable |types|::BoundaryTypes
+) -> bool8 {
+    let start: u64 = path.start.arena_index as u64;
+    let count: u64 = path.count as u64;
+    let outcome: bool8 = match count == 0u64 || start == 0u64 || start - 1u64 >(expressions.path_count as u64) || count >(expressions.path_count as u64) - (start - 1u64)
+            || start - 1u64 > expressions.path_members.length || count > expressions.path_members.length - (start - 1u64) {
+        true -> false,
+        false -> segments(source, expressions, pool, start - 1u64, count)
+    };
+    outcome
+
+    machine segments(
+        source: @[u8],
+        expressions: @|exprs|::ExpressionTable,
+        pool: @mutable |types|::BoundaryTypes,
+        index: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            index >= expressions.path_members.length || !identifier(source, |exprs|::expr_path_members_get(expressions, index), pool) -> false,
+            remaining == 1u64 -> true,
+            !append(pool, "::") -> false,
+            _ -> segments(source, expressions, pool, index + 1u64, remaining - 1u64)
+        };
+        outcome
+    }
+}
+
+machine expr_lifetimes(
+    source: @[u8],
+    expressions: @|exprs|::ExpressionTable,
+    lifetimes: |relocation|::PageHandleSpan,
+    pool: @mutable |types|::BoundaryTypes
+) -> bool8 {
+    let start: u64 = lifetimes.start.arena_index as u64;
+    let count: u64 = lifetimes.count as u64;
+    let outcome: bool8 = match {
+        count == 0u64 -> true,
+        start == 0u64 || start - 1u64 >(expressions.lifetime_count as u64) || count >(expressions.lifetime_count as u64) - (start - 1u64) || start - 1u64 > expressions.lifetimes.length || count > expressions.lifetimes.length - (start - 1u64) ->
+            false,
+        _ -> segments(source, expressions, pool, start - 1u64, count)
+    };
+    outcome
+
+    machine segments(
+        source: @[u8],
+        expressions: @|exprs|::ExpressionTable,
+        pool: @mutable |types|::BoundaryTypes,
+        index: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            index >= expressions.lifetimes.length || !identifier(source, |exprs|::expr_lifetimes_get(expressions, index), pool) -> false,
+            remaining == 1u64 -> true,
+            !append(pool, ", ") -> false,
+            _ -> segments(source, expressions, pool, index + 1u64, remaining - 1u64)
+        };
+        outcome
+    }
+}
+
+machine static_argument_handle(
+    expressions: @|exprs|::ExpressionTable,
+    span: |relocation|::PageHandleSpan,
+    index: u64,
+    generation: u32,
+    child: @mutable |relocation|::PageHandle
+) -> bool8 {
+    let start: u64 = span.start.arena_index as u64;
+    let arg_index: u64 = start +| index;
+    let outcome: bool8 = match start == 0u64 || span.start.generation != generation || index >= (span.count as u64) || arg_index == 0u64 || arg_index >(expressions.static_count as u64)
+            || arg_index > expressions.static_arguments.length || arg_index > 4294967295u64 {
+        true -> false,
+        false -> {
+            $child = |relocation|::PageHandle { arena_index: arg_index as u32, generation: generation };
+            true
+        }
+    };
+    outcome
 }
 
 machine render(
@@ -234,8 +376,9 @@ machine render(
     machine render_step_budget(
         roots: @|parser|::ParsedRootItems
     ) -> u64 {
-        transition roots.tables.type_references.count > |refs|::TYPE_NODE_CAPACITY {
-            true -> roots.tables.type_references.count *| 2u64,
+        let total_nodes: u64 = roots.tables.type_references.count +| (roots.tables.expressions.static_count as u64);
+        transition total_nodes > |refs|::TYPE_NODE_CAPACITY {
+            true -> total_nodes *| 2u64,
             false -> 2u64 * |refs|::TYPE_NODE_CAPACITY
         }
     }
@@ -260,8 +403,9 @@ machine render(
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
     {
-        let initial_cap: u64 = match roots.tables.type_references.count >= 256u64 {
-            true -> roots.tables.type_references.count,
+        let total_nodes: u64 = roots.tables.type_references.count +| (roots.tables.expressions.static_count as u64);
+        let initial_cap: u64 = match total_nodes >= 256u64 {
+            true -> total_nodes,
             false -> 256u64
         };
         let step_budget: u64 = render_step_budget(roots);
@@ -334,57 +478,176 @@ machine render(
             _ -> {
                 let frame: Frame = stack[depth - 1];
                 let node_index: u64 = frame.node.arena_index as u64;
-                match {
-                    node_index == 0 || node_index > roots.tables.type_references.count || node_index > roots.tables.type_references.nodes.length || frame.node.generation != roots.tables.text.sources[0].generation ->
-                        RenderAttempt::Failed,
-                    _ -> {
-                        let item: |refs|::TypeReferenceNode = |refs|::tref_nodes_get(@roots.tables.type_references, node_index - 1);
-                        mutable child: |relocation|::PageHandle;
-                        let first: bool8 = frame.next == 0;
-                        let check_passed: bool8 = match item {
-                            |refs|::TypeReferenceNode::Named { name as path } -> name(source, @roots.tables.type_references, path, pool),
-                            |refs|::TypeReferenceNode::Unit -> append(pool, "unit"),
-                            |refs|::TypeReferenceNode::Slice { element_type } ->
-                                match first {
-                                    true -> {
-                                        child = element_type;
-                                        append(pool, "[")
-                                    },
-                                    false -> append(pool, "]")
-                                },
-                            |refs|::TypeReferenceNode::FixedArray { element_type, length } ->
-                                match first {
-                                    true -> {
-                                        child = element_type;
-                                        append(pool, "[")
-                                    },
-                                    false -> append(pool, "; ") && extent(source, length, pool) && append(pool, "]")
-                                },
-                            |refs|::TypeReferenceNode::Reference { referee, access, lifetime } ->
-                                match first {
-                                    true -> {
-                                        child = referee;
-                                        append(pool, "@") && (lifetime.kind == |identifiers|::IDENT_KIND_MISSING || (identifier(source, lifetime, pool)
-                                            && append(pool, " "))) && mode(access, pool)
-                                    },
-                                    false -> true
-                                },
-                            |refs|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } ->
-                                lifetime_arguments.count == 0 && (!first || (name(source, @roots.tables.type_references, base_name, pool) && append(pool, "<")))
-                                    && argument(@roots.tables.type_references, arguments, frame.next, @mutable child, pool),
-                            |refs|::TypeReferenceNode::ConstExpression { expression } -> literal(source, @roots.tables.expressions, expression, pool),
-                            _ -> false
-                        };
-                        match {
-                            !check_passed -> RenderAttempt::Failed,
-                            child.arena_index == 0 -> visit(source, roots, pool, stack, depth - 1, remaining - 1),
-                            depth >= stack.length -> RenderAttempt::Overflow,
-                            _ -> {
-                                stack[depth - 1].next = frame.next +| 1;
-                                stack[depth] = Frame { node: child, .. };
-                                visit(source, roots, pool, stack, depth + 1, remaining - 1)
+                let generation: u32 = roots.tables.text.sources[0].generation;
+                mutable child: |relocation|::PageHandle;
+                mutable child_is_static: bool8;
+                let first: bool8 = frame.next == 0;
+                let check_passed: bool8 = match frame.is_static {
+                    true ->
+                        match node_index == 0u64 || node_index >(roots.tables.expressions.static_count as u64) || node_index > roots.tables.expressions.static_arguments.length
+                                || frame.node.generation != generation {
+                            true -> false,
+                            false -> {
+                                let static_item: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(
+                                    @roots.tables.expressions,
+                                    node_index - 1u64
+                                );
+                                match static_item {
+                                    |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
+                                        match first {
+                                            true -> {
+                                                child = type_reference;
+                                                child_is_static = false;
+                                                type_reference.arena_index != 0u32
+                                            },
+                                            false -> true
+                                        },
+                                    |exprs|::StaticMachineArgument::ConstLiteral { value, digits } -> static_const_literal(source, value, digits, pool),
+                                    |exprs|::StaticMachineArgument::EvidenceProjection { term, member } ->
+                                        identifier(source, term, pool) && append(pool, ".") && identifier(source, member, pool),
+                                    |exprs|::StaticMachineArgument::Name { path, application } -> {
+                                        let lt_count: u64 = application.lifetime_arguments.count as u64;
+                                        let arg_count: u64 = application.arguments.count as u64;
+                                        let has_member: bool8 = application.member.arena_index != 0u32;
+                                        let has_app: bool8 = lt_count > 0u64 || arg_count > 0u64;
+                                        match !has_app {
+                                            true ->
+                                                match first {
+                                                    true -> {
+                                                        let path_ok: bool8 = expr_path(source, @roots.tables.expressions, path, pool);
+                                                        match path_ok && has_member {
+                                                            true -> {
+                                                                child = application.member;
+                                                                child_is_static = true;
+                                                                append(pool, "::")
+                                                            },
+                                                            false -> path_ok
+                                                        }
+                                                    },
+                                                    false -> true
+                                                },
+                                            false ->
+                                                match {
+                                                    first -> {
+                                                        let head_ok: bool8 = expr_path(source, @roots.tables.expressions, path, pool) && append(pool, "<")
+                                                            && expr_lifetimes(source, @roots.tables.expressions, application.lifetime_arguments, pool);
+                                                        match {
+                                                            !head_ok -> false,
+                                                            arg_count > 0u64 -> {
+                                                                let sep_ok: bool8 = lt_count == 0u64 || append(pool, ", ");
+                                                                child_is_static = true;
+                                                                sep_ok && static_argument_handle(
+                                                                    @roots.tables.expressions,
+                                                                    application.arguments,
+                                                                    0u64,
+                                                                    generation,
+                                                                    @mutable child
+                                                                )
+                                                            },
+                                                            has_member -> {
+                                                                child = application.member;
+                                                                child_is_static = true;
+                                                                append(pool, ">::")
+                                                            },
+                                                            _ -> append(pool, ">")
+                                                        }
+                                                    },
+                                                    frame.next < arg_count -> {
+                                                        child_is_static = true;
+                                                        append(pool, ", ") && static_argument_handle(
+                                                            @roots.tables.expressions,
+                                                            application.arguments,
+                                                            frame.next,
+                                                            generation,
+                                                            @mutable child
+                                                        )
+                                                    },
+                                                    frame.next == arg_count ->
+                                                        match has_member {
+                                                            true -> {
+                                                                child = application.member;
+                                                                child_is_static = true;
+                                                                append(pool, ">::")
+                                                            },
+                                                            false -> append(pool, ">")
+                                                        },
+                                                    frame.next == arg_count +| 1u64 && has_member -> true,
+                                                    _ -> false
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    false ->
+                        match node_index == 0 || node_index > roots.tables.type_references.count || node_index > roots.tables.type_references.nodes.length
+                                || frame.node.generation != generation {
+                            true -> false,
+                            false -> {
+                                let item: |refs|::TypeReferenceNode = |refs|::tref_nodes_get(@roots.tables.type_references, node_index - 1);
+                                match item {
+                                    |refs|::TypeReferenceNode::Named { name as path } -> name(source, @roots.tables.type_references, path, pool),
+                                    |refs|::TypeReferenceNode::Unit -> append(pool, "unit"),
+                                    |refs|::TypeReferenceNode::Slice { element_type } ->
+                                        match first {
+                                            true -> {
+                                                child = element_type;
+                                                append(pool, "[")
+                                            },
+                                            false -> append(pool, "]")
+                                        },
+                                    |refs|::TypeReferenceNode::FixedArray { element_type, length } ->
+                                        match first {
+                                            true -> {
+                                                child = element_type;
+                                                append(pool, "[")
+                                            },
+                                            false -> append(pool, "; ") && extent(source, length, pool) && append(pool, "]")
+                                        },
+                                    |refs|::TypeReferenceNode::Reference { referee, access, lifetime } ->
+                                        match first {
+                                            true -> {
+                                                child = referee;
+                                                append(pool, "@") && (lifetime.kind == |identifiers|::IDENT_KIND_MISSING || (identifier(source, lifetime, pool)
+                                                    && append(pool, " "))) && mode(access, pool)
+                                            },
+                                            false -> true
+                                        },
+                                    |refs|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } ->
+                                        lifetime_arguments.count == 0 && (!first || (name(source, @roots.tables.type_references, base_name, pool)
+                                            && append(pool, "<"))) && argument(@roots.tables.type_references, arguments, frame.next, @mutable child, pool),
+                                    |refs|::TypeReferenceNode::StaticSelection { selection } ->
+                                        match first {
+                                            true -> {
+                                                child = selection;
+                                                child_is_static = true;
+                                                selection.arena_index != 0u32
+                                            },
+                                            false -> true
+                                        },
+                                    |refs|::TypeReferenceNode::ConstructorCarrier { selection } ->
+                                        match first {
+                                            true -> {
+                                                child = selection;
+                                                child_is_static = true;
+                                                selection.arena_index != 0u32
+                                            },
+                                            false -> true
+                                        },
+                                    |refs|::TypeReferenceNode::ConstExpression { expression } -> literal(source, @roots.tables.expressions, expression, pool),
+                                    _ -> false
+                                }
                             }
                         }
+                };
+                match {
+                    !check_passed -> RenderAttempt::Failed,
+                    child.arena_index == 0 -> visit(source, roots, pool, stack, depth - 1, remaining - 1),
+                    depth >= stack.length -> RenderAttempt::Overflow,
+                    _ -> {
+                        stack[depth - 1].next = frame.next +| 1;
+                        stack[depth] = Frame { node: child, next: 0u64, is_static: child_is_static };
+                        visit(source, roots, pool, stack, depth + 1, remaining - 1)
                     }
                 }
             }

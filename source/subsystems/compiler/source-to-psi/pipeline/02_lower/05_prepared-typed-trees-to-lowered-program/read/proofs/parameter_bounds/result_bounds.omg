@@ -5,6 +5,7 @@ use read/typing/instance_types.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg as references;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
@@ -2202,6 +2203,19 @@ public machine array_equation(
                                     extent < |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT && extent != position && argument.kind == |prepared_syntax_side_table|::CONST_UINT
                                         && argument.u64_val == value
                                 },
+                                (|typed_syntax_side_table|::FixedArrayLength::Literal { value }, |typed_syntax_side_table|::FixedArrayLength::Expression { module, type_reference }) ->
+                                    array_extent_expression_matches(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        machine_row.spec_id,
+                                        instance - 1u64,
+                                        position,
+                                        module,
+                                        type_reference,
+                                        value
+                                    ),
                                 _ -> false
                             }
                     }
@@ -2210,4 +2224,245 @@ public machine array_equation(
             }
     };
     outcome
+}
+
+machine array_extent_expression_matches(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    spec_id: u32,
+    spec_index: u64,
+    param_position: u64,
+    module: u32,
+    type_reference: |relocation|::PageHandle,
+    expected_value: u64
+) -> bool8 {
+    let generation: u32 = tables.text.sources[0].generation;
+    let budget: u64 = tables.type_references.count +| (tables.expressions.static_count as u64) +| 1u64;
+    let outcome: bool8 = match generation == 0u32 || (module != 0u32 && module != resolved.active_module) {
+        true -> false,
+        false -> walk_extent(tables, resolved, typed, prepared, spec_id, spec_index, param_position, generation, false, type_reference, expected_value, budget)
+    };
+    outcome
+
+    machine const_value_matches(
+        value: |prepared_syntax_side_table|::ConstValue,
+        expected_value: u64
+    ) -> bool8 {
+        (value.kind == |prepared_syntax_side_table|::CONST_UINT && value.u64_val == expected_value) || (value.kind == |prepared_syntax_side_table|::CONST_INT
+            && value.i64_val >= 0i64 && (value.i64_val as u64) == expected_value)
+    }
+
+    machine symbol_matches(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        spec_id: u32,
+        spec_index: u64,
+        param_position: u64,
+        symbol: u32,
+        expected_value: u64
+    ) -> bool8 {
+        let symbol_id: u64 = symbol as u64;
+        let outcome: bool8 = match symbol == 0u32 || symbol > resolved.symbol_count || symbol_id > resolved.symbol_kind.length || spec_index >= |prepared_syntax_side_table|::MAX_SPECS {
+            true -> false,
+            false -> {
+                let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1u64);
+                let argument: |prepared_syntax_side_table|::ConstValue = |instance_types|::name_constant(resolved, typed, prepared, spec_id, symbol);
+                match kind {
+                    |resolved_syntax_side_table|::KIND_GENERIC_PARAM -> {
+                        let extent: u64 = |instance_types|::argument_position(resolved, @prepared.specs, spec_index, symbol);
+                        extent < |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT && extent != param_position && const_value_matches(argument, expected_value)
+                    },
+                    |resolved_syntax_side_table|::KIND_CONSTANT -> const_value_matches(argument, expected_value),
+                    _ -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine const_expression_matches(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        spec_id: u32,
+        spec_index: u64,
+        param_position: u64,
+        generation: u32,
+        expression: |relocation|::PageHandle,
+        expected_value: u64
+    ) -> bool8 {
+        let expr_index: u64 = expression.arena_index as u64;
+        let outcome: bool8 = match expression.generation != generation || expr_index == 0u64 || expr_index > tables.expressions.count || expr_index > tables.expressions.nodes.length {
+            true -> false,
+            false -> {
+                let expr_slot: u64 = expr_index - 1u64;
+                let folded: |prepared_syntax_side_table|::ConstValue = match expr_slot < prepared.expr_const.length {
+                    true -> |prepared_syntax_side_table|::expr_const_get(prepared, expr_slot),
+                    false -> |prepared_syntax_side_table|::ConstValue { .. }
+                };
+                match folded.kind != |prepared_syntax_side_table|::CONST_NONE {
+                    true -> const_value_matches(folded, expected_value),
+                    false ->
+                        match |exprs|::expr_nodes_get(@tables.expressions, expr_slot) {
+                            |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < tables.expressions.integer_expressions.length -> {
+                                let entry: |exprs|::TableIntegerExpression = |exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64);
+                                !entry.value.negative && !entry.value.is_large && entry.value.magnitude == expected_value
+                            },
+                            |exprs|::ExpressionNode::Name { members, extra } -> {
+                                let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
+                                members.count == 1u32 && !|exprs|::has_application(application) && application.member.arena_index == 0u32 && expr_slot < resolved.expr_syms.length
+                                    && symbol_matches(
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    spec_id,
+                                    spec_index,
+                                    param_position,
+                                    |resolved_syntax_side_table|::expr_syms_get(resolved, expr_slot),
+                                    expected_value
+                                )
+                            },
+                            _ -> false
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine walk_extent(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        spec_id: u32,
+        spec_index: u64,
+        param_position: u64,
+        generation: u32,
+        is_static: bool8,
+        handle: |relocation|::PageHandle,
+        expected_value: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let node_index: u64 = handle.arena_index as u64;
+        let outcome: bool8 = match remaining == 0u64 || node_index == 0u64 || handle.generation != generation {
+            true -> false,
+            false ->
+                match is_static {
+                    true ->
+                        match node_index >(tables.expressions.static_count as u64) || node_index > tables.expressions.static_arguments.length {
+                            true -> false,
+                            false ->
+                                match |exprs|::expr_static_arguments_get(@tables.expressions, node_index - 1u64) {
+                                    |exprs|::StaticMachineArgument::TypeReference { type_reference as inner } ->
+                                        walk_extent(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            spec_id,
+                                            spec_index,
+                                            param_position,
+                                            generation,
+                                            false,
+                                            inner,
+                                            expected_value,
+                                            remaining - 1u64
+                                        ),
+                                    |exprs|::StaticMachineArgument::ConstLiteral { value as literal,.. } ->
+                                        !literal.negative && !literal.is_large && literal.magnitude == expected_value,
+                                    |exprs|::StaticMachineArgument::Name { application,.. } ->
+                                        !|exprs|::has_application(application) && application.member.arena_index == 0u32 && node_index <= resolved.static_syms.length
+                                            && symbol_matches(
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            spec_id,
+                                            spec_index,
+                                            param_position,
+                                            |resolved_syntax_side_table|::static_syms_get(resolved, node_index - 1u64),
+                                            expected_value
+                                        ),
+                                    |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> false
+                                }
+                        },
+                    false ->
+                        match node_index > tables.type_references.count || node_index > tables.type_references.nodes.length {
+                            true -> false,
+                            false ->
+                                match |references|::tref_nodes_get(@tables.type_references, node_index - 1u64) {
+                                    |references|::TypeReferenceNode::StaticSelection { selection } ->
+                                        walk_extent(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            spec_id,
+                                            spec_index,
+                                            param_position,
+                                            generation,
+                                            true,
+                                            selection,
+                                            expected_value,
+                                            remaining - 1u64
+                                        ),
+                                    |references|::TypeReferenceNode::ConstructorCarrier { selection } ->
+                                        walk_extent(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            spec_id,
+                                            spec_index,
+                                            param_position,
+                                            generation,
+                                            true,
+                                            selection,
+                                            expected_value,
+                                            remaining - 1u64
+                                        ),
+                                    |references|::TypeReferenceNode::Named { .. } ->
+                                        node_index <= resolved.type_syms.length && symbol_matches(
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            spec_id,
+                                            spec_index,
+                                            param_position,
+                                            |resolved_syntax_side_table|::type_syms_get(resolved, node_index - 1u64),
+                                            expected_value
+                                        ),
+                                    |references|::TypeReferenceNode::ConstExpression { expression } ->
+                                        const_expression_matches(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            spec_id,
+                                            spec_index,
+                                            param_position,
+                                            generation,
+                                            expression,
+                                            expected_value
+                                        ),
+                                    |references|::TypeReferenceNode::Unit -> false,
+                                    |references|::TypeReferenceNode::Callable { .. } -> false,
+                                    |references|::TypeReferenceNode::Constrained { .. } -> false,
+                                    |references|::TypeReferenceNode::SomeOpening { .. } -> false,
+                                    |references|::TypeReferenceNode::Generic { .. } -> false,
+                                    |references|::TypeReferenceNode::Reference { .. } -> false,
+                                    |references|::TypeReferenceNode::Slice { .. } -> false,
+                                    |references|::TypeReferenceNode::FixedArray { .. } -> false
+                                }
+                        }
+                }
+        };
+        outcome
+    }
 }

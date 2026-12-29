@@ -31,19 +31,34 @@ public machine retain(
 ) {
     let generation: u32 = tables.text.sources[0].generation;
     let reference: u64 = definition.expansion.arena_index as u64;
-    match {
-        generation == 0 || definition.expansion.generation != generation || definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> {},
-        reference == 0 || reference > tables.type_references.count || reference > tables.type_references.nodes.length || reference > resolved.type_syms.length -> {},
-        _ ->
-            match |references|::tref_nodes_get(@tables.type_references, reference - 1) {
+    let resolved_reference: u64 = match generation == 0u32 || definition.expansion.generation != generation || definition.generics.type_parameters.count != 0u32
+            || definition.generics.lifetime_parameters.count != 0u32 {
+        true -> 0u64,
+        false -> unwrap_callable_reference(tables, reference, generation)
+    };
+    match resolved_reference == 0u64 || resolved_reference > tables.type_references.count || resolved_reference > tables.type_references.nodes.length {
+        true -> {},
+        false ->
+            match |references|::tref_nodes_get(@tables.type_references, resolved_reference - 1u64) {
                 |references|::TypeReferenceNode::Callable { signature } -> {
-                    let scope: u64 = |symbols|::type_syms_get(resolved, reference - 1) as u64;
-                    let scope_slot: u64 = scope -| 1;
+                    let inner_scope: u64 = match resolved_reference <= resolved.type_syms.length {
+                        true -> |symbols|::type_syms_get(resolved, resolved_reference - 1u64) as u64,
+                        false -> 0u64
+                    };
+                    let scope: u64 = match inner_scope > 0u64 {
+                        true -> inner_scope,
+                        false ->
+                            match reference > 0u64 && reference <= resolved.type_syms.length {
+                                true -> |symbols|::type_syms_get(resolved, reference - 1u64) as u64,
+                                false -> 0u64
+                            }
+                    };
+                    let scope_slot: u64 = scope -| 1u64;
                     let index: u64 = signature.arena_index as u64;
-                    let signature_slot: u64 = index -| 1;
-                    match scope > 0 && scope_slot < |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && scope_slot < typed.callable_contracts.length
+                    let signature_slot: u64 = index -| 1u64;
+                    match scope > 0u64 && scope_slot < |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && scope_slot < typed.callable_contracts.length
                             && scope_slot < typed.sym_types.length && |types|::callable_contracts_get(typed, scope_slot).signature as u64 == scope
-                            && signature.generation == generation && index > 0 && index <= (signatures.used as u64) && signature_slot < signatures.items.length {
+                            && signature.generation == generation && index > 0u64 && index <= (signatures.used as u64) && signature_slot < signatures.items.length {
                         true -> {
                             |lowered_program|::expose_record_symbol_count(program, scope);
                             |lowered_program|::set_callable_bound(
@@ -76,6 +91,78 @@ public machine retain(
                 |references|::TypeReferenceNode::FixedArray { .. } -> {}
             }
     };
+}
+
+machine unwrap_callable_reference(
+    tables: @|trees|::SyntaxTreeTables,
+    reference: u64,
+    generation: u32
+) -> u64 {
+    let budget: u64 = tables.type_references.count +| (tables.expressions.static_count as u64) +| 1u64;
+    step(tables, reference, generation, budget)
+
+    machine step(
+        tables: @|trees|::SyntaxTreeTables,
+        current: u64,
+        generation: u32,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0u64 || current == 0u64 || current > tables.type_references.count || current > tables.type_references.nodes.length {
+            true -> 0u64,
+            false ->
+                match |references|::tref_nodes_get(@tables.type_references, current - 1u64) {
+                    |references|::TypeReferenceNode::Callable { .. } -> current,
+                    |references|::TypeReferenceNode::StaticSelection { selection } -> {
+                        let sel_index: u64 = selection.arena_index as u64;
+                        match selection.generation == generation && sel_index > 0u64 && sel_index <= (tables.expressions.static_count as u64)
+                                && sel_index <= tables.expressions.static_arguments.length {
+                            false -> 0u64,
+                            true ->
+                                match |expressions|::expr_static_arguments_get(@tables.expressions, sel_index - 1u64) {
+                                    |expressions|::StaticMachineArgument::TypeReference { type_reference } ->
+                                        match type_reference.generation == generation {
+                                            true -> step(tables, type_reference.arena_index as u64, generation, remaining - 1u64),
+                                            false -> 0u64
+                                        },
+                                    |expressions|::StaticMachineArgument::Name { .. } -> 0u64,
+                                    |expressions|::StaticMachineArgument::ConstLiteral { .. } -> 0u64,
+                                    |expressions|::StaticMachineArgument::EvidenceProjection { .. } -> 0u64
+                                }
+                        }
+                    },
+                    |references|::TypeReferenceNode::ConstructorCarrier { selection } -> {
+                        let sel_index: u64 = selection.arena_index as u64;
+                        match selection.generation == generation && sel_index > 0u64 && sel_index <= (tables.expressions.static_count as u64)
+                                && sel_index <= tables.expressions.static_arguments.length {
+                            false -> 0u64,
+                            true ->
+                                match |expressions|::expr_static_arguments_get(@tables.expressions, sel_index - 1u64) {
+                                    |expressions|::StaticMachineArgument::TypeReference { type_reference } ->
+                                        match type_reference.generation == generation {
+                                            true -> step(tables, type_reference.arena_index as u64, generation, remaining - 1u64),
+                                            false -> 0u64
+                                        },
+                                    |expressions|::StaticMachineArgument::Name { .. } -> 0u64,
+                                    |expressions|::StaticMachineArgument::ConstLiteral { .. } -> 0u64,
+                                    |expressions|::StaticMachineArgument::EvidenceProjection { .. } -> 0u64
+                                }
+                        }
+                    },
+                    |references|::TypeReferenceNode::Unit -> 0u64,
+                    |references|::TypeReferenceNode::Constrained { .. } -> 0u64,
+                    |references|::TypeReferenceNode::Named { .. } -> 0u64,
+                    |references|::TypeReferenceNode::SomeOpening { .. } -> 0u64,
+                    |references|::TypeReferenceNode::Generic { .. } -> 0u64,
+                    |references|::TypeReferenceNode::Reference { .. } -> 0u64,
+                    |references|::TypeReferenceNode::Slice { .. } -> 0u64,
+                    |references|::TypeReferenceNode::ConstExpression { .. } -> 0u64,
+                    |references|::TypeReferenceNode::FixedArray { .. } -> 0u64
+                }
+        };
+        outcome
+    }
 }
 
 machine contract(
