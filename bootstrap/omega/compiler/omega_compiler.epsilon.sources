@@ -1,5 +1,5 @@
-EpsilonSourceClosureV2
-# packed 2950563 eadbe10b581afb63f7965ebc7f41a5716cc3572ebfbf9cb912a60f47b2917508
+format 1
+packed 2951311 8d85af23d927fe7fdb6b2a9f3dd27f7eee251ac6ba2387ab433cfe634a26d821
 member 64956 representations.epsilon
 member 41336 request/request_and_utf8.epsilon
 member 1308 source-to-tokens/byte_classes.epsilon
@@ -14,14 +14,14 @@ member 115491 checking/expressions/check_value.epsilon
 member 38535 alpha/values/emit_value.epsilon
 member 110008 compilation/compile_units.epsilon
 member 66028 checking/layouts/types_and_arrays.epsilon
-member 46262 checking/layouts/records_and_sums.epsilon
+member 45933 checking/layouts/records_and_sums.epsilon
 member 85420 checking/storage/places_and_indexes.epsilon
 member 71818 checking/consts/const_eval_and_io.epsilon
 member 13705 request/outcome.epsilon
 member 10416 packages/source_set.epsilon
-member 58644 resolution/declarations.epsilon
+member 58607 resolution/declarations.epsilon
 member 55976 resolution/services/services.epsilon
-member 88762 packages/units.epsilon
+member 88741 packages/units.epsilon
 member 24662 resolution/services/providers.epsilon
 member 32428 checking/storage/shared_slices.epsilon
 member 119367 packages/build/build.epsilon
@@ -76,5 +76,5 @@ member 5054 resolution/services/alpha_streams.epsilon
 member 3315 resolution/services/sealed_providers.epsilon
 member 5099 checking/contracts/copy_parameters.epsilon
 member 2225 checking/calls/copy_arguments.epsilon
-member 74064 checking/generics/monomorphize.epsilon
+member 75199 checking/generics/monomorphize.epsilon
 member 27316 alpha/values/virtual_memory.epsilon
