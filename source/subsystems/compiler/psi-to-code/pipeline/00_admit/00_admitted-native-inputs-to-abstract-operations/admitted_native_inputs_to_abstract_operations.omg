@@ -144,7 +144,7 @@ public machine stage00_admit_native_inputs_to_abstract_operations(
     ad_types: @[u8],
     ad_bindings: @[|abstract_ir|::ScalarBinding],
     ad_args: @[u32],
-    ad_ev_idx: @[u16],
+    ad_ev_idx: @[u32],
     ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
     ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
     ad_blks: @[|abstract_ir|::AdmittedBlockInput],

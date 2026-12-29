@@ -44,7 +44,7 @@ public data BridgeLookupTestBufs {
     ad_types: [u8; 512];
     ad_bindings: [|abstract_ir|::ScalarBinding; 64];
     ad_args: [u32; 64];
-    ad_ev_idx: [u16; 64];
+    ad_ev_idx: [u32; 64];
     ad_ev_rows: [|abstract_ir|::IntegerEvidence; 32];
     ad_fns: [|abstract_ir|::AdmittedFunctionInput; 16];
     ad_blks: [|abstract_ir|::AdmittedBlockInput; 32];
@@ -72,7 +72,7 @@ machine lower_test_input(
     admitted_types: @mutable [u8],
     admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
     admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u16],
+    admitted_evidence_index: @mutable [u32],
     admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
     admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -2165,7 +2165,7 @@ public machine test_recursive_multifield_structural_tail_return_fold(
     mutable source_types: [u8; 16];
     mutable source_bindings: [|abstract_ir|::ScalarBinding; 16];
     mutable source_arguments: [u32; 16];
-    mutable source_evidence_indices: [u16; 16];
+    mutable source_evidence_indices: [u32; 16];
     mutable source_evidence_rows: [|abstract_ir|::IntegerEvidence; 8];
     mutable source_functions: [|abstract_ir|::AdmittedFunctionInput; 4];
     mutable source_blocks: [|abstract_ir|::AdmittedBlockInput; 8];
@@ -2176,7 +2176,7 @@ public machine test_recursive_multifield_structural_tail_return_fold(
     mutable output_operations: [|abstract_ir|::AdmittedOpInput; 16];
     mutable output_arguments: [u32; 16];
     mutable output_bindings: [|abstract_ir|::ScalarBinding; 16];
-    mutable output_evidence_indices: [u16; 16];
+    mutable output_evidence_indices: [u32; 16];
     mutable output_evidence_rows: [|abstract_ir|::IntegerEvidence; 8];
 
     // Positive twin: self-tail-recursive function returning a 2-field structural

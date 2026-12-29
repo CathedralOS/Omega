@@ -124,7 +124,6 @@ machine failed_alpha(
 }
 
 const MAX_ADMITTED_SLICE_LEN: u64 = 4294967295u64;
-const MAX_EVIDENCE_ROWS_U16: u64 = 65535u64;
 
 machine clamp_alpha_admitted_cap(
     minimum: u64,
@@ -146,7 +145,7 @@ data AlphaAdmittedBuffers [linear] {
     type_buf: |dynamic_buffer|::DynamicBuffer<u8>;
     bindings: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::ScalarBinding>;
     arguments: |dynamic_buffer|::DynamicBuffer<u32>;
-    evidence_indices: |dynamic_buffer|::DynamicBuffer<u16>;
+    evidence_indices: |dynamic_buffer|::DynamicBuffer<u32>;
     evidence_rows: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::IntegerEvidence>;
     functions: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedFunctionInput>;
     blocks: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedBlockInput>;
@@ -183,7 +182,7 @@ machine alloc_admitted_buffers(
                             AlphaAdmittedBuffersOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as arguments } ->
-                            match |dynamic_buffer|::allocate_zeroed::<u16>(operations_cap) {
+                            match |dynamic_buffer|::allocate_zeroed::<u32>(operations_cap) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<u8>(move raw_type_buf);
                                     |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
@@ -210,19 +209,19 @@ machine alloc_admitted_buffers(
         type_buf: |dynamic_buffer|::DynamicBuffer<u8>,
         bindings: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::ScalarBinding>,
         arguments: |dynamic_buffer|::DynamicBuffer<u32>,
-        evidence_indices: |dynamic_buffer|::DynamicBuffer<u16>,
+        evidence_indices: |dynamic_buffer|::DynamicBuffer<u32>,
         functions_cap: u64,
         blocks_cap: u64,
         operations_cap: u64
     ) -> AlphaAdmittedBuffersOutcome
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: AlphaAdmittedBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::IntegerEvidence>(MAX_EVIDENCE_ROWS_U16) {
+        let outcome: AlphaAdmittedBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::IntegerEvidence>(operations_cap) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 |dynamic_buffer|::release::<u8>(move type_buf);
                 |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
                 |dynamic_buffer|::release::<u32>(move arguments);
-                |dynamic_buffer|::release::<u16>(move evidence_indices);
+                |dynamic_buffer|::release::<u32>(move evidence_indices);
                 AlphaAdmittedBuffersOutcome::Failed
             },
             |dynamic_buffer|::CreateOutcome::Ok { buffer as evidence_rows } ->
@@ -231,7 +230,7 @@ machine alloc_admitted_buffers(
                         |dynamic_buffer|::release::<u8>(move type_buf);
                         |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
                         |dynamic_buffer|::release::<u32>(move arguments);
-                        |dynamic_buffer|::release::<u16>(move evidence_indices);
+                        |dynamic_buffer|::release::<u32>(move evidence_indices);
                         |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move evidence_rows);
                         AlphaAdmittedBuffersOutcome::Failed
                     },
@@ -241,7 +240,7 @@ machine alloc_admitted_buffers(
                                 |dynamic_buffer|::release::<u8>(move type_buf);
                                 |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
                                 |dynamic_buffer|::release::<u32>(move arguments);
-                                |dynamic_buffer|::release::<u16>(move evidence_indices);
+                                |dynamic_buffer|::release::<u32>(move evidence_indices);
                                 |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move evidence_rows);
                                 |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move functions);
                                 AlphaAdmittedBuffersOutcome::Failed
@@ -252,7 +251,7 @@ machine alloc_admitted_buffers(
                                         |dynamic_buffer|::release::<u8>(move type_buf);
                                         |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
                                         |dynamic_buffer|::release::<u32>(move arguments);
-                                        |dynamic_buffer|::release::<u16>(move evidence_indices);
+                                        |dynamic_buffer|::release::<u32>(move evidence_indices);
                                         |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move evidence_rows);
                                         |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move functions);
                                         |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blocks);
@@ -297,7 +296,7 @@ machine release_admitted_buffers(
     |dynamic_buffer|::release::<u8>(move type_buf);
     |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
     |dynamic_buffer|::release::<u32>(move arguments);
-    |dynamic_buffer|::release::<u16>(move evidence_indices);
+    |dynamic_buffer|::release::<u32>(move evidence_indices);
     |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move evidence_rows);
     |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move functions);
     |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blocks);
@@ -432,7 +431,7 @@ machine compile_with_admitted_buffers(
     let input_types: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable admitted_buffers.type_buf);
     let input_bindings: @mutable [|abstract_ir|::ScalarBinding] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable admitted_buffers.bindings);
     let input_arguments: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable admitted_buffers.arguments);
-    let evidence_indices: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable admitted_buffers.evidence_indices);
+    let evidence_indices: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable admitted_buffers.evidence_indices);
     let evidence_rows: @mutable [|abstract_ir|::IntegerEvidence] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable admitted_buffers.evidence_rows);
     let input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.functions);
     let input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable admitted_buffers.blocks);
@@ -502,7 +501,7 @@ public machine compile_psiart_v4_to_alpha_with_bufs(
     input_types: @mutable [u8],
     input_bindings: @mutable [|abstract_ir|::ScalarBinding],
     input_arguments: @mutable [u32],
-    evidence_indices: @mutable [u16],
+    evidence_indices: @mutable [u32],
     evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
     input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -692,7 +691,7 @@ machine decode_artifact(
     input_types: @mutable [u8],
     input_bindings: @mutable [|abstract_ir|::ScalarBinding],
     input_arguments: @mutable [u32],
-    evidence_indices: @mutable [u16],
+    evidence_indices: @mutable [u32],
     evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
     input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -730,7 +729,7 @@ machine compile_admitted(
     input_types: @[u8],
     input_bindings: @[|abstract_ir|::ScalarBinding],
     input_arguments: @[u32],
-    evidence_indices: @[u16],
+    evidence_indices: @[u32],
     evidence_rows: @[|abstract_ir|::IntegerEvidence],
     input_functions: @[|abstract_ir|::AdmittedFunctionInput],
     input_blocks: @[|abstract_ir|::AdmittedBlockInput],
@@ -800,7 +799,7 @@ machine compile_with_stage_buffers(
     input_types: @[u8],
     input_bindings: @[|abstract_ir|::ScalarBinding],
     input_arguments: @[u32],
-    evidence_indices: @[u16],
+    evidence_indices: @[u32],
     evidence_rows: @[|abstract_ir|::IntegerEvidence],
     input_functions: @[|abstract_ir|::AdmittedFunctionInput],
     input_blocks: @[|abstract_ir|::AdmittedBlockInput],
@@ -918,7 +917,7 @@ machine batch_end(
     ad_types: @[u8],
     ad_bindings: @[|abstract_ir|::ScalarBinding],
     ad_args: @[u32],
-    ad_ev_idx: @[u16],
+    ad_ev_idx: @[u32],
     ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
     ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
     ad_blks: @[|abstract_ir|::AdmittedBlockInput],
@@ -969,7 +968,7 @@ machine batch_end(
         admitted_types: @[u8],
         admitted_bindings: @[|abstract_ir|::ScalarBinding],
         admitted_arguments: @[u32],
-        admitted_evidence_index: @[u16],
+        admitted_evidence_index: @[u32],
         admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
         admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
         admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
@@ -1061,7 +1060,7 @@ machine batch_end(
         admitted_types: @[u8],
         admitted_bindings: @[|abstract_ir|::ScalarBinding],
         admitted_arguments: @[u32],
-        admitted_evidence_index: @[u16],
+        admitted_evidence_index: @[u32],
         admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
         admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
         admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
@@ -1109,7 +1108,7 @@ machine batch_end(
         admitted_types: @[u8],
         admitted_bindings: @[|abstract_ir|::ScalarBinding],
         admitted_arguments: @[u32],
-        admitted_evidence_index: @[u16],
+        admitted_evidence_index: @[u32],
         admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
         admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
         admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
@@ -1288,7 +1287,7 @@ machine run_alpha_batch_stages(
     admitted_types: @[u8],
     admitted_bindings: @[|abstract_ir|::ScalarBinding],
     admitted_arguments: @[u32],
-    admitted_evidence_index: @[u16],
+    admitted_evidence_index: @[u32],
     admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
     admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
@@ -1390,7 +1389,7 @@ machine run_alpha_batch_stages_with_carriers(
     admitted_types: @[u8],
     admitted_bindings: @[|abstract_ir|::ScalarBinding],
     admitted_arguments: @[u32],
-    admitted_evidence_index: @[u16],
+    admitted_evidence_index: @[u32],
     admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
     admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
@@ -1534,7 +1533,7 @@ machine compile_alpha_batches(
     admitted_types: @[u8],
     admitted_bindings: @[|abstract_ir|::ScalarBinding],
     admitted_arguments: @[u32],
-    admitted_evidence_index: @[u16],
+    admitted_evidence_index: @[u32],
     admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
     admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
