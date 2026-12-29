@@ -1015,7 +1015,19 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 callers.push((slot, Some(site.caller_spec)));
             }
         }
-        callers.sort_unstable_by_key(|&(slot, spec)| (slot, spec.map(SpecId::zero_based_index)));
+        callers.sort_unstable_by_key(|&(slot, spec)| {
+            (
+                slot,
+                spec.map(|spec_id| {
+                    (
+                        context
+                            .machine_for_spec(spec_id)
+                            .map_or(u64::MAX, semantic_vocabulary::MachineId::get),
+                        spec_id.zero_based_index(),
+                    )
+                }),
+            )
+        });
     }
 
     let mut application_counts = vec![0usize; generic_machines.len()];

@@ -314,11 +314,18 @@ impl BoundaryCallSiteScope {
         }
     }
 
-    pub(crate) fn sort_key(self) -> (u8, usize) {
+    pub(crate) fn sort_key(
+        self,
+        machine_for_spec: impl Fn(SpecId) -> Option<MachineId>,
+    ) -> (u8, u64, usize) {
         match self {
-            Self::Unspecialized => (0, 0),
-            Self::Spec(spec_id) => (1, spec_id.zero_based_index()),
-            Self::SyntheticConformance(index) => (2, index),
+            Self::Unspecialized => (0, 0, 0),
+            Self::Spec(spec_id) => (
+                1,
+                machine_for_spec(spec_id).map_or(u64::MAX, MachineId::get),
+                spec_id.zero_based_index(),
+            ),
+            Self::SyntheticConformance(index) => (2, index as u64, 0),
         }
     }
 }

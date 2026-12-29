@@ -28,6 +28,7 @@ pub(super) struct ReachableProgramInfo {
     pub(super) inactive_specs: Vec<bool>, // True for closed-call target specs not yet reached from a live root.
     pub(super) sources: FlatFnvMap<MachineSource, ()>,
     pub(super) symbols: FlatFnvMap<u32, ()>,
+    pub(super) canonical_live_slots: Box<[usize]>, // Live Stage 04 spec slots in deferral-independent live-BFS order.
 }
 
 /// Only an operator trait bound to the selected const argument can justify
@@ -388,10 +389,23 @@ pub(super) fn collect_reachable_machine_sources(
                 reachable.insert(source, ());
             }
         }
+        let empty_edges = ClosedCallEdges {
+            offsets: Vec::new(),
+            targets: Vec::new(),
+        };
+        let canonical_live_slots = canonical_live_spec_order(
+            context,
+            entry_spec,
+            &empty_edges,
+            &[],
+            &reachable,
+            &all_symbols,
+        );
         return ReachableProgramInfo {
             inactive_specs: Vec::new(),
             sources: reachable,
             symbols: all_symbols,
+            canonical_live_slots,
         };
     }
 
@@ -659,11 +673,162 @@ pub(super) fn collect_reachable_machine_sources(
             all_symbols.insert(member, ());
         }
     }
+    let canonical_live_slots = canonical_live_spec_order(
+        context,
+        entry_spec,
+        &edges,
+        &inactive_specs,
+        &reachable,
+        &all_symbols,
+    );
     ReachableProgramInfo {
         inactive_specs,
         sources: reachable,
         symbols: all_symbols,
+        canonical_live_slots,
     }
+}
+
+/// Orders live Stage 04 specialization slots by live-only breadth-first closure
+/// over frozen AST declarations and `ClosedCallEdges`.
+///
+/// Unreachable machines (for example, unreferenced stdlib helpers skipped when
+/// verified stdlib deferral is active) must never perturb the `MachineId` or
+/// `StructuralTypeId` numbering of live specializations they happen to share.
+fn canonical_live_spec_order(
+    context: &SideTableContext<'_>,
+    entry_spec: Option<SpecId>,
+    edges: &ClosedCallEdges,
+    inactive_specs: &[bool],
+    reachable_sources: &FlatFnvMap<MachineSource, ()>,
+    live_symbols: &FlatFnvMap<u32, ()>,
+) -> Box<[usize]> {
+    let spec_count = context.prepared.specialization_count();
+    if spec_count == 0 {
+        return Box::new([]);
+    }
+    let is_live = |slot: usize| -> bool {
+        if inactive_specs.get(slot) == Some(&true) {
+            return false;
+        }
+        let entry = context.prepared.specs[slot];
+        context
+            .machine_source_for_symbol(entry.declaration_symbol_id)
+            .is_some_and(|source| reachable_sources.contains_key(source))
+    };
+
+    let mut seen = vec![false; spec_count];
+    let mut queue: Vec<usize> = Vec::new();
+    let push_live = |slot: usize, seen: &mut [bool], queue: &mut Vec<usize>| {
+        if slot < spec_count && !seen[slot] && is_live(slot) {
+            seen[slot] = true;
+            queue.push(slot);
+        }
+    };
+
+    // 1. Seed live monomorphic specializations in AST declaration order.
+    //    Regular root/nested/conformance machines already appear in frozen AST
+    //    order in `specs`; zero-generic trait defaults are appended from typed
+    //    call sites and are canonicalized by conformance source span.
+    let mut trait_default_monomorphic: Vec<((u32, usize, usize), usize)> = Vec::new();
+    for slot in 0..spec_count {
+        let entry = context.prepared.specs[slot];
+        if !entry.type_args.is_empty() || !is_live(slot) {
+            continue;
+        }
+        if let Some(MachineSource::TraitDefault {
+            conformance_item,
+            index,
+        }) = context.machine_source_for_symbol(entry.declaration_symbol_id)
+        {
+            let span = if let Item::Conformance(conformance) =
+                context.syntax.items.item(conformance_item)
+            {
+                conformance.trait_name.source_span()
+            } else {
+                source_text::SourceSpan::default()
+            };
+            trait_default_monomorphic
+                .push(((span.source_id.0 as u32, span.span.start, index), slot));
+        } else {
+            push_live(slot, &mut seen, &mut queue);
+        }
+    }
+    if !trait_default_monomorphic.is_empty() {
+        trait_default_monomorphic.sort_unstable_by_key(|&(key, _)| key);
+        for (_, slot) in trait_default_monomorphic {
+            push_live(slot, &mut seen, &mut queue);
+        }
+    }
+
+    // 2. Seed an explicit generic entry specialization and live non-folded
+    //    constant initializer callees in frozen AST order.
+    if let Some(spec) = entry_spec {
+        push_live(spec.zero_based_index(), &mut seen, &mut queue);
+    }
+    for &item_handle in context.syntax.root_item_handles() {
+        if matches!(context.syntax.root_item(item_handle), Item::Const(_))
+            && let Some(symbol) = context
+                .resolved
+                .item_symbol(context.dense_index, item_handle)
+            && live_symbols.contains_key(symbol.raw())
+            && context.prepared.symbol_const_value(symbol.raw()).is_none()
+        {
+            for callee in context.prepared.initializer_callees(symbol.raw()) {
+                push_live(callee.zero_based_index(), &mut seen, &mut queue);
+            }
+        }
+    }
+
+    // 3. Breadth-first closure over live specializations following each live
+    //    caller's AST call order and static callable arguments.
+    let drain_bfs = |cursor: &mut usize, seen: &mut [bool], queue: &mut Vec<usize>| {
+        while *cursor < queue.len() {
+            let caller = queue[*cursor];
+            *cursor += 1;
+            for &callee_raw in edges.targets_for(caller) {
+                push_live(callee_raw as usize, seen, queue);
+            }
+            let caller_spec = SpecId::from_zero_based(caller);
+            for &raw_argument in context.prepared.specialization_type_args(caller_spec) {
+                if let Some(argument_spec) =
+                    prepared_source::side_table::decode_spec_callable(raw_argument)
+                {
+                    push_live(argument_spec.zero_based_index(), seen, queue);
+                }
+            }
+        }
+    };
+    let mut cursor = 0usize;
+    drain_bfs(&mut cursor, &mut seen, &mut queue);
+
+    // 4. Deterministic AST-span tail for any remaining live generic specs not
+    //    reached through direct calls (such as `LayoutStorage::plan`, finite
+    //    callable rows, adapter requests, or provider visitors).
+    let mut remaining: Vec<((u32, usize, usize), usize)> = Vec::new();
+    for slot in 0..spec_count {
+        if !seen[slot] && is_live(slot) {
+            let entry = context.prepared.specs[slot];
+            let key = context
+                .machine_source_for_symbol(entry.declaration_symbol_id)
+                .and_then(|source| context.machine_decl(source))
+                .map(|decl| {
+                    let span = decl.name.source_span();
+                    (span.source_id.0 as u32, span.span.start, slot)
+                })
+                .unwrap_or((u32::MAX, usize::MAX, slot));
+            remaining.push((key, slot));
+        }
+    }
+    if !remaining.is_empty() {
+        remaining.sort_unstable_by_key(|&(key, _)| key);
+        for (_, slot) in remaining {
+            push_live(slot, &mut seen, &mut queue);
+            drain_bfs(&mut cursor, &mut seen, &mut queue);
+        }
+    }
+
+    queue.into_boxed_slice()
 }
 
 // Compressed sparse-row adjacency list over Stage 04 specialization slots.

@@ -1290,3 +1290,305 @@ fn checked_float_body_requires_exact_core_revision_and_executable_source() {
         false
     ));
 }
+
+#[test]
+fn unreachable_machine_does_not_perturb_live_generic_specialization_order() {
+    use crate::side_table_lowering::test_inputs::{
+        make_binary, make_call_with_arguments, make_name_expression,
+    };
+
+    let build_and_lower = |include_dead_caller: bool| {
+        let mut syntax = SyntaxTrees::new(SourceId(0));
+
+        // Unreachable earlier monomorphic machine in imported source (SourceId(1))
+        // that calls `generic_second::<u64>` before `entry` discovers `generic_first::<u64>`.
+        let dead_ret = make_named_type(&mut syntax, "u64");
+        let dead_arg = integer(&mut syntax, 1);
+        let dead_callee = make_name_expression(&mut syntax, &["generic_second"]);
+        let dead_call = make_call_with_arguments(
+            &mut syntax,
+            dead_callee,
+            make_identifier_in("generic_second", SourceId(1), 25),
+            &[dead_arg],
+        );
+        let dead_body = expression_body(&mut syntax, dead_call);
+        let dead_item = push_bare_machine(
+            &mut syntax,
+            make_identifier_in("dead_earlier", SourceId(1), 10),
+            HandleSpan::empty(),
+            HandleSpan::empty(),
+            dead_ret,
+            dead_body,
+        );
+
+        let first_tparams =
+            push_generated_type_parameters(&mut syntax, &[("T", TypeParameterKind::Type)]);
+        let first_param_ty = make_named_type(&mut syntax, "T");
+        let first_params = push_generated_parameters(&mut syntax, &[("value", first_param_ty)]);
+        let first_ret = make_named_type(&mut syntax, "u64");
+        let first_lit = integer(&mut syntax, 11);
+        let first_body = expression_body(&mut syntax, first_lit);
+        let first_item = push_bare_machine(
+            &mut syntax,
+            make_identifier_in("generic_first", SourceId(1), 50),
+            first_tparams,
+            first_params,
+            first_ret,
+            first_body,
+        );
+
+        let second_tparams =
+            push_generated_type_parameters(&mut syntax, &[("T", TypeParameterKind::Type)]);
+        let second_param_ty = make_named_type(&mut syntax, "T");
+        let second_params = push_generated_parameters(&mut syntax, &[("value", second_param_ty)]);
+        let second_ret = make_named_type(&mut syntax, "u64");
+        let second_lit = integer(&mut syntax, 22);
+        let second_body = expression_body(&mut syntax, second_lit);
+        let second_item = push_bare_machine(
+            &mut syntax,
+            make_identifier_in("generic_second", SourceId(1), 100),
+            second_tparams,
+            second_params,
+            second_ret,
+            second_body,
+        );
+
+        // Live entry machine in primary source (SourceId(0)) calling
+        // `generic_first::<u64>` then `generic_second::<u64>`.
+        let entry_ret = make_named_type(&mut syntax, "u64");
+        let arg_one = integer(&mut syntax, 1);
+        let callee_first = make_name_expression(&mut syntax, &["generic_first"]);
+        let call_first = make_call_with_arguments(
+            &mut syntax,
+            callee_first,
+            make_identifier_in("generic_first", SourceId(0), 210),
+            &[arg_one],
+        );
+        let arg_two = integer(&mut syntax, 2);
+        let callee_second = make_name_expression(&mut syntax, &["generic_second"]);
+        let call_second = make_call_with_arguments(
+            &mut syntax,
+            callee_second,
+            make_identifier_in("generic_second", SourceId(0), 230),
+            &[arg_two],
+        );
+        let sum_expr = make_binary(&mut syntax, BinaryOperator::Add, call_first, call_second);
+        let entry_body = expression_body(&mut syntax, sum_expr);
+        let entry_item = push_bare_machine(
+            &mut syntax,
+            make_identifier_in("entry", SourceId(0), 200),
+            HandleSpan::empty(),
+            HandleSpan::empty(),
+            entry_ret,
+            entry_body,
+        );
+
+        let dead_sym = SymbolId::new(1).expect("dead sym");
+        let first_sym = SymbolId::new(2).expect("first sym");
+        let second_sym = SymbolId::new(3).expect("second sym");
+        let entry_sym = SymbolId::new(4).expect("entry sym");
+        let first_t_sym = SymbolId::new(5).expect("first T sym");
+        let second_t_sym = SymbolId::new(6).expect("second T sym");
+
+        let mut bundle = SideTableBundle::new(&syntax, 8);
+        bundle.bind_items(&[
+            (dead_item, dead_sym),
+            (first_item, first_sym),
+            (second_item, second_sym),
+            (entry_item, entry_sym),
+        ]);
+        bundle.bind_expression_symbol(dead_call, second_sym);
+        bundle.bind_expression_symbol(call_first, first_sym);
+        bundle.bind_expression_symbol(call_second, second_sym);
+
+        let first_t_ty =
+            bundle
+                .typed
+                .type_pool
+                .intern(TypeKind::GenericParam, first_t_sym.raw(), 0, 0);
+        let second_t_ty =
+            bundle
+                .typed
+                .type_pool
+                .intern(TypeKind::GenericParam, second_t_sym.raw(), 0, 0);
+
+        bundle.bind_types(&[
+            (dead_ret, TypeId::U64),
+            (first_param_ty, first_t_ty),
+            (first_ret, TypeId::U64),
+            (second_param_ty, second_t_ty),
+            (second_ret, TypeId::U64),
+            (entry_ret, TypeId::U64),
+        ]);
+        bundle.bind_expression_types(&[
+            (dead_arg, TypeId::U64),
+            (dead_call, TypeId::U64),
+            (first_lit, TypeId::U64),
+            (second_lit, TypeId::U64),
+            (arg_one, TypeId::U64),
+            (call_first, TypeId::U64),
+            (arg_two, TypeId::U64),
+            (call_second, TypeId::U64),
+            (sum_expr, TypeId::U64),
+        ]);
+
+        let dead_spec = if include_dead_caller {
+            bundle.register_monomorphic(dead_sym)
+        } else {
+            bundle.resolved.deferred_body_symbols.push(dead_sym);
+            None
+        };
+        let entry_spec = bundle
+            .register_monomorphic(entry_sym)
+            .expect("entry monomorphic spec");
+
+        let first_decl_slot = bundle
+            .dense_index
+            .item_slot(first_item)
+            .expect("first slot");
+        let second_decl_slot = bundle
+            .dense_index
+            .item_slot(second_item)
+            .expect("second slot");
+
+        // Simulate Stage 04 discovery order: when `dead_earlier` is eagerly prepared,
+        // it registers `generic_second::<u64>` before `entry` registers `generic_first::<u64>`.
+        let (first_spec, second_spec) = if include_dead_caller {
+            let second_spec = bundle
+                .prepared
+                .register_specialization(
+                    second_sym.raw(),
+                    second_decl_slot,
+                    false,
+                    &[TypeId::U64.raw()],
+                    0,
+                    0,
+                )
+                .expect("second spec");
+            let first_spec = bundle
+                .prepared
+                .register_specialization(
+                    first_sym.raw(),
+                    first_decl_slot,
+                    false,
+                    &[TypeId::U64.raw()],
+                    0,
+                    0,
+                )
+                .expect("first spec");
+            assert!(
+                second_spec.zero_based_index() < first_spec.zero_based_index(),
+                "test setup must register second_spec ahead of first_spec when dead caller is present"
+            );
+            (first_spec, second_spec)
+        } else {
+            let first_spec = bundle
+                .prepared
+                .register_specialization(
+                    first_sym.raw(),
+                    first_decl_slot,
+                    false,
+                    &[TypeId::U64.raw()],
+                    0,
+                    0,
+                )
+                .expect("first spec");
+            let second_spec = bundle
+                .prepared
+                .register_specialization(
+                    second_sym.raw(),
+                    second_decl_slot,
+                    false,
+                    &[TypeId::U64.raw()],
+                    0,
+                    0,
+                )
+                .expect("second spec");
+            assert!(
+                first_spec.zero_based_index() < second_spec.zero_based_index(),
+                "test setup must register first_spec ahead of second_spec when dead caller is deferred"
+            );
+            (first_spec, second_spec)
+        };
+
+        if let Some(dead_spec) = dead_spec {
+            let dead_call_slot = bundle
+                .dense_index
+                .expression_slot(dead_call)
+                .expect("dead call slot");
+            bundle.prepared.specs[dead_spec.zero_based_index()].body_expression_base =
+                dead_call_slot;
+            bundle.prepared.specs[dead_spec.zero_based_index()].body_expression_count = 1;
+            bundle.prepared.record_closed_call(
+                dead_spec,
+                0,
+                PreparedCallTarget::Machine {
+                    spec_id: second_spec,
+                },
+            );
+        }
+
+        let first_call_slot = bundle
+            .dense_index
+            .expression_slot(call_first)
+            .expect("first call slot");
+        let second_call_slot = bundle
+            .dense_index
+            .expression_slot(call_second)
+            .expect("second call slot");
+        let entry_base = first_call_slot.min(second_call_slot);
+        let entry_end = first_call_slot.max(second_call_slot) + 1;
+        bundle.prepared.specs[entry_spec.zero_based_index()].body_expression_base = entry_base;
+        bundle.prepared.specs[entry_spec.zero_based_index()].body_expression_count =
+            entry_end - entry_base;
+        bundle.prepared.record_closed_call(
+            entry_spec,
+            first_call_slot - entry_base,
+            PreparedCallTarget::Machine {
+                spec_id: first_spec,
+            },
+        );
+        bundle.prepared.record_closed_call(
+            entry_spec,
+            second_call_slot - entry_base,
+            PreparedCallTarget::Machine {
+                spec_id: second_spec,
+            },
+        );
+
+        let compilation = bundle
+            .lower_compilation(
+                &syntax,
+                Some(entry_spec),
+                super::super::SideTableLoweringRequest::default(),
+            )
+            .expect("lowering should succeed");
+        let first_machine = compilation.extra_roots.machine_for_spec(first_spec);
+        let second_machine = compilation.extra_roots.machine_for_spec(second_spec);
+        let dead_machine =
+            dead_spec.and_then(|spec| compilation.extra_roots.machine_for_spec(spec));
+        (
+            compilation.elaboration.module,
+            first_machine,
+            second_machine,
+            dead_machine,
+        )
+    };
+
+    let (cold_module, cold_first, cold_second, cold_dead) = build_and_lower(true);
+    let (deferred_module, deferred_first, deferred_second, deferred_dead) = build_and_lower(false);
+
+    // Negative check: unreachable dead caller must stay unlowered in both modes.
+    assert_eq!(cold_dead, None, "unreachable caller must not be lowered");
+    assert_eq!(deferred_dead, None);
+    assert_eq!(cold_module.machines.len(), 3);
+    assert_eq!(deferred_module.machines.len(), 3);
+
+    // Positive check: live generic specializations receive identical canonical
+    // MachineIds (`entry -> generic_first -> generic_second`) and identical modules.
+    assert_eq!(cold_first, Some(MachineId::new(2).expect("machine 2")));
+    assert_eq!(cold_second, Some(MachineId::new(3).expect("machine 3")));
+    assert_eq!(deferred_first, cold_first);
+    assert_eq!(deferred_second, cold_second);
+    assert_eq!(cold_module, deferred_module);
+}
