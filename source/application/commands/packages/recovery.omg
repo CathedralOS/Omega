@@ -197,8 +197,8 @@ public data Outcome [copy] {
     case Unavailable;
 }
 
-data Lease [copy] {
-    root: |custody|::CapabilityRoot;
+data Lease<'path> [copy] {
+    root: @'path [u8];
     directory: |custody|::HostStatOutcome;
     build_dir: |custody|::HostStatOutcome;
     state: |custody|::HostStatOutcome;
@@ -222,16 +222,16 @@ machine regular(
     info.status == |custody|::HOST_OK && info.file_type == |capability_and_custody|::FILE_TYPE_REGULAR && info.has_identity
 }
 
-machine still_held(
-    lease: @Lease
+machine still_held<'path>(
+    lease: @Lease<'path>
 ) -> bool8
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     blocks?
 {
-    let directory: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, ".", false);
-    let build: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build", false);
-    let state: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager", false);
-    let owner: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager/transaction.lock", false);
+    let directory: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, ".", false);
+    let build: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, "build", false);
+    let state: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, "build/package-manager", false);
+    let owner: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, "build/package-manager/transaction.lock", false);
     same(lease.directory, directory) && same(lease.build_dir, build) && same(lease.state, state) && same(lease.owner, owner) && owner.nlink == 1
 }
 
@@ -243,7 +243,7 @@ data Observation [copy] {
 }
 
 machine observe(
-    root: @|custody|::CapabilityRoot,
+    root: @[u8],
     name: @[u8],
     target: @mutable [u8]
 ) -> Observation
@@ -269,8 +269,8 @@ machine observe(
     outcome
 }
 
-machine inspect(
-    lease: @Lease,
+machine inspect<'path>(
+    lease: @Lease<'path>,
     workspace: @mutable Workspace,
     intent_buffer: @[u8],
     current_buffer: @mutable [u8]
@@ -279,14 +279,10 @@ machine inspect(
     blocks?
     terminates?
 {
-    let pending: Observation = blocks? observe(@lease.root, "build/package-manager/pending", current_buffer);
-    let build: Observation = blocks? observe(@lease.root, "build.omg", |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.declaration));
-    let lock: Observation = blocks? observe(@lease.root, "omega.lock", |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.lock));
-    let proposal: Observation = blocks? observe(
-        @lease.root,
-        "build/package-manager/proposal",
-        |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.proposal)
-    );
+    let pending: Observation = blocks? observe(lease.root, "build/package-manager/pending", current_buffer);
+    let build: Observation = blocks? observe(lease.root, "build.omg", |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.declaration));
+    let lock: Observation = blocks? observe(lease.root, "omega.lock", |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.lock));
+    let proposal: Observation = blocks? observe(lease.root, "build/package-manager/proposal", |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.proposal));
     let held: bool8 = blocks? still_held(lease);
     let proposal_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@workspace.proposal);
     let declaration_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@workspace.declaration);
@@ -382,7 +378,7 @@ machine try_link(
 }
 
 machine sync_directory(
-    root: @|custody|::CapabilityRoot,
+    root: @[u8],
     name: @[u8],
     expected: |custody|::HostStatOutcome
 ) -> bool8
@@ -390,13 +386,12 @@ machine sync_directory(
     blocks?
     terminates?
 {
-    let root_path: @[u8] = |custody|::capability_root_bytes(root);
-    let outcome: bool8 = match |custody|::allocate_join_storage(root_path, name) {
+    let outcome: bool8 = match |custody|::allocate_join_storage(root, name) {
         |dynamic_buffer|::CreateOutcome::Failed -> false,
         |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
             mutable storage: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
             let bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable storage);
-            let path: |custody|::ResolvedPathSpan = |custody|::resolve_confined_path_into(root_path, name, bytes);
+            let path: |custody|::ResolvedPathSpan = |custody|::resolve_confined_path_into(root, name, bytes);
             let synced: bool8 = match path.status == |custody|::HOST_OK && path.length > 0 {
                 false -> false,
                 true -> blocks? flush_directory(@bytes[..path.length], expected)
@@ -409,29 +404,28 @@ machine sync_directory(
 }
 
 machine link_new(
-    root: @|custody|::CapabilityRoot,
+    root: @[u8],
     stage: @[u8]
 ) -> bool8
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
-    let root_path: @[u8] = |custody|::capability_root_bytes(root);
-    let outcome: bool8 = match |custody|::allocate_join_storage(root_path, stage) {
+    let outcome: bool8 = match |custody|::allocate_join_storage(root, stage) {
         |dynamic_buffer|::CreateOutcome::Failed -> false,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as stage_buffer } -> {
             mutable stage_storage: |dynamic_buffer|::DynamicBuffer<u8> = move stage_buffer;
             let source: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable stage_storage);
-            let original: |custody|::ResolvedPathSpan = |custody|::resolve_confined_path_into(root_path, stage, source);
+            let original: |custody|::ResolvedPathSpan = |custody|::resolve_confined_path_into(root, stage, source);
             let linked: bool8 = match original.status == |custody|::HOST_OK {
                 false -> false,
                 true ->
-                    match |custody|::allocate_join_storage(root_path, "omega.lock") {
+                    match |custody|::allocate_join_storage(root, "omega.lock") {
                         |dynamic_buffer|::CreateOutcome::Failed -> false,
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as lock_buffer } -> {
                             mutable lock_storage: |dynamic_buffer|::DynamicBuffer<u8> = move lock_buffer;
                             let target: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable lock_storage);
-                            let destination: |custody|::ResolvedPathSpan = |custody|::resolve_confined_path_into(root_path, "omega.lock", target);
+                            let destination: |custody|::ResolvedPathSpan = |custody|::resolve_confined_path_into(root, "omega.lock", target);
                             let created: bool8 = match destination.status == |custody|::HOST_OK {
                                 false -> false,
                                 true -> blocks? try_link(@source[..original.length], @target [..destination.length])
@@ -449,7 +443,7 @@ machine link_new(
 }
 
 machine preserve_mode(
-    root: @|custody|::CapabilityRoot,
+    root: @[u8],
     name: @[u8],
     staged: |filesystem|::File,
     create: bool8
@@ -489,8 +483,8 @@ machine preserve_mode(
 
 // A fresh observation after writing the temporary file must authorize the
 // same change. Only an exclusive hard link may create a missing omega.lock.
-machine install(
-    lease: @Lease,
+machine install<'path>(
+    lease: @Lease<'path>,
     workspace: @mutable Workspace,
     intent_buffer: @[u8],
     current_buffer: @mutable [u8],
@@ -513,7 +507,7 @@ machine install(
             !declaration && create == fresh && begin == offset && size == length,
         _ -> false
     };
-    let checked: Observation = blocks? observe(@lease.root, stage, |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.check));
+    let checked: Observation = blocks? observe(lease.root, stage, |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.check));
     let check_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@workspace.check);
     let outcome: bool8 = match !authorized || !checked.ok || !same(staged, checked.info) || checked.length != length || checked.length > FILE_LIMIT
             || checked.length > check_bytes.length || !|views|::view_bytes_equal(
@@ -524,21 +518,21 @@ machine install(
         true -> false,
         false -> {
             let published: bool8 = match create {
-                true -> blocks? link_new(@lease.root, stage),
+                true -> blocks? link_new(lease.root, stage),
                 false -> {
-                    let renamed: |custody|::HostUnitOutcome = blocks? |custody|::rename_entry(@lease.root, stage, name);
+                    let renamed: |custody|::HostUnitOutcome = blocks? |custody|::rename_entry(lease.root, stage, name);
                     renamed.status == |custody|::HOST_OK
                 }
             };
-            let installed: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, name, false);
+            let installed: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, name, false);
             published && same(staged, installed)
         }
     };
     outcome
 }
 
-machine replace(
-    lease: @Lease,
+machine replace<'path>(
+    lease: @Lease<'path>,
     workspace: @mutable Workspace,
     intent_buffer: @[u8],
     current_buffer: @mutable [u8],
@@ -565,11 +559,11 @@ machine replace(
             options.write = true;
             options.create_new = true;
             options.follow_symlinks = false;
-            let opened: |custody|::HostOpenOutcome = blocks? |custody|::open_file_with(@lease.root, stage, @options);
+            let opened: |custody|::HostOpenOutcome = blocks? |custody|::open_file_with(lease.root, stage, @options);
             match {
                 opened.status == |custody|::HOST_OK -> {
                     let staged: |custody|::HostStatOutcome = blocks? |custody|::stat_open_file(opened.file);
-                    let mode_ok: bool8 = blocks? preserve_mode(@lease.root, name, opened.file, create);
+                    let mode_ok: bool8 = blocks? preserve_mode(lease.root, name, opened.file, create);
                     let written: bool8 = match regular(staged) && mode_ok {
                         true -> {
                             let write: |custody|::HostUnitOutcome = blocks? |custody|::write_all_to_file(opened.file, @intent_buffer[offset..offset + length]);
@@ -583,16 +577,16 @@ machine replace(
                         false -> false,
                         true -> blocks? install(lease, workspace, intent_buffer, current_buffer, stage, staged, name, declaration, create, offset, length)
                     };
-                    let left: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, stage, false);
+                    let left: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, stage, false);
                     let cleanup: bool8 = match same(staged, left) {
                         true -> {
-                            let removed: |custody|::HostUnitOutcome = blocks? |custody|::remove_file(@lease.root, stage);
+                            let removed: |custody|::HostUnitOutcome = blocks? |custody|::remove_file(lease.root, stage);
                             removed.status == |custody|::HOST_OK
                         },
                         false -> !create
                     };
-                    let project_sync: bool8 = blocks? sync_directory(@lease.root, ".", lease.directory);
-                    let state_sync: bool8 = blocks? sync_directory(@lease.root, "build/package-manager", lease.state);
+                    let project_sync: bool8 = blocks? sync_directory(lease.root, ".", lease.directory);
+                    let state_sync: bool8 = blocks? sync_directory(lease.root, "build/package-manager", lease.state);
                     installed && cleanup && project_sync && state_sync
                 },
                 (opened.os_error in |filesystem|::ErrorKind::AlreadyExists) && attempt < 255 ->
@@ -604,21 +598,21 @@ machine replace(
     outcome
 }
 
-machine remove_record(
-    lease: @Lease,
+machine remove_record<'path>(
+    lease: @Lease<'path>,
     name: @[u8]
 ) -> bool8
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
-    let removed: |custody|::HostUnitOutcome = blocks? |custody|::remove_file(@lease.root, name);
-    let synced: bool8 = blocks? sync_directory(@lease.root, "build/package-manager", lease.state);
+    let removed: |custody|::HostUnitOutcome = blocks? |custody|::remove_file(lease.root, name);
+    let synced: bool8 = blocks? sync_directory(lease.root, "build/package-manager", lease.state);
     removed.status == |custody|::HOST_OK && synced
 }
 
-machine advance(
-    lease: @Lease,
+machine advance<'path>(
+    lease: @Lease<'path>,
     workspace: @mutable Workspace,
     intent_buffer: @[u8],
     current_buffer: @mutable [u8],
@@ -665,9 +659,9 @@ machine advance(
 
 // Readers leave projects without package state untouched. Existing state
 // always uses the same persistent OS lock as a writer.
-data Access [copy] {
-    case ReadOnly(lease: Lease);
-    case Locked(lease: Lease, file: |filesystem|::File);
+data Access<'path> [copy] {
+    case ReadOnly(lease: Lease<'path>);
+    case Locked(lease: Lease<'path>, file: |filesystem|::File);
     case Busy;
     case Unavailable;
 }
@@ -694,7 +688,7 @@ data AccessMode [copy] {
 // concrete parent before creating its direct child and sync that parent
 // before acquiring the persistent project lock.
 machine transaction_directory(
-    root: @|custody|::CapabilityRoot,
+    root: @[u8],
     parent: @[u8],
     expected: |custody|::HostStatOutcome,
     name: @[u8],
@@ -729,10 +723,10 @@ machine transaction_directory(
     outcome
 }
 
-machine acquire(
-    root: @|custody|::CapabilityRoot,
+machine acquire<'path>(
+    root: @'path [u8],
     mode: AccessMode
-) -> Access
+) -> Access<'path>
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
@@ -740,12 +734,12 @@ machine acquire(
     let directory: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, ".", false);
     let build_directory: |custody|::HostStatOutcome = blocks? transaction_directory(root, ".", directory, "build", mode);
     let state: |custody|::HostStatOutcome = blocks? transaction_directory(root, "build", build_directory, "build/package-manager", mode);
-    let outcome: Access = match {
-        !root.valid || !directory_ok(directory) || (!directory_ok(build_directory) && !missing(build_directory)) -> Access::Unavailable,
+    let outcome: Access<'path> = match {
+        !directory_ok(directory) || (!directory_ok(build_directory) && !missing(build_directory)) -> Access::Unavailable,
         mode in AccessMode::Audit && missing(state) ->
             Access::ReadOnly {
                 lease: Lease {
-                    root: $root,
+                    root: root,
                     directory: directory,
                     build_dir: build_directory,
                     state: state,
@@ -774,8 +768,8 @@ machine acquire(
                         false -> Access::Unavailable,
                         true -> {
                             let actual: |custody|::HostStatOutcome = blocks? |custody|::stat_open_file(opened.file);
-                            let lease: Lease = Lease {
-                                root: $root,
+                            let lease: Lease<'path> = Lease {
+                                root: root,
                                 directory: directory,
                                 build_dir: build_directory,
                                 state: state,
@@ -807,17 +801,17 @@ machine acquire(
 // With no commit intent, only the proposal belongs to the disposable
 // review. Recheck its identity and exact bytes under the same lock. Never
 // delete diagnostic review documents, the declaration, or an accepted lock.
-machine discard_proposal(
-    lease: @Lease,
+machine discard_proposal<'path>(
+    lease: @Lease<'path>,
     work: @mutable Workspace
 ) -> Outcome
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
-    let before: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.proposal));
-    let now: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.check));
-    let journal: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager/pending", false);
+    let before: Observation = blocks? observe(lease.root, "build/package-manager/proposal", |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.proposal));
+    let now: Observation = blocks? observe(lease.root, "build/package-manager/proposal", |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.check));
+    let journal: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, "build/package-manager/pending", false);
     let before_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.proposal);
     let now_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.check);
     let outcome: Outcome = match {
@@ -829,7 +823,7 @@ machine discard_proposal(
             Outcome::Conflict,
         _ -> {
             let removed: bool8 = blocks? remove_record(lease, "build/package-manager/proposal");
-            let current: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager/proposal", false);
+            let current: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, "build/package-manager/proposal", false);
             match removed && missing(current) && blocks? still_held(lease) {
                 true -> Outcome::Discarded,
                 false -> Outcome::Unavailable
@@ -850,8 +844,8 @@ machine copy_slice_bytes(
     _ = |slice_operations|::copy_bytes_range(source, destination, index, index, source.length - index);
 }
 
-machine write_state_record(
-    lease: @Lease,
+machine write_state_record<'path>(
+    lease: @Lease<'path>,
     target_name: @[u8],
     payload: @[u8],
     attempt: u64
@@ -871,7 +865,7 @@ machine write_state_record(
             options.write = true;
             options.create_new = true;
             options.follow_symlinks = false;
-            let opened: |custody|::HostOpenOutcome = blocks? |custody|::open_file_with(@lease.root, stage, @options);
+            let opened: |custody|::HostOpenOutcome = blocks? |custody|::open_file_with(lease.root, stage, @options);
             match {
                 opened.status == |custody|::HOST_OK -> {
                     let write_outcome: |custody|::HostUnitOutcome = blocks? |custody|::write_all_to_file(opened.file, payload);
@@ -880,17 +874,17 @@ machine write_state_record(
                     let renamed: bool8 = match write_outcome.status == |custody|::HOST_OK && sync_outcome.status == |custody|::HOST_OK && close_outcome.status == |custody|::HOST_OK {
                         false -> false,
                         true -> {
-                            let rename_outcome: |custody|::HostUnitOutcome = blocks? |custody|::rename_entry(@lease.root, stage, target_name);
+                            let rename_outcome: |custody|::HostUnitOutcome = blocks? |custody|::rename_entry(lease.root, stage, target_name);
                             rename_outcome.status == |custody|::HOST_OK
                         }
                     };
                     match !renamed {
                         true -> {
-                            _ = blocks? |custody|::remove_file(@lease.root, stage);
+                            _ = blocks? |custody|::remove_file(lease.root, stage);
                         },
                         false -> {}
                     };
-                    let synced: bool8 = blocks? sync_directory(@lease.root, "build/package-manager", lease.state);
+                    let synced: bool8 = blocks? sync_directory(lease.root, "build/package-manager", lease.state);
                     renamed && synced && blocks? still_held(lease)
                 },
                 (opened.os_error in |filesystem|::ErrorKind::AlreadyExists) && attempt < 255 ->
@@ -923,8 +917,8 @@ machine map_requested_profiles_loop(
     outcome
 }
 
-machine write_pending_reviews_loop(
-    lease: @Lease,
+machine write_pending_reviews_loop<'path>(
+    lease: @Lease<'path>,
     target_ids: @[u64],
     target_index: u64,
     source_digest: @[u8; 32],
@@ -1003,8 +997,8 @@ data TargetReview [copy] {
 
 // A fresh command writes the pending review. Resume requires that file and
 // persists only a verified automatic edit. Rejections stay untouched.
-machine read_target_review(
-    lease: @Lease,
+machine read_target_review<'path>(
+    lease: @Lease<'path>,
     target_id: u64,
     accept_all: bool8,
     source_digest: @[u8; 32],
@@ -1024,7 +1018,7 @@ machine read_target_review(
             let name: @[u8] = @path[..formatted.written];
             let document_buffer: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.review_doc);
             let rewritten_buffer: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.review_rewritten);
-            let observed: Observation = blocks? observe(@lease.root, name, document_buffer);
+            let observed: Observation = blocks? observe(lease.root, name, document_buffer);
             match {
                 !observed.ok || observed.length > document_buffer.length -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
                 !observed.present -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_MISSING },
@@ -1063,8 +1057,8 @@ machine read_target_review(
     selected_outcome
 }
 
-machine collect_review_docs_loop(
-    lease: @Lease,
+machine collect_review_docs_loop<'path>(
+    lease: @Lease<'path>,
     target_ids: @[u64],
     target_index: u64,
     accept_all: bool8,
@@ -1144,8 +1138,8 @@ machine gate_verified_lock_publication(
     }
 }
 
-machine execute_resume_transaction(
-    lease: @Lease,
+machine execute_resume_transaction<'path>(
+    lease: @Lease<'path>,
     selection: @|planning|::Selection,
     requested_profiles: @[u8],
     work: @mutable Workspace,
@@ -1293,8 +1287,8 @@ machine should_auto_resume_accept_all(
     |command_policies|::should_continue_accept_all(accept_all, |command_policies|::PackageCommandStatusKind::ReviewRequired, 0u64)
 }
 
-machine execute_fresh_transaction(
-    lease: @Lease,
+machine execute_fresh_transaction<'path>(
+    lease: @Lease<'path>,
     selection: @|planning|::Selection,
     requested_profiles: @[u8],
     work: @mutable Workspace,
@@ -1434,8 +1428,8 @@ machine execute_fresh_transaction(
     outcome
 }
 
-machine plan_build_edit_step(
-    lease: @Lease,
+machine plan_build_edit_step<'path>(
+    lease: @Lease<'path>,
     planned: |planning|::Plan,
     selection: @|planning|::Selection,
     requested_profiles: @[u8],
@@ -1595,8 +1589,8 @@ machine plan_build_edit_step(
 // Read all inputs under the same transaction lock. An absent proposal
 // differs from an empty file, as does an absent lock. None of these
 // observations issues an action to replace an accepted file.
-machine inspect_review(
-    lease: @Lease,
+machine inspect_review<'path>(
+    lease: @Lease<'path>,
     selection: @|planning|::Selection,
     requested_profiles: @[u8],
     arguments: @|capture|::BuildArguments,
@@ -1609,10 +1603,10 @@ machine inspect_review(
     crashes? Trap
     crashes? Abort
 {
-    let proposal: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.proposal));
-    let build: Observation = blocks? observe(@lease.root, "build.omg", |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.declaration));
-    let lock: Observation = blocks? observe(@lease.root, "omega.lock", |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.lock));
-    let journal: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager/pending", false);
+    let proposal: Observation = blocks? observe(lease.root, "build/package-manager/proposal", |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.proposal));
+    let build: Observation = blocks? observe(lease.root, "build.omg", |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.declaration));
+    let lock: Observation = blocks? observe(lease.root, "omega.lock", |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.lock));
+    let journal: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, "build/package-manager/pending", false);
     let proposal_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.proposal);
     let declaration_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.declaration);
     let lock_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.lock);
@@ -1675,8 +1669,8 @@ machine inspect_review(
     outcome
 }
 
-machine under_lock(
-    root: @|custody|::CapabilityRoot,
+machine under_lock<'path>(
+    root: @'path [u8],
     request: |recovery|::Request,
     selection: @|planning|::Selection,
     requested_profiles: @[u8],
@@ -1700,7 +1694,7 @@ machine under_lock(
         Access::Busy -> Outcome::Busy,
         Access::Locked { lease as held, file } -> {
             let frozen: Observation = blocks? observe(root, "build/package-manager/pending", intent_buffer);
-            mutable lease: Lease = held;
+            mutable lease: Lease<'path> = held;
             lease.request = request;
             lease.pending = frozen.info;
             let valid: bool8 = blocks? still_held(@lease);
@@ -1732,7 +1726,7 @@ machine under_lock(
 }
 
 machine in_slots_with_current(
-    root: @|custody|::CapabilityRoot,
+    root: @[u8],
     request: |recovery|::Request,
     selection: @|planning|::Selection,
     requested_profiles: @[u8],
@@ -1770,7 +1764,7 @@ machine in_slots_with_current(
 }
 
 machine in_slots_with_intent(
-    root: @|custody|::CapabilityRoot,
+    root: @[u8],
     request: |recovery|::Request,
     selection: @|planning|::Selection,
     requested_profiles: @[u8],
@@ -1806,7 +1800,7 @@ machine in_slots_with_intent(
 }
 
 machine in_slots(
-    root: @|custody|::CapabilityRoot,
+    root: @[u8],
     request: |recovery|::Request,
     selection: @|planning|::Selection,
     requested_profiles: @[u8],
@@ -1837,19 +1831,37 @@ public machine complete(
     crashes? Trap
     crashes? Abort
 {
-    let root: |custody|::CapabilityRoot = blocks? |custody|::capability_root_open(path);
-    let outcome: Outcome = match root.valid {
-        false -> Outcome::Unavailable,
-        true -> {
-            match allocate_workspace() {
-                WorkspaceCreateOutcome::Failed -> Outcome::Unavailable,
-                WorkspaceCreateOutcome::Ok { workspace as owned } -> {
-                    mutable workspace: Workspace = move owned;
-                    let result: Outcome = blocks? in_slots(@root, request, selection, requested_profiles, arguments, @mutable workspace, manual_proposal_out);
-                    release_workspace(move workspace);
-                    result
+    let outcome: Outcome = match |dynamic_buffer|::allocate_zeroed::<u8>(path.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> Outcome::Unavailable,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as storage } -> {
+            mutable root_storage: |dynamic_buffer|::DynamicBuffer<u8> = move storage;
+            let root_bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable root_storage);
+            let opened: |custody|::ResolvedPathSpan = blocks? |custody|::capability_root_open_into(path, root_bytes);
+            let result: Outcome = match opened.status == |custody|::HOST_OK {
+                false -> Outcome::Unavailable,
+                true -> {
+                    let root: @[u8] = @root_bytes[..opened.length];
+                    match allocate_workspace() {
+                        WorkspaceCreateOutcome::Failed -> Outcome::Unavailable,
+                        WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+                            mutable workspace: Workspace = move owned;
+                            let result: Outcome = blocks? in_slots(
+                                root,
+                                request,
+                                selection,
+                                requested_profiles,
+                                arguments,
+                                @mutable workspace,
+                                manual_proposal_out
+                            );
+                            release_workspace(move workspace);
+                            result
+                        }
+                    }
                 }
-            }
+            };
+            |dynamic_buffer|::release::<u8>(move root_storage);
+            result
         }
     };
     outcome
@@ -1868,8 +1880,8 @@ public data AuditSnapshot [copy] {
 
 // No reader creates the state directory. Recheck its absence after reading
 // the files so a concurrent first transaction invalidates the observation.
-machine unchanged(
-    lease: @Lease
+machine unchanged<'path>(
+    lease: @Lease<'path>
 ) -> bool8
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     blocks?
@@ -1877,33 +1889,33 @@ machine unchanged(
     let outcome: bool8 = match missing(lease.state) {
         false -> blocks? still_held(lease),
         true -> {
-            let directory: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, ".", false);
-            let build: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build", false);
-            let state: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager", false);
+            let directory: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, ".", false);
+            let build: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, "build", false);
+            let state: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, "build/package-manager", false);
             same(lease.directory, directory) && missing(state) && (same(lease.build_dir, build) || (missing(lease.build_dir) && missing(build)))
         }
     };
     outcome
 }
 
-machine audit_pair(
-    lease: @Lease,
+machine audit_pair<'path>(
+    lease: @Lease<'path>,
     buffer: @mutable [u8]
 ) -> AuditSnapshot
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
-    let pending: Observation = blocks? observe(@lease.root, "build/package-manager/pending", buffer);
+    let pending: Observation = blocks? observe(lease.root, "build/package-manager/pending", buffer);
     let outcome: AuditSnapshot = match {
         regular(pending.info) && pending.info.size_bytes > buffer.length -> AuditSnapshot::NeedsStorage { required: pending.info.size_bytes },
         !pending.ok -> AuditSnapshot::Pending,
         pending.present -> AuditSnapshot::Journal { length: pending.length },
         _ -> {
-            let build: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build.omg", false);
-            let lock: Observation = blocks? observe(@lease.root, "omega.lock", buffer);
-            let current: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build.omg", false);
-            let journal: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager/pending", false);
+            let build: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, "build.omg", false);
+            let lock: Observation = blocks? observe(lease.root, "omega.lock", buffer);
+            let current: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, "build.omg", false);
+            let journal: |custody|::HostStatOutcome = blocks? |custody|::stat_path(lease.root, "build/package-manager/pending", false);
             let valid: bool8 = blocks? unchanged(lease);
             match {
                 !valid -> AuditSnapshot::Unavailable,
@@ -1930,19 +1942,34 @@ public machine audit_snapshot(
     blocks?
     terminates?
 {
-    let root: |custody|::CapabilityRoot = blocks? |custody|::capability_root_open(path);
-    let outcome: AuditSnapshot = match blocks? acquire(@root, AccessMode::Audit) {
-        Access::ReadOnly { lease } -> blocks? audit_pair(@lease, buffer),
-        Access::Locked { lease, file } -> {
-            let snapshot: AuditSnapshot = blocks? audit_pair(@lease, buffer);
-            let closed: |custody|::HostUnitOutcome = blocks? |custody|::close_file(file);
-            match closed.status == |custody|::HOST_OK {
-                true -> snapshot,
-                false -> AuditSnapshot::Unavailable
-            }
-        },
-        Access::Busy -> AuditSnapshot::Busy,
-        _ -> AuditSnapshot::Unavailable
+    let outcome: AuditSnapshot = match |dynamic_buffer|::allocate_zeroed::<u8>(path.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> AuditSnapshot::Unavailable,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as storage } -> {
+            mutable root_storage: |dynamic_buffer|::DynamicBuffer<u8> = move storage;
+            let root_bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable root_storage);
+            let opened: |custody|::ResolvedPathSpan = blocks? |custody|::capability_root_open_into(path, root_bytes);
+            let result: AuditSnapshot = match opened.status == |custody|::HOST_OK {
+                false -> AuditSnapshot::Unavailable,
+                true -> {
+                    let root: @[u8] = @root_bytes[..opened.length];
+                    match blocks? acquire(root, AccessMode::Audit) {
+                        Access::ReadOnly { lease } -> blocks? audit_pair(@lease, buffer),
+                        Access::Locked { lease, file } -> {
+                            let snapshot: AuditSnapshot = blocks? audit_pair(@lease, buffer);
+                            let closed: |custody|::HostUnitOutcome = blocks? |custody|::close_file(file);
+                            match closed.status == |custody|::HOST_OK {
+                                true -> snapshot,
+                                false -> AuditSnapshot::Unavailable
+                            }
+                        },
+                        Access::Busy -> AuditSnapshot::Busy,
+                        _ -> AuditSnapshot::Unavailable
+                    }
+                }
+            };
+            |dynamic_buffer|::release::<u8>(move root_storage);
+            result
+        }
     };
     outcome
 }

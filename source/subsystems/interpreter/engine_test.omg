@@ -3409,7 +3409,7 @@ public machine test_atomics_element_views_and_f16_simd(
     terminates?
     crashes? Trap
 {
-    mutable fixture: EntryFixture = begin_entry_fixture(bufs, 24u32);
+    mutable fixture: EntryFixture = begin_simd_pair_fixture(bufs, scalar_u16_type(), scalar_f32_type(), 4u64, 4u64, 24u32);
     write_const_u64(@mutable fixture.writer, @mutable bufs.semantic[..], 500u64, 1u64, scalar_u64_type(), 10u64);
     write_const_u64(@mutable fixture.writer, @mutable bufs.semantic[..], 501u64, 2u64, scalar_u64_type(), 5u64);
     write_const_u64(@mutable fixture.writer, @mutable bufs.semantic[..], 502u64, 3u64, scalar_u64_type(), 20u64);
@@ -3422,10 +3422,10 @@ public machine test_atomics_element_views_and_f16_simd(
     let f16_vals: [u64; 4] = [0x3c00u64, 0x4000u64, 0xc000u64, 0x0000u64];
     write_simd_const_seq(@mutable fixture.writer, @mutable bufs.semantic[..], 509u64, 10u64, scalar_u16_type(), @f16_vals[..]);
     let f16_ids: [u64; 4] = [10u64, 11u64, 12u64, 13u64];
-    write_fixed_array_init_op(@mutable fixture.writer, @mutable bufs.semantic[..], 513u64, 2u64, 31u64, @f16_ids[..]);
+    write_fixed_array_init_op(@mutable fixture.writer, @mutable bufs.semantic[..], 513u64, 2u64, 20u64, @f16_ids[..]);
     write_collection_length_op(@mutable fixture.writer, @mutable bufs.semantic[..], 514u64, 14u64, 147u8, 2u64, |tags|::ACCESS_SHARED_BORROW);
     let f16_source: [u64; 1] = [2u64];
-    write_simd_op(@mutable fixture.writer, @mutable bufs.semantic[..], 515u64, 3u64, 32u64, 153u8, 21u8, @f16_source[..]);
+    write_simd_op(@mutable fixture.writer, @mutable bufs.semantic[..], 515u64, 3u64, 21u64, 153u8, 21u8, @f16_source[..]);
     write_structural_result(@mutable fixture.writer, @mutable bufs.semantic[..], 516u64, 4u64, 33u64, |tags|::MULTIPLICITY_AFFINE);
     write_u8_id(@mutable fixture.writer, @mutable bufs.semantic[..], 98u8, 4u64);
     write_whole_struct_arg(@mutable fixture.writer, @mutable bufs.semantic[..], 3u64, 3u8);
@@ -3450,7 +3450,7 @@ public machine test_atomics_element_views_and_f16_simd(
     require_ok(end_offset <= 4096u64);
     register_entry_machine(bufs, fixture.empty_params_offset, fixture.blocks_start, end_offset);
 
-    require_ok(is_complete_unit(run_module(bufs, end_offset, 0u64, 0u64)));
+    require_ok(is_complete_unit(run_module_with_types(bufs, end_offset, 0u64, 0u64, 4u64)));
     require_ok(vm_scalar(@bufs.vm, 4u64).lo == 10u64 && vm_scalar(@bufs.vm, 5u64).lo == 15u64 && vm_scalar(@bufs.vm, 6u64).lo == 20u64 && vm_scalar(
         @bufs.vm,
         7u64
@@ -3462,24 +3462,24 @@ public machine test_atomics_element_views_and_f16_simd(
     // Patch subslice access/multiplicity in place to test borrow/linearity refusals.
     fixture.writer.offset = subslice_offset;
     write_subslice_source(@mutable fixture.writer, @mutable bufs.semantic[..], |tags|::ACCESS_SHARED_BORROW, |tags|::MULTIPLICITY_UNRESTRICTED);
-    require_ok(is_malformed(run_module(bufs, end_offset, 0u64, 0u64)));
+    require_ok(is_malformed(run_module_with_types(bufs, end_offset, 0u64, 0u64, 4u64)));
     require_ok(vm_scalar(@bufs.vm, 16).lo == 0xc0000000u64);
     let unchanged: |storage|::ScalarLookupResult = |storage|::cell_get(@bufs.vm, vm_place(@bufs.vm, 2).root_id, path_index(2));
     require_ok(unchanged.found && unchanged.val.lo == 0xc0000000u64);
     fixture.writer.offset = subslice_offset;
     write_subslice_source(@mutable fixture.writer, @mutable bufs.semantic[..], |tags|::ACCESS_MUTABLE_BORROW, |tags|::MULTIPLICITY_UNRESTRICTED);
-    require_ok(is_malformed(run_module(bufs, end_offset, 0u64, 0u64)) && vm_place(@bufs.vm, 4).access == |tags|::ACCESS_SHARED_BORROW);
+    require_ok(is_malformed(run_module_with_types(bufs, end_offset, 0u64, 0u64, 4u64)) && vm_place(@bufs.vm, 4).access == |tags|::ACCESS_SHARED_BORROW);
     fixture.writer.offset = subslice_offset;
     write_subslice_source(@mutable fixture.writer, @mutable bufs.semantic[..], |tags|::ACCESS_SHARED_BORROW, |tags|::MULTIPLICITY_AFFINE);
-    require_ok(is_malformed(run_module(bufs, end_offset, 0u64, 0u64)) && !|storage|::frame_get_place(@bufs.vm, 5).found);
+    require_ok(is_malformed(run_module_with_types(bufs, end_offset, 0u64, 0u64, 4u64)) && !|storage|::frame_get_place(@bufs.vm, 5).found);
     fixture.writer.offset = subslice_offset;
     write_subslice_source(@mutable fixture.writer, @mutable bufs.semantic[..], |tags|::ACCESS_MUTABLE_BORROW, |tags|::MULTIPLICITY_LINEAR);
-    require_ok(is_malformed(run_module(bufs, end_offset, 0u64, 0u64)) && !|storage|::frame_get_place(@bufs.vm, 5).found);
+    require_ok(is_malformed(run_module_with_types(bufs, end_offset, 0u64, 0u64, 4u64)) && !|storage|::frame_get_place(@bufs.vm, 5).found);
     fixture.writer.offset = subslice_offset;
     write_subslice_source(@mutable fixture.writer, @mutable bufs.semantic[..], |tags|::ACCESS_MUTABLE_BORROW, |tags|::MULTIPLICITY_AFFINE);
     fixture.writer.offset = end_operand_offset;
     write_const_u64(@mutable fixture.writer, @mutable bufs.semantic[..], 518u64, 16u64, scalar_i64_type(), 3u64);
-    require_ok(fixture.writer.offset == subslice_offset && is_malformed(run_module(bufs, end_offset, 0u64, 0u64)));
+    require_ok(fixture.writer.offset == subslice_offset && is_malformed(run_module_with_types(bufs, end_offset, 0u64, 0u64, 4u64)));
 
     // AtomicAccess Load with illegal Publish (3) ordering -> Malformed
     mutable bad_order: EntryFixture = begin_entry_fixture(bufs, 3u32);
@@ -9005,6 +9005,15 @@ public machine test_packed_float_unary(
     require_ok((read_simd_lane(@bufs.vm, 1u64, 0u64).lo & 0xffffffffu64) == 0x80000000u64 && (read_simd_lane(@bufs.vm, 1u64, 1u64).lo & 0xffffffffu64) == 0xffc01234u64);
     require_ok(is_malformed(run_f32x4_un_case(bufs, 30u8, @neg_in[..], false, true)));
 
+    require_ok(is_complete_unit(run_f32x4_reduce_case(bufs, 12u8)));
+    assert_simd_lane(@bufs.vm, 1u64, 0u64, 0xc0000000u64);
+    require_ok(is_complete_unit(run_f32x4_reduce_case(bufs, 13u8)));
+    assert_simd_lane(@bufs.vm, 1u64, 0u64, 0x40000000u64);
+    require_ok(is_malformed(run_f32x4_un_case(bufs, 12u8, @neg_in[..], false, false)));
+
+    check_half_round_trip(bufs, 4u64, 21u8, 22u8);
+    check_half_round_trip(bufs, 8u64, 23u8, 24u8);
+
     require_ok(is_complete_unit(run_f64x2_reduce_case(bufs, 15u8)));
     assert_simd_lane(@bufs.vm, 1u64, 0u64, 0x8000000000000000u64);
     require_ok(is_complete_unit(run_f64x2_reduce_case(bufs, 16u8)));
@@ -9069,6 +9078,46 @@ machine run_f32x4_un_case(
     let output_array_type: u64 = pick_u64(out_i32, 21u64, 20u64);
     write_simd_op(@mutable fixture.writer, @mutable case_bufs.semantic[..], 121u64, 2u64, output_array_type, 153u8, selector, @source_places[..]);
     finish_simd_fixture(case_bufs, @mutable fixture, 4u64, expect_init_malformed)
+}
+
+machine run_f32x4_reduce_case(
+    bufs: @mutable EngineTestBufs,
+    selector: u8
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable fixture: EntryFixture = begin_simd_pair_fixture(bufs, scalar_f32_type(), scalar_f32_type(), 4u64, 1u64, 6u32);
+    let bits: [u32; 4] = [0x7fc00000u32, 0xc0000000u32, 0x40000000u32, 0x00000000u32];
+    write_simd_f32_seq(@mutable fixture.writer, @mutable bufs.semantic[..], 100u64, 1u64, @bits[..]);
+    let ids: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    write_fixed_array_init_op(@mutable fixture.writer, @mutable bufs.semantic[..], 120u64, 1u64, 20u64, @ids[..]);
+    let source: [u64; 1] = [1u64];
+    write_simd_op(@mutable fixture.writer, @mutable bufs.semantic[..], 121u64, 2u64, 21u64, 153u8, selector, @source[..]);
+    finish_simd_fixture(bufs, @mutable fixture, 4u64, false)
+}
+
+machine check_half_round_trip(
+    bufs: @mutable EngineTestBufs,
+    lanes: u64,
+    widen: u8,
+    narrow: u8
+)
+    requires lanes > 0u64 && lanes <= 8u64
+    terminates?
+    crashes? Trap
+{
+    mutable fixture: EntryFixture = begin_simd_pair_fixture(bufs, scalar_u16_type(), scalar_f32_type(), lanes, lanes, 5u32);
+    let bits: [u64; 2] = [0x3c00u64, 0xc000u64];
+    write_simd_const_seq(@mutable fixture.writer, @mutable bufs.semantic[..], 100u64, 1u64, scalar_u16_type(), @bits[..]);
+    write_simd_repeated_array_op(@mutable fixture.writer, @mutable bufs.semantic[..], 120u64, 1u64, 20u64, lanes, 1u64, 2u64);
+    let halves: [u64; 1] = [1u64];
+    let singles: [u64; 1] = [2u64];
+    write_simd_op(@mutable fixture.writer, @mutable bufs.semantic[..], 121u64, 2u64, 21u64, 153u8, widen, @halves[..]);
+    write_simd_op(@mutable fixture.writer, @mutable bufs.semantic[..], 122u64, 3u64, 20u64, 153u8, narrow, @singles[..]);
+    require_ok(is_complete_unit(finish_simd_fixture(bufs, @mutable fixture, 4u64, false)));
+    assert_simd_lane_pair(@bufs.vm, 1u64, 0u64, 0x3f800000u64, lanes - 1u64, 0xc0000000u64);
+    assert_simd_lane_pair(@bufs.vm, 2u64, 0u64, 0x3c00u64, lanes - 1u64, 0xc000u64);
 }
 
 machine run_f64x2_reduce_case(

@@ -1,6 +1,5 @@
 use domain_projections.omg;
 use template_subjects.omg;
-use symbol_table_extension.omg;
 use names.omg;
 
 public data Stage02NamesBufs [copy] {
@@ -181,95 +180,6 @@ public machine test_template_subjects_tail_insert_and_last_wins(
     require_true(check_passed);
 }
 
-public machine test_symbol_table_extension_and_machine_child_planning(
-    bufs: @mutable Stage02NamesBufs
-)
-    satisfies Stage02NamesTests::run
-    crashes? Trap
-{
-    let c_unnamed: u8 = |symbol_table_extension|::classify_root_extension_entry(|symbol_table_extension|::ROOT_KIND_CONFORMANCE, false, false);
-    let c_named: u8 = |symbol_table_extension|::classify_root_extension_entry(|symbol_table_extension|::ROOT_KIND_CONFORMANCE, true, false);
-    let m_nested: u8 = |symbol_table_extension|::classify_root_extension_entry(|symbol_table_extension|::ROOT_KIND_MACHINE, false, true);
-    let m_root: u8 = |symbol_table_extension|::classify_root_extension_entry(|symbol_table_extension|::ROOT_KIND_MACHINE, false, false);
-    let other: u8 = |symbol_table_extension|::classify_root_extension_entry(|symbol_table_extension|::ROOT_KIND_OTHER, false, false);
-
-    let nested_plan: |symbol_table_extension|::MachineChildInsertPlan = |symbol_table_extension|::plan_selected_machine_child_insert(true, 42u32, 0u32);
-    let root_plan: |symbol_table_extension|::MachineChildInsertPlan = |symbol_table_extension|::plan_selected_machine_child_insert(false, 0u32, 77u32);
-
-    let check_passed: bool8 = c_unnamed == |symbol_table_extension|::EXT_SKIP_UNNAMED_CONFORMANCE && c_named == |symbol_table_extension|::EXT_INSERT_AND_BIND
-        && m_nested == |symbol_table_extension|::EXT_SKIP_NESTED_MACHINE && m_root == |symbol_table_extension|::EXT_INSERT_AND_BIND && other == |symbol_table_extension|::EXT_INSERT_AND_BIND
-        && nested_plan.needs_symbol_writeback && nested_plan.parent_symbol == 42u32 && !root_plan.needs_symbol_writeback && root_plan.reuse_symbol == 77u32;
-
-    let _bufs_used: u64 = bufs.projections.length;
-    require_true(check_passed);
-}
-
-public machine test_pending_callable_handles_assembly_and_openings(
-    bufs: @mutable Stage02NamesBufs
-)
-    satisfies Stage02NamesTests::run
-    crashes? Trap
-{
-    let valid_flags: [bool8; 5] = [true, false, true, false, false];
-    mutable pending: [u64; 5];
-    let count: u64 = |symbol_table_extension|::collect_pending_runtime_callable_handles(@valid_flags[..], 1u64, @mutable pending[..]);
-
-    let no_asm: [bool8; 3] = [false, false, false];
-    let has_asm: [bool8; 3] = [false, true, false];
-    let prior_openings: [u64; 2] = [111u64, 222u64];
-
-    let duplicate: u8 = |symbol_table_extension|::check_package_opening_binding(@prior_openings[..], 2u64, 222u64, false, 0u32, 10u32);
-    let wrong_owner: u8 = |symbol_table_extension|::check_package_opening_binding(@prior_openings[..], 2u64, 333u64, true, 99u32, 10u32);
-    let keep: u8 = |symbol_table_extension|::check_package_opening_binding(@prior_openings[..], 2u64, 333u64, true, 10u32, 10u32);
-    let fresh: u8 = |symbol_table_extension|::check_package_opening_binding(@prior_openings[..], 2u64, 333u64, false, 0u32, 10u32);
-
-    let check_passed: bool8 = count == 3u64 && pending[0u64] == 1u64 && pending[1u64] == 3u64 && pending[2u64] == 4u64 && !|symbol_table_extension|::state_has_assembly_graph(@no_asm[..])
-        && |symbol_table_extension|::state_has_assembly_graph(@has_asm[..]) && duplicate == |symbol_table_extension|::OPENING_ERR_DUPLICATE && wrong_owner == |symbol_table_extension|::OPENING_ERR_WRONG_OWNER
-        && keep == |symbol_table_extension|::OPENING_KEEP_EXISTING && fresh == |symbol_table_extension|::OPENING_BIND_OR_APPEND;
-
-    let _bufs_used: u64 = bufs.subjects.length;
-    require_true(check_passed);
-}
-
-public machine test_program_symbol_assignment_borrowed_schedule(
-    bufs: @mutable Stage02NamesBufs
-)
-    satisfies Stage02NamesTests::run
-    crashes? Trap
-{
-    let no_openings: |symbol_table_extension|::AssignmentPhaseSchedule = |symbol_table_extension|::plan_program_symbol_assignment(4u64, 4u64);
-    let with_openings: |symbol_table_extension|::AssignmentPhaseSchedule = |symbol_table_extension|::plan_program_symbol_assignment(7u64, 4u64);
-
-    let check_passed: bool8 = !no_openings.needs_package_openings && no_openings.borrowed_batches == 3u8 && no_openings.symbol_table_clones == 0u8
-        && with_openings.needs_package_openings && with_openings.borrowed_batches == 3u8 && with_openings.symbol_table_clones == 0u8;
-
-    let _bufs_used: u64 = bufs.projections.length;
-    require_true(check_passed);
-}
-
-public machine test_assignment_phase_symbol_custody(
-    bufs: @mutable Stage02NamesBufs
-)
-    satisfies Stage02NamesTests::run
-    crashes? Trap
-{
-    let c0: u8 = |symbol_table_extension|::classify_assignment_phase_custody(|symbol_table_extension|::ASSIGN_PHASE_TOP_LEVEL);
-    let c1: u8 = |symbol_table_extension|::classify_assignment_phase_custody(|symbol_table_extension|::ASSIGN_PHASE_PACKAGE_OPENINGS);
-    let c2: u8 = |symbol_table_extension|::classify_assignment_phase_custody(|symbol_table_extension|::ASSIGN_PHASE_CALLABLE_SCOPES);
-    let c3: u8 = |symbol_table_extension|::classify_assignment_phase_custody(|symbol_table_extension|::ASSIGN_PHASE_GENERIC_ORIGINS_AND_TYPES);
-    let c4: u8 = |symbol_table_extension|::classify_assignment_phase_custody(|symbol_table_extension|::ASSIGN_PHASE_DECLARATION_SCOPES);
-    let c5: u8 = |symbol_table_extension|::classify_assignment_phase_custody(|symbol_table_extension|::ASSIGN_PHASE_CALLABLE_OPENINGS);
-    let c6: u8 = |symbol_table_extension|::classify_assignment_phase_custody(|symbol_table_extension|::ASSIGN_PHASE_CLAUSES_AND_SIGNATURES);
-
-    let check_passed: bool8 = c0 == |symbol_table_extension|::ASSIGN_CUSTODY_BORROWED_MUT_TREES && c1 == |symbol_table_extension|::ASSIGN_CUSTODY_IN_PLACE_MUT_SYMBOLS
-        && c2 == |symbol_table_extension|::ASSIGN_CUSTODY_IN_PLACE_MUT_SYMBOLS && c3 == |symbol_table_extension|::ASSIGN_CUSTODY_BORROWED_MUT_TREES
-        && c4 == |symbol_table_extension|::ASSIGN_CUSTODY_IMMUTABLE_PROGRAM && c5 == |symbol_table_extension|::ASSIGN_CUSTODY_IMMUTABLE_PROGRAM
-        && c6 == |symbol_table_extension|::ASSIGN_CUSTODY_BORROWED_MUT_TREES;
-
-    let _bufs_used: u64 = bufs.subjects.length;
-    require_true(check_passed);
-}
-
 public machine test_wired_stage02_names_subpackages(
     bufs: @mutable Stage02NamesBufs
 )
@@ -328,9 +238,6 @@ public machine test_wired_names_direct_and_child_entrypoints(
 {
     let inv_key: |domain_projections|::SymKey = |domain_projections|::sym_key_invalid();
     require_true(!|names|::names_sym_key_is_valid(inv_key));
-    let ext_a: u8 = |names|::names_classify_root_extension_entry(0u8, false, false);
-    let ext_b: u8 = |names|::names_classify_root_extension_entry(0u8, true, true);
-    require_true(ext_a == ext_a && ext_b == ext_b);
     let pool: [u8; 5] = "Alpha";
     let insertion_result: |template_subjects|::TemplateSubjectInsertResult = |names|::names_ts_insert_slice(
         @mutable bufs.subjects[..],

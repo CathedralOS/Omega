@@ -202,7 +202,7 @@ public machine map_overhead_key(
         |text|::bytes_equal(scope, "Product (source)") ->
             match {
                 |text|::bytes_starts_with(stage_name, "advisories:") || |text|::bytes_starts_with(stage_name, "Product/declaration usage:") -> 3,
-                |text|::bytes_starts_with(stage_name, "Product/complete source:") || |text|::bytes_starts_with(stage_name, "provider settlement:") || |text|::bytes_starts_with(stage_name, "Product/native selections:") || |text|::bytes_starts_with(stage_name, "Product/admit policy:") || |text|::bytes_starts_with(stage_name, "Product/retain provider fallback:") || |text|::bytes_starts_with(stage_name, "selection admission:") || |text|::bytes_starts_with(stage_name, "publication / ") ->
+                |text|::bytes_starts_with(stage_name, "Product/complete source:") || |text|::bytes_starts_with(stage_name, "provider settlement:") || |text|::bytes_starts_with(stage_name, "Product/native selections:") || |text|::bytes_starts_with(stage_name, "Product/admit policy:") || |text|::bytes_starts_with(stage_name, "selection admission:") || |text|::bytes_starts_with(stage_name, "publication / ") ->
                     4,
                 _ -> OVERHEAD_STAGE_COUNT
             },
