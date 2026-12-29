@@ -435,7 +435,10 @@ machine emit_negated(
 ) -> u64 {
     let first: u64 = workspace.input.op_count;
     let outcome: u64 = match workspace.input.ops.length < 2 || first >= workspace.input.ops.length - 1 {
-        true -> 0,
+        true -> {
+            workspace.input.exhausted = true;
+            0
+        },
         false -> {
             let value: u64 = next.next_value_id;
             workspace.input.ops[first] = |scalar_body|::ScalarOperation {

@@ -2074,7 +2074,10 @@ public machine append_wave(
         reaches |vmem|::OsPageMemory
     {
         let in_sz: |publish_arena|::InputSizing = |publish_arena|::sizing_for_program(@arena.input.state, program, scale_shift);
-        let in_ready: bool8 = |publish_arena|::ensure_input_arena(@mutable arena.input, @mutable arena.aux, @in_sz);
+        let in_ready: bool8 = |publish_arena|::ensure_input_arena(@mutable arena.input, @mutable arena.aux, @in_sz) && |translation_arenas|::ensure_changed_homes(
+            @mutable stream.arenas,
+            in_sz.splaces
+        );
         let outcome: u8 = match in_ready {
             false -> CANONICAL_PUB_CAPACITY,
             true -> {

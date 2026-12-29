@@ -1,6 +1,7 @@
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use codecs/sections/structure/machine_body_catalog.omg as catalog;
+use codecs/sections/structure/machine_body/body_fields.omg as mb_fields;
 use verification/operation_evidence.omg as evidence;
 use codecs/structural/structural_operation_encode.omg;
 use codecs/values/semantic_prefix.omg as prefix;
@@ -2202,4 +2203,177 @@ public machine test_scalar_and_byte_view_field_stores_bind_projection_obligation
     // Negative twin 2: zero obligation ID on tag 100 fails closed.
     buffer[ob100_off] = 0u8;
     require_error_result(|catalog|::decode_machine_body_prefix(@buffer[..encoded_length], 0u64), |codec|::CODEC_ERR_ZERO_IDENTITY, 0u64);
+}
+
+public machine test_exact_minimum_bounded_counts_accept_tight_rows_and_refuse_truncation()
+    satisfies MachineBodyCatalogTests::run
+    crashes? Trap
+{
+    // 1. CallFormation rows encode in 14 bytes when tail_callee is absent:
+    //    site_tag(1) + site_id(8) + origin(1) + suspend(1) + block(1) +
+    //    suspension_pos(1) + optional_id_absent(1) = 14 bytes.
+    //    In Format 330 columnar machine decoding the machines column has no
+    //    trailing block/op bytes, so 120 rows in 4 + 120 * 14 = 1684 bytes
+    //    must decode cleanly (the old 16-byte bound failed at 113 rows),
+    //    while 1-byte truncation must still fail closed.
+    mutable formations_buf: [u8; 2048];
+    mutable formations_writer: |wire|::WireWriter;
+    let formation_total: u64 = 120u64;
+    |support|::put_len(@mutable formations_writer, @mutable formations_buf[..], formation_total);
+    write_minimal_call_formations(@mutable formations_writer, @mutable formations_buf[..], 0u64, formation_total);
+    let formations_len: u64 = formations_writer.offset;
+    |support|::require_true(formations_len == 4u64 + formation_total * 14u64);
+    mutable formations_reader: |wire|::WireReader;
+    let formations_ok: |wire|::ReadU64Result = |mb_fields|::decode_call_formations(@mutable formations_reader, @formations_buf[..formations_len]);
+    |support|::require_true(formations_ok.status == |codec|::CODEC_OK && formations_ok.value == formation_total && formations_reader.offset == formations_len);
+    mutable formations_trunc: |wire|::WireReader;
+    let formations_bad: |wire|::ReadU64Result = |mb_fields|::decode_call_formations(@mutable formations_trunc, @formations_buf[..formations_len - 1u64]);
+    |support|::require_true(formations_bad.status == |codec|::CODEC_ERR_UNEXPECTED_END);
+
+    // 2. CleanupAction tags 1 and 4 encode in 9 bytes: tag(1) + place_id(8).
+    //    16 rows in 4 + 16 * 9 = 148 bytes must pass skip_cleanup_actions_pub
+    //    (the old 16-byte bound rejected tight spans), while 1-byte truncation
+    //    must still fail closed.
+    mutable cleanup_buf: [u8; 256];
+    mutable cleanup_writer: |wire|::WireWriter;
+    let cleanup_total: u64 = 16u64;
+    |support|::put_len(@mutable cleanup_writer, @mutable cleanup_buf[..], cleanup_total);
+    write_minimal_cleanups(@mutable cleanup_writer, @mutable cleanup_buf[..], 0u64, cleanup_total);
+    let cleanup_len: u64 = cleanup_writer.offset;
+    |support|::require_true(cleanup_len == 4u64 + cleanup_total * 9u64);
+    mutable cleanup_reader: |wire|::WireReader;
+    |support|::require_ok(|catalog|::skip_cleanup_actions_pub(@mutable cleanup_reader, @cleanup_buf[..cleanup_len]));
+    |support|::require_true(cleanup_reader.offset == cleanup_len);
+    mutable cleanup_trunc: |wire|::WireReader;
+    |support|::require_true(|catalog|::skip_cleanup_actions_pub(@mutable cleanup_trunc, @cleanup_buf[..cleanup_len - 1u64]) == |codec|::CODEC_ERR_UNEXPECTED_END);
+
+    // 3. RankTuple entries with unbounded integer kind 5 encode in 9 bytes:
+    //    integer_kind(1) + value_id(8). A 5-wide tuple with zero edges leaves
+    //    5 * 9 + 4 = 49 bytes after width (strictly less than 5 * 10 = 50),
+    //    so decode_ranked_scc must accept the exact 9-byte layout and still
+    //    fail closed when truncated by 1 byte.
+    mutable rank_buf: [u8; 128];
+    mutable rank_writer: |wire|::WireWriter;
+    |support|::put_u8(@mutable rank_writer, @mutable rank_buf[..], 3u8);
+    |support|::put_len(@mutable rank_writer, @mutable rank_buf[..], 1u64);
+    |support|::put_len(@mutable rank_writer, @mutable rank_buf[..], 1u64);
+    |support|::put_id(@mutable rank_writer, @mutable rank_buf[..], 1u64);
+    let tuple_width: u64 = 5u64;
+    |support|::put_len(@mutable rank_writer, @mutable rank_buf[..], tuple_width);
+    write_unbounded_rank_values(@mutable rank_writer, @mutable rank_buf[..], 0u64, tuple_width);
+    |support|::put_len(@mutable rank_writer, @mutable rank_buf[..], 0u64);
+    let rank_len: u64 = rank_writer.offset;
+    |support|::require_true(rank_len == 1u64 + 4u64 + 4u64 + 8u64 + 4u64 + tuple_width * 9u64 + 4u64);
+    mutable rank_reader: |wire|::WireReader;
+    |support|::require_ok(|mb_fields|::decode_ranked_scc(@mutable rank_reader, @rank_buf[..rank_len]));
+    |support|::require_true(rank_reader.offset == rank_len);
+    mutable rank_trunc: |wire|::WireReader;
+    |support|::require_true(|mb_fields|::decode_ranked_scc(@mutable rank_trunc, @rank_buf[..rank_len - 1u64]) == |codec|::CODEC_ERR_UNEXPECTED_END);
+
+    machine write_minimal_call_formations(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        index: u64,
+        total: u64
+    )
+        requires index <= total
+        terminates by total - index
+        crashes? Trap
+    {
+        transition index < total {
+            false -> done(),
+            true -> step(writer, buffer, index, total)
+        }
+
+        machine step(
+            writer: @mutable |wire|::WireWriter,
+            buffer: @mutable [u8],
+            index: u64,
+            total: u64
+        )
+            requires index < total
+            terminates by total - index
+            crashes? Trap
+        {
+            |support|::put_u8(writer, buffer, 0u8);
+            |support|::put_id(writer, buffer, index + 1u64);
+            |support|::put_u8(writer, buffer, 0u8);
+            |support|::put_u8(writer, buffer, 0u8);
+            |support|::put_u8(writer, buffer, 0u8);
+            |support|::put_bool(writer, buffer, false);
+            |support|::put_bool(writer, buffer, false);
+            write_minimal_call_formations(writer, buffer, index + 1u64, total)
+        }
+
+        machine done() {
+        }
+    }
+
+    machine write_minimal_cleanups(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        index: u64,
+        total: u64
+    )
+        requires index <= total
+        terminates by total - index
+        crashes? Trap
+    {
+        transition index < total {
+            false -> done(),
+            true -> step(writer, buffer, index, total)
+        }
+
+        machine step(
+            writer: @mutable |wire|::WireWriter,
+            buffer: @mutable [u8],
+            index: u64,
+            total: u64
+        )
+            requires index < total
+            terminates by total - index
+            crashes? Trap
+        {
+            |support|::put_u8(writer, buffer, 1u8);
+            |support|::put_id(writer, buffer, index + 1u64);
+            write_minimal_cleanups(writer, buffer, index + 1u64, total)
+        }
+
+        machine done() {
+        }
+    }
+
+    machine write_unbounded_rank_values(
+        writer: @mutable |wire|::WireWriter,
+        buffer: @mutable [u8],
+        index: u64,
+        total: u64
+    )
+        requires index <= total
+        terminates by total - index
+        crashes? Trap
+    {
+        transition index < total {
+            false -> done(),
+            true -> step(writer, buffer, index, total)
+        }
+
+        machine step(
+            writer: @mutable |wire|::WireWriter,
+            buffer: @mutable [u8],
+            index: u64,
+            total: u64
+        )
+            requires index < total
+            terminates by total - index
+            crashes? Trap
+        {
+            |support|::put_u8(writer, buffer, 5u8);
+            |support|::put_id(writer, buffer, index + 1u64);
+            write_unbounded_rank_values(writer, buffer, index + 1u64, total)
+        }
+
+        machine done() {
+        }
+    }
 }

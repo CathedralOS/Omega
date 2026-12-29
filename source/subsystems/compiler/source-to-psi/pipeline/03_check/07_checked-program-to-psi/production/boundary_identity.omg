@@ -702,7 +702,10 @@ public machine encode_toolchain_callable_with_result(
     {
         let outcome: bool8 = match {
             count == 0 -> true,
-            first >= input.boundary_parameter_types.length -> false,
+            first >= input.boundary_parameter_types.length -> {
+                input.exhausted = true;
+                false
+            },
             _ -> {
                 input.boundary_parameter_types[first] = |codec|::boundary_span(start, size);
                 formals(input, first + 1, count - 1, start, size)
@@ -825,7 +828,10 @@ public machine encode_toolchain_callable_with_structural_result(
     {
         let outcome: bool8 = match {
             count == 0 -> true,
-            first >= input.boundary_parameter_types.length -> false,
+            first >= input.boundary_parameter_types.length -> {
+                input.exhausted = true;
+                false
+            },
             _ -> {
                 input.boundary_parameter_types[first] = |codec|::boundary_span(start, size);
                 structural_formals(input, first + 1, count - 1, start, size)

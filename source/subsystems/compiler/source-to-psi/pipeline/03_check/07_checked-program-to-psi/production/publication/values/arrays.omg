@@ -29,7 +29,10 @@ machine emit_byte_array(
     let first: u64 = input.struct_id_count;
     let target: u64 = input.op_count;
     let outcome: ByteArrayEmission = match {
-        first > input.struct_ids.length || bytes.length > input.struct_ids.length - first -> ByteArrayEmission { .. },
+        first > input.struct_ids.length || bytes.length > input.struct_ids.length - first -> {
+            input.exhausted = true;
+            ByteArrayEmission { .. }
+        },
         !append_bytes(bytes, 0, state, input, constants, target) -> ByteArrayEmission { .. },
         _ -> {
             let added: u64 = input.op_count -| target;
@@ -54,7 +57,10 @@ machine emit_byte_array(
         let argument_value: u64 = output.struct_id_count;
         let outcome: bool8 = match {
             index == data_bytes.length -> true,
-            operation >= output.ops.length || argument_value >= output.struct_ids.length -> false,
+            operation >= output.ops.length || argument_value >= output.struct_ids.length -> {
+                output.exhausted = true;
+                false
+            },
             _ -> {
                 let byte: u64 = data_bytes[index] as u64;
                 match byte < constants.length {

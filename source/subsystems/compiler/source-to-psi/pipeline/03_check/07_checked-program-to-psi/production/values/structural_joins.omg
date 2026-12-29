@@ -285,7 +285,10 @@ public machine argument(
     let output_slot: u64 = input.blocks.count;
     let outcome: bool8 = match {
         source == 0 || source > program.insts.length || source > places.length || target == 0 || target > program.blocks.length -> false,
-        argument_value >= input.struct_args.length || ext >= input.block_exts.length || output_slot >= input.blocks.rows.length -> false,
+        argument_value >= input.struct_args.length || ext >= input.block_exts.length || output_slot >= input.blocks.rows.length -> {
+            input.exhausted = true;
+            false
+        },
         _ -> {
             let value: |projection|::Place = places[source - 1];
             let destination: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, target -1);
@@ -379,7 +382,10 @@ public machine finish(
     };
     let outcome: bool8 = match {
         first > program.blocks.length || count > program.blocks.length - first -> false,
-        output > input.blocks.rows.length || emitted_count > input.blocks.rows.length - output -> false,
+        output > input.blocks.rows.length || emitted_count > input.blocks.rows.length - output -> {
+            input.exhausted = true;
+            false
+        },
         !index_extensions(input, output, flow) -> false,
         !arrivals(typed, program, places, |dynamic_buffer|::as_mut_slice::<|cleanup|::BlockState>(@mutable flow.blocks), first, count, count) -> false,
         _ -> visit(program, first, count, output, layout, places, input, |dynamic_buffer|::as_slice::<|cleanup|::BlockState>(@flow.blocks), 0)
@@ -436,8 +442,11 @@ machine attach(
     };
     let outcome: bool8 = match {
         place.storage == 0 || place.storage > input.structural_type_count || place.storage > input.structural_types.length -> false,
-        entry_position >= input.structural_params.length || entry_position > 4294967295u64 || ext >= input.block_exts.length || block_id >= input.blocks.rows.length || block_id > 4294967295u64 ->
-            false,
+        entry_position > 4294967295u64 || block_id > 4294967295u64 -> false,
+        entry_position >= input.structural_params.length || ext >= input.block_exts.length || block_id >= input.blocks.rows.length -> {
+            input.exhausted = true;
+            false
+        },
         _ -> {
             match ext == count {
                 true -> {

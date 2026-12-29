@@ -1,4 +1,10 @@
 use production/boundary_identity.omg as boundary_id;
+use production/publication/values/arrays.omg as pub_arrays;
+use production/publication/structure/block_state.omg as pub_block_state;
+use production/values/field_projection.omg as pub_projection;
+use production/values/returned_borrow.omg as pub_ret_borrow;
+use cleanup.omg as pub_cleanup;
+use publish_arena.omg as pub_arena;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {checked_program}/checked_program_verdict.omg as checked_wave;
@@ -3669,4 +3675,128 @@ public machine test_stage07_wave2_raw_requires_alternative_and_param_field_bound
             |publisher|::release_arena(move arena);
         }
     };
+}
+
+public trait Stage07WriteCapacityTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine test_stage07_write_capacity_sets_exhausted_and_preserves_invalid_operand()
+    satisfies Stage07WriteCapacityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    check_emitters(@mutable arena);
+    |publisher|::release_arena(move arena);
+
+    // 6. sizing_for_program accounts for program.literal_count in struct_ids.
+    match |lowered|::lowered_program_create() {
+        |lowered|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+            mutable fake_program: |lowered|::LoweredProgram = move created_prog;
+            mutable state_zero: |pub_arena|::InputScalarState;
+            fake_program.literal_count = 12000u64;
+            let sized: |pub_arena|::InputSizing = |pub_arena|::sizing_for_program(@state_zero, @fake_program, 0u64);
+            require_ok(sized.struct_ids >= 12000u64);
+            |lowered|::lowered_program_release(move fake_program);
+        }
+    };
+
+    machine check_emitters(
+        arena: @mutable |publisher|::CanonicalPublishArena
+    )
+        crashes? Trap
+    {
+        mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(arena);
+        let sample_bytes: [u8; 8] = [65u8, 66u8, 67u8, 68u8, 69u8, 70u8, 71u8, 72u8];
+        let state: |pub_block_state|::MachineBlockState = |pub_block_state|::MachineBlockState { next_op_id: 1u64, next_value_id: 1u64, .. };
+
+        // 1. Positive twin: emit_byte_array overflowing struct_ids sets exhausted
+        //    so refusal_status maps CANONICAL_PUB_INVALID_OPERAND -> CANONICAL_PUB_CAPACITY.
+        mutable tiny_struct_ids: [u64; 4];
+        mutable constants: [u64; 256];
+        ws.input.struct_ids = @mutable tiny_struct_ids[..];
+        ws.input.struct_id_count = 0u64;
+        ws.input.exhausted = false;
+        let overflow_ids: |pub_arrays|::ByteArrayEmission = |pub_arrays|::emit_byte_array(
+            @sample_bytes[..],
+            1u64,
+            state,
+            @mutable ws.input,
+            @mutable constants[..]
+        );
+        require_ok(overflow_ids.place == 0u64 && ws.input.exhausted);
+        require_ok(|publisher|::refusal_status(|publisher|::CANONICAL_PUB_INVALID_OPERAND, ws.input.exhausted) == |publisher|::CANONICAL_PUB_CAPACITY);
+
+        // 2. Positive twin: emit_byte_array overflowing ops (with ample struct_ids)
+        //    also sets exhausted = true.
+        mutable ample_struct_ids: [u64; 16];
+        mutable tiny_ops: [|scalar_body|::ScalarOperation; 2];
+        mutable fresh_constants: [u64; 256];
+        ws.input.struct_ids = @mutable ample_struct_ids[..];
+        ws.input.struct_id_count = 0u64;
+        ws.input.ops = @mutable tiny_ops[..];
+        ws.input.op_count = 0u64;
+        ws.input.exhausted = false;
+        let overflow_ops: |pub_arrays|::ByteArrayEmission = |pub_arrays|::emit_byte_array(
+            @sample_bytes[..],
+            1u64,
+            state,
+            @mutable ws.input,
+            @mutable fresh_constants[..]
+        );
+        require_ok(overflow_ops.place == 0u64 && ws.input.exhausted);
+
+        // 3. Positive + negative twin for returned_borrow::project:
+        //    zero place (invalid operand) keeps exhausted == false,
+        //    while full path_segs sets exhausted == true.
+        mutable tiny_segs: [|codec|::PublishedPathSeg; 1];
+        ws.input.path_segs = @mutable tiny_segs[..];
+        ws.input.path_seg_count = 0u64;
+        ws.input.exhausted = false;
+        let bad_place: |pub_projection|::Place = |pub_ret_borrow|::project(@mutable ws.input, 0u64, 1u64, |decl_tags|::ACCESS_SHARED_BORROW);
+        require_ok(bad_place.id == 0u64 && !ws.input.exhausted);
+        require_ok(|publisher|::refusal_status(|publisher|::CANONICAL_PUB_INVALID_OPERAND, ws.input.exhausted) == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+        ws.input.path_seg_count = 1u64;
+        let full_segs: |pub_projection|::Place = |pub_ret_borrow|::project(@mutable ws.input, 1u64, 1u64, |decl_tags|::ACCESS_SHARED_BORROW);
+        require_ok(full_segs.id == 0u64 && ws.input.exhausted);
+
+        // 4. Positive + negative twin for cleanup::append_retire_home:
+        //    zero place keeps exhausted == false, while full cleanup_actions
+        //    sets exhausted == true.
+        mutable tiny_cleanups: [|codec|::PublishedCleanupAction; 1];
+        ws.input.cleanup_actions = @mutable tiny_cleanups[..];
+        ws.input.cleanup_action_count = 0u64;
+        ws.input.exhausted = false;
+        require_ok(!|pub_cleanup|::append_retire_home(@mutable ws.input, 0u64) && !ws.input.exhausted);
+        ws.input.cleanup_action_count = 1u64;
+        require_ok(!|pub_cleanup|::append_retire_home(@mutable ws.input, 1u64) && ws.input.exhausted);
+
+        // 5. Positive + negative twin for index_evidence::measured_operand:
+        //    out-of-range argument keeps exhausted == false, while full
+        //    struct_args on checked-index copy sets exhausted == true.
+        mutable one_arg: [|codec|::PublishedStructArg; 1];
+        mutable one_seg: [|codec|::PublishedPathSeg; 2];
+        one_seg[0] = |codec|::PublishedPathSeg { tag: |decl_tags|::SEG_RUNTIME_INDEX, checked_index: 1u32, .. };
+        one_arg[0] = |codec|::PublishedStructArg {
+            place_id: 1u64,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            first_seg: 0u32,
+            seg_count: 1u32
+        };
+        ws.input.struct_args = @mutable one_arg[..];
+        ws.input.struct_arg_count = 1u64;
+        ws.input.path_segs = @mutable one_seg[..];
+        ws.input.path_seg_count = 1u64;
+        ws.input.index_proof_count = 1u64;
+        ws.input.index_use_count = 0u64;
+        ws.input.exhausted = false;
+        require_ok(|index_evidence|::measured_operand(@mutable ws.input, 99u64) == 1u64 && !ws.input.exhausted);
+        require_ok(|index_evidence|::measured_operand(@mutable ws.input, 0u64) == 1u64 && ws.input.exhausted);
+    }
 }

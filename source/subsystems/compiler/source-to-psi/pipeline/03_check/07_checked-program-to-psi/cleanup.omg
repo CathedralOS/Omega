@@ -763,9 +763,13 @@ machine append_ext_discard(
                 current_first > tail || current_count > tail - current_first -> false,
                 cleanup_range_contains(@input.cleanup_actions[..], current_first, current_first + current_count, place) -> false,
                 current_count == 0u64 -> {
-                    match tail < input.cleanup_actions.length && tail <= 4294967295u64 {
-                        false -> false,
-                        true -> {
+                    match {
+                        tail > 4294967295u64 -> false,
+                        tail >= input.cleanup_actions.length -> {
+                            input.exhausted = true;
+                            false
+                        },
+                        _ -> {
                             input.cleanup_actions[tail] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
                             input.cleanup_action_count = tail + 1u64;
                             input.block_exts[ext_index].has_cleanup_override = true;
@@ -784,9 +788,13 @@ machine append_ext_discard(
                     }
                 },
                 current_first + current_count == tail -> {
-                    match tail < input.cleanup_actions.length && current_count < 4294967295u64 {
-                        false -> false,
-                        true -> {
+                    match {
+                        current_count >= 4294967295u64 -> false,
+                        tail >= input.cleanup_actions.length -> {
+                            input.exhausted = true;
+                            false
+                        },
+                        _ -> {
                             input.cleanup_actions[tail] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
                             input.cleanup_action_count = tail + 1u64;
                             input.block_exts[ext_index].has_cleanup_override = true;
@@ -803,10 +811,14 @@ machine append_ext_discard(
                     }
                 },
                 _ -> {
-                    match current_first <= input.cleanup_actions.length && current_count <= input.cleanup_actions.length - current_first && tail <= input.cleanup_actions.length
-                            && current_count < input.cleanup_actions.length - tail && tail <= 4294967295u64 && current_count < 4294967295u64 {
-                        false -> false,
-                        true -> {
+                    match {
+                        current_first > input.cleanup_actions.length || current_count > input.cleanup_actions.length - current_first || tail > input.cleanup_actions.length || tail > 4294967295u64 || current_count >= 4294967295u64 ->
+                            false,
+                        current_count >= input.cleanup_actions.length - tail -> {
+                            input.exhausted = true;
+                            false
+                        },
+                        _ -> {
                             _ = copy_cleanup_slice(@mutable input.cleanup_actions[..], current_first, tail, 0u64, current_count);
                             input.cleanup_actions[tail + current_count] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
                             input.cleanup_action_count = tail + current_count + 1u64;
@@ -850,9 +862,13 @@ machine append_edge_discard(
                 false -> {
                     let ext_slot: u64 = input.block_ext_count;
                     let cleanup_slot: u64 = input.cleanup_action_count;
-                    match ext_slot < input.block_exts.length && cleanup_slot < input.cleanup_actions.length && cleanup_slot <= 4294967295u64 {
-                        false -> false,
-                        true -> {
+                    match {
+                        cleanup_slot > 4294967295u64 -> false,
+                        ext_slot >= input.block_exts.length || cleanup_slot >= input.cleanup_actions.length -> {
+                            input.exhausted = true;
+                            false
+                        },
+                        _ -> {
                             input.cleanup_actions[cleanup_slot] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
                             input.cleanup_action_count = cleanup_slot + 1u64;
                             input.block_exts[ext_slot] = |codec|::PublishedBlockExt {
@@ -912,13 +928,18 @@ machine append_projected_edge_cleanup(
                     match {
                         input.block_exts[ext_index].term_kind != 0u8 -> false,
                         current_count == 0u64 || current_first + current_count == tail -> true,
-                        current_first <= input.cleanup_actions.length && current_count <= input.cleanup_actions.length - current_first && tail <= input.cleanup_actions.length && current_count <= input.cleanup_actions.length - tail && tail <= 4294967295u64 && current_count <= 4294967295u64 - tail -> {
+                        current_first > input.cleanup_actions.length || current_count > input.cleanup_actions.length - current_first || tail > input.cleanup_actions.length || tail > 4294967295u64 || current_count > 4294967295u64 - tail ->
+                            false,
+                        current_count > input.cleanup_actions.length - tail -> {
+                            input.exhausted = true;
+                            false
+                        },
+                        _ -> {
                             _ = copy_cleanup_slice(@mutable input.cleanup_actions[..], current_first, tail, 0u64, current_count);
                             input.cleanup_action_count = tail + current_count;
                             input.block_exts[ext_index].first_cleanup = tail as u32;
                             true
-                        },
-                        _ -> false
+                        }
                     }
                 }
             };
@@ -972,7 +993,10 @@ machine append_projected_edge_cleanup(
                             input.block_ext_count = ext_slot + 1u64;
                             true
                         },
-                        _ -> false
+                        _ -> {
+                            input.exhausted = true;
+                            false
+                        }
                     }
                 }
             }
@@ -2637,7 +2661,10 @@ machine settle_inherited_places(
                     }
                 },
                 place == returned -> settle_inherited_places(input, inherited, places, types, first_arg, returned, for_branch, allow_deferred_linear, index + 1),
-                entry_position >= input.cleanup_actions.length -> false,
+                entry_position >= input.cleanup_actions.length -> {
+                    input.exhausted = true;
+                    false
+                },
                 _ -> {
                     let has_typed_place: bool8 = has_place_entry && places[place_key].structural_type != 0u64;
                     let discard_tag: u8 = place_discard_tag(places, place);
@@ -2691,7 +2718,10 @@ machine write_discards(
                 _ -> attach_discards(input, previous, start)
             }
         },
-        slot >= input.block_exts.length -> false,
+        slot >= input.block_exts.length -> {
+            input.exhausted = true;
+            false
+        },
         _ -> {
             input.block_exts[slot] = |codec|::PublishedBlockExt {
                 block_slot: block_index as u32,
@@ -3098,9 +3128,13 @@ machine discard_root(
         place == 0 || id == 0 || id > input.structural_types.length || id > input.structural_type_count -> false,
         published_structural_type_specification.id != id -> false,
         multiplicity == |tags|::MULTIPLICITY_LINEAR -> {
-            match (!exact_retirable && !allow_deferred_linear) || entry_position >= input.cleanup_actions.length {
-                true -> false,
-                false -> {
+            match {
+                !exact_retirable && !allow_deferred_linear -> false,
+                entry_position >= input.cleanup_actions.length -> {
+                    input.exhausted = true;
+                    false
+                },
+                _ -> {
                     input.cleanup_actions[entry_position] = |codec|::PublishedCleanupAction { tag: 4, place_id: place, .. };
                     input.cleanup_action_count = entry_position + 1;
                     true
@@ -3114,7 +3148,11 @@ machine discard_root(
                 || published_structural_type_specification.shape_tag == |types|::TAG_ATOMIC_CELL;
             match {
                 !tracked_affine_shape -> true,
-                (!exact_discardable && !allow_deferred_linear) || entry_position >= input.cleanup_actions.length -> false,
+                !exact_discardable && !allow_deferred_linear -> false,
+                entry_position >= input.cleanup_actions.length -> {
+                    input.exhausted = true;
+                    false
+                },
                 _ -> {
                     input.cleanup_actions[entry_position] = |codec|::PublishedCleanupAction { tag: 1, place_id: place, .. };
                     input.cleanup_action_count = entry_position + 1;
@@ -3199,9 +3237,13 @@ machine append_retire_home(
     place: u64
 ) -> bool8 {
     let slot: u64 = input.cleanup_action_count;
-    let outcome: bool8 = match place == 0u64 || slot >= input.cleanup_actions.length {
-        true -> false,
-        false -> {
+    let outcome: bool8 = match {
+        place == 0u64 -> false,
+        slot >= input.cleanup_actions.length -> {
+            input.exhausted = true;
+            false
+        },
+        _ -> {
             input.cleanup_actions[slot] = |codec|::PublishedCleanupAction { tag: 4u8, place_id: place, .. };
             input.cleanup_action_count = slot + 1u64;
             true
