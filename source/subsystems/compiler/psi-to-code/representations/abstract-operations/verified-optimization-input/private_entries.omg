@@ -1,6 +1,8 @@
 // Private callback, worker, and installed-interrupt entry roots admitted for a program.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/verified-optimization-input/src/private_entries.rs` 1:1.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public const PE_OK: u8 = 0u8;
 public const PE_ERR_ABSENT_CALLER: u8 = 1u8;
 public const PE_ERR_MISSING_HELPER_DECL: u8 = 2u8;
@@ -56,192 +58,32 @@ public data CallableInvocationRootSlice [copy] {
     entries_len: u64;
 }
 
-machine contains_sorted_u64_loop(
-    array: @[u64],
-    byte_length: u64,
-    target: u64,
-    lo: u64,
-    hi: u64,
-    remaining: u64
-) -> bool8
-    requires byte_length <= array.length && lo <= hi && hi <= byte_length
-    terminates by remaining
-{
-    let outcome: bool8 = match remaining > 0u64 && lo < hi {
-        false -> false,
-        true -> {
-            let midpoint: u64 = lo + ((hi - lo) / 2u64);
-            match midpoint < array.length {
-                false -> false,
-                true -> {
-                    let current: u64 = array[midpoint];
-                    match current == target {
-                        true -> true,
-                        false ->
-                            match current < target {
-                                true -> contains_sorted_u64_loop(array, byte_length, target, midpoint + 1u64, hi, remaining - 1u64),
-                                false -> contains_sorted_u64_loop(array, byte_length, target, lo, midpoint, remaining - 1u64)
-                            }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine u64_sift_down(
-    array: @mutable [u64],
-    heap_length: u64,
-    root_index: u64
-)
-    requires heap_length <= array.length
-    requires root_index < heap_length
-    terminates by heap_length - root_index
-{
-    let tail_count: u64 = heap_length - root_index;
-    match tail_count > root_index + 1u64 {
-        false -> {},
-        true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_length - rem_after_left;
-            let best_child: u64 = match rem_after_left > 1u64 {
-                true -> {
-                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
-                    match array[left_child] < array[right_child] {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                },
-                false -> left_child
-            };
-            match best_child > root_index && heap_length - best_child < heap_length - root_index && array[root_index] < array[best_child] {
-                true -> {
-                    let saved: u64 = array[root_index];
-                    array[root_index] = array[best_child];
-                    array[best_child] = saved;
-                    u64_sift_down(array, heap_length, best_child)
-                },
-                false -> {}
-            }
-        }
-    };
-}
-
-machine u64_build_heap(
-    array: @mutable [u64],
-    byte_length: u64,
-    cursor: u64
-)
-    requires byte_length <= array.length && cursor <= byte_length
-    terminates by cursor
-{
-    match cursor > 0u64 {
-        false -> {},
-        true -> {
-            let parent_index: u64 = cursor - 1u64;
-            u64_sift_down(array, byte_length, parent_index);
-            u64_build_heap(array, byte_length, parent_index)
-        }
-    };
-}
-
-machine u64_drain_heap(
-    array: @mutable [u64],
-    remaining: u64
-)
-    requires remaining <= array.length
-    terminates by remaining
-{
-    match remaining > 1u64 {
-        false -> {},
-        true -> {
-            let last_index: u64 = remaining - 1u64;
-            let top_value: u64 = array[0u64];
-            array[0u64] = array[last_index];
-            array[last_index] = top_value;
-            u64_sift_down(array, last_index, 0u64);
-            u64_drain_heap(array, last_index)
-        }
-    };
-}
-
-machine u64_compact_sorted(
-    array: @mutable [u64],
-    byte_length: u64,
-    read_index: u64,
-    write_length: u64
-) -> u64
-    requires byte_length <= array.length && write_length >= 1u64 && write_length <= read_index && read_index <= byte_length
-    ensures result <= byte_length
-    terminates by byte_length - read_index
-{
-    let outcome: u64 = match read_index < byte_length {
-        false -> write_length,
-        true -> {
-            let current_value: u64 = array[read_index];
-            match array[write_length - 1u64] == current_value {
-                true -> u64_compact_sorted(array, byte_length, read_index + 1u64, write_length),
-                false -> {
-                    array[write_length] = current_value;
-                    u64_compact_sorted(array, byte_length, read_index + 1u64, write_length + 1u64)
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine sort_dedup_u64(
-    array: @mutable [u64],
-    byte_length: u64
-) -> u64
-    requires byte_length <= array.length
-    ensures result <= byte_length
-{
-    let outcome: u64 = match byte_length <= 1u64 {
-        true -> byte_length,
-        false -> {
-            u64_build_heap(array, byte_length, byte_length / 2u64);
-            u64_drain_heap(array, byte_length);
-            u64_compact_sorted(array, byte_length, 1u64, 1u64)
-        }
-    };
-    outcome
-}
-
 machine append_u64_compacting(
     array: @mutable [u64],
     count: @mutable u64,
     value: u64
 ) -> u8 {
-    let total_count: u64 = $count;
-    let outcome: u8 = match total_count > array.length {
+    let used: u64 = $count;
+    let outcome: u8 = match used > array.length {
         true -> PE_ERR_CAPACITY,
-        false ->
-            match total_count < array.length {
+        false -> {
+            let slot: u64 = match used == array.length {
+                true -> |slice_ordering|::sort_and_dedup_u64_prefix(array, used),
+                false -> used
+            };
+            match slot < array.length {
                 true -> {
-                    array[total_count] = value;
-                    $count = total_count + 1u64;
+                    array[slot] = value;
+                    $count = slot + 1u64;
                     PE_OK
                 },
-                false -> {
-                    let compacted: u64 = sort_dedup_u64(array, total_count);
-                    $count = compacted;
-                    match compacted < array.length {
-                        true -> {
-                            array[compacted] = value;
-                            $count = compacted + 1u64;
-                            PE_OK
-                        },
-                        false ->
-                            match contains_sorted_u64_loop(array, compacted, value, 0u64, compacted, compacted) {
-                                true -> PE_OK,
-                                false -> PE_ERR_CAPACITY
-                            }
+                false ->
+                    match |slice_ordering|::binary_search_u64_prefix(array, slot, value) {
+                        true -> PE_OK,
+                        false -> PE_ERR_CAPACITY
                     }
-                }
             }
+        }
     };
     outcome
 }
@@ -373,7 +215,7 @@ public machine select_root_machines(
             match raw_count > out_ids.length {
                 true -> PE_ERR_CAPACITY,
                 false -> {
-                    let count: u64 = sort_dedup_u64(out_ids, raw_count);
+                    let count: u64 = |slice_ordering|::sort_and_dedup_u64_prefix(out_ids, raw_count);
                     $out_count = count;
                     match count > out_ids.length || count > out_indices.length {
                         true -> PE_ERR_CAPACITY,
@@ -816,7 +658,7 @@ machine collect_machine_op_roots_loop(
                                                     match ec > operation_entries_buffer.length {
                                                         true -> PE_ERR_CAPACITY,
                                                         false -> {
-                                                            let sorted_ec: u64 = sort_dedup_u64(operation_entries_buffer, ec);
+                                                            let sorted_ec: u64 = |slice_ordering|::sort_and_dedup_u64_prefix(operation_entries_buffer, ec);
                                                             let f_start: u64 = $output_flat_count;
                                                             let cp_st: u8 = copy_entries_to_flat_loop(
                                                                 operation_entries_buffer,

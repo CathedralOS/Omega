@@ -1,6 +1,8 @@
 // Scalar reads and storage extents used by selected machines and boundaries.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/{scalar_demand.rs,scalar_demand/storage.rs}` 1:1.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public const ACCESS_OWNED: u8 = 0u8;
 public const ACCESS_SHARED_BORROW: u8 = 1u8;
 public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
@@ -201,75 +203,11 @@ public machine call_argument_storage(
     outcome
 }
 
-machine u32_nondecreasing_loop(
-    items: @[u32],
-    index: u64
-) -> bool8
-    requires index >= 1u64 && index <= items.length
-    terminates by items.length - index
-{
-    let outcome: bool8 = match index < items.length {
-        false -> true,
-        true ->
-            match items[index - 1u64] > items[index] {
-                true -> false,
-                false -> u32_nondecreasing_loop(items, index + 1u64)
-            }
-    };
-    outcome
-}
-
-machine u32_is_nondecreasing(
-    items: @[u32]
-) -> bool8 {
-    transition items.length <= 1u64 {
-        true -> true,
-        false -> u32_nondecreasing_loop(items, 1u64)
-    }
-}
-
-machine contains_sorted_u32_loop(
-    items: @[u32],
-    target: u32,
-    lo: u64,
-    hi: u64,
-    remaining: u64
-) -> bool8
-    requires lo <= hi && hi <= items.length
-    terminates by remaining
-{
-    let outcome: bool8 = match remaining > 0u64 && lo < hi {
-        false -> false,
-        true -> {
-            let midpoint: u64 = lo + ((hi - lo) / 2u64);
-            match midpoint >= lo && midpoint < hi {
-                false -> false,
-                true -> {
-                    let current: u32 = items[midpoint];
-                    match current == target {
-                        true -> true,
-                        false ->
-                            match current < target {
-                                true -> contains_sorted_u32_loop(items, target, midpoint + 1u64, hi, remaining - 1u64),
-                                false -> contains_sorted_u32_loop(items, target, lo, midpoint, remaining - 1u64)
-                            }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
 public machine contains_sorted_u32(
     items: @[u32],
     target: u32
 ) -> bool8 {
-    let outcome: bool8 = match u32_is_nondecreasing(items) {
-        false -> false,
-        true -> contains_sorted_u32_loop(items, target, 0u64, items.length, items.length)
-    };
-    outcome
+    |slice_ordering|::u32_prefix_is_nondecreasing(items, items.length) && |slice_ordering|::binary_search_u32_prefix(items, items.length, target)
 }
 
 machine shift_right_u32_loop(
@@ -361,160 +299,6 @@ public machine insert_unique_sorted_u32(
     outcome
 }
 
-machine contains_sorted_u64_loop(
-    items: @[u64],
-    byte_length: u64,
-    target: u64,
-    lo: u64,
-    hi: u64,
-    remaining: u64
-) -> bool8
-    requires byte_length <= items.length && lo <= hi && hi <= byte_length
-    terminates by remaining
-{
-    let outcome: bool8 = match remaining > 0u64 && lo < hi {
-        false -> false,
-        true -> {
-            let midpoint: u64 = lo + ((hi - lo) / 2u64);
-            match midpoint < items.length {
-                false -> false,
-                true -> {
-                    let current: u64 = items[midpoint];
-                    match current == target {
-                        true -> true,
-                        false ->
-                            match current < target {
-                                true -> contains_sorted_u64_loop(items, byte_length, target, midpoint + 1u64, hi, remaining - 1u64),
-                                false -> contains_sorted_u64_loop(items, byte_length, target, lo, midpoint, remaining - 1u64)
-                            }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine u32_sift_down(
-    values: @mutable [u32],
-    heap_size: u64,
-    root_index: u64
-)
-    requires heap_size <= values.length
-    requires root_index < heap_size
-    terminates by heap_size - root_index
-{
-    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    match root_index < remaining_after_root {
-        false -> {},
-        true -> {
-            let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_size - tail_count;
-            let largest_child: u64 = match tail_count > 1u64 {
-                false -> left_child,
-                true -> {
-                    let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match values[left_child] < values[right_child] {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                }
-            };
-            match heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
-                false -> {},
-                true -> {
-                    let saved_value: u32 = values[root_index];
-                    values[root_index] = values[largest_child];
-                    values[largest_child] = saved_value;
-                    u32_sift_down(values, heap_size, largest_child)
-                }
-            }
-        }
-    };
-}
-
-machine u32_build_heap(
-    values: @mutable [u32],
-    value_count: u64,
-    cursor: u64
-)
-    requires value_count <= values.length && cursor <= value_count
-    terminates by cursor
-{
-    match cursor > 0u64 {
-        false -> {},
-        true -> {
-            let parent_index: u64 = cursor - 1u64;
-            u32_sift_down(values, value_count, parent_index);
-            u32_build_heap(values, value_count, parent_index)
-        }
-    };
-}
-
-machine u32_drain_heap(
-    values: @mutable [u32],
-    heap_size: u64
-)
-    requires heap_size <= values.length
-    terminates by heap_size
-{
-    match heap_size > 1u64 {
-        false -> {},
-        true -> {
-            let last_index: u64 = heap_size - 1u64;
-            let top_value: u32 = values[0u64];
-            values[0u64] = values[last_index];
-            values[last_index] = top_value;
-            u32_sift_down(values, last_index, 0u64);
-            u32_drain_heap(values, last_index)
-        }
-    };
-}
-
-machine u32_compact_sorted(
-    buffer: @mutable [u32],
-    byte_length: u64,
-    read_index: u64,
-    write_length: u64
-) -> u64
-    requires byte_length <= buffer.length && write_length >= 1u64 && write_length <= read_index && read_index <= byte_length
-    ensures result <= byte_length
-    terminates by byte_length - read_index
-{
-    let outcome: u64 = match read_index < byte_length {
-        false -> write_length,
-        true -> {
-            let current_value: u32 = buffer[read_index];
-            match buffer[write_length - 1u64] == current_value {
-                true -> u32_compact_sorted(buffer, byte_length, read_index + 1u64, write_length),
-                false -> {
-                    buffer[write_length] = current_value;
-                    u32_compact_sorted(buffer, byte_length, read_index + 1u64, write_length + 1u64)
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine sort_dedup_u32(
-    buffer: @mutable [u32],
-    byte_length: u64
-) -> u64
-    requires byte_length <= buffer.length
-    ensures result <= byte_length
-{
-    let outcome: u64 = match byte_length <= 1u64 {
-        true -> byte_length,
-        false -> {
-            u32_build_heap(buffer, byte_length, byte_length / 2u64);
-            u32_drain_heap(buffer, byte_length);
-            u32_compact_sorted(buffer, byte_length, 1u64, 1u64)
-        }
-    };
-    outcome
-}
-
 machine append_u32_compacting(
     buffer: @mutable [u32],
     count: u64,
@@ -523,145 +307,20 @@ machine append_u32_compacting(
     requires count <= buffer.length
     ensures result.count <= buffer.length
 {
-    let outcome: DemandCountOutcome = match count < buffer.length {
+    let slot: u64 = match count == buffer.length {
+        true -> |slice_ordering|::sort_and_dedup_u32_prefix(buffer, count),
+        false -> count
+    };
+    let outcome: DemandCountOutcome = match slot < buffer.length {
         true -> {
-            buffer[count] = value;
-            DemandCountOutcome { status: DEMAND_OK, count: count + 1u64 }
+            buffer[slot] = value;
+            DemandCountOutcome { status: DEMAND_OK, count: slot + 1u64 }
         },
-        false -> {
-            let compacted: u64 = sort_dedup_u32(buffer, count);
-            match compacted < buffer.length {
-                true -> {
-                    buffer[compacted] = value;
-                    DemandCountOutcome { status: DEMAND_OK, count: compacted + 1u64 }
-                },
-                false ->
-                    match contains_sorted_u32_loop(buffer, value, 0u64, compacted, compacted) {
-                        true -> DemandCountOutcome { status: DEMAND_OK, count: compacted },
-                        false -> DemandCountOutcome { status: DEMAND_ERR_CAPACITY, count: compacted }
-                    }
+        false ->
+            match |slice_ordering|::binary_search_u32_prefix(buffer, slot, value) {
+                true -> DemandCountOutcome { status: DEMAND_OK, count: slot },
+                false -> DemandCountOutcome { status: DEMAND_ERR_CAPACITY, count: slot }
             }
-        }
-    };
-    outcome
-}
-
-machine u64_sift_down(
-    values: @mutable [u64],
-    heap_size: u64,
-    root_index: u64
-)
-    requires heap_size <= values.length
-    requires root_index < heap_size
-    terminates by heap_size - root_index
-{
-    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    match root_index < remaining_after_root {
-        false -> {},
-        true -> {
-            let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_size - tail_count;
-            let largest_child: u64 = match tail_count > 1u64 {
-                false -> left_child,
-                true -> {
-                    let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match values[left_child] < values[right_child] {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                }
-            };
-            match heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
-                false -> {},
-                true -> {
-                    let saved_value: u64 = values[root_index];
-                    values[root_index] = values[largest_child];
-                    values[largest_child] = saved_value;
-                    u64_sift_down(values, heap_size, largest_child)
-                }
-            }
-        }
-    };
-}
-
-machine u64_build_heap(
-    values: @mutable [u64],
-    value_count: u64,
-    cursor: u64
-)
-    requires value_count <= values.length && cursor <= value_count
-    terminates by cursor
-{
-    match cursor > 0u64 {
-        false -> {},
-        true -> {
-            let parent_index: u64 = cursor - 1u64;
-            u64_sift_down(values, value_count, parent_index);
-            u64_build_heap(values, value_count, parent_index)
-        }
-    };
-}
-
-machine u64_drain_heap(
-    values: @mutable [u64],
-    heap_size: u64
-)
-    requires heap_size <= values.length
-    terminates by heap_size
-{
-    match heap_size > 1u64 {
-        false -> {},
-        true -> {
-            let last_index: u64 = heap_size - 1u64;
-            let top_value: u64 = values[0u64];
-            values[0u64] = values[last_index];
-            values[last_index] = top_value;
-            u64_sift_down(values, last_index, 0u64);
-            u64_drain_heap(values, last_index)
-        }
-    };
-}
-
-machine u64_compact_sorted(
-    buffer: @mutable [u64],
-    byte_length: u64,
-    read_index: u64,
-    write_length: u64
-) -> u64
-    requires byte_length <= buffer.length && write_length >= 1u64 && write_length <= read_index && read_index <= byte_length
-    ensures result <= byte_length
-    terminates by byte_length - read_index
-{
-    let outcome: u64 = match read_index < byte_length {
-        false -> write_length,
-        true -> {
-            let current_value: u64 = buffer[read_index];
-            match buffer[write_length - 1u64] == current_value {
-                true -> u64_compact_sorted(buffer, byte_length, read_index + 1u64, write_length),
-                false -> {
-                    buffer[write_length] = current_value;
-                    u64_compact_sorted(buffer, byte_length, read_index + 1u64, write_length + 1u64)
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine sort_dedup_u64(
-    buffer: @mutable [u64],
-    byte_length: u64
-) -> u64
-    requires byte_length <= buffer.length
-    ensures result <= byte_length
-{
-    let outcome: u64 = match byte_length <= 1u64 {
-        true -> byte_length,
-        false -> {
-            u64_build_heap(buffer, byte_length, byte_length / 2u64);
-            u64_drain_heap(buffer, byte_length);
-            u64_compact_sorted(buffer, byte_length, 1u64, 1u64)
-        }
     };
     outcome
 }
@@ -674,25 +333,20 @@ machine append_u64_compacting(
     requires count <= buffer.length
     ensures result.count <= buffer.length
 {
-    let outcome: DemandCountOutcome = match count < buffer.length {
+    let slot: u64 = match count == buffer.length {
+        true -> |slice_ordering|::sort_and_dedup_u64_prefix(buffer, count),
+        false -> count
+    };
+    let outcome: DemandCountOutcome = match slot < buffer.length {
         true -> {
-            buffer[count] = value;
-            DemandCountOutcome { status: DEMAND_OK, count: count + 1u64 }
+            buffer[slot] = value;
+            DemandCountOutcome { status: DEMAND_OK, count: slot + 1u64 }
         },
-        false -> {
-            let compacted: u64 = sort_dedup_u64(buffer, count);
-            match compacted < buffer.length {
-                true -> {
-                    buffer[compacted] = value;
-                    DemandCountOutcome { status: DEMAND_OK, count: compacted + 1u64 }
-                },
-                false ->
-                    match contains_sorted_u64_loop(buffer, compacted, value, 0u64, compacted, compacted) {
-                        true -> DemandCountOutcome { status: DEMAND_OK, count: compacted },
-                        false -> DemandCountOutcome { status: DEMAND_ERR_CAPACITY, count: compacted }
-                    }
+        false ->
+            match |slice_ordering|::binary_search_u64_prefix(buffer, slot, value) {
+                true -> DemandCountOutcome { status: DEMAND_OK, count: slot },
+                false -> DemandCountOutcome { status: DEMAND_ERR_CAPACITY, count: slot }
             }
-        }
     };
     outcome
 }
@@ -738,7 +392,7 @@ public machine collect_borrowed_slice_places(
         false -> collected,
         true -> DemandCountOutcome {
                 status: DEMAND_OK,
-                count: sort_dedup_u32(out_places, collected.count)
+                count: |slice_ordering|::sort_and_dedup_u32_prefix(out_places, collected.count)
             }
     };
     outcome
@@ -840,7 +494,7 @@ machine scope_contains_machine(
 ) -> bool8 {
     transition has_scope {
         false -> true,
-        true -> contains_sorted_u32(emitted_machines, machine_id)
+        true -> |slice_ordering|::binary_search_u32_prefix(emitted_machines, emitted_machines.length, machine_id)
     }
 }
 
@@ -937,7 +591,7 @@ public machine collect_scalar_application_demand(
     catalog_rows: @[CatalogConditionRow],
     out_apps: @mutable [u64]
 ) -> DemandCountOutcome {
-    let outcome: DemandCountOutcome = match has_scope && !u32_is_nondecreasing(emitted_machines) {
+    let outcome: DemandCountOutcome = match has_scope && !|slice_ordering|::u32_prefix_is_nondecreasing(emitted_machines, emitted_machines.length) {
         true -> DemandCountOutcome { status: DEMAND_ERR_UNSORTED_SCOPE, count: 0u64 },
         false -> {
             let second_value: DemandCountOutcome = collect_extents_loop(extent_apps, 0u64, out_apps, 0u64);
@@ -951,7 +605,10 @@ public machine collect_scalar_application_demand(
                             let r3: DemandCountOutcome = collect_catalog_loop(emitted_machines, has_scope, catalog_rows, 0u64, out_apps, r2.count);
                             match r3.status == DEMAND_OK {
                                 false -> r3,
-                                true -> DemandCountOutcome { status: DEMAND_OK, count: sort_dedup_u64(out_apps, r3.count) }
+                                true -> DemandCountOutcome {
+                                        status: DEMAND_OK,
+                                        count: |slice_ordering|::sort_and_dedup_u64_prefix(out_apps, r3.count)
+                                    }
                             }
                         }
                     }
