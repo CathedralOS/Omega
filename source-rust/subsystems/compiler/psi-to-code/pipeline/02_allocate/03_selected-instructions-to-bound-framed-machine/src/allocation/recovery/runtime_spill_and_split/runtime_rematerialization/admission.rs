@@ -689,13 +689,36 @@ fn admit_inner<'source>(
     // Non-constant rematerialization retains `defined_instruction` and clones
     // `defined_instruction.provenance` onto each regenerated copy when
     // `initializer.is_none()`; refuse before scanning all blocks if that would
-    // duplicate `WorkSettlement` entries or obligations.
-    if !is_pure_constant
-        && initializer.is_none()
-        && (!defined_instruction.provenance.work.is_empty()
-            || defined_instruction.provenance.has_any_obligations())
-    {
-        return Err(RuntimeRematerializationError::UnsupportedValue);
+    // duplicate `WorkSettlement` entries or obligations, or duplicate a unique
+    // `NormalizedForeignCall` scalar-home producer (`scalar_observation_producer`).
+    if !is_pure_constant && initializer.is_none() {
+        if !defined_instruction.provenance.work.is_empty()
+            || defined_instruction.provenance.has_any_obligations()
+        {
+            return Err(RuntimeRematerializationError::UnsupportedValue);
+        }
+        if !function.normalized_foreign_calls.is_empty()
+            && !defined_instruction.provenance.operations.is_empty()
+            && let Lineage::Value(source_value) = lineage
+        {
+            let duplicates_foreign_scalar_home =
+                function.normalized_foreign_calls.iter().any(|record| {
+                    record.call.scalar_arguments.iter().any(|argument| {
+                        matches!(
+                            argument.source,
+                            target_vocabulary::TargetUnitScalarArgumentSource::Home(home)
+                                if home.source_value == source_value
+                                    && defined_instruction
+                                        .provenance
+                                        .operations
+                                        .contains(&home.defining_operation)
+                        )
+                    })
+                });
+            if duplicates_foreign_scalar_home {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            }
+        }
     }
     let track_positions = clobbers_live_units;
     let mut use_positions: Vec<BlockUsePositions> = Vec::new();

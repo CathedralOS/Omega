@@ -7374,4 +7374,216 @@ fn check_loop_state(local: bool) {
     assert!(traffic[0] >= 3 && traffic[2] >= 3, "{traffic:?}");
 }
 
+#[test]
+fn non_constant_rematerialization_refuses_foreign_scalar_home_producer_and_admits_non_foreign() {
+    use selected_instructions::calls::normalized_foreign::{
+        ForeignCallTransport, ScalarArgumentTransport,
+    };
+    use semantic_vocabulary::BoundaryMachineId;
+    use target_vocabulary::{
+        NativeBindingExecution, NormalizedForeignCallBinding, NormalizedForeignCallMechanism,
+        TargetBoundaryResult, TargetUnitScalarArgumentSource, TargetUnitScalarCallArgument,
+        TargetUnitScalarHomeRequirement,
+    };
+
+    let target = target::TargetProfile::LinuxArm64;
+    let fixture = SpillFixture::for_target(target.native_target());
+    let f64_ty = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+    let f64_class = fixture
+        .environment
+        .constraint(fixture.keys.float64_to_bits.unwrap())
+        .unwrap()
+        .operands[0]
+        .class;
+    let gpr_class = fixture
+        .environment
+        .constraint(fixture.keys.float64_to_bits.unwrap())
+        .unwrap()
+        .operands[1]
+        .class;
+    let home_operation = OperationId::new(125).unwrap();
+    let home_value = vid(141);
+    let shape = calling_conventions::ValueShape::float(8);
+    let call_plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+        calling_conventions::CallingPolicy::native_for_target(target.native_target()),
+        &calling_conventions::CallSignature {
+            parameters: vec![shape],
+            result: None,
+        },
+    )
+    .unwrap()
+    .plan()
+    .clone();
+    let locator = target::normalize_foreign_locator(
+        target::ForeignLocatorCandidate::ElfVersioned {
+            object: b"libc.so.6".to_vec(),
+            symbol: b"take_f64".to_vec(),
+            version: b"GLIBC_2.17".to_vec(),
+        },
+        target,
+    )
+    .unwrap();
+
+    // v0 (float64) -> Float64ToBits -> v1 (gpr64, InstructionResult { instruction: 1, source_value: 141 })
+    // with provenance.operations = [OperationId(125)], read by an unrelated instruction (v2 = CopyI64(v1)).
+    let mut body = Body::new(&fixture.environment);
+    let mat_f64 = body.push(
+        SelectedInstructionKind::MaterializeScalarFloatImmediate {
+            format: IeeeFloatFormat::Binary64,
+            bits: 1.5_f64.to_bits(),
+        },
+        fixture.keys.materialize_scalar_float_immediate.unwrap(),
+        &[0],
+    );
+    let to_bits = body.push(
+        SelectedInstructionKind::Float64ToBits,
+        fixture.keys.float64_to_bits.unwrap(),
+        &[0, 1],
+    );
+    // Intervene an instruction so `consumer` is not immediately adjacent to `to_bits`
+    // (runtime rematerialization rejects adjacent-use no-ops via `body_use`).
+    body.push(
+        SelectedInstructionKind::CompareI64Zero,
+        fixture.keys.compare_i64_zero,
+        &[1],
+    );
+    let consumer = body.push(
+        SelectedInstructionKind::CopyI64,
+        fixture.keys.copy_i64,
+        &[1, 2],
+    );
+    // Keep v0 live past `consumer` so `read_at_or_after` admits CheapSingleAlu rematerialization.
+    let keep_v0 = body.push(
+        SelectedInstructionKind::Float64ToBits,
+        fixture.keys.float64_to_bits.unwrap(),
+        &[0, 3],
+    );
+    body.instructions[to_bits.0 as usize].provenance =
+        selected_instructions::SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![home_operation],
+                values: vec![home_value],
+                ..Default::default()
+            },
+        );
+
+    let registers = vec![
+        VirtualRegister {
+            id: VirtualRegisterId(0),
+            scalar_type: f64_ty,
+            class: f64_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: mat_f64,
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: VirtualRegisterId(1),
+            scalar_type: f64_ty,
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: to_bits,
+                source_value: home_value,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: VirtualRegisterId(2),
+            scalar_type: unsigned(64),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: consumer,
+                source_value: vid(142),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: VirtualRegisterId(3),
+            scalar_type: unsigned(64),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: keep_v0,
+                source_value: vid(143),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+    let baseline = program(
+        &fixture.environment,
+        Vec::new(),
+        registers,
+        body,
+        Vec::new(),
+    );
+
+    // Positive twin: without a NormalizedForeignCall scalar home referencing
+    // `(home_operation, home_value)`, Float64ToBits admits non-constant rematerialization.
+    run_remat(&baseline, VirtualRegisterId(1), &fixture.environment).expect(
+        "Float64ToBits without a NormalizedForeignCall scalar home must admit rematerialization",
+    );
+
+    // Negative twin: attaching a NormalizedForeignCall whose scalar argument
+    // references `(home_operation, home_value)` must refuse rematerialization so
+    // `scalar_observation_producer` keeps a unique defining instruction.
+    let mut with_foreign = baseline.clone();
+    let boundary = BoundaryMachineId::new(1).unwrap();
+    let call = target_vocabulary::LegalizedNormalizedForeignCall {
+        suspension_crossing: None,
+        boundary,
+        provider_execution: target_vocabulary::ExternalExecutionBinding::NativeBinding(
+            NativeBindingExecution::from_commitments([1; 32], [2; 32], [3; 32]).unwrap(),
+        ),
+        binding: NormalizedForeignCallBinding {
+            boundary_entry_plan: call_plan.clone(),
+            mechanism: NormalizedForeignCallMechanism::BuildImport {
+                stack: target_vocabulary::NativeBindingStack::Hosted,
+                locator,
+                receipt: [1; 32],
+                requirement_identity: "Foreign::take_f64".into(),
+            },
+        },
+        scalar_arguments: Arc::from([TargetUnitScalarCallArgument {
+            parameter_index: 0,
+            source: TargetUnitScalarArgumentSource::Home(TargetUnitScalarHomeRequirement {
+                defining_operation: home_operation,
+                source_value: home_value,
+                scalar_type: f64_ty,
+                shape,
+            }),
+            placement: call_plan.call.parameters[0].clone(),
+        }]),
+        structural_arguments: Arc::from([]),
+        structural_indices: Arc::from([]),
+        descriptor_input: None,
+        result: TargetBoundaryResult::Unit,
+        callbacks: Arc::from([]),
+    };
+    Arc::make_mut(&mut with_foreign.plan).functions[0]
+        .normalized_foreign_calls
+        .push(selected_instructions::SelectedNormalizedForeignCall {
+            instruction: SelectedInstructionId(99),
+            transport: ForeignCallTransport {
+                scalar_arguments: vec![ScalarArgumentTransport::Register(to_bits)],
+                ..Default::default()
+            },
+            invocation_site: OperationId::new(191).unwrap().into(),
+            call,
+            effect: operation_evidence::provenance::EffectLink {
+                input: 1,
+                output: 2,
+            },
+            ownership: Vec::new(),
+        });
+    assert_eq!(
+        run_remat(&with_foreign, VirtualRegisterId(1), &fixture.environment).err(),
+        Some(RuntimeRematerializationError::UnsupportedValue),
+        "non-constant rematerialization must refuse duplicating a NormalizedForeignCall scalar-home producer"
+    );
+}
+
 mod cheap_rematerialization;
