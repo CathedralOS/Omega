@@ -193,21 +193,27 @@ machine add_lower_bound(
     minimum: i128,
     strict: bool8
 ) -> Evidence {
-    let bound: i128 = match strict {
-        true -> minimum +| 1i128,
-        false -> minimum
-    };
-    transition minimum < 0i128 || bound > 18446744073709551615i128 || (evidence.length.known && evidence.length.minimum >= bound) {
+    let outcome: Evidence = match minimum < 0i128 || minimum > 18446744073709551615i128 {
         true -> evidence,
-        false -> Evidence {
-                length: |checks|::Interval {
-                    known: true,
-                    minimum: bound,
-                    maximum: 18446744073709551615i128
-                },
-                covers: evidence.covers
+        false -> {
+            let bound: i128 = match strict {
+                true -> minimum + 1i128,
+                false -> minimum
+            };
+            match bound > 18446744073709551615i128 || (evidence.length.known && evidence.length.minimum >= bound) {
+                true -> evidence,
+                false -> Evidence {
+                        length: |checks|::Interval {
+                            known: true,
+                            minimum: bound,
+                            maximum: 18446744073709551615i128
+                        },
+                        covers: evidence.covers
+                    }
             }
-    }
+        }
+    };
+    outcome
 }
 
 machine include_bound(

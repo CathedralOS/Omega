@@ -3,7 +3,6 @@ use codecs/machines/scalar/storage/scalar_element_views.omg as elements;
 use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as terms;
 use codecs/machines/records/edge_predicates.omg as guarantees;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
-use {omega}/language/core/float/float.omg;
 use codecs/layout/place_set.omg as sets;
 // Decode a machine's ordered predicates once. Caller substitution operates
 // on typed operands and never has to reopen a wire span.
@@ -1639,8 +1638,9 @@ public machine ieee_operand(
     outcome
 }
 
-// Compare at the declared precision. Signed zeros are equal and NaN
-// makes all three ordered predicates false, even for identical bits.
+// Compare at the declared precision using IEEE-754 integer bit patterns.
+// Signed zeros are equal and NaN makes all three ordered predicates false,
+// even for identical bits.
 machine ieee_closed(
     relation: u8,
     width: u16,
@@ -1649,18 +1649,63 @@ machine ieee_closed(
 ) -> bool8 {
     let outcome: bool8 = match {
         width == 32 && left <= 4294967295u64 && right <= 4294967295u64 -> {
-            let a: f32 = |float|::from_bits(left as u32);
-            let b: f32 = |float|::from_bits(right as u32);
-            holds(relation, a == b, a < b, a <= b)
+            let left_bits: u32 = left as u32;
+            let right_bits: u32 = right as u32;
+            match {
+                is_nan_binary32(left_bits) || is_nan_binary32(right_bits) -> holds(relation, false, false, false),
+                ((left_bits | right_bits) & 2147483647u32) == 0u32 -> holds(relation, true, false, true),
+                _ -> {
+                    let left_key: u32 = ordered_binary32(left_bits);
+                    let right_key: u32 = ordered_binary32(right_bits);
+                    holds(relation, left_key == right_key, left_key < right_key, left_key <= right_key)
+                }
+            }
         },
-        width == 64 -> {
-            let a: f64 = |float|::from_bits(left);
-            let b: f64 = |float|::from_bits(right);
-            holds(relation, a == b, a < b, a <= b)
-        },
+        width == 64 ->
+            match {
+                is_nan_binary64(left) || is_nan_binary64(right) -> holds(relation, false, false, false),
+                ((left | right) & 9223372036854775807u64) == 0u64 -> holds(relation, true, false, true),
+                _ -> {
+                    let left_key: u64 = ordered_binary64(left);
+                    let right_key: u64 = ordered_binary64(right);
+                    holds(relation, left_key == right_key, left_key < right_key, left_key <= right_key)
+                }
+            },
         _ -> false
     };
     outcome
+
+    machine is_nan_binary32(
+        bits: u32
+    ) -> bool8 {
+        (bits & 2139095040u32) == 2139095040u32 && (bits & 8388607u32) != 0u32
+    }
+
+    machine ordered_binary32(
+        bits: u32
+    ) -> u32 {
+        let outcome: u32 = match (bits & 2147483648u32) != 0u32 {
+            true -> ~bits,
+            false -> bits ^ 2147483648u32
+        };
+        outcome
+    }
+
+    machine is_nan_binary64(
+        bits: u64
+    ) -> bool8 {
+        (bits & 9218868437227405312u64) == 9218868437227405312u64 && (bits & 4503599627370495u64) != 0u64
+    }
+
+    machine ordered_binary64(
+        bits: u64
+    ) -> u64 {
+        let outcome: u64 = match (bits & 9223372036854775808u64) != 0u64 {
+            true -> ~bits,
+            false -> bits ^ 9223372036854775808u64
+        };
+        outcome
+    }
 
     machine holds(
         relation: u8,
