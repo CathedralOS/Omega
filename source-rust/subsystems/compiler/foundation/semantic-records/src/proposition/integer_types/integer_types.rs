@@ -229,6 +229,22 @@ macro_rules! wrapping_arith {
 }
 
 impl IntegerType {
+    /// Compact tag for concrete fixed-width integers: `bits` for signed,
+    /// `0x1_0000 | bits` for unsigned, and `0` for symbolic widths, addresses,
+    /// or unbounded integers. Enables branch-light cross-crate type checks.
+    #[inline(always)]
+    pub const fn fast_fixed_tag(self) -> u32 {
+        match self.kind {
+            IntegerKind::Fixed(IntegerSign::Signed, IntegerWidth::Bits(bits)) => bits as u32,
+            IntegerKind::Fixed(IntegerSign::Unsigned, IntegerWidth::Bits(bits)) => {
+                0x1_0000 | (bits as u32)
+            }
+            IntegerKind::Fixed(_, IntegerWidth::Parameter(_))
+            | IntegerKind::Address(_)
+            | IntegerKind::Unbounded(_) => 0,
+        }
+    }
+
     pub fn admits_exact_add_operands(self, left: Self, right: Self) -> bool {
         let count = Self {
             kind: IntegerKind::Fixed(IntegerSign::Unsigned, IntegerWidth::Bits(64)),

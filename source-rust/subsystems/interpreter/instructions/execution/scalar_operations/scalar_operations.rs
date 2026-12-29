@@ -30,10 +30,43 @@ use crate::boundary::values::TerminalScalarValue;
 use numerics::float_semantics::{FloatFormat, FloatMeaning, FloatSemantics};
 use semantic_vocabulary::IeeeFloatFormat;
 
+#[inline]
 pub(crate) fn terminal_scalar_belongs_to_type(value: &TerminalScalarValue) -> bool {
     match value {
         TerminalScalarValue::Callable { .. } | TerminalScalarValue::BooleanBits(_, _) => true,
-        TerminalScalarValue::Integer { scalar_type, value } => scalar_type.admits(*value),
+        TerminalScalarValue::Integer { scalar_type, value } => {
+            if !scalar_type.is_address() {
+                match (scalar_type.sign(), scalar_type.bits(), *value) {
+                    (
+                        semantic_vocabulary::IntegerSign::Signed,
+                        Some(32),
+                        semantic_vocabulary::IntegerValue::Signed(raw),
+                    ) => return i32::try_from(raw).is_ok(),
+                    (
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        Some(64),
+                        semantic_vocabulary::IntegerValue::Unsigned(raw),
+                    ) => return u64::try_from(raw).is_ok(),
+                    (
+                        semantic_vocabulary::IntegerSign::Signed,
+                        Some(64),
+                        semantic_vocabulary::IntegerValue::Signed(raw),
+                    ) => return i64::try_from(raw).is_ok(),
+                    (
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        Some(8),
+                        semantic_vocabulary::IntegerValue::Unsigned(raw),
+                    ) => return u8::try_from(raw).is_ok(),
+                    (
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        Some(32),
+                        semantic_vocabulary::IntegerValue::Unsigned(raw),
+                    ) => return u32::try_from(raw).is_ok(),
+                    _ => {}
+                }
+            }
+            scalar_type.admits(*value)
+        }
         TerminalScalarValue::WideInteger { scalar_type, value } => scalar_type.admits_big(value),
         TerminalScalarValue::HostAddress {
             scalar_type,

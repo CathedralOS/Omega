@@ -70,6 +70,16 @@ impl ScalarSlots {
         }
     }
 
+    /// Clears all live scalar slots in place without releasing backing capacity
+    /// or touching the slab pool. Caller must verify `account.is_none()`.
+    #[inline]
+    pub(crate) fn clear_in_place(&mut self) {
+        debug_assert!(self.account.is_none());
+        self.slots.clear();
+        self.overflow.clear();
+        self.live_count = 0;
+    }
+
     pub(crate) fn recycle_into(mut self, pool: &mut ScalarPool) {
         if self.slots.capacity() != 0 || self.overflow.capacity() != 0 {
             self.slots.clear();
@@ -161,7 +171,7 @@ impl ScalarSlots {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn get_dense(&self, slot_index: usize) -> Option<&TerminalScalarValue> {
         self.slots.get(slot_index).and_then(Option::as_ref)
     }
@@ -169,6 +179,138 @@ impl ScalarSlots {
     #[inline]
     pub(crate) fn is_dense_occupied(&self, slot_index: usize) -> bool {
         self.slots.get(slot_index).is_some_and(Option::is_some)
+    }
+
+    /// Zero-drop in-place integer register overwrite when `slot_index` already
+    /// holds an `Integer`; avoids 64-byte `Option<TerminalScalarValue>` moves
+    /// and `WideInteger` drop-glue checks on hot arithmetic and field loads.
+    #[inline(always)]
+    pub(crate) fn set_dense_int_fast(
+        &mut self,
+        slot_index: usize,
+        scalar_type: semantic_vocabulary::IntegerType,
+        value: semantic_vocabulary::IntegerValue,
+    ) -> Result<(), TerminalInterpretError> {
+        if let Some(slot) = self.slots.get_mut(slot_index) {
+            if let Some(TerminalScalarValue::Integer {
+                scalar_type: existing_ty,
+                value: existing_val,
+            }) = slot
+            {
+                *existing_ty = scalar_type;
+                *existing_val = value;
+                return Ok(());
+            }
+            if slot.is_none() && self.account.is_none() {
+                // `slot` was just proven `None`, so forgetting the replaced
+                // `None` leaks nothing and avoids emitting a `drop_in_place` call.
+                std::mem::forget(slot.replace(TerminalScalarValue::Integer { scalar_type, value }));
+                self.live_count += 1;
+                return Ok(());
+            }
+        }
+        self.set_dense_discard_slow_int(slot_index, scalar_type, value)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn set_dense_discard_slow_int(
+        &mut self,
+        slot_index: usize,
+        scalar_type: semantic_vocabulary::IntegerType,
+        value: semantic_vocabulary::IntegerValue,
+    ) -> Result<(), TerminalInterpretError> {
+        self.set_dense_discard(
+            slot_index,
+            TerminalScalarValue::Integer { scalar_type, value },
+        )
+    }
+
+    /// Zero-drop in-place boolean register overwrite (writes 2 bytes instead of 64).
+    #[inline(always)]
+    pub(crate) fn set_dense_bool_fast(
+        &mut self,
+        slot_index: usize,
+        value: bool,
+        width: semantic_vocabulary::BooleanWidth,
+    ) -> Result<(), TerminalInterpretError> {
+        if let Some(slot) = self.slots.get_mut(slot_index) {
+            if let Some(TerminalScalarValue::BooleanBits(existing_val, existing_width)) = slot {
+                *existing_val = value;
+                *existing_width = width;
+                return Ok(());
+            }
+            if slot.is_none() && self.account.is_none() {
+                // `slot` was just proven `None`, so forgetting the replaced
+                // `None` leaks nothing and avoids emitting a `drop_in_place` call.
+                std::mem::forget(slot.replace(TerminalScalarValue::BooleanBits(value, width)));
+                self.live_count += 1;
+                return Ok(());
+            }
+        }
+        self.set_dense_discard_slow_bool(slot_index, value, width)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn set_dense_discard_slow_bool(
+        &mut self,
+        slot_index: usize,
+        value: bool,
+        width: semantic_vocabulary::BooleanWidth,
+    ) -> Result<(), TerminalInterpretError> {
+        self.set_dense_discard(slot_index, TerminalScalarValue::BooleanBits(value, width))
+    }
+
+    /// Fast register write discarding any previous slot value. Keeps the common
+    /// unaccounted in-bounds write inline and pushes resizing/accounting cold.
+    #[inline(always)]
+    pub(crate) fn set_dense_discard(
+        &mut self,
+        slot_index: usize,
+        value: TerminalScalarValue,
+    ) -> Result<(), TerminalInterpretError> {
+        if slot_index < self.slots.len() {
+            let entry = &mut self.slots[slot_index];
+            if entry.is_some() {
+                *entry = Some(value);
+                return Ok(());
+            }
+            if self.account.is_none() {
+                *entry = Some(value);
+                self.live_count += 1;
+                return Ok(());
+            }
+        } else if self.account.is_none() {
+            return self.set_dense_discard_grow_unaccounted(slot_index, value);
+        }
+        self.set_dense_discard_accounted(slot_index, value)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn set_dense_discard_grow_unaccounted(
+        &mut self,
+        slot_index: usize,
+        value: TerminalScalarValue,
+    ) -> Result<(), TerminalInterpretError> {
+        if slot_index > self.slots.len() {
+            self.slots.resize(slot_index, None);
+        }
+        self.slots.push(Some(value));
+        self.live_count += 1;
+        Ok(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn set_dense_discard_accounted(
+        &mut self,
+        slot_index: usize,
+        value: TerminalScalarValue,
+    ) -> Result<(), TerminalInterpretError> {
+        let _ = self.set_dense(slot_index, value)?;
+        Ok(())
     }
 
     #[inline]

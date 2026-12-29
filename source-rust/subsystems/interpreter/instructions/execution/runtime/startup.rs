@@ -245,6 +245,8 @@ impl<'artifact> TerminalExecution<'artifact> {
             scalar_applications: None,
             scalar_entry_checks: None,
             call_stack: crate::frame_store::Frames::new(),
+            tail_return_edges: arena::IdTable::default(),
+            draining_tail_returns: None,
             awaiting_effect: None,
             last_park: 0,
             owned_activations: crate::activation::OwnedActivations::new_local(

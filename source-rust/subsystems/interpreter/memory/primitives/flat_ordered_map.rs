@@ -116,6 +116,31 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     }
 
     #[inline]
+    pub(crate) fn find_index_by(&self, cmp: impl FnMut(&Key) -> Ordering) -> Option<(u32, u32)> {
+        let (chunk_index, entry_index) = self.find_position_by(cmp).ok()?;
+        Some((
+            u32::try_from(chunk_index).ok()?,
+            u32::try_from(entry_index).ok()?,
+        ))
+    }
+
+    #[inline(always)]
+    pub(crate) fn get_at(&self, chunk_index: u32, entry_index: u32) -> Option<&Value> {
+        self.chunks
+            .get(chunk_index as usize)?
+            .get(entry_index as usize)
+            .map(|(_, value)| value)
+    }
+
+    #[inline(always)]
+    pub(crate) fn get_mut_at(&mut self, chunk_index: u32, entry_index: u32) -> Option<&mut Value> {
+        self.chunks
+            .get_mut(chunk_index as usize)?
+            .get_mut(entry_index as usize)
+            .map(|(_, value)| value)
+    }
+
+    #[inline]
     pub(crate) fn get_by(&self, cmp: impl FnMut(&Key) -> Ordering) -> Option<&Value> {
         let (chunk_index, entry_index) = self.find_position_by(cmp).ok()?;
         Some(&self.chunks[chunk_index][entry_index].1)

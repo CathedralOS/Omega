@@ -119,6 +119,7 @@ impl CoreResidentStorage {
         !self.regions.is_empty() || !self.cells.is_empty()
     }
 
+    #[inline(always)]
     pub(crate) fn has_ownership_transfers(&self) -> bool {
         !self.transfers.is_empty()
     }

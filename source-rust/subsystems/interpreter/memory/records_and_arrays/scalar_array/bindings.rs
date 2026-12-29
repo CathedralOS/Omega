@@ -101,6 +101,7 @@ impl ScalarArrayBindings {
         self.rows.get_mut(place).map(|binding| &mut binding.value)
     }
 
+    #[inline(always)]
     pub(crate) fn has_retired(&self) -> bool {
         self.rows.len() != self.live_count
     }

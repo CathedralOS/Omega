@@ -308,6 +308,52 @@ pub(crate) struct StorageLifetimes {
 }
 
 impl StorageLifetimes {
+    #[inline(always)]
+    pub(crate) fn has_frame(&self, slot: usize) -> bool {
+        self.frames.contains_key(&slot)
+    }
+
+    #[inline(always)]
+    pub(crate) fn has_pending_releases(&self) -> bool {
+        !self.ended.is_empty() || !self.released_arrays.is_empty()
+    }
+
+    /// Returns `true` when `slot` either has no recorded frame loans or holds
+    /// exclusively `Region::Whole(identity)` loans (with no array loans), so
+    /// replacing `slot`'s bindings with a single `Whole(identity)` preserves
+    /// all allocation lifetimes without ending any allocation.
+    #[inline]
+    pub(crate) fn frame_holds_only_whole(&self, slot: usize, identity: u64) -> bool {
+        let Some(loans) = self.frames.get(&slot) else {
+            return true;
+        };
+        loans.arrays.is_empty()
+            && !loans.regions.is_empty()
+            && loans
+                .regions
+                .iter()
+                .all(|region| *region == Region::Whole(identity))
+    }
+
+    /// Collapses duplicate `Region::Whole(identity)` loans on `slot` to a
+    /// single loan after `frame_holds_only_whole(slot, identity)` succeeded.
+    #[inline]
+    pub(crate) fn trim_frame_to_single_whole(&mut self, slot: usize, identity: u64) {
+        let Some(loans) = self.frames.get_mut(&slot) else {
+            return;
+        };
+        if loans.regions.len() > 1 {
+            let extra = loans.regions.len() - 1;
+            loans.regions.truncate(1);
+            let allocation = self
+                .allocations
+                .get_mut(&identity)
+                .expect("loan has a backing");
+            debug_assert!(allocation.owners > extra);
+            allocation.owners -= extra;
+        }
+    }
+
     fn allocation(&mut self, id: u64) -> &mut Allocation {
         self.allocations.get_or_default(id)
     }
@@ -516,7 +562,7 @@ impl StorageLifetimes {
 }
 
 impl TerminalExecution<'_> {
-    #[inline]
+    #[inline(always)]
     pub(crate) fn may_have_descriptor_cells(&self) -> bool {
         !self.reference_referents.is_empty()
             || !self.structural_element_view_fields.is_empty()
@@ -620,8 +666,7 @@ impl TerminalExecution<'_> {
         self.transfer_storage(None, Some(bindings));
     }
 
-    #[cfg(test)]
-    #[inline]
+    #[inline(always)]
     pub(crate) fn has_pending_storage_transfers(&self) -> bool {
         self.local_structural_identities.cursor() != Some(self.storage_lifetimes.issued)
             || self.call_stack.has_changed_slots()
@@ -630,6 +675,8 @@ impl TerminalExecution<'_> {
             || self.structural_element_view_fields.has_changed_owners()
             || self.structural_byte_sequence_fields.has_changed_owners()
             || self.structural_byte_descriptors.has_changed_owners()
+            || self.scalar_array_values.has_retired()
+            || self.storage_lifetimes.has_pending_releases()
     }
 
     /// Published loans account for other frames. Check the current bindings
@@ -674,6 +721,8 @@ impl TerminalExecution<'_> {
         })
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn settle_storage_transfers(&mut self) {
         if self.awaiting_effect.is_none() {
             self.transfer_storage(None, None);

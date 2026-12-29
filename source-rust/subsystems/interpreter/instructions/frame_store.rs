@@ -70,6 +70,7 @@ impl<T> Frames<T> {
         }
     }
 
+    #[inline(always)]
     pub(crate) fn has_changed_slots(&self) -> bool {
         self.changed_head != NO_SLOT
     }
@@ -163,7 +164,8 @@ impl<T> Frames<T> {
         })
     }
 
-    pub(crate) fn push(&mut self, caller: T) {
+    #[inline]
+    fn push_inner(&mut self, caller: T, mark_caller_changed: bool) {
         if self.slots.is_empty() {
             self.slots.push(Slot {
                 caller: NO_SLOT,
@@ -171,7 +173,9 @@ impl<T> Frames<T> {
                 saved: None,
             });
         }
-        self.mark_changed(self.current);
+        if mark_caller_changed {
+            self.mark_changed(self.current);
+        }
         self.slots[self.current as usize].saved = Some(caller);
         self.current = if self.vacant != NO_SLOT {
             let free = self.vacant;
@@ -189,9 +193,31 @@ impl<T> Frames<T> {
         };
     }
 
+    pub(crate) fn push(&mut self, caller: T) {
+        self.push_inner(caller, true);
+    }
+
+    /// Push a caller frame whose published `StorageLifetimes` loan set is
+    /// already synchronized and unchanged by the call boundary.
+    #[inline]
+    pub(crate) fn push_unchanged(&mut self, caller: T) {
+        self.push_inner(caller, false);
+    }
+
     pub(crate) fn pop(&mut self) -> Option<T> {
         let caller = self.caller_slot()?;
         self.mark_changed(self.current);
+        let finished = self.current;
+        self.current = caller;
+        self.slots[finished as usize].caller = std::mem::replace(&mut self.vacant, finished);
+        self.slots[caller as usize].saved.take()
+    }
+
+    /// Pop a finished callee slot that was never registered in
+    /// `StorageLifetimes::frames` and performed no allocation transfers.
+    #[inline]
+    pub(crate) fn pop_unchanged(&mut self) -> Option<T> {
+        let caller = self.caller_slot()?;
         let finished = self.current;
         self.current = caller;
         self.slots[finished as usize].caller = std::mem::replace(&mut self.vacant, finished);
