@@ -96,7 +96,9 @@ machine call_param_field_bound_extra(
                 root_local
             ) || ((bound.depth == 1u64 || bound.depth == 2u64) && !bound.has_index && pfb_field_untouched_in_machine(
                 program,
+                workspace,
                 caller_machine_idx,
+                block_idx,
                 call_inst_id,
                 root_local,
                 bound.depth,
@@ -1257,7 +1259,7 @@ machine pfb_call_result_ensures_holds(
     };
     let outcome: bool8 = match instruction.op != |lowered_program|::OP_CALL || callee_machine_id == 0u64 || callee_machine_id > program.machines.length
             || callee_machine_id > program.machine_meta.length || |lowered_program|::residual_ensures_at(program, callee_machine_id - 1u64) || bound.has_index
-            || bound.is_length || bound.depth == 0u64 || bound.depth > 8u64 {
+            || bound.depth == 0u64 || bound.depth > 8u64 {
         true -> false,
         false -> scan_res_efb(program, workspace, verdict, callee_machine_id - 1u64, instruction.arg_b, bound, req_min, req_max, 0u64, limit)
     };
@@ -1326,8 +1328,9 @@ machine pfb_call_result_ensures_holds(
             true -> false,
             false -> {
                 let row: |lowered_program|::EnsuresFieldBound = |lowered_program|::ensures_field_bounds_at(program, index);
-                let base_shape_ok: bool8 = !row.is_length && row.owner == owner && row.param_local == 0u32 && row.guard_variant == 0u32 && row.guard_field == 0u32
-                    && !row.has_index && row.suffix_depth == 0u32 && (row.prefix_depth as u64) == bound.depth && row.result_peer == 0u32 && offsets_match_rev(
+                let base_shape_ok: bool8 = row.is_length == bound.is_length && row.byte_domain_mask == 0u8 && row.value_sub_param == 0u32 && !row.value_param_same_path
+                    && row.owner == owner && row.param_local == 0u32 && row.guard_variant == 0u32 && row.guard_field == 0u32 && !row.has_index
+                    && row.suffix_depth == 0u32 && (row.prefix_depth as u64) == bound.depth && row.result_peer == 0u32 && offsets_match_rev(
                     row,
                     bound,
                     0u64,
@@ -1762,7 +1765,14 @@ machine indexed_argument_holds(
     let outcome: bool8 = match !bound.has_index || (bound.index_param != 0u32 && index_value == 0u32) {
         true -> false,
         false ->
-            |parameter_indices|::param_index_bound_holds(program, block_idx, machine_idx, workspace, verdict, arg_value, index_value, bound) || cp_indexed_branch_pfb_holds(
+            |parameter_indices|::param_index_bound_holds(program, block_idx, machine_idx, workspace, verdict, arg_value, index_value, bound) || |parameter_indices|::record_invariant_index_bound_holds(
+                program,
+                facts,
+                verdict,
+                arg_value,
+                index_value,
+                bound
+            ) || cp_indexed_branch_pfb_holds(
                 program,
                 facts,
                 |cp_shared|::caller_block_slot(program, workspace, machine_idx, block_idx),
@@ -2867,9 +2877,16 @@ machine pfb_mut_param_slice_len_preserved(
 // struct locals when the target field path (`offsets[0]` at depth 1, or
 // `offsets[1].offsets[0]` at depth 2) is never written, mutably borrowed,
 // or passed to any call other than `call_inst_id`.
+data PfbReachStep [copy] {
+    tail: u64;
+    reentered: bool8;
+}
+
 machine pfb_field_untouched_in_machine(
     program: @|lowered_program|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
     caller_machine_idx: u32,
+    block_idx: u32,
     call_inst_id: u32,
     root_loc: u32,
     depth: u64,
@@ -2882,20 +2899,245 @@ machine pfb_field_untouched_in_machine(
         false -> {
             let lowered_machine: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_index);
             let block_start: u64 = lowered_machine.block_start as u64;
-            let block_end: u64 = block_start +| (lowered_machine.block_count as u64);
-            block_start <= block_end && block_end <= program.blocks.length && scan_blocks(
-                program,
-                call_inst_id,
-                root_loc,
-                depth,
-                inner_off,
-                outer_off,
-                block_start,
-                block_end
-            )
+            let block_count: u64 = lowered_machine.block_count as u64;
+            let block_end: u64 = block_start +| block_count;
+            match block_start <= block_end && block_end <= program.blocks.length {
+                false -> false,
+                true ->
+                    pfb_scan_machine_cfg(
+                        program,
+                        workspace,
+                        lowered_machine.entry_block,
+                        block_idx,
+                        call_inst_id,
+                        root_loc,
+                        depth,
+                        inner_off,
+                        outer_off,
+                        block_start,
+                        block_count,
+                        block_end
+                    )
+            }
         }
     };
     outcome
+
+    machine pfb_scan_machine_cfg(
+        program: @|lowered_program|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        entry_block: u32,
+        block_idx: u32,
+        call_inst_id: u32,
+        root_loc: u32,
+        depth: u64,
+        inner_off: u32,
+        outer_off: u32,
+        block_start: u64,
+        block_count: u64,
+        block_end: u64
+    ) -> bool8
+        requires block_start <= block_end && block_end <= program.
+        blocks.length
+    {
+        let target_absolute: u64 = (block_idx as u64) -| 1u64;
+        let entry_absolute: u64 = (entry_block as u64) -| 1u64;
+        let target_local: u64 = target_absolute -| block_start;
+        let entry_local: u64 = entry_absolute -| block_start;
+        let cfg_ready: bool8 = block_idx > 0u32 && entry_block > 0u32 && target_absolute >= block_start && entry_absolute >= block_start;
+        let bounds_ready: bool8 = block_count > 1u64 && block_count <= 256u64 && target_local < block_count && entry_local < block_count;
+        let preds_ready: bool8 = bounds_ready && (block_count + 1u64) <= workspace.pred_offsets.length;
+        let outcome: bool8 = match cfg_ready && preds_ready {
+            false -> scan_blocks(program, call_inst_id, root_loc, depth, inner_off, outer_off, block_start, block_end),
+            true -> {
+                let total_edges: u64 = |check_workspace|::pred_offsets_at(workspace, block_count);
+                match total_edges > 0u64 && total_edges <= workspace.pred_sources.length && target_local < 256u64 && entry_local < 256u64 {
+                    false -> scan_blocks(program, call_inst_id, root_loc, depth, inner_off, outer_off, block_start, block_end),
+                    true -> {
+                        mutable reached: [bool8; 256];
+                        mutable queue: [u64; 256];
+                        reached[target_local] = true;
+                        queue[0] = target_local;
+                        let reentered: bool8 = collect_reaching_blocks(
+                            workspace,
+                            block_count,
+                            target_local,
+                            @mutable reached[..],
+                            @mutable queue[..],
+                            0u64,
+                            1u64,
+                            false,
+                            block_count
+                        );
+                        match reached[entry_local] {
+                            false -> scan_blocks(program, call_inst_id, root_loc, depth, inner_off, outer_off, block_start, block_end),
+                            true ->
+                                scan_reaching_blocks(
+                                    program,
+                                    @reached[..],
+                                    target_local,
+                                    reentered,
+                                    call_inst_id,
+                                    root_loc,
+                                    depth,
+                                    inner_off,
+                                    outer_off,
+                                    block_start,
+                                    0u64,
+                                    block_count
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine collect_reaching_blocks(
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        block_count: u64,
+        target_local: u64,
+        reached: @mutable [bool8],
+        queue: @mutable [u64],
+        head: u64,
+        tail: u64,
+        target_reentered: bool8,
+        fuel: u64
+    ) -> bool8
+        requires reached.length == 256u64 && queue.length == 256u64
+        terminates by fuel
+    {
+        let outcome: bool8 = match fuel == 0u64 || head >= tail || head >= 256u64 {
+            true -> target_reentered,
+            false -> {
+                let current_local: u64 = queue[head];
+                let has_edges: bool8 = current_local < block_count && (current_local +| 1u64) < workspace.pred_offsets.length;
+                let step: PfbReachStep = match has_edges {
+                    false -> PfbReachStep { tail: tail, reentered: true },
+                    true -> {
+                        let edge_start: u64 = |check_workspace|::pred_offsets_at(workspace, current_local);
+                        let edge_end: u64 = |check_workspace|::pred_offsets_at(workspace, current_local +| 1u64);
+                        match edge_start <= edge_end && edge_end <= workspace.pred_sources.length {
+                            true -> enqueue_preds(workspace, block_count, target_local, reached, queue, tail, target_reentered, edge_start, edge_end),
+                            false -> PfbReachStep { tail: tail, reentered: true }
+                        }
+                    }
+                };
+                collect_reaching_blocks(workspace, block_count, target_local, reached, queue, head +| 1u64, step.tail, step.reentered, fuel - 1u64)
+            }
+        };
+        outcome
+    }
+
+    machine enqueue_preds(
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        block_count: u64,
+        target_local: u64,
+        reached: @mutable [bool8],
+        queue: @mutable [u64],
+        tail: u64,
+        target_reentered: bool8,
+        edge: u64,
+        edge_end: u64
+    ) -> PfbReachStep
+        requires reached.length == 256u64 && queue.length == 256u64 && edge <= edge_end && edge_end <= workspace.pred_sources.length
+        terminates by edge_end - edge
+    {
+        let outcome: PfbReachStep = match edge == edge_end {
+            true -> PfbReachStep { tail: tail, reentered: target_reentered },
+            false -> {
+                let pred_local: u64 = |check_workspace|::pred_sources_at(workspace, edge);
+                let next_reentered: bool8 = target_reentered || pred_local == target_local;
+                let next_tail: u64 = match pred_local < block_count && pred_local < 256u64 {
+                    false -> tail,
+                    true ->
+                        match !reached[pred_local] && tail < 256u64 {
+                            true -> {
+                                reached[pred_local] = true;
+                                queue[tail] = pred_local;
+                                tail + 1u64
+                            },
+                            false -> tail
+                        }
+                };
+                enqueue_preds(workspace, block_count, target_local, reached, queue, next_tail, next_reentered, edge + 1u64, edge_end)
+            }
+        };
+        outcome
+    }
+
+    machine scan_reaching_blocks(
+        program: @|lowered_program|::LoweredProgram,
+        reached: @[bool8],
+        target_local: u64,
+        target_reentered: bool8,
+        call_inst_id: u32,
+        root_loc: u32,
+        depth: u64,
+        inner_off: u32,
+        outer_off: u32,
+        block_start: u64,
+        local_idx: u64,
+        block_count: u64
+    ) -> bool8
+        requires local_idx <= block_count && block_count <= reached.length
+        terminates by block_count - local_idx
+    {
+        let outcome: bool8 = match local_idx == block_count {
+            true -> true,
+            false -> {
+                let abs_block: u64 = block_start +| local_idx;
+                let block_ok: bool8 = match !reached[local_idx] {
+                    true -> true,
+                    false ->
+                        match abs_block < program.blocks.length {
+                            false -> false,
+                            true -> {
+                                let block_row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, abs_block);
+                                let istart: u64 = block_row.inst_start as u64;
+                                let raw_end: u64 = istart +| (block_row.inst_count as u64);
+                                let call_slot: u64 = (call_inst_id as u64) -| 1u64;
+                                let scan_end: u64 = match local_idx == target_local && !target_reentered && call_inst_id > 0u32 && call_slot >= istart
+                                        && call_slot < raw_end {
+                                    true -> call_slot,
+                                    false -> raw_end
+                                };
+                                istart <= scan_end && scan_end <= program.insts.length && scan_insts(
+                                    program,
+                                    call_inst_id,
+                                    root_loc,
+                                    depth,
+                                    inner_off,
+                                    outer_off,
+                                    istart,
+                                    scan_end
+                                )
+                            }
+                        }
+                };
+                match block_ok {
+                    false -> false,
+                    true ->
+                        scan_reaching_blocks(
+                            program,
+                            reached,
+                            target_local,
+                            target_reentered,
+                            call_inst_id,
+                            root_loc,
+                            depth,
+                            inner_off,
+                            outer_off,
+                            block_start,
+                            local_idx + 1u64,
+                            block_count
+                        )
+                }
+            }
+        };
+        outcome
+    }
 
     machine derives_from_root(
         program: @|lowered_program|::LoweredProgram,

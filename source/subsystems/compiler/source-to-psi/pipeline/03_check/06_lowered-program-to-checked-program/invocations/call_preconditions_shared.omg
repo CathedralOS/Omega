@@ -358,9 +358,14 @@ machine cp_natural_carrier_bounds(
     facts: @|lowered_types|::LoweredTypes,
     ty: u32
 ) -> CpInterval {
-    let kind: u8 = |lowered_types|::type_kind(@facts.pool, ty);
-    let signed: bool8 = |lowered_types|::type_data_a(@facts.pool, ty) == 1u32;
-    let width: u32 = |lowered_types|::type_data_b(@facts.pool, ty);
+    let raw_kind: u8 = |lowered_types|::type_kind(@facts.pool, ty);
+    let carrier_ty: u32 = match raw_kind == |lowered_types|::TY_KIND_POLICY_INTEGER || raw_kind == |lowered_types|::TY_KIND_CONST_INTEGER {
+        true -> |lowered_types|::type_data_a(@facts.pool, ty),
+        false -> ty
+    };
+    let kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier_ty);
+    let signed: bool8 = |lowered_types|::type_data_a(@facts.pool, carrier_ty) == 1u32;
+    let width: u32 = |lowered_types|::type_data_b(@facts.pool, carrier_ty);
     let i128_maximum: i128 = 170141183460469231731687303715884105727i128;
     let i128_minimum: i128 = -170141183460469231731687303715884105727i128 -% 1i128;
     transition {
@@ -765,17 +770,14 @@ machine cp_collection_fixed_len(
     };
     let raw_type: u32 = cp_inst(program, base_value).type_id as u32;
     let carrier_type: u32 = |lowered_types|::reference_carrier(@facts.pool, raw_type);
-    let outcome: CpInterval = match |lowered_types|::type_kind(@facts.pool, carrier_type) == |lowered_types|::TY_KIND_ARRAY {
-        false -> CpInterval { .. },
-        true -> {
-            let element_count: i128 = |lowered_types|::type_data_b(@facts.pool, carrier_type) as i128;
-            CpInterval {
+    let outcome: CpInterval = match |lowered_types|::array_length(@facts.pool, carrier_type) {
+        |lowered_types|::FixedArrayLength::Literal { value } -> CpInterval {
                 has_min: true,
                 has_max: true,
-                min_val: element_count,
-                max_val: element_count
-            }
-        }
+                min_val: value as i128,
+                max_val: value as i128
+            },
+        _ -> CpInterval { .. }
     };
     outcome
 }
