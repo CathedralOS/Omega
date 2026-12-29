@@ -1066,7 +1066,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine declared_call(call: OmegaCallExpressionSyntax, target: i32) {
-        transition (self.matches_array_or_value(source, self.state_types[target], expected) == 1) || (self.uninhabited_type(self.state_types[target]) == 1) {
+        transition (self.same_parameter_type(source, self.state_types[target], expected) == 1) || (self.uninhabited_type(self.state_types[target]) == 1) {
             true -> checked_call(call, target)
             _ -> rejected(call.start)
         }
@@ -2395,7 +2395,7 @@ machine OmegaScalarCompiler::check_terminal_target(
     }
     machine signature(row: OmegaTransitionStatementSyntax, target: i32) {
         transition (row.argument_count == self.state_parameter_count(target)) &&
-            (self.matches_array_or_value(source, self.state_types[state_index], self.state_types[target]) == 1) {
+            (self.same_parameter_type(source, self.state_types[state_index], self.state_types[target]) == 1) {
             true -> arguments(row, target)
             _ -> reject(row.start)
         }
@@ -2414,7 +2414,7 @@ machine OmegaScalarCompiler::check_terminal_target(
         }
     }
     machine transfer_backing(row: OmegaTransitionStatementSyntax, target: i32) {
-        transition (omega_slice_element(self.state_types[target]) == 0) ||
+        transition ((omega_slice_element(self.state_types[target]) == 0) && (self.reference_target(self.state_types[target]) <= 0)) ||
             (self.view_call_backing(target, row.first_argument, self.return_origin(state_index)) == 1) {
             true -> retain(row, target)
             _ -> reject(row.target.start)

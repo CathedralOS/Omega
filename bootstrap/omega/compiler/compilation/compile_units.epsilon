@@ -122,9 +122,29 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
         transition true { true -> retain_result(index, omega_fixed_array_type(array, kind / 1000000 - 2)) }
     }
     machine slice_result(index: i32, kind: i32) {
-        transition omega_slice_element(kind) > 0 {
-            true -> result_input(index, kind, self.view_input_offset(source, index))
+        transition (kind < 6000000) && ((omega_slice_element(kind) > 0) || (self.reference_target(kind) > 0)) {
+            true -> reference_result_shape(index, kind, omega_array_reference_row(kind))
             _ -> unsupported(self.parser.machine_items[owner].start)
+        }
+    }
+    machine reference_result_shape(index: i32, kind: i32, array: i32) {
+        transition (self.construction.active == 1) && (array >= 0) {
+            true -> reference_result_slot(index, kind, array, self.construction.result_shape_count)
+            _ -> result_input(index, kind, self.view_input_offset(source, index))
+        }
+    }
+    machine reference_result_slot(index: i32, kind: i32, array: i32, slot: i32) {
+        transition slot < 16384 {
+            true -> save_reference_result_shape(index, kind, array, slot)
+            _ -> unsupported(self.parser.machine_items[owner].start)
+        }
+    }
+    machine save_reference_result_shape(index: i32, kind: i32, array: i32, slot: i32) {
+        self.construction.result_shape_count = slot + 1;
+        transition true {
+            true -> result_input(index,
+                omega_array_reference(self.retain_array_shape(source, 57344 + slot, array), kind / 1000000 - 4),
+                self.view_input_offset(source, index))
         }
     }
     machine result_input(index: i32, kind: i32, input: i32) {

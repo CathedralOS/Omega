@@ -683,8 +683,8 @@ machine OmegaScalarCompiler::check_array_view_cast(@mutable self, source: @[u8],
         }
     }
     machine reference_root(slot: i32) {
-        transition (self.place_indirect[cast.value] == 1) && (slot >= 0) && (slot < 262144) &&
-            (omega_array_reference_row(self.parameter_types[slot]) >= 0) {
+        transition (self.place_indirect[cast.value] == 1) && (slot >= 0) && (slot < 278528) &&
+            (omega_array_reference_row(self.view_cell_type(slot)) >= 0) {
             true -> array(cast.value, self.indexable_array_row(self.place_types[cast.value], 0))
             _ -> other_operand()
         }
