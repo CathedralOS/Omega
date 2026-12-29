@@ -5,6 +5,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {wire}/codec_bytes.omg;
 use {psi_artifact_wire}/verification/operation_evidence.omg as proofs;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use publication/canonical_publish.omg as canon;
 
 machine collect_seal_records(
@@ -39,6 +40,43 @@ machine collect_seal_records(
     outcome
 }
 
+public machine encode_operation_evidence_section_in_slices(
+    input: @|canon|::CanonicalPublishInput,
+    fp: @[u8; 32],
+    output_bytes: @mutable [u8],
+    rows: @mutable [u8],
+    page: @mutable |prefix|::PageScratch,
+    records: @mutable [|proofs|::RawSealRecord],
+    dict_epoch: @mutable |proofs|::PackedDictEpoch,
+    enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
+    summaries: @mutable [|prop_pool|::ParsedSealSummary],
+    hyp_indices: @mutable [u32],
+    pool_header: @mutable |prop_pool|::PropositionPoolHeader,
+    pool_starts: @mutable [u32],
+    pool_lens: @mutable [u32],
+    pool_buckets: @mutable [|prop_pool|::PropPoolBucket]
+) -> |codec_bytes|::WriteResult {
+    let length: u64 = encode_packed_in_slices(
+        input,
+        fp,
+        output_bytes,
+        rows,
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..],
+        records,
+        dict_epoch,
+        enc_core,
+        summaries,
+        hyp_indices,
+        pool_header,
+        pool_starts,
+        pool_lens,
+        pool_buckets
+    );
+    |codec_bytes|::WriteResult { ok: length != 0u64, next_pos: length }
+}
+
 public machine encode_operation_evidence_section_with_scratch(
     input: @|canon|::CanonicalPublishInput,
     fp: @[u8; 32],
@@ -60,19 +98,68 @@ public machine encode_operation_evidence_section_with_scratch(
     |codec_bytes|::WriteResult { ok: length != 0u64, next_pos: length }
 }
 
-machine encode_operation_evidence_section(
+// Pure unbounded-slice Section 4 `PSIOEVD\0` format-3 publisher over
+// `CanonicalPublishInput` using caller-supplied encode core, summaries,
+// hypothesis index array, and open-addressed proposition pool slices.
+public machine encode_packed_in_slices(
     input: @|canon|::CanonicalPublishInput,
-    fp: @[u8; 32],
-    output_bytes: @mutable [u8]
-) -> |codec_bytes|::WriteResult {
-    mutable page: |prefix|::PageScratch;
-    mutable rows: [u8; |canon|::CANONICAL_MAX_EVIDENCE_BYTES];
-    let length: u64 = encode_packed(input, fp, output_bytes, @mutable rows[..], @mutable page.dictionary[..], @mutable page.model[..], @mutable page.stream[..]);
-    |codec_bytes|::WriteResult { ok: length != 0u64, next_pos: length }
+    fingerprint: @[u8; 32],
+    output: @mutable [u8],
+    rows: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8],
+    records: @mutable [|proofs|::RawSealRecord],
+    dict_epoch: @mutable |proofs|::PackedDictEpoch,
+    enc_core: @mutable |prop_pool|::EvidenceEncodeCore,
+    summaries: @mutable [|prop_pool|::ParsedSealSummary],
+    hyp_indices: @mutable [u32],
+    pool_header: @mutable |prop_pool|::PropositionPoolHeader,
+    pool_starts: @mutable [u32],
+    pool_lens: @mutable [u32],
+    pool_buckets: @mutable [|prop_pool|::PropPoolBucket]
+) -> u64 {
+    let count: u64 = input.evidence_seal_count;
+    let outcome: u64 = match count > |canon|::CANONICAL_MAX_EVIDENCE_SEALS || count > records.length {
+        true -> 0u64,
+        false ->
+            match !collect_seal_records(input, records, 0u64, count) {
+                true -> 0u64,
+                false -> {
+                    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: $fingerprint };
+                    let res: |proofs|::EncodeV3Outcome = |proofs|::encode_psioevd_v3_in_slices(
+                        module,
+                        @records[..count],
+                        @input.evidence_payload_bytes[..],
+                        true,
+                        output,
+                        rows,
+                        dictionary,
+                        model,
+                        stream,
+                        dict_epoch,
+                        enc_core,
+                        summaries,
+                        hyp_indices,
+                        pool_header,
+                        pool_starts,
+                        pool_lens,
+                        pool_buckets
+                    );
+                    match res.status == |proofs|::ENCODE_V3_OK {
+                        true -> res.written,
+                        false -> 0u64
+                    }
+                }
+            }
+    };
+    outcome
 }
 
 // Encodes canonical `PSIOEVD\0` format-3 (Oracle-PCC v3) companion bytes using
-// caller-supplied `records` scratch (zero `RawSealRecord` stack allocation).
+// caller-supplied `records` scratch without introducing new fixed-capacity
+// constants. Callers publishing large modules should supply grow-only slices
+// directly to `encode_packed_in_slices`.
 public machine encode_packed_with_records(
     input: @|canon|::CanonicalPublishInput,
     fingerprint: @[u8; 32],
@@ -84,24 +171,98 @@ public machine encode_packed_with_records(
     records: @mutable [|proofs|::RawSealRecord]
 ) -> u64 {
     let count: u64 = input.evidence_seal_count;
-    let outcome: u64 = match count > |canon|::CANONICAL_MAX_EVIDENCE_SEALS || count > records.length {
-        true -> 0u64,
-        false -> {
-            match !collect_seal_records(input, records, 0u64, count) {
-                true -> 0u64,
-                false -> {
-                    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: $fingerprint };
-                    |proofs|::encode_psioevd_v3(module, @records[..count], @input.evidence_payload_bytes[..], true, output, rows, dictionary, model, stream)
-                }
-            }
-        }
+    let outcome: u64 = match {
+        count > |canon|::CANONICAL_MAX_EVIDENCE_SEALS || count > records.length -> 0u64,
+        count == 0u64 -> encode_empty_with_records(input, fingerprint, output, rows, dictionary, model, stream, records),
+        _ -> encode_inline_with_records(input, fingerprint, output, rows, dictionary, model, stream, records)
     };
     outcome
+
+    machine encode_empty_with_records(
+        input: @|canon|::CanonicalPublishInput,
+        fingerprint: @[u8; 32],
+        output: @mutable [u8],
+        rows: @mutable [u8],
+        dictionary: @mutable [u32],
+        model: @mutable [u32],
+        stream: @mutable [u8],
+        records: @mutable [|proofs|::RawSealRecord]
+    ) -> u64 {
+        mutable dict_epoch: |proofs|::PackedDictEpoch;
+        mutable enc_core: |prop_pool|::EvidenceEncodeCore;
+        mutable summaries: [|prop_pool|::ParsedSealSummary; 0] = [];
+        mutable hyp_indices: [u32; 0] = [];
+        mutable pool_header: |prop_pool|::PropositionPoolHeader;
+        mutable pool_starts: [u32; 0] = [];
+        mutable pool_lens: [u32; 0] = [];
+        mutable pool_buckets: [|prop_pool|::PropPoolBucket; 0] = [];
+        encode_packed_in_slices(
+            input,
+            fingerprint,
+            output,
+            rows,
+            dictionary,
+            model,
+            stream,
+            records,
+            @mutable dict_epoch,
+            @mutable enc_core,
+            @mutable summaries[..],
+            @mutable hyp_indices[..],
+            @mutable pool_header,
+            @mutable pool_starts[..],
+            @mutable pool_lens[..],
+            @mutable pool_buckets[..]
+        )
+    }
+
+    // Small bounded fast-path for legacy callers (`encode_operation_evidence_section_with_scratch`)
+    // that do not yet pass grow-only `DynamicBuffer` slices to `encode_packed_in_slices`.
+    // Empty `summaries`/`hyp_indices` stream arbitrary seal counts in constant stack;
+    // callers with large proposition pools must use `encode_operation_evidence_section_in_slices`.
+    machine encode_inline_with_records(
+        input: @|canon|::CanonicalPublishInput,
+        fingerprint: @[u8; 32],
+        output: @mutable [u8],
+        rows: @mutable [u8],
+        dictionary: @mutable [u32],
+        model: @mutable [u32],
+        stream: @mutable [u8],
+        records: @mutable [|proofs|::RawSealRecord]
+    ) -> u64 {
+        mutable dict_epoch: |proofs|::PackedDictEpoch;
+        mutable enc_core: |prop_pool|::EvidenceEncodeCore;
+        mutable summaries: [|prop_pool|::ParsedSealSummary; 0] = [];
+        mutable hyp_indices: [u32; 0] = [];
+        mutable pool_header: |prop_pool|::PropositionPoolHeader;
+        mutable pool_starts: [u32; 8192];
+        mutable pool_lens: [u32; 8192];
+        mutable pool_buckets: [|prop_pool|::PropPoolBucket; 16384];
+        encode_packed_in_slices(
+            input,
+            fingerprint,
+            output,
+            rows,
+            dictionary,
+            model,
+            stream,
+            records,
+            @mutable dict_epoch,
+            @mutable enc_core,
+            @mutable summaries[..],
+            @mutable hyp_indices[..],
+            @mutable pool_header,
+            @mutable pool_starts[..],
+            @mutable pool_lens[..],
+            @mutable pool_buckets[..]
+        )
+    }
 }
 
 // Encodes canonical `PSIOEVD\0` format-3 (Oracle-PCC v3) companion bytes:
 // validates every seal payload, emits clear 32-byte BLAKE3 seal fingerprints,
 // and writes the packed deduplicated proposition pool + 9 columnar streams.
+// Small inline fast-path for <= 64 seals; larger inputs must call `encode_packed_in_slices`.
 public machine encode_packed(
     input: @|canon|::CanonicalPublishInput,
     fingerprint: @[u8; 32],
@@ -111,6 +272,18 @@ public machine encode_packed(
     model: @mutable [u32],
     stream: @mutable [u8]
 ) -> u64 {
-    mutable records: [|proofs|::RawSealRecord; |canon|::CANONICAL_MAX_EVIDENCE_SEALS];
-    encode_packed_with_records(input, fingerprint, output, rows, dictionary, model, stream, @mutable records[..])
+    let count: u64 = input.evidence_seal_count;
+    let outcome: u64 = match {
+        count > |canon|::CANONICAL_MAX_EVIDENCE_SEALS -> 0u64,
+        count == 0u64 -> {
+            mutable empty_records: [|proofs|::RawSealRecord; 0] = [];
+            encode_packed_with_records(input, fingerprint, output, rows, dictionary, model, stream, @mutable empty_records[..])
+        },
+        count <= 64u64 -> {
+            mutable small_records: [|proofs|::RawSealRecord; 64];
+            encode_packed_with_records(input, fingerprint, output, rows, dictionary, model, stream, @mutable small_records[..])
+        },
+        _ -> 0u64
+    };
+    outcome
 }

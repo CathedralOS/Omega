@@ -2,6 +2,8 @@
 
 use {wire}/codec_bytes.omg;
 use {wire}/cursor.omg;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use publication/closed_module.omg;
 use proof_ledger.omg as ledger;
 
@@ -58,6 +60,18 @@ public data EnvelopeEncodeResult [copy] {
     written: u64;
 }
 
+// Zero-allocation Section 6 sizing report returned by `envelope_inspect_ledger`
+// so `OsPageMemory` callers allocate exact `DynamicBuffer<T>` scratch before
+// invoking `envelope_decode_within_in_slices`.
+public data EnvelopeLedgerInspect [copy] {
+    status: u8;
+    has_ledger: bool8;
+    prefix_offset: u64;
+    semantic_start: u64;
+    semantic_len: u64;
+    ledger_sizes: |ledger|::LedgerVerifySizes;
+}
+
 public machine envelope_is_resource_refusal(
     status: u8
 ) -> bool8 {
@@ -84,6 +98,18 @@ machine empty_slices(
         pub_evidence_start: 0u64,
         pub_evidence_len: 0u64,
         proof_ledger_len: 0u64
+    }
+}
+
+machine empty_ledger_sizes(
+) -> |ledger|::LedgerVerifySizes {
+    |ledger|::LedgerVerifySizes {
+        status: |ledger|::LEDGER_INSPECT_INVALID,
+        is_stdlib: false,
+        machine_count: 0u64,
+        rows_needed: 0u64,
+        dictionary_slots: 0u64,
+        model_slots: 0u64
     }
 }
 
@@ -392,106 +418,119 @@ public machine envelope_seal_no_debug(
     outcome
 }
 
-public machine envelope_decode_within(
-    encoded: @[u8],
-    limits: |closed_module|::PsiLoadLimits
-) -> EnvelopeDecodeResult {
-    let opened: |closed_module|::LoadOpenResult = |closed_module|::load_account_open(limits, encoded.length);
-    let outcome: EnvelopeDecodeResult = match opened.status != |closed_module|::LOAD_OK {
-        true -> decode_err(ENV_INPUT_TOO_LARGE, opened.account),
-        _ -> {
-            mutable acct: |closed_module|::LoadAccount = opened.account;
-            mutable cursor: |cursor|::Cursor = |cursor|::cursor_new();
-            let magic_tk: |cursor|::TakeRangeResult = |cursor|::cursor_take(encoded, @mutable cursor, 8u64);
-            match !magic_tk.ok {
-                true -> decode_err(ENV_UNEXPECTED_END, acct),
-                _ ->
-                    match magic_tk.start <= encoded.length && encoded.length - magic_tk.start >= 8u64 {
-                        true ->
-                            match !check_artifact_magic(encoded, magic_tk.start) {
-                                true -> decode_err(ENV_INVALID_MAGIC, acct),
-                                _ -> decode_after_magic(encoded, @mutable cursor, @mutable acct)
-                            },
-                        _ -> decode_err(ENV_UNEXPECTED_END, acct)
+data ParsedEnvelopeHeader [copy] {
+    status: u8;
+    unsupported_marker: u16;
+    invalid_debug_tag: u8;
+    marker: u16;
+    sem_start: u64;
+    sem_len: u64;
+    opt_start: u64;
+    opt_len: u64;
+    has_debug: bool8;
+    dbg_start: u64;
+    dbg_len: u64;
+    has_pub: bool8;
+    pub_start: u64;
+    pub_len: u64;
+    remaining: u64;
+}
+
+machine fail_header(
+    status: u8,
+    unsupported_marker: u16,
+    invalid_debug_tag: u8
+) -> ParsedEnvelopeHeader {
+    ParsedEnvelopeHeader {
+        status: status,
+        unsupported_marker: unsupported_marker,
+        invalid_debug_tag: invalid_debug_tag,
+        marker: 0u16,
+        sem_start: 0u64,
+        sem_len: 0u64,
+        opt_start: 0u64,
+        opt_len: 0u64,
+        has_debug: false,
+        dbg_start: 0u64,
+        dbg_len: 0u64,
+        has_pub: false,
+        pub_start: 0u64,
+        pub_len: 0u64,
+        remaining: 0u64
+    }
+}
+
+machine parse_envelope_sections(
+    encoded: @[u8]
+) -> ParsedEnvelopeHeader {
+    mutable cursor: |cursor|::Cursor = |cursor|::cursor_new();
+    let magic_tk: |cursor|::TakeRangeResult = |cursor|::cursor_take(encoded, @mutable cursor, 8u64);
+    let outcome: ParsedEnvelopeHeader = match !magic_tk.ok {
+        true -> fail_header(ENV_UNEXPECTED_END, 0u16, 0u8),
+        false ->
+            match magic_tk.start <= encoded.length && encoded.length - magic_tk.start >= 8u64 {
+                false -> fail_header(ENV_UNEXPECTED_END, 0u16, 0u8),
+                true ->
+                    match !check_artifact_magic(encoded, magic_tk.start) {
+                        true -> fail_header(ENV_INVALID_MAGIC, 0u16, 0u8),
+                        false -> parse_after_magic(encoded, @mutable cursor)
                     }
             }
-        }
     };
     outcome
 
-    machine decode_after_magic(
+    machine parse_after_magic(
         encoded: @[u8],
-        cursor: @mutable |cursor|::Cursor,
-        acct: @mutable |closed_module|::LoadAccount
-    ) -> EnvelopeDecodeResult {
+        cursor: @mutable |cursor|::Cursor
+    ) -> ParsedEnvelopeHeader {
         let marker_result: |cursor|::ReadU16Result = |cursor|::cursor_u16(encoded, cursor);
-        let outcome: EnvelopeDecodeResult = match !marker_result.ok {
-            true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
-            _ -> {
-                let marker: u16 = marker_result.value;
-                match marker != ARTIFACT_FORMAT_MARKER {
-                    true ->
-                        EnvelopeDecodeResult {
-                            status: ENV_UNSUPPORTED_FORMAT_MARKER,
-                            unsupported_marker: marker,
-                            invalid_debug_tag: 0u8,
-                            trailing_bytes: 0u64,
-                            account: snap_acct(acct),
-                            slices: empty_slices()
-                        },
-                    _ -> decode_lengths(encoded, cursor, acct, marker)
+        let outcome: ParsedEnvelopeHeader = match !marker_result.ok {
+            true -> fail_header(ENV_UNEXPECTED_END, 0u16, 0u8),
+            false ->
+                match marker_result.value != ARTIFACT_FORMAT_MARKER {
+                    true -> fail_header(ENV_UNSUPPORTED_FORMAT_MARKER, marker_result.value, 0u8),
+                    false -> parse_lengths(encoded, cursor, marker_result.value)
                 }
-            }
         };
         outcome
     }
 
-    machine decode_lengths(
+    machine parse_lengths(
         encoded: @[u8],
         cursor: @mutable |cursor|::Cursor,
-        acct: @mutable |closed_module|::LoadAccount,
         marker: u16
-    ) -> EnvelopeDecodeResult {
+    ) -> ParsedEnvelopeHeader {
         let semantic_length_result: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, cursor);
-        let outcome: EnvelopeDecodeResult = match !semantic_length_result.ok {
-            true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
-            _ -> {
+        let outcome: ParsedEnvelopeHeader = match !semantic_length_result.ok {
+            true -> fail_header(ENV_UNEXPECTED_END, 0u16, 0u8),
+            false -> {
                 let opt_length_result: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, cursor);
                 match !opt_length_result.ok {
-                    true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
-                    _ -> {
+                    true -> fail_header(ENV_UNEXPECTED_END, 0u16, 0u8),
+                    false -> {
                         let debug_tag_result: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, cursor);
                         match !debug_tag_result.ok {
-                            true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
-                            _ ->
+                            true -> fail_header(ENV_UNEXPECTED_END, 0u16, 0u8),
+                            false ->
                                 match debug_tag_result.value {
-                                    0u8 -> decode_pub_header(encoded, cursor, acct, marker, semantic_length_result.value, opt_length_result.value, false, 0u64),
+                                    0u8 -> parse_pub_and_take(encoded, cursor, marker, semantic_length_result.value, opt_length_result.value, false, 0u64),
                                     1u8 -> {
                                         let debug_length_result: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, cursor);
                                         match debug_length_result.ok {
                                             true ->
-                                                decode_pub_header(
+                                                parse_pub_and_take(
                                                     encoded,
                                                     cursor,
-                                                    acct,
                                                     marker,
                                                     semantic_length_result.value,
                                                     opt_length_result.value,
                                                     true,
                                                     debug_length_result.value
                                                 ),
-                                            _ -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct))
+                                            false -> fail_header(ENV_UNEXPECTED_END, 0u16, 0u8)
                                         }
                                     },
-                                    _ ->
-                                        EnvelopeDecodeResult {
-                                            status: ENV_INVALID_DEBUG_TAG,
-                                            unsupported_marker: 0u16,
-                                            invalid_debug_tag: debug_tag_result.value,
-                                            trailing_bytes: 0u64,
-                                            account: snap_acct(acct),
-                                            slices: empty_slices()
-                                        }
+                                    _ -> fail_header(ENV_INVALID_DEBUG_TAG, 0u16, debug_tag_result.value)
                                 }
                         }
                     }
@@ -501,170 +540,181 @@ public machine envelope_decode_within(
         outcome
     }
 
-    machine decode_pub_header(
+    machine parse_pub_and_take(
         encoded: @[u8],
         cursor: @mutable |cursor|::Cursor,
-        acct: @mutable |closed_module|::LoadAccount,
         marker: u16,
         sem_len: u64,
         opt_len: u64,
         has_debug: bool8,
         dbg_len: u64
-    ) -> EnvelopeDecodeResult {
+    ) -> ParsedEnvelopeHeader {
         let publication_length: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, cursor);
-        let outcome: EnvelopeDecodeResult = match publication_length.ok {
-            true ->
-                take_sections(encoded, cursor, acct, marker, sem_len, opt_len, has_debug, dbg_len, publication_length.value != 0u64, publication_length.value),
-            false -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct))
+        let outcome: ParsedEnvelopeHeader = match !publication_length.ok {
+            true -> fail_header(ENV_UNEXPECTED_END, 0u16, 0u8),
+            false -> {
+                let has_pub: bool8 = publication_length.value != 0u64;
+                let pub_len: u64 = publication_length.value;
+                let sem_tk: |cursor|::TakeRangeResult = |cursor|::cursor_take(encoded, cursor, sem_len);
+                let opt_tk: |cursor|::TakeRangeResult = match sem_tk.ok {
+                    true -> |cursor|::cursor_take(encoded, cursor, opt_len),
+                    false -> |cursor|::TakeRangeResult { ok: false, start: 0u64, end: 0u64 }
+                };
+                let dbg_tk: |cursor|::TakeRangeResult = match opt_tk.ok {
+                    false -> |cursor|::TakeRangeResult { ok: false, start: 0u64, end: 0u64 },
+                    true ->
+                        match has_debug {
+                            true -> |cursor|::cursor_take(encoded, cursor, dbg_len),
+                            false -> |cursor|::TakeRangeResult { ok: true, start: 0u64, end: 0u64 }
+                        }
+                };
+                let pub_tk: |cursor|::TakeRangeResult = match dbg_tk.ok {
+                    false -> |cursor|::TakeRangeResult { ok: false, start: 0u64, end: 0u64 },
+                    true ->
+                        match has_pub {
+                            true -> |cursor|::cursor_take(encoded, cursor, pub_len),
+                            false -> |cursor|::TakeRangeResult { ok: true, start: 0u64, end: 0u64 }
+                        }
+                };
+                match !pub_tk.ok {
+                    true -> fail_header(ENV_UNEXPECTED_END, 0u16, 0u8),
+                    false ->
+                        ParsedEnvelopeHeader {
+                            status: ENV_OK,
+                            unsupported_marker: 0u16,
+                            invalid_debug_tag: 0u8,
+                            marker: marker,
+                            sem_start: sem_tk.start,
+                            sem_len: sem_len,
+                            opt_start: opt_tk.start,
+                            opt_len: opt_len,
+                            has_debug: has_debug,
+                            dbg_start: dbg_tk.start,
+                            dbg_len: dbg_len,
+                            has_pub: has_pub,
+                            pub_start: pub_tk.start,
+                            pub_len: pub_len,
+                            remaining: |cursor|::cursor_remaining(encoded, cursor)
+                        }
+                }
+            }
         };
         outcome
     }
+}
 
-    machine take_sections(
-        encoded: @[u8],
-        cursor: @mutable |cursor|::Cursor,
-        acct: @mutable |closed_module|::LoadAccount,
-        marker: u16,
-        sem_len: u64,
-        opt_len: u64,
-        has_debug: bool8,
-        dbg_len: u64,
-        has_pub: bool8,
-        pub_len: u64
-    ) -> EnvelopeDecodeResult {
-        let sem_tk: |cursor|::TakeRangeResult = |cursor|::cursor_take(encoded, cursor, sem_len);
-        let outcome: EnvelopeDecodeResult = match !sem_tk.ok {
-            true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
-            _ -> {
-                let opt_tk: |cursor|::TakeRangeResult = |cursor|::cursor_take(encoded, cursor, opt_len);
-                match !opt_tk.ok {
-                    true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
-                    _ -> {
-                        let dbg_tk: |cursor|::TakeRangeResult = match has_debug {
-                            true -> |cursor|::cursor_take(encoded, cursor, dbg_len),
-                            _ -> |cursor|::TakeRangeResult { ok: true, start: 0u64, end: 0u64 }
-                        };
-                        match !dbg_tk.ok {
-                            true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
-                            _ -> {
-                                let pub_tk: |cursor|::TakeRangeResult = match has_pub {
-                                    true -> |cursor|::cursor_take(encoded, cursor, pub_len),
-                                    _ -> |cursor|::TakeRangeResult { ok: true, start: 0u64, end: 0u64 }
-                                };
-                                match !pub_tk.ok {
-                                    true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
-                                    _ ->
-                                        finish_sections(
-                                            encoded,
-                                            cursor,
-                                            acct,
-                                            marker,
-                                            sem_tk.start,
-                                            sem_len,
-                                            opt_tk.start,
-                                            opt_len,
-                                            has_debug,
-                                            dbg_tk.start,
-                                            dbg_len,
-                                            has_pub,
-                                            pub_tk.start,
-                                            pub_len
-                                        )
+// O(1), zero-allocation header and Section 6 inspection so `OsPageMemory`
+// callers size `rows`, `dictionary`, `model`, and `pool_spans` directly to the
+// actual artifact before calling `envelope_decode_within_in_slices`.
+public machine envelope_inspect_ledger(
+    encoded: @[u8],
+    limits: |closed_module|::PsiLoadLimits
+) -> EnvelopeLedgerInspect {
+    let opened: |closed_module|::LoadOpenResult = |closed_module|::load_account_open(limits, encoded.length);
+    let outcome: EnvelopeLedgerInspect = match opened.status != |closed_module|::LOAD_OK {
+        true ->
+            EnvelopeLedgerInspect {
+                status: ENV_INPUT_TOO_LARGE,
+                has_ledger: false,
+                prefix_offset: 0u64,
+                semantic_start: 0u64,
+                semantic_len: 0u64,
+                ledger_sizes: empty_ledger_sizes()
+            },
+        false -> {
+            let hdr: ParsedEnvelopeHeader = parse_envelope_sections(encoded);
+            match hdr.status != ENV_OK {
+                true ->
+                    EnvelopeLedgerInspect {
+                        status: hdr.status,
+                        has_ledger: false,
+                        prefix_offset: 0u64,
+                        semantic_start: 0u64,
+                        semantic_len: 0u64,
+                        ledger_sizes: empty_ledger_sizes()
+                    },
+                false ->
+                    match hdr.remaining == 0u64 {
+                        true ->
+                            EnvelopeLedgerInspect {
+                                status: ENV_OK,
+                                has_ledger: false,
+                                prefix_offset: encoded.length,
+                                semantic_start: hdr.sem_start,
+                                semantic_len: hdr.sem_len,
+                                ledger_sizes: empty_ledger_sizes()
+                            },
+                        false ->
+                            match hdr.remaining > encoded.length {
+                                true ->
+                                    EnvelopeLedgerInspect {
+                                        status: ENV_TRAILING_BYTES,
+                                        has_ledger: false,
+                                        prefix_offset: 0u64,
+                                        semantic_start: hdr.sem_start,
+                                        semantic_len: hdr.sem_len,
+                                        ledger_sizes: empty_ledger_sizes()
+                                    },
+                                false -> {
+                                    let prefix_off: u64 = encoded.length - hdr.remaining;
+                                    EnvelopeLedgerInspect {
+                                        status: ENV_OK,
+                                        has_ledger: true,
+                                        prefix_offset: prefix_off,
+                                        semantic_start: hdr.sem_start,
+                                        semantic_len: hdr.sem_len,
+                                        ledger_sizes: |ledger|::inspect_verify_sizes(encoded, prefix_off)
+                                    }
                                 }
                             }
-                        }
                     }
-                }
             }
-        };
-        outcome
-    }
+        }
+    };
+    outcome
+}
 
-    machine finish_sections(
-        encoded: @[u8],
-        cursor: @mutable |cursor|::Cursor,
-        acct: @mutable |closed_module|::LoadAccount,
-        marker: u16,
-        sem_start: u64,
-        sem_len: u64,
-        opt_start: u64,
-        opt_len: u64,
-        has_debug: bool8,
-        dbg_start: u64,
-        dbg_len: u64,
-        has_pub: bool8,
-        pub_start: u64,
-        pub_len: u64
-    ) -> EnvelopeDecodeResult {
-        let remaining: u64 = |cursor|::cursor_remaining(encoded, cursor);
-        let suffix: |ledger|::Status = match {
-            remaining == 0 -> |ledger|::Status::Valid,
-            remaining > encoded.length || sem_start > encoded.length || sem_len > encoded.length - sem_start -> |ledger|::Status::Invalid,
-            _ -> |ledger|::verify(encoded, encoded.length - remaining, @encoded[sem_start..sem_start + sem_len], acct)
-        };
-        let outcome: EnvelopeDecodeResult = match suffix {
-            |ledger|::Status::ResourceLimit -> decode_err(ENV_LOAD_WORK_EXHAUSTED, snap_acct(acct)),
-            |ledger|::Status::Invalid ->
-                EnvelopeDecodeResult {
-                    status: ENV_TRAILING_BYTES,
-                    unsupported_marker: 0u16,
-                    invalid_debug_tag: 0u8,
-                    trailing_bytes: remaining,
-                    account: snap_acct(acct),
-                    slices: empty_slices()
-                },
-            |ledger|::Status::Valid -> {
-                // Pay for parsing and canonical re-encoding of companion sections
-                // before reading them (`2 * companion_bytes`).
-                let total_with_debug_length: u64 = saturating_add_u64(opt_len, dbg_len);
-                let companion_bytes: u64 = saturating_add_u64(total_with_debug_length, pub_len);
-                let companion_cost: u64 = match companion_bytes <= 9223372036854775807u64 {
-                    true -> companion_bytes * 2u64,
-                    _ -> 18446744073709551615u64
-                };
-                let charge_st: u8 = |closed_module|::load_account_charge(acct, companion_cost);
-                match charge_st != |closed_module|::LOAD_OK {
-                    true -> decode_err(ENV_LOAD_WORK_EXHAUSTED, snap_acct(acct)),
-                    _ ->
-                        parse_publication_subsections(
-                            encoded,
-                            acct,
-                            marker,
-                            sem_start,
-                            sem_len,
-                            opt_start,
-                            opt_len,
-                            has_debug,
-                            dbg_start,
-                            dbg_len,
-                            has_pub,
-                            pub_start,
-                            pub_len,
-                            remaining
-                        )
-                }
+machine finish_decoded_envelope(
+    encoded: @[u8],
+    hdr: @ParsedEnvelopeHeader,
+    acct: @mutable |closed_module|::LoadAccount,
+    suffix: |ledger|::Status
+) -> EnvelopeDecodeResult {
+    let outcome: EnvelopeDecodeResult = match suffix {
+        |ledger|::Status::ResourceLimit -> decode_err(ENV_LOAD_WORK_EXHAUSTED, snap_acct(acct)),
+        |ledger|::Status::Invalid ->
+            EnvelopeDecodeResult {
+                status: ENV_TRAILING_BYTES,
+                unsupported_marker: 0u16,
+                invalid_debug_tag: 0u8,
+                trailing_bytes: hdr.remaining,
+                account: snap_acct(acct),
+                slices: empty_slices()
+            },
+        |ledger|::Status::Valid -> {
+            // Pay for parsing and canonical re-encoding of companion sections
+            // before reading them (`2 * companion_bytes`).
+            let total_with_debug_length: u64 = saturating_add_u64(hdr.opt_len, hdr.dbg_len);
+            let companion_bytes: u64 = saturating_add_u64(total_with_debug_length, hdr.pub_len);
+            let companion_cost: u64 = match companion_bytes <= 9223372036854775807u64 {
+                true -> companion_bytes * 2u64,
+                _ -> 18446744073709551615u64
+            };
+            let charge_st: u8 = |closed_module|::load_account_charge(acct, companion_cost);
+            match charge_st != |closed_module|::LOAD_OK {
+                true -> decode_err(ENV_LOAD_WORK_EXHAUSTED, snap_acct(acct)),
+                _ -> parse_publication_subsections(encoded, hdr, acct)
             }
-        };
-        outcome
-    }
+        }
+    };
+    outcome
 
     machine parse_publication_subsections(
         encoded: @[u8],
-        acct: @mutable |closed_module|::LoadAccount,
-        marker: u16,
-        sem_start: u64,
-        sem_len: u64,
-        opt_start: u64,
-        opt_len: u64,
-        has_debug: bool8,
-        dbg_start: u64,
-        dbg_len: u64,
-        has_pub: bool8,
-        pub_start: u64,
-        pub_len: u64,
-        proof_ledger_len: u64
+        hdr: @ParsedEnvelopeHeader,
+        acct: @mutable |closed_module|::LoadAccount
     ) -> EnvelopeDecodeResult {
-        let outcome: EnvelopeDecodeResult = match !has_pub {
+        let outcome: EnvelopeDecodeResult = match !hdr.has_pub {
             true ->
                 EnvelopeDecodeResult {
                     status: ENV_OK,
@@ -673,14 +723,14 @@ public machine envelope_decode_within(
                     trailing_bytes: 0u64,
                     account: snap_acct(acct),
                     slices: EnvelopeSlices {
-                        marker: marker,
-                        semantic_start: sem_start,
-                        semantic_len: sem_len,
-                        optimization_start: opt_start,
-                        optimization_len: opt_len,
-                        has_debug: has_debug,
-                        debug_start: dbg_start,
-                        debug_len: dbg_len,
+                        marker: hdr.marker,
+                        semantic_start: hdr.sem_start,
+                        semantic_len: hdr.sem_len,
+                        optimization_start: hdr.opt_start,
+                        optimization_len: hdr.opt_len,
+                        has_debug: hdr.has_debug,
+                        debug_start: hdr.dbg_start,
+                        debug_len: hdr.dbg_len,
                         has_publication: false,
                         publication_start: 0u64,
                         publication_len: 0u64,
@@ -689,13 +739,13 @@ public machine envelope_decode_within(
                         has_pub_evidence: false,
                         pub_evidence_start: 0u64,
                         pub_evidence_len: 0u64,
-                        proof_ledger_len: proof_ledger_len
+                        proof_ledger_len: hdr.remaining
                     }
                 },
-            _ ->
-                match pub_start <= encoded.length && pub_len <= encoded.length - pub_start {
+            false ->
+                match hdr.pub_start <= encoded.length && hdr.pub_len <= encoded.length - hdr.pub_start {
                     true -> {
-                        let pub_slice: @[u8] = @encoded[pub_start..pub_start + pub_len];
+                        let pub_slice: @[u8] = @encoded[hdr.pub_start..hdr.pub_start + hdr.pub_len];
                         mutable fcur: |cursor|::Cursor = |cursor|::cursor_new();
                         let metadata_length_result: |cursor|::ReadU64Result = |cursor|::cursor_u64(pub_slice, @mutable fcur);
                         match !metadata_length_result.ok {
@@ -705,12 +755,12 @@ public machine envelope_decode_within(
                                 match !meta_tk.ok {
                                     true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
                                     _ ->
-                                        match meta_tk.start <= pub_len && fcur.offset <= pub_len {
+                                        match meta_tk.start <= hdr.pub_len && fcur.offset <= hdr.pub_len {
                                             true -> {
                                                 let ev_remaining: u64 = |cursor|::cursor_remaining(pub_slice, @fcur);
                                                 let has_ev: bool8 = ev_remaining > 0u64;
                                                 let ev_start: u64 = match has_ev {
-                                                    true -> pub_start + fcur.offset,
+                                                    true -> hdr.pub_start + fcur.offset,
                                                     _ -> 0u64
                                                 };
                                                 EnvelopeDecodeResult {
@@ -720,23 +770,23 @@ public machine envelope_decode_within(
                                                     trailing_bytes: 0u64,
                                                     account: snap_acct(acct),
                                                     slices: EnvelopeSlices {
-                                                        marker: marker,
-                                                        semantic_start: sem_start,
-                                                        semantic_len: sem_len,
-                                                        optimization_start: opt_start,
-                                                        optimization_len: opt_len,
-                                                        has_debug: has_debug,
-                                                        debug_start: dbg_start,
-                                                        debug_len: dbg_len,
+                                                        marker: hdr.marker,
+                                                        semantic_start: hdr.sem_start,
+                                                        semantic_len: hdr.sem_len,
+                                                        optimization_start: hdr.opt_start,
+                                                        optimization_len: hdr.opt_len,
+                                                        has_debug: hdr.has_debug,
+                                                        debug_start: hdr.dbg_start,
+                                                        debug_len: hdr.dbg_len,
                                                         has_publication: true,
-                                                        publication_start: pub_start,
-                                                        publication_len: pub_len,
-                                                        pub_metadata_start: pub_start + meta_tk.start,
+                                                        publication_start: hdr.pub_start,
+                                                        publication_len: hdr.pub_len,
+                                                        pub_metadata_start: hdr.pub_start + meta_tk.start,
                                                         pub_metadata_len: metadata_length_result.value,
                                                         has_pub_evidence: has_ev,
                                                         pub_evidence_start: ev_start,
                                                         pub_evidence_len: ev_remaining,
-                                                        proof_ledger_len: proof_ledger_len
+                                                        proof_ledger_len: hdr.remaining
                                                     }
                                                 }
                                             },
@@ -750,5 +800,132 @@ public machine envelope_decode_within(
                 }
         };
         outcome
+    }
+}
+
+machine header_err_result(
+    hdr: @ParsedEnvelopeHeader,
+    acct: |closed_module|::LoadAccount
+) -> EnvelopeDecodeResult {
+    EnvelopeDecodeResult {
+        status: hdr.status,
+        unsupported_marker: hdr.unsupported_marker,
+        invalid_debug_tag: hdr.invalid_debug_tag,
+        trailing_bytes: 0u64,
+        account: acct,
+        slices: empty_slices()
+    }
+}
+
+// Decodes a `PSIART` v4 envelope and verifies any trailing Section 6 `PSIALN\0\0`
+// revision 4 suffix using unbounded caller-supplied slices (zero fixed-capacity
+// constants or stack arrays).
+public machine envelope_decode_within_in_slices(
+    encoded: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    rows: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    read_core: @mutable |prop_pool|::EvidenceReadCore,
+    pool_handles: @mutable [u32],
+    pool_spans: @mutable [|oracle|::ByteSpan]
+) -> EnvelopeDecodeResult {
+    let opened: |closed_module|::LoadOpenResult = |closed_module|::load_account_open(limits, encoded.length);
+    let outcome: EnvelopeDecodeResult = match opened.status != |closed_module|::LOAD_OK {
+        true -> decode_err(ENV_INPUT_TOO_LARGE, opened.account),
+        false -> {
+            mutable acct: |closed_module|::LoadAccount = opened.account;
+            let hdr: ParsedEnvelopeHeader = parse_envelope_sections(encoded);
+            match hdr.status != ENV_OK {
+                true -> header_err_result(@hdr, acct),
+                false -> {
+                    let suffix: |ledger|::Status = match {
+                        hdr.remaining == 0u64 -> |ledger|::Status::Valid,
+                        hdr.remaining > encoded.length || hdr.sem_start > encoded.length || hdr.sem_len > encoded.length - hdr.sem_start ->
+                            |ledger|::Status::Invalid,
+                        _ ->
+                            |ledger|::verify_in_slices(
+                                encoded,
+                                encoded.length - hdr.remaining,
+                                @encoded[hdr.sem_start..hdr.sem_start + hdr.sem_len],
+                                @mutable acct,
+                                rows,
+                                dictionary,
+                                model,
+                                read_core,
+                                pool_handles,
+                                pool_spans
+                            )
+                    };
+                    finish_decoded_envelope(encoded, @hdr, @mutable acct, suffix)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Decodes a `PSIART` v4 envelope with zero suffix-verification buffers.
+// Section-6-free artifacts and zero-seal Mode B stdlib ledgers decode directly;
+// invalid/tampered trailing suffixes still fail closed with `ENV_TRAILING_BYTES`,
+// while compressed Section 6 ledgers needing unpack scratch fail closed with
+// `ENV_LOAD_WORK_EXHAUSTED` (use `envelope_decode_within_in_slices` or a
+// `DynamicBuffer` caller wrapper for arbitrary Section 6 verification).
+public machine envelope_decode_within(
+    encoded: @[u8],
+    limits: |closed_module|::PsiLoadLimits
+) -> EnvelopeDecodeResult {
+    let opened: |closed_module|::LoadOpenResult = |closed_module|::load_account_open(limits, encoded.length);
+    let outcome: EnvelopeDecodeResult = match opened.status != |closed_module|::LOAD_OK {
+        true -> decode_err(ENV_INPUT_TOO_LARGE, opened.account),
+        false -> {
+            mutable acct: |closed_module|::LoadAccount = opened.account;
+            let hdr: ParsedEnvelopeHeader = parse_envelope_sections(encoded);
+            match hdr.status != ENV_OK {
+                true -> header_err_result(@hdr, acct),
+                false -> {
+                    let suffix: |ledger|::Status = match {
+                        hdr.remaining == 0u64 -> |ledger|::Status::Valid,
+                        hdr.remaining > encoded.length || hdr.sem_start > encoded.length || hdr.sem_len > encoded.length - hdr.sem_start ->
+                            |ledger|::Status::Invalid,
+                        _ ->
+                            verify_suffix_empty_slices(
+                                encoded,
+                                encoded.length - hdr.remaining,
+                                @encoded[hdr.sem_start..hdr.sem_start + hdr.sem_len],
+                                @mutable acct
+                            )
+                    };
+                    finish_decoded_envelope(encoded, @hdr, @mutable acct, suffix)
+                }
+            }
+        }
+    };
+    outcome
+
+    machine verify_suffix_empty_slices(
+        encoded: @[u8],
+        prefix: u64,
+        semantic: @[u8],
+        acct: @mutable |closed_module|::LoadAccount
+    ) -> |ledger|::Status {
+        mutable empty_rows: [u8; 0] = [];
+        mutable empty_dict: [u32; 0] = [];
+        mutable empty_model: [u32; 0] = [];
+        mutable empty_handles: [u32; 0] = [];
+        mutable empty_spans: [|oracle|::ByteSpan; 0] = [];
+        mutable read_core: |prop_pool|::EvidenceReadCore;
+        |ledger|::verify_in_slices(
+            encoded,
+            prefix,
+            semantic,
+            acct,
+            @mutable empty_rows[..],
+            @mutable empty_dict[..],
+            @mutable empty_model[..],
+            @mutable read_core,
+            @mutable empty_handles[..],
+            @mutable empty_spans[..]
+        )
     }
 }

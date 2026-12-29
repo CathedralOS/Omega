@@ -361,22 +361,77 @@ machine test_oracle_proof_roundtrip_and_negative_twins()
 machine test_pool_epoch_wrap()
     crashes? Trap
 {
-    mutable pool: |prop_pool|::PropositionBytePool;
-    // The low bits hold index + 1. The remaining bits hold the epoch.
-    let epoch_unit: u32 = (|prop_pool|::MAX_PROP_POOL_CAP as u32) + 1u32;
-    let last_epoch: u32 = 4294967295u32 / epoch_unit;
-    let stale_bucket: u32 = epoch_unit | 1u32;
-    pool.epoch = last_epoch - 1u32;
-    pool.count = 1u32;
-    pool.buckets[0] = stale_bucket;
-    pool.buckets[3] = stale_bucket;
-    pool.buckets[4] = stale_bucket;
-    pool.buckets[16383] = stale_bucket;
-    |prop_pool|::prop_pool_reset(@mutable pool);
-    require_true(pool.epoch == last_epoch && pool.count == 0u32 && pool.buckets[0] == stale_bucket);
-    |prop_pool|::prop_pool_reset(@mutable pool);
-    require_true(pool.epoch == 1u32 && pool.count == 0u32);
-    require_true(pool.buckets[0] == 0u32 && pool.buckets[3] == 0u32 && pool.buckets[4] == 0u32 && pool.buckets[16383] == 0u32);
+    // Full u32 epoch/index space in PropPoolBucket: monotonic O(1) reset up to
+    // u32::MAX, then bucket clear and wrap back to epoch 1.
+    mutable hdr: |prop_pool|::PropositionPoolHeader = |prop_pool|::PropositionPoolHeader { count: 1u32, epoch: 4294967294u32 };
+    mutable buckets: [|prop_pool|::PropPoolBucket; 16];
+    let stale: |prop_pool|::PropPoolBucket = |prop_pool|::PropPoolBucket { entry_plus_one: 1u32, epoch: 4294967294u32 };
+    buckets[0u64] = stale;
+    buckets[3u64] = stale;
+    buckets[4u64] = stale;
+    buckets[15u64] = stale;
+    |prop_pool|::prop_pool_reset_slices(@mutable hdr, @mutable buckets[..]);
+    require_true(hdr.epoch == 4294967295u32 && hdr.count == 0u32 && buckets[0u64].epoch == 4294967294u32);
+    |prop_pool|::prop_pool_reset_slices(@mutable hdr, @mutable buckets[..]);
+    require_true(hdr.epoch == 1u32 && hdr.count == 0u32);
+    require_true(buckets[0u64].epoch == 0u32 && buckets[3u64].epoch == 0u32 && buckets[4u64].epoch == 0u32 && buckets[15u64].epoch == 0u32);
+
+    // Rehash into a doubled power-of-two bucket table preserves existing indices and deduplicates.
+    let backing: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
+    mutable starts: [u32; 8];
+    mutable lens: [u32; 8];
+    mutable small_buckets: [|prop_pool|::PropPoolBucket; 4];
+    mutable rh: |prop_pool|::PropositionPoolHeader = |prop_pool|::PropositionPoolHeader { count: 0u32, epoch: 0u32 };
+    |prop_pool|::prop_pool_reset_slices(@mutable rh, @mutable small_buckets[..]);
+    let i0: |prop_pool|::PropPoolSliceInternResult = |prop_pool|::prop_pool_intern_slices(
+        @mutable rh,
+        @mutable starts[..],
+        @mutable lens[..],
+        @mutable small_buckets[..],
+        @backing[..],
+        0u64,
+        2u64
+    );
+    let i1: |prop_pool|::PropPoolSliceInternResult = |prop_pool|::prop_pool_intern_slices(
+        @mutable rh,
+        @mutable starts[..],
+        @mutable lens[..],
+        @mutable small_buckets[..],
+        @backing[..],
+        2u64,
+        2u64
+    );
+    let full: |prop_pool|::PropPoolSliceInternResult = |prop_pool|::prop_pool_intern_slices(
+        @mutable rh,
+        @mutable starts[..],
+        @mutable lens[..],
+        @mutable small_buckets[..],
+        @backing[..],
+        4u64,
+        2u64
+    );
+    require_true(i0.ok && i0.index == 0u32 && i1.ok && i1.index == 1u32 && !full.ok && full.full);
+    mutable grown_buckets: [|prop_pool|::PropPoolBucket; 8];
+    require_true(|prop_pool|::prop_pool_rehash_slices(@mutable rh, @starts[..], @lens[..], @mutable grown_buckets[..], @backing[..]));
+    let i2: |prop_pool|::PropPoolSliceInternResult = |prop_pool|::prop_pool_intern_slices(
+        @mutable rh,
+        @mutable starts[..],
+        @mutable lens[..],
+        @mutable grown_buckets[..],
+        @backing[..],
+        4u64,
+        2u64
+    );
+    let dup0: |prop_pool|::PropPoolSliceInternResult = |prop_pool|::prop_pool_intern_slices(
+        @mutable rh,
+        @mutable starts[..],
+        @mutable lens[..],
+        @mutable grown_buckets[..],
+        @backing[..],
+        0u64,
+        2u64
+    );
+    require_true(i2.ok && i2.index == 2u32 && dup0.ok && dup0.index == 0u32 && rh.count == 3u32);
 }
 
 public machine run()

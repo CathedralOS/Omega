@@ -10,6 +10,7 @@ use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
 use {psi_artifact_wire}/verification/operation_evidence.omg as oevd;
 use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg;
 use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use {psi_artifact_wire}/verification/oracle_bitstream/synthesis.omg as prim_synth;
 public trait LedgerInteropTests {
     machine run()
@@ -141,8 +142,30 @@ public machine test_live_codec_rev4_and_v3_interop_pass1_and_pass2()
             let empty_callers: [u32; 0] = [];
             let empty_comp: [u8; 0] = [];
 
+            mutable scratch_rows: [u8; 8192];
+            mutable dict_buf: [u32; 16384];
+            mutable model_buf: [u32; 256];
+            mutable stream_buf: [u8; 16384];
+            mutable enc_core: |prop_pool|::EvidenceEncodeCore;
+            mutable read_core: |prop_pool|::EvidenceReadCore;
+            mutable summaries: [|prop_pool|::ParsedSealSummary; 8];
+            mutable hyp_indices: [u32; 32];
+            mutable pool_header: |prop_pool|::PropositionPoolHeader;
+            mutable pool_starts: [u32; 32];
+            mutable pool_lens: [u32; 32];
+            mutable pool_buckets: [|prop_pool|::PropPoolBucket; 64];
+            mutable pool_handles: [u32; 32];
+            mutable pool_spans: [|reuse|::PoolByteSpan; 32];
+            mutable rev_offsets: [u32; 4];
+            mutable rev_callers: [u32; 4];
+            mutable prev_abi_tok: [u64; 4];
+            mutable next_abi_tok: [u64; 4];
+            mutable prev_content: [[u8; 32]; 4];
+            mutable next_content: [[u8; 32]; 4];
+            mutable dirty_marks: [u32; 4];
+
             // Mode A: encode real Section 6 `PSIALN\0\0` rev 4 modular columnar suffix.
-            let suffix_res: |codec_ledger|::LedgerEncodeResult = |codec_ledger|::encode_modular_columnar(
+            let suffix_res: |codec_ledger|::ModularEncodeOutcome = |codec_ledger|::encode_modular_columnar_in_slices(
                 @artifact[..47u64],
                 mod_id,
                 compiler_id,
@@ -155,9 +178,20 @@ public machine test_live_codec_rev4_and_v3_interop_pass1_and_pass2()
                 @empty_comp[..],
                 @seals[..],
                 @raw_payload[..seal_wr.total_len],
-                @mutable artifact[47u64..]
+                @mutable artifact[47u64..],
+                @mutable scratch_rows[..],
+                @mutable dict_buf[..],
+                @mutable model_buf[..],
+                @mutable stream_buf[..],
+                @mutable enc_core,
+                @mutable summaries[..],
+                @mutable hyp_indices[..],
+                @mutable pool_header,
+                @mutable pool_starts[..],
+                @mutable pool_lens[..],
+                @mutable pool_buckets[..]
             );
-            match suffix_res.ok && suffix_res.written >= 178u64 && suffix_res.written <= 4096u64 - 47u64 {
+            match suffix_res.status == |codec_ledger|::MODULAR_ENCODE_OK && suffix_res.written >= 178u64 && suffix_res.written <= 4096u64 - 47u64 {
                 false -> {
                     crash Trap;
                 },
@@ -180,6 +214,19 @@ public machine test_live_codec_rev4_and_v3_interop_pass1_and_pass2()
                         0u32,
                         @mutable verdicts[..],
                         @mutable dirty[..],
+                        @mutable scratch_rows[..],
+                        @mutable dict_buf[..],
+                        @mutable model_buf[..],
+                        @mutable read_core,
+                        @mutable pool_handles[..],
+                        @mutable pool_spans[..],
+                        @mutable rev_offsets[..],
+                        @mutable rev_callers[..],
+                        @mutable prev_abi_tok[..],
+                        @mutable next_abi_tok[..],
+                        @mutable prev_content[..],
+                        @mutable next_content[..],
+                        @mutable dirty_marks[..],
                         @mutable account
                     );
                     assert_true(s_clean.active && s_clean.clean_count == 2u32 && s_clean.dirty_count == 0u32 && !dirty[0u64] && !dirty[1u64]);
@@ -200,6 +247,19 @@ public machine test_live_codec_rev4_and_v3_interop_pass1_and_pass2()
                         0u32,
                         @mutable verdicts[..],
                         @mutable dirty[..],
+                        @mutable scratch_rows[..],
+                        @mutable dict_buf[..],
+                        @mutable model_buf[..],
+                        @mutable read_core,
+                        @mutable pool_handles[..],
+                        @mutable pool_spans[..],
+                        @mutable rev_offsets[..],
+                        @mutable rev_callers[..],
+                        @mutable prev_abi_tok[..],
+                        @mutable next_abi_tok[..],
+                        @mutable prev_content[..],
+                        @mutable next_content[..],
+                        @mutable dirty_marks[..],
                         @mutable account
                     );
                     assert_true(s_body.active && s_body.clean_count == 1u32 && s_body.dirty_count == 1u32 && dirty[0u64] && !dirty[1u64]);
@@ -221,6 +281,19 @@ public machine test_live_codec_rev4_and_v3_interop_pass1_and_pass2()
                         0u32,
                         @mutable verdicts[..],
                         @mutable dirty[..],
+                        @mutable scratch_rows[..],
+                        @mutable dict_buf[..],
+                        @mutable model_buf[..],
+                        @mutable read_core,
+                        @mutable pool_handles[..],
+                        @mutable pool_spans[..],
+                        @mutable rev_offsets[..],
+                        @mutable rev_callers[..],
+                        @mutable prev_abi_tok[..],
+                        @mutable next_abi_tok[..],
+                        @mutable prev_content[..],
+                        @mutable next_content[..],
+                        @mutable dirty_marks[..],
                         @mutable account
                     );
                     assert_true(!s_abi.active && s_abi.clean_count == 0u32 && s_abi.dirty_count == 2u32 && dirty[0u64] && dirty[1u64]);
@@ -239,6 +312,19 @@ public machine test_live_codec_rev4_and_v3_interop_pass1_and_pass2()
                         0u32,
                         @mutable verdicts[..],
                         @mutable dirty[..],
+                        @mutable scratch_rows[..],
+                        @mutable dict_buf[..],
+                        @mutable model_buf[..],
+                        @mutable read_core,
+                        @mutable pool_handles[..],
+                        @mutable pool_spans[..],
+                        @mutable rev_offsets[..],
+                        @mutable rev_callers[..],
+                        @mutable prev_abi_tok[..],
+                        @mutable next_abi_tok[..],
+                        @mutable prev_content[..],
+                        @mutable next_content[..],
+                        @mutable dirty_marks[..],
                         @mutable account
                     );
                     assert_true(!s_floor.active && s_floor.clean_count == 0u32 && s_floor.dirty_count == 2u32 && dirty[0u64] && dirty[1u64]);
@@ -258,6 +344,19 @@ public machine test_live_codec_rev4_and_v3_interop_pass1_and_pass2()
                         0u32,
                         @mutable verdicts[..],
                         @mutable dirty[..],
+                        @mutable scratch_rows[..],
+                        @mutable dict_buf[..],
+                        @mutable model_buf[..],
+                        @mutable read_core,
+                        @mutable pool_handles[..],
+                        @mutable pool_spans[..],
+                        @mutable rev_offsets[..],
+                        @mutable rev_callers[..],
+                        @mutable prev_abi_tok[..],
+                        @mutable next_abi_tok[..],
+                        @mutable prev_content[..],
+                        @mutable next_content[..],
+                        @mutable dirty_marks[..],
                         @mutable account
                     );
                     assert_true(!s_tamper.active && s_tamper.clean_count == 0u32 && dirty[0u64] && dirty[1u64]);
@@ -276,7 +375,7 @@ public machine test_live_codec_rev4_and_v3_interop_pass1_and_pass2()
                     );
                     assert_true(bare_std.status == |artifact_envelope|::ENV_OK && bare_std.written == 47u64);
                     let src_digest: [u8; 32] = fill_digest(0x77u8);
-                    let std_res: |codec_ledger|::LedgerEncodeResult = |codec_ledger|::encode_stdlib_mapped(
+                    let std_res: |codec_ledger|::LedgerEncodeResult = |codec_ledger|::encode_stdlib_mapped_in_slices(
                         @stdlib_art[..47u64],
                         mod_id,
                         compiler_id,
@@ -290,7 +389,18 @@ public machine test_live_codec_rev4_and_v3_interop_pass1_and_pass2()
                         @empty_comp[..],
                         @seals[..],
                         @raw_payload[..seal_wr.total_len],
-                        @mutable stdlib_art[47u64..]
+                        @mutable stdlib_art[47u64..],
+                        @mutable scratch_rows[..],
+                        @mutable dict_buf[..],
+                        @mutable model_buf[..],
+                        @mutable stream_buf[..],
+                        @mutable enc_core,
+                        @mutable summaries[..],
+                        @mutable hyp_indices[..],
+                        @mutable pool_header,
+                        @mutable pool_starts[..],
+                        @mutable pool_lens[..],
+                        @mutable pool_buckets[..]
                     );
                     match std_res.ok && std_res.written >= 178u64 && std_res.written <= 4096u64 - 47u64 {
                         false -> {
@@ -311,7 +421,19 @@ public machine test_live_codec_rev4_and_v3_interop_pass1_and_pass2()
                             let span_zero: |codec_ledger|::MappedMachineSealSpan = spans[0u64];
                             assert_true(|ledger|::digest_equal(@span_zero.identity_hash, @id0));
                             mutable work: |wire_loading|::LoadAccount = |wire_loading|::LoadAccount { limit: 100000u64, used: 0u64 };
-                            assert_true(|reuse|::verify_stdlib_machine_seals_via_codec(@stdlib_art[..std_total], @opened, spans[0u64], 0u64, @mutable work));
+                            assert_true(|reuse|::verify_stdlib_machine_seals_via_codec(
+                                @stdlib_art[..std_total],
+                                @opened,
+                                spans[0u64],
+                                0u64,
+                                @mutable work,
+                                @mutable scratch_rows[..],
+                                @mutable dict_buf[..],
+                                @mutable model_buf[..],
+                                @mutable read_core,
+                                @mutable pool_handles[..],
+                                @mutable pool_spans[..]
+                            ));
                             // Wrong source digest fails closed on open!
                             let bad_open: |codec_ledger|::MappedStdlibLedgerHeader = |reuse|::open_stdlib_ledger_via_codec(
                                 @stdlib_art[..std_total],

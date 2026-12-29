@@ -8,6 +8,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 // `publish_canonical_psiart_v4` to emit sealed canonical `PSIART` v4 bytes,
 // and verifies closed-module custody and scalar inspection round-trips.
 
+use ledger_dynamic.omg as ledger_dyn;
 use test_invocation.omg;
 use production/publication/structure/publication_checks.omg;
 use production/publication/values/native_bindings.omg;
@@ -1808,7 +1809,7 @@ public machine verify_canonical_psiart_closed_module(
         contained_admitted: false,
         closed_module: |publication_checks|::empty_closed_module_meta()
     };
-    let decoded_envelope: |artifact_envelope|::EnvelopeDecodeResult = |artifact_envelope|::envelope_decode_within(bytes, limits);
+    let decoded_envelope: |artifact_envelope|::EnvelopeDecodeResult = |ledger_dyn|::envelope_decode_within_dynamic(bytes, limits);
     let outcome: CanonicalPsiClosedVerification = match decoded_envelope.status != |artifact_envelope|::ENV_OK || decoded_envelope.slices.marker != |artifact_envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER
             || !decoded_envelope.slices.has_publication {
         true -> fail,
@@ -1963,7 +1964,7 @@ public machine append_canonical_proof_ledger_v4(
     payload_bytes: @[u8],
     out_suffix: @mutable [u8]
 ) -> |proof_ledger|::LedgerEncodeResult {
-    |proof_ledger|::encode_modular_columnar(
+    |ledger_dyn|::encode_modular_columnar_dynamic(
         psiart_bytes,
         module,
         compiler_binary_identity,
@@ -2038,7 +2039,7 @@ public machine append_canonical_stdlib_proof_ledger_v4(
     payload_bytes: @[u8],
     out_suffix: @mutable [u8]
 ) -> |proof_ledger|::LedgerEncodeResult {
-    |proof_ledger|::encode_stdlib_mapped(
+    |ledger_dyn|::encode_stdlib_mapped_dynamic(
         psiart_bytes,
         module,
         compiler_binary_identity,
@@ -2068,7 +2069,7 @@ public machine plan_psi_native_proof_reuse_v4(
     verdicts_out: @mutable [u8],
     account: @mutable |closed_module|::LoadAccount
 ) -> |proof_ledger|::ModularReusePlanResult {
-    |proof_ledger|::plan_modular_proof_reuse(
+    |ledger_dyn|::plan_modular_proof_reuse_dynamic(
         prior_artifact,
         prior_prefix,
         prior_semantic,

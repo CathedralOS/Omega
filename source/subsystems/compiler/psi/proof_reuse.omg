@@ -1,12 +1,20 @@
 // Admit prior proof artifacts before the checker decides whether to use
 // their seals. Keep the artifact account and the delta tags in portable Psi.
+// All variable-size verification and delta-admission tables are caller-provided
+// unbounded `@mutable [T]` slices (zero fixed-capacity constants).
+
 use {wire}/proof_ledger_fields.omg as fields;
 use {psi_artifact_codec}/proof_ledger.omg as codec_ledger;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/delta_admission.omg as delta;
 use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 
 public data LoadAccount = |closed|::LoadAccount;
+public data EvidenceReadCore = |prop_pool|::EvidenceReadCore;
+public data PoolByteSpan = |oracle|::ByteSpan;
 
 public data AdmittedReuse [copy] {
     valid: bool8;
@@ -22,13 +30,26 @@ public machine admit_prior_artifact(
     next_machines: @[|fields|::MachineKey],
     verdicts: @mutable [u8],
     dirty: @mutable [bool8],
+    rows: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    read_core: @mutable |prop_pool|::EvidenceReadCore,
+    pool_handles: @mutable [u32],
+    pool_spans: @mutable [|oracle|::ByteSpan],
+    rev_offsets: @mutable [u32],
+    rev_callers: @mutable [u32],
+    prev_abi_tok: @mutable [u64],
+    next_abi_tok: @mutable [u64],
+    prev_content: @mutable [[u8; 32]],
+    next_content: @mutable [[u8; 32]],
+    dirty_marks: @mutable [u32],
     account: @mutable LoadAccount
 ) -> AdmittedReuse {
     let count: u64 = next_machines.length;
     let outcome: AdmittedReuse = match count > verdicts.length || count > dirty.length {
         true -> AdmittedReuse { .. },
         false -> {
-            let plan: |codec_ledger|::ModularReusePlanResult = |codec_ledger|::plan_modular_proof_reuse(
+            let plan: |codec_ledger|::ModularReusePlanResult = |codec_ledger|::plan_modular_proof_reuse_in_slices(
                 prior_artifact,
                 prior_prefix,
                 prior_semantic,
@@ -36,6 +57,19 @@ public machine admit_prior_artifact(
                 next_declarations_digest,
                 next_machines,
                 verdicts,
+                rows,
+                dictionary,
+                model,
+                read_core,
+                pool_handles,
+                pool_spans,
+                rev_offsets,
+                rev_callers,
+                prev_abi_tok,
+                next_abi_tok,
+                prev_content,
+                next_content,
+                dirty_marks,
                 account
             );
             match !plan.valid || plan.machine_count != count || plan.reused_count > count {
@@ -73,9 +107,30 @@ public machine verify_section4_via_codec(
     publication: @[u8],
     semantic: @[u8],
     machine_count: u64,
-    account: @mutable |closed|::LoadAccount
+    scratch: @mutable [|prefix|::IdentitySlot],
+    account: @mutable |closed|::LoadAccount,
+    rows: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8],
+    read_core: @mutable |prop_pool|::EvidenceReadCore,
+    pool_handles: @mutable [u32],
+    pool_spans: @mutable [|oracle|::ByteSpan]
 ) -> bool8 {
-    let status: |codec_ledger|::Status = |codec_ledger|::verify_publication_evidence(publication, semantic, machine_count, account);
+    let status: |codec_ledger|::Status = |codec_ledger|::verify_publication_evidence_in_slices(
+        publication,
+        semantic,
+        machine_count,
+        scratch,
+        account,
+        rows,
+        dictionary,
+        model,
+        stream,
+        read_core,
+        pool_handles,
+        pool_spans
+    );
     transition status {
         |codec_ledger|::Status::Valid -> true,
         |codec_ledger|::Status::Invalid -> false,
@@ -101,9 +156,27 @@ public machine verify_stdlib_machine_seals_via_codec(
     header: @|codec_ledger|::MappedStdlibLedgerHeader,
     span: |codec_ledger|::MappedMachineSealSpan,
     slot: u64,
-    work: @mutable |wire_loading|::LoadAccount
+    work: @mutable |wire_loading|::LoadAccount,
+    rows: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    read_core: @mutable |prop_pool|::EvidenceReadCore,
+    pool_handles: @mutable [u32],
+    pool_spans: @mutable [|oracle|::ByteSpan]
 ) -> bool8 {
-    let status: |codec_ledger|::Status = |codec_ledger|::verify_mapped_stdlib_machine_seals(artifact, header, span, slot, work);
+    let status: |codec_ledger|::Status = |codec_ledger|::verify_mapped_stdlib_machine_seals_in_slices(
+        artifact,
+        header,
+        span,
+        slot,
+        work,
+        rows,
+        dictionary,
+        model,
+        read_core,
+        pool_handles,
+        pool_spans
+    );
     transition status {
         |codec_ledger|::Status::Valid -> true,
         |codec_ledger|::Status::Invalid -> false,

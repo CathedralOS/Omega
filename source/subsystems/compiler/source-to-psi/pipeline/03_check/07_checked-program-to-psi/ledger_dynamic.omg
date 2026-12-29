@@ -1,0 +1,2132 @@
+// Grow-only `DynamicBuffer<T>` workspace and unbounded wrappers for Section 4
+// (`PSIOEVD\0` v3), Section 6 (`PSIALN\0\0` rev 4 Mode A modular & Mode B
+// stdlib mapped), Tier 6A `.psi`-native modular proof reuse, and `PSIART` v4
+// envelope decoding.
+//
+// Zero fixed-capacity constants and zero fixed-tier ladders: all variable-size
+// tables live in `DynamicBuffer<T>` and grow in place (`ensure_len_zeroed_in_place`
+// + `prop_pool_rehash_slices`) directly to each input's requirements while pure
+// `psi/artifact/{wire,codec}` kernels remain 100% `reaches none`.
+
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {wire}/codec_bytes.omg;
+use {psi_artifact_codec}/envelope.omg as artifact_envelope;
+use {psi_artifact_codec}/proof_ledger.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
+use {psi_artifact_wire}/verification/operation_evidence.omg as oevd;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
+use {wire}/hashes/digest_encoder.omg as digest_enc;
+
+const MAX_U64: u64 = 18446744073709551615u64;
+const MAX_U32_U64: u64 = 4294967295u64;
+const HANDLE_CACHE_SOFT_LIMIT: u64 = 4096u64;
+const INITIAL_POOL_BUCKETS: u64 = 64u64;
+const INITIAL_HYP_SLOTS: u64 = 256u64;
+
+// Reusable grow-only workspace for arbitrary-scale proof ledger encoding,
+// verification, modular proof reuse, and Section 4 `PSIOEVD\0` v3 operations.
+// Every `DynamicBuffer<T>` starts zero-syscall (`allocate(0)`) and retains its
+// grown backing across calls with zero per-call `mmap`/`munmap` churn.
+public data DynamicLedgerWorkspace [linear]
+    requires self.enc_core.count == 1u64, self.read_core.count == 1u64
+{
+    rows: |dynamic_buffer|::DynamicBuffer<u8>;
+    dictionary: |dynamic_buffer|::DynamicBuffer<u32>;
+    model: |dynamic_buffer|::DynamicBuffer<u32>;
+    stream: |dynamic_buffer|::DynamicBuffer<u8>;
+    summaries: |dynamic_buffer|::DynamicBuffer<|prop_pool|::ParsedSealSummary>;
+    hyp_indices: |dynamic_buffer|::DynamicBuffer<u32>;
+    pool_starts: |dynamic_buffer|::DynamicBuffer<u32>;
+    pool_lens: |dynamic_buffer|::DynamicBuffer<u32>;
+    pool_buckets: |dynamic_buffer|::DynamicBuffer<|prop_pool|::PropPoolBucket>;
+    pool_handles: |dynamic_buffer|::DynamicBuffer<u32>;
+    pool_spans: |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan>;
+    rev_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    rev_callers: |dynamic_buffer|::DynamicBuffer<u32>;
+    prev_abi_tok: |dynamic_buffer|::DynamicBuffer<u64>;
+    next_abi_tok: |dynamic_buffer|::DynamicBuffer<u64>;
+    prev_content: |dynamic_buffer|::DynamicBuffer<[u8; 32]>;
+    next_content: |dynamic_buffer|::DynamicBuffer<[u8; 32]>;
+    dirty_marks: |dynamic_buffer|::DynamicBuffer<u32>;
+    enc_core: |pages|::PageBuffer<|prop_pool|::EvidenceEncodeCore>;
+    read_core: |pages|::PageBuffer<|prop_pool|::EvidenceReadCore>;
+    dict_epoch: |oevd|::PackedDictEpoch;
+    pool_header: |prop_pool|::PropositionPoolHeader;
+}
+
+public data DynamicLedgerWorkspaceOutcome {
+    case Ok(workspace: DynamicLedgerWorkspace);
+    case Failed;
+}
+
+public machine dynamic_ledger_workspace_release(
+    workspace: DynamicLedgerWorkspace
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::release::<u8>(move workspace.rows);
+    |dynamic_buffer|::release::<u32>(move workspace.dictionary);
+    |dynamic_buffer|::release::<u32>(move workspace.model);
+    |dynamic_buffer|::release::<u8>(move workspace.stream);
+    |dynamic_buffer|::release::<|prop_pool|::ParsedSealSummary>(move workspace.summaries);
+    |dynamic_buffer|::release::<u32>(move workspace.hyp_indices);
+    |dynamic_buffer|::release::<u32>(move workspace.pool_starts);
+    |dynamic_buffer|::release::<u32>(move workspace.pool_lens);
+    |dynamic_buffer|::release::<|prop_pool|::PropPoolBucket>(move workspace.pool_buckets);
+    |dynamic_buffer|::release::<u32>(move workspace.pool_handles);
+    |dynamic_buffer|::release::<|oracle|::ByteSpan>(move workspace.pool_spans);
+    |dynamic_buffer|::release::<u32>(move workspace.rev_offsets);
+    |dynamic_buffer|::release::<u32>(move workspace.rev_callers);
+    |dynamic_buffer|::release::<u64>(move workspace.prev_abi_tok);
+    |dynamic_buffer|::release::<u64>(move workspace.next_abi_tok);
+    |dynamic_buffer|::release::<[u8; 32]>(move workspace.prev_content);
+    |dynamic_buffer|::release::<[u8; 32]>(move workspace.next_content);
+    |dynamic_buffer|::release::<u32>(move workspace.dirty_marks);
+    |pages|::release_plain::<|prop_pool|::EvidenceEncodeCore>(move workspace.enc_core);
+    |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move workspace.read_core);
+}
+
+public machine dynamic_ledger_workspace_new(
+) -> DynamicLedgerWorkspaceOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: DynamicLedgerWorkspaceOutcome = match |pages|::allocate_zeroed::<|prop_pool|::EvidenceEncodeCore>(1u64) {
+        |pages|::ZeroedAllocation::Failed -> DynamicLedgerWorkspaceOutcome::Failed,
+        |pages|::ZeroedAllocation::Ready { storage as enc_core } ->
+            match |pages|::allocate_zeroed::<|prop_pool|::EvidenceReadCore>(1u64) {
+                |pages|::ZeroedAllocation::Failed -> {
+                    |pages|::release_plain::<|prop_pool|::EvidenceEncodeCore>(move enc_core);
+                    DynamicLedgerWorkspaceOutcome::Failed
+                },
+                |pages|::ZeroedAllocation::Ready { storage as read_core } ->
+                    match enc_core.count == 1u64 && read_core.count == 1u64 {
+                        true -> build_buffers(move enc_core, move read_core),
+                        false -> {
+                            |pages|::release_plain::<|prop_pool|::EvidenceEncodeCore>(move enc_core);
+                            |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move read_core);
+                            DynamicLedgerWorkspaceOutcome::Failed
+                        }
+                    }
+            }
+    };
+    outcome
+
+    machine build_buffers(
+        enc_core: |pages|::PageBuffer<|prop_pool|::EvidenceEncodeCore>,
+        read_core: |pages|::PageBuffer<|prop_pool|::EvidenceReadCore>
+    ) -> DynamicLedgerWorkspaceOutcome
+        requires enc_core.count == 1u64 && read_core.count == 1u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let r0: |dynamic_buffer|::CreateOutcome<u8> = |dynamic_buffer|::allocate::<u8>(0u64);
+        let outcome: DynamicLedgerWorkspaceOutcome = match r0 {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |pages|::release_plain::<|prop_pool|::EvidenceEncodeCore>(move enc_core);
+                |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move read_core);
+                DynamicLedgerWorkspaceOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as rows } -> build_b1(move enc_core, move read_core, move rows)
+        };
+        outcome
+    }
+
+    machine build_b1(
+        enc_core: |pages|::PageBuffer<|prop_pool|::EvidenceEncodeCore>,
+        read_core: |pages|::PageBuffer<|prop_pool|::EvidenceReadCore>,
+        rows: |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> DynamicLedgerWorkspaceOutcome
+        requires enc_core.count == 1u64 && read_core.count == 1u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: DynamicLedgerWorkspaceOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u8>(move rows);
+                |pages|::release_plain::<|prop_pool|::EvidenceEncodeCore>(move enc_core);
+                |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move read_core);
+                DynamicLedgerWorkspaceOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as dictionary } ->
+                match |dynamic_buffer|::allocate::<u32>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move dictionary);
+                        |dynamic_buffer|::release::<u8>(move rows);
+                        |pages|::release_plain::<|prop_pool|::EvidenceEncodeCore>(move enc_core);
+                        |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move read_core);
+                        DynamicLedgerWorkspaceOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as model } ->
+                        match |dynamic_buffer|::allocate::<u8>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move model);
+                                |dynamic_buffer|::release::<u32>(move dictionary);
+                                |dynamic_buffer|::release::<u8>(move rows);
+                                |pages|::release_plain::<|prop_pool|::EvidenceEncodeCore>(move enc_core);
+                                |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move read_core);
+                                DynamicLedgerWorkspaceOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as stream } ->
+                                build_b2(move enc_core, move read_core, move rows, move dictionary, move model, move stream)
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine build_b2(
+        enc_core: |pages|::PageBuffer<|prop_pool|::EvidenceEncodeCore>,
+        read_core: |pages|::PageBuffer<|prop_pool|::EvidenceReadCore>,
+        rows: |dynamic_buffer|::DynamicBuffer<u8>,
+        dictionary: |dynamic_buffer|::DynamicBuffer<u32>,
+        model: |dynamic_buffer|::DynamicBuffer<u32>,
+        stream: |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> DynamicLedgerWorkspaceOutcome
+        requires enc_core.count == 1u64 && read_core.count == 1u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: DynamicLedgerWorkspaceOutcome = match |dynamic_buffer|::allocate::<|prop_pool|::ParsedSealSummary>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u8>(move stream);
+                |dynamic_buffer|::release::<u32>(move model);
+                |dynamic_buffer|::release::<u32>(move dictionary);
+                |dynamic_buffer|::release::<u8>(move rows);
+                |pages|::release_plain::<|prop_pool|::EvidenceEncodeCore>(move enc_core);
+                |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move read_core);
+                DynamicLedgerWorkspaceOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as summaries } ->
+                match |dynamic_buffer|::allocate::<u32>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|prop_pool|::ParsedSealSummary>(move summaries);
+                        |dynamic_buffer|::release::<u8>(move stream);
+                        |dynamic_buffer|::release::<u32>(move model);
+                        |dynamic_buffer|::release::<u32>(move dictionary);
+                        |dynamic_buffer|::release::<u8>(move rows);
+                        |pages|::release_plain::<|prop_pool|::EvidenceEncodeCore>(move enc_core);
+                        |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move read_core);
+                        DynamicLedgerWorkspaceOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as hyp_indices } ->
+                        match |dynamic_buffer|::allocate::<u32>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move hyp_indices);
+                                |dynamic_buffer|::release::<|prop_pool|::ParsedSealSummary>(move summaries);
+                                |dynamic_buffer|::release::<u8>(move stream);
+                                |dynamic_buffer|::release::<u32>(move model);
+                                |dynamic_buffer|::release::<u32>(move dictionary);
+                                |dynamic_buffer|::release::<u8>(move rows);
+                                |pages|::release_plain::<|prop_pool|::EvidenceEncodeCore>(move enc_core);
+                                |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move read_core);
+                                DynamicLedgerWorkspaceOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as pool_starts } ->
+                                match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<u32>(move pool_starts);
+                                        |dynamic_buffer|::release::<u32>(move hyp_indices);
+                                        |dynamic_buffer|::release::<|prop_pool|::ParsedSealSummary>(move summaries);
+                                        |dynamic_buffer|::release::<u8>(move stream);
+                                        |dynamic_buffer|::release::<u32>(move model);
+                                        |dynamic_buffer|::release::<u32>(move dictionary);
+                                        |dynamic_buffer|::release::<u8>(move rows);
+                                        |pages|::release_plain::<|prop_pool|::EvidenceEncodeCore>(move enc_core);
+                                        |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move read_core);
+                                        DynamicLedgerWorkspaceOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as pool_lens } ->
+                                        build_b3(
+                                            move enc_core,
+                                            move read_core,
+                                            move rows,
+                                            move dictionary,
+                                            move model,
+                                            move stream,
+                                            move summaries,
+                                            move hyp_indices,
+                                            move pool_starts,
+                                            move pool_lens
+                                        )
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine build_b3(
+        enc_core: |pages|::PageBuffer<|prop_pool|::EvidenceEncodeCore>,
+        read_core: |pages|::PageBuffer<|prop_pool|::EvidenceReadCore>,
+        rows: |dynamic_buffer|::DynamicBuffer<u8>,
+        dictionary: |dynamic_buffer|::DynamicBuffer<u32>,
+        model: |dynamic_buffer|::DynamicBuffer<u32>,
+        stream: |dynamic_buffer|::DynamicBuffer<u8>,
+        summaries: |dynamic_buffer|::DynamicBuffer<|prop_pool|::ParsedSealSummary>,
+        hyp_indices: |dynamic_buffer|::DynamicBuffer<u32>,
+        pool_starts: |dynamic_buffer|::DynamicBuffer<u32>,
+        pool_lens: |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> DynamicLedgerWorkspaceOutcome
+        requires enc_core.count == 1u64 && read_core.count == 1u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: DynamicLedgerWorkspaceOutcome = match |dynamic_buffer|::allocate::<|prop_pool|::PropPoolBucket>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                release_prefix(
+                    move enc_core,
+                    move read_core,
+                    move rows,
+                    move dictionary,
+                    move model,
+                    move stream,
+                    move summaries,
+                    move hyp_indices,
+                    move pool_starts,
+                    move pool_lens
+                );
+                DynamicLedgerWorkspaceOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as pool_buckets } ->
+                match |dynamic_buffer|::allocate::<u32>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|prop_pool|::PropPoolBucket>(move pool_buckets);
+                        release_prefix(
+                            move enc_core,
+                            move read_core,
+                            move rows,
+                            move dictionary,
+                            move model,
+                            move stream,
+                            move summaries,
+                            move hyp_indices,
+                            move pool_starts,
+                            move pool_lens
+                        );
+                        DynamicLedgerWorkspaceOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as pool_handles } ->
+                        match |dynamic_buffer|::allocate::<|oracle|::ByteSpan>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move pool_handles);
+                                |dynamic_buffer|::release::<|prop_pool|::PropPoolBucket>(move pool_buckets);
+                                release_prefix(
+                                    move enc_core,
+                                    move read_core,
+                                    move rows,
+                                    move dictionary,
+                                    move model,
+                                    move stream,
+                                    move summaries,
+                                    move hyp_indices,
+                                    move pool_starts,
+                                    move pool_lens
+                                );
+                                DynamicLedgerWorkspaceOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as pool_spans } ->
+                                build_b4(
+                                    move enc_core,
+                                    move read_core,
+                                    move rows,
+                                    move dictionary,
+                                    move model,
+                                    move stream,
+                                    move summaries,
+                                    move hyp_indices,
+                                    move pool_starts,
+                                    move pool_lens,
+                                    move pool_buckets,
+                                    move pool_handles,
+                                    move pool_spans
+                                )
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine build_b4(
+        enc_core: |pages|::PageBuffer<|prop_pool|::EvidenceEncodeCore>,
+        read_core: |pages|::PageBuffer<|prop_pool|::EvidenceReadCore>,
+        rows: |dynamic_buffer|::DynamicBuffer<u8>,
+        dictionary: |dynamic_buffer|::DynamicBuffer<u32>,
+        model: |dynamic_buffer|::DynamicBuffer<u32>,
+        stream: |dynamic_buffer|::DynamicBuffer<u8>,
+        summaries: |dynamic_buffer|::DynamicBuffer<|prop_pool|::ParsedSealSummary>,
+        hyp_indices: |dynamic_buffer|::DynamicBuffer<u32>,
+        pool_starts: |dynamic_buffer|::DynamicBuffer<u32>,
+        pool_lens: |dynamic_buffer|::DynamicBuffer<u32>,
+        pool_buckets: |dynamic_buffer|::DynamicBuffer<|prop_pool|::PropPoolBucket>,
+        pool_handles: |dynamic_buffer|::DynamicBuffer<u32>,
+        pool_spans: |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan>
+    ) -> DynamicLedgerWorkspaceOutcome
+        requires enc_core.count == 1u64 && read_core.count == 1u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: DynamicLedgerWorkspaceOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|oracle|::ByteSpan>(move pool_spans);
+                |dynamic_buffer|::release::<u32>(move pool_handles);
+                |dynamic_buffer|::release::<|prop_pool|::PropPoolBucket>(move pool_buckets);
+                release_prefix(
+                    move enc_core,
+                    move read_core,
+                    move rows,
+                    move dictionary,
+                    move model,
+                    move stream,
+                    move summaries,
+                    move hyp_indices,
+                    move pool_starts,
+                    move pool_lens
+                );
+                DynamicLedgerWorkspaceOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as rev_offsets } ->
+                match |dynamic_buffer|::allocate::<u32>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move rev_offsets);
+                        |dynamic_buffer|::release::<|oracle|::ByteSpan>(move pool_spans);
+                        |dynamic_buffer|::release::<u32>(move pool_handles);
+                        |dynamic_buffer|::release::<|prop_pool|::PropPoolBucket>(move pool_buckets);
+                        release_prefix(
+                            move enc_core,
+                            move read_core,
+                            move rows,
+                            move dictionary,
+                            move model,
+                            move stream,
+                            move summaries,
+                            move hyp_indices,
+                            move pool_starts,
+                            move pool_lens
+                        );
+                        DynamicLedgerWorkspaceOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as rev_callers } ->
+                        match |dynamic_buffer|::allocate::<u64>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move rev_callers);
+                                |dynamic_buffer|::release::<u32>(move rev_offsets);
+                                |dynamic_buffer|::release::<|oracle|::ByteSpan>(move pool_spans);
+                                |dynamic_buffer|::release::<u32>(move pool_handles);
+                                |dynamic_buffer|::release::<|prop_pool|::PropPoolBucket>(move pool_buckets);
+                                release_prefix(
+                                    move enc_core,
+                                    move read_core,
+                                    move rows,
+                                    move dictionary,
+                                    move model,
+                                    move stream,
+                                    move summaries,
+                                    move hyp_indices,
+                                    move pool_starts,
+                                    move pool_lens
+                                );
+                                DynamicLedgerWorkspaceOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as prev_abi_tok } ->
+                                match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<u64>(move prev_abi_tok);
+                                        |dynamic_buffer|::release::<u32>(move rev_callers);
+                                        |dynamic_buffer|::release::<u32>(move rev_offsets);
+                                        |dynamic_buffer|::release::<|oracle|::ByteSpan>(move pool_spans);
+                                        |dynamic_buffer|::release::<u32>(move pool_handles);
+                                        |dynamic_buffer|::release::<|prop_pool|::PropPoolBucket>(move pool_buckets);
+                                        release_prefix(
+                                            move enc_core,
+                                            move read_core,
+                                            move rows,
+                                            move dictionary,
+                                            move model,
+                                            move stream,
+                                            move summaries,
+                                            move hyp_indices,
+                                            move pool_starts,
+                                            move pool_lens
+                                        );
+                                        DynamicLedgerWorkspaceOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as next_abi_tok } ->
+                                        build_b5(
+                                            move enc_core,
+                                            move read_core,
+                                            move rows,
+                                            move dictionary,
+                                            move model,
+                                            move stream,
+                                            move summaries,
+                                            move hyp_indices,
+                                            move pool_starts,
+                                            move pool_lens,
+                                            move pool_buckets,
+                                            move pool_handles,
+                                            move pool_spans,
+                                            move rev_offsets,
+                                            move rev_callers,
+                                            move prev_abi_tok,
+                                            move next_abi_tok
+                                        )
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine build_b5(
+        enc_core: |pages|::PageBuffer<|prop_pool|::EvidenceEncodeCore>,
+        read_core: |pages|::PageBuffer<|prop_pool|::EvidenceReadCore>,
+        rows: |dynamic_buffer|::DynamicBuffer<u8>,
+        dictionary: |dynamic_buffer|::DynamicBuffer<u32>,
+        model: |dynamic_buffer|::DynamicBuffer<u32>,
+        stream: |dynamic_buffer|::DynamicBuffer<u8>,
+        summaries: |dynamic_buffer|::DynamicBuffer<|prop_pool|::ParsedSealSummary>,
+        hyp_indices: |dynamic_buffer|::DynamicBuffer<u32>,
+        pool_starts: |dynamic_buffer|::DynamicBuffer<u32>,
+        pool_lens: |dynamic_buffer|::DynamicBuffer<u32>,
+        pool_buckets: |dynamic_buffer|::DynamicBuffer<|prop_pool|::PropPoolBucket>,
+        pool_handles: |dynamic_buffer|::DynamicBuffer<u32>,
+        pool_spans: |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan>,
+        rev_offsets: |dynamic_buffer|::DynamicBuffer<u32>,
+        rev_callers: |dynamic_buffer|::DynamicBuffer<u32>,
+        prev_abi_tok: |dynamic_buffer|::DynamicBuffer<u64>,
+        next_abi_tok: |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> DynamicLedgerWorkspaceOutcome
+        requires enc_core.count == 1u64 && read_core.count == 1u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: DynamicLedgerWorkspaceOutcome = match |dynamic_buffer|::allocate::<[u8; 32]>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u64>(move next_abi_tok);
+                |dynamic_buffer|::release::<u64>(move prev_abi_tok);
+                |dynamic_buffer|::release::<u32>(move rev_callers);
+                |dynamic_buffer|::release::<u32>(move rev_offsets);
+                |dynamic_buffer|::release::<|oracle|::ByteSpan>(move pool_spans);
+                |dynamic_buffer|::release::<u32>(move pool_handles);
+                |dynamic_buffer|::release::<|prop_pool|::PropPoolBucket>(move pool_buckets);
+                release_prefix(
+                    move enc_core,
+                    move read_core,
+                    move rows,
+                    move dictionary,
+                    move model,
+                    move stream,
+                    move summaries,
+                    move hyp_indices,
+                    move pool_starts,
+                    move pool_lens
+                );
+                DynamicLedgerWorkspaceOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as prev_content } ->
+                match |dynamic_buffer|::allocate::<[u8; 32]>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<[u8; 32]>(move prev_content);
+                        |dynamic_buffer|::release::<u64>(move next_abi_tok);
+                        |dynamic_buffer|::release::<u64>(move prev_abi_tok);
+                        |dynamic_buffer|::release::<u32>(move rev_callers);
+                        |dynamic_buffer|::release::<u32>(move rev_offsets);
+                        |dynamic_buffer|::release::<|oracle|::ByteSpan>(move pool_spans);
+                        |dynamic_buffer|::release::<u32>(move pool_handles);
+                        |dynamic_buffer|::release::<|prop_pool|::PropPoolBucket>(move pool_buckets);
+                        release_prefix(
+                            move enc_core,
+                            move read_core,
+                            move rows,
+                            move dictionary,
+                            move model,
+                            move stream,
+                            move summaries,
+                            move hyp_indices,
+                            move pool_starts,
+                            move pool_lens
+                        );
+                        DynamicLedgerWorkspaceOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as next_content } ->
+                        match |dynamic_buffer|::allocate::<u32>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<[u8; 32]>(move next_content);
+                                |dynamic_buffer|::release::<[u8; 32]>(move prev_content);
+                                |dynamic_buffer|::release::<u64>(move next_abi_tok);
+                                |dynamic_buffer|::release::<u64>(move prev_abi_tok);
+                                |dynamic_buffer|::release::<u32>(move rev_callers);
+                                |dynamic_buffer|::release::<u32>(move rev_offsets);
+                                |dynamic_buffer|::release::<|oracle|::ByteSpan>(move pool_spans);
+                                |dynamic_buffer|::release::<u32>(move pool_handles);
+                                |dynamic_buffer|::release::<|prop_pool|::PropPoolBucket>(move pool_buckets);
+                                release_prefix(
+                                    move enc_core,
+                                    move read_core,
+                                    move rows,
+                                    move dictionary,
+                                    move model,
+                                    move stream,
+                                    move summaries,
+                                    move hyp_indices,
+                                    move pool_starts,
+                                    move pool_lens
+                                );
+                                DynamicLedgerWorkspaceOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as dirty_marks } ->
+                                DynamicLedgerWorkspaceOutcome::Ok {
+                                    workspace: DynamicLedgerWorkspace {
+                                        rows: move rows,
+                                        dictionary: move dictionary,
+                                        model: move model,
+                                        stream: move stream,
+                                        summaries: move summaries,
+                                        hyp_indices: move hyp_indices,
+                                        pool_starts: move pool_starts,
+                                        pool_lens: move pool_lens,
+                                        pool_buckets: move pool_buckets,
+                                        pool_handles: move pool_handles,
+                                        pool_spans: move pool_spans,
+                                        rev_offsets: move rev_offsets,
+                                        rev_callers: move rev_callers,
+                                        prev_abi_tok: move prev_abi_tok,
+                                        next_abi_tok: move next_abi_tok,
+                                        prev_content: move prev_content,
+                                        next_content: move next_content,
+                                        dirty_marks: move dirty_marks,
+                                        enc_core: move enc_core,
+                                        read_core: move read_core,
+                                        dict_epoch: |oevd|::PackedDictEpoch { .. },
+                                        pool_header: |prop_pool|::PropositionPoolHeader { count: 0u32, epoch: 0u32 }
+                                    }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine release_prefix(
+        enc_core: |pages|::PageBuffer<|prop_pool|::EvidenceEncodeCore>,
+        read_core: |pages|::PageBuffer<|prop_pool|::EvidenceReadCore>,
+        rows: |dynamic_buffer|::DynamicBuffer<u8>,
+        dictionary: |dynamic_buffer|::DynamicBuffer<u32>,
+        model: |dynamic_buffer|::DynamicBuffer<u32>,
+        stream: |dynamic_buffer|::DynamicBuffer<u8>,
+        summaries: |dynamic_buffer|::DynamicBuffer<|prop_pool|::ParsedSealSummary>,
+        hyp_indices: |dynamic_buffer|::DynamicBuffer<u32>,
+        pool_starts: |dynamic_buffer|::DynamicBuffer<u32>,
+        pool_lens: |dynamic_buffer|::DynamicBuffer<u32>
+    )
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |dynamic_buffer|::release::<u32>(move pool_lens);
+        |dynamic_buffer|::release::<u32>(move pool_starts);
+        |dynamic_buffer|::release::<u32>(move hyp_indices);
+        |dynamic_buffer|::release::<|prop_pool|::ParsedSealSummary>(move summaries);
+        |dynamic_buffer|::release::<u8>(move stream);
+        |dynamic_buffer|::release::<u32>(move model);
+        |dynamic_buffer|::release::<u32>(move dictionary);
+        |dynamic_buffer|::release::<u8>(move rows);
+        |pages|::release_plain::<|prop_pool|::EvidenceEncodeCore>(move enc_core);
+        |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move read_core);
+    }
+}
+
+machine ensure_packed_decode_buffers(
+    ws: @mutable DynamicLedgerWorkspace,
+    rows_needed: u64,
+    dict_slots: u64,
+    model_slots: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let r_ok: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable ws.rows, rows_needed);
+    let d_ok: bool8 = match r_ok {
+        true -> |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable ws.dictionary, dict_slots),
+        false -> false
+    };
+    let m_ok: bool8 = match d_ok {
+        true -> |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable ws.model, model_slots),
+        false -> false
+    };
+    m_ok
+}
+
+machine ensure_packed_encode_buffers(
+    ws: @mutable DynamicLedgerWorkspace,
+    rows_bound: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let dict_slots: u64 = |oevd|::packed_dictionary_slots(rows_bound);
+    let model_slots: u64 = |oevd|::packed_model_slots(rows_bound);
+    let stream_bound: u64 = |oevd|::packed_encode_stream_bound(rows_bound);
+    let base_ok: bool8 = ensure_packed_decode_buffers(ws, rows_bound, dict_slots, model_slots);
+    transition base_ok {
+        true -> |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable ws.stream, stream_bound),
+        false -> false
+    }
+}
+
+machine ensure_read_pool_buffers(
+    ws: @mutable DynamicLedgerWorkspace,
+    pool_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let spans_ok: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|oracle|::ByteSpan>(@mutable ws.pool_spans, pool_count);
+    let want_handles: u64 = match pool_count <= HANDLE_CACHE_SOFT_LIMIT {
+        true -> pool_count,
+        false -> 0u64
+    };
+    transition spans_ok {
+        true -> |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable ws.pool_handles, want_handles),
+        false -> false
+    }
+}
+
+machine reset_encode_tables(
+    ws: @mutable DynamicLedgerWorkspace,
+    seal_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let enc_sl: @mutable [|prop_pool|::EvidenceEncodeCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceEncodeCore>(@mutable ws.enc_core);
+    |prop_pool|::encode_core_reset(@mutable enc_sl[0u64]);
+    let sum_ok: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|prop_pool|::ParsedSealSummary>(@mutable ws.summaries, seal_count);
+    let want_hyps: u64 = match seal_count == 0u64 {
+        true -> 0u64,
+        false -> INITIAL_HYP_SLOTS
+    };
+    let hyp_ok: bool8 = match sum_ok {
+        true -> |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable ws.hyp_indices, want_hyps),
+        false -> false
+    };
+    let outcome: bool8 = match !hyp_ok {
+        true -> false,
+        false ->
+            match seal_count == 0u64 {
+                true -> {
+                    |prop_pool|::prop_pool_reset_slices(
+                        @mutable ws.pool_header,
+                        |dynamic_buffer|::as_mut_slice::<|prop_pool|::PropPoolBucket>(@mutable ws.pool_buckets)
+                    );
+                    true
+                },
+                false -> {
+                    let b_ok: bool8 = match ws.pool_buckets.length == 0u64 {
+                        true -> |dynamic_buffer|::resize_zeroed_in_place::<|prop_pool|::PropPoolBucket>(@mutable ws.pool_buckets, INITIAL_POOL_BUCKETS),
+                        false -> true
+                    };
+                    let half_b: u64 = ws.pool_buckets.length / 2u64;
+                    let ps_ok: bool8 = match b_ok {
+                        true -> |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable ws.pool_starts, half_b),
+                        false -> false
+                    };
+                    let pl_ok: bool8 = match ps_ok {
+                        true -> |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable ws.pool_lens, half_b),
+                        false -> false
+                    };
+                    match pl_ok {
+                        false -> false,
+                        true -> {
+                            |prop_pool|::prop_pool_reset_slices(
+                                @mutable ws.pool_header,
+                                |dynamic_buffer|::as_mut_slice::<|prop_pool|::PropPoolBucket>(@mutable ws.pool_buckets)
+                            );
+                            true
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Doubles hypothesis / proposition pool tables in place and rehashes existing
+// pool entries via `prop_pool_rehash_slices` without restarting Pass 1!
+machine grow_encode_tables_in_place(
+    ws: @mutable DynamicLedgerWorkspace,
+    payload_bytes: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let enc_sl: @mutable [|prop_pool|::EvidenceEncodeCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceEncodeCore>(@mutable ws.enc_core);
+    let hyp_cursor: u64 = enc_sl[0u64].hyp_cursor;
+    let hyp_len: u64 = ws.hyp_indices.length;
+    let need_hyp_grow: bool8 = hyp_len < INITIAL_HYP_SLOTS || hyp_cursor +| 512u64 >= hyp_len;
+    let hyp_ok: bool8 = match need_hyp_grow {
+        false -> true,
+        true -> {
+            let next_hyp: u64 = match hyp_len == 0u64 {
+                true -> INITIAL_HYP_SLOTS,
+                false ->
+                    match hyp_len <= MAX_U32_U64 / 2u64 {
+                        true -> hyp_len * 2u64,
+                        false -> MAX_U32_U64
+                    }
+            };
+            match next_hyp <= hyp_len {
+                true -> false,
+                false -> |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable ws.hyp_indices, next_hyp)
+            }
+        }
+    };
+    let cur_buckets: u64 = ws.pool_buckets.length;
+    let pool_count: u64 = ws.pool_header.count as u64;
+    let need_pool_grow: bool8 = cur_buckets == 0u64 || pool_count +| 513u64 > ws.pool_starts.length || pool_count +| 513u64 > ws.pool_lens.length
+        || (pool_count +| 513u64) *| 2u64 > cur_buckets;
+    let outcome: bool8 = match !hyp_ok {
+        true -> false,
+        false ->
+            match !need_pool_grow {
+                true -> need_hyp_grow,
+                false -> {
+                    let next_buckets: u64 = match cur_buckets == 0u64 {
+                        true -> INITIAL_POOL_BUCKETS,
+                        false ->
+                            match cur_buckets <= MAX_U32_U64 / 2u64 {
+                                true -> cur_buckets * 2u64,
+                                false -> 0u64
+                            }
+                    };
+                    let next_entries: u64 = next_buckets / 2u64;
+                    match next_buckets == 0u64 || next_entries == 0u64 {
+                        true -> false,
+                        false -> {
+                            let s_ok: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable ws.pool_starts, next_entries);
+                            let l_ok: bool8 = match s_ok {
+                                true -> |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable ws.pool_lens, next_entries),
+                                false -> false
+                            };
+                            let b_ok: bool8 = match l_ok {
+                                true -> |dynamic_buffer|::resize_zeroed_in_place::<|prop_pool|::PropPoolBucket>(@mutable ws.pool_buckets, next_buckets),
+                                false -> false
+                            };
+                            match !b_ok {
+                                true -> false,
+                                false ->
+                                    |prop_pool|::prop_pool_rehash_slices(
+                                        @mutable ws.pool_header,
+                                        |dynamic_buffer|::as_slice::<u32>(@ws.pool_starts),
+                                        |dynamic_buffer|::as_slice::<u32>(@ws.pool_lens),
+                                        |dynamic_buffer|::as_mut_slice::<|prop_pool|::PropPoolBucket>(@mutable ws.pool_buckets),
+                                        payload_bytes
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// =========================================================================
+// Section 4 `PSIOEVD\0` Format 3 Dynamic Encode & Read
+// =========================================================================
+
+public machine encode_psioevd_v3_with_workspace(
+    ws: @mutable DynamicLedgerWorkspace,
+    module: |wire_loading|::TerminalPsiIdentity,
+    seals: @[|oevd|::RawSealRecord],
+    payload_bytes: @[u8],
+    validate_payloads: bool8,
+    output: @mutable [u8]
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let hdr_ok: bool8 = |oevd|::encode_psioevd_v3_header(module, seals.length, output);
+    let outcome: u64 = match !hdr_ok {
+        true -> 0u64,
+        false ->
+            match !reset_encode_tables(ws, seals.length) {
+                true -> 0u64,
+                false -> {
+                    mutable encoder: |digest_enc|::DomainDigestEncoder;
+                    let intern_ok: bool8 = intern_all_seals(ws, seals, payload_bytes, validate_payloads, @mutable encoder, output, 0u64);
+                    match !intern_ok {
+                        true -> 0u64,
+                        false -> {
+                            let rows_bound: u64 = read_rows_bound(ws, seals.length);
+                            match !ensure_packed_encode_buffers(ws, rows_bound) {
+                                true -> 0u64,
+                                false -> {
+                                    let packed_start: u64 = 48u64 + seals.length * 32u64;
+                                    emit_psioevd(ws, seals, payload_bytes, output, packed_start)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine intern_one_step(
+        ws: @mutable DynamicLedgerWorkspace,
+        seal: |oevd|::RawSealRecord,
+        payload_bytes: @[u8],
+        validate_payloads: bool8,
+        seal_index: u64,
+        encoder: @mutable |digest_enc|::DomainDigestEncoder,
+        output: @mutable [u8]
+    ) -> |prop_pool|::InternSummaryResult
+        reaches none
+    {
+        let enc_sl: @mutable [|prop_pool|::EvidenceEncodeCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceEncodeCore>(@mutable ws.enc_core);
+        |oevd|::encode_psioevd_v3_intern_one(
+            seal,
+            payload_bytes,
+            validate_payloads,
+            seal_index,
+            @mutable enc_sl[0u64],
+            |dynamic_buffer|::as_mut_slice::<|prop_pool|::ParsedSealSummary>(@mutable ws.summaries),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.hyp_indices),
+            @mutable ws.pool_header,
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.pool_starts),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.pool_lens),
+            |dynamic_buffer|::as_mut_slice::<|prop_pool|::PropPoolBucket>(@mutable ws.pool_buckets),
+            encoder,
+            output
+        )
+    }
+
+    machine intern_one_with_retry(
+        ws: @mutable DynamicLedgerWorkspace,
+        seal: |oevd|::RawSealRecord,
+        payload_bytes: @[u8],
+        validate_payloads: bool8,
+        seal_index: u64,
+        encoder: @mutable |digest_enc|::DomainDigestEncoder,
+        output: @mutable [u8],
+        retries: u64
+    ) -> bool8
+        requires retries <= 32u64
+        terminates by 32u64 - retries
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let res: |prop_pool|::InternSummaryResult = intern_one_step(ws, seal, payload_bytes, validate_payloads, seal_index, encoder, output);
+        let outcome: bool8 = match {
+            res.ok -> true,
+            res.pool_full && retries < 32u64 ->
+                match grow_encode_tables_in_place(ws, payload_bytes) {
+                    true -> intern_one_with_retry(ws, seal, payload_bytes, validate_payloads, seal_index, encoder, output, retries + 1u64),
+                    false -> false
+                },
+            _ -> false
+        };
+        outcome
+    }
+
+    machine intern_all_seals(
+        ws: @mutable DynamicLedgerWorkspace,
+        seals: @[|oevd|::RawSealRecord],
+        payload_bytes: @[u8],
+        validate_payloads: bool8,
+        encoder: @mutable |digest_enc|::DomainDigestEncoder,
+        output: @mutable [u8],
+        index: u64
+    ) -> bool8
+        requires index <= seals.length
+        terminates by seals.length - index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match index == seals.length {
+            true -> true,
+            false ->
+                match intern_one_with_retry(ws, seals[index], payload_bytes, validate_payloads, index, encoder, output, 0u64) {
+                    true -> intern_all_seals(ws, seals, payload_bytes, validate_payloads, encoder, output, index + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+
+    machine read_rows_bound(
+        ws: @DynamicLedgerWorkspace,
+        seal_count: u64
+    ) -> u64
+        reaches none
+    {
+        let enc_sl: @[|prop_pool|::EvidenceEncodeCore] = |pages|::as_slice::<|prop_pool|::EvidenceEncodeCore>(@ws.enc_core);
+        |oevd|::estimate_psioevd_v3_rows_bound(seal_count, @enc_sl[0u64])
+    }
+
+    machine emit_psioevd(
+        ws: @mutable DynamicLedgerWorkspace,
+        seals: @[|oevd|::RawSealRecord],
+        payload_bytes: @[u8],
+        output: @mutable [u8],
+        packed_start: u64
+    ) -> u64
+        reaches none
+    {
+        let enc_sl: @mutable [|prop_pool|::EvidenceEncodeCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceEncodeCore>(@mutable ws.enc_core);
+        |oevd|::encode_psioevd_v3_emit_columns(
+            seals,
+            payload_bytes,
+            @mutable enc_sl[0u64],
+            |dynamic_buffer|::as_slice::<|prop_pool|::ParsedSealSummary>(@ws.summaries),
+            |dynamic_buffer|::as_slice::<u32>(@ws.hyp_indices),
+            @mutable ws.pool_header,
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.pool_starts),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.pool_lens),
+            |dynamic_buffer|::as_mut_slice::<|prop_pool|::PropPoolBucket>(@mutable ws.pool_buckets),
+            output,
+            packed_start,
+            |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.rows),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.dictionary),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.model),
+            |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.stream),
+            @mutable ws.dict_epoch
+        )
+    }
+}
+
+public machine read_psioevd_v3_with_workspace(
+    ws: @mutable DynamicLedgerWorkspace,
+    bytes: @[u8],
+    module: |wire_loading|::TerminalPsiIdentity,
+    scratch: @mutable [|prefix|::IdentitySlot],
+    goals: @mutable [|oevd|::GoalLink],
+    work: @mutable |wire_loading|::LoadAccount,
+    expected_machine_id: u64,
+    require_ordered: bool8,
+    enforce_machine_bound: bool8,
+    max_machine_id: u64
+) -> |oevd|::Receipt
+    reaches |virtual_memory|::OsPageMemory
+{
+    let info: |oevd|::PsioevdSizeInfo = |oevd|::inspect_psioevd_v3_sizes(bytes);
+    let outcome: |oevd|::Receipt = match !info.ok {
+        true -> |oevd|::Receipt::Invalid,
+        false ->
+            match !ensure_packed_decode_buffers(ws, info.needed_rows, info.dictionary_slots, info.model_slots) {
+                true -> |oevd|::Receipt::ResourceLimit,
+                false -> {
+                    let unpacked: |oevd|::UnpackedPsioevd = run_unpack(ws, bytes, module, work);
+                    match unpacked.status {
+                        |oevd|::UNPACK_INVALID -> |oevd|::Receipt::Invalid,
+                        |oevd|::UNPACK_RESOURCE_LIMIT -> |oevd|::Receipt::ResourceLimit,
+                        |oevd|::UNPACK_OK ->
+                            match !ensure_read_pool_buffers(ws, unpacked.pool_count) {
+                                true -> |oevd|::Receipt::ResourceLimit,
+                                false ->
+                                    run_receive(ws, unpacked, expected_machine_id, require_ordered, enforce_machine_bound, max_machine_id, scratch, goals, work)
+                            },
+                        _ -> |oevd|::Receipt::ResourceLimit
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine run_unpack(
+        ws: @mutable DynamicLedgerWorkspace,
+        bytes: @[u8],
+        module: |wire_loading|::TerminalPsiIdentity,
+        work: @mutable |wire_loading|::LoadAccount
+    ) -> |oevd|::UnpackedPsioevd
+        reaches none
+    {
+        |oevd|::unpack_psioevd_v3(
+            bytes,
+            module,
+            work,
+            |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.rows),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.dictionary),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.model),
+            |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.stream),
+            @mutable ws.dict_epoch
+        )
+    }
+
+    machine run_receive(
+        ws: @mutable DynamicLedgerWorkspace,
+        unpacked: |oevd|::UnpackedPsioevd,
+        expected_machine_id: u64,
+        require_ordered: bool8,
+        enforce_machine_bound: bool8,
+        max_machine_id: u64,
+        scratch: @mutable [|prefix|::IdentitySlot],
+        goals: @mutable [|oevd|::GoalLink],
+        work: @mutable |wire_loading|::LoadAccount
+    ) -> |oevd|::Receipt
+        reaches none
+    {
+        let rows_sl: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.rows);
+        let outcome: |oevd|::Receipt = match unpacked.unpacked_end > rows_sl.length || unpacked.fp_end > rows_sl.length || unpacked.unpacked_end > unpacked.fp_end {
+            true -> |oevd|::Receipt::ResourceLimit,
+            false -> {
+                let read_sl: @mutable [|prop_pool|::EvidenceReadCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceReadCore>(@mutable ws.read_core);
+                let handles_len: u64 = match unpacked.pool_count <= HANDLE_CACHE_SOFT_LIMIT && unpacked.pool_count <= ws.pool_handles.length {
+                    true -> unpacked.pool_count,
+                    false -> 0u64
+                };
+                let handles_sl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.pool_handles);
+                let spans_sl: @mutable [|oracle|::ByteSpan] = |dynamic_buffer|::as_mut_slice::<|oracle|::ByteSpan>(@mutable ws.pool_spans);
+                match handles_len > handles_sl.length || unpacked.pool_count > spans_sl.length {
+                    true -> |oevd|::Receipt::ResourceLimit,
+                    false ->
+                        |oevd|::receive_unpacked_psioevd_v3(
+                            @rows_sl[..unpacked.unpacked_end],
+                            @rows_sl[unpacked.unpacked_end..unpacked.fp_end],
+                            0u64,
+                            @mutable read_sl[0u64],
+                            @mutable handles_sl[..handles_len],
+                            @mutable spans_sl[..unpacked.pool_count],
+                            expected_machine_id,
+                            require_ordered,
+                            enforce_machine_bound,
+                            max_machine_id,
+                            unpacked.seal_count,
+                            scratch,
+                            goals,
+                            work
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// =========================================================================
+// Section 6 `PSIALN\0\0` Rev 4 Mode A Modular Columnar Dynamic Encode/Verify
+// =========================================================================
+
+public machine encode_modular_columnar_with_workspace(
+    ws: @mutable DynamicLedgerWorkspace,
+    preceding_bytes: @[u8],
+    module: |wire_loading|::TerminalPsiIdentity,
+    compiler_binary_identity: [u8; 32],
+    declarations_digest: [u8; 32],
+    machines: @[|proof_ledger|::MachineKey],
+    abi_rev_offsets: @[u32],
+    abi_rev_callers: @[u32],
+    body_rev_offsets: @[u32],
+    body_rev_callers: @[u32],
+    build_companion: @[u8],
+    seals: @[|oevd|::RawSealRecord],
+    payload_bytes: @[u8],
+    out_suffix: @mutable [u8]
+) -> |proof_ledger|::LedgerEncodeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let fail: |proof_ledger|::LedgerEncodeResult = |proof_ledger|::LedgerEncodeResult { ok: false, written: 0u64 };
+    let hdr_wr: |codec_bytes|::WriteResult = |proof_ledger|::encode_modular_header_and_keys(
+        module,
+        compiler_binary_identity,
+        declarations_digest,
+        machines,
+        abi_rev_offsets,
+        abi_rev_callers,
+        body_rev_offsets,
+        body_rev_callers,
+        seals,
+        out_suffix
+    );
+    let outcome: |proof_ledger|::LedgerEncodeResult = match !hdr_wr.ok {
+        true -> fail,
+        false ->
+            match !reset_encode_tables(ws, seals.length) {
+                true -> fail,
+                false -> {
+                    let intern_ok: bool8 = intern_all_modular(ws, seals, payload_bytes, 0u64);
+                    match !intern_ok {
+                        true -> fail,
+                        false -> {
+                            let rows_bound: u64 = compute_modular_rows_bound(
+                                ws,
+                                machines.length,
+                                abi_rev_callers.length,
+                                body_rev_callers.length,
+                                build_companion.length,
+                                seals.length
+                            );
+                            match !ensure_packed_encode_buffers(ws, rows_bound) {
+                                true -> fail,
+                                false ->
+                                    emit_modular(
+                                        ws,
+                                        preceding_bytes,
+                                        machines.length,
+                                        abi_rev_offsets,
+                                        abi_rev_callers,
+                                        body_rev_offsets,
+                                        body_rev_callers,
+                                        build_companion,
+                                        seals,
+                                        payload_bytes,
+                                        out_suffix,
+                                        hdr_wr.next_pos
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine intern_one_modular(
+        ws: @mutable DynamicLedgerWorkspace,
+        seal: |oevd|::RawSealRecord,
+        payload_bytes: @[u8],
+        seal_index: u64
+    ) -> |prop_pool|::InternSummaryResult
+        reaches none
+    {
+        let enc_sl: @mutable [|prop_pool|::EvidenceEncodeCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceEncodeCore>(@mutable ws.enc_core);
+        |proof_ledger|::encode_modular_intern_one(
+            seal,
+            payload_bytes,
+            seal_index,
+            @mutable enc_sl[0u64],
+            |dynamic_buffer|::as_mut_slice::<|prop_pool|::ParsedSealSummary>(@mutable ws.summaries),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.hyp_indices),
+            @mutable ws.pool_header,
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.pool_starts),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.pool_lens),
+            |dynamic_buffer|::as_mut_slice::<|prop_pool|::PropPoolBucket>(@mutable ws.pool_buckets)
+        )
+    }
+
+    machine intern_one_modular_retry(
+        ws: @mutable DynamicLedgerWorkspace,
+        seal: |oevd|::RawSealRecord,
+        payload_bytes: @[u8],
+        seal_index: u64,
+        retries: u64
+    ) -> bool8
+        requires retries <= 32u64
+        terminates by 32u64 - retries
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let res: |prop_pool|::InternSummaryResult = intern_one_modular(ws, seal, payload_bytes, seal_index);
+        let outcome: bool8 = match {
+            res.ok -> true,
+            res.pool_full && retries < 32u64 ->
+                match grow_encode_tables_in_place(ws, payload_bytes) {
+                    true -> intern_one_modular_retry(ws, seal, payload_bytes, seal_index, retries + 1u64),
+                    false -> false
+                },
+            _ -> false
+        };
+        outcome
+    }
+
+    machine intern_all_modular(
+        ws: @mutable DynamicLedgerWorkspace,
+        seals: @[|oevd|::RawSealRecord],
+        payload_bytes: @[u8],
+        index: u64
+    ) -> bool8
+        requires index <= seals.length
+        terminates by seals.length - index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match index == seals.length {
+            true -> true,
+            false ->
+                match intern_one_modular_retry(ws, seals[index], payload_bytes, index, 0u64) {
+                    true -> intern_all_modular(ws, seals, payload_bytes, index + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+
+    machine compute_modular_rows_bound(
+        ws: @DynamicLedgerWorkspace,
+        count: u64,
+        abi_edges: u64,
+        body_edges: u64,
+        companion_len: u64,
+        seal_count: u64
+    ) -> u64
+        reaches none
+    {
+        let enc_sl: @[|prop_pool|::EvidenceEncodeCore] = |pages|::as_slice::<|prop_pool|::EvidenceEncodeCore>(@ws.enc_core);
+        |proof_ledger|::estimate_modular_rows_bound(count, abi_edges, body_edges, companion_len, seal_count, @enc_sl[0u64])
+    }
+
+    machine emit_modular(
+        ws: @mutable DynamicLedgerWorkspace,
+        preceding_bytes: @[u8],
+        count: u64,
+        abi_rev_offsets: @[u32],
+        abi_rev_callers: @[u32],
+        body_rev_offsets: @[u32],
+        body_rev_callers: @[u32],
+        build_companion: @[u8],
+        seals: @[|oevd|::RawSealRecord],
+        payload_bytes: @[u8],
+        out_suffix: @mutable [u8],
+        packed_start: u64
+    ) -> |proof_ledger|::LedgerEncodeResult
+        reaches none
+    {
+        let enc_sl: @mutable [|prop_pool|::EvidenceEncodeCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceEncodeCore>(@mutable ws.enc_core);
+        |proof_ledger|::encode_modular_emit_columns(
+            preceding_bytes,
+            count,
+            abi_rev_offsets,
+            abi_rev_callers,
+            body_rev_offsets,
+            body_rev_callers,
+            build_companion,
+            seals,
+            payload_bytes,
+            @mutable enc_sl[0u64],
+            |dynamic_buffer|::as_slice::<|prop_pool|::ParsedSealSummary>(@ws.summaries),
+            |dynamic_buffer|::as_slice::<u32>(@ws.hyp_indices),
+            @mutable ws.pool_header,
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.pool_starts),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.pool_lens),
+            |dynamic_buffer|::as_mut_slice::<|prop_pool|::PropPoolBucket>(@mutable ws.pool_buckets),
+            |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.rows),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.dictionary),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.model),
+            |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.stream),
+            out_suffix,
+            packed_start
+        )
+    }
+}
+
+public machine verify_proof_ledger_with_workspace(
+    ws: @mutable DynamicLedgerWorkspace,
+    artifact: @[u8],
+    prefix: u64,
+    semantic: @[u8],
+    account: @mutable |closed_module|::LoadAccount
+) -> |proof_ledger|::Status
+    reaches |virtual_memory|::OsPageMemory
+{
+    let sizes: |proof_ledger|::LedgerVerifySizes = |proof_ledger|::inspect_verify_sizes(artifact, prefix);
+    let outcome: |proof_ledger|::Status = match sizes.status != |proof_ledger|::LEDGER_INSPECT_OK {
+        true -> |proof_ledger|::Status::Invalid,
+        false ->
+            match sizes.is_stdlib {
+                true -> verify_stdlib_dynamic(ws, artifact, prefix, semantic, account),
+                false -> verify_modular_dynamic(ws, artifact, prefix, semantic, account, sizes)
+            }
+    };
+    outcome
+
+    machine verify_modular_dynamic(
+        ws: @mutable DynamicLedgerWorkspace,
+        artifact: @[u8],
+        prefix: u64,
+        semantic: @[u8],
+        account: @mutable |closed_module|::LoadAccount,
+        sizes: |proof_ledger|::LedgerVerifySizes
+    ) -> |proof_ledger|::Status
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |proof_ledger|::Status = match !ensure_packed_decode_buffers(ws, sizes.rows_needed, sizes.dictionary_slots, sizes.model_slots) {
+            true -> |proof_ledger|::Status::ResourceLimit,
+            false -> {
+                let info: |proof_ledger|::UnpackedModularLedger = run_unpack_modular(ws, artifact, prefix, semantic, account);
+                match info.status {
+                    |proof_ledger|::LEDGER_INSPECT_INVALID -> |proof_ledger|::Status::Invalid,
+                    |proof_ledger|::LEDGER_INSPECT_RESOURCE_LIMIT -> |proof_ledger|::Status::ResourceLimit,
+                    |proof_ledger|::LEDGER_INSPECT_OK ->
+                        match !ensure_read_pool_buffers(ws, info.pool_count) {
+                            true -> |proof_ledger|::Status::ResourceLimit,
+                            false -> run_verify_unpacked(ws, @info)
+                        },
+                    _ -> |proof_ledger|::Status::ResourceLimit
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_unpack_modular(
+        ws: @mutable DynamicLedgerWorkspace,
+        artifact: @[u8],
+        prefix: u64,
+        semantic: @[u8],
+        account: @mutable |closed_module|::LoadAccount
+    ) -> |proof_ledger|::UnpackedModularLedger
+        reaches none
+    {
+        |proof_ledger|::unpack_modular_ledger(
+            artifact,
+            prefix,
+            semantic,
+            account,
+            |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.rows),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.dictionary),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.model)
+        )
+    }
+
+    machine run_verify_unpacked(
+        ws: @mutable DynamicLedgerWorkspace,
+        info: @|proof_ledger|::UnpackedModularLedger
+    ) -> |proof_ledger|::Status
+        reaches none
+    {
+        let rows_sl: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.rows);
+        let outcome: |proof_ledger|::Status = match info.unpacked_len > rows_sl.length {
+            true -> |proof_ledger|::Status::ResourceLimit,
+            false -> {
+                let read_sl: @mutable [|prop_pool|::EvidenceReadCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceReadCore>(@mutable ws.read_core);
+                let handles_len: u64 = match info.pool_count <= HANDLE_CACHE_SOFT_LIMIT && info.pool_count <= ws.pool_handles.length {
+                    true -> info.pool_count,
+                    false -> 0u64
+                };
+                let handles_sl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.pool_handles);
+                let spans_sl: @mutable [|oracle|::ByteSpan] = |dynamic_buffer|::as_mut_slice::<|oracle|::ByteSpan>(@mutable ws.pool_spans);
+                match handles_len > handles_sl.length || info.pool_count > spans_sl.length {
+                    true -> |proof_ledger|::Status::ResourceLimit,
+                    false ->
+                        |proof_ledger|::verify_unpacked_modular_ledger(
+                            @rows_sl[..info.unpacked_len],
+                            info,
+                            @mutable read_sl[0u64],
+                            @mutable handles_sl[..handles_len],
+                            @mutable spans_sl[..info.pool_count]
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine verify_stdlib_dynamic(
+        ws: @mutable DynamicLedgerWorkspace,
+        artifact: @[u8],
+        prefix: u64,
+        semantic: @[u8],
+        account: @mutable |closed_module|::LoadAccount
+    ) -> |proof_ledger|::Status
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let layout: |proof_ledger|::VerifiedStdlibLayout = |proof_ledger|::verify_stdlib_header_and_graphs(artifact, prefix, semantic, account);
+        let outcome: |proof_ledger|::Status = match layout.status {
+            |proof_ledger|::LEDGER_INSPECT_INVALID -> |proof_ledger|::Status::Invalid,
+            |proof_ledger|::LEDGER_INSPECT_RESOURCE_LIMIT -> |proof_ledger|::Status::ResourceLimit,
+            |proof_ledger|::LEDGER_INSPECT_OK -> verify_stdlib_slots(ws, artifact, @layout, account, 0u64),
+            _ -> |proof_ledger|::Status::Invalid
+        };
+        outcome
+
+        machine verify_stdlib_slots(
+            ws: @mutable DynamicLedgerWorkspace,
+            artifact: @[u8],
+            layout: @|proof_ledger|::VerifiedStdlibLayout,
+            account: @mutable |closed_module|::LoadAccount,
+            slot: u64
+        ) -> |proof_ledger|::Status
+            requires slot <= layout.machine_count
+            terminates by layout.machine_count - slot
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let outcome: |proof_ledger|::Status = match slot == layout.machine_count {
+                true -> |proof_ledger|::Status::Valid,
+                false -> {
+                    let b: |proof_ledger|::StdlibBlobSlice = |proof_ledger|::stdlib_machine_blob_slice(artifact, layout, slot);
+                    match !b.ok || b.blob_start > artifact.length || b.blob_len > artifact.length - b.blob_start {
+                        true -> |proof_ledger|::Status::Invalid,
+                        false ->
+                            match b.seal_count == 0u64 {
+                                true -> verify_stdlib_slots(ws, artifact, layout, account, slot + 1u64),
+                                false -> {
+                                    mutable work: |wire_loading|::LoadAccount = |wire_loading|::LoadAccount { limit: account.limit, used: account.used };
+                                    mutable empty_slots: [|prefix|::IdentitySlot; 0] = [];
+                                    mutable empty_goals: [|oevd|::GoalLink; 0] = [];
+                                    let rec: |oevd|::Receipt = read_psioevd_v3_with_workspace(
+                                        ws,
+                                        @artifact[b.blob_start..b.blob_start + b.blob_len],
+                                        layout.module_identity,
+                                        @mutable empty_slots[..],
+                                        @mutable empty_goals[..],
+                                        @mutable work,
+                                        slot + 1u64,
+                                        true,
+                                        false,
+                                        0u64
+                                    );
+                                    account.used = work.used;
+                                    match rec {
+                                        |oevd|::Receipt::Intact { seal_count } ->
+                                            match seal_count == b.seal_count {
+                                                true -> verify_stdlib_slots(ws, artifact, layout, account, slot + 1u64),
+                                                false -> |proof_ledger|::Status::Invalid
+                                            },
+                                        |oevd|::Receipt::ResourceLimit -> |proof_ledger|::Status::ResourceLimit,
+                                        |oevd|::Receipt::Invalid -> |proof_ledger|::Status::Invalid
+                                    }
+                                }
+                            }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+}
+
+// =========================================================================
+// Section 6 Mode B Aligned Stdlib Mapped Dynamic Encode & Lazy Verify
+// =========================================================================
+
+public machine encode_stdlib_mapped_with_workspace(
+    ws: @mutable DynamicLedgerWorkspace,
+    preceding_bytes: @[u8],
+    module: |wire_loading|::TerminalPsiIdentity,
+    compiler_binary_identity: [u8; 32],
+    declarations_digest: [u8; 32],
+    source_digest: [u8; 32],
+    machines: @[|proof_ledger|::MachineKey],
+    abi_rev_offsets: @[u32],
+    abi_rev_callers: @[u32],
+    body_rev_offsets: @[u32],
+    body_rev_callers: @[u32],
+    build_companion: @[u8],
+    seals: @[|oevd|::RawSealRecord],
+    payload_bytes: @[u8],
+    out_suffix: @mutable [u8]
+) -> |proof_ledger|::LedgerEncodeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let fail: |proof_ledger|::LedgerEncodeResult = |proof_ledger|::LedgerEncodeResult { ok: false, written: 0u64 };
+    let pref: |proof_ledger|::StdlibEncodePrefix = |proof_ledger|::encode_stdlib_prefix(
+        preceding_bytes,
+        module,
+        compiler_binary_identity,
+        declarations_digest,
+        source_digest,
+        machines,
+        abi_rev_offsets,
+        abi_rev_callers,
+        body_rev_offsets,
+        body_rev_callers,
+        build_companion,
+        seals,
+        out_suffix
+    );
+    let outcome: |proof_ledger|::LedgerEncodeResult = match !pref.ok {
+        true -> fail,
+        false -> {
+            let end_wr: |codec_bytes|::WriteResult = write_stdlib_rows(
+                ws,
+                module,
+                machines,
+                seals,
+                payload_bytes,
+                out_suffix,
+                pref.rows_start,
+                pref.seals_base,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            );
+            match !end_wr.ok {
+                true -> fail,
+                false -> |proof_ledger|::encode_stdlib_finish_commitment(preceding_bytes, out_suffix, end_wr.next_pos)
+            }
+        }
+    };
+    outcome
+
+    machine write_stdlib_rows(
+        ws: @mutable DynamicLedgerWorkspace,
+        module: |wire_loading|::TerminalPsiIdentity,
+        machines: @[|proof_ledger|::MachineKey],
+        seals: @[|oevd|::RawSealRecord],
+        payload_bytes: @[u8],
+        out_suffix: @mutable [u8],
+        rows_start: u64,
+        seals_base: u64,
+        slot: u64,
+        seal_pos: u64,
+        first_seal: u64,
+        blob_offset: u64
+    ) -> |codec_bytes|::WriteResult
+        requires slot <= machines.length && seal_pos <= seals.length && machines.length <= MAX_U32_U64 && seals_base <= out_suffix.length
+        terminates by machines.length - slot
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |codec_bytes|::WriteResult = match slot == machines.length {
+            true ->
+                match seal_pos == seals.length && seals_base <= MAX_U64 - blob_offset {
+                    true -> |codec_bytes|::WriteResult { ok: true, next_pos: seals_base + blob_offset },
+                    false -> |codec_bytes|::WriteResult { ok: false, next_pos: seals_base }
+                },
+            false -> {
+                let seal_count: u64 = |proof_ledger|::count_machine_seals_at(seals, slot + 1u64, seal_pos);
+                match seal_count > seals.length - seal_pos || seal_count > MAX_U32_U64 || first_seal > MAX_U32_U64 - seal_count || seals_base > MAX_U64 - blob_offset {
+                    true -> |codec_bytes|::WriteResult { ok: false, next_pos: seals_base },
+                    false -> {
+                        let blob_write_pos: u64 = seals_base + blob_offset;
+                        match blob_write_pos > out_suffix.length || out_suffix.length - blob_write_pos < 32u64 {
+                            true -> |codec_bytes|::WriteResult { ok: false, next_pos: seals_base },
+                            false -> {
+                                let blob_end: u64 = out_suffix.length - 32u64;
+                                let blob_len: u64 = match seal_count == 0u64 {
+                                    true -> 0u64,
+                                    false ->
+                                        encode_psioevd_v3_with_workspace(
+                                            ws,
+                                            module,
+                                            @seals[seal_pos..seal_pos + seal_count],
+                                            payload_bytes,
+                                            true,
+                                            @mutable out_suffix[blob_write_pos..blob_end]
+                                        )
+                                };
+                                match (seal_count > 0u64 && blob_len == 0u64) || blob_len > MAX_U32_U64 || blob_offset > MAX_U64 - blob_len {
+                                    true -> |codec_bytes|::WriteResult { ok: false, next_pos: seals_base },
+                                    false -> {
+                                        let row_ok: bool8 = |proof_ledger|::encode_stdlib_write_machine_row(
+                                            out_suffix,
+                                            rows_start,
+                                            slot,
+                                            machines[slot],
+                                            first_seal,
+                                            seal_count,
+                                            blob_offset,
+                                            blob_len
+                                        );
+                                        match !row_ok {
+                                            true -> |codec_bytes|::WriteResult { ok: false, next_pos: seals_base },
+                                            false ->
+                                                write_stdlib_rows(
+                                                    ws,
+                                                    module,
+                                                    machines,
+                                                    seals,
+                                                    payload_bytes,
+                                                    out_suffix,
+                                                    rows_start,
+                                                    seals_base,
+                                                    slot + 1u64,
+                                                    seal_pos + seal_count,
+                                                    first_seal + seal_count,
+                                                    blob_offset + blob_len
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine verify_mapped_stdlib_machine_seals_with_workspace(
+    ws: @mutable DynamicLedgerWorkspace,
+    artifact: @[u8],
+    header: @|proof_ledger|::MappedStdlibLedgerHeader,
+    span: |proof_ledger|::MappedMachineSealSpan,
+    slot: u64,
+    work: @mutable |wire_loading|::LoadAccount
+) -> |proof_ledger|::Status
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |proof_ledger|::Status = match !header.valid || slot >= header.machine_count {
+        true -> |proof_ledger|::Status::Invalid,
+        false ->
+            match span.seal_count == 0u32 {
+                true ->
+                    match span.byte_len == 0u64 {
+                        true -> |proof_ledger|::Status::Valid,
+                        false -> |proof_ledger|::Status::Invalid
+                    },
+                false ->
+                    match span.byte_len == 0u64 || span.file_offset > artifact.length || span.byte_len > artifact.length - span.file_offset {
+                        true -> |proof_ledger|::Status::Invalid,
+                        false -> {
+                            mutable empty_slots: [|prefix|::IdentitySlot; 0] = [];
+                            mutable empty_goals: [|oevd|::GoalLink; 0] = [];
+                            let rec: |oevd|::Receipt = read_psioevd_v3_with_workspace(
+                                ws,
+                                @artifact[span.file_offset..span.file_offset + span.byte_len],
+                                header.module_identity,
+                                @mutable empty_slots[..],
+                                @mutable empty_goals[..],
+                                work,
+                                slot + 1u64,
+                                true,
+                                false,
+                                0u64
+                            );
+                            match rec {
+                                |oevd|::Receipt::Intact { seal_count } ->
+                                    match seal_count == (span.seal_count as u64) {
+                                        true -> |proof_ledger|::Status::Valid,
+                                        false -> |proof_ledger|::Status::Invalid
+                                    },
+                                |oevd|::Receipt::ResourceLimit -> |proof_ledger|::Status::ResourceLimit,
+                                |oevd|::Receipt::Invalid -> |proof_ledger|::Status::Invalid
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+// =========================================================================
+// Tier 6A `.psi`-Native Modular Proof Reuse Dynamic Planner
+// =========================================================================
+
+public machine plan_modular_proof_reuse_with_workspace(
+    ws: @mutable DynamicLedgerWorkspace,
+    prior_artifact: @[u8],
+    prior_prefix: u64,
+    prior_semantic: @[u8],
+    expected_compiler: [u8; 32],
+    next_declarations_digest: [u8; 32],
+    next_machines: @[|proof_ledger|::MachineKey],
+    verdicts_out: @mutable [u8],
+    account: @mutable |closed_module|::LoadAccount
+) -> |proof_ledger|::ModularReusePlanResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let fail: |proof_ledger|::ModularReusePlanResult = |proof_ledger|::ModularReusePlanResult {
+        valid: false,
+        machine_count: 0u64,
+        reused_count: 0u64,
+        recheck_body_count: 0u64,
+        recheck_abi_count: 0u64
+    };
+    let count: u64 = next_machines.length;
+    let sizes: |proof_ledger|::LedgerVerifySizes = |proof_ledger|::inspect_verify_sizes(prior_artifact, prior_prefix);
+    let outcome: |proof_ledger|::ModularReusePlanResult = match sizes.status != |proof_ledger|::LEDGER_INSPECT_OK || sizes.is_stdlib || count == 0u64
+            || count != sizes.machine_count || count > MAX_U32_U64 || count > verdicts_out.length {
+        true -> fail,
+        false ->
+            match !ensure_packed_decode_buffers(ws, sizes.rows_needed, sizes.dictionary_slots, sizes.model_slots) {
+                true -> fail,
+                false -> {
+                    let info: |proof_ledger|::UnpackedModularLedger = run_unpack(ws, prior_artifact, prior_prefix, prior_semantic, account);
+                    let valid_info: bool8 = info.status == |proof_ledger|::LEDGER_INSPECT_OK && info.machine_count == count && |wire_loading|::bytes32_eq(
+                        info.compiler_binary_identity,
+                        expected_compiler
+                    ) && info.keys_start <= prior_artifact.length && info.keys_len <= prior_artifact.length - info.keys_start;
+                    match !valid_info {
+                        true -> fail,
+                        false ->
+                            match !ensure_read_pool_buffers(ws, info.pool_count) || !ensure_reuse_buffers(ws, count, info.abi_edges) {
+                                true -> fail,
+                                false -> {
+                                    let verified: |proof_ledger|::Status = run_verify(ws, @info);
+                                    match verified {
+                                        |proof_ledger|::Status::Valid -> {
+                                            let decl_eq: bool8 = |wire_loading|::bytes32_eq(info.declarations_digest, next_declarations_digest);
+                                            run_plan(
+                                                ws,
+                                                @prior_artifact[info.keys_start..info.keys_start + info.keys_len],
+                                                @info,
+                                                decl_eq,
+                                                next_machines,
+                                                verdicts_out
+                                            )
+                                        },
+                                        |proof_ledger|::Status::Invalid -> fail,
+                                        |proof_ledger|::Status::ResourceLimit -> fail
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine ensure_reuse_buffers(
+        ws: @mutable DynamicLedgerWorkspace,
+        count: u64,
+        abi_edges: u64
+    ) -> bool8
+        requires count <= MAX_U32_U64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok0: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable ws.rev_offsets, count + 1u64);
+        let ok1: bool8 = match ok0 {
+            true -> |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable ws.rev_callers, abi_edges),
+            false -> false
+        };
+        let ok2: bool8 = match ok1 {
+            true -> |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable ws.prev_abi_tok, count),
+            false -> false
+        };
+        let ok3: bool8 = match ok2 {
+            true -> |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable ws.next_abi_tok, count),
+            false -> false
+        };
+        let ok4: bool8 = match ok3 {
+            true -> |dynamic_buffer|::ensure_len_zeroed_in_place::<[u8; 32]>(@mutable ws.prev_content, count),
+            false -> false
+        };
+        let ok5: bool8 = match ok4 {
+            true -> |dynamic_buffer|::ensure_len_zeroed_in_place::<[u8; 32]>(@mutable ws.next_content, count),
+            false -> false
+        };
+        transition ok5 {
+            true -> |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable ws.dirty_marks, count),
+            false -> false
+        }
+    }
+
+    machine run_unpack(
+        ws: @mutable DynamicLedgerWorkspace,
+        prior_artifact: @[u8],
+        prior_prefix: u64,
+        prior_semantic: @[u8],
+        account: @mutable |closed_module|::LoadAccount
+    ) -> |proof_ledger|::UnpackedModularLedger
+        reaches none
+    {
+        |proof_ledger|::unpack_modular_ledger(
+            prior_artifact,
+            prior_prefix,
+            prior_semantic,
+            account,
+            |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.rows),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.dictionary),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.model)
+        )
+    }
+
+    machine run_verify(
+        ws: @mutable DynamicLedgerWorkspace,
+        info: @|proof_ledger|::UnpackedModularLedger
+    ) -> |proof_ledger|::Status
+        reaches none
+    {
+        let rows_sl: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.rows);
+        let outcome: |proof_ledger|::Status = match info.unpacked_len > rows_sl.length {
+            true -> |proof_ledger|::Status::ResourceLimit,
+            false -> {
+                let read_sl: @mutable [|prop_pool|::EvidenceReadCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceReadCore>(@mutable ws.read_core);
+                let handles_len: u64 = match info.pool_count <= HANDLE_CACHE_SOFT_LIMIT && info.pool_count <= ws.pool_handles.length {
+                    true -> info.pool_count,
+                    false -> 0u64
+                };
+                let handles_sl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.pool_handles);
+                let spans_sl: @mutable [|oracle|::ByteSpan] = |dynamic_buffer|::as_mut_slice::<|oracle|::ByteSpan>(@mutable ws.pool_spans);
+                match handles_len > handles_sl.length || info.pool_count > spans_sl.length {
+                    true -> |proof_ledger|::Status::ResourceLimit,
+                    false ->
+                        |proof_ledger|::verify_unpacked_modular_ledger(
+                            @rows_sl[..info.unpacked_len],
+                            info,
+                            @mutable read_sl[0u64],
+                            @mutable handles_sl[..handles_len],
+                            @mutable spans_sl[..info.pool_count]
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_plan(
+        ws: @mutable DynamicLedgerWorkspace,
+        prev_key_bytes: @[u8],
+        info: @|proof_ledger|::UnpackedModularLedger,
+        declarations_equal: bool8,
+        next_machines: @[|proof_ledger|::MachineKey],
+        verdicts_out: @mutable [u8]
+    ) -> |proof_ledger|::ModularReusePlanResult
+        reaches none
+    {
+        let rows_sl: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.rows);
+        let outcome: |proof_ledger|::ModularReusePlanResult = match info.unpacked_len > rows_sl.length {
+            true ->
+                |proof_ledger|::ModularReusePlanResult {
+                    valid: false,
+                    machine_count: 0u64,
+                    reused_count: 0u64,
+                    recheck_body_count: 0u64,
+                    recheck_abi_count: 0u64
+                },
+            false ->
+                |proof_ledger|::plan_modular_proof_reuse_unpacked(
+                    prev_key_bytes,
+                    info.stride,
+                    @rows_sl[..info.unpacked_len],
+                    info,
+                    declarations_equal,
+                    next_machines,
+                    verdicts_out,
+                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.rev_offsets),
+                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.rev_callers),
+                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable ws.prev_abi_tok),
+                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable ws.next_abi_tok),
+                    |dynamic_buffer|::as_mut_slice::<[u8; 32]>(@mutable ws.prev_content),
+                    |dynamic_buffer|::as_mut_slice::<[u8; 32]>(@mutable ws.next_content),
+                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.dirty_marks)
+                )
+        };
+        outcome
+    }
+}
+
+// =========================================================================
+// Unbounded `PSIART` v4 Envelope Decode (Zero Fixed Caps)
+// =========================================================================
+
+public machine envelope_decode_within_with_workspace(
+    ws: @mutable DynamicLedgerWorkspace,
+    encoded: @[u8],
+    limits: |closed_module|::PsiLoadLimits
+) -> |artifact_envelope|::EnvelopeDecodeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let insp: |artifact_envelope|::EnvelopeLedgerInspect = |artifact_envelope|::envelope_inspect_ledger(encoded, limits);
+    let outcome: |artifact_envelope|::EnvelopeDecodeResult = match !insp.has_ledger || insp.ledger_sizes.status != |proof_ledger|::LEDGER_INSPECT_OK {
+        true -> |artifact_envelope|::envelope_decode_within(encoded, limits),
+        false -> {
+            let sizes: |proof_ledger|::LedgerVerifySizes = insp.ledger_sizes;
+            let buf_ok: bool8 = ensure_packed_decode_buffers(ws, sizes.rows_needed, sizes.dictionary_slots, sizes.model_slots);
+            let pool_count: u64 = match !buf_ok {
+                true -> 0u64,
+                false ->
+                    match sizes.is_stdlib {
+                        true -> sizes.rows_needed,
+                        false -> probe_modular_pool_count(ws, encoded, insp, limits)
+                    }
+            };
+            let pool_ok: bool8 = match buf_ok {
+                true -> ensure_read_pool_buffers(ws, pool_count),
+                false -> false
+            };
+            match !pool_ok {
+                true -> |artifact_envelope|::envelope_decode_within(encoded, limits),
+                false -> run_envelope_decode(ws, encoded, limits, pool_count)
+            }
+        }
+    };
+    outcome
+
+    machine probe_modular_pool_count(
+        ws: @mutable DynamicLedgerWorkspace,
+        encoded: @[u8],
+        insp: |artifact_envelope|::EnvelopeLedgerInspect,
+        limits: |closed_module|::PsiLoadLimits
+    ) -> u64
+        reaches none
+    {
+        let outcome: u64 = match insp.semantic_start > encoded.length || insp.semantic_len > encoded.length - insp.semantic_start {
+            true -> 0u64,
+            false -> {
+                let opened: |closed_module|::LoadOpenResult = |closed_module|::load_account_open(limits, encoded.length);
+                mutable probe_acct: |closed_module|::LoadAccount = opened.account;
+                let info: |proof_ledger|::UnpackedModularLedger = |proof_ledger|::unpack_modular_ledger(
+                    encoded,
+                    insp.prefix_offset,
+                    @encoded[insp.semantic_start..insp.semantic_start + insp.semantic_len],
+                    @mutable probe_acct,
+                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.rows),
+                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.dictionary),
+                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.model)
+                );
+                match info.status == |proof_ledger|::LEDGER_INSPECT_OK {
+                    true -> info.pool_count,
+                    false -> 0u64
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_envelope_decode(
+        ws: @mutable DynamicLedgerWorkspace,
+        encoded: @[u8],
+        limits: |closed_module|::PsiLoadLimits,
+        pool_count: u64
+    ) -> |artifact_envelope|::EnvelopeDecodeResult
+        reaches none
+    {
+        let read_sl: @mutable [|prop_pool|::EvidenceReadCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceReadCore>(@mutable ws.read_core);
+        let handles_len: u64 = match pool_count <= HANDLE_CACHE_SOFT_LIMIT && pool_count <= ws.pool_handles.length {
+            true -> pool_count,
+            false -> 0u64
+        };
+        let handles_sl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.pool_handles);
+        let spans_sl: @mutable [|oracle|::ByteSpan] = |dynamic_buffer|::as_mut_slice::<|oracle|::ByteSpan>(@mutable ws.pool_spans);
+        |artifact_envelope|::envelope_decode_within_in_slices(
+            encoded,
+            limits,
+            |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.rows),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.dictionary),
+            |dynamic_buffer|::as_mut_slice::<u32>(@mutable ws.model),
+            @mutable read_sl[0u64],
+            @mutable handles_sl[..handles_len],
+            spans_sl
+        )
+    }
+}
+
+// =========================================================================
+// One-Shot Convenience Wrappers (Allocate, Run, Release Cleanly)
+// =========================================================================
+
+public machine envelope_decode_within_dynamic(
+    encoded: @[u8],
+    limits: |closed_module|::PsiLoadLimits
+) -> |artifact_envelope|::EnvelopeDecodeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let insp: |artifact_envelope|::EnvelopeLedgerInspect = |artifact_envelope|::envelope_inspect_ledger(encoded, limits);
+    let outcome: |artifact_envelope|::EnvelopeDecodeResult = match !insp.has_ledger || insp.ledger_sizes.status != |proof_ledger|::LEDGER_INSPECT_OK {
+        true -> |artifact_envelope|::envelope_decode_within(encoded, limits),
+        false ->
+            match dynamic_ledger_workspace_new() {
+                DynamicLedgerWorkspaceOutcome::Failed -> |artifact_envelope|::envelope_decode_within(encoded, limits),
+                DynamicLedgerWorkspaceOutcome::Ok { workspace as owned } -> {
+                    mutable ws: DynamicLedgerWorkspace = move owned;
+                    let res: |artifact_envelope|::EnvelopeDecodeResult = envelope_decode_within_with_workspace(@mutable ws, encoded, limits);
+                    dynamic_ledger_workspace_release(move ws);
+                    res
+                }
+            }
+    };
+    outcome
+}
+
+public machine encode_modular_columnar_dynamic(
+    preceding_bytes: @[u8],
+    module: |wire_loading|::TerminalPsiIdentity,
+    compiler_binary_identity: [u8; 32],
+    declarations_digest: [u8; 32],
+    machines: @[|proof_ledger|::MachineKey],
+    abi_rev_offsets: @[u32],
+    abi_rev_callers: @[u32],
+    body_rev_offsets: @[u32],
+    body_rev_callers: @[u32],
+    build_companion: @[u8],
+    seals: @[|oevd|::RawSealRecord],
+    payload_bytes: @[u8],
+    out_suffix: @mutable [u8]
+) -> |proof_ledger|::LedgerEncodeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |proof_ledger|::LedgerEncodeResult = match dynamic_ledger_workspace_new() {
+        DynamicLedgerWorkspaceOutcome::Failed -> |proof_ledger|::LedgerEncodeResult { ok: false, written: 0u64 },
+        DynamicLedgerWorkspaceOutcome::Ok { workspace as owned } -> {
+            mutable ws: DynamicLedgerWorkspace = move owned;
+            let res: |proof_ledger|::LedgerEncodeResult = encode_modular_columnar_with_workspace(
+                @mutable ws,
+                preceding_bytes,
+                module,
+                compiler_binary_identity,
+                declarations_digest,
+                machines,
+                abi_rev_offsets,
+                abi_rev_callers,
+                body_rev_offsets,
+                body_rev_callers,
+                build_companion,
+                seals,
+                payload_bytes,
+                out_suffix
+            );
+            dynamic_ledger_workspace_release(move ws);
+            res
+        }
+    };
+    outcome
+}
+
+public machine encode_stdlib_mapped_dynamic(
+    preceding_bytes: @[u8],
+    module: |wire_loading|::TerminalPsiIdentity,
+    compiler_binary_identity: [u8; 32],
+    declarations_digest: [u8; 32],
+    source_digest: [u8; 32],
+    machines: @[|proof_ledger|::MachineKey],
+    abi_rev_offsets: @[u32],
+    abi_rev_callers: @[u32],
+    body_rev_offsets: @[u32],
+    body_rev_callers: @[u32],
+    build_companion: @[u8],
+    seals: @[|oevd|::RawSealRecord],
+    payload_bytes: @[u8],
+    out_suffix: @mutable [u8]
+) -> |proof_ledger|::LedgerEncodeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |proof_ledger|::LedgerEncodeResult = match dynamic_ledger_workspace_new() {
+        DynamicLedgerWorkspaceOutcome::Failed -> |proof_ledger|::LedgerEncodeResult { ok: false, written: 0u64 },
+        DynamicLedgerWorkspaceOutcome::Ok { workspace as owned } -> {
+            mutable ws: DynamicLedgerWorkspace = move owned;
+            let res: |proof_ledger|::LedgerEncodeResult = encode_stdlib_mapped_with_workspace(
+                @mutable ws,
+                preceding_bytes,
+                module,
+                compiler_binary_identity,
+                declarations_digest,
+                source_digest,
+                machines,
+                abi_rev_offsets,
+                abi_rev_callers,
+                body_rev_offsets,
+                body_rev_callers,
+                build_companion,
+                seals,
+                payload_bytes,
+                out_suffix
+            );
+            dynamic_ledger_workspace_release(move ws);
+            res
+        }
+    };
+    outcome
+}
+
+public machine plan_modular_proof_reuse_dynamic(
+    prior_artifact: @[u8],
+    prior_prefix: u64,
+    prior_semantic: @[u8],
+    expected_compiler: [u8; 32],
+    next_declarations_digest: [u8; 32],
+    next_machines: @[|proof_ledger|::MachineKey],
+    verdicts_out: @mutable [u8],
+    account: @mutable |closed_module|::LoadAccount
+) -> |proof_ledger|::ModularReusePlanResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let fail: |proof_ledger|::ModularReusePlanResult = |proof_ledger|::ModularReusePlanResult {
+        valid: false,
+        machine_count: 0u64,
+        reused_count: 0u64,
+        recheck_body_count: 0u64,
+        recheck_abi_count: 0u64
+    };
+    let outcome: |proof_ledger|::ModularReusePlanResult = match dynamic_ledger_workspace_new() {
+        DynamicLedgerWorkspaceOutcome::Failed -> fail,
+        DynamicLedgerWorkspaceOutcome::Ok { workspace as owned } -> {
+            mutable ws: DynamicLedgerWorkspace = move owned;
+            let res: |proof_ledger|::ModularReusePlanResult = plan_modular_proof_reuse_with_workspace(
+                @mutable ws,
+                prior_artifact,
+                prior_prefix,
+                prior_semantic,
+                expected_compiler,
+                next_declarations_digest,
+                next_machines,
+                verdicts_out,
+                account
+            );
+            dynamic_ledger_workspace_release(move ws);
+            res
+        }
+    };
+    outcome
+}
