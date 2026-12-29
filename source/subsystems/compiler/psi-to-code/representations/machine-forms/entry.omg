@@ -108,8 +108,8 @@ public machine terminal_id_eq(
 public const EXTERNAL_PARAM_SCALAR: u8 = 1u8;
 public const EXTERNAL_PARAM_POINTER: u8 = 2u8;
 public const EXTERNAL_PARAM_SLICE: u8 = 3u8;
-public const MAX_EXTERNAL_IMPORTS: u64 = 32u64;
-public const MAX_EXTERNAL_IMPORT_BYTES: u64 = 2048u64;
+public const MAX_EXTERNAL_IMPORTS: u64 = 128u64;
+public const MAX_EXTERNAL_IMPORT_BYTES: u64 = 8192u64;
 public const MAX_EXTERNAL_PARAMS: u64 = 8u64;
 
 public data ExternalImportEntry [copy] {
