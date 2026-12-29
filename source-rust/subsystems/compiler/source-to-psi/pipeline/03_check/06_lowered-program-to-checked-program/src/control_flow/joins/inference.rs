@@ -200,6 +200,13 @@ fn infer<'a>(
             }
         }
         let mut disjuncts = Vec::new();
+        let mut reachable_bounds: Vec<
+            Vec<(
+                usize,
+                Option<semantic_vocabulary::IntegerValue>,
+                Option<semantic_vocabulary::IntegerValue>,
+            )>,
+        > = Vec::new();
         // Snapshot reads use mutable descriptor analysis in edge order.
         let mut prepare_edge = |edge: EdgeId, source: usize| {
             let (_, arguments) = arrival(&lowered.blocks[source].terminator, edge)
@@ -285,6 +292,7 @@ fn infer<'a>(
                         arguments, activity,
                     )
                 });
+            let edge_intervals = extract_parameter_intervals(join, &bounds);
             let description = describe(
                 lowered,
                 id,
@@ -302,9 +310,13 @@ fn infer<'a>(
                 bounds,
                 &mut activity.scratch.worker().join_description,
             )?;
+            if description != Proposition::Falsehood {
+                reachable_bounds.push(edge_intervals);
+            }
             disjuncts.push(description);
         }
         let mut edge_arms: Vec<Option<u32>> = Vec::new();
+        let shared_literal_bounds = common_parameter_literal_bounds(join, &reachable_bounds);
         let predicate = if skip || disjuncts.is_empty() {
             let recurrence = candidate
                 .recurrence
@@ -324,13 +336,15 @@ fn infer<'a>(
         } else {
             let (joined, arms) = joined_predicate_with_arm_map(disjuncts);
             edge_arms = arms;
-            // Append byte predicates, forwarded view lengths, and monotone input
-            // bounds as destination conclusions checked on each arrival.
+            // Append byte predicates, forwarded view lengths, monotone input
+            // bounds, and common parameter literal intervals as destination
+            // conclusions checked on each arrival.
             connective(
                 std::iter::once(joined)
                     .chain(byte_predicates)
                     .chain(view_extents)
                     .chain(monotone_bounds)
+                    .chain(shared_literal_bounds)
                     .collect(),
                 true,
             )
@@ -406,6 +420,165 @@ fn infer<'a>(
         }
         None
     })
+}
+
+/// Extracts per-parameter `(lower, upper)` integer literal bounds emitted by
+/// `argument_bounds` on one incoming edge of `join`.
+fn extract_parameter_intervals(
+    join: &terminal_psi::Block,
+    bounds: &[Proposition],
+) -> Vec<(
+    usize,
+    Option<semantic_vocabulary::IntegerValue>,
+    Option<semantic_vocabulary::IntegerValue>,
+)> {
+    if bounds.is_empty() {
+        return Vec::new();
+    }
+    let mut intervals = Vec::new();
+    for (param_index, parameter) in join.parameters.iter().enumerate() {
+        if !matches!(parameter.scalar_type, ScalarType::Integer(_)) {
+            continue;
+        }
+        let mut lower = None;
+        let mut upper = None;
+        for bound in bounds {
+            if let Proposition::LessOrEqual(left, right) = bound {
+                if let (ScalarTerm::Integer { value, .. }, ScalarTerm::Value { id, .. }) =
+                    (left, right)
+                    && *id == parameter.id
+                {
+                    lower = Some(*value);
+                } else if let (ScalarTerm::Value { id, .. }, ScalarTerm::Integer { value, .. }) =
+                    (left, right)
+                    && *id == parameter.id
+                {
+                    upper = Some(*value);
+                }
+            }
+        }
+        if lower.is_some() || upper.is_some() {
+            intervals.push((param_index, lower, upper));
+        }
+    }
+    intervals
+}
+
+/// Factors the tightest shared `[min(lower), max(upper)]` literal interval for
+/// each integer join parameter when every reachable incoming edge supplies a
+/// bound (even if arms have distinct tight bounds such as `< limit` vs `== limit`).
+/// Kept as top-level non-disjunction conjuncts so `fit_inferred_predicate` never
+/// drops them under `PredicateBudget` pressure on chained `match` expressions.
+fn common_parameter_literal_bounds(
+    join: &terminal_psi::Block,
+    reachable_bounds: &[Vec<(
+        usize,
+        Option<semantic_vocabulary::IntegerValue>,
+        Option<semantic_vocabulary::IntegerValue>,
+    )>],
+) -> Vec<Proposition> {
+    if reachable_bounds.len() < 2 {
+        return Vec::new();
+    }
+    let min_integer = |first: semantic_vocabulary::IntegerValue,
+                       second: semantic_vocabulary::IntegerValue|
+     -> Option<semantic_vocabulary::IntegerValue> {
+        match (first, second) {
+            (
+                semantic_vocabulary::IntegerValue::Signed(left_val),
+                semantic_vocabulary::IntegerValue::Signed(right_val),
+            ) => Some(semantic_vocabulary::IntegerValue::Signed(
+                left_val.min(right_val),
+            )),
+            (
+                semantic_vocabulary::IntegerValue::Unsigned(left_val),
+                semantic_vocabulary::IntegerValue::Unsigned(right_val),
+            ) => Some(semantic_vocabulary::IntegerValue::Unsigned(
+                left_val.min(right_val),
+            )),
+            (
+                semantic_vocabulary::IntegerValue::Signed(_),
+                semantic_vocabulary::IntegerValue::Unsigned(_),
+            )
+            | (
+                semantic_vocabulary::IntegerValue::Unsigned(_),
+                semantic_vocabulary::IntegerValue::Signed(_),
+            ) => None,
+        }
+    };
+    let max_integer = |first: semantic_vocabulary::IntegerValue,
+                       second: semantic_vocabulary::IntegerValue|
+     -> Option<semantic_vocabulary::IntegerValue> {
+        match (first, second) {
+            (
+                semantic_vocabulary::IntegerValue::Signed(left_val),
+                semantic_vocabulary::IntegerValue::Signed(right_val),
+            ) => Some(semantic_vocabulary::IntegerValue::Signed(
+                left_val.max(right_val),
+            )),
+            (
+                semantic_vocabulary::IntegerValue::Unsigned(left_val),
+                semantic_vocabulary::IntegerValue::Unsigned(right_val),
+            ) => Some(semantic_vocabulary::IntegerValue::Unsigned(
+                left_val.max(right_val),
+            )),
+            (
+                semantic_vocabulary::IntegerValue::Signed(_),
+                semantic_vocabulary::IntegerValue::Unsigned(_),
+            )
+            | (
+                semantic_vocabulary::IntegerValue::Unsigned(_),
+                semantic_vocabulary::IntegerValue::Signed(_),
+            ) => None,
+        }
+    };
+    let mut shared = Vec::new();
+    for &(param_index, mut combined_lower, mut combined_upper) in &reachable_bounds[0] {
+        let Some(parameter) = join.parameters.get(param_index) else {
+            continue;
+        };
+        let ScalarType::Integer(integer) = parameter.scalar_type else {
+            continue;
+        };
+        for arm in &reachable_bounds[1..] {
+            let Some(&(_, arm_lower, arm_upper)) =
+                arm.iter().find(|&&(index, _, _)| index == param_index)
+            else {
+                combined_lower = None;
+                combined_upper = None;
+                break;
+            };
+            combined_lower = combined_lower
+                .zip(arm_lower)
+                .and_then(|(left_val, right_val)| min_integer(left_val, right_val));
+            combined_upper = combined_upper
+                .zip(arm_upper)
+                .and_then(|(left_val, right_val)| max_integer(left_val, right_val));
+            if combined_lower.is_none() && combined_upper.is_none() {
+                break;
+            }
+        }
+        let subject = ScalarTerm::value(parameter.id, parameter.scalar_type);
+        if let Some(lower_val) = combined_lower {
+            shared.push(Proposition::LessOrEqual(
+                ScalarTerm::Integer {
+                    scalar_type: integer,
+                    value: lower_val,
+                },
+                subject.clone(),
+            ));
+        }
+        if let Some(upper_val) = combined_upper {
+            shared.push(Proposition::LessOrEqual(
+                subject,
+                ScalarTerm::Integer {
+                    scalar_type: integer,
+                    value: upper_val,
+                },
+            ));
+        }
+    }
+    shared
 }
 
 /// Trims an inferred join predicate to fit the kernel's evaluation budget alongside
@@ -711,7 +884,7 @@ mod monotone_bounds;
 mod recurrence_and_arguments;
 
 pub(crate) use arrival_goals::arrival_goal;
-pub(super) use arrival_goals::arrival_goal_reusing;
+pub(super) use arrival_goals::{arrival_goal_reusing, is_pure_scalar_renameable};
 use forwarded_views::formal_extent_snapshot;
 #[cfg(test)]
 use forwarded_views::{

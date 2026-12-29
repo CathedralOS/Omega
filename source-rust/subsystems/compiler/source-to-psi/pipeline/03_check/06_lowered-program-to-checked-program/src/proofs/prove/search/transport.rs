@@ -102,7 +102,7 @@ impl<'a> Prover<'a> {
                 .transport
                 .selected
                 .iter()
-                .any(|&index| index >= self.equations.len())
+                .any(|&index| self.equations.get(index) != Some(&self.arrival_equations[index]))
         {
             return None;
         }
@@ -421,7 +421,7 @@ impl<'a> Prover<'a> {
                 .transport
                 .selected
                 .iter()
-                .any(|&index| index >= self.equations.len())
+                .any(|&index| self.equations.get(index) != Some(&self.arrival_equations[index]))
         {
             return None;
         }

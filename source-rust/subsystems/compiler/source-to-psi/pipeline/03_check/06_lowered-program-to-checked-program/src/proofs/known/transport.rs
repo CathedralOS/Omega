@@ -826,6 +826,9 @@ impl<'source> Known<'source> {
             }
             defined_undo.push(id);
             if !arrival_equations.is_empty() {
+                if arrival_definitions.get(id) != Some(&None) {
+                    return false;
+                }
                 let arr_eq_idx = arrival_equations.len();
                 arrival_equations.push(fact_idx);
                 if let Some(slot) = arrival_definitions.get_mut(id) {
@@ -1238,28 +1241,48 @@ impl<'source> Known<'source> {
                     worklist.push_back(index);
                 }
             };
-        let enqueue_users = |id: ValueId,
+        let enqueue_users = |root_id: ValueId,
                              facts: &[Fact<'_>],
+                             equations: &[usize],
                              definitions: &ValueRows<Option<usize>>,
                              fact_users: &mut Option<FactUserIndex>,
                              worklist: &mut VecDeque<usize>,
                              in_worklist: &mut Vec<u64>| {
             let users = fact_users
                 .get_or_insert_with(|| Self::build_fact_users(&facts[..tail_start], definitions));
-            if let Some(&head) = users.heads.get(id) {
-                let mut cursor = head;
-                while cursor != u32::MAX {
-                    let (fact_u32, next) = users.nodes[cursor as usize];
-                    enqueue_fact(fact_u32 as usize, worklist, in_worklist);
-                    cursor = next;
-                }
-            }
-            for (fact_index, fact) in facts.iter().enumerate().skip(users.base_len) {
-                if fact.axiom.is_some() {
-                    continue;
-                }
-                if fact.proposition().any_value_id(|vid| vid == id) {
+            let mut visited_ids: Vec<ValueId> = vec![root_id];
+            let mut id_cursor = 0usize;
+            while id_cursor < visited_ids.len() {
+                let id = visited_ids[id_cursor];
+                id_cursor += 1;
+                let mut visit_fact = |fact_index: usize| {
+                    if let Proposition::Equal(ScalarTerm::Value { id: lhs_id, .. }, _) =
+                        facts[fact_index].proposition()
+                        && let Some(Some(eq_idx)) = definitions.get(*lhs_id)
+                        && equations[*eq_idx] == fact_index
+                    {
+                        if !visited_ids.contains(lhs_id) {
+                            visited_ids.push(*lhs_id);
+                        }
+                        return;
+                    }
                     enqueue_fact(fact_index, worklist, in_worklist);
+                };
+                if let Some(&head) = users.heads.get(id) {
+                    let mut cursor = head;
+                    while cursor != u32::MAX {
+                        let (fact_u32, next) = users.nodes[cursor as usize];
+                        visit_fact(fact_u32 as usize);
+                        cursor = next;
+                    }
+                }
+                for (fact_index, fact) in facts.iter().enumerate().skip(users.base_len) {
+                    if fact.axiom.is_some() {
+                        continue;
+                    }
+                    if fact.proposition().any_value_id(|vid| vid == id) {
+                        visit_fact(fact_index);
+                    }
                 }
             }
         };
@@ -1267,6 +1290,7 @@ impl<'source> Known<'source> {
             enqueue_users(
                 id,
                 facts,
+                equations,
                 definitions,
                 fact_users,
                 &mut worklist,
@@ -1464,6 +1488,7 @@ impl<'source> Known<'source> {
                     enqueue_users(
                         new_id,
                         facts,
+                        equations,
                         definitions,
                         fact_users,
                         &mut worklist,

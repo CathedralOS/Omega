@@ -53,11 +53,12 @@ pub(crate) use goals::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use goals::{GoalBuildContext, goal};
-pub(crate) use knowledge_index::{
-    BorrowedHypotheses, KnowledgeIndex, formed_observation_axioms, search_proof_evidence, unproved,
-};
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use knowledge_index::{NarrowedKnowledge, connected};
+pub(crate) use knowledge_index::connected;
+pub(crate) use knowledge_index::{
+    BorrowedHypotheses, KnowledgeIndex, NarrowedKnowledge, formed_observation_axioms,
+    search_proof_evidence, search_proof_evidence_speculative_status, unproved,
+};
 use machine::machine;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use preparation::prepare;
