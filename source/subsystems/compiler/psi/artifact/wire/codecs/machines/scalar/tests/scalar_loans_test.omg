@@ -13,6 +13,7 @@ use {psi_wire_structural_result_wire}/structural_result_wire.omg as results;
 use codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use codecs/machines/scalar/tests/scalar_test_support.omg as support;
+use codecs/machines/scalar/calls/scalar_call_operands.omg as call_operands;
 
 public trait ScalarLoansTests {
     machine run()
@@ -1166,4 +1167,185 @@ public machine test_establish_reference_with_plain_storage_view_twins()
     |support|::require_true(decode_store.record_rows[0].place == 1u64 && decode_store.record_rows[0].storage == 40u64 && decode_store.record_rows[0].count == 2u64);
     |support|::require_true(locals.slots[1].projection.position == 2u64 && locals.slots[1].projection.owner_width == 4u64);
     |support|::require_true(locals.open_reference == 2u64 && |homes|::finish_reference(@mutable locals, 2u64, false));
+}
+
+public machine test_write_only_local_establish_and_sum_leaf_twins()
+    satisfies ScalarLoansTests::run
+    crashes? Trap
+{
+    let i64_type: |body|::ScalarType = |body|::signed_type(64u16);
+    mutable decode_store: |support|::OperandDecodeStore;
+    decode_store.layout.place_count = 2u64;
+    decode_store.layout.first[0] = 0u16;
+    decode_store.layout.first[1] = 1u16;
+    decode_store.layout.fields[0] = i64_type;
+    decode_store.layout.fields[1] = i64_type;
+    decode_store.layout.field_count = 2u64;
+    mutable locals: |homes|::Locals;
+    locals.count = 2u64;
+    locals.total = 2u64;
+    locals.closed = true;
+    locals.established = 1u64;
+    locals.copies = |sets|::single(1u64);
+    locals.slots[0] = |homes|::Place {
+        producer: 4u64,
+        storage: 10u64,
+        count: 1u64,
+        live: true,
+        primitive: true,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        producer: 5u64,
+        storage: 20u64,
+        first: 1u64,
+        count: 1u64,
+        referent: 10u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    let produced: |results|::DecodeOperationResult = |support|::decoded_result(2u64, 20u64, |tags|::MULTIPLICITY_AFFINE);
+    let empty_site: |body|::CallSite = |body|::CallSite { .. };
+    mutable wire: [u8; 13];
+    wire[0] = 1u8;
+    wire[8] = |tags|::ACCESS_SHARED_BORROW;
+    mutable cursor_position: |cursor|::Cursor;
+
+    // Negative twin 1: plain non-view local scalar establish still refuses shared borrow.
+    mutable bad_shared_op: |body|::ScalarOperation = |support|::kind_operation(5u64, |storage_ops|::OP_ESTABLISH_REFERENCE);
+    |support|::require_true(!|support|::read_operands_at(
+        @wire[..],
+        @mutable cursor_position,
+        @mutable decode_store,
+        @mutable bad_shared_op,
+        empty_site,
+        @mutable locals,
+        @produced,
+        true
+    ));
+
+    // Positive twin 1: local scalar @write borrow establishes, admits projected store, refuses projected read, and releases cleanly.
+    locals.slots[1].access = |tags|::ACCESS_WRITE_ONLY_BORROW;
+    locals.slots[1].live = false;
+    locals.established = 1u64;
+    locals.roots = |sets|::PlaceSet { .. };
+    wire[8] = |tags|::ACCESS_WRITE_ONLY_BORROW;
+    cursor_position.offset = 0u64;
+    decode_store.records.count = 0u64;
+    mutable ok_op: |body|::ScalarOperation = |support|::kind_operation(5u64, |storage_ops|::OP_ESTABLISH_REFERENCE);
+    |support|::require_true(|support|::read_operands_at(
+        @wire[..],
+        @mutable cursor_position,
+        @mutable decode_store,
+        @mutable ok_op,
+        empty_site,
+        @mutable locals,
+        @produced,
+        true
+    ));
+    |support|::require_true(cursor_position.offset == wire.length && locals.open_reference == 2u64 && locals.slots[1].origin == 1u64);
+
+    // Negative twin 2: projected read through active @write reference is refused fail-closed.
+    mutable proj_read_wire: [u8; 13];
+    proj_read_wire[0] = 2u8;
+    proj_read_wire[8] = 1u8;
+    proj_read_wire[12] = |places|::SEG_REFERENT;
+    cursor_position.offset = 0u64;
+    mutable bad_read_op: |body|::ScalarOperation = |support|::kind_operation(6u64, |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED);
+    bad_read_op.result = |body|::ScalarValue { id: 9u64, scalar_type: i64_type };
+    |support|::require_true(!|support|::read_operands_at(
+        @proj_read_wire[..],
+        @mutable cursor_position,
+        @mutable decode_store,
+        @mutable bad_read_op,
+        empty_site,
+        @mutable locals,
+        @produced,
+        true
+    ));
+
+    // Positive twin 2: projected store through active @write reference succeeds.
+    mutable proj_store_wire: [u8; 21];
+    proj_store_wire[0] = 2u8;
+    proj_store_wire[8] = 1u8;
+    proj_store_wire[12] = |places|::SEG_REFERENT;
+    proj_store_wire[13] = 7u8;
+    cursor_position.offset = 0u64;
+    mutable ok_store_op: |body|::ScalarOperation = |support|::kind_operation(7u64, |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED);
+    ok_store_op.result = |body|::ScalarValue { id: 0u64, scalar_type: |body|::unit_result_type() };
+    |support|::require_true(|support|::read_operands_at(
+        @proj_store_wire[..],
+        @mutable cursor_position,
+        @mutable decode_store,
+        @mutable ok_store_op,
+        empty_site,
+        @mutable locals,
+        @produced,
+        true
+    ));
+    |support|::require_true(cursor_position.offset == proj_store_wire.length && ok_store_op.left == 2u64 && ok_store_op.right == 7u64);
+    |support|::require_true(|homes|::finish_reference(@mutable locals, 2u64, false));
+
+    // Positive + negative twins 3: unconstrained sum scalar leaf accepts @write, refuses @shared and constrained sums.
+    mutable sum_locals: |homes|::Locals;
+    sum_locals.count = 1u64;
+    sum_locals.case_count = 1u64;
+    sum_locals.cases[0] = |homes|::CaseFields {
+        case_id: 7u64,
+        bit: 1u64,
+        place_start: 1u64,
+        count: 1u64,
+        width: 1u64,
+        ..
+    };
+    sum_locals.member_count = 1u64;
+    sum_locals.members[0] = |homes|::Member {
+        id: 14u64,
+        identity: 23u64,
+        first: 1u64,
+        width: 1u64,
+        next: 1u64,
+        ..
+    };
+    sum_locals.scalars[0] = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 8u16,
+        ..
+    };
+    sum_locals.scalars[1] = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_SIGNED,
+        width_bits: 64u16,
+        ..
+    };
+    sum_locals.copies = |sets|::single(1u64);
+    sum_locals.roots = |sets|::single(1u64);
+    sum_locals.slots[0] = |homes|::Place {
+        storage: 30u64,
+        count: 2u64,
+        case_count: 1u64,
+        first_case: 0u64,
+        selected_case: 7u64,
+        live: true,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    mutable leaf_arg: |operands|::StructuralArgument = |operands|::StructuralArgument {
+        place: 1u64,
+        access: |tags|::ACCESS_WRITE_ONLY_BORROW,
+        path: |places|::StructuralPathList { len: 2u64, .. }
+    };
+    leaf_arg.path.segments[0] = |places|::StructuralPathSeg { tag: |places|::SEG_CASE, u64_a: 7u64, .. };
+    leaf_arg.path.segments[1] = |places|::StructuralPathSeg { tag: |places|::SEG_FIELD, field_index: 23u32, .. };
+    mutable leaf_input: |inputs|::Input;
+    |support|::require_true(|call_operands|::pass_argument(@mutable sum_locals, @leaf_arg, @mutable leaf_input));
+    |support|::require_true(leaf_input.count == 1u64 && leaf_input.projection.position == 2u64);
+    leaf_arg.access = |tags|::ACCESS_SHARED_BORROW;
+    |support|::require_true(!|call_operands|::pass_argument(@mutable sum_locals, @leaf_arg, @mutable leaf_input));
+    leaf_arg.access = |tags|::ACCESS_WRITE_ONLY_BORROW;
+    sum_locals.slots[0].requirements.end = 1u64;
+    |support|::require_true(!|call_operands|::pass_argument(@mutable sum_locals, @leaf_arg, @mutable leaf_input));
 }

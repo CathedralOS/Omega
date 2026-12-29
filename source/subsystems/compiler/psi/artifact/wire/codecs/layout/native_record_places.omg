@@ -3789,7 +3789,7 @@ public machine block_parameter_with_records(
                 row.record_element != 0 && (!borrowed_param || row.fields_per_element == 0 || row.extent == 0) -> false,
                 (row.count == 0 && row.element.tag == 0 && (!borrowed_param || row.storage == 0)) || (!borrowed_param && row.multiplicity != parameter.multiplicity) || (borrowed_param && parameter.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED) ->
                     false,
-                row.referent != 0 && (locals.open_reference != 0 || has_open_views(locals) || row.record_loan || row.count != 1 || row.access != |tags|::ACCESS_MUTABLE_BORROW || row.multiplicity != |tags|::MULTIPLICITY_AFFINE) ->
+                row.referent != 0 && (locals.open_reference != 0 || has_open_views(locals) || row.record_loan || row.count != 1 || (row.access != |tags|::ACCESS_MUTABLE_BORROW && row.access != |tags|::ACCESS_WRITE_ONLY_BORROW) || row.multiplicity != |tags|::MULTIPLICITY_AFFINE) ->
                     false,
                 row.first_case > locals.case_count || row.case_count > locals.case_count - row.first_case -> false,
                 _ -> {
@@ -4521,7 +4521,8 @@ public machine move_reference_to_edge(
             let root: u64 = home.origin;
             match {
                 root == 0 || root > locals.slots.length || home.from_call || root == id || borrowed_parameter(locals, root) -> false,
-                home.record_loan || home.referent == 0 || home.count != 1 || home.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
+                home.record_loan || home.referent == 0 || home.count != 1 || (home.access != |tags|::ACCESS_MUTABLE_BORROW && home.access != |tags|::ACCESS_WRITE_ONLY_BORROW) ->
+                    false,
                 home.storage == 0 || home.multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
                 locals.slots[root - 1].producer == 0 || locals.slots[root - 1].requirements.end != 0 -> false,
                 locals.slots[root - 1].multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || !copyable_argument(locals, root) -> false,

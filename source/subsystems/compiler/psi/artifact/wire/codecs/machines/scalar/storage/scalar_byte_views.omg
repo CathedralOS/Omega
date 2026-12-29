@@ -1367,7 +1367,7 @@ public machine establish_reference(
     let scalar: bool8 = !record && !plain_array_view && source.path.len == 0;
     let local: bool8 = scalar && place >(layout.parameters.span.count as u64) && place <= locals.slots.length && locals.slots[place - 1].primitive
         && locals.slots[place - 1].producer != 0 && |local_records|::stable_record(locals, place) && (source.access == |tags|::ACCESS_MUTABLE_BORROW
-        || (is_scalar_view && source.access == |tags|::ACCESS_SHARED_BORROW));
+        || source.access == |tags|::ACCESS_WRITE_ONLY_BORROW || (is_scalar_view && source.access == |tags|::ACCESS_SHARED_BORROW));
     let plain_source_ok: bool8 = plain_array_view && source_in_range && locals.slots[place - 1].live && !locals.slots[place - 1].primitive && !locals.slots[place - 1].byte_view
         && locals.slots[place - 1].count == 0u64 && locals.slots[place - 1].extent != 0u64 && locals.slots[place - 1].element.tag != 0u8 && locals.slots[place - 1].referent == 0u64
         && (source.access == |tags|::ACCESS_SHARED_BORROW || source.access == |tags|::ACCESS_MUTABLE_BORROW) && !(locals.slots[place - 1].requirements.end != 0u64

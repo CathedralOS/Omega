@@ -2568,7 +2568,7 @@ machine emit_arithmetic_op(
     match {
         |numeric_calls|::float_arithmetic(instruction) -> {
             let result: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
-            match |numeric_calls|::emit(instruction, result, state.next_op_id, state.next_value_id, workspace, arenas) {
+            match |numeric_calls|::emit(program, instruction, result, state.next_op_id, state.next_value_id, workspace, arenas) {
                 true -> {
                     |arenas_mod|::set_val_remap(arenas, inst_slot, state.next_value_id);
                     |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(result));

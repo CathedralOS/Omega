@@ -165,8 +165,7 @@ machine emit_projection(
                         true -> |storage|::id_at(@arenas.storage_types, slice_type_index),
                         false -> 0u64
                     };
-                    let root_writable: bool8 = |place_uses|::observed_borrow_access(typed, program, root, root_place.access) == |declaration|::ACCESS_OWNED
-                        || root_place.access == |declaration|::ACCESS_MUTABLE_BORROW;
+                    let root_writable: bool8 = root_place.access == |declaration|::ACCESS_OWNED || root_place.access == |declaration|::ACCESS_MUTABLE_BORROW;
                     match !root_writable || slice_storage_id == 0u64 {
                         true -> invalid,
                         false -> {
@@ -192,8 +191,7 @@ machine emit_projection(
                 },
                 !write && non_slice_reference_field -> {
                     let field_access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, instruction.type_id as u32));
-                    let root_writable: bool8 = |place_uses|::observed_borrow_access(typed, program, root, root_place.access) == |declaration|::ACCESS_OWNED
-                        || root_place.access == |declaration|::ACCESS_MUTABLE_BORROW;
+                    let root_writable: bool8 = root_place.access == |declaration|::ACCESS_OWNED || root_place.access == |declaration|::ACCESS_MUTABLE_BORROW;
                     match |returned_borrow|::writable(field_access) && !root_writable {
                         true -> invalid,
                         false -> |view_reads|::emit_reference_field(typed, instruction.type_id as u32, slot, place, @path, state, workspace, arenas)
