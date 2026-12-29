@@ -153,11 +153,19 @@ fn disassemble(bytes: &[u8]) -> String {
     let scratch = TemporaryDirectory::create("codegen-text", false).unwrap();
     let path = scratch.path().join("text.o");
     fs::write(&path, wrap_x86_64_elf_object(bytes)).unwrap();
-    let output = Command::new("objdump")
+    let output = match Command::new("objdump")
         .args(["-d", "-Mintel", "--no-show-raw-insn"])
-        .arg(path)
+        .arg(&path)
         .output()
-        .expect("objdump");
+    {
+        Ok(output) => output,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Command::new("llvm-objdump")
+            .args(["-d", "-Mintel", "--no-show-raw-insn"])
+            .arg(&path)
+            .output()
+            .expect("objdump or llvm-objdump"),
+        Err(error) => panic!("objdump: {error}"),
+    };
     assert!(
         output.status.success(),
         "{}",
