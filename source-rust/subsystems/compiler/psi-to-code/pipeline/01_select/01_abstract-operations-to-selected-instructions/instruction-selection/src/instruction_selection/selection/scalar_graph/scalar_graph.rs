@@ -1597,7 +1597,7 @@ pub(crate) fn select_function(
             crate::instruction_selection::selection::shared_parameters::share(
                 function,
                 &mut selected,
-                &builder.edge_work,
+                &mut builder.edge_work,
                 &owned_copies,
                 constraints,
                 catalog,

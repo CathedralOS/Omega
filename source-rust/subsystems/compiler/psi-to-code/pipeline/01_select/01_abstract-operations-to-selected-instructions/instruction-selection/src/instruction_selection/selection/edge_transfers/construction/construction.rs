@@ -68,11 +68,7 @@ pub(crate) fn prepare(
             })
         });
     let source_count = function.blocks.len();
-    let mut next_instruction = instruction_count(function)
-        + edge_work
-            .iter()
-            .map(|work| work.preparation.len() + work.cleanup.len())
-            .sum::<usize>();
+    let mut next_instruction = instruction_count(function, &edge_work);
     let mut bridges = Vec::new();
     let entry_block = function.entry_block;
     let has_conditional_branch = function

@@ -2,6 +2,7 @@
 // and no-op edge binding cleanup for `shared_parameters`.
 
 use super::*;
+use crate::instruction_selection::selection::edge_transfers::instruction_count;
 
 pub(super) fn analyze_slots(
     function: &SelectedFunction,
@@ -762,23 +763,20 @@ pub(super) fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
 pub(super) fn apply_address_promotions(
     function_index: usize,
     function: &mut SelectedFunction,
+    edge_work: &mut [EdgeWork],
     analysis: &SlotAnalysis,
     sorted_pairs: &[(InvariantSource, u32)],
     constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
-    promoted_instructions: &mut Vec<SelectedInstructionId>,
-) -> Result<(), SelectedInstructionError> {
+) -> Result<Vec<SelectedInstructionId>, SelectedInstructionError> {
+    let mut promoted_instructions = Vec::new();
     if analysis.entry_has_preds {
-        return Ok(());
+        return Ok(promoted_instructions);
     }
     let error = || SelectedInstructionError::FunctionProjectionMismatch {
         function: function_index,
     };
-    let mut next_inst_id: u32 = function
-        .blocks
-        .iter()
-        .map(|block| block.instructions.len() + 1)
-        .sum::<usize>()
+    let mut next_inst_id: u32 = instruction_count(function, edge_work)
         .try_into()
         .map_err(|_| error())?;
 
@@ -950,7 +948,7 @@ pub(super) fn apply_address_promotions(
     }
 
     if promoted_slot_ids.is_empty() {
-        return Ok(());
+        return Ok(promoted_instructions);
     }
     promoted_slot_ids.sort_unstable();
     promoted_slot_ids.dedup();
@@ -974,7 +972,7 @@ pub(super) fn apply_address_promotions(
         .max()
         .unwrap_or(0);
     let mut promoted_inst_set = vec![false; max_promoted_id];
-    for &id in promoted_instructions.iter() {
+    for &id in &promoted_instructions {
         promoted_inst_set[id.0 as usize] = true;
     }
     let subst = |reg: &mut VirtualRegisterId| {
@@ -986,6 +984,20 @@ pub(super) fn apply_address_promotions(
             *reg = replacement;
         }
     };
+    let rewrite_uses = |instruction: &mut selected_instructions::SelectedInstruction| {
+        for operand in &mut instruction.operands {
+            if operand.access == RegisterOperandAccess::Use {
+                subst(&mut operand.virtual_register);
+            }
+        }
+    };
+    // The bridge builder will attach these uses after this pass has
+    // scheduled their original defining loads for removal.
+    for work in edge_work {
+        for instruction in work.preparation.iter_mut().chain(&mut work.cleanup) {
+            rewrite_uses(instruction);
+        }
+    }
 
     for block in function.blocks.iter_mut() {
         for inst in block.instructions.iter_mut() {
@@ -996,17 +1008,9 @@ pub(super) fn apply_address_promotions(
             {
                 continue;
             }
-            for operand in &mut inst.operands {
-                if operand.access == RegisterOperandAccess::Use {
-                    subst(&mut operand.virtual_register);
-                }
-            }
+            rewrite_uses(inst);
         }
-        for operand in &mut terminator_instruction_mut(&mut block.terminator).operands {
-            if operand.access == RegisterOperandAccess::Use {
-                subst(&mut operand.virtual_register);
-            }
-        }
+        rewrite_uses(terminator_instruction_mut(&mut block.terminator));
         for successor in terminator_successors_mut(&mut block.terminator) {
             for binding in &mut successor.bindings {
                 if let SelectedValueTransport::Registers { argument, .. } = &mut binding.transport {
@@ -1056,7 +1060,7 @@ pub(super) fn apply_address_promotions(
         }
     }
 
-    Ok(())
+    Ok(promoted_instructions)
 }
 
 /// Clears self-copy `WholeValue` and self-store `Address` bindings onto a shared

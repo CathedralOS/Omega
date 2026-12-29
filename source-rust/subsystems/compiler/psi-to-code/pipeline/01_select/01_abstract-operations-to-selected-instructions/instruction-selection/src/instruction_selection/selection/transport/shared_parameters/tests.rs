@@ -563,8 +563,15 @@ fn build_cyclic_address_function(
 #[test]
 fn promotes_cyclic_address_block_parameters_to_unpinned_entry_register() {
     let (mut function, constraints, env, _s1, _s2) = build_cyclic_address_function(false);
-    let dissolved =
-        share(0, &mut function, &[], &[], &constraints, env.constraints()).expect("share succeeds");
+    let dissolved = share(
+        0,
+        &mut function,
+        &mut [],
+        &[],
+        &constraints,
+        env.constraints(),
+    )
+    .expect("share succeeds");
     drop_copies(&mut function, dissolved, None);
 
     // Both per-block Address slots must be completely eliminated.
@@ -607,10 +614,65 @@ fn promotes_cyclic_address_block_parameters_to_unpinned_entry_register() {
 }
 
 #[test]
+fn address_promotion_rewrites_pending_edge_loads_before_compaction() {
+    let (mut function, constraints, environment, ..) = build_cyclic_address_function(false);
+    // Both blocks dominate the exit. Delay their user loads until the exit
+    // edge, on either side of the transfer snapshot.
+    let mut work = vec![EdgeWork {
+        edge: EdgeId::new(5).unwrap(),
+        wide_case_payload: false,
+        preparation: vec![function.blocks[1].instructions.pop().unwrap()],
+        cleanup: vec![function.blocks[2].instructions.pop().unwrap()],
+    }];
+    let dissolved = share(
+        0,
+        &mut function,
+        &mut work,
+        &[],
+        &constraints,
+        environment.constraints(),
+    )
+    .unwrap();
+    assert!(function.local_storage_slots.is_empty());
+    crate::instruction_selection::selection::edge_transfers::prepare(
+        0,
+        &mut function,
+        &constraints,
+        &environment,
+        work,
+        false,
+        target::X86FeatureSet::EMPTY,
+    )
+    .unwrap();
+
+    // The new entry copy must not reuse the ID of an existing instruction.
+    let mut ids: Vec<_> = function
+        .instructions_and_terminators()
+        .map(|row| row.id)
+        .collect();
+    ids.sort_unstable();
+    drop_copies(&mut function, dissolved, None);
+    assert!(ids.windows(2).all(|pair| pair[0] != pair[1]));
+    let promoted = function.blocks[0].instructions[0].operands[1].virtual_register;
+    let bridge = function.blocks.last().unwrap();
+    assert_eq!(bridge.instructions.len(), 2);
+    for load in &bridge.instructions {
+        assert_eq!(load.operands[0].virtual_register, promoted);
+    }
+}
+
+#[test]
 fn refuses_conflicting_external_sources_for_cyclic_address_parameters() {
     let (mut function, constraints, env, s1, s2) = build_cyclic_address_function(true);
-    let dissolved =
-        share(0, &mut function, &[], &[], &constraints, env.constraints()).expect("share succeeds");
+    let dissolved = share(
+        0,
+        &mut function,
+        &mut [],
+        &[],
+        &constraints,
+        env.constraints(),
+    )
+    .expect("share succeeds");
     drop_copies(&mut function, dissolved, None);
 
     // Neither slot may be promoted or merged when two distinct external pointers enter.
@@ -975,7 +1037,7 @@ fn check_whole_value_cycle(access: StructuralAccess, byte_size: u32) {
 
         // A partial extent, an independently live count or a later write
         // must keep the private storage and the actual transfer.
-        let rejects = |mut changed: SelectedFunction, work: &[EdgeWork]| {
+        let rejects = |mut changed: SelectedFunction, work: &mut [EdgeWork]| {
             let dissolved = share(0, &mut changed, work, &copies, &constraints, catalog).unwrap();
             assert!(dissolved.operations.is_empty());
             assert!(
@@ -989,10 +1051,10 @@ fn check_whole_value_cycle(access: StructuralAccess, byte_size: u32) {
         partial.blocks[2].instructions[3].kind = SelectedInstructionKind::MaterializeI64 {
             value: IntegerValue::Unsigned(u128::from(byte_size - 1)),
         };
-        rejects(partial, &[]);
+        rejects(partial, &mut []);
         let mut wrong_destination = function.clone();
         wrong_destination.blocks[2].instructions[4].operands[1].virtual_register = source;
-        rejects(wrong_destination, &[]);
+        rejects(wrong_destination, &mut []);
         let mut live = function.clone();
         live.blocks[2].instructions.push(make_inst(
             10,
@@ -1000,7 +1062,7 @@ fn check_whole_value_cycle(access: StructuralAccess, byte_size: u32) {
             constraints.copy_i64,
             &[length, VirtualRegisterId(3)],
         ));
-        rejects(live, &[]);
+        rejects(live, &mut []);
         let mut escaped = function.clone();
         escaped.blocks[2].instructions.push(make_inst(
             10,
@@ -1014,10 +1076,10 @@ fn check_whole_value_cycle(access: StructuralAccess, byte_size: u32) {
             preparation: vec![escaped.blocks[2].instructions.last().unwrap().clone()],
             cleanup: Vec::new(),
         };
-        rejects(escaped, &[]);
-        rejects(function.clone(), std::slice::from_ref(&work));
+        rejects(escaped, &mut []);
+        rejects(function.clone(), std::slice::from_mut(&mut work));
         std::mem::swap(&mut work.preparation, &mut work.cleanup);
-        rejects(function.clone(), &[work]);
+        rejects(function.clone(), &mut [work]);
         for written in [place, p2] {
             let mut changed = function.clone();
             Arc::make_mut(&mut changed.contracts)
@@ -1030,13 +1092,13 @@ fn check_whole_value_cycle(access: StructuralAccess, byte_size: u32) {
                     byte_count: 8,
                     role: SelectedMemoryAccessRole::WritePlace,
                 });
-            rejects(changed, &[]);
+            rejects(changed, &mut []);
         }
     }
     let dissolved = share(
         0,
         &mut function,
-        &[],
+        &mut [],
         &copies,
         &constraints,
         env.constraints(),

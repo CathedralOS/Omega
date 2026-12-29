@@ -51,7 +51,7 @@ fn successor_edge_has_work(
 pub(crate) fn share(
     function_index: usize,
     function: &mut SelectedFunction,
-    edge_work: &[EdgeWork],
+    edge_work: &mut [EdgeWork],
     owned_copies: &[OwnedCopy],
     constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
@@ -122,14 +122,14 @@ pub(crate) fn share(
         if promote_pairs.len() > 1 && !promote_pairs.is_sorted() {
             promote_pairs.sort_unstable();
         }
-        apply_address_promotions(
+        dissolved.promoted_instructions = apply_address_promotions(
             function_index,
             function,
+            edge_work,
             &analysis,
             &promote_pairs,
             constraints,
             catalog,
-            &mut dissolved.promoted_instructions,
         )?;
     }
 
