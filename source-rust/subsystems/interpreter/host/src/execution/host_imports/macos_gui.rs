@@ -50,7 +50,11 @@ enum MacosGuiOperation {
     ObjcGetClass,
     SelRegisterName,
     ObjcMsgSend,
+    ObjcMsgSendVoid,
     ObjcMsgSendScalar,
+    ObjcMsgSendScalarVoid,
+    ObjcMsgSendBoolVoid,
+    ObjcMsgSendSizeVoid,
     ObjcMsgSendDelayed,
     ObjcMsgSendRectFlat,
     ObjcMsgSendRectRecord,
@@ -130,13 +134,20 @@ impl MacosGuiImport {
         let Some(symbol) = select(locator) else {
             return Ok(None);
         };
-        // The in-process GUI model owns only its own service. Calls with
-        // additional package reach need an explicitly sponsored adapter,
-        // including object creation and destruction in the same worker.
-        // Never forward a synchronous guest entry to the worker.
+        // The in-process GUI model handles Core GUI authority reach directly on
+        // the host main thread. Calls reaching non-GUI package-local services
+        // (such as Darwin WAV playback reaching `AudioOutput`) need an
+        // explicitly sponsored native worker instead. Never forward a
+        // synchronous guest entry to the worker.
         if delegation == crate::execution::TerminalNativeServiceDelegation::MatchingHost
-            && declaration.reach_beyond_owning_supply().next().is_some()
             && declaration.published_synchronous_entries.is_empty()
+            && declaration.reach_beyond_owning_supply().any(|service| {
+                !super::host_services::is_platform_service_reach(
+                    program.module(),
+                    service,
+                    super::host_services::PlatformService::Gui,
+                )
+            })
         {
             return Ok(None);
         }
@@ -153,6 +164,7 @@ impl MacosGuiImport {
             super::host_services::PlatformService::Gui,
         )?;
 
+        let u8_scalar = integer_scalar(IntegerSign::Unsigned, 8)?;
         let u32_scalar = integer_scalar(IntegerSign::Unsigned, 32)?;
         let u64_scalar = integer_scalar(IntegerSign::Unsigned, 64)?;
         let f64_scalar = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
@@ -223,11 +235,32 @@ impl MacosGuiImport {
                     && declaration.result == BoundaryMachineResult::Scalar(u64_scalar.into())
                 {
                     MacosGuiOperation::ObjcMsgSend
+                } else if declaration.scalar_parameters == [u64_scalar, u64_scalar]
+                    && declaration.structural_parameters.is_empty()
+                    && declaration.result.is_unit()
+                {
+                    MacosGuiOperation::ObjcMsgSendVoid
                 } else if declaration.scalar_parameters == [u64_scalar, u64_scalar, u64_scalar]
                     && declaration.structural_parameters.is_empty()
                     && declaration.result == BoundaryMachineResult::Scalar(u64_scalar.into())
                 {
                     MacosGuiOperation::ObjcMsgSendScalar
+                } else if declaration.scalar_parameters == [u64_scalar, u64_scalar, u64_scalar]
+                    && declaration.structural_parameters.is_empty()
+                    && declaration.result.is_unit()
+                {
+                    MacosGuiOperation::ObjcMsgSendScalarVoid
+                } else if declaration.scalar_parameters == [u64_scalar, u64_scalar, u8_scalar]
+                    && declaration.structural_parameters.is_empty()
+                    && declaration.result.is_unit()
+                {
+                    MacosGuiOperation::ObjcMsgSendBoolVoid
+                } else if declaration.scalar_parameters
+                    == [u64_scalar, u64_scalar, f64_scalar, f64_scalar]
+                    && declaration.structural_parameters.is_empty()
+                    && declaration.result.is_unit()
+                {
+                    MacosGuiOperation::ObjcMsgSendSizeVoid
                 } else if declaration.scalar_parameters
                     == [u64_scalar, u64_scalar, u64_scalar, u64_scalar, f64_scalar]
                     && declaration.structural_parameters.is_empty()
@@ -465,6 +498,25 @@ fn find_storage_slot(
 }
 
 #[cfg(any(target_os = "macos", test))]
+fn scalar_u8(
+    arguments: &[TerminalScalarValue],
+    index: usize,
+) -> Result<u8, TerminalEffectRejection> {
+    let expected = IntegerType::new(IntegerSign::Unsigned, 8)
+        .map_err(|_| TerminalEffectRejection::new("u8 carrier unavailable"))?;
+    match arguments.get(index) {
+        Some(TerminalScalarValue::Integer {
+            scalar_type,
+            value: int_value @ IntegerValue::Unsigned(value),
+        }) if *scalar_type == expected && scalar_type.admits(*int_value) => u8::try_from(*value)
+            .map_err(|_| TerminalEffectRejection::new("macOS GUI u8 argument out of range")),
+        _ => Err(TerminalEffectRejection::new(
+            "macOS GUI expected u8 scalar argument",
+        )),
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
 fn scalar_u32(
     arguments: &[TerminalScalarValue],
     index: usize,
@@ -576,12 +628,44 @@ impl TerminalEffectHandler for MacosGuiImport {
             use native_provider_runtime::macos_gui;
             let invalid = super::refusal("macOS GUI operands differ from the installed contract");
             let call = super::call_operands(effect, invalid)?;
+            let byte_sequence_valid = match self.operation {
+                MacosGuiOperation::CfDataCreate => {
+                    matches!(call.byte_sequence_arguments, [Some(_)])
+                }
+                MacosGuiOperation::NsApplicationLoad
+                | MacosGuiOperation::ObjcGetClass
+                | MacosGuiOperation::SelRegisterName
+                | MacosGuiOperation::ObjcMsgSend
+                | MacosGuiOperation::ObjcMsgSendVoid
+                | MacosGuiOperation::ObjcMsgSendScalar
+                | MacosGuiOperation::ObjcMsgSendScalarVoid
+                | MacosGuiOperation::ObjcMsgSendBoolVoid
+                | MacosGuiOperation::ObjcMsgSendSizeVoid
+                | MacosGuiOperation::ObjcMsgSendDelayed
+                | MacosGuiOperation::ObjcMsgSendRectFlat
+                | MacosGuiOperation::ObjcMsgSendRectRecord
+                | MacosGuiOperation::ObjcMsgSendImageSize
+                | MacosGuiOperation::ObjcMsgSendCString
+                | MacosGuiOperation::ObjcMsgSendScalar4
+                | MacosGuiOperation::ObjcAutoreleasePoolPush
+                | MacosGuiOperation::ObjcAutoreleasePoolPop
+                | MacosGuiOperation::CgColorSpaceCreateDeviceRgb
+                | MacosGuiOperation::CgColorSpaceRelease
+                | MacosGuiOperation::CgEventSourceKeyState
+                | MacosGuiOperation::CfRelease
+                | MacosGuiOperation::CgDataProviderCreateWithCfData
+                | MacosGuiOperation::CgDataProviderRelease
+                | MacosGuiOperation::CgImageRelease
+                | MacosGuiOperation::CgImageCreate => {
+                    call.byte_sequence_arguments.iter().all(Option::is_none)
+                }
+            };
             if *call.boundary != self.boundary
                 || *call.result != self.signature.result
                 || call.arguments.len() != self.signature.scalar_parameters.len()
                 || call.structural_arguments.len() != self.signature.structural_parameters.len()
                 || call.byte_sequence_arguments.len() != call.structural_arguments.len()
-                || call.byte_sequence_arguments.iter().any(Option::is_some)
+                || !byte_sequence_valid
                 || call
                     .structural_arguments
                     .iter()
@@ -626,6 +710,14 @@ impl TerminalEffectHandler for MacosGuiImport {
                     macos_gui::objc_msg_send(scalar_u64(arguments, 0)?, scalar_u64(arguments, 1)?)
                         .map_err(map_error)?,
                 ),
+                MacosGuiOperation::ObjcMsgSendVoid => {
+                    macos_gui::objc_msg_send_void(
+                        scalar_u64(arguments, 0)?,
+                        scalar_u64(arguments, 1)?,
+                    )
+                    .map_err(map_error)?;
+                    Ok(TerminalEffectResult::Unit)
+                }
                 MacosGuiOperation::ObjcMsgSendScalar => result_u64(
                     macos_gui::objc_msg_send_scalar(
                         scalar_u64(arguments, 0)?,
@@ -634,6 +726,34 @@ impl TerminalEffectHandler for MacosGuiImport {
                     )
                     .map_err(map_error)?,
                 ),
+                MacosGuiOperation::ObjcMsgSendScalarVoid => {
+                    macos_gui::objc_msg_send_scalar_void(
+                        scalar_u64(arguments, 0)?,
+                        scalar_u64(arguments, 1)?,
+                        scalar_u64(arguments, 2)?,
+                    )
+                    .map_err(map_error)?;
+                    Ok(TerminalEffectResult::Unit)
+                }
+                MacosGuiOperation::ObjcMsgSendBoolVoid => {
+                    macos_gui::objc_msg_send_bool_void(
+                        scalar_u64(arguments, 0)?,
+                        scalar_u64(arguments, 1)?,
+                        scalar_u8(arguments, 2)?,
+                    )
+                    .map_err(map_error)?;
+                    Ok(TerminalEffectResult::Unit)
+                }
+                MacosGuiOperation::ObjcMsgSendSizeVoid => {
+                    macos_gui::objc_msg_send_size_void(
+                        scalar_u64(arguments, 0)?,
+                        scalar_u64(arguments, 1)?,
+                        scalar_f64(arguments, 2)?,
+                        scalar_f64(arguments, 3)?,
+                    )
+                    .map_err(map_error)?;
+                    Ok(TerminalEffectResult::Unit)
+                }
                 MacosGuiOperation::ObjcMsgSendDelayed => {
                     macos_gui::objc_msg_send_delayed(
                         scalar_u64(arguments, 0)?,
@@ -890,8 +1010,22 @@ mod tests {
 
     #[test]
     fn macos_gui_scalar_extractors_require_exact_carrier_and_bounds() {
+        let u8_t = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
         let u32_t = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
         let u64_t = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let u8_args = [
+            TerminalScalarValue::Integer {
+                scalar_type: u8_t,
+                value: IntegerValue::Unsigned(1),
+            },
+            TerminalScalarValue::Integer {
+                scalar_type: u32_t,
+                value: IntegerValue::Unsigned(1),
+            },
+        ];
+        assert_eq!(scalar_u8(&u8_args, 0).unwrap(), 1);
+        assert!(scalar_u8(&u8_args, 1).is_err());
+        assert!(scalar_u8(&u8_args, 2).is_err());
         let arguments = [
             TerminalScalarValue::Integer {
                 scalar_type: u32_t,

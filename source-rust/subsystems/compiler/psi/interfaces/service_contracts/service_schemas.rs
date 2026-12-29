@@ -364,6 +364,133 @@ impl crate::TerminalModule {
             )
     }
 
+    /// Returns true when `service` is an authenticated Core authority service
+    /// permitted on a MatchingHost platform GUI boundary import (presentation,
+    /// time, native image loading, foreign code execution, filesystem, stdio,
+    /// or process exit). Unauthenticated services and unrelated authorities
+    /// (e.g. networking, raw memory, or package-local services) return false.
+    pub fn is_core_gui_platform_service(&self, service: semantic_vocabulary::ServiceId) -> bool {
+        use language_core::bundled_files::{BundledFile, core_revision};
+        use language_core::core_vocabulary::{CoreVocabulary, UnsafeAtom};
+        let Some(service_row) = self.service(service) else {
+            return false;
+        };
+        if matches!(
+            self.bundled_marker_service(
+                service_row,
+                BundledFile::CorePresentationAuthority,
+                &core_revision::PRESENTATION_AUTHORITY,
+                None,
+            ),
+            Ok(CoreVocabulary::PresentationService(_))
+        ) || matches!(
+            self.bundled_marker_service(
+                service_row,
+                BundledFile::CoreTimeAuthority,
+                &core_revision::TIME_AUTHORITY,
+                None,
+            ),
+            Ok(CoreVocabulary::TimeService(_))
+        ) || matches!(
+            self.bundled_marker_service(
+                service_row,
+                BundledFile::CoreNativeExecutionAuthority,
+                &core_revision::NATIVE_EXECUTION_AUTHORITY,
+                None,
+            ),
+            Ok(CoreVocabulary::NativeImageLoadService)
+        ) || matches!(
+            self.bundled_marker_service(
+                service_row,
+                BundledFile::CoreFilesystemAuthority,
+                &core_revision::FILESYSTEM_AUTHORITY,
+                None,
+            ),
+            Ok(CoreVocabulary::FilesystemService(_))
+        ) || matches!(
+            self.bundled_marker_service(
+                service_row,
+                BundledFile::CoreProcessAuthority,
+                &core_revision::PROCESS_AUTHORITY,
+                None,
+            ),
+            Ok(CoreVocabulary::StandardInputService | CoreVocabulary::StandardOutputService)
+        ) || matches!(
+            self.bundled_service_role(
+                service_row,
+                BundledFile::CoreProcessExit,
+                &core_revision::PROCESS_EXIT,
+                None,
+                false,
+            ),
+            Ok(CoreVocabulary::ProcessExitService)
+        ) || matches!(
+            self.bundled_marker_service(
+                service_row,
+                BundledFile::CoreUnsafe,
+                &core_revision::UNSAFE,
+                None,
+            ),
+            Ok(CoreVocabulary::UnsafeService)
+        ) {
+            return true;
+        }
+        if matches!(
+            self.core_unsafe_service(UnsafeAtom::ForeignCodeExecution),
+            Ok(foreign_exec) if foreign_exec.id == service
+        ) {
+            return true;
+        }
+        self.is_canonical_core_process_exit_service(service_row)
+    }
+
+    fn is_canonical_core_process_exit_service(&self, service: &crate::ServiceDeclaration) -> bool {
+        use application_identity::type_identity::encoding::{
+            CoordinateTag, atom, byte_atom, compound,
+        };
+        use application_identity::type_identity::vocabulary::{NameForm, OwnerForm};
+        use language_core::bundled_files::core_revision;
+        use semantic_vocabulary::{BoundaryCompletion, ExternalCompletionKind};
+        if !service.parents.is_empty()
+            || self.identities.text(service.identity) != Some("ProcessExit")
+        {
+            return false;
+        }
+        let mut schemas = self
+            .interfaces
+            .service_schemas
+            .iter()
+            .filter(|row| row.application == service.identity);
+        let (Some(schema), None) = (schemas.next(), schemas.next()) else {
+            return false;
+        };
+        let surface = &schema.surface;
+        if surface.identity_text(surface.trait_name) != "ProcessExit" || surface.methods.len() != 1
+        {
+            return false;
+        }
+        let method = &surface.methods[0];
+        if method.name.as_ref() != "exit_process"
+            || method.completion
+                != BoundaryCompletion::External(ExternalCompletionKind::ProcessExit)
+        {
+            return false;
+        }
+        let expected_owner = compound(
+            NameForm::Nominal,
+            [
+                byte_atom(OwnerForm::ToolchainSource, &core_revision::PROCESS_EXIT),
+                atom(CoordinateTag::Path, "ProcessExit"),
+            ],
+        );
+        self.interfaces.boundary_machines.iter().any(|boundary| {
+            boundary.owning_service == Some(service.id)
+                && boundary.completion
+                    == BoundaryCompletion::External(ExternalCompletionKind::ProcessExit)
+                && self.identities.text(boundary.owner.identity()) == Some(expected_owner.as_str())
+        })
+    }
+
     /// Returns true when `service` is the verified bundled Core `WaitWake` service.
     pub fn is_core_wait_wake_service(&self, service: &crate::ServiceDeclaration) -> bool {
         use language_core::bundled_files::{BundledFile, core_revision};

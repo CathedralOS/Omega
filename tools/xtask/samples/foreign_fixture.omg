@@ -21,6 +21,7 @@ public data HostFixtureKind [copy] {
     case DarwinStat;
     case NestedDivision;
     case HostAudioPlayback;
+    case HostGui;
     case NestedRecordBacking;
     case Memset;
     case RetainedMutableBorrow;
@@ -38,6 +39,7 @@ public data PreparedFixture [linear] {
     library_sha256s: |text_list|::TextList;
     allows_memset: bool8;
     allows_host_audio: bool8;
+    allows_host_gui: bool8;
     scratch_filesystem: bool8;
     retained_native_image: bool8;
 }
@@ -60,6 +62,7 @@ public machine prepared_fixture_close(
         library_sha256s,
         allows_memset as _,
         allows_host_audio as _,
+        allows_host_gui as _,
         scratch_filesystem as _,
         retained_native_image as _
     } = move fixture;
@@ -93,6 +96,7 @@ public machine parse_host_fixture_kind(
         |byte_buffer|::bytes_equal(name, "darwin_stat") -> HostFixtureKind::DarwinStat,
         |byte_buffer|::bytes_equal(name, "nested_division") -> HostFixtureKind::NestedDivision,
         |byte_buffer|::bytes_equal(name, "host_audio_playback") || |byte_buffer|::bytes_equal(name, "linux_alsa_playback") -> HostFixtureKind::HostAudioPlayback,
+        |byte_buffer|::bytes_equal(name, "host_gui") -> HostFixtureKind::HostGui,
         |byte_buffer|::bytes_equal(name, "nested_record_backing") -> HostFixtureKind::NestedRecordBacking,
         |byte_buffer|::bytes_equal(name, "memset") -> HostFixtureKind::Memset,
         |byte_buffer|::bytes_equal(name, "retained_mutable_borrow") -> HostFixtureKind::RetainedMutableBorrow,
@@ -113,6 +117,7 @@ public machine fixture_family_path_slice(
         HostFixtureKind::ArrayDivision -> "samples/spec/build/foreign_scalar_record_result/arrays/fixture",
         HostFixtureKind::NestedDivision -> "samples/spec/build/foreign_scalar_record_result/nested/fixture",
         HostFixtureKind::HostAudioPlayback -> "samples/spec/build/host_audio_playback/fixture",
+        HostFixtureKind::HostGui -> "",
         HostFixtureKind::NestedRecordBacking -> "samples/spec/build/foreign_nested_record_backing/fixture",
         HostFixtureKind::RetainedMutableBorrow -> "samples/spec/build/foreign_retained_mutable_borrow/fixture",
         HostFixtureKind::RetainedSharedBorrow -> "samples/spec/build/foreign_retained_shared_borrow/fixture",
@@ -137,6 +142,7 @@ public machine prepare_spec_stem_slice(
         HostFixtureKind::RetainedSharedBorrow -> "omega_retention_fixture",
         HostFixtureKind::DarwinStat -> "omega_darwin_stat_fixture",
         HostFixtureKind::HostAudioPlayback -> "",
+        HostFixtureKind::HostGui -> "",
         HostFixtureKind::ZeroLeafArrayStorage -> "",
         HostFixtureKind::Memset -> "",
         HostFixtureKind::RetainedNativeImage -> "",
@@ -157,6 +163,7 @@ public machine prepare_spec_define_slice(
         HostFixtureKind::RetainedSharedBorrow -> "RETENTION_FIXTURE_TEST",
         HostFixtureKind::DarwinStat -> "DARWIN_STAT_FIXTURE_TEST",
         HostFixtureKind::HostAudioPlayback -> "",
+        HostFixtureKind::HostGui -> "",
         HostFixtureKind::ZeroLeafArrayStorage -> "",
         HostFixtureKind::Memset -> "",
         HostFixtureKind::RetainedNativeImage -> "",
@@ -177,6 +184,7 @@ public machine prepare_spec_controls(
         HostFixtureKind::NestedDivision -> false,
         HostFixtureKind::DarwinStat -> false,
         HostFixtureKind::HostAudioPlayback -> false,
+        HostFixtureKind::HostGui -> false,
         HostFixtureKind::ZeroLeafArrayStorage -> false,
         HostFixtureKind::Memset -> false,
         HostFixtureKind::RetainedNativeImage -> false,
@@ -197,6 +205,7 @@ public machine prepare_spec_darwin_stat(
         HostFixtureKind::RetainedMutableBorrow -> false,
         HostFixtureKind::RetainedSharedBorrow -> false,
         HostFixtureKind::HostAudioPlayback -> false,
+        HostFixtureKind::HostGui -> false,
         HostFixtureKind::ZeroLeafArrayStorage -> false,
         HostFixtureKind::Memset -> false,
         HostFixtureKind::RetainedNativeImage -> false,

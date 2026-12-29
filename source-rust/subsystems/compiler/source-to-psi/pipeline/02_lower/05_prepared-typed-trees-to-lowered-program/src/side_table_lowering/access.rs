@@ -1321,6 +1321,10 @@ pub(super) fn instance_with_argument_refs(
                 super::context::CanonicalGenericArg::ConstU64(const_val) => {
                     compound(TypeForm::Named, [atom(Label::Name, &const_val.to_string())])
                 }
+                super::context::CanonicalGenericArg::ConstBool(flag) => compound(
+                    TypeForm::Named,
+                    [atom(Label::Name, if *flag { "true" } else { "false" })],
+                ),
                 super::context::CanonicalGenericArg::Raw(resolved_raw) => {
                     if let Some(const_val) = context.resolve_raw_const_arg_u64(*resolved_raw) {
                         compound(TypeForm::Named, [atom(Label::Name, &const_val.to_string())])
@@ -1839,21 +1843,13 @@ pub(super) fn declarations(
             {
                 return Err(unsupported(machine));
             }
-            let mut types = Vec::with_capacity(arguments.len());
-            for argument in arguments.iter() {
-                match argument {
-                    super::context::CanonicalGenericArg::Raw(raw) => types.push(*raw),
-                    super::context::CanonicalGenericArg::ValueIndex => types.push(0),
-                    _ => return Err(unsupported(machine)),
-                }
-            }
             super::contracts::applied_record_predicate(
                 context,
                 machine,
                 definition,
                 record,
                 predicate_carrier,
-                &types,
+                arguments,
             )?
         } else {
             super::contracts::domain_predicate(context, machine, definition, predicate_carrier)?

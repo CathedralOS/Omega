@@ -87,6 +87,7 @@ machine create_empty_prepared_fixture(
         library_sha256s: |text_list|::text_list_create(),
         allows_memset: false,
         allows_host_audio: false,
+        allows_host_gui: false,
         scratch_filesystem: false,
         retained_native_image: false
     }
@@ -1289,6 +1290,7 @@ public machine verify_selected_samples_with_producer(
                             library_sha256s: |text_list|::text_list_create(),
                             allows_memset: false,
                             allows_host_audio: false,
+                            allows_host_gui: false,
                             scratch_filesystem: false,
                             retained_native_image: false
                         };
@@ -1352,6 +1354,7 @@ public machine verify_selected_samples_with_producer(
                     library_sha256s,
                     allows_memset,
                     allows_host_audio,
+                    allows_host_gui,
                     scratch_filesystem,
                     retained_native_image
                 } = move fixture;
@@ -1365,6 +1368,7 @@ public machine verify_selected_samples_with_producer(
                         library_sha256s: move library_sha256s,
                         allows_memset: allows_memset,
                         allows_host_audio: allows_host_audio,
+                        allows_host_gui: allows_host_gui,
                         scratch_filesystem: scratch_filesystem,
                         retained_native_image: retained_native_image
                     }
@@ -1396,6 +1400,22 @@ public machine verify_selected_samples_with_producer(
                     },
                     |foreign_fixture|::HostFixtureKind::RetainedNativeImage -> {
                         current_fixture.retained_native_image = true;
+                        blocks? apply_fixture_kinds_loop(
+                            repository_root,
+                            fixture_base,
+                            cli_path,
+                            library_root,
+                            kinds,
+                            entry_index + 1u64,
+                            total_count,
+                            target_host,
+                            is_windows_host,
+                            move prep_tool_path,
+                            move current_fixture
+                        )
+                    },
+                    |foreign_fixture|::HostFixtureKind::HostGui -> {
+                        current_fixture.allows_host_gui = true;
                         blocks? apply_fixture_kinds_loop(
                             repository_root,
                             fixture_base,
@@ -1696,6 +1716,7 @@ public machine verify_selected_samples_with_producer(
             library_sha256s,
             allows_memset,
             allows_host_audio,
+            allows_host_gui,
             scratch_filesystem,
             retained_native_image
         } = move fixture;
@@ -1707,6 +1728,7 @@ public machine verify_selected_samples_with_producer(
             library_sha256s: |text_list|::text_list_push(move library_sha256s, sha256_hex),
             allows_memset: allows_memset,
             allows_host_audio: allows_host_audio,
+            allows_host_gui: allows_host_gui,
             scratch_filesystem: scratch_filesystem,
             retained_native_image: retained_native_image
         }

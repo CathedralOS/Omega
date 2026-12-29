@@ -160,8 +160,12 @@ macro_rules! define_files {
                     Self::CoreFilesystemAuthority => Some(&core_revision::FILESYSTEM_AUTHORITY),
                     Self::CoreFloatOperations => Some(&core_revision::FLOAT_OPERATIONS),
                     Self::CoreLayout => Some(&core_revision::LAYOUT),
+                    Self::CoreNativeExecutionAuthority => {
+                        Some(&core_revision::NATIVE_EXECUTION_AUTHORITY)
+                    }
                     Self::CoreNetworkAuthority => Some(&core_revision::NETWORK_AUTHORITY),
                     Self::CoreNumericPolicy => Some(&core_revision::NUMERIC_POLICY),
+                    Self::CorePresentationAuthority => Some(&core_revision::PRESENTATION_AUTHORITY),
                     Self::CoreProcessAuthority => Some(&core_revision::PROCESS_AUTHORITY),
                     Self::CoreProcessExit => Some(&core_revision::PROCESS_EXIT),
                     Self::CoreProcessExitNative => Some(&core_revision::PROCESS_EXIT_NATIVE),
@@ -172,6 +176,7 @@ macro_rules! define_files {
                     Self::CoreResident => Some(&core_revision::RESIDENT),
                     Self::CoreSynchronization => Some(&core_revision::SYNCHRONIZATION),
                     Self::CoreTask => Some(&core_revision::TASK),
+                    Self::CoreTimeAuthority => Some(&core_revision::TIME_AUTHORITY),
                     Self::CoreUefiHandoffTermination => Some(&core_revision::UEFI_HANDOFF_TERMINATION),
                     Self::CoreUnsafe => Some(&core_revision::UNSAFE),
                     Self::CoreWaitWake => Some(&core_revision::WAIT_WAKE),

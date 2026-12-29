@@ -86,6 +86,10 @@ pub enum CoreVocabulary {
     NativeImageLoadService,
     /// One of core `filesystem_authority.omg`'s capability-only services.
     FilesystemService(FilesystemService),
+    /// One of core `presentation_authority.omg`'s capability-only services.
+    PresentationService(PresentationService),
+    /// One of core `time_authority.omg`'s capability-only services.
+    TimeService(TimeService),
     /// A private segment-selector primitive in core `code_segment.omg` or
     /// `data_segment.omg`.
     SegmentSelector(SegmentSelectorOperation),
@@ -336,6 +340,35 @@ impl FilesystemService {
     ];
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PresentationService {
+    WindowManagement,
+    SurfacePresentation,
+    WindowEventObservation,
+    WindowEventDispatch,
+    GlobalInputObservation,
+}
+
+impl PresentationService {
+    pub const ALL: [Self; 5] = [
+        Self::WindowManagement,
+        Self::SurfacePresentation,
+        Self::WindowEventObservation,
+        Self::WindowEventDispatch,
+        Self::GlobalInputObservation,
+    ];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TimeService {
+    ClockObservation,
+    ExecutionDelay,
+}
+
+impl TimeService {
+    pub const ALL: [Self; 2] = [Self::ClockObservation, Self::ExecutionDelay];
+}
+
 /// Declarations in `integer.omg` for integer-family classification and
 /// fixed-width metadata (`wiki/spec/language/numeric_values.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -534,6 +567,22 @@ const ROWS: &[CoreVocabularyRow] = bundled_declarations! {
             CoreVocabulary::FilesystemService(FilesystemService::DirectoryEnumeration),
         "FilesystemNamespaceMutation" =>
             CoreVocabulary::FilesystemService(FilesystemService::NamespaceMutation),
+    }
+    CorePresentationAuthority("authority/presentation_authority.omg") {
+        "WindowManagement" =>
+            CoreVocabulary::PresentationService(PresentationService::WindowManagement),
+        "SurfacePresentation" =>
+            CoreVocabulary::PresentationService(PresentationService::SurfacePresentation),
+        "WindowEventObservation" =>
+            CoreVocabulary::PresentationService(PresentationService::WindowEventObservation),
+        "WindowEventDispatch" =>
+            CoreVocabulary::PresentationService(PresentationService::WindowEventDispatch),
+        "GlobalInputObservation" =>
+            CoreVocabulary::PresentationService(PresentationService::GlobalInputObservation),
+    }
+    CoreTimeAuthority("authority/time_authority.omg") {
+        "ClockObservation" => CoreVocabulary::TimeService(TimeService::ClockObservation),
+        "ExecutionDelay" => CoreVocabulary::TimeService(TimeService::ExecutionDelay),
     }
     CoreFloatOperations("float/float_operations.omg") {
         "FloatClass" => CoreVocabulary::FloatClass,

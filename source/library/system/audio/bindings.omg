@@ -755,13 +755,43 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|sound|::AppKit::pause>(
+    Build::bind_native::<|sound|::AppKit::find_run_loop_class>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libSystem.B.dylib",
-                symbol: "_usleep"
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_getClass"
+            }
+        }
+    );
+    Build::bind_native::<|sound|::AppKit::selector_long>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_sel_registerName"
+            }
+        }
+    );
+    Build::bind_native::<|sound|::AppKit::date_since_now>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|sound|::AppKit::run_until>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
             }
         }
     );
@@ -875,13 +905,43 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|sound|::AppKit::pause>(
+    Build::bind_native::<|sound|::AppKit::find_run_loop_class>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol {
-                install_name: "/usr/lib/libSystem.B.dylib",
-                symbol: "_usleep"
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_getClass"
+            }
+        }
+    );
+    Build::bind_native::<|sound|::AppKit::selector_long>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_sel_registerName"
+            }
+        }
+    );
+    Build::bind_native::<|sound|::AppKit::date_since_now>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|sound|::AppKit::run_until>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
             }
         }
     );

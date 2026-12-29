@@ -450,6 +450,7 @@ machine create_empty_prepared_fixture(
         library_sha256s: |text_list|::text_list_create(),
         allows_memset: false,
         allows_host_audio: false,
+        allows_host_gui: false,
         retained_native_image: false,
         scratch_filesystem: false
     }
@@ -5736,6 +5737,13 @@ machine build_fixture_psi_argv(
             );
             |text_list|::text_list_append(
                 @mutable argv,
+                match fixture_reference.allows_host_gui {
+                    true -> "true",
+                    false -> "false"
+                }
+            );
+            |text_list|::text_list_append(
+                @mutable argv,
                 match fixture_reference.retained_native_image {
                     true -> "true",
                     false -> "false"
@@ -8399,6 +8407,7 @@ public machine verify_fixture_host_fail_closed_paths(
         library_sha256s: move base_fixture.library_sha256s,
         allows_memset: false,
         allows_host_audio: false,
+        allows_host_gui: false,
         scratch_filesystem: false,
         retained_native_image: false
     };
@@ -8478,13 +8487,13 @@ public machine verify_fixture_host_fail_closed_paths(
         let verified: bool8 = match move outcome {
             FixturePsiArgvOutcome::UnsupportedRunOptions -> !expect_ready,
             FixturePsiArgvOutcome::Ready { list as argv } -> {
-                let valid_ready: bool8 = expect_ready && |text_list|::text_list_count(@argv) == 8u64 && |byte_buffer|::bytes_equal(
+                let valid_ready: bool8 = expect_ready && |text_list|::text_list_count(@argv) == 9u64 && |byte_buffer|::bytes_equal(
                     |text_list|::text_list_at(@argv, 0u64),
                     "/tmp/main.omg"
                 ) && |byte_buffer|::bytes_equal(|text_list|::text_list_at(@argv, 2u64), "libfixture.so") && |byte_buffer|::bytes_equal(
-                    |text_list|::text_list_at(@argv, 7u64),
-                    "10000000"
-                );
+                    |text_list|::text_list_at(@argv, 6u64),
+                    "false"
+                ) && |byte_buffer|::bytes_equal(|text_list|::text_list_at(@argv, 8u64), "10000000");
                 |text_list|::text_list_release(move argv);
                 valid_ready
             }

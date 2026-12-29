@@ -419,6 +419,73 @@ pub mod macos_gui {
         Ok(unsafe { dispatch(receiver, selector, argument) } as u64)
     }
 
+    pub fn objc_msg_send_void(receiver: u64, selector: u64) -> Result<(), &'static str> {
+        let table = symbols()?;
+        let receiver = to_handle(receiver, "Objective-C receiver exceeds usize")?;
+        let selector = to_handle(selector, "Objective-C selector exceeds usize")?;
+        let dispatch = unsafe {
+            core::mem::transmute::<*mut c_void, unsafe extern "C" fn(usize, usize)>(
+                table.objc_msg_send,
+            )
+        };
+        unsafe { dispatch(receiver, selector) };
+        Ok(())
+    }
+
+    pub fn objc_msg_send_scalar_void(
+        receiver: u64,
+        selector: u64,
+        argument: u64,
+    ) -> Result<(), &'static str> {
+        let table = symbols()?;
+        let receiver = to_handle(receiver, "Objective-C receiver exceeds usize")?;
+        let selector = to_handle(selector, "Objective-C selector exceeds usize")?;
+        let argument = to_handle(argument, "Objective-C scalar argument exceeds usize")?;
+        let dispatch = unsafe {
+            core::mem::transmute::<*mut c_void, unsafe extern "C" fn(usize, usize, usize)>(
+                table.objc_msg_send,
+            )
+        };
+        unsafe { dispatch(receiver, selector, argument) };
+        Ok(())
+    }
+
+    pub fn objc_msg_send_bool_void(
+        receiver: u64,
+        selector: u64,
+        flag: u8,
+    ) -> Result<(), &'static str> {
+        let table = symbols()?;
+        let receiver = to_handle(receiver, "Objective-C receiver exceeds usize")?;
+        let selector = to_handle(selector, "Objective-C selector exceeds usize")?;
+        let dispatch = unsafe {
+            core::mem::transmute::<*mut c_void, unsafe extern "C" fn(usize, usize, u8)>(
+                table.objc_msg_send,
+            )
+        };
+        unsafe { dispatch(receiver, selector, flag) };
+        Ok(())
+    }
+
+    pub fn objc_msg_send_size_void(
+        receiver: u64,
+        selector: u64,
+        width: f64,
+        height: f64,
+    ) -> Result<(), &'static str> {
+        let table = symbols()?;
+        let receiver = to_handle(receiver, "Objective-C receiver exceeds usize")?;
+        let selector = to_handle(selector, "Objective-C selector exceeds usize")?;
+        let size = CGSize { width, height };
+        let dispatch = unsafe {
+            core::mem::transmute::<*mut c_void, unsafe extern "C" fn(usize, usize, CGSize)>(
+                table.objc_msg_send,
+            )
+        };
+        unsafe { dispatch(receiver, selector, size) };
+        Ok(())
+    }
+
     pub fn objc_msg_send_delayed(
         receiver: u64,
         selector: u64,

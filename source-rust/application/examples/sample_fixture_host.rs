@@ -23,11 +23,33 @@ use terminal_runtime::{
     TerminalFilesystemDelegation, TerminalNativeServiceDelegation, TerminalRuntimeRequest,
 };
 
+struct PreparedFixtureExecution {
+    directory: PathBuf,
+    profile: target::TargetProfile,
+    filesystem: TerminalFilesystemDelegation,
+    libraries: Vec<PathBuf>,
+    allows_memset: bool,
+    allows_host_audio: bool,
+    allows_host_gui: bool,
+    budget: std::num::NonZeroU64,
+    compiled_artifact: compiler::Artifact,
+    _scratch: platform_custody::temporary_directory::TemporaryDirectory,
+}
+
 fn main() -> ExitCode {
     // When this binary spawns itself as the native-provider worker process,
     // handle the worker loop and exit before parsing host CLI arguments.
     terminal_runtime::run_native_provider_worker_if_requested();
-    match worker_budget::within_budget(run) {
+    let prepared = match worker_budget::within_budget(prepare) {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    // Run Psi execution on the OS main thread so host GUI frameworks such as
+    // macOS AppKit run on the process main thread.
+    match execute(prepared) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(error) => {
@@ -37,7 +59,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<bool, String> {
+fn prepare() -> Result<PreparedFixtureExecution, String> {
     let mut remaining_arguments = std::env::args_os().skip(1);
     let mut required_argument = |name| {
         remaining_arguments
@@ -67,6 +89,11 @@ fn run() -> Result<bool, String> {
         Some("true") => true,
         Some("false") => false,
         _ => return Err("invalid host audio fixture grant".into()),
+    };
+    let allows_host_gui = match required_argument("host gui fixture grant")?.to_str() {
+        Some("true") => true,
+        Some("false") => false,
+        _ => return Err("invalid host gui fixture grant".into()),
     };
     let retained_native_image = match required_argument("retained native image grant")?.to_str() {
         Some("true") => true,
@@ -112,8 +139,8 @@ fn run() -> Result<bool, String> {
             .map_err(diagnostics)?;
     let stage = planned.product_stage(&[profile]).map_err(diagnostics)?;
     let program = stage.program(profile, Vec::new()).map_err(diagnostics)?;
-    let product = if retained_native_image {
-        let compiler::Artifact::Native(product) = compiler::compile(
+    let compiled_artifact = if retained_native_image {
+        let artifact = compiler::compile(
             compiler::CompileRequest::Native {
                 program,
                 entry_memory: &[],
@@ -124,13 +151,13 @@ fn run() -> Result<bool, String> {
             },
         )
         .map_err(|error| diagnostics(error.into_diagnostics()))?
-        .artifact
-        else {
+        .artifact;
+        if !matches!(artifact, compiler::Artifact::Native(_)) {
             return Err("missing native product".into());
-        };
-        product
+        }
+        artifact
     } else {
-        let compiler::Artifact::Runtime(product) = compiler::compile(
+        let artifact = compiler::compile(
             compiler::CompileRequest::Runtime {
                 program,
                 entry_memory: &[],
@@ -138,11 +165,43 @@ fn run() -> Result<bool, String> {
             Default::default(),
         )
         .map_err(|error| diagnostics(error.into_diagnostics()))?
-        .artifact
-        else {
+        .artifact;
+        if !matches!(artifact, compiler::Artifact::Runtime(_)) {
             return Err("missing runtime product".into());
-        };
-        product
+        }
+        artifact
+    };
+    Ok(PreparedFixtureExecution {
+        directory,
+        profile,
+        filesystem,
+        libraries,
+        allows_memset,
+        allows_host_audio,
+        allows_host_gui,
+        budget,
+        compiled_artifact,
+        _scratch: scratch,
+    })
+}
+
+fn execute(prepared: PreparedFixtureExecution) -> Result<bool, String> {
+    let PreparedFixtureExecution {
+        directory,
+        profile,
+        filesystem,
+        libraries,
+        allows_memset,
+        allows_host_audio,
+        allows_host_gui,
+        budget,
+        compiled_artifact,
+        _scratch,
+    } = prepared;
+    let (compiler::Artifact::Native(product) | compiler::Artifact::Runtime(product)) =
+        compiled_artifact
+    else {
+        return Err("missing runtime or native product".into());
     };
     let native = product.retained_native_program();
     let artifact = native
@@ -158,7 +217,12 @@ fn run() -> Result<bool, String> {
         && !allows_host_audio
         && !matches!(filesystem, TerminalFilesystemDelegation::HostDirectory(_))
     {
-        (TerminalNativeServiceDelegation::Unprovided, None)
+        let delegation = if allows_host_gui {
+            TerminalNativeServiceDelegation::MatchingHost
+        } else {
+            TerminalNativeServiceDelegation::Unprovided
+        };
+        (delegation, None)
     } else {
         let host_directory = matches!(filesystem, TerminalFilesystemDelegation::HostDirectory(_));
         let adapters = runtime.published_native_adapters().filter(|adapter| {
@@ -211,7 +275,7 @@ fn run() -> Result<bool, String> {
             standard_input: Some(terminal_runtime::TerminalStandardInput::Stdin(
                 std::io::stdin(),
             )),
-            clock: None,
+            clock: allows_host_gui.then_some(terminal_runtime::TerminalClockEnvironment::Host),
             program_launch: Default::default(),
             guest_arguments: Vec::new(),
             containment: None,

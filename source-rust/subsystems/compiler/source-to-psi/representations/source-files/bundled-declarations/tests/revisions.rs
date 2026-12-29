@@ -164,9 +164,24 @@ fn saved_program_owners_match_the_producers_canonical_revisions() {
             core_revision::FILESYSTEM_AUTHORITY,
         ),
         (
+            BundledFile::CoreNativeExecutionAuthority,
+            &["authority", "native_execution_authority.omg"],
+            core_revision::NATIVE_EXECUTION_AUTHORITY,
+        ),
+        (
             BundledFile::CoreNetworkAuthority,
             &["authority", "network_authority.omg"],
             core_revision::NETWORK_AUTHORITY,
+        ),
+        (
+            BundledFile::CorePresentationAuthority,
+            &["authority", "presentation_authority.omg"],
+            core_revision::PRESENTATION_AUTHORITY,
+        ),
+        (
+            BundledFile::CoreTimeAuthority,
+            &["authority", "time_authority.omg"],
+            core_revision::TIME_AUTHORITY,
         ),
         (
             BundledFile::CoreFloatOperations,
