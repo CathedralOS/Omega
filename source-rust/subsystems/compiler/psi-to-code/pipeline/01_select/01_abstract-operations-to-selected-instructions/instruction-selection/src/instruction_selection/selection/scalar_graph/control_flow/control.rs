@@ -839,34 +839,30 @@ struct ValueUseSummary {
     terminators: TerminatorUseState,
 }
 
+#[derive(Default)]
 pub(crate) struct BranchUseSummary {
     by_value: Vec<ValueUseSummary>,
 }
 
 impl BranchUseSummary {
-    pub(crate) fn empty() -> Self {
-        Self {
-            by_value: Vec::new(),
-        }
+    pub(crate) fn clear(&mut self) {
+        self.by_value.clear();
     }
 
-    pub(crate) fn analyze(
+    pub(crate) fn analyze_into(
+        &mut self,
         source: &legalized_operations::LegalizedScalarFunction,
         is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
-    ) -> Self {
+    ) {
+        self.by_value.clear();
         if !source.blocks.iter().any(|block| {
             matches!(
                 block.terminator,
                 LegalizedScalarTerminator::Conditional { .. }
             )
         }) {
-            return Self {
-                by_value: Vec::new(),
-            };
+            return;
         }
-        let mut summary = Self {
-            by_value: Vec::new(),
-        };
         for owner in &source.blocks {
             for (instruction_index, consumer) in owner.instructions.iter().enumerate() {
                 if !crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
@@ -874,14 +870,23 @@ impl BranchUseSummary {
                     &is_required,
                 ) {
                     consumer.visit_scalar_operands(|value| {
-                        summary.record_instruction_use(value, owner.id, instruction_index);
+                        self.record_instruction_use(value, owner.id, instruction_index);
                     });
                 }
             }
             visit_terminator_required_values(&owner.terminator, &is_required, |value| {
-                summary.record_terminator_use(value, owner.id);
+                self.record_terminator_use(value, owner.id);
             });
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn analyze(
+        source: &legalized_operations::LegalizedScalarFunction,
+        is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
+    ) -> Self {
+        let mut summary = Self::default();
+        summary.analyze_into(source, is_required);
         summary
     }
 

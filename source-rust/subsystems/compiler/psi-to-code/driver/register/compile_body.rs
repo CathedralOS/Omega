@@ -661,9 +661,15 @@ pub(crate) fn stream_physical_body(
             {
                 prescan.include_codec_callers(&mut codec_seeds);
             }
+            let deployment_has_avx = selection_session
+                .x86_deployment_features()
+                .with_implied()
+                .contains(target::X86TargetFeature::Avx);
             let mut seed_indices = Vec::new();
             for (index, &codec) in codec_seeds.iter().enumerate() {
-                let wide = check_x86_probe_or_wide && prescan.has_x86_probe_or_wide[index];
+                let wide = check_x86_probe_or_wide
+                    && (prescan.has_x86_probe[index]
+                        || (deployment_has_avx && prescan.has_wide_candidate[index]));
                 if wide || (check_encoded_scalar && codec) {
                     seed_indices.push(index);
                 }
@@ -674,8 +680,15 @@ pub(crate) fn stream_physical_body(
                     &prescan,
                     run_stage05_observer,
                     || Ok(opt_session.new_pass0_worker()),
-                    |worker, sorted_index, function, ranges| {
-                        opt_session.observe_pass0_function(worker, sorted_index, function, ranges, prescan.has_x86_probe_or_wide[sorted_index])
+                    |worker, sorted_index, function, ranges, wide_seed, entry_features| {
+                        opt_session.observe_pass0_function(
+                            worker,
+                            sorted_index,
+                            function,
+                            ranges,
+                            wide_seed,
+                            entry_features,
+                        )
                     },
                 )
                 .map_err(map_prepass_error)?;
@@ -714,7 +727,14 @@ pub(crate) fn stream_physical_body(
                         false,
                             || Ok(opt_session.new_pass0_worker()),
                             |worker, sorted_index, function, ranges| {
-                                opt_session.observe_pass0_function(worker, sorted_index, function, ranges, false)
+                                opt_session.observe_pass0_function(
+                                    worker,
+                                    sorted_index,
+                                    function,
+                                    ranges,
+                                    false,
+                                    target::X86FeatureSet::EMPTY,
+                                )
                             },
                         )
                         .map_err(map_prepass_error)?;
@@ -744,7 +764,14 @@ pub(crate) fn stream_physical_body(
                         false,
                         || Ok(opt_session.new_pass0_worker()),
                         |worker, sorted_index, function, ranges| {
-                            opt_session.observe_pass0_function(worker, sorted_index, function, ranges, false)
+                            opt_session.observe_pass0_function(
+                                worker,
+                                sorted_index,
+                                function,
+                                ranges,
+                                false,
+                                target::X86FeatureSet::EMPTY,
+                            )
                         },
                     )
                     .map_err(map_prepass_error)?;
@@ -762,7 +789,13 @@ pub(crate) fn stream_physical_body(
                         true,
                     || Ok(opt_session.new_pass0_worker()),
                     |worker, sorted_index, function, ranges| {
-                        opt_session.promote_pass0_function(worker, sorted_index, function, ranges)
+                        opt_session.promote_pass0_function(
+                            worker,
+                            sorted_index,
+                            function,
+                            ranges,
+                            selection_session.dispatch_entry(sorted_index),
+                        )
                     },
                 )
                 .map_err(|outcome| match outcome {

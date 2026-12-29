@@ -53,6 +53,7 @@ pub(crate) fn with_builder(
         pending_attributed_obligations: 0,
         current_invocation_provenance: None,
         current_value_provenance: None,
+        current_operation_provenance: None,
         current_source_block: None,
         current_operation_id: None,
         current_inlined_machine: None,

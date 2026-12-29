@@ -49,6 +49,9 @@ pub struct LegalizedSlab {
     pub has_float_result: bool,
     pub has_unsigned_power_of_two: bool,
     pub has_interrupt_install: bool,
+    pub has_constants: bool,
+    pub has_conversion_candidate: bool,
+    pub has_packed_op: bool,
     pub ops: Vec<LegalizedOp32>,
     pub block_ranges: Vec<Range<u32>>,
     pub args: Vec<ValueId>,
@@ -320,18 +323,26 @@ impl LegalizedSlab {
         let mut structural = std::mem::take(&mut self.cold_structural)
             .into_iter()
             .enumerate();
+        // Share one empty work/ownership slice per function instead of allocating
+        // two empty `Arc` headers on the heap for every single legalized operation.
+        let empty_work: Arc<[WorkSettlement]> = Arc::from([]);
+        let empty_ownership: Arc<[OwnershipEvent]> = Arc::from([]);
         for (block, range) in function.blocks.iter_mut().zip(&self.block_ranges) {
-            block.instructions = range
-                .clone()
-                .map(|index| {
-                    self.view(index as usize).decode(|expected| {
+            let count = (range.end - range.start) as usize;
+            let mut instructions = Vec::with_capacity(count);
+            for index in range.start..range.end {
+                instructions.push(self.view(index as usize).decode_with_empty(
+                    &empty_work,
+                    &empty_ownership,
+                    |expected| {
                         let (actual, kind) =
                             structural.next().expect("missing structural operation");
                         assert_eq!(actual, expected);
                         kind
-                    })
-                })
-                .collect();
+                    },
+                ));
+            }
+            block.instructions = instructions;
         }
         assert_eq!(structural.len(), 0);
         function
@@ -347,6 +358,25 @@ impl LegalizedSlab {
         let args_end = offset(self.args.len());
         let (tag, payload_or_imm, flags) = self.encode(instruction.kind);
         self.has_interrupt_install |= matches!(tag, Tag::InstallStaticInterrupt);
+        self.has_constants |= matches!(tag, Tag::Constant);
+        self.has_conversion_candidate |= matches!(
+            tag,
+            Tag::IntegerWiden
+                | Tag::IntegerExactCast
+                | Tag::StructuralScalarFieldRead
+                | Tag::PrimitiveScalarRead
+                | Tag::ByteSequenceLength
+                | Tag::ElementViewLength
+        );
+        self.has_packed_op |= matches!(
+            tag,
+            Tag::PackedIntegerUnary
+                | Tag::PackedIntegerBinary
+                | Tag::PackedIntegerTernary
+                | Tag::PackedFloatUnary
+                | Tag::PackedFloatBinary
+                | Tag::PackedFloatTernary
+        );
         if let Some(result) = instruction.result {
             self.has_float_result |= matches!(
                 result.scalar_type,
@@ -381,6 +411,29 @@ impl LegalizedSlab {
     pub fn block_ops(&self, block: usize) -> &[LegalizedOp32] {
         let range = &self.block_ranges[block];
         &self.ops[range.start as usize..range.end as usize]
+    }
+
+    #[inline]
+    pub fn block_op_range(&self, block: usize) -> Range<usize> {
+        let range = &self.block_ranges[block];
+        range.start as usize..range.end as usize
+    }
+
+    #[inline]
+    pub fn block_op_count(&self, block: usize) -> usize {
+        let range = &self.block_ranges[block];
+        (range.end - range.start) as usize
+    }
+
+    #[inline]
+    pub fn op_meta(&self, row: &LegalizedOp32) -> &LegalizedOpMeta {
+        &self.op_meta[row.cold_meta_idx as usize]
+    }
+
+    #[inline]
+    pub fn op_args(&self, row: &LegalizedOp32) -> &[ValueId] {
+        let meta = &self.op_meta[row.cold_meta_idx as usize];
+        &self.args[row.args_start as usize..meta.args_end as usize]
     }
 
     pub fn structural(&self, row: &LegalizedOp32) -> Option<&LegalizedScalarInstructionKind> {
@@ -430,6 +483,17 @@ impl LegalizedOpView<'_> {
     }
 
     fn decode(&self, structural: impl FnOnce(usize) -> Kind) -> LegalizedScalarInstruction {
+        let empty_work: Arc<[WorkSettlement]> = Arc::from([]);
+        let empty_ownership: Arc<[OwnershipEvent]> = Arc::from([]);
+        self.decode_with_empty(&empty_work, &empty_ownership, structural)
+    }
+
+    fn decode_with_empty(
+        &self,
+        empty_work: &Arc<[WorkSettlement]>,
+        empty_ownership: &Arc<[OwnershipEvent]>,
+        structural: impl FnOnce(usize) -> Kind,
+    ) -> LegalizedScalarInstruction {
         let payload = self.row.payload_or_imm;
         let index = payload as usize;
         let kind = match self.row.op_tag {
@@ -509,8 +573,16 @@ impl LegalizedOpView<'_> {
             result: self.meta.definition_site,
             kind,
             effect: self.meta.effect,
-            work: self.work.into(),
-            ownership: self.ownership.into(),
+            work: if self.work.is_empty() {
+                Arc::clone(empty_work)
+            } else {
+                self.work.into()
+            },
+            ownership: if self.ownership.is_empty() {
+                Arc::clone(empty_ownership)
+            } else {
+                self.ownership.into()
+            },
         }
     }
 }

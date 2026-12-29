@@ -259,24 +259,37 @@ pub(crate) fn promote_and_simplify_functions(
             use selected_instruction_analyses::auto_vectorize::{
                 LoopPass, VectorizationError, vectorize_scalar_loops_for_profile,
             };
-            // Clone only the optional structural contract instead of `Arc::clone(&function.contracts)`
-            // so `vectorize_scalar_loops_for_profile` does not trigger a full CoW clone of the contract chunk.
             let original_blocks = function.blocks.len();
-            let structural = function.contracts.structural.clone();
             let microarch = contracts.map_or_else(
                 || target::MicroarchProfile::default_for_target(environment.target()),
                 |program| program.effective_microarch_profile(environment.target()),
             );
-            vectorize_scalar_loops_for_profile(
-                function,
-                structural.as_ref(),
-                LoopPass::PromotedConversions { isa },
-                environment.target(),
-                microarch,
-                &keys,
-                environment.constraints(),
-            )
-            .map_err(|error| match error {
+            let outcome = if Arc::strong_count(&function.contracts) == 1 {
+                let structural = Arc::make_mut(&mut function.contracts).structural.take();
+                let outcome = vectorize_scalar_loops_for_profile(
+                    function,
+                    structural.as_ref(),
+                    LoopPass::PromotedConversions { isa },
+                    environment.target(),
+                    microarch,
+                    &keys,
+                    environment.constraints(),
+                );
+                Arc::make_mut(&mut function.contracts).structural = structural;
+                outcome
+            } else {
+                let structural = function.contracts.structural.clone();
+                vectorize_scalar_loops_for_profile(
+                    function,
+                    structural.as_ref(),
+                    LoopPass::PromotedConversions { isa },
+                    environment.target(),
+                    microarch,
+                    &keys,
+                    environment.constraints(),
+                )
+            };
+            outcome.map_err(|error| match error {
                 VectorizationError::MissingConstraint(key) => {
                     StructuralRewriteError::MissingConstraint(key)
                 }
@@ -1127,9 +1140,6 @@ pub(crate) fn promote_and_simplify_one_function(
         Some((contracts, machine))
     };
 
-    if outcome.may_have_mutated || slab.blocks.is_empty() {
-        slab.fill(function);
-    }
     let (promoted_mutated, cfg_is_acyclic) = promote_function(
         function,
         environment,
@@ -1149,18 +1159,33 @@ pub(crate) fn promote_and_simplify_one_function(
             LoopPass, VectorizationError, vectorize_scalar_loops_for_profile,
         };
         let original_blocks = function.blocks.len();
-        let structural = function.contracts.structural.clone();
         let microarch = contracts.effective_microarch_profile(environment.target());
-        vectorize_scalar_loops_for_profile(
-            function,
-            structural.as_ref(),
-            LoopPass::PromotedConversions { isa },
-            environment.target(),
-            microarch,
-            &config.keys,
-            environment.constraints(),
-        )
-        .map_err(|error| match error {
+        let loop_result = if Arc::strong_count(&function.contracts) == 1 {
+            let structural = Arc::make_mut(&mut function.contracts).structural.take();
+            let outcome = vectorize_scalar_loops_for_profile(
+                function,
+                structural.as_ref(),
+                LoopPass::PromotedConversions { isa },
+                environment.target(),
+                microarch,
+                &config.keys,
+                environment.constraints(),
+            );
+            Arc::make_mut(&mut function.contracts).structural = structural;
+            outcome
+        } else {
+            let structural = function.contracts.structural.clone();
+            vectorize_scalar_loops_for_profile(
+                function,
+                structural.as_ref(),
+                LoopPass::PromotedConversions { isa },
+                environment.target(),
+                microarch,
+                &config.keys,
+                environment.constraints(),
+            )
+        };
+        loop_result.map_err(|error| match error {
             VectorizationError::MissingConstraint(key) => {
                 StructuralRewriteError::MissingConstraint(key)
             }

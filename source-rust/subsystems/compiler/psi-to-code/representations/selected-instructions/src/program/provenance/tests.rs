@@ -144,3 +144,91 @@ fn plain_and_inlined_storage_preserve_equality_and_size() {
     assert!(cleared.is_empty());
     assert_eq!(cleared, SelectedInstructionProvenance::default());
 }
+
+#[test]
+fn compact_constructors_and_slice_accessors_round_trip() {
+    use semantic_vocabulary::{MachineId, ObligationId, ValueId};
+
+    let operation = OperationId::new(11).expect("operation id");
+    let value = ValueId::new(13).expect("value id");
+    let edge = EdgeId::new(17).expect("edge id");
+    let obligation = ObligationId::new(19).expect("obligation id");
+    let machine = MachineId::new(23).expect("machine id");
+
+    let empty = SelectedInstructionProvenance::default();
+    assert!(empty.is_empty());
+    assert!(empty.operations_slice().is_empty());
+    assert!(empty.values_slice().is_empty());
+    assert!(empty.edges_slice().is_empty());
+    assert!(empty.obligations_slice().is_empty());
+    assert!(empty.work_slice().is_empty());
+    assert!(!empty.has_work());
+    assert_eq!(empty.clone().into_data(), Default::default());
+
+    let op_only = SelectedInstructionProvenance::from_operation(operation);
+    assert_eq!(op_only.operations_slice(), &[operation]);
+    assert!(op_only.values_slice().is_empty());
+    assert!(!op_only.has_work());
+    assert_eq!(
+        op_only,
+        SelectedInstructionProvenance::from_data(crate::SelectedInstructionProvenanceData {
+            operations: vec![operation],
+            ..Default::default()
+        })
+    );
+    assert_eq!(op_only.clone().into_data().operations, vec![operation]);
+
+    let val_only = SelectedInstructionProvenance::from_value(value);
+    assert_eq!(val_only.values_slice(), &[value]);
+    assert!(val_only.operations_slice().is_empty());
+    assert_eq!(
+        val_only,
+        SelectedInstructionProvenance::from_data(crate::SelectedInstructionProvenanceData {
+            values: vec![value],
+            ..Default::default()
+        })
+    );
+
+    let op_val = SelectedInstructionProvenance::from_operation_value(operation, value);
+    assert_eq!(op_val.operations_slice(), &[operation]);
+    assert_eq!(op_val.values_slice(), &[value]);
+    assert_eq!(
+        op_val,
+        SelectedInstructionProvenance::from_data(crate::SelectedInstructionProvenanceData {
+            operations: vec![operation],
+            values: vec![value],
+            ..Default::default()
+        })
+    );
+
+    let edge_only = SelectedInstructionProvenance::from_edge(edge);
+    assert_eq!(edge_only.edges_slice(), &[edge]);
+    assert_eq!(
+        edge_only,
+        SelectedInstructionProvenance::from_data(crate::SelectedInstructionProvenanceData {
+            edges: vec![edge],
+            ..Default::default()
+        })
+    );
+
+    let mut full =
+        SelectedInstructionProvenance::from_data(crate::SelectedInstructionProvenanceData {
+            operations: vec![operation],
+            values: vec![value],
+            edges: vec![edge],
+            obligations: vec![obligation],
+            work: vec![WorkSettlement {
+                site: PsiProvenance::Operation(operation),
+                units: 5,
+            }],
+        });
+    full.set_inlined_machine(machine);
+    assert!(full.has_work());
+    assert!(full.has_any_obligations());
+    assert_eq!(full.operations_slice(), &[operation]);
+    assert_eq!(full.values_slice(), &[value]);
+    assert_eq!(full.edges_slice(), &[edge]);
+    assert_eq!(full.obligations_slice(), &[obligation]);
+    assert_eq!(full.work_slice().len(), 1);
+    assert_eq!(full.inlined_machine(), Some(machine));
+}

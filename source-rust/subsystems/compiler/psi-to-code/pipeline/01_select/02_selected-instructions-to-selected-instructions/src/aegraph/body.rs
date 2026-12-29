@@ -1,6 +1,6 @@
 // Orchestrate whole-function `aegraph` optimization: compute per-vreg def/use/barrier tables, partition blocks into maximal pure regions, run optional single-producer lookback folds, and resync virtual-register origin anchors after rewrites.
 
-use super::admission::is_pure_aegraph_inst;
+use super::admission::{is_pure_aegraph_inst, is_syntactically_pure_aegraph_inst};
 use super::dp_extract::TargetCostModel;
 use super::egraph::RegFileClass;
 use super::egraph::{self, VectorLaneWidth};
@@ -148,6 +148,169 @@ pub(crate) struct AeGraphTarget<'a> {
     pub(crate) emit_rows: Option<&'a EmitRows<'a>>,
 }
 
+#[cfg(not(feature = "dag-bytes"))]
+fn is_lookback_tail_producer_kind(instruction: &SelectedInstruction) -> bool {
+    use SelectedInstructionKind::*;
+    !instruction.provenance.has_any_obligations()
+        && instruction.implicit_defs.is_empty()
+        && matches!(
+            instruction.kind,
+            CopyI64
+                | MaterializeI64 { .. }
+                | ShiftLeftI64Immediate { .. }
+                | ShiftRightU64Immediate { .. }
+                | ShiftRightI64Immediate { .. }
+                | BitwiseAndI64Mask { .. }
+                | ZeroExtendU8
+                | ZeroExtendU16
+                | ZeroExtendU32
+                | WrappingMultiplyI64
+                | WrappingAddI64
+                | WrappingSubtractI64
+        )
+}
+
+#[cfg(not(feature = "dag-bytes"))]
+fn is_lookback_separator_inst(instruction: &SelectedInstruction) -> bool {
+    use SelectedInstructionKind::*;
+    matches!(
+        instruction.kind,
+        Load8 { .. }
+            | Load16 { .. }
+            | Load32 { .. }
+            | Load64 { .. }
+            | Load8Frame { .. }
+            | Load16Frame { .. }
+            | Load32Frame { .. }
+            | Load64Frame { .. }
+            | LoadIndexed { .. }
+            | AddressOffset { .. }
+            | FrameAddress { .. }
+            | BitwiseAndI64Immediate { .. }
+            | BitwiseOrI64Immediate { .. }
+            | BitwiseXorI64Immediate { .. }
+    ) && instruction.implicit_uses.is_empty()
+        && instruction.implicit_defs.is_empty()
+        && instruction.provenance.edges.is_empty()
+}
+
+/// Fast pre-initialization gate that skips allocating/clearing all 15 per-vreg
+/// scratch tables and running interval propagation when no block has a bitwise
+/// root, a `>= 2`-node pure region (consecutive or lookback-reachable), or a
+/// potentially reducible single-instruction pure region.
+#[cfg(not(feature = "dag-bytes"))]
+fn has_actionable_aegraph_region(
+    function: &SelectedFunction,
+    architecture: Architecture,
+    machine: &selected_instruction_analyses::FunctionMachineContext,
+    model: &TargetCostModel,
+    emit_rows: &EmitRows<'_>,
+) -> bool {
+    use super::dp_extract::bitwise;
+
+    let has_settlements = !function.boundary_settlements.is_empty();
+    let check_lookback = model.search.lookback;
+
+    for block in &function.blocks {
+        if has_settlements
+            && function
+                .boundary_settlements
+                .iter()
+                .any(|settlement| settlement.block == block.id)
+        {
+            continue;
+        }
+        let available_features = available(machine, block.id);
+        if architecture == Architecture::X86_64 {
+            let features = available_features.x86_features();
+            if bitwise::has_any_eligible_feature(features)
+                && block
+                    .instructions
+                    .iter()
+                    .skip(1)
+                    .any(|row| bitwise::eligible_root(row.kind, features))
+            {
+                return true;
+            }
+        }
+
+        let mut run_len = 0usize;
+        let mut prev_lookback_def: Option<VirtualRegisterId> = None;
+        for (inst_index, inst) in block.instructions.iter().enumerate() {
+            if is_syntactically_pure_aegraph_inst(inst, available_features, emit_rows) {
+                run_len += 1;
+                if run_len >= 2 {
+                    return true;
+                }
+                if check_lookback
+                    && let Some(producer_vreg) = prev_lookback_def
+                    && inst.vreg_uses().any(|input| input == producer_vreg)
+                {
+                    return true;
+                }
+                // A standalone 0-input non-zero `MaterializeI64` whose result is
+                // read later in the same block is guaranteed irreducible by
+                // `is_irreducible_single_inst` regardless of constants or ranges.
+                let provably_irreducible_single =
+                    if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
+                        && inst.operands.len() == 1
+                        && !(architecture == Architecture::X86_64
+                            && integer_value_to_u64(value) == Some(0))
+                    {
+                        let dest = inst.operands[0].virtual_register;
+                        let used_in_body =
+                            block.instructions[inst_index + 1..].iter().any(|later| {
+                                later
+                                    .operands
+                                    .iter()
+                                    .any(|op| op.access.reads() && op.virtual_register == dest)
+                            });
+                        let used_in_term = !used_in_body
+                            && (terminator_instruction(&block.terminator)
+                                .operands
+                                .iter()
+                                .any(|op| op.access.reads() && op.virtual_register == dest)
+                                || terminator_successors(&block.terminator).into_iter().any(
+                                    |succ| {
+                                        let mut found = false;
+                                        successor_registers(succ, |role, reg| {
+                                            if reg == dest
+                                                && matches!(
+                                                    role,
+                                                    EdgeRegister::Argument
+                                                        | EdgeRegister::Case
+                                                        | EdgeRegister::Structural
+                                                )
+                                            {
+                                                found = true;
+                                            }
+                                        });
+                                        found
+                                    },
+                                ));
+                        used_in_body || used_in_term
+                    } else {
+                        false
+                    };
+                if !provably_irreducible_single {
+                    return true;
+                }
+                prev_lookback_def = if check_lookback && is_lookback_tail_producer_kind(inst) {
+                    inst.operands.last().map(|op| op.virtual_register)
+                } else {
+                    None
+                };
+            } else {
+                run_len = 0;
+                if check_lookback && !is_lookback_separator_inst(inst) {
+                    prev_lookback_def = None;
+                }
+            }
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 pub(super) fn optimize_graph_body(
     function: &mut SelectedFunction,
@@ -208,22 +371,9 @@ impl AeGraphBodyScratch {
             return false;
         }
         #[cfg(not(feature = "dag-bytes"))]
-        if !known_has_candidate {
-            use super::dp_extract::bitwise;
-            let has_candidate = function.blocks.iter().any(|block| {
-                let features = if architecture == Architecture::X86_64 {
-                    machine.x86_features_at_block(block.id)
-                } else {
-                    target::X86FeatureSet::EMPTY
-                };
-                let check_bitwise = architecture == Architecture::X86_64
-                    && bitwise::has_any_eligible_feature(features);
-                block.instructions.iter().enumerate().any(|(idx, inst)| {
-                    super::admission::might_be_pure_aegraph_kind(inst.kind)
-                        || (check_bitwise && idx > 0 && bitwise::eligible_root(inst.kind, features))
-                })
-            });
-            if !has_candidate {
+        {
+            let _ = known_has_candidate;
+            if !has_actionable_aegraph_region(function, architecture, machine, model, emit_rows) {
                 return false;
             }
         }
@@ -512,14 +662,10 @@ impl AeGraphBodyScratch {
         let live_implicit = &mut body_scratch.live_implicit;
         let saved_ranges = &mut body_scratch.saved_ranges;
         saved_ranges.clear();
-        let block_hotness = machine.block_hotness(function);
+        let mut block_hotness: Option<selected_instruction_analyses::BlockHotness> = None;
         let mut any_changed = false;
 
         for block_index in 0..function.blocks.len() {
-            let block_model = model
-                .at_block(machine, function.blocks[block_index].id)
-                .for_hot_scalar(block_hotness.is_hot(block_index));
-            let model = &block_model;
             if has_settlements
                 && function
                     .boundary_settlements
@@ -577,7 +723,7 @@ impl AeGraphBodyScratch {
             }
 
             // Skip blocks that contain no pure aegraph instructions before computing
-            // implicit-unit liveness or allocating region scratch.
+            // implicit-unit liveness, block hotness, or allocating region scratch.
             let Some(first_pure) =
                 function.blocks[block_index]
                     .instructions
@@ -597,6 +743,11 @@ impl AeGraphBodyScratch {
             else {
                 continue;
             };
+            let hotness = block_hotness.get_or_insert_with(|| machine.block_hotness(function));
+            let block_model = model
+                .at_block(machine, function.blocks[block_index].id)
+                .for_hot_scalar(hotness.is_hot(block_index));
+            let model = &block_model;
 
             // Apply the selector's guard facts only after function-wide propagation.
             // The graph may combine regions within this block. No other block can

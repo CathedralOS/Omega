@@ -118,6 +118,9 @@ impl PlaceAliasingFacts {
         source: &NativeFunction<'_>,
         has_non_escaping_vector_places: bool,
     ) -> Self {
+        if source.structural.is_none() {
+            return Self::default();
+        }
         let mut mutated: Vec<PlaceId> = Vec::new();
         let mut needs_memory_home: Vec<PlaceId> = Vec::new();
         let mut pointer_backed: Vec<(PlaceId, StructuralTypeId)> = Vec::new();

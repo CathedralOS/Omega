@@ -3,9 +3,9 @@
 use super::*;
 use selected_instructions::{SelSlab, SelectedFunctionContracts};
 
-/// Fold the compact `SelSlab` columns using the definition counts collected by
-/// the promotion driver. Publishes rewritten rows into the existing block storage
-/// for downstream structural passes without reconstructing untouched instructions.
+/// Fold scalar immediates in place using the definition counts collected by the
+/// promotion driver. Clears `slab` before returning without filling or dual-writing
+/// a transient copy of the already-materialized `SelectedFunction`.
 pub fn promote_selected_slab(
     slab: &mut SelSlab,
     function: &mut SelectedFunction,
@@ -14,11 +14,8 @@ pub fn promote_selected_slab(
     non_escaping: impl Fn(LocalStorageSlotId) -> bool,
     scratch: &mut ScalarImmScratch,
 ) -> bool {
-    if slab.blocks.is_empty() {
-        slab.fill(function);
-    }
     let changed = fold::fold_rows(
-        SlabRows { slab, function },
+        SlabRows { function },
         environment,
         environment.selected_keys_ref(),
         is_multi_def,
@@ -43,7 +40,6 @@ pub(super) struct ScalarRow<'a> {
 }
 
 pub(super) struct SlabRows<'a> {
-    slab: &'a mut SelSlab,
     function: &'a mut SelectedFunction,
 }
 
@@ -63,39 +59,32 @@ impl SlabRows<'_> {
         mut apply: impl FnMut(usize, &mut ScalarRow<'_>, &mut bool, &SelectedFunctionContracts),
     ) -> bool {
         let mut changed = false;
-        let block = self.slab.blocks[index];
-        for position in 0..block.inst_len as usize {
-            let slot = block.inst_start as usize + position;
-            let encoded = self.slab.instructions[slot];
-            let [implicit_uses, implicit_defs, clobbers] =
-                self.slab.unit_triples[encoded.unit_triple_id as usize];
-            let output = &mut self.function.blocks[index].instructions[position];
+        let contracts = &self.function.contracts;
+        let block = &mut self.function.blocks[index];
+        for (position, output) in block.instructions.iter_mut().enumerate() {
             let mut row = ScalarRow {
-                id: selected_instructions::SelectedInstructionId(encoded.id),
-                kind: self.slab.kind(&encoded),
+                id: output.id,
+                kind: output.kind,
                 constraint: None,
                 operands: &mut output.operands,
-                implicit_uses,
-                implicit_defs,
-                clobbers,
-                provenance: &self.slab.provenances[encoded.prov_id as usize],
+                implicit_uses: output.implicit_uses,
+                implicit_defs: output.implicit_defs,
+                clobbers: output.clobbers,
+                provenance: &output.provenance,
             };
             let mut rewritten = false;
-            apply(position, &mut row, &mut rewritten, &self.function.contracts);
+            apply(position, &mut row, &mut rewritten, contracts);
             for operand in row.operands.iter().filter(|operand| operand.access.reads()) {
                 *use_count.get_or_insert_with(operand.virtual_register.0, || 0) += 1;
             }
             if rewritten {
-                let constraint = row.constraint;
-                let kind = row.kind;
-                let units = [row.implicit_uses, row.implicit_defs, row.clobbers];
-                self.slab
-                    .rewrite_scalar(slot, kind, constraint, output.operands.as_slice(), units);
-                output.kind = kind;
-                if let Some(key) = constraint {
+                output.kind = row.kind;
+                if let Some(key) = row.constraint {
                     output.constraint = key;
                 }
-                [output.implicit_uses, output.implicit_defs, output.clobbers] = units;
+                output.implicit_uses = row.implicit_uses;
+                output.implicit_defs = row.implicit_defs;
+                output.clobbers = row.clobbers;
                 changed = true;
             }
         }
@@ -113,7 +102,7 @@ pub(super) struct Order {
 
 impl Order {
     pub(super) fn compute(&mut self, rows: &SlabRows<'_>) -> &[usize] {
-        let count = rows.slab.blocks.len();
+        let count = rows.function.blocks.len();
         let entry = rows.function.entry_block;
         if count == 0 {
             return &[];
@@ -124,8 +113,8 @@ impl Order {
         let indices = self.indices.reset();
         self.positions.clear();
         self.visited.clear();
-        for (index, block) in rows.slab.blocks.iter().enumerate() {
-            self.positions.insert(block.id, index);
+        for (index, block) in rows.function.blocks.iter().enumerate() {
+            self.positions.insert(block.id.0, index);
         }
         let start = *self.positions.get(entry.0).expect("selected entry block");
         let stack = self.stack.reset();
@@ -141,12 +130,11 @@ impl Order {
                     indices.push(index);
                 } else if self.visited.insert(index as u32) {
                     stack.push((index, true));
-                    let block = rows.slab.blocks[index];
-                    let begin = block.succ_start as usize;
-                    for edge in &rows.slab.successors[begin..begin + usize::from(block.succ_len)] {
+                    let block = &rows.function.blocks[index];
+                    for edge in &*selected_instructions::terminator_successors(&block.terminator) {
                         let successor = *self
                             .positions
-                            .get(edge.target_block)
+                            .get(edge.block.0)
                             .expect("selected successor");
                         stack.push((successor, false));
                     }

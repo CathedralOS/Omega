@@ -176,6 +176,98 @@ impl SelectedInstructionProvenance {
     }
 
     #[inline]
+    pub fn from_operation(operation: OperationId) -> Self {
+        Self {
+            inner: Some(Arc::new(ProvenanceStorage::Plain(
+                SelectedInstructionProvenanceData {
+                    operations: vec![operation],
+                    values: Vec::new(),
+                    edges: Vec::new(),
+                    obligations: Vec::new(),
+                    work: Vec::new(),
+                },
+            ))),
+        }
+    }
+
+    #[inline]
+    pub fn from_value(value: ValueId) -> Self {
+        Self {
+            inner: Some(Arc::new(ProvenanceStorage::Plain(
+                SelectedInstructionProvenanceData {
+                    operations: Vec::new(),
+                    values: vec![value],
+                    edges: Vec::new(),
+                    obligations: Vec::new(),
+                    work: Vec::new(),
+                },
+            ))),
+        }
+    }
+
+    #[inline]
+    pub fn from_operation_value(operation: OperationId, value: ValueId) -> Self {
+        Self {
+            inner: Some(Arc::new(ProvenanceStorage::Plain(
+                SelectedInstructionProvenanceData {
+                    operations: vec![operation],
+                    values: vec![value],
+                    edges: Vec::new(),
+                    obligations: Vec::new(),
+                    work: Vec::new(),
+                },
+            ))),
+        }
+    }
+
+    #[inline]
+    pub fn from_edge(edge: EdgeId) -> Self {
+        Self {
+            inner: Some(Arc::new(ProvenanceStorage::Plain(
+                SelectedInstructionProvenanceData {
+                    operations: Vec::new(),
+                    values: Vec::new(),
+                    edges: vec![edge],
+                    obligations: Vec::new(),
+                    work: Vec::new(),
+                },
+            ))),
+        }
+    }
+
+    #[inline]
+    pub fn operations_slice(&self) -> &[OperationId] {
+        &self.as_data().operations
+    }
+
+    #[inline]
+    pub fn values_slice(&self) -> &[ValueId] {
+        &self.as_data().values
+    }
+
+    #[inline]
+    pub fn edges_slice(&self) -> &[EdgeId] {
+        &self.as_data().edges
+    }
+
+    #[inline]
+    pub fn obligations_slice(&self) -> &[ObligationId] {
+        &self.as_data().obligations
+    }
+
+    #[inline]
+    pub fn work_slice(&self) -> &[WorkSettlement] {
+        &self.as_data().work
+    }
+
+    #[inline]
+    pub fn has_work(&self) -> bool {
+        self.inner
+            .as_deref()
+            .is_some_and(|storage| !storage.as_data().work.is_empty())
+    }
+
+    #[inline]
     fn storage_mut(&mut self) -> &mut ProvenanceStorage {
         Arc::make_mut(self.inner.get_or_insert_with(|| {
             Arc::new(ProvenanceStorage::Plain(

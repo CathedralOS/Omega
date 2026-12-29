@@ -173,6 +173,8 @@ pub(crate) struct CleanupScratch {
         crate::instruction_selection::selection::jump_contraction::JumpContractionScratch,
     pub(crate) scoped_ranges:
         crate::instruction_selection::selection::scalar_graph::arithmetic::scoped_ranges::ScopedRangesScratch,
+    pub(crate) branch_uses:
+        crate::instruction_selection::selection::scalar_graph::control::BranchUseSummary,
     desc_settlement_rows: Vec<(selected_instructions::SelectedBlockId, usize)>,
     available_words: Vec<(DescriptorWordKey, VirtualRegisterId)>,
     local_slot: LocalSlotScratch,

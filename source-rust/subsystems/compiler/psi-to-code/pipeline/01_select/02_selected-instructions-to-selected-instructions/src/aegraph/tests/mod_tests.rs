@@ -2027,3 +2027,63 @@ fn aegraph_region_rewrite_conserves_work_settlements_without_double_counting() {
         "folded inlined obligation must be preserved"
     );
 }
+
+#[test]
+fn pre_check_skips_irreducible_single_node_and_preserves_reducible_and_multi_node_regions() {
+    let target = NativeTarget::linux_x64();
+    let env = baseline_target_register_environment(target).unwrap();
+    let keys = env.selected_keys();
+    let mat_row = env.constraint(keys.materialize_i64).unwrap();
+    let add_row = env.constraint(keys.add_i64).unwrap();
+    let sub_row = env.constraint(keys.subtract_i64).unwrap();
+
+    // 1. Standalone non-zero MaterializeI64 read by ReturnScalar: `< 2` pure
+    //    e-nodes and irreducible -> fast-skipped cleanly without mutating.
+    let single_const = vec![instruction(
+        0,
+        Kind::MaterializeI64 {
+            value: IntegerValue::Unsigned(42),
+        },
+        mat_row,
+        [0],
+    )];
+    let (mut irreducible_fn, env1, keys1, gpr1) =
+        build_single_block_fn(target, 0, 1, single_const, VirtualRegisterId(0));
+    let before = irreducible_fn.clone();
+    assert!(
+        !optimize_function_aegraph(&mut irreducible_fn, &env1, &keys1, gpr1, None),
+        "single non-zero constant used by return must skip aegraph without mutating"
+    );
+    assert_eq!(irreducible_fn, before);
+
+    // 2. Reducible single-node `v0 ^ v0` -> MUST NOT be skipped (folds to 0).
+    let self_xor = vec![instruction(0, Kind::BitwiseXorI64, sub_row, [0, 0, 1])];
+    let (mut reducible_single, env2, keys2, gpr2) =
+        build_single_block_fn(target, 1, 1, self_xor, VirtualRegisterId(1));
+    assert!(
+        optimize_function_aegraph(&mut reducible_single, &env2, &keys2, gpr2, None),
+        "reducible single-node `x ^ x` must still fold in aegraph"
+    );
+    selected_instructions::verify_selected_function_invariants(&reducible_single).unwrap();
+
+    // 3. Multi-node pure region (`MaterializeI64(5)` + `WrappingAddI64`) -> folds cleanly.
+    let two_node = vec![
+        instruction(
+            0,
+            Kind::MaterializeI64 {
+                value: IntegerValue::Unsigned(5),
+            },
+            mat_row,
+            [1],
+        ),
+        instruction(1, Kind::WrappingAddI64, add_row, [0, 1, 2]),
+    ];
+    let (mut multi_node, env3, keys3, gpr3) =
+        build_single_block_fn(target, 1, 2, two_node, VirtualRegisterId(2));
+    assert!(
+        optimize_function_aegraph(&mut multi_node, &env3, &keys3, gpr3, None),
+        "multi-node pure region must still fold in aegraph"
+    );
+    selected_instructions::verify_selected_function_invariants(&multi_node).unwrap();
+    assert_eq!(multi_node.blocks[0].instructions.len(), 1);
+}
