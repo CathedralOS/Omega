@@ -91,7 +91,6 @@ pub(super) fn scalar_constant_definitions(
             | Operation::BoundaryCall { .. }
             | Operation::PortWrite { .. }
             | Operation::RegisterAccess { .. }
-            | Operation::Call { .. }
             | Operation::IntegerConstant { .. }
             | Operation::FloatResultPolicy { .. }
             | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -246,7 +245,6 @@ pub(super) fn analyze_shared_borrow_escapes<
                 | Operation::SelectMachine { .. }
                 | Operation::PortWrite { .. }
                 | Operation::RegisterAccess { .. }
-                | Operation::Call { .. }
                 | Operation::IntegerConstant { .. }
                 | Operation::IeeeFloatConstant { .. }
                 | Operation::FloatResultPolicy { .. }
@@ -520,7 +518,6 @@ pub(super) fn constant_aggregate_literals(
             | Operation::BoundaryCall { .. }
             | Operation::PortWrite { .. }
             | Operation::RegisterAccess { .. }
-            | Operation::Call { .. }
             | Operation::IntegerConstant { .. }
             | Operation::IeeeFloatConstant { .. }
             | Operation::FloatResultPolicy { .. }
@@ -679,7 +676,6 @@ pub(super) fn constant_aggregate_literals(
             | Operation::BoundaryCall { .. }
             | Operation::PortWrite { .. }
             | Operation::RegisterAccess { .. }
-            | Operation::Call { .. }
             | Operation::IntegerConstant { .. }
             | Operation::IeeeFloatConstant { .. }
             | Operation::FloatResultPolicy { .. }
@@ -870,7 +866,6 @@ pub(super) fn constant_aggregate_literals(
             | Operation::BoundaryCall { .. }
             | Operation::PortWrite { .. }
             | Operation::RegisterAccess { .. }
-            | Operation::Call { .. }
             | Operation::IntegerConstant { .. }
             | Operation::IeeeFloatConstant { .. }
             | Operation::FloatResultPolicy { .. }

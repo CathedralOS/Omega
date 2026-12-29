@@ -145,8 +145,10 @@ fn abstract_call_keeps_the_suspension_site_supplied_by_psi() {
         .unwrap();
         assert!(matches!(
             plan.functions[0].blocks[0].operations[0],
-            abstract_operations::AbstractOperation::Call { suspension_crossing, .. }
-                if suspension_crossing == site
+            abstract_operations::AbstractOperation::CallStructural {
+                suspension_crossing,
+                ..
+            } if suspension_crossing == site
         ));
     }
 }

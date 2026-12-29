@@ -71,30 +71,17 @@ pub fn checked_call(
             abstract_operations::AbstractBoundaryResult::Scalar(result),
             AbstractFunctionResult::Scalar(candidate_result),
         ) if result.scalar_type == candidate_result.scalar_type => {
-            if structural_arguments.is_empty() && completion_receipts.is_empty() {
-                AbstractOperation::Call {
-                    psi_operation: *psi_operation,
-                    suspension_crossing: *suspension_crossing,
-                    result: result.value,
-                    scalar_type: result.scalar_type,
-                    callee,
-                    arguments: arguments.clone(),
-                    requirement_obligations: Vec::new(),
-                    crash_continuations: Vec::new(),
-                }
-            } else {
-                AbstractOperation::CallStructural {
-                    opening: None,
-                    psi_operation: *psi_operation,
-                    suspension_crossing: *suspension_crossing,
-                    result: AbstractStructuralCallResult::Scalar(*result),
-                    callee: callee.into(),
-                    arguments: arguments.clone(),
-                    structural_arguments: structural_arguments.clone(),
-                    claim_transfers: build_claim_transfers(),
-                    requirement_obligations: Vec::new(),
-                    crash_continuations: Vec::new(),
-                }
+            AbstractOperation::CallStructural {
+                opening: None,
+                psi_operation: *psi_operation,
+                suspension_crossing: *suspension_crossing,
+                result: AbstractStructuralCallResult::Scalar(*result),
+                callee: callee.into(),
+                arguments: arguments.clone(),
+                structural_arguments: structural_arguments.clone(),
+                claim_transfers: build_claim_transfers(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
             }
         }
         _ => return None,

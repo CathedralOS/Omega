@@ -38,9 +38,10 @@ use crate::wasm::id_table::FlatIdMap;
 use crate::wasm::memory::WasmTypeLayoutKind;
 use crate::wasm::simd::*;
 use abstract_operations::{
-    AbstractBlock, AbstractBoundaryResult, AbstractFunction, AbstractOperation as Operation,
-    AbstractOperationPlan, IntegerArithmeticOperator as Arithmetic,
-    IntegerOverflowPolicy as Overflow, IntegerShiftDirection, IntegerShiftPolicy,
+    AbstractBlock, AbstractBoundaryResult, AbstractCallTarget, AbstractFunction,
+    AbstractOperation as Operation, AbstractOperationPlan, AbstractStructuralCallResult,
+    IntegerArithmeticOperator as Arithmetic, IntegerOverflowPolicy as Overflow,
+    IntegerShiftDirection, IntegerShiftPolicy,
 };
 use diff::{DifferencePattern, match_diamond};
 use semantic_vocabulary::{
@@ -533,22 +534,27 @@ impl Expression {
                     Value::Vector(self.push(Node::Shift(opcode, operand, count))),
                 )
             }
-            Operation::Call {
-                result,
-                callee,
+            Operation::CallStructural {
+                result: AbstractStructuralCallResult::Scalar(result),
+                callee: AbstractCallTarget::Machine(callee),
+                opening: None,
                 arguments,
+                structural_arguments,
+                claim_transfers,
                 suspension_crossing: None,
                 requirement_obligations,
                 crash_continuations,
                 ..
             } if arguments.len() == 1
+                && structural_arguments.is_empty()
+                && claim_transfers.is_empty()
                 && requirement_obligations.is_empty()
                 && crash_continuations.is_empty()
                 && narrow::wraps_word_to_halfword(plan, *callee) =>
             {
                 let argument = arguments[0];
                 self.set_lane(4, false)?;
-                (*result, Value::LowHalf(self.vector(argument)?))
+                (result.value, Value::LowHalf(self.vector(argument)?))
             }
             Operation::IntegerWiden {
                 result,
@@ -669,7 +675,6 @@ impl Expression {
             | Operation::BoundaryCall { .. }
             | Operation::PortWrite { .. }
             | Operation::RegisterAccess { .. }
-            | Operation::Call { .. }
             | Operation::IntegerConstant { .. }
             | Operation::IeeeFloatConstant { .. }
             | Operation::FloatResultPolicy { .. }

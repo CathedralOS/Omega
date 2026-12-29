@@ -1042,19 +1042,25 @@ fn exit_call_keeps_argument_order_and_remaps_each_use_of_the_final_counter() {
     let consumer = function.block(blk(5)).unwrap().parameters[0].value;
     function.blocks[6].operations.insert(
         0,
-        AbstractOperation::Call {
+        AbstractOperation::CallStructural {
             psi_operation: op_id(99),
             suspension_crossing: None,
-            result: val(99),
-            scalar_type: u64_ty(),
-            callee: MachineId::new(2).unwrap(),
+            callee: AbstractCallTarget::Machine(MachineId::new(2).unwrap()),
+            opening: None,
             arguments: vec![consumer, val(1), consumer],
+            structural_arguments: Vec::new(),
+            claim_transfers: Vec::new(),
+            result: AbstractStructuralCallResult::Scalar(AbstractResult {
+                value: val(99),
+                scalar_type: u64_ty(),
+            }),
             requirement_obligations: Vec::new(),
             crash_continuations: Vec::new(),
         },
     );
     assert_eq!(fuse_adjacent_counted_loops(&mut function), 1);
-    let AbstractOperation::Call { arguments, .. } = &function.block(blk(7)).unwrap().operations[0]
+    let AbstractOperation::CallStructural { arguments, .. } =
+        &function.block(blk(7)).unwrap().operations[0]
     else {
         panic!("expected exit call")
     };
@@ -1111,13 +1117,18 @@ fn negative_twin_call_inside_loop_refuses_fusion() {
             .unwrap();
         function.blocks[body_index].operations.insert(
             0,
-            AbstractOperation::Call {
+            AbstractOperation::CallStructural {
                 psi_operation: op_id(99),
                 suspension_crossing: None,
-                result: val(99),
-                scalar_type: u64_ty(),
-                callee: MachineId::new(2).unwrap(),
+                callee: AbstractCallTarget::Machine(MachineId::new(2).unwrap()),
+                opening: None,
                 arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                claim_transfers: Vec::new(),
+                result: AbstractStructuralCallResult::Scalar(AbstractResult {
+                    value: val(99),
+                    scalar_type: u64_ty(),
+                }),
                 requirement_obligations: Vec::new(),
                 crash_continuations: Vec::new(),
             },

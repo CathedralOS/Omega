@@ -125,12 +125,6 @@ impl VerifiedPsiOptimizationInput {
                     let mut demand = FunctionDemand::new(function, &type_index);
                     for operation in function.operations() {
                         demand.observe(operation, &type_index);
-                        // A BorrowAt address can be returned through an arbitrary
-                        // chain of scalar calls, including calls with no views.
-                        if let AbstractOperation::Call { callee, .. } = operation {
-                            local_call_edges.push(*callee);
-                            continue;
-                        }
                         if matches!(
                             operation,
                             AbstractOperation::Jump { .. }
@@ -196,6 +190,7 @@ impl VerifiedPsiOptimizationInput {
                             ..
                         } = operation
                         {
+                            // BorrowAt addresses can flow through scalar calls with no views.
                             match callee.machine() {
                                 Some(callee_machine) => local_call_edges.push(callee_machine),
                                 None => reaches_opaque = true,
@@ -611,12 +606,17 @@ fn borrow_at_scope_preserves_full_graph_origins_and_fails_closed_on_opaque_calls
             1,
             AbstractFunctionResult::Unit,
             vec![
-                AbstractOperation::Call {
+                AbstractOperation::CallStructural {
                     psi_operation: OperationId::new(1).unwrap(),
                     suspension_crossing: None,
-                    result: value(2),
-                    scalar_type: address,
-                    callee: machine(2),
+                    result: AbstractStructuralCallResult::Scalar(AbstractResult {
+                        value: value(2),
+                        scalar_type: address,
+                    }),
+                    callee: machine(2).into(),
+                    opening: None,
+                    structural_arguments: Vec::new(),
+                    claim_transfers: Vec::new(),
                     arguments: vec![value(1)],
                     requirement_obligations: Vec::new(),
                     crash_continuations: Vec::new(),

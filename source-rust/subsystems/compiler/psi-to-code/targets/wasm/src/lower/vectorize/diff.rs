@@ -104,7 +104,6 @@ fn boolean_constant(operations: &[Operation], id: ValueId) -> Option<bool> {
         | Operation::BoundaryCall { .. }
         | Operation::PortWrite { .. }
         | Operation::RegisterAccess { .. }
-        | Operation::Call { .. }
         | Operation::IntegerConstant { .. }
         | Operation::IeeeFloatConstant { .. }
         | Operation::FloatResultPolicy { .. }
@@ -279,7 +278,6 @@ fn resolve_comparison(operations: &[Operation], condition: ValueId) -> Option<(u
             | Operation::BoundaryCall { .. }
             | Operation::PortWrite { .. }
             | Operation::RegisterAccess { .. }
-            | Operation::Call { .. }
             | Operation::IntegerConstant { .. }
             | Operation::IeeeFloatConstant { .. }
             | Operation::FloatResultPolicy { .. }
@@ -539,7 +537,6 @@ pub(super) fn match_diamond<'a>(
         | Operation::BoundaryCall { .. }
         | Operation::PortWrite { .. }
         | Operation::RegisterAccess { .. }
-        | Operation::Call { .. }
         | Operation::IntegerConstant { .. }
         | Operation::IeeeFloatConstant { .. }
         | Operation::FloatResultPolicy { .. }

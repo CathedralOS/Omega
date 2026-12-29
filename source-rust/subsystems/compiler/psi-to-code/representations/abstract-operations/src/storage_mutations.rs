@@ -157,7 +157,6 @@ impl AbstractOperation {
             | Self::BoundaryCall { .. }
             | Self::PortWrite { .. }
             | Self::RegisterAccess { .. }
-            | Self::Call { .. }
             | Self::IntegerConstant { .. }
             | Self::IeeeFloatConstant { .. }
             | Self::FloatResultPolicy { .. }

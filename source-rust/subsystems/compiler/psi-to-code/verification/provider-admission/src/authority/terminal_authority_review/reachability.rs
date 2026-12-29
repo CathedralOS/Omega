@@ -418,7 +418,6 @@ impl<'a> AuthorityGraph<'a> {
                         | AbstractOperation::CallStructural { .. }
                         | AbstractOperation::PortWrite { .. }
                         | AbstractOperation::RegisterAccess { .. }
-                        | AbstractOperation::Call { .. }
                         | AbstractOperation::IntegerConstant { .. }
                         | AbstractOperation::IeeeFloatConstant { .. }
                         | AbstractOperation::FloatResultPolicy { .. }

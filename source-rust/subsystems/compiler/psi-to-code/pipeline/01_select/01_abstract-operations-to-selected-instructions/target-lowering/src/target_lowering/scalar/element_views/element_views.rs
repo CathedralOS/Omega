@@ -682,7 +682,6 @@ pub(crate) fn resolve_element_view(
             | AbstractOperation::BoundaryCall { .. }
             | AbstractOperation::PortWrite { .. }
             | AbstractOperation::RegisterAccess { .. }
-            | AbstractOperation::Call { .. }
             | AbstractOperation::IntegerConstant { .. }
             | AbstractOperation::IeeeFloatConstant { .. }
             | AbstractOperation::FloatResultPolicy { .. }

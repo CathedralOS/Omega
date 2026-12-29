@@ -110,7 +110,6 @@ pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalA
         | AbstractOperation::MergeActivationClaim { .. }
         | AbstractOperation::ReleaseActivationClaim { .. } => PhysicalAuthorityUse::None,
         AbstractOperation::CallStructural { .. }
-        | AbstractOperation::Call { .. }
         | AbstractOperation::InvokeNoNormal { .. }
         | AbstractOperation::BoundaryCall { .. }
         | AbstractOperation::ExternalCompletion { .. } => PhysicalAuthorityUse::None,

@@ -333,11 +333,6 @@ pub(super) fn defined_scalar_value_and_type(
         AbstractOperation::RegisterAccess { result, .. } => {
             result.map(|scalar| (scalar.value, scalar.scalar_type))
         }
-        AbstractOperation::Call {
-            result,
-            scalar_type,
-            ..
-        } => Some((*result, *scalar_type)),
         AbstractOperation::CallStructural { result, .. } => match result {
             AbstractStructuralCallResult::Scalar(scalar) => {
                 Some((scalar.value, scalar.scalar_type))
@@ -586,8 +581,7 @@ pub(super) fn visit_used_scalar_values(
             | RegisterAccessEvent::CpuFeatureProbe(_)
             | RegisterAccessEvent::TimeStampCounterRead => {}
         },
-        AbstractOperation::Call { arguments, .. }
-        | AbstractOperation::CallStructural { arguments, .. }
+        AbstractOperation::CallStructural { arguments, .. }
         | AbstractOperation::BoundaryCall { arguments, .. }
         | AbstractOperation::InvokeNoNormal { arguments, .. }
         | AbstractOperation::ExternalCompletion { arguments, .. } => {
@@ -963,11 +957,6 @@ pub(super) fn substitute_op(
             sub_arg(first_operand, place_map);
             sub_arg(second_operand, place_map);
             sub_arg(third_operand, place_map);
-        }
-        AbstractOperation::Call { arguments, .. } => {
-            for argument in arguments {
-                sub_val(argument, val_map);
-            }
         }
         AbstractOperation::CallStructural {
             callee,
