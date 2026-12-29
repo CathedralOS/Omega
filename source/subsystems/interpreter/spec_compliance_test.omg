@@ -18,6 +18,8 @@ use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
 use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/codecs/sections/structure/structural_domain_catalog.omg as domain_cat;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_declaration_encoding}/declarations/crash_routes.omg as crash_wire;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -2813,4 +2815,705 @@ public machine test_process_arguments_boundaries(
 
     |storage|::clear_guest_arguments(@mutable bufs.vm);
     |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+}
+
+// ============================================================================
+// 11. WC-I4a: Live EstablishAccessReference (120) and TransformContent (125)
+//     positive + fail-closed negative twins
+// ============================================================================
+
+machine write_i4a_empty_record_type(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    writer: @mutable |wire|::WireWriter,
+    row_index: u64,
+    type_id: u64,
+    multiplicity: u8
+)
+    crashes? Trap
+{
+    let shape_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 0u32);
+    let shape_end: u64 = writer.offset;
+    let types: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    match row_index < types.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            types[row_index] = |storage|::CatalogStructuralRow { .. };
+            types[row_index].header.type_id = type_id;
+            types[row_index].header.multiplicity = multiplicity;
+            types[row_index].header.no_code_affine_cleanup = true;
+            types[row_index].header.descriptor_cleanup = true;
+            types[row_index].header.shape.shape_tag = |structural_type_wire|::TAG_RECORD_PACKED;
+            types[row_index].header.shape.offset = shape_offset;
+            types[row_index].end = shape_end;
+            types[row_index].start = shape_offset;
+        }
+    };
+}
+
+machine write_i4a_opaque_type(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    row_index: u64,
+    type_id: u64,
+    multiplicity: u8
+)
+    crashes? Trap
+{
+    let types: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    match row_index < types.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            types[row_index] = |storage|::CatalogStructuralRow { .. };
+            types[row_index].header.type_id = type_id;
+            types[row_index].header.multiplicity = multiplicity;
+            types[row_index].header.no_code_affine_cleanup = true;
+            types[row_index].header.descriptor_cleanup = true;
+            types[row_index].header.shape.shape_tag = |structural_type_wire|::TAG_OPAQUE;
+        }
+    };
+}
+
+machine write_i4a_content_domain(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    writer: @mutable |wire|::WireWriter,
+    row_index: u64,
+    domain_id: u64,
+    carrier_type: u64,
+    content_domain_id: u64,
+    fingerprint: u64,
+    algebra_kind: u8,
+    algebra_byte: u8
+)
+    crashes? Trap
+{
+    expect_true(row_index < bufs.tables.structural_domains.length);
+    let start_offset: u64 = writer.offset;
+    _ = |wire|::write_id(writer, @mutable bufs.semantic[..], domain_id);
+    _ = |wire|::write_id(writer, @mutable bufs.semantic[..], domain_id);
+    _ = |wire|::write_bool(writer, @mutable bufs.semantic[..], false);
+    _ = |wire|::write_bool(writer, @mutable bufs.semantic[..], false);
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_id(writer, @mutable bufs.semantic[..], carrier_type);
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_bool(writer, @mutable bufs.semantic[..], false);
+    _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |domain_cat|::BYTE_PREDICATE_NONE);
+    _ = |wire|::write_bool(writer, @mutable bufs.semantic[..], true);
+    _ = |wire|::write_id(writer, @mutable bufs.semantic[..], content_domain_id);
+    _ = |wire|::write_u64(writer, @mutable bufs.semantic[..], fingerprint);
+    _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], algebra_kind);
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], algebra_byte);
+    _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |domain_cat|::CONTENT_EXPRESSION_INTERVAL_SET);
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_bool(writer, @mutable bufs.semantic[..], false);
+    _ = |wire|::write_bool(writer, @mutable bufs.semantic[..], false);
+    match row_index < bufs.tables.structural_domains.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            bufs.tables.structural_domains[row_index] = |domain_cat|::StructuralDomainRow {
+                start: start_offset,
+                end: writer.offset,
+                id: domain_id,
+                semantic_domain: domain_id,
+                identity: 1u32,
+                carrier: carrier_type,
+                subject_identity: 1u32,
+                has_content_projection: true,
+                ..
+            };
+        }
+    };
+}
+
+machine write_i4a_struct_result(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    operation_id: u64,
+    place_id: u64,
+    type_id: u64,
+    multiplicity: u8,
+    qual_domain_id: u64,
+    claim_id: u64
+) {
+    _ = |wire|::write_id(writer, buffer, operation_id);
+    _ = |wire|::write_bool(writer, buffer, false);
+    _ = |wire|::write_optional_id(writer, buffer, false, 0u64);
+    _ = |wire|::write_u8(writer, buffer, 2u8);
+    _ = |wire|::write_id(writer, buffer, place_id);
+    _ = |wire|::write_id(writer, buffer, type_id);
+    _ = |wire|::write_u8(writer, buffer, multiplicity);
+    match qual_domain_id != 0u64 {
+        true -> {
+            _ = |wire|::write_u32(writer, buffer, 1u32);
+            _ = |wire|::write_id(writer, buffer, qual_domain_id);
+        },
+        false -> {
+            _ = |wire|::write_u32(writer, buffer, 0u32);
+        }
+    };
+    _ = |wire|::write_u32(writer, buffer, 0u32);
+    _ = |wire|::write_u32(writer, buffer, 0u32);
+    _ = |wire|::write_u32(writer, buffer, 0u32);
+    match claim_id != 0u64 {
+        true -> {
+            _ = |wire|::write_u32(writer, buffer, 1u32);
+            _ = |wire|::write_id(writer, buffer, claim_id);
+            _ = |wire|::write_u32(writer, buffer, 0u32);
+        },
+        false -> {
+            _ = |wire|::write_u32(writer, buffer, 0u32);
+        }
+    };
+}
+
+machine write_i4a_proj_fields(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    content_domain_id: u64,
+    fingerprint: u64,
+    version: u8,
+    root_place: u64
+) {
+    _ = |wire|::write_id(writer, buffer, content_domain_id);
+    _ = |wire|::write_u64(writer, buffer, fingerprint);
+    _ = |wire|::write_u8(writer, buffer, version);
+    _ = |wire|::write_id(writer, buffer, root_place);
+    _ = |wire|::write_u32(writer, buffer, 0u32);
+}
+
+data I4aAccessSpec [copy] {
+    backing_is_record: bool8;
+    decompose_before: bool8;
+    release_after: bool8;
+    double_release_after: bool8;
+    duplicate_result_place: bool8;
+    backing_is_carrier: bool8;
+    source_access: u8;
+    result_access: u8;
+    resident_flag: u8;
+    plan_count: u64;
+    plan_schema: u64;
+    trailing_byte: bool8;
+}
+
+machine run_i4a_access_reference_case(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    spec: I4aAccessSpec
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    match spec.backing_is_record {
+        true -> write_i4a_empty_record_type(bufs, @mutable writer, 0u64, 10u64, |tags|::MULTIPLICITY_AFFINE),
+        false -> write_i4a_opaque_type(bufs, 0u64, 10u64, |tags|::MULTIPLICITY_AFFINE)
+    };
+    write_ref_type(bufs, 1u64, 20u64, 30u64, spec.result_access);
+
+    let extra_plan: u64 = match spec.backing_is_carrier {
+        true -> 1u64,
+        false -> 0u64
+    };
+    bufs.tables.access_view_plans[0u64] = |access_calling|::AccessViewPlanRow { carrier: 30u64, schema: spec.plan_schema, .. };
+    bufs.tables.access_view_plans[1u64] = match spec.backing_is_carrier {
+        true -> |access_calling|::AccessViewPlanRow { carrier: 10u64, schema: 99u64, .. },
+        false -> |access_calling|::AccessViewPlanRow { carrier: 30u64, schema: spec.plan_schema, .. }
+    };
+
+    let op_count: u32 = 2u32 + match spec.decompose_before {
+        true -> 1u32,
+        false -> 0u32
+    } + match spec.duplicate_result_place {
+        true -> 1u32,
+        false -> 0u32
+    } + match spec.release_after {
+        true -> 1u32,
+        false -> 0u32
+    } + match spec.double_release_after {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, op_count);
+    // Op 1: EstablishStructuralLocal -> place 1 (type 10)
+    write_op_struct(@mutable writer, @mutable bufs.semantic[..], 100u64, 1u64, 10u64, |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 103u8);
+    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    // Optional: occupy place 2 before op 120
+    match spec.duplicate_result_place {
+        true -> {
+            write_op_struct(@mutable writer, @mutable bufs.semantic[..], 101u64, 2u64, 10u64, |tags|::MULTIPLICITY_AFFINE);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 103u8);
+            write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+        },
+        false -> {}
+    };
+    // Optional: decompose place 1 before op 120
+    match spec.decompose_before {
+        true -> {
+            write_op_unit(@mutable writer, @mutable bufs.semantic[..], 102u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 140u8);
+            write_whole_arg(@mutable writer, @mutable bufs.semantic[..], 1u64, |tags|::ACCESS_OWNED);
+            write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+        },
+        false -> {}
+    };
+    // Op 120: EstablishAccessReference -> place 2 (type 20)
+    write_op_struct(@mutable writer, @mutable bufs.semantic[..], 103u64, 2u64, 20u64, |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 120u8);
+    write_whole_arg(@mutable writer, @mutable bufs.semantic[..], 1u64, spec.source_access);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], spec.resident_flag);
+    match spec.resident_flag == 1u8 {
+        true -> {
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3u64);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 4u64);
+        },
+        false -> {}
+    };
+    match spec.trailing_byte {
+        true -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 171u8);
+        },
+        false -> {}
+    };
+    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    // Optional: ReleaseReference(70) on place 2 (and optional double-release to prove retirement)
+    match spec.release_after {
+        true -> {
+            write_op_unit(@mutable writer, @mutable bufs.semantic[..], 104u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 70u8);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+            write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+        },
+        false -> {}
+    };
+    match spec.double_release_after {
+        true -> {
+            write_op_unit(@mutable writer, @mutable bufs.semantic[..], 105u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 70u8);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+            write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+        },
+        false -> {}
+    };
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 990u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    mutable summary: |module_inspection|::ModuleSummary = make_summary(1u64, 0u64, 2u64);
+    summary.counts.access_view_plan_count = spec.plan_count +| extra_plan;
+    let length: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match length <= 4096u64 {
+        false -> |engine|::RunEvent::Malformed { code: 255u8 },
+        true -> {
+            let init_status: u8 = |engine|::init(@bufs.semantic[0u64..length], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm);
+            match init_status == |engine|::INIT_OK {
+                false -> |engine|::RunEvent::Malformed { code: init_status },
+                true -> step_loop(@bufs.semantic[0u64..length], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
+            }
+        }
+    };
+    bufs.tables.access_view_plans[0u64] = |access_calling|::AccessViewPlanRow { .. };
+    bufs.tables.access_view_plans[1u64] = |access_calling|::AccessViewPlanRow { .. };
+    outcome
+}
+
+data I4aTransformSpec [copy] {
+    parent_count: u32;
+    second_parent_place: u64;
+    first_parent_place: u64;
+    parent_access: u8;
+    include_domain: bool8;
+    domain_fingerprint: u64;
+    custody_tag: u8;
+    input_version: u8;
+    input_count: u32;
+    output_root: u64;
+    input_claim: u64;
+    output_claim: u64;
+    result_claim: u64;
+    result_qual: u64;
+    mismatch_left_term: bool8;
+    cover_second_parent: bool8;
+    trailing_byte: bool8;
+    post_op_mode: u8;
+}
+
+machine run_i4a_transform_content_case(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    spec: I4aTransformSpec
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_i4a_empty_record_type(bufs, @mutable writer, 0u64, 10u64, |tags|::MULTIPLICITY_AFFINE);
+    match spec.include_domain {
+        true -> write_i4a_content_domain(bufs, @mutable writer, 0u64, 50u64, 10u64, 1u64, spec.domain_fingerprint, 1u8, 97u8),
+        false -> {}
+    };
+
+    let establish_count: u32 = match spec.parent_count >= 2u32 {
+        true -> 3u32,
+        false -> 2u32
+    };
+    let result_place: u64 = match spec.parent_count >= 2u32 {
+        true -> 4u64,
+        false -> 3u64
+    };
+    let extra_post_op: u32 = match spec.post_op_mode != 0u8 {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, establish_count + 1u32 + extra_post_op);
+    // Place 1: source; Place 2: parent 1; optional Place 3: parent 2
+    write_op_struct(@mutable writer, @mutable bufs.semantic[..], 100u64, 1u64, 10u64, |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 103u8);
+    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_struct(@mutable writer, @mutable bufs.semantic[..], 101u64, 2u64, 10u64, |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 103u8);
+    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    match spec.parent_count >= 2u32 {
+        true -> {
+            write_op_struct(@mutable writer, @mutable bufs.semantic[..], 102u64, 3u64, 10u64, |tags|::MULTIPLICITY_AFFINE);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 103u8);
+            write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+        },
+        false -> {}
+    };
+
+    write_i4a_struct_result(
+        @mutable writer,
+        @mutable bufs.semantic[..],
+        105u64,
+        result_place,
+        10u64,
+        |tags|::MULTIPLICITY_AFFINE,
+        spec.result_qual,
+        spec.result_claim
+    );
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 125u8);
+    // 1 source (place 1)
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_whole_arg(@mutable writer, @mutable bufs.semantic[..], 1u64, |tags|::ACCESS_OWNED);
+    // parents
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], spec.parent_count);
+    match spec.parent_count >= 1u32 {
+        true -> write_whole_arg(@mutable writer, @mutable bufs.semantic[..], spec.first_parent_place, spec.parent_access),
+        false -> {}
+    };
+    match spec.parent_count >= 2u32 {
+        true -> write_whole_arg(@mutable writer, @mutable bufs.semantic[..], spec.second_parent_place, spec.parent_access),
+        false -> {}
+    };
+    // 1 derivation
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 97u8);
+    // left term
+    let left_fp: u64 = match spec.mismatch_left_term {
+        true -> 999u64,
+        false -> 2u64
+    };
+    match spec.cover_second_parent && spec.parent_count >= 2u32 {
+        true -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 2u8);
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+            write_i4a_proj_fields(@mutable writer, @mutable bufs.semantic[..], 1u64, left_fp, 1u8, spec.first_parent_place);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+            write_i4a_proj_fields(@mutable writer, @mutable bufs.semantic[..], 1u64, left_fp, 1u8, spec.second_parent_place);
+        },
+        false -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+            write_i4a_proj_fields(@mutable writer, @mutable bufs.semantic[..], 1u64, left_fp, 1u8, spec.first_parent_place);
+        }
+    };
+    // right term
+    let effective_output_root: u64 = match spec.output_root == 0u64 {
+        true -> result_place,
+        false -> spec.output_root
+    };
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+    write_i4a_proj_fields(@mutable writer, @mutable bufs.semantic[..], 1u64, 2u64, 1u8, effective_output_root);
+    // roots=0, lineage=0
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    // inputs
+    match spec.cover_second_parent && spec.parent_count >= 2u32 {
+        true -> {
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], spec.input_claim);
+            write_i4a_proj_fields(@mutable writer, @mutable bufs.semantic[..], 1u64, 2u64, spec.input_version, spec.first_parent_place);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], spec.input_claim +| 1u64);
+            write_i4a_proj_fields(@mutable writer, @mutable bufs.semantic[..], 1u64, 2u64, spec.input_version, spec.second_parent_place);
+        },
+        false -> {
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], spec.input_count);
+            match spec.input_count >= 1u32 {
+                true -> {
+                    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], spec.input_claim);
+                    write_i4a_proj_fields(@mutable writer, @mutable bufs.semantic[..], 1u64, 2u64, spec.input_version, spec.first_parent_place);
+                },
+                false -> {}
+            };
+        }
+    };
+    // outputs
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], spec.output_claim);
+    write_i4a_proj_fields(@mutable writer, @mutable bufs.semantic[..], 1u64, 2u64, 1u8, effective_output_root);
+    // custody
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], spec.custody_tag);
+    match spec.custody_tag == 1u8 {
+        true -> {
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+        },
+        false -> {}
+    };
+    match spec.trailing_byte {
+        true -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 171u8);
+        },
+        false -> {}
+    };
+    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    // post_op_mode: 1 = MoveStructuralValue(result_place -> place 5) proves result is live owned;
+    //               2 = ReleaseReference(70) on retired parent place 2 proves parent was retired.
+    match spec.post_op_mode {
+        1u8 -> {
+            write_op_struct(@mutable writer, @mutable bufs.semantic[..], 106u64, 5u64, 10u64, |tags|::MULTIPLICITY_AFFINE);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 124u8);
+            write_whole_arg(@mutable writer, @mutable bufs.semantic[..], result_place, |tags|::ACCESS_OWNED);
+            write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+        },
+        2u8 -> {
+            write_op_unit(@mutable writer, @mutable bufs.semantic[..], 106u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 70u8);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+            write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+        },
+        _ -> {}
+    };
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 990u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    mutable summary: |module_inspection|::ModuleSummary = make_summary(1u64, 0u64, 1u64);
+    summary.counts.structural_domain_count = match spec.include_domain {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let length: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match length <= 4096u64 {
+        false -> |engine|::RunEvent::Malformed { code: 255u8 },
+        true -> {
+            let init_status: u8 = |engine|::init(@bufs.semantic[0u64..length], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm);
+            match init_status == |engine|::INIT_OK {
+                false -> |engine|::RunEvent::Malformed { code: init_status },
+                true -> step_loop(@bufs.semantic[0u64..length], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
+            }
+        }
+    };
+    bufs.tables.structural_domains[0u64] = |domain_cat|::StructuralDomainRow { .. };
+    outcome
+}
+
+public machine test_wc_i4a_access_reference_and_transform_content(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies SpecComplianceTests::run
+    terminates?
+    crashes? Trap
+{
+    // --- Opcode 120: EstablishAccessReference ---
+    let base_access: I4aAccessSpec = I4aAccessSpec {
+        backing_is_record: true,
+        source_access: |tags|::ACCESS_SHARED_BORROW,
+        result_access: |tags|::ACCESS_SHARED_BORROW,
+        plan_count: 1u64,
+        plan_schema: 10u64,
+        ..
+    };
+
+    // Positive 1: SharedBorrow -> SharedBorrow establishes live reference and releases cleanly via op 70.
+    mutable access_spec: I4aAccessSpec = base_access;
+    access_spec.release_after = true;
+    expect_true(run_i4a_access_reference_case(bufs, access_spec) in |engine|::RunEvent::CompleteUnit);
+
+    // Positive 2: MutableBorrow -> SharedBorrow narrowing establishes live reference.
+    access_spec = base_access;
+    access_spec.source_access = |tags|::ACCESS_MUTABLE_BORROW;
+    access_spec.release_after = true;
+    expect_true(run_i4a_access_reference_case(bufs, access_spec) in |engine|::RunEvent::CompleteUnit);
+
+    // Positive 3: MutableBorrow -> MutableBorrow establishes live mutable reference.
+    access_spec = base_access;
+    access_spec.source_access = |tags|::ACCESS_MUTABLE_BORROW;
+    access_spec.result_access = |tags|::ACCESS_MUTABLE_BORROW;
+    access_spec.release_after = true;
+    expect_true(run_i4a_access_reference_case(bufs, access_spec) in |engine|::RunEvent::CompleteUnit);
+
+    // Fail-closed negative twins for opcode 120:
+    // Negative 1: resident_flag == 1 rejects Malformed (no live original resident claim).
+    access_spec = base_access;
+    access_spec.resident_flag = 1u8;
+    expect_true(run_i4a_access_reference_case(bufs, access_spec) in |engine|::RunEvent::Malformed);
+    // Negative 2: SharedBorrow -> MutableBorrow access widening rejects Malformed.
+    access_spec = base_access;
+    access_spec.result_access = |tags|::ACCESS_MUTABLE_BORROW;
+    expect_true(run_i4a_access_reference_case(bufs, access_spec) in |engine|::RunEvent::Malformed);
+    // Negative 3: Non-record backing (TAG_OPAQUE) rejects Malformed.
+    access_spec = base_access;
+    access_spec.backing_is_record = false;
+    expect_true(run_i4a_access_reference_case(bufs, access_spec) in |engine|::RunEvent::Malformed);
+    // Negative 4: Backing schema is itself an access carrier rejects Malformed.
+    access_spec = base_access;
+    access_spec.backing_is_carrier = true;
+    expect_true(run_i4a_access_reference_case(bufs, access_spec) in |engine|::RunEvent::Malformed);
+    // Negative 5: Decomposed backing rejects Malformed.
+    access_spec = base_access;
+    access_spec.decompose_before = true;
+    expect_true(run_i4a_access_reference_case(bufs, access_spec) in |engine|::RunEvent::Malformed);
+    // Negative 6: Duplicate live result place rejects Malformed.
+    access_spec = base_access;
+    access_spec.duplicate_result_place = true;
+    expect_true(run_i4a_access_reference_case(bufs, access_spec) in |engine|::RunEvent::Malformed);
+    // Negative 7: Missing / ambiguous / mismatched plan rejects Malformed.
+    access_spec = base_access;
+    access_spec.plan_count = 0u64;
+    expect_true(run_i4a_access_reference_case(bufs, access_spec) in |engine|::RunEvent::Malformed);
+    access_spec = base_access;
+    access_spec.plan_count = 2u64;
+    expect_true(run_i4a_access_reference_case(bufs, access_spec) in |engine|::RunEvent::Malformed);
+    access_spec = base_access;
+    access_spec.plan_schema = 99u64;
+    expect_true(run_i4a_access_reference_case(bufs, access_spec) in |engine|::RunEvent::Malformed);
+    // Negative 8: Trailing byte rejects Malformed.
+    access_spec = base_access;
+    access_spec.trailing_byte = true;
+    expect_true(run_i4a_access_reference_case(bufs, access_spec) in |engine|::RunEvent::Malformed);
+    // Negative 9: Double ReleaseReference after op 120 rejects Malformed (proving single live binding).
+    access_spec = base_access;
+    access_spec.release_after = true;
+    access_spec.double_release_after = true;
+    expect_true(run_i4a_access_reference_case(bufs, access_spec) in |engine|::RunEvent::Malformed);
+
+    // --- Opcode 125: TransformContent ---
+    let base_transform: I4aTransformSpec = I4aTransformSpec {
+        parent_count: 1u32,
+        first_parent_place: 2u64,
+        second_parent_place: 3u64,
+        parent_access: |tags|::ACCESS_OWNED,
+        include_domain: true,
+        domain_fingerprint: 2u64,
+        custody_tag: 0u8,
+        input_version: 1u8,
+        input_count: 1u32,
+        output_root: 0u64,
+        input_claim: 11u64,
+        output_claim: 22u64,
+        result_claim: 22u64,
+        result_qual: 50u64,
+        mismatch_left_term: false,
+        cover_second_parent: false,
+        trailing_byte: false,
+        post_op_mode: 0u8
+    };
+
+    // Positive 1: 1 owned parent + 1 Derived derivation retires parent and moves live owned source to result place 3.
+    mutable transform_spec: I4aTransformSpec = base_transform;
+    transform_spec.post_op_mode = 1u8;
+    expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::CompleteUnit);
+
+    // Positive 2: 2 owned parents + ContentTerm::Separate (tag 2) retires both parents.
+    transform_spec = base_transform;
+    transform_spec.parent_count = 2u32;
+    transform_spec.cover_second_parent = true;
+    transform_spec.post_op_mode = 1u8;
+    expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::CompleteUnit);
+
+    // Positive 3: BoundaryBody custody (tag 1) with empty requirements/transports completes cleanly.
+    transform_spec = base_transform;
+    transform_spec.custody_tag = 1u8;
+    transform_spec.result_qual = 0u64;
+    transform_spec.post_op_mode = 1u8;
+    expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::CompleteUnit);
+
+    // Fail-closed negative twins for opcode 125:
+    // Negative 0: Reusing retired parent place 2 after TransformContent rejects Malformed.
+    transform_spec = base_transform;
+    transform_spec.post_op_mode = 2u8;
+    expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::Malformed);
+    // Negative 1: Parent aliases source place (1 == 1) rejects Malformed.
+    transform_spec = base_transform;
+    transform_spec.first_parent_place = 1u64;
+    expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::Malformed);
+    // Negative 2: Duplicate parent (2, 2) rejects Malformed.
+    transform_spec = base_transform;
+    transform_spec.parent_count = 2u32;
+    transform_spec.second_parent_place = 2u64;
+    transform_spec.cover_second_parent = true;
+    expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::Malformed);
+    // Negative 3: Orphan uncovered second parent rejects Malformed.
+    transform_spec = base_transform;
+    transform_spec.parent_count = 2u32;
+    transform_spec.cover_second_parent = false;
+    expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::Malformed);
+    // Negative 4: Empty derivation inputs rejects Malformed.
+    transform_spec = base_transform;
+    transform_spec.input_count = 0u32;
+    expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::Malformed);
+    // Negative 5: Non-Current input version (Entry = 2) rejects Malformed.
+    transform_spec = base_transform;
+    transform_spec.input_version = 2u8;
+    expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::Malformed);
+    // Negative 6: Conservation equation mismatch (left term != input projection) rejects Malformed.
+    transform_spec = base_transform;
+    transform_spec.mismatch_left_term = true;
+    expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::Malformed);
+    // Negative 7: Output targeting wrong root place rejects Malformed.
+    transform_spec = base_transform;
+    transform_spec.output_root = 2u64;
+    expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::Malformed);
+    // Negative 8: Input/output claim collision (11 == 11) rejects Malformed.
+    transform_spec = base_transform;
+    transform_spec.output_claim = 11u64;
+    transform_spec.result_claim = 11u64;
+    expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::Malformed);
+    // Negative 9: Output claim absent from result claims rejects Malformed.
+    transform_spec = base_transform;
+    transform_spec.result_claim = 0u64;
+    expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::Malformed);
+    // Negative 10: Missing content-projection domain owner rejects Malformed.
+    transform_spec = base_transform;
+    transform_spec.include_domain = false;
+    expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::Malformed);
+    // Negative 11: Mismatched domain projection fingerprint rejects Malformed.
+    transform_spec = base_transform;
+    transform_spec.domain_fingerprint = 777u64;
+    expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::Malformed);
+    // Negative 12: Derived output domain absent from result qualifications rejects Malformed.
+    transform_spec = base_transform;
+    transform_spec.result_qual = 0u64;
+    expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::Malformed);
+    // Negative 13: Trailing byte after derivation rejects Malformed.
+    transform_spec = base_transform;
+    transform_spec.trailing_byte = true;
+    expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::Malformed);
 }

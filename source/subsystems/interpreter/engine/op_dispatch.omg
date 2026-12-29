@@ -1227,7 +1227,7 @@ machine exec_op_payload(
         130u8 -> |claim_ops|::exec_merge_activation_claim(reader, semantic, structural_types, interpreter, site),
         // 120: EstablishAccessReference, 125: TransformContent, 145: BorrowAt, 158: BorrowAt (bounded slice)
         120u8 -> |content_ops|::exec_establish_access_reference(reader, semantic, summary, tables, structural_types, interpreter, site),
-        125u8 -> |content_ops|::exec_transform_content(reader, semantic, structural_types, interpreter, site),
+        125u8 -> |content_ops|::exec_transform_content(reader, semantic, summary, tables, structural_types, interpreter, site),
         145u8 -> |content_ops|::exec_borrow_at(reader, semantic, structural_types, interpreter, site),
         158u8 -> |content_ops|::exec_borrow_at_bounded_slice(reader, semantic, structural_types, interpreter, site),
         // 154: FxState

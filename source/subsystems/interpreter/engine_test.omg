@@ -30,6 +30,7 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/codecs/sections/structure/structural_domain_catalog.omg as domain_cat;
 use {psi_wire_call_operations}/call_operations.omg as call_wire;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
@@ -965,6 +966,7 @@ data FixtureRunOptions [copy] {
     boundary_count: u64;
     identity_count: u64;
     structural_type_count: u64;
+    structural_domain_count: u64;
     access_plan_count: u64;
     machine_count: u64;
     allow_init_malformed: bool8;
@@ -2232,6 +2234,7 @@ machine run_fixture_module(
     summary.counts.machine_count = options.machine_count;
     summary.counts.structural_type_count = options.structural_type_count;
     summary.counts.access_view_plan_count = options.access_plan_count;
+    summary.counts.structural_domain_count = options.structural_domain_count;
     let init_status: u8 = |engine|::init(@bufs.semantic[0u64..semantic_length], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm);
     let outcome: |engine|::RunEvent = match init_status == |engine|::INIT_OK {
         true -> {
@@ -10283,26 +10286,127 @@ machine write_ref_type_row(
     write_structural_catalog_row(bufs, row_index, row);
 }
 
+machine write_content_domain_row(
+    case_bufs: @mutable EngineTestBufs,
+    writer: @mutable |wire|::WireWriter,
+    row_index: u64,
+    domain_id: u64,
+    carrier_type: u64,
+    content_domain_id: u64,
+    fingerprint: u64
+)
+    crashes? Trap
+{
+    require_ok(row_index < case_bufs.tables.structural_domains.length);
+    let start_offset: u64 = writer.offset;
+    _ = |wire|::write_id(writer, @mutable case_bufs.semantic[..], domain_id);
+    _ = |wire|::write_id(writer, @mutable case_bufs.semantic[..], domain_id);
+    _ = |wire|::write_bool(writer, @mutable case_bufs.semantic[..], false);
+    _ = |wire|::write_bool(writer, @mutable case_bufs.semantic[..], false);
+    _ = |wire|::write_u32(writer, @mutable case_bufs.semantic[..], 1u32);
+    _ = |wire|::write_id(writer, @mutable case_bufs.semantic[..], carrier_type);
+    _ = |wire|::write_u32(writer, @mutable case_bufs.semantic[..], 1u32);
+    _ = |wire|::write_bool(writer, @mutable case_bufs.semantic[..], false);
+    _ = |wire|::write_u8(writer, @mutable case_bufs.semantic[..], |domain_cat|::BYTE_PREDICATE_NONE);
+    _ = |wire|::write_bool(writer, @mutable case_bufs.semantic[..], true);
+    _ = |wire|::write_id(writer, @mutable case_bufs.semantic[..], content_domain_id);
+    _ = |wire|::write_u64(writer, @mutable case_bufs.semantic[..], fingerprint);
+    _ = |wire|::write_u8(writer, @mutable case_bufs.semantic[..], |domain_cat|::CONTENT_ALGEBRA_INTERVAL_SET);
+    write_u32_u8(writer, @mutable case_bufs.semantic[..], 1u32, 97u8);
+    _ = |wire|::write_u8(writer, @mutable case_bufs.semantic[..], |domain_cat|::CONTENT_EXPRESSION_INTERVAL_SET);
+    _ = |wire|::write_u32(writer, @mutable case_bufs.semantic[..], 0u32);
+    _ = |wire|::write_bool(writer, @mutable case_bufs.semantic[..], false);
+    _ = |wire|::write_bool(writer, @mutable case_bufs.semantic[..], false);
+    case_bufs.tables.structural_domains[row_index] = |domain_cat|::StructuralDomainRow {
+        start: start_offset,
+        end: writer.offset,
+        id: domain_id,
+        semantic_domain: domain_id,
+        identity: 1u32,
+        carrier: carrier_type,
+        subject_identity: 1u32,
+        has_content_projection: true,
+        ..
+    };
+}
+
+machine write_structural_result_with_qual_and_claim(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    operation_id: u64,
+    place_id: u64,
+    type_id: u64,
+    multiplicity: u8,
+    qual_domain_id: u64,
+    claim_id: u64
+) {
+    _ = |wire|::write_id(writer, bytes, operation_id);
+    _ = |wire|::write_bool(writer, bytes, false);
+    _ = |wire|::write_optional_id(writer, bytes, false, 0u64);
+    _ = |wire|::write_u8(writer, bytes, 2u8);
+    _ = |wire|::write_id(writer, bytes, place_id);
+    _ = |wire|::write_id(writer, bytes, type_id);
+    _ = |wire|::write_u8(writer, bytes, multiplicity);
+    match qual_domain_id != 0u64 {
+        true -> {
+            _ = |wire|::write_u32(writer, bytes, 1u32);
+            _ = |wire|::write_id(writer, bytes, qual_domain_id);
+        },
+        false -> {
+            _ = |wire|::write_u32(writer, bytes, 0u32);
+        }
+    };
+    write_zero_u32s(writer, bytes, 3u64);
+    match claim_id != 0u64 {
+        true -> {
+            _ = |wire|::write_u32(writer, bytes, 1u32);
+            _ = |wire|::write_id(writer, bytes, claim_id);
+            _ = |wire|::write_u32(writer, bytes, 0u32);
+        },
+        false -> {
+            _ = |wire|::write_u32(writer, bytes, 0u32);
+        }
+    };
+}
+
 machine write_valid_content_derivation(
     writer: @mutable |wire|::WireWriter,
     bytes: @mutable [u8],
+    parent_place: u64,
+    result_place: u64,
     bad_algebra_tag: bool8
 ) {
     write_u32_u8(writer, bytes, 1u32, pick_u8(bad_algebra_tag, 9u8, 1u8));
     write_u32_u8(writer, bytes, 1u32, 97u8);
-    write_projection_body(writer, bytes);
-    write_projection_body(writer, bytes);
-    write_zero_u32s(writer, bytes, 4u64);
+    write_projection_body(writer, bytes, parent_place);
+    write_projection_body(writer, bytes, result_place);
+    write_zero_u32s(writer, bytes, 2u64);
+    _ = |wire|::write_u32(writer, bytes, 1u32);
+    _ = |wire|::write_id(writer, bytes, 11u64);
+    write_projection_fields(writer, bytes, parent_place);
+    _ = |wire|::write_u32(writer, bytes, 1u32);
+    _ = |wire|::write_id(writer, bytes, 22u64);
+    write_projection_fields(writer, bytes, result_place);
     _ = |wire|::write_u8(writer, bytes, 0u8);
+
+    machine write_projection_fields(
+        out: @mutable |wire|::WireWriter,
+        dest: @mutable [u8],
+        root_place: u64
+    ) {
+        _ = |wire|::write_id(out, dest, 1u64);
+        _ = |wire|::write_u64(out, dest, 2u64);
+        write_u8_id(out, dest, 1u8, root_place);
+        _ = |wire|::write_u32(out, dest, 0u32);
+    }
 
     machine write_projection_body(
         out: @mutable |wire|::WireWriter,
-        dest: @mutable [u8]
+        dest: @mutable [u8],
+        root_place: u64
     ) {
-        write_u8_id(out, dest, 1u8, 1u64);
-        _ = |wire|::write_u64(out, dest, 2u64);
-        write_u8_id(out, dest, 1u8, 1u64);
-        _ = |wire|::write_u32(out, dest, 0u32);
+        _ = |wire|::write_u8(out, dest, 1u8);
+        write_projection_fields(out, dest, root_place);
     }
 }
 
@@ -10320,6 +10424,24 @@ machine begin_empty_record_fixture(
     fixture
 }
 
+machine finish_content_access_fixture_with_domains(
+    case_bufs: @mutable EngineTestBufs,
+    fixture: @mutable EntryFixture,
+    structural_type_count: u64,
+    structural_domain_count: u64,
+    access_plan_count: u64,
+    allow_init_malformed: bool8
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable options: FixtureRunOptions = default_run_options(structural_type_count);
+    options.structural_domain_count = structural_domain_count;
+    options.access_plan_count = access_plan_count;
+    options.allow_init_malformed = allow_init_malformed;
+    finish_and_run_entry_opts(case_bufs, fixture, 900u64, options)
+}
+
 machine finish_content_access_fixture(
     case_bufs: @mutable EngineTestBufs,
     fixture: @mutable EntryFixture,
@@ -10330,10 +10452,7 @@ machine finish_content_access_fixture(
     terminates?
     crashes? Trap
 {
-    mutable options: FixtureRunOptions = default_run_options(structural_type_count);
-    options.access_plan_count = access_plan_count;
-    options.allow_init_malformed = allow_init_malformed;
-    finish_and_run_entry_opts(case_bufs, fixture, 900u64, options)
+    finish_content_access_fixture_with_domains(case_bufs, fixture, structural_type_count, 0u64, access_plan_count, allow_init_malformed)
 }
 
 public machine test_transform_content_ops(
@@ -10360,7 +10479,9 @@ public machine test_transform_content_ops(
     let second_slot_moved: bool8 = slots[0u64].id == 0u64 && slots[1u64].id == 2u64 && slots[1u64].binding.type_id == 10u64 && slots[1u64].binding.owned_multiplicity == affine;
     require_ok(first_slot_moved || second_slot_moved);
 
+    // Positive: live 1-parent, 1-derivation TransformContent retires parent place 2 and moves source 1 to place 3.
     run_transform_case(bufs, true, true, 1u32, 1u32, owned, owned, affine, true, false, false);
+    // Negative fail-closed twins:
     run_transform_case(bufs, false, true, 1u32, 1u32, owned, shared, affine, true, false, false);
     run_transform_case(bufs, false, true, 1u32, 1u32, owned, owned, affine, true, true, false);
     run_transform_case(bufs, false, true, 1u32, 1u32, owned, owned, affine, true, false, true);
@@ -10373,7 +10494,7 @@ public machine test_transform_content_ops(
 
     machine run_transform_case(
         case_bufs: @mutable EngineTestBufs,
-        expect_unavailable: bool8,
+        expect_complete: bool8,
         with_parent_place: bool8,
         source_count: u32,
         parent_count: u32,
@@ -10387,18 +10508,26 @@ public machine test_transform_content_ops(
         terminates?
         crashes? Trap
     {
-        mutable fixture: EntryFixture = begin_empty_record_fixture(case_bufs, pick_u32(with_parent_place, 3u32, 2u32));
+        reset_entry_literal_places(case_bufs);
+        mutable writer: |wire|::WireWriter = closed_writer();
+        write_empty_record_type(case_bufs, @mutable writer, 0u64, 10u64, |tags|::MULTIPLICITY_AFFINE);
+        write_content_domain_row(case_bufs, @mutable writer, 0u64, 50u64, 10u64, 1u64, 2u64);
+        mutable fixture: EntryFixture = begin_entry_block_at(case_bufs, writer, 10u64, pick_u32(with_parent_place, 3u32, 2u32));
+        write_establish_structural_op(@mutable fixture.writer, @mutable case_bufs.semantic[..], 100u64, 1u64, 10u64, 103u8);
         match with_parent_place {
             true -> write_establish_structural_op(@mutable fixture.writer, @mutable case_bufs.semantic[..], 101u64, 2u64, 10u64, 103u8),
             false -> {}
         };
-        write_structural_result(
+        let result_place: u64 = pick_u64(with_parent_place, 3u64, 2u64);
+        write_structural_result_with_qual_and_claim(
             @mutable fixture.writer,
             @mutable case_bufs.semantic[..],
             pick_u64(with_parent_place, 102u64, 101u64),
-            pick_u64(with_parent_place, 3u64, 2u64),
+            result_place,
             10u64,
-            result_multiplicity
+            result_multiplicity,
+            pick_u64(write_derivation, 50u64, 0u64),
+            pick_u64(write_derivation, 22u64, 0u64)
         );
         _ = |wire|::write_u8(@mutable fixture.writer, @mutable case_bufs.semantic[..], 125u8);
         _ = |wire|::write_u32(@mutable fixture.writer, @mutable case_bufs.semantic[..], source_count);
@@ -10411,24 +10540,30 @@ public machine test_transform_content_ops(
             false -> {}
         };
         _ = |wire|::write_u32(@mutable fixture.writer, @mutable case_bufs.semantic[..], parent_count);
+        let parent_place: u64 = pick_u64(with_parent_place, 2u64, 1u64);
         match parent_count >= 1u32 {
-            true -> write_whole_struct_arg(@mutable fixture.writer, @mutable case_bufs.semantic[..], pick_u64(with_parent_place, 2u64, 1u64), parent_access),
+            true -> write_whole_struct_arg(@mutable fixture.writer, @mutable case_bufs.semantic[..], parent_place, parent_access),
             false -> {}
         };
         match write_derivation {
-            true -> write_valid_content_derivation(@mutable fixture.writer, @mutable case_bufs.semantic[..], bad_algebra_tag),
+            true -> write_valid_content_derivation(@mutable fixture.writer, @mutable case_bufs.semantic[..], parent_place, result_place, bad_algebra_tag),
             false -> {
                 _ = |wire|::write_u32(@mutable fixture.writer, @mutable case_bufs.semantic[..], 0u32);
             }
         };
         write_opt_u8(@mutable fixture.writer, @mutable case_bufs.semantic[..], trailing_byte, 171u8);
         write_op_trailer(@mutable fixture.writer, @mutable case_bufs.semantic[..]);
-        assert_unavailable_or_malformed(finish_content_access_fixture(case_bufs, @mutable fixture, 1u64, 0u64, !expect_unavailable), expect_unavailable);
+        let outcome: |engine|::RunEvent = finish_content_access_fixture_with_domains(case_bufs, @mutable fixture, 1u64, 1u64, 0u64, !expect_complete);
+        case_bufs.tables.structural_domains[0u64] = |domain_cat|::StructuralDomainRow { .. };
+        match expect_complete {
+            true -> require_ok(is_complete_unit(outcome)),
+            false -> require_ok(is_malformed(outcome))
+        };
     }
 }
 
 data AccessReferenceCase [copy] {
-    expect_unavailable: bool8;
+    expect_complete: bool8;
     source_place: u64;
     source_access: u8;
     result_type: u64;
@@ -10469,10 +10604,13 @@ machine run_access_ref_case(
     };
     write_opt_u8(@mutable fixture.writer, @mutable case_bufs.semantic[..], spec.trailing_byte, 171u8);
     write_op_trailer(@mutable fixture.writer, @mutable case_bufs.semantic[..]);
-    let outcome: |engine|::RunEvent = finish_content_access_fixture(case_bufs, @mutable fixture, 2u64, spec.plan_count, !spec.expect_unavailable);
+    let outcome: |engine|::RunEvent = finish_content_access_fixture(case_bufs, @mutable fixture, 2u64, spec.plan_count, !spec.expect_complete);
     case_bufs.tables.access_view_plans[0u64] = |access_calling|::AccessViewPlanRow { .. };
     case_bufs.tables.access_view_plans[1u64] = |access_calling|::AccessViewPlanRow { .. };
-    assert_unavailable_or_malformed(outcome, spec.expect_unavailable);
+    match spec.expect_complete {
+        true -> require_ok(is_complete_unit(outcome)),
+        false -> require_ok(is_malformed(outcome))
+    };
 }
 
 public machine test_establish_access_reference_ops(
@@ -10493,9 +10631,11 @@ public machine test_establish_access_reference_ops(
         ..
     };
     mutable case_spec: AccessReferenceCase = base;
-    case_spec.expect_unavailable = true;
+    case_spec.expect_complete = true;
     run_access_ref_case(bufs, case_spec);
     case_spec.source_access = |tags|::ACCESS_MUTABLE_BORROW;
+    run_access_ref_case(bufs, case_spec);
+    case_spec.result_access = |tags|::ACCESS_MUTABLE_BORROW;
     run_access_ref_case(bufs, case_spec);
     case_spec = base;
     case_spec.resident_flag = 1u8;
