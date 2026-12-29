@@ -1,7 +1,11 @@
 # Chapter 4: Nested machines and transitions
 
-A machine can declare helper machines inside itself, and `transition` chooses
-which one runs next. Together they express loops and state machines.
+A machine can declare helper machines inside itself. A `transition` can
+finish the current machine directly or pass control to a helper.
+
+When you use `transition`, put it **last in the executable part of the
+machine, before any nested machine declarations**. Once the declarations
+begin, the enclosing machine cannot resume its executable statements.
 
 ```omega
 machine countdown(remaining: u32) -> u32 {
@@ -23,6 +27,10 @@ machine countdown(remaining: u32) -> u32 {
     }
 }
 ```
+
+The same rule applies at each level. The last executable statement in
+`countdown` transfers control to `step`. Inside `step`, the transition
+comes before the declaration of `done`. Only the `0` arm calls `done`.
 
 `step` calls itself until `remaining` reaches zero. In the `_` arm the compiler
 knows `remaining != 0`, proving `remaining - 1` fits and decreases.
