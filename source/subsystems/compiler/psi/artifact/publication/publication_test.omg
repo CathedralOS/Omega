@@ -246,7 +246,7 @@ public machine test_package_custody_record(
     crashes? Trap
 {
     // Rust codegen_heavy entry owner with empty provenance and calling lists.
-    let bytes: @[u8] = "\0\0\0\x01\x70\x09\0\0\0\0\x20\x25\x65\xfb\x40\x6e\x14\xda\xbd\xac\x9a\xef\xe6\x9f\x70\xc4\x31\xec\x30\x8a\x85\x75\x4d\xdc\x13\x6f\x49\x10\xc9\x1b\xe3\xdf\x01\0\0\0";
+    let bytes: @[u8] = "\0\0\0\x01\x70\x09\0\0\0\0\x20\x25\x65\xfb\x40\x6e\x14\xda\xbd\xac\x9a\xef\xe6\x9f\x70\xc4\x31\xec\x30\x8a\x85\x75\x4d\xdc\x13\x6f\x49\x10\xc9\x1b\xe3\xdf\x01\0\0\0\0\0";
     let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
     require_true(|reader|::rr_init(@mutable buffers.reader, bytes.length, limits).code == |rlim|::REC_OK);
     require_true(|pe|::pub_read_slices(
@@ -282,12 +282,12 @@ public machine test_package_custody_record(
         @mutable buffers.writer,
         @mutable buffers.wire_b[..]
     ).code == |rlim|::REC_OK);
-    require_true(buffers.writer.pos == 46 && bytes_eq_slice(bytes, @buffers.wire_b[..46]));
+    require_true(buffers.writer.pos == bytes.length && bytes_eq_slice(bytes, @buffers.wire_b[..48]));
     buffers.wire_b[10] = 31;
     require_true(|reader|::rr_init(@mutable buffers.reader, bytes.length, limits).code == |rlim|::REC_OK);
     require_true(|pe|::pub_read_slices(
         @mutable buffers.reader,
-        @buffers.wire_b[..46],
+        @buffers.wire_b[..48],
         @mutable buffers.pub_a.header,
         @mutable buffers.pub_a.provenance.machines[..],
         @mutable buffers.pub_a.provenance.callers[..],
@@ -1822,10 +1822,10 @@ public machine test_rust_named_machine_declaration(
     satisfies PublicationTests::run
     crashes? Trap
 {
-    // The 21 declaration bytes from Rust `psi inspect --machine tick --output tick.psi main.omg`
+    // Format 332 includes both export counts after the declaration bytes from Rust `psi inspect --machine tick --output tick.psi main.omg`
     // for `machine tick(x: u32) -> u32 { x +% 1u32 }` in a package.
-    let bytes: [u8; 21] = [
-        1, 1, 0, 0, 0, 0, 0, 0, 0, 4, 116, 105, 99, 107, 0, 0, 0, 0, 0, 0, 0
+    let bytes: [u8; 23] = [
+        1, 1, 0, 0, 0, 0, 0, 0, 0, 4, 116, 105, 99, 107, 0, 0, 0, 0, 0, 0, 0, 0, 0
     ];
     let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
     require_true(|reader|::rr_init(@mutable buffers.reader, bytes.length, limits).code == |rlim|::REC_OK);
@@ -1862,11 +1862,11 @@ public machine test_rust_named_machine_declaration(
         @mutable buffers.writer,
         @mutable buffers.wire_b[..]
     ).code == |rlim|::REC_OK);
-    require_true(buffers.writer.pos == bytes.length && bytes_eq_slice(@bytes[..], @buffers.wire_b[0..21]));
-    require_true(|reader|::rr_init(@mutable buffers.reader, 20, limits).code == |rlim|::REC_OK);
+    require_true(buffers.writer.pos == bytes.length && bytes_eq_slice(@bytes[..], @buffers.wire_b[0..23]));
+    require_true(|reader|::rr_init(@mutable buffers.reader, 22, limits).code == |rlim|::REC_OK);
     require_true(|pe|::pub_read_slices(
         @mutable buffers.reader,
-        @bytes[0..20],
+        @bytes[0..22],
         @mutable buffers.pub_b.header,
         @mutable buffers.pub_b.provenance.machines[..],
         @mutable buffers.pub_b.provenance.callers[..],

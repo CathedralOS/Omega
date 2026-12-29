@@ -189,15 +189,19 @@ machine read_operations_loop(
                             // can rewind 1 byte to decode from the canonical 78 tag.
                             match cursor_position.offset < bytes.length {
                                 false -> 0u8,
-                                true ->
-                                    match bytes[cursor_position.offset] {
-                                        |blocks|::STORE_MODE_VACANT -> |storage_ops|::OP_STORE_STRUCTURAL_FIELD,
-                                        |blocks|::STORE_MODE_REPLACE -> {
-                                            disposition = |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE;
-                                            |storage_ops|::OP_STORE_STRUCTURAL_FIELD
-                                        },
-                                        _ -> 0u8
+                                true -> {
+                                    let mode: u8 = bytes[cursor_position.offset];
+                                    match mode == |blocks|::STORE_MODE_VACANT || mode == |blocks|::STORE_MODE_REPLACE {
+                                        false -> 0u8,
+                                        true -> {
+                                            disposition = match mode == |blocks|::STORE_MODE_REPLACE {
+                                                true -> |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE,
+                                                false -> |storage_ops|::DISPOSITION_VACANT
+                                            };
+                                            kind.value
+                                        }
                                     }
+                                }
                             },
                         kind.value == |blocks|::OP_REGISTER_ACCESS_SERVICE ->
                             match |row_fields|::byte_is(bytes, cursor_position, 0) {
@@ -529,7 +533,7 @@ machine read_non_leaf_operands(
                 true -> {
                     operation.left = store.destination;
                     operation.right = store.value.place;
-                    match (operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && operation.disposition == 1u8) {
+                    match (operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && operation.disposition == |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE) {
                         false -> true,
                         true -> {
                             let target: |local_records|::Place = locals.slots[store.destination - 1];
