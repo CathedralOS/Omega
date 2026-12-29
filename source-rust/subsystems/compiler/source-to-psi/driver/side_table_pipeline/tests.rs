@@ -60,20 +60,12 @@ fn checked_asm_popfq_requires_the_builtin_machine_control_service() {
     let source = include_str!(
         "../../../../../../samples/spec/language/checked_asm_flag_restore/local/main.omg"
     );
-    check_additive_pipeline(source).unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert_pipeline_accepts(source);
     for denied in [
         source.replace("reaches MachineControl", "reaches none"),
         format!("public boundary trait MachineControl {{}}\n{source}"),
     ] {
-        let errors = check_additive_pipeline(&denied)
-            .err()
-            .expect("popfq requires the authenticated machine control service");
-        assert!(
-            errors.iter().any(|error| error
-                .message
-                .contains("assembly operation reaches MachineControl outside")),
-            "{errors:?}"
-        );
+        assert_pipeline_refuses(&denied, "assembly operation reaches MachineControl outside");
     }
 }
 
@@ -85,11 +77,11 @@ fn checked_asm_record_fields_preserve_the_entry_obligation() {
     let invalid = include_str!(
         "../../../../../../samples/spec/verification/checked_asm_nominal_predicate/invalid_local/main.omg"
     );
-    check_additive_pipeline(valid).unwrap_or_else(|errors| panic!("{errors:?}"));
-    let errors = check_additive_pipeline(invalid)
-        .err()
-        .expect("seven cannot prove nine");
-    assert!(errors.iter().any(|error| error.message.contains("cannot prove the entry requirement of assembly block `done` from the incoming register state")), "{errors:?}");
+    assert_pipeline_accepts(valid);
+    assert_pipeline_refuses(
+        invalid,
+        "cannot prove the entry requirement of assembly block `done` from the incoming register state",
+    );
 }
 
 fn check_additive_pipeline(
@@ -101,10 +93,156 @@ fn check_additive_pipeline(
     check_syntax_via_side_tables(request)
 }
 
+fn assert_diagnostics_contain(diagnostics: &[diagnostics::Diagnostic], expected_fragment: &str) {
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains(expected_fragment)),
+        "expected diagnostic containing `{expected_fragment}`, got: {diagnostics:?}"
+    );
+}
+
+fn assert_pipeline_accepts(source_text: &str) -> super::SideTableCheckedProgram {
+    check_additive_pipeline(source_text).unwrap_or_else(|diagnostics| {
+        panic!("expected additive pipeline to accept fixture, got: {diagnostics:?}")
+    })
+}
+
+fn assert_pipeline_refuses(source_text: &str, expected_fragment: &str) {
+    let diagnostics = check_additive_pipeline(source_text)
+        .err()
+        .expect("expected additive pipeline refusal");
+    assert_diagnostics_contain(&diagnostics, expected_fragment);
+}
+
+fn assert_pipeline_fails(source_text: &str) {
+    assert!(
+        check_additive_pipeline(source_text).is_err(),
+        "expected additive pipeline to refuse fixture"
+    );
+}
+
+fn publish_sample(
+    relative_path: &str,
+) -> Result<CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>> {
+    let repository_root = repo_root();
+    let library_root = repository_root.join("source/library");
+    publish_sample_entry_with_imports(&repository_root, relative_path, &library_root)
+}
+
+fn publish_sealed_sample(relative_path: &str) -> CanonicalTerminalArtifact {
+    let artifact = publish_sample(relative_path)
+        .unwrap_or_else(|diagnostics| panic!("{relative_path}: {diagnostics:?}"));
+    assert_sealed_psi_artifact(&artifact);
+    artifact
+}
+
+fn assert_sample_publishes(relative_path: &str) {
+    let _ = publish_sealed_sample(relative_path);
+}
+
+fn assert_sample_refuses(relative_path: &str, expected_fragment: &str) {
+    let diagnostics = publish_sample(relative_path)
+        .err()
+        .unwrap_or_else(|| panic!("{relative_path} published unexpectedly"));
+    assert_diagnostics_contain(&diagnostics, expected_fragment);
+}
+
+fn publish_sealed_portable(source_text: &str, include_core: bool) -> CanonicalTerminalArtifact {
+    let artifact =
+        publish_additive_portable(source_text, include_core).unwrap_or_else(|diagnostics| {
+            panic!("expected portable publication, got: {diagnostics:?}")
+        });
+    assert_sealed_psi_artifact(&artifact);
+    artifact
+}
+
+fn assert_portable_publishes(source_text: &str, include_core: bool) {
+    let _ = publish_sealed_portable(source_text, include_core);
+}
+
+fn assert_portable_refuses(source_text: &str, include_core: bool, expected_fragment: &str) {
+    let diagnostics = publish_additive_portable(source_text, include_core)
+        .expect_err("expected portable publication refusal");
+    assert_diagnostics_contain(&diagnostics, expected_fragment);
+}
+
+fn assert_portable_fails(source_text: &str, include_core: bool) {
+    assert!(
+        publish_additive_portable(source_text, include_core).is_err(),
+        "expected portable publication to fail"
+    );
+}
+
+fn assert_entry_publishes(
+    source_text: &str,
+    entry_name: &str,
+    include_core: bool,
+) -> CanonicalTerminalArtifact {
+    publish_additive_portable_for_entry(source_text, entry_name, include_core).unwrap_or_else(
+        |diagnostics| panic!("expected entry `{entry_name}` to publish, got: {diagnostics:?}"),
+    )
+}
+
+fn assert_entry_refuses(
+    source_text: &str,
+    entry_name: &str,
+    include_core: bool,
+    expected_fragment: &str,
+) {
+    let diagnostics = publish_additive_portable_for_entry(source_text, entry_name, include_core)
+        .err()
+        .unwrap_or_else(|| panic!("expected entry `{entry_name}` to be refused"));
+    assert_diagnostics_contain(&diagnostics, expected_fragment);
+}
+
+fn assert_artifact_returns_true(artifact: &CanonicalTerminalArtifact) {
+    assert_eq!(
+        execute_sealed_psi_artifact(artifact),
+        SealedPsiExecutionOutcome::Executed(
+            terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Scalar(
+                    terminal_interpreter::TerminalScalarValue::Boolean(true)
+                )
+            )
+        )
+    );
+}
+
+fn assert_artifact_returns_unit(artifact: &CanonicalTerminalArtifact) {
+    assert_eq!(
+        execute_sealed_psi_artifact(artifact),
+        SealedPsiExecutionOutcome::Executed(
+            terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Unit
+            )
+        )
+    );
+}
+
+fn create_unique_temp_dir(prefix: &str) -> PathBuf {
+    let unique_nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let temp_dir = std::env::temp_dir().join(format!("{prefix}_{unique_nanos}"));
+    std::fs::create_dir_all(&temp_dir).expect("create temp test directory");
+    temp_dir
+}
+
+fn load_entry_request_with_library(
+    entry_path: &std::path::Path,
+    library_root: &std::path::Path,
+) -> Result<SideTablePipelineRequest, Vec<diagnostics::Diagnostic>> {
+    let import_roots = super::SideTableImportRoots::with_library_root(library_root);
+    super::SideTablePipelineRequest::from_entry_file_with_imports(
+        entry_path,
+        &import_roots,
+        &mut crate::CompileTimings::default(),
+    )
+}
+
 #[test]
 fn resource_rejections_identify_the_failed_obligation() {
-    let root = repo_root();
-    let library = root.join("source/library");
     for (sample, reason) in [
         (
             "resources/indexed_element_mut_loan/invalid_local",
@@ -140,13 +278,7 @@ fn resource_rejections_identify_the_failed_obligation() {
         ),
     ] {
         let path = format!("samples/spec/{sample}/main.omg");
-        let Err(errors) = publish_sample_entry_with_imports(&root, &path, &library) else {
-            panic!("published {path}");
-        };
-        assert!(
-            errors.iter().any(|error| error.message.contains(reason)),
-            "{path}: {errors:?}"
-        );
+        assert_sample_refuses(&path, reason);
     }
 }
 
@@ -171,20 +303,12 @@ public machine main() -> bool8 {
         ("last: i32 = 7", "last: i32 = 5", "last == 7"),
     ] {
         let invalid = source.replace(before, after);
-        let Err(errors) = check_additive_pipeline(&invalid) else {
-            panic!("accepted {after}");
-        };
-        assert!(
-            errors.iter().any(|error| error.message.contains(reason)),
-            "{after}: {errors:?}"
-        );
+        assert_pipeline_refuses(&invalid, reason);
     }
 }
 
 #[test]
 fn source_obligations_keep_the_declaring_names() {
-    let root = repo_root();
-    let library = root.join("source/library");
     for (case, expected) in [
         (
             "language/open_array_const_implementation",
@@ -198,13 +322,7 @@ fn source_obligations_keep_the_declaring_names() {
         ("verification/domain_predicate_call", "bool8::Held"),
     ] {
         let path = format!("samples/spec/{case}/invalid_local/main.omg");
-        let Err(errors) = publish_sample_entry_with_imports(&root, &path, &library) else {
-            panic!("accepted {case}")
-        };
-        assert!(
-            errors.iter().any(|error| error.message.contains(expected)),
-            "{case}: {errors:?}"
-        );
+        assert_sample_refuses(&path, expected);
     }
 }
 
@@ -221,7 +339,7 @@ fn guarded_bound_requires_a_disproved_crash_route() {
         }
         machine main() -> u64 ensures result <= bound() { 7u64 }
     ";
-    check_additive_pipeline(source).expect("closed safe guard");
+    assert_pipeline_accepts(source);
     let unknown = "
         machine bound(value: u64) -> u64 crashes? Trap value == 0u64 { value }
         machine main(value: u64) -> u64 ensures result <= bound(value) { value }
@@ -229,20 +347,10 @@ fn guarded_bound_requires_a_disproved_crash_route() {
     let Err(errors) = check_additive_pipeline(unknown) else {
         panic!("assumed an unknown guard false")
     };
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("call `bound` has no observation-free")),
-        "{errors:?}"
-    );
-    let Err(errors) = check_additive_pipeline(&source.replace("= 1u64;", "= 0u64;")) else {
-        panic!("admitted a crashing bound")
-    };
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("call `bound` has no observation-free")),
-        "{errors:?}"
+    assert_diagnostics_contain(&errors, "call `bound` has no observation-free");
+    assert_pipeline_refuses(
+        &source.replace("= 1u64;", "= 0u64;"),
+        "call `bound` has no observation-free",
     );
 }
 
@@ -265,7 +373,7 @@ fn lowering_violation_preserves_the_call_and_rule() {
     );
     let span = error.source_span.expect("call site");
     assert_eq!(span.span.start, source.rfind("read()").unwrap());
-    check_additive_pipeline(&source.replace("read();", "_ = read();")).expect("explicit discard");
+    assert_pipeline_accepts(&source.replace("read();", "_ = read();"));
 }
 
 #[test]
@@ -330,18 +438,13 @@ fn exact_integer_field_cast_to_float_without_core_imports() {
         machine convert(format: Format) -> f64 { format.rate as f64 }
         machine main() -> f64 { convert(Format { rate: 16777217 }) }
     "#;
-    let artifact =
-        publish_additive_portable(source, false).unwrap_or_else(|errors| panic!("{errors:?}"));
-    assert!(artifact.semantic_bytes().starts_with(b"PSITERM\0"));
+    assert_portable_publishes(source, false);
 
     // 2^24 + 1 requires rounding to f32. A carrier cast must preserve the value.
-    let errors = publish_additive_portable(&source.replace("f64", "f32"), false)
-        .expect_err("an inexact field cast must fail its proof");
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("exactly representable in f32")),
-        "{errors:?}"
+    assert_portable_refuses(
+        &source.replace("f64", "f32"),
+        false,
+        "exactly representable in f32",
     );
 }
 
@@ -353,18 +456,13 @@ fn exact_float_cast_to_integer_without_core_imports() {
             value as u32
         }
     "#;
-    let artifact =
-        publish_additive_portable(source, false).unwrap_or_else(|errors| panic!("{errors:?}"));
-    assert_sealed_psi_artifact(&artifact);
+    assert_portable_publishes(source, false);
 
     // A fraction can satisfy the conversion's range but still fail the cast.
-    let errors = publish_additive_portable(&source.replace("12.0", "12.75"), false)
-        .expect_err("an exact cast cannot drop the fraction");
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("exactly representable in the target integer")),
-        "{errors:?}"
+    assert_portable_refuses(
+        &source.replace("12.0", "12.75"),
+        false,
+        "exactly representable in the target integer",
     );
 }
 
@@ -414,7 +512,7 @@ fn repo_root() -> PathBuf {
 
 #[test]
 fn mixed_signature_publishes_the_stored_types_in_wire_order() {
-    let artifact = publish_additive_portable(
+    let artifact = publish_sealed_portable(
         r#"
 data Cell [copy] { value: u64; }
 machine replace(slot: @mutable u64, next: u64, cell: Cell, flag: @bool8) -> Cell {
@@ -430,9 +528,7 @@ machine main() {
 }
 "#,
         false,
-    )
-    .expect("publish mixed transport");
-    assert_sealed_psi_artifact(&artifact);
+    );
     let view = artifact.view();
     let module = view.module();
     let machine = module
@@ -957,11 +1053,7 @@ fn publish_sample_entry_with_imports(
 fn from_entry_file_with_imports_loads_sibling_and_bundled_library_modules() {
     let root = repo_root();
     let library_root = root.join("source/library");
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let temp_dir = std::env::temp_dir().join(format!("omega_side_table_imports_{unique}"));
-    std::fs::create_dir_all(&temp_dir).expect("create temp sample dir");
+    let temp_dir = create_unique_temp_dir("omega_side_table_imports");
 
     // Only the entry file is seeded. The imported guard must keep its
     // private callee reachable even though no arm body calls it.
@@ -1039,11 +1131,9 @@ public machine main() -> u64 {
     let Err(errors) = publish_syntax_via_side_tables(request) else {
         panic!("a carrier cast must not discard Wrapping");
     };
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("this cast names a carrier on a domain-qualified value")),
-        "{errors:?}"
+    assert_diagnostics_contain(
+        &errors,
+        "this cast names a carrier on a domain-qualified value",
     );
 
     let _ = std::fs::remove_dir_all(&temp_dir);
@@ -1090,15 +1180,7 @@ fn named_issuer_and_raw_identity_contract_twins() {
             "cannot prove ensures contract for exit",
         ),
     ] {
-        let Err(errors) = publish_sample_entry_with_imports(&root, &path, &library) else {
-            panic!("{path} published without proof")
-        };
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.message.contains(obligation)),
-            "{path}: {errors:?}"
-        );
+        assert_sample_refuses(&path, obligation);
     }
 }
 
@@ -1124,8 +1206,7 @@ fn layout_queries_publish_through_a_transparent_record_alias() {
             size_of::<Storage>() +% align_of::<Storage>()
         }
     "#;
-    let artifact = publish_additive_portable(source, false).expect("layout of the aliased record");
-    assert_sealed_psi_artifact(&artifact);
+    assert_portable_publishes(source, false);
 }
 
 #[test]
@@ -1137,7 +1218,7 @@ fn fixed_layout_recasts_require_writable_backing_and_exact_size() {
             bytes[0] = 0u8;
         }
     "#;
-    check_additive_pipeline(source).expect("one writable word holds four bytes");
+    assert_pipeline_accepts(source);
     for (from, to) in [
         ("mutable words:", "let words:"),
         ("@mutable words[", "@words["),
@@ -1161,7 +1242,7 @@ fn fixed_layout_same_element_window_checks_the_measured_extent() {
             window[31u64]
         }
     "#;
-    check_additive_pipeline(source).expect("the final complete window may end at the array bound");
+    assert_pipeline_accepts(source);
     for (from, to) in [
         ("+ 32u64", "+ 31u64"),
         ("480u64", "481u64"),
@@ -1187,18 +1268,10 @@ fn fixed_layout_window_requires_the_payload_guard_before_lending() {
             }
         }
     "#;
-    check_additive_pipeline(source).expect("guard establishes the borrowed packet");
+    assert_pipeline_accepts(source);
     for guard in ["true", "view.count >= 41u32"] {
         let unchecked = source.replace("view.count >= 42u32", guard);
-        let Err(errors) = check_additive_pipeline(&unchecked) else {
-            panic!("packet escaped with guard {guard}");
-        };
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.message.contains("unestablished recast target")),
-            "{errors:?}"
-        );
+        assert_pipeline_refuses(&unchecked, "unestablished recast target");
     }
 }
 
@@ -1233,17 +1306,12 @@ fn fixed_layout_field_casts_report_the_declared_predicate() {
         "#
             )
         };
-        check_additive_pipeline(&program(valid)).expect("field satisfies its declared bound");
+        assert_pipeline_accepts(&program(valid));
         let Err(errors) = check_additive_pipeline(&program(invalid)) else {
             panic!("accepted {invalid} in {carrier}::Delivered");
         };
         let obligation = format!("domain `{carrier}::Delivered` requires `{required}`");
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.message.contains(&obligation)),
-            "{carrier} expected {obligation}, got {errors:?}"
-        );
+        assert_diagnostics_contain(&errors, &obligation);
     }
 }
 
@@ -1262,11 +1330,9 @@ fn layout_storage_preserves_nested_copy_permission() {
         let Err(errors) = publish_sample_entry_with_imports(&fixtures, &path, &library) else {
             panic!("a copyable parent must not erase {case} ownership");
         };
-        assert!(
-            errors.iter().any(|error| error
-                .message
-                .contains("parent type permissions erase a nested ownership obligation")),
-            "{case}: {errors:?}"
+        assert_diagnostics_contain(
+            &errors,
+            "parent type permissions erase a nested ownership obligation",
         );
     }
 }
@@ -1284,44 +1350,26 @@ fn qualified_result_refinement_preserves_the_exact_parent_issuer() {
         panic!("a child cannot bypass its parent issuer");
     };
     let refusal = "this cast adds `Ticket::Issued` in a machine that is not one of the domain's establishment routes";
-    assert!(
-        errors.iter().any(|error| error.message.contains(refusal)),
-        "{errors:?}"
-    );
+    assert_diagnostics_contain(&errors, refusal);
 }
 
 #[test]
 fn partition_transfers_the_residual_before_returning_the_detached_owner() {
-    let root = repo_root();
-    let artifact = publish_sample_entry_with_imports(
-        &root,
-        "samples/spec/resources/borrowed_content_partition/main.omg",
-        &root.join("source/library"),
-    )
-    .expect("a sibling store and the returned field consume one complete partition");
-    assert_sealed_psi_artifact(&artifact);
+    assert_sample_publishes("samples/spec/resources/borrowed_content_partition/main.omg");
 }
 
 #[test]
 fn ordinary_parent_conformer_remains_callable_through_its_declared_requirement() {
-    let root = repo_root();
-    let artifact = publish_sample_entry_with_imports(
-        &root,
+    assert_sample_publishes(
         "samples/spec/build/generic_calling_policy/controls/ordinary_parent_owner/main.omg",
-        &root.join("source/library"),
-    )
-    .expect("an ordinary inherited method can run fused");
-    assert_sealed_psi_artifact(&artifact);
+    );
 }
 
 #[test]
 fn direct_boundary_conformer_call_names_the_required_slot() {
-    let root = repo_root();
-    let Err(errors) = publish_sample_entry_with_imports(
-        &root,
-        "samples/spec/build/selected_provider_issuance/invalid_local/main.omg",
-        &root.join("source/library"),
-    ) else {
+    let Err(errors) =
+        publish_sample("samples/spec/build/selected_provider_issuance/invalid_local/main.omg")
+    else {
         panic!("an ordinary call cannot establish selected issuance");
     };
     assert!(
@@ -1338,8 +1386,6 @@ fn direct_boundary_conformer_call_names_the_required_slot() {
 
 #[test]
 fn access_policy_contract_publication() {
-    let root = repo_root();
-    let library = root.join("source/library");
     for case in [
         "domain_erasure_established",
         "domain_grant_erasure",
@@ -1358,16 +1404,12 @@ fn access_policy_contract_publication() {
         "structural_issuer_forwarding/local",
     ] {
         let path = format!("samples/spec/language/{case}/main.omg");
-        let artifact = publish_sample_entry_with_imports(&root, &path, &library)
-            .unwrap_or_else(|errors| panic!("{case}: {errors:?}"));
-        assert_sealed_psi_artifact(&artifact);
+        assert_sample_publishes(&path);
     }
 }
 
 #[test]
 fn access_policy_contract_refusals() {
-    let root = repo_root();
-    let library = root.join("source/library");
     let termination = "termination contract does not cover that exact subject";
     for (case, obligation) in [
         (
@@ -1407,33 +1449,15 @@ fn access_policy_contract_refusals() {
         ),
     ] {
         let path = format!("samples/spec/language/{case}/main.omg");
-        let Err(errors) = publish_sample_entry_with_imports(&root, &path, &library) else {
-            panic!("{case} published without proof")
-        };
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.message.contains(obligation)),
-            "{case} expected {obligation}, got {errors:?}"
-        );
+        assert_sample_refuses(&path, obligation);
     }
 }
 
 #[test]
 fn empty_issuer_plan_refuses_source_establishment() {
-    let root = repo_root();
-    let Err(errors) = publish_sample_entry_with_imports(
-        &root,
+    assert_sample_refuses(
         "source-rust/subsystems/compiler/source-to-psi/tests/fixtures/access/refuse/empty_issuers/main.omg",
-        &root.join("source/library"),
-    ) else {
-        panic!("source established a domain with no issuer")
-    };
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("access policy permits no source issuer")),
-        "{errors:?}"
+        "access policy permits no source issuer",
     );
 }
 
@@ -1468,10 +1492,7 @@ fn access_policy_contract_rejects_unadmitted_access_views() {
         let Err(errors) = result else {
             panic!("published an unauthorized view with {after}")
         };
-        assert!(
-            errors.iter().any(|error| error.message.contains(reason)),
-            "expected {reason}, got {errors:?}"
-        );
+        assert_diagnostics_contain(&errors, reason);
     }
     std::fs::remove_dir(&directory).unwrap();
 }
@@ -1507,12 +1528,7 @@ fn external_access_view_read_and_write_twins() {
         else {
             panic!("expected {sample_dir} to be rejected");
         };
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.message.contains(expected_fragment)),
-            "expected {sample_dir} rejection containing `{expected_fragment}`, got {errors:?}"
-        );
+        assert_diagnostics_contain(&errors, expected_fragment);
     }
 }
 
@@ -1531,12 +1547,7 @@ fn stored_mutable_slice_loan_twins() {
     let Err(errors) = publish_sample_entry_with_imports(&invalid_dir, "main.omg", &library) else {
         panic!("expected captured_window_slot_retirement/invalid_local to be rejected");
     };
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("while local borrow `windows` is still active")),
-        "expected active local borrow rejection, got {errors:?}"
-    );
+    assert_diagnostics_contain(&errors, "while local borrow `windows` is still active");
 }
 
 #[test]
@@ -1629,12 +1640,7 @@ machine main() -> u64 {
         psi.view().identity(),
     );
     let diagnostics = usage.warnings();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diag| diag.message.contains("`unused_helper`")),
-        "side-table declaration usage must report unused_helper: {diagnostics:?}"
-    );
+    assert_diagnostics_contain(&diagnostics, "`unused_helper`");
     assert!(
         !diagnostics
             .iter()
@@ -1720,12 +1726,7 @@ machine main() -> u64 {
     )
     .expect("ungranted own-package boundary claim should publish with a standing warning");
     let ungranted_warnings = ungranted_usage.warnings();
-    assert!(
-        ungranted_warnings
-            .iter()
-            .any(|diag| diag.message.contains("boundary claim `claimed_axiom`")),
-        "expected boundary claim warning for ungranted claimed_axiom: {ungranted_warnings:?}"
-    );
+    assert_diagnostics_contain(&ungranted_warnings, "boundary claim `claimed_axiom`");
     assert!(
         !ungranted_warnings
             .iter()
@@ -1813,15 +1814,14 @@ fn overloaded_boundary_and_sum_payload_qualification_foreign_identity_fixes() {
         "samples/programs/rendering/bouncing_ball_2d/main.omg",
     ];
     for sample in positive_samples {
-        let artifact = publish_sample_entry_with_imports(&root, sample, &library_root)
-            .unwrap_or_else(|diags| {
-                let details: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
-                panic!(
-                    "positive sample `{sample}` must publish cleanly, got: {} ({})",
-                    classify_side_table_failure(&diags),
-                    details.join(" | ")
-                )
-            });
+        let artifact = publish_sample(sample).unwrap_or_else(|diags| {
+            let details: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+            panic!(
+                "positive sample `{sample}` must publish cleanly, got: {} ({})",
+                classify_side_table_failure(&diags),
+                details.join(" | ")
+            )
+        });
         assert!(
             artifact.semantic_bytes().starts_with(b"PSITERM\0"),
             "{sample} must seal canonical PSITERM"
@@ -1830,11 +1830,7 @@ fn overloaded_boundary_and_sum_payload_qualification_foreign_identity_fixes() {
 
     // Fail-closed negative twin: calling `I32::from_f64` with an undeclared policy
     // (`Wrapping` instead of `Saturating`/`Trapping`) must still be refused.
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let temp_dir = std::env::temp_dir().join(format!("omega_foreign_id_neg_{unique}"));
-    std::fs::create_dir_all(&temp_dir).expect("create temp negative dir");
+    let temp_dir = create_unique_temp_dir("omega_foreign_id_neg");
     let invalid_source = "\
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
@@ -1846,13 +1842,8 @@ machine main() -> i32 {
 ";
     let invalid_path = temp_dir.join("main.omg");
     std::fs::write(&invalid_path, invalid_source).expect("write negative twin");
-    let import_roots = super::SideTableImportRoots::with_library_root(&library_root);
-    let neg_result = super::SideTablePipelineRequest::from_entry_file_with_imports(
-        &invalid_path,
-        &import_roots,
-        &mut crate::CompileTimings::default(),
-    )
-    .and_then(publish_syntax_via_side_tables);
+    let neg_result = load_entry_request_with_library(&invalid_path, &library_root)
+        .and_then(publish_syntax_via_side_tables);
     let _ = std::fs::remove_dir_all(&temp_dir);
     assert!(
         neg_result.is_err(),
@@ -1870,15 +1861,14 @@ fn zero_omitted_literals_nested_policy_arrays_and_float_casts_foreign_identity_f
         "samples/programs/text/text_padding/main.omg",
     ];
     for sample in positive_samples {
-        let artifact = publish_sample_entry_with_imports(&root, sample, &library_root)
-            .unwrap_or_else(|diags| {
-                let details: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
-                panic!(
-                    "positive sample `{sample}` must publish cleanly, got: {} ({})",
-                    classify_side_table_failure(&diags),
-                    details.join(" | ")
-                )
-            });
+        let artifact = publish_sample(sample).unwrap_or_else(|diags| {
+            let details: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+            panic!(
+                "positive sample `{sample}` must publish cleanly, got: {} ({})",
+                classify_side_table_failure(&diags),
+                details.join(" | ")
+            )
+        });
         assert!(
             artifact.semantic_bytes().starts_with(b"PSITERM\0"),
             "{sample} must seal canonical PSITERM"
@@ -1894,17 +1884,11 @@ machine main() -> u32 {
     grid.cells[1][1]
 }
 ";
-    let nested_psi = publish_additive_portable(nested_array_source, false)
-        .expect("nested fixed-array literal must coerce inner elements and publish");
-    assert_sealed_psi_artifact(&nested_psi);
+    assert_portable_publishes(nested_array_source, false);
 
     // Positive integer-to-float cast (`u8 as f64`) with imported `float_operations.omg`
     // (must retain `F64::from_u8` boundary without an explicit call).
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let temp_dir = std::env::temp_dir().join(format!("omega_float_cast_pos_{unique}"));
-    std::fs::create_dir_all(&temp_dir).expect("create temp float cast dir");
+    let temp_dir = create_unique_temp_dir("omega_float_cast_pos");
     let float_cast_source = "\
 use {omega}/language/core/float/float_operations.omg;
 
@@ -1915,13 +1899,8 @@ machine main() -> f64 {
 ";
     let float_cast_path = temp_dir.join("main.omg");
     std::fs::write(&float_cast_path, float_cast_source).expect("write float cast test");
-    let import_roots = super::SideTableImportRoots::with_library_root(&library_root);
-    let float_cast_result = super::SideTablePipelineRequest::from_entry_file_with_imports(
-        &float_cast_path,
-        &import_roots,
-        &mut crate::CompileTimings::default(),
-    )
-    .and_then(publish_syntax_via_side_tables);
+    let float_cast_result = load_entry_request_with_library(&float_cast_path, &library_root)
+        .and_then(publish_syntax_via_side_tables);
     let _ = std::fs::remove_dir_all(&temp_dir);
     let float_cast_artifact = float_cast_result
         .expect("`u8 as f64` with imported `float_operations.omg` must lower via F64::from_u8")
@@ -1942,10 +1921,7 @@ machine main() -> u64 {
     pair.first
 }
 ";
-    assert!(
-        publish_additive_portable(invalid_source, false).is_err(),
-        "struct literal omitting a field without `..` must fail closed"
-    );
+    assert_portable_fails(invalid_source, false);
 }
 
 fn assert_main_returns_true(source: &str) {
@@ -1987,18 +1963,10 @@ fn boolean_integer_casts_evaluate_the_operand_once() {
 
 #[test]
 fn record_cleanup_checks_only_the_selected_sum_payload_and_all_its_siblings() {
-    use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus};
-
     let source =
         include_str!("../../tests/fixtures/nested_case_disposition/run/active_payload/main.omg");
-    let artifact = publish_additive_portable_for_entry(source, "main", false)
-        .expect("the empty case holds no ticket and the issued ticket is consumed");
-    assert_eq!(
-        execute_sealed_psi_artifact(&artifact),
-        SealedPsiExecutionOutcome::Executed(TerminalExecutionStatus::Complete(
-            TerminalExecutionResult::Unit
-        ))
-    );
+    let artifact = assert_entry_publishes(source, "main", false);
+    assert_artifact_returns_unit(&artifact);
 
     let skipped = source.replace(
         "Outcome::Issued { ticket } -> consume(move ticket)",
@@ -2009,15 +1977,7 @@ fn record_cleanup_checks_only_the_selected_sum_payload_and_all_its_siblings() {
         .replace("priority: 1", "other: Ticket { number: 1 }")
         .replace("priority: 2", "other: Ticket { number: 2 }");
     for unconsumed in [skipped, sibling] {
-        let errors = check_additive_pipeline(&unconsumed)
-            .err()
-            .expect("each live ticket needs its own consumption");
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.message.contains("a linear value is still held")),
-            "{errors:?}"
-        );
+        assert_pipeline_refuses(&unconsumed, "a linear value is still held");
     }
 }
 
@@ -2128,17 +2088,9 @@ fn nested_match_preserves_applied_nullary_cases_through_block_tails() {
 
 #[test]
 fn stored_sum_dispatch_requires_the_selected_case_to_belong_to_the_referent() {
-    use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus};
-
     let source = include_str!("../../tests/fixtures/sum_pattern_owner/run/borrowed/main.omg");
-    let artifact = publish_additive_portable_for_entry(source, "main", false)
-        .expect("both cases belong to the stored Status");
-    assert_eq!(
-        execute_sealed_psi_artifact(&artifact),
-        SealedPsiExecutionOutcome::Executed(TerminalExecutionStatus::Complete(
-            TerminalExecutionResult::Unit
-        ))
-    );
+    let artifact = assert_entry_publishes(source, "main", false);
+    assert_artifact_returns_unit(&artifact);
     for (pattern, wrong_owner, case) in [
         ("Status::Ready ->", "Result::Ready ->", "Result::Ready"),
         (
@@ -2193,14 +2145,7 @@ machine main() -> bool8 {
 "#;
     assert_main_returns_true(source);
     let invalid = source.replace("Payload { value }", "Payload { missing as value }");
-    let errors = publish_additive_portable_for_entry(&invalid, "main", false)
-        .expect_err("a borrowed sum cannot expose a missing payload field");
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("has no field `missing`")),
-        "{errors:?}"
-    );
+    assert_entry_refuses(&invalid, "main", false, "has no field `missing`");
 }
 
 #[test]
@@ -2272,8 +2217,7 @@ machine main() -> bool8 suspends? {
             false,
         ),
     ] {
-        let artifact = publish_additive_portable_for_entry(&program, "main", false)
-            .expect("a concrete selection may narrow the callable ceiling");
+        let artifact = assert_entry_publishes(&program, "main", false);
         let module = artifact.view().module();
         let operation = module
             .operations()
@@ -2311,13 +2255,11 @@ fn runtime_callable_rejects_same_named_machine_and_allows_non_callable_local() {
     let colliding_parameter = source
         .replace("operation: Transform", "encode: Transform")
         .replace("invoke operation(value)", "invoke encode(value)");
-    let param_errors = publish_additive_portable_for_entry(&colliding_parameter, "main", false)
-        .expect_err("callable parameter colliding with same-file machine must be rejected");
-    assert!(
-        param_errors
-            .iter()
-            .any(|error| error.message.contains("collides with a visible machine")),
-        "{param_errors:?}"
+    assert_entry_refuses(
+        &colliding_parameter,
+        "main",
+        false,
+        "collides with a visible machine",
     );
 
     // Local of callable type colliding with same-file `machine encode` must fail closed.
@@ -2325,13 +2267,11 @@ fn runtime_callable_rejects_same_named_machine_and_allows_non_callable_local() {
         "    invoke operation(value)",
         "    let encode: Transform = operation;\n    invoke encode(value)",
     );
-    let local_errors = publish_additive_portable_for_entry(&colliding_local, "main", false)
-        .expect_err("callable local colliding with same-file machine must be rejected");
-    assert!(
-        local_errors
-            .iter()
-            .any(|error| error.message.contains("collides with a visible machine")),
-        "{local_errors:?}"
+    assert_entry_refuses(
+        &colliding_local,
+        "main",
+        false,
+        "collides with a visible machine",
     );
 
     // Non-callable local sharing a name with same-file `machine value` stays valid, even beside `value(n)`.
@@ -2468,12 +2408,7 @@ machine main() -> bool8 { let f: Unary = inc; run(@f) == 0u64 }
     ] {
         let errors = publish_additive_portable_for_entry(&invalid, "main", false)
             .expect_err(&format!("{label} must be rejected"));
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.message.contains(expected_msg)),
-            "{label}: expected `{expected_msg}`, got {errors:?}"
-        );
+        assert_diagnostics_contain(&errors, expected_msg);
     }
 }
 
@@ -2491,10 +2426,7 @@ fn selected_call_reports_authored_requires_after_splitting_conjunctions() {
         let errors = publish_additive_portable_for_entry(&invalid, "main", false)
             .expect_err("both bounds on each operand must be checked");
         let message = format!("cannot prove requires clause {clause} of the called machine");
-        assert!(
-            errors.iter().any(|error| error.message.contains(&message)),
-            "{errors:?}"
-        );
+        assert_diagnostics_contain(&errors, &message);
     }
 }
 
@@ -2506,14 +2438,7 @@ fn public_forwarder_infers_only_the_invoked_callback() {
     assert_ne!(source, omitted);
     assert_main_returns_true(&omitted);
     let wrong = source.replace("invokes first", "invokes second");
-    let errors = publish_additive_portable_for_entry(&wrong, "main", false)
-        .expect_err("an authored ceiling on the other parameter is insufficient");
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("synchronous invocation")),
-        "{errors:?}"
-    );
+    assert_entry_refuses(&wrong, "main", false, "synchronous invocation");
 }
 
 #[test]
@@ -2521,14 +2446,7 @@ fn transition_result_rejects_a_unit_arm_in_a_value_machine() {
     let source = include_str!("../../tests/fixtures/transition_result/run/scalar/main.omg");
     assert_main_returns_true(source);
     let invalid = source.replace("true -> 2u64", "true -> {}");
-    let errors = publish_additive_portable_for_entry(&invalid, "main", false)
-        .expect_err("a unit arm cannot return the declared scalar");
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("cannot return unit")),
-        "{errors:?}"
-    );
+    assert_entry_refuses(&invalid, "main", false, "cannot return unit");
 }
 
 #[test]
@@ -2545,14 +2463,11 @@ fn boolean_value_match_requires_complementary_unguarded_patterns() {
         "true if raw == 1u64 -> true, false -> false,",
         "true -> true, false if raw == 1u64 -> false,",
     ] {
-        let errors =
-            publish_additive_portable_for_entry(&source.replace(pair, incomplete), "main", false)
-                .expect_err("a Boolean input can miss every arm");
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.message.contains("last guard covers")),
-            "{incomplete}: {errors:?}"
+        assert_entry_refuses(
+            &source.replace(pair, incomplete),
+            "main",
+            false,
+            "last guard covers",
         );
     }
 }
@@ -2567,14 +2482,7 @@ fn match_joins_only_normally_returning_arms() {
     // An inhabited result still has to match, even when the callee always crashes.
     for name in ["Empty", "Never"] {
         let invalid = source.replace(" requires false", "").replace("Empty", name);
-        let errors = publish_additive_portable_for_entry(&invalid, "main", false)
-            .expect_err("an inhabited record cannot join a unit or scalar result");
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.message.contains("TypeMismatch")),
-            "{errors:?}"
-        );
+        assert_entry_refuses(&invalid, "main", false, "TypeMismatch");
     }
 }
 
@@ -2591,13 +2499,11 @@ fn a_match_payload_can_restore_vacant_storage_only_once() {
             "Outcome::Kept { item } -> item",
             "Outcome::Kept { item } -> take(item, item)",
         );
-    let errors = publish_additive_portable_for_entry(&invalid, "main", false)
-        .expect_err("the second argument consumes an already moved payload");
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("owned storage is used after its value was transferred or consumed")),
-        "{errors:?}"
+    assert_entry_refuses(
+        &invalid,
+        "main",
+        false,
+        "owned storage is used after its value was transferred or consumed",
     );
 }
 
@@ -2611,14 +2517,7 @@ fn a_match_payload_reborrows_stored_exclusive_access() {
             "cell: @mutable Cell, other: @mutable Cell",
         )
         .replace("store(active.body)", "store(active.body, active.body)");
-    let errors = publish_additive_portable_for_entry(&invalid, "main", false)
-        .expect_err("the same stored loan cannot supply two exclusive arguments");
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("as mutable more than once")),
-        "{errors:?}"
-    );
+    assert_entry_refuses(&invalid, "main", false, "as mutable more than once");
 }
 
 #[test]
@@ -2659,14 +2558,7 @@ machine main() -> bool8 {
             "table.items[index - 1u64] = Choice::Empty; let read:",
         ),
     ] {
-        let errors = publish_additive_portable_for_entry(&invalid, "main", false)
-            .expect_err("the selected case cannot justify a different or overwritten element");
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.message.contains("cannot prove selected case")),
-            "{errors:?}"
-        );
+        assert_entry_refuses(&invalid, "main", false, "cannot prove selected case");
     }
 }
 
@@ -2721,14 +2613,7 @@ machine overwrite(bytes: @mutable [u8]) {{
 machine main() {{ overwrite(@mutable NAME[{range}]); }}
 "#
         );
-        let errors = publish_additive_portable_for_entry(&exclusive, "main", false)
-            .expect_err("a folded array cannot supply writable storage");
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.message.contains("writable backing storage")),
-            "{errors:?}"
-        );
+        assert_entry_refuses(&exclusive, "main", false, "writable backing storage");
     }
 }
 
@@ -2746,12 +2631,7 @@ fn qualified_record_array_keeps_issued_elements_through_a_stored_borrow() {
         &library,
     )
     .expect_err("the owner still holds an exclusive borrow");
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("while local borrow")),
-        "{errors:?}"
-    );
+    assert_diagnostics_contain(&errors, "while local borrow");
 }
 
 #[test]
@@ -2768,12 +2648,7 @@ fn returned_mutable_slice_preserves_extent_across_a_local_write() {
         &library,
     )
     .expect_err("the lower bound does not cover index two");
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("cannot prove storage index bounds")),
-        "{errors:?}"
-    );
+    assert_diagnostics_contain(&errors, "cannot prove storage index bounds");
 }
 
 #[test]
@@ -2784,15 +2659,7 @@ fn writes_through_fixed_windows_preserve_parent_slice_length() {
     assert_main_returns_true(&source.replace("fill(first);", "$first = [5u8, 6u8];"));
 
     let outside = source.replace("bytes[2u64..4u64]", "bytes[3u64..5u64]");
-    let errors = check_additive_pipeline(&outside)
-        .err()
-        .expect("window exceeds the proven length");
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("cannot prove subslice range")),
-        "{errors:?}"
-    );
+    assert_pipeline_refuses(&outside, "cannot prove subslice range");
 }
 
 #[test]
@@ -2800,8 +2667,7 @@ fn writing_a_window_invalidates_the_previous_element_value() {
     use diagnostics::CheckingRefusalKind::UnprovedCallRequirement;
 
     let source = include_str!("../../tests/fixtures/slices/refuse/stale_window_contents/main.omg");
-    check_additive_pipeline(&source.replace("first[0u64] = 5u8;", ""))
-        .expect("the borrow alone preserves the element");
+    assert_pipeline_accepts(&source.replace("first[0u64] = 5u8;", ""));
     let errors = check_additive_pipeline(source)
         .err()
         .expect("the written element can differ from the original");
@@ -2813,21 +2679,13 @@ fn writing_a_window_invalidates_the_previous_element_value() {
 fn replacing_a_slice_descriptor_invalidates_the_old_length() {
     let source = include_str!("../../tests/fixtures/slices/refuse/replaced_descriptor/main.omg");
     let call = "replace(buffer, shorter);";
-    check_additive_pipeline(&source.replace(call, "")).expect("parent extent is unchanged");
+    assert_pipeline_accepts(&source.replace(call, ""));
     for source in [
         source.to_string(),
         source.replace(" && shorter.length == 2u64", ""),
         source.replace(call, "buffer.bytes = shorter;"),
     ] {
-        let errors = check_additive_pipeline(&source)
-            .err()
-            .expect("replacement can shrink the slice");
-        assert!(
-            errors.iter().any(|error| error
-                .message
-                .contains("cannot prove index is within length")),
-            "{errors:?}"
-        );
+        assert_pipeline_refuses(&source, "cannot prove index is within length");
     }
 }
 
@@ -2838,43 +2696,28 @@ fn observed_temporaries_survive_local_reads_but_cannot_escape() {
     assert_main_returns_true(&source.replace("data Mask", "data Mask [copy]"));
 
     let escaping = include_str!("../../tests/fixtures/borrows/refuse/escaping_temporary/main.omg");
-    let errors = publish_additive_portable_for_entry(escaping, "main", false)
-        .expect_err("a locally borrowed temporary cannot back a returned reference");
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("returned loan would outlive its local backing storage")),
-        "{errors:?}"
+    assert_entry_refuses(
+        escaping,
+        "main",
+        false,
+        "returned loan would outlive its local backing storage",
     );
 }
 
 #[test]
 fn simultaneous_temporary_borrows_retain_distinct_values_and_refuse_mutation() {
-    use terminal_interpreter::{
-        TerminalExecutionResult, TerminalExecutionStatus, TerminalScalarValue,
-    };
-
     let source = "
 machine ordered(first: @u64, second: @u64) -> bool8 { $first < $second }
 machine main() -> bool8 { ordered(@41u64, @42u64) }
 ";
-    let artifact = publish_additive_portable_for_entry(source, "main", false)
-        .expect("two shared temporary arguments");
-    assert_eq!(
-        execute_sealed_psi_artifact(&artifact),
-        SealedPsiExecutionOutcome::Executed(TerminalExecutionStatus::Complete(
-            TerminalExecutionResult::Scalar(TerminalScalarValue::Boolean(true))
-        ))
-    );
+    let artifact = assert_entry_publishes(source, "main", false);
+    assert_artifact_returns_true(&artifact);
     let mutable = source.replace("@41u64", "@mutable 41u64");
     assert!(publish_additive_portable_for_entry(&mutable, "main", false).is_err());
 }
 
 #[test]
 fn returned_references_slice_views_and_shared_rvalue_borrows_foreign_identity_fixes() {
-    let root = repo_root();
-    let library_root = root.join("source/library");
-
     // Returned non-slice references (`-> @'storage mutable T`, `-> @write T`) and returned
     // mutable slice views (`-> @'samples mutable [f64]`, `-> @'storage mutable [u8]`) publish
     // through Stage 05 without `ForeignIdentity`.
@@ -2889,14 +2732,7 @@ fn returned_references_slice_views_and_shared_rvalue_borrows_foreign_identity_fi
         "samples/spec/language/returned_write_destination/main.omg",
     ];
     for sample in positive_samples {
-        let artifact = publish_sample_entry_with_imports(&root, sample, &library_root)
-            .unwrap_or_else(|err| {
-                panic!("expected `{sample}` to publish via side tables: {err:?}")
-            });
-        assert!(
-            artifact.semantic_bytes().starts_with(b"PSITERM\0"),
-            "`{sample}` must seal canonical PSITERM"
-        );
+        assert_sample_publishes(sample);
     }
 
     // Shared rvalue borrows (`@42`, `@[7, 9]`) lower via `OwnedTemporary` and publish cleanly.
@@ -2909,22 +2745,14 @@ machine main() -> bool8 {
     first == 42 && second == 7
 }
 ";
-    let rvalue_artifact = publish_additive_portable(shared_rvalue_borrow_source, false)
-        .expect("shared rvalue borrow must publish via OwnedTemporary");
-    assert!(
-        rvalue_artifact.semantic_bytes().starts_with(b"PSITERM\0"),
-        "shared rvalue borrow artifact must seal canonical PSITERM"
-    );
+    assert_portable_publishes(shared_rvalue_borrow_source, false);
 
     // Fail-closed negative twins: mutable and write-only borrows of rvalue literals must stay refused.
     let invalid_mutable_rvalue = "\
 machine overwrite(slot: @mutable u64) { $slot = 9; }
 machine main() { overwrite(@mutable 0); }
 ";
-    assert!(
-        publish_additive_portable(invalid_mutable_rvalue, false).is_err(),
-        "mutable borrow of an rvalue literal must fail closed"
-    );
+    assert_portable_fails(invalid_mutable_rvalue, false);
 
     let invalid_write_from_shared = "\
 machine escalate(slot: @i32) -> @write i32 { slot }
@@ -2934,17 +2762,11 @@ machine main() {
     $destination = 42;
 }
 ";
-    assert!(
-        publish_additive_portable(invalid_write_from_shared, false).is_err(),
-        "returning @write from a shared @i32 parameter must fail closed"
-    );
+    assert_portable_fails(invalid_write_from_shared, false);
 }
 
 #[test]
 fn mutable_ref_locals_member_referent_and_match_slice_views_foreign_identity_fixes() {
-    let root = repo_root();
-    let library_root = root.join("source/library");
-
     let positive_samples = [
         "samples/spec/language/may_write_stored_rebind/local/main.omg",
         "samples/programs/scientific/hidden_markov_inference/main.omg",
@@ -2953,14 +2775,7 @@ fn mutable_ref_locals_member_referent_and_match_slice_views_foreign_identity_fix
         "samples/programs/collections/open_address_map/main.omg",
     ];
     for sample in positive_samples {
-        let artifact = publish_sample_entry_with_imports(&root, sample, &library_root)
-            .unwrap_or_else(|err| {
-                panic!("expected `{sample}` to publish via side tables: {err:?}")
-            });
-        assert!(
-            artifact.semantic_bytes().starts_with(b"PSITERM\0"),
-            "`{sample}` must seal canonical PSITERM"
-        );
+        assert_sample_publishes(sample);
     }
 
     // Stored reference field member projection (`holder.worker.identifier`) crosses
@@ -2975,12 +2790,7 @@ machine main() -> bool8 {
     read_id(holder) == 7
 }
 ";
-    let member_artifact = publish_additive_portable(member_referent_source, false)
-        .expect("member projection through stored reference field must publish");
-    assert!(
-        member_artifact.semantic_bytes().starts_with(b"PSITERM\0"),
-        "member referent artifact must seal canonical PSITERM"
-    );
+    assert_portable_publishes(member_referent_source, false);
 
     // Fail-closed negative twin: rebinding a `mutable @mutable u64` local to a shared `@u64` must be refused.
     let invalid_rebind_shared = "\
@@ -2992,10 +2802,7 @@ machine main() {
     $slot = 9;
 }
 ";
-    assert!(
-        publish_additive_portable(invalid_rebind_shared, false).is_err(),
-        "rebinding a mutable @mutable u64 local to a shared @u64 must fail closed"
-    );
+    assert_portable_fails(invalid_rebind_shared, false);
 }
 
 #[test]
@@ -3155,14 +2962,12 @@ fn full_samples_standalone_side_table_sweep() {
 
 #[test]
 fn gui_windowed_apps_publish_via_side_tables() {
-    let root = repo_root();
-    let library_root = root.join("source/library");
     for rel in [
         "samples/programs/gui/image_viewer/main.omg",
         "samples/programs/gui/window_app/main.omg",
         "samples/programs/gui/window_demo/main.omg",
     ] {
-        let artifact = publish_sample_entry_with_imports(&root, rel, &library_root)
+        let artifact = publish_sample(rel)
             .unwrap_or_else(|diags| panic!("{rel} failed to publish via side-tables: {diags:?}"));
         let module = artifact.view().module();
         assert!(module.entry.is_some(), "{rel} must publish its entry");
@@ -3184,7 +2989,7 @@ fn gui_windowed_apps_publish_via_side_tables() {
 // examples only call their platform providers and have no such invocation.
 #[test]
 fn open_service_invocation_requires_service_metadata() {
-    let artifact = publish_additive_portable_for_entry(
+    let artifact = assert_entry_publishes(
         "
 boundary trait Notice { machine send() reaches Notice; }
 public boundary trait Host { machine poll() reaches Host invokes Notice; }
@@ -3192,8 +2997,7 @@ machine main() reaches Host { Host::poll(); }
 ",
         "main",
         false,
-    )
-    .expect("publish a provider requirement with a synchronous callback");
+    );
     let module = artifact.view().module();
     terminal_codec::admit_psi_publication(module).unwrap();
     assert!(terminal_codec::first_unreviewed_row(module, module.entry).is_some());
@@ -3226,8 +3030,7 @@ data Range<const State: Mode> { n: u64; }
 machine read(value: Range<Mode::On>) -> u64 { value.n }
 machine main() -> u64 { read(Range::<Mode::On> { n: 17 }) }
 "#;
-    let artifact = publish_additive_portable(source, false).expect("same case in constructor");
-    assert_sealed_psi_artifact(&artifact);
+    assert_portable_publishes(source, false);
     let changed = source.replace("Range::<Mode::On>", "Range::<Mode::Off>");
     let Err(diagnostics) = publish_additive_portable(&changed, false) else {
         panic!("passed a differently indexed constructor");
@@ -3251,19 +3054,16 @@ machine main() -> u64 {
 "#;
     for arg in ["ENABLED", "Mode::On"] {
         let program = source.replace("Token<ENABLED>", &format!("Token<{arg}>"));
-        let artifact = publish_additive_portable(&program, false)
-            .unwrap_or_else(|errors| panic!("{arg}: {errors:?}"));
-        assert_sealed_psi_artifact(&artifact);
+        assert_portable_publishes(&program, false);
     }
     let mismatch = source.replace("Token<ENABLED>", "Token<Mode::Off>");
-    assert!(publish_additive_portable(&mismatch, false).is_err());
+    assert_portable_fails(&mismatch, false);
     let returning = source.replace(
         "machine take(token: Token<Mode::On>) { let {} = move token; }",
         "machine keep(token: Token<Mode::On>) -> Token<ENABLED> { move token }
          machine take(token: Token<Mode::On>) { let {} = keep(move token); }",
     );
-    let artifact = publish_additive_portable(&returning, false).expect("same case returned");
-    assert_sealed_psi_artifact(&artifact);
+    assert_portable_publishes(&returning, false);
     let changed = returning.replace("-> Token<ENABLED>", "-> Token<Mode::Off>");
     let Err(diagnostics) = publish_additive_portable(&changed, false) else {
         panic!("returned the wrong case");
@@ -3632,10 +3432,7 @@ machine main() -> u64 {
     outer::<ZERO>()
 }
 "#;
-    assert!(
-        publish_additive_portable(invalid_zero_src, false).is_err(),
-        "const generic arg violating `requires Rooms >= 1` must fail closed"
-    );
+    assert_portable_fails(invalid_zero_src, false);
 }
 
 #[derive(Debug, PartialEq)]
@@ -3739,7 +3536,6 @@ fn publish_additive_sample_entry_for_parity(
 #[test]
 fn soundness_five_negative_samples_and_positive_twins() {
     let root = repo_root();
-    let library_root = root.join("source/library");
     let product_inputs = standalone_product_inputs();
 
     let pairs: &[(&str, &str, bool)] = &[
@@ -3768,7 +3564,7 @@ fn soundness_five_negative_samples_and_positive_twins() {
     let mut failures = Vec::new();
     for &(pos_rel, neg_rel, uses_imports) in pairs {
         let pos_res = if uses_imports {
-            publish_sample_entry_with_imports(&root, pos_rel, &library_root).map(|_| ())
+            publish_sample(pos_rel).map(|_| ())
         } else {
             publish_sample_files_via_side_tables(&root, &[pos_rel.to_owned()], &product_inputs)
                 .map(|_| ())
@@ -3781,7 +3577,7 @@ fn soundness_five_negative_samples_and_positive_twins() {
         }
 
         let neg_res = if uses_imports {
-            publish_sample_entry_with_imports(&root, neg_rel, &library_root).map(|_| ())
+            publish_sample(neg_rel).map(|_| ())
         } else {
             publish_sample_files_via_side_tables(&root, &[neg_rel.to_owned()], &product_inputs)
                 .map(|_| ())
@@ -3877,11 +3673,7 @@ fn tail_bucket_dispatch_domain_const_float_and_alias_fixes_and_negative_twins() 
                 .ends_with("support/checked_dependency_reuse/main.omg"))),
         "checked_dependency_reuse must load support/checked_dependency_reuse/main.omg via build.omg with_alias"
     );
-    if let Err(diags) = publish_sample_entry_with_imports(
-        &root,
-        "samples/spec/language/checked_dependency_reuse/main.omg",
-        &library_root,
-    ) {
+    if let Err(diags) = publish_sample("samples/spec/language/checked_dependency_reuse/main.omg") {
         assert!(
             !diags
                 .iter()
@@ -3896,7 +3688,7 @@ fn tail_bucket_dispatch_domain_const_float_and_alias_fixes_and_negative_twins() 
         "samples/spec/language/named_float_literal_bits/local/main.omg",
     ] {
         let result = if rel.contains("named_float_literal_bits") {
-            publish_sample_entry_with_imports(&root, rel, &library_root).map(|_| ())
+            publish_sample(rel).map(|_| ())
         } else {
             publish_sample_files_via_side_tables(&root, &[rel.to_owned()], &product_inputs)
                 .map(|_| ())
@@ -3928,13 +3720,11 @@ fn tail_bucket_dispatch_domain_const_float_and_alias_fixes_and_negative_twins() 
 
 #[test]
 fn side_table_boundary_mutable_slice_reference_outputs_cover_slice_programs() {
-    let root = repo_root();
-    let library_root = root.join("source/library");
     for rel in [
         "samples/programs/algorithms/record_range_search/main.omg",
         "samples/spec/language/recursive_buffer_fill/main.omg",
     ] {
-        let res = publish_sample_entry_with_imports(&root, rel, &library_root);
+        let res = publish_sample(rel);
         assert!(
             res.is_ok(),
             "expected `{rel}` to publish cleanly via side-table boundary reference outputs, got: {:?}",
@@ -3946,14 +3736,12 @@ fn side_table_boundary_mutable_slice_reference_outputs_cover_slice_programs() {
 
 #[test]
 fn primary_source_id_prefers_entry_file_and_keeps_entryless_invalid_refused() {
-    let root = repo_root();
-    let library_root = root.join("source/library");
     for rel in [
         "samples/programs/algorithms/binary_search_viz/main.omg",
         "samples/programs/algorithms/bubble_sort/main.omg",
         "samples/spec/language/domain_membership_test/local/main.omg",
     ] {
-        let res = publish_sample_entry_with_imports(&root, rel, &library_root);
+        let res = publish_sample(rel);
         assert!(
             res.is_ok(),
             "expected `{rel}` to select its entry primary_source_id and publish cleanly, got: {:?}",
@@ -3963,7 +3751,7 @@ fn primary_source_id_prefers_entry_file_and_keeps_entryless_invalid_refused() {
     }
 
     let neg_rel = "samples/programs/interpreters/calculator_rpn/controls/past_top/main.omg";
-    let neg_res = publish_sample_entry_with_imports(&root, neg_rel, &library_root);
+    let neg_res = publish_sample(neg_rel);
     assert!(
         neg_res.is_err(),
         "entryless intended-invalid `{neg_rel}` must remain refused fail-closed"
@@ -3973,20 +3761,10 @@ fn primary_source_id_prefers_entry_file_and_keeps_entryless_invalid_refused() {
 #[test]
 fn recast_float_bits_and_private_acyclic_termination_and_negative_twins() {
     let root = repo_root();
-    let library_root = root.join("source/library");
     let product_inputs = standalone_product_inputs();
 
     // 1. Scalar reference recast (`@f32 as @u32`, `@f64 as @u64`) + integer-to-float const coercion:
-    let artifact = publish_sample_entry_with_imports(
-        &root,
-        "samples/spec/language/named_float_literal_bits/local/main.omg",
-        &library_root,
-    )
-    .expect("named_float_literal_bits/local must publish via side tables");
-    assert!(
-        artifact.semantic_bytes().starts_with(b"PSITERM\0"),
-        "named_float_literal_bits/local artifact must be sealed PSITERM\0"
-    );
+    assert_sample_publishes("samples/spec/language/named_float_literal_bits/local/main.omg");
     assert!(
         publish_sample_files_via_side_tables(
             &root,
@@ -4005,19 +3783,13 @@ public machine main() -> u64 {
     helper(7u64)
 }
 ";
-    let acyclic_psi = publish_additive_portable(acyclic_source, false)
-        .expect("the acyclic helper guarantees termination by default");
-    assert_sealed_psi_artifact(&acyclic_psi);
+    assert_portable_publishes(acyclic_source, false);
     let opted_out =
         acyclic_source.replace("-> u64 {\n    value", "-> u64 terminates? {\n    value");
-    let Err(errors) = publish_additive_portable(&opted_out, false) else {
-        panic!("a terminating caller must reject the explicit opt-out");
-    };
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("guarantees termination but calls `helper`")),
-        "{errors:?}"
+    assert_portable_refuses(
+        &opted_out,
+        false,
+        "guarantees termination but calls `helper`",
     );
 
     let cyclic_source = "machine spin(value: u64) -> u64 terminates? {
@@ -4027,10 +3799,7 @@ public machine main() -> u64 {
     spin(7u64)
 }
 ";
-    assert!(
-        publish_additive_portable(cyclic_source, false).is_err(),
-        "terminating machine calling cyclic terminates? helper must fail closed"
-    );
+    assert_portable_fails(cyclic_source, false);
 }
 
 #[test]
@@ -4095,18 +3864,16 @@ fn storage_location_twins_use_the_selected_place() {
 
 #[test]
 fn trailing_unit_tail_call_signed_rank_and_address_of_twins() {
-    let root = repo_root();
-    let library_root = root.join("source/library");
     for rel in [
         "samples/programs/scientific/exact_contingency_inference/controls/recursive_unit/main.omg",
         "samples/spec/language/nested_machine_signed_rank/local/main.omg",
     ] {
-        let _ = publish_sample_entry_with_imports(&root, rel, &library_root)
+        let _ = publish_sample(rel)
             .unwrap_or_else(|err| panic!("expected positive sample {rel} to publish: {err:?}"));
     }
     let neg_rel = "samples/spec/language/nested_machine_signed_rank/invalid_local/main.omg";
     assert!(
-        publish_sample_entry_with_imports(&root, neg_rel, &library_root).is_err(),
+        publish_sample(neg_rel).is_err(),
         "expected {neg_rel} to fail closed on unproved signed rank"
     );
 
@@ -4149,10 +3916,7 @@ machine main() {
     countdown(2, @mutable sink);
 }
 "#;
-    assert!(
-        publish_additive_portable(non_tail_recursive_unit_negative, false).is_err(),
-        "expected non-tail recursive unit call followed by another statement to fail closed"
-    );
+    assert_portable_fails(non_tail_recursive_unit_negative, false);
 }
 
 #[test]
@@ -4162,8 +3926,7 @@ boundary trait Notice { machine send() reaches Notice; }
 public machine signal() { Notice::send(); }
 public machine main() { signal(); }
 ";
-    let artifact = publish_additive_portable_for_entry(source, "main", false)
-        .expect("both public bodies infer the boundary service");
+    let artifact = assert_entry_publishes(source, "main", false);
     let module = artifact.semantic_module();
     assert_eq!(module.machines.len(), 2);
     let reach = &module.interfaces.boundary_machines[0].published_service_ceiling;
@@ -4197,8 +3960,7 @@ boundary trait Notice<const Tag: u64> { machine send() reaches none; }
 machine signal() reaches Notice<17u64> {}
 public machine main() reaches Notice<17u64> { signal(); }
 ";
-    let artifact = publish_additive_portable_for_entry(source, "main", false)
-        .expect("separate references to the same service application agree");
+    let artifact = assert_entry_publishes(source, "main", false);
     let module = artifact.semantic_module();
     assert_eq!(module.interfaces.root_service_reach.concrete.len(), 1);
     let invalid = source.replace(
@@ -4223,8 +3985,7 @@ public machine signal() reaches none invokes Notice {}
 public machine forward() reaches none { signal(); }
 machine main() reaches none { forward(); }
 ";
-    let artifact = publish_additive_portable_for_entry(source, "main", false)
-        .expect("the invocation ceiling propagates independently of reach");
+    let artifact = assert_entry_publishes(source, "main", false);
     let module = artifact.semantic_module();
     assert_eq!(module.machines.len(), 3);
     for machine in &module.machines {
@@ -4232,12 +3993,7 @@ machine main() reaches none { forward(); }
         assert_eq!(machine.published_synchronous_entries.len(), 1);
     }
     let invalid = source.replace("invokes Notice {}", "invokes Notice { Notice::send(); }");
-    let errors = publish_additive_portable_for_entry(&invalid, "main", false)
-        .expect_err("invokes must never grant service reach");
-    assert!(
-        errors.iter().any(|error| error.message.contains("reaches")),
-        "{errors:?}"
-    );
+    assert_entry_refuses(&invalid, "main", false, "reaches");
 }
 
 #[test]
@@ -4268,7 +4024,6 @@ fn pure_no_use_invokes_service_and_domain_pattern_match_twins() {
 #[test]
 fn stage03_scalar_binding_domain_check_allows_compound_qualified_expressions() {
     let root = repo_root();
-    let library_root = root.join("source/library");
     let product_inputs = standalone_product_inputs();
     for (rel, uses_imports) in [
         ("samples/programs/algorithms/longest_run/main.omg", true),
@@ -4279,7 +4034,7 @@ fn stage03_scalar_binding_domain_check_allows_compound_qualified_expressions() {
         ),
     ] {
         let res = if uses_imports {
-            publish_sample_entry_with_imports(&root, rel, &library_root).map(|_| ())
+            publish_sample(rel).map(|_| ())
         } else {
             publish_sample_files_via_side_tables(&root, &[rel.to_owned()], &product_inputs)
                 .map(|_| ())
@@ -4381,9 +4136,7 @@ machine main() {
     write_flag(@cells.flag, false as +FalseOnly);
 }
 "#;
-    let qualified = publish_additive_portable(valid_atomic_domain_src, false)
-        .expect("qualified Atomic<bool8 in FalseOnly> store must publish cleanly");
-    assert_sealed_psi_artifact(&qualified);
+    assert_portable_publishes(valid_atomic_domain_src, false);
 
     let valid_generic_ref_src = r#"
 machine sink<T>(value: @T, hits: @mutable u64) { $hits = 1; }
@@ -4438,18 +4191,11 @@ fn nominal_carrier_and_guarded_call_twins() {
     }
     let errors =
         publish("applied_requirement_indices/invalid_local").expect_err("wrong type index");
-    assert!(
-        errors.iter().any(|error| error.message.contains(
-            "this value's type carries `Payload::Tagged` at (Word) and the local it initializes declares `Payload::Tagged` at (Other)"
-        )),
-        "{errors:?}"
+    assert_diagnostics_contain(
+        &errors,
+        "this value's type carries `Payload::Tagged` at (Word) and the local it initializes declares `Payload::Tagged` at (Other)",
     );
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("while reading the body of `forward`")),
-        "{errors:?}"
-    );
+    assert_diagnostics_contain(&errors, "while reading the body of `forward`");
     for (case, refusal) in [
         (
             "qualified_field_capacity/invalid_local",
@@ -4616,8 +4362,6 @@ fn target_extent_twins() {
 
 #[test]
 fn trait_param_nominal_domains_and_target_family_contract_twins() {
-    let root = repo_root();
-    let library_root = root.join("source/library");
     for rel in [
         "samples/programs/algorithms/binary_search_viz/main.omg",
         "samples/programs/algorithms/bubble_sort/main.omg",
@@ -4628,7 +4372,7 @@ fn trait_param_nominal_domains_and_target_family_contract_twins() {
         "samples/spec/language/target_family_contract_operand/local/main.omg",
         "samples/spec/language/target_family_contract_operand/target_body/main.omg",
     ] {
-        let _ = publish_sample_entry_with_imports(&root, rel, &library_root)
+        let _ = publish_sample(rel)
             .unwrap_or_else(|err| panic!("expected positive sample {rel} to publish: {err:?}"));
     }
     for rel in [
@@ -4639,7 +4383,7 @@ fn trait_param_nominal_domains_and_target_family_contract_twins() {
         "samples/spec/language/target_family_contract_operand/invalid_target_body/main.omg",
     ] {
         assert!(
-            publish_sample_entry_with_imports(&root, rel, &library_root).is_err(),
+            publish_sample(rel).is_err(),
             "expected negative sample {rel} to fail closed"
         );
     }
@@ -4647,13 +4391,7 @@ fn trait_param_nominal_domains_and_target_family_contract_twins() {
 
 #[test]
 fn reflection_capacity_and_wire_protocol_twins() {
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../..")
-        .canonicalize()
-        .expect("canonical repo root");
-
-    let library_root = repo_root.join("source/library");
-    let run = |rel: &str| publish_sample_entry_with_imports(&repo_root, rel, &library_root);
+    let run = |rel: &str| publish_sample(rel);
 
     let pos_rc = run("samples/spec/language/reflection_capacity/local/main.omg");
     assert!(
@@ -4767,10 +4505,7 @@ fn language_rejection_twins_preserve_the_responsible_obligation() {
         let errors = publish(&format!("invalid_{case}"))
             .err()
             .unwrap_or_else(|| panic!("{family} accepted invalid twin"));
-        assert!(
-            errors.iter().any(|error| error.message.contains(expected)),
-            "{family}: {errors:?}"
-        );
+        assert_diagnostics_contain(&errors, expected);
     }
 }
 
@@ -4796,13 +4531,8 @@ fn static_binding_open_index_distributivity() {
 
 #[test]
 fn static_callback_template_retains_the_declared_contract() {
-    let root = repo_root();
-    let artifact = publish_sample_entry_with_imports(
-        &root,
-        "samples/spec/language/static_callback_reach/local/main.omg",
-        &root.join("source/library"),
-    )
-    .unwrap();
+    let artifact =
+        publish_sample("samples/spec/language/static_callback_reach/local/main.omg").unwrap();
     let mut applications = 0;
     for machine in &artifact.view().module().machines {
         if let Some(application) = &machine.closed_reach_application {
@@ -4817,9 +4547,6 @@ fn static_callback_template_retains_the_declared_contract() {
 
 #[test]
 fn side_table_conformance_const_and_static_callback_twins() {
-    let root = repo_root();
-    let library_root = root.join("source/library");
-
     let positive_samples = [
         "samples/spec/language/open_const_implementation/local/main.omg",
         "samples/spec/language/open_const_implementation/main.omg",
@@ -4829,7 +4556,7 @@ fn side_table_conformance_const_and_static_callback_twins() {
         "samples/spec/language/static_callback_reach/local/main.omg",
     ];
     for rel in positive_samples {
-        let res = publish_sample_entry_with_imports(&root, rel, &library_root);
+        let res = publish_sample(rel);
         assert!(
             res.is_ok(),
             "positive sample `{rel}` must publish cleanly: {:?}",
@@ -4844,7 +4571,7 @@ fn side_table_conformance_const_and_static_callback_twins() {
         "samples/spec/language/static_callback_reach/invalid_local/main.omg",
     ];
     for rel in negative_samples {
-        let res = publish_sample_entry_with_imports(&root, rel, &library_root);
+        let res = publish_sample(rel);
         assert!(
             res.is_err(),
             "intended-invalid sample `{rel}` must be refused fail-closed"
@@ -4863,9 +4590,7 @@ machine main() -> u64 {
     player.counter.count
 }
 "#;
-    let artifact =
-        publish_additive_portable(source, false).unwrap_or_else(|errors| panic!("{errors:?}"));
-    assert_sealed_psi_artifact(&artifact);
+    assert_portable_publishes(source, false);
     assert!(publish_additive_portable(&source.replace("count < 4", "count > 0"), false).is_err());
 }
 
@@ -4881,9 +4606,7 @@ machine main() -> u64 {
     size::<LIMIT>(@buffer)
 }
 "#;
-    let artifact =
-        publish_additive_portable(source, false).unwrap_or_else(|errors| panic!("{errors:?}"));
-    assert_sealed_psi_artifact(&artifact);
+    assert_portable_publishes(source, false);
     assert!(
         publish_additive_portable(&source.replace("Capacity == 4", "Capacity == 5"), false)
             .is_err()
@@ -4892,15 +4615,13 @@ machine main() -> u64 {
 
 #[test]
 fn const_index_dungeon_crawler_apps_publish() {
-    let root = repo_root();
-    let library_root = root.join("source/library");
     let mut failures = Vec::new();
     for rel in [
         "samples/programs/gui/dungeon_crawler_models/main.omg",
         "samples/programs/gui/dungeon_crawler_smoke/main.omg",
         "samples/programs/gui/dungeon_crawler/windows.omg",
     ] {
-        match publish_sample_entry_with_imports(&root, rel, &library_root) {
+        match publish_sample(rel) {
             Ok(artifact) => assert_sealed_psi_artifact(&artifact),
             Err(errors) => failures.push(format!("{rel}: {errors:?}")),
         }
@@ -4910,14 +4631,11 @@ fn const_index_dungeon_crawler_apps_publish() {
 
 #[test]
 fn const_index_record_equations_publish() {
-    let root = repo_root();
     for rel in [
         "samples/spec/language/inferred_record_equation_call/main.omg",
         "samples/spec/language/inferred_record_equation_call/local/main.omg",
     ] {
-        let artifact = publish_sample_entry_with_imports(&root, rel, &root.join("source/library"))
-            .unwrap_or_else(|errors| panic!("{rel}: {errors:?}"));
-        assert_sealed_psi_artifact(&artifact);
+        let artifact = publish_sealed_sample(rel);
         let outcome = execute_sealed_psi_artifact(&artifact);
         assert!(
             matches!(
@@ -4935,8 +4653,7 @@ fn const_index_record_equations_publish() {
 fn const_index_conflicting_record_equation_is_refused() {
     let root = repo_root();
     let rel = "samples/spec/language/inferred_record_equation_call/invalid_local/main.omg";
-    let errors = publish_sample_entry_with_imports(&root, rel, &root.join("source/library"))
-        .expect_err("EIGHT conflicts with Token<SEVEN>");
+    let errors = publish_sample(rel).expect_err("EIGHT conflicts with Token<SEVEN>");
     assert!(
         errors.iter().any(|error| matches!(
             error.refusal_kind,
@@ -4950,24 +4667,16 @@ fn const_index_conflicting_record_equation_is_refused() {
     // Keep the explicit constructor and call, changing only the selected constant.
     let source = std::fs::read_to_string(root.join(rel)).expect("read negative twin");
     let matched = source.replace("Token<SEVEN>, EIGHT", "Token<SEVEN>, SEVEN");
-    let artifact = publish_additive_portable(&matched, false)
-        .unwrap_or_else(|errors| panic!("matching explicit index: {errors:?}"));
-    assert_sealed_psi_artifact(&artifact);
+    assert_portable_publishes(&matched, false);
 }
 
 #[test]
 fn dimensional_stack_audit_and_voice_period_tracking_twins() {
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../..")
-        .canonicalize()
-        .expect("canonical repo root");
-    let library_root = repo_root.join("source/library");
-
     for positive in [
         "samples/programs/scientific/dimensional_stack_audit/main.omg",
         "samples/programs/scientific/voice_period_tracking/main.omg",
     ] {
-        let res = publish_sample_entry_with_imports(&repo_root, positive, &library_root);
+        let res = publish_sample(positive);
         assert!(
             res.is_ok(),
             "expected positive sample {positive} to publish cleanly, got: {:?}",
@@ -4979,7 +4688,7 @@ fn dimensional_stack_audit_and_voice_period_tracking_twins() {
         "samples/programs/scientific/dimensional_stack_audit/controls/invalid_contract/main.omg",
         "samples/programs/scientific/voice_period_tracking/controls/type_mismatch/main.omg",
     ] {
-        let res = publish_sample_entry_with_imports(&repo_root, negative, &library_root);
+        let res = publish_sample(negative);
         assert!(
             res.is_err(),
             "expected negative control {negative} to fail closed"
@@ -4994,7 +4703,7 @@ fn value_indexed_data_checks_authored_erased_fields() {
             let item: Entry = Entry { value: 8, limit: 9 };
             item.value
         }";
-    assert_sealed_psi_artifact(&publish_additive_portable(program, false).unwrap());
+    assert_portable_publishes(program, false);
     for changed in ["limit: 8", "limit: 7", "value: 9"] {
         assert!(publish_additive_portable(&program.replace("limit: 9", changed), false).is_err());
     }
@@ -5009,7 +4718,7 @@ fn value_indexed_data_checks_copied_indices() {
             kept.value
         }
         machine main()->u32 { probe(9,10) }";
-    assert_sealed_psi_artifact(&publish_additive_portable(program, false).unwrap());
+    assert_portable_publishes(program, false);
     assert!(
         publish_additive_portable(
             &program.replace("kept:Index<limit>", "kept:Index<other>"),
@@ -5022,8 +4731,6 @@ fn value_indexed_data_checks_copied_indices() {
 #[test]
 fn value_indexed_data_publication_and_refusals() {
     use diagnostics::{CheckingRefusalKind, RefusalKind};
-    let root = repo_root();
-    let library_root = root.join("source/library");
     for family in [
         "runtime_index_application",
         "source_indexed_family",
@@ -5032,12 +4739,10 @@ fn value_indexed_data_publication_and_refusals() {
     ] {
         for variant in ["", "local/"] {
             let path = format!("samples/spec/language/{family}/{variant}main.omg");
-            let artifact = publish_sample_entry_with_imports(&root, &path, &library_root)
-                .unwrap_or_else(|errors| panic!("{path}: {errors:?}"));
-            assert_sealed_psi_artifact(&artifact);
+            assert_sample_publishes(&path);
         }
         let path = format!("samples/spec/language/{family}/invalid_local/main.omg");
-        let errors = publish_sample_entry_with_imports(&root, &path, &library_root)
+        let errors = publish_sample(&path)
             .err()
             .unwrap_or_else(|| panic!("{path} published"));
         let expected = if family == "runtime_index_application" {
@@ -5060,7 +4765,7 @@ fn value_indexed_data_refuses_mismatched_evidence_and_invalid_induction() {
         repo_root().join("samples/spec/language/source_indexed_type_parameter/main.omg"),
     )
     .unwrap();
-    assert_sealed_psi_artifact(&publish_additive_portable(&source, false).unwrap());
+    assert_portable_publishes(&source, false);
     for (original, changed) in [
         (
             "kept [erased]: Vector<bool8, 1, 7>",
@@ -5134,10 +4839,7 @@ machine main() {
     let v: u<0> = keep::<0>(0u64);
 }
 "#;
-    assert!(
-        publish_additive_portable(invalid_zero_width, false).is_err(),
-        "zero-width fixed integer u<0> must be refused fail-closed"
-    );
+    assert_portable_fails(invalid_zero_width, false);
 }
 
 #[test]
@@ -5238,12 +4940,10 @@ fn use_import_tail_structural_law_refusals() {
 
 #[test]
 fn use_import_tail_structural_laws() {
-    let root = repo_root();
-    let library = root.join("source/library");
     let mut failures = Vec::new();
     for program in ["math_proofs", "structural_proofs"] {
         let path = format!("samples/programs/verification/{program}/main.omg");
-        if let Err(errors) = publish_sample_entry_with_imports(&root, &path, &library) {
+        if let Err(errors) = publish_sample(&path) {
             failures.push(format!("{path} {errors:?}"));
         }
     }
@@ -5252,8 +4952,6 @@ fn use_import_tail_structural_laws() {
 
 #[test]
 fn use_import_tail_finite_families() {
-    let root = repo_root();
-    let library = root.join("source/library");
     let mut failures = Vec::new();
     for family in [
         "finite_family_exclusive_result",
@@ -5262,7 +4960,7 @@ fn use_import_tail_finite_families() {
     ] {
         for placement in ["local", "invalid_local"] {
             let path = format!("samples/spec/language/{family}/{placement}/main.omg");
-            let result = publish_sample_entry_with_imports(&root, &path, &library);
+            let result = publish_sample(&path);
             if result.is_ok() != (placement == "local") {
                 failures.push(format!("{path} unexpected verdict {:?}", result.err()));
             }
@@ -5295,10 +4993,7 @@ fn use_import_tail_applied_callable_and_float_meaning_twins() {
         } else {
             "TypeMismatch"
         };
-        assert!(
-            errors.iter().any(|error| error.message.contains(reason)),
-            "{errors:?}"
-        );
+        assert_diagnostics_contain(&errors, reason);
     }
 }
 
@@ -5307,9 +5002,7 @@ fn use_import_tail_recursive_predicate_follows_statement_subjects() {
     let root = repo_root();
     let library = root.join("source/library");
     let path = "samples/programs/verification/verified_sorted_insert/main.omg";
-    let artifact = publish_sample_entry_with_imports(&root, path, &library)
-        .expect("sorted seed must establish the recursive predicate");
-    assert_sealed_psi_artifact(&artifact);
+    assert_sample_publishes(path);
 
     let source = std::fs::read_to_string(root.join(path)).unwrap();
     let unsorted = source.replace("values[2] = 5;", "values[2] = 2;");
@@ -5352,8 +5045,7 @@ machine main() crashes? Trap {
     machine bad() crashes Trap { crash Trap; }
 }
 "#;
-    let artifact =
-        publish_additive_portable_for_entry(source, "main", false).expect("default call");
+    let artifact = assert_entry_publishes(source, "main", false);
     let execution = execute_sealed_psi_artifact(&artifact);
     assert!(
         matches!(
@@ -5455,18 +5147,13 @@ fn inherited_supplier_and_numeric_publication_twins() {
 
 #[test]
 fn transparent_generic_aliases_const_extent_and_captured_supplier_twins() {
-    let root = repo_root();
-    let library_root = root.join("source/library");
     for rel in [
         "samples/spec/language/transparent_generic_aliases/rhs_const_expression/main.omg",
         "samples/spec/language/transparent_generic_aliases/rhs_const_scope/main.omg",
     ] {
-        let _ =
-            publish_sample_entry_with_imports(&root, rel, &library_root).unwrap_or_else(|errs| {
-                panic!(
-                    "expected transparent generic alias sample `{rel}` to publish cleanly: {errs:?}"
-                )
-            });
+        let _ = publish_sample(rel).unwrap_or_else(|errs| {
+            panic!("expected transparent generic alias sample `{rel}` to publish cleanly: {errs:?}")
+        });
     }
     for rel in [
         "samples/spec/language/transparent_generic_aliases/invalid_rhs_const_expression/main.omg",
@@ -5474,7 +5161,7 @@ fn transparent_generic_aliases_const_extent_and_captured_supplier_twins() {
         "samples/spec/language/transparent_generic_aliases/invalid_rhs_captured_supplier/main.omg",
     ] {
         assert!(
-            publish_sample_entry_with_imports(&root, rel, &library_root).is_err(),
+            publish_sample(rel).is_err(),
             "expected invalid transparent generic alias sample `{rel}` to fail closed"
         );
     }
@@ -5482,12 +5169,7 @@ fn transparent_generic_aliases_const_extent_and_captured_supplier_twins() {
 
 #[test]
 fn stage05_checker_defect_field_where_index_and_atomic_bounded_fetch_twins() {
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../..")
-        .canonicalize()
-        .expect("canonical repo root");
-    let library_root = repo_root.join("source/library");
-    let run = |rel: &str| publish_sample_entry_with_imports(&repo_root, rel, &library_root);
+    let run = |rel: &str| publish_sample(rel);
 
     for rel in [
         "samples/spec/language/field_where_index/main.omg",
@@ -5690,8 +5372,6 @@ fn stage05_publication_and_refusal_twins() {
 
 #[test]
 fn stage05_checker_defect_ranking_literal_and_qualified_slice_twins() {
-    let root = repo_root();
-    let library_root = root.join("source/library");
     for rel in [
         "samples/programs/arithmetic/recursive_sum/main.omg",
         "samples/programs/collections/subslice_sum/main.omg",
@@ -5700,7 +5380,7 @@ fn stage05_checker_defect_ranking_literal_and_qualified_slice_twins() {
         "samples/programs/algorithms/horner_eval/main.omg",
         "samples/programs/collections/segmented_packet_checksum/main.omg",
     ] {
-        let outcome = publish_sample_entry_with_imports(&root, rel, &library_root);
+        let outcome = publish_sample(rel);
         assert!(
             outcome.is_ok(),
             "expected {rel} to publish cleanly via side-table pipeline, got: {:?}",
@@ -5723,10 +5403,7 @@ terminates by y -> Nat::IncreasingTo(3)
 }
 machine main() { stall(0); }
 "#;
-    assert!(
-        check_additive_pipeline(neg_ranking).is_err(),
-        "expected non-increasing u32 cursor under Nat::IncreasingTo(3) to fail closed"
-    );
+    assert_pipeline_fails(neg_ranking);
 
     // Fail-closed negative twin 2: passing a plain `@[i32]` slice to a parameter requiring
     // `@[i32 in Wrapping]` must fail closed rather than dropping the element policy.
@@ -5742,23 +5419,18 @@ machine main() -> i32 {
     take(s)
 }
 "#;
-    assert!(
-        check_additive_pipeline(neg_slice_policy).is_err(),
-        "expected plain `@[i32]` passed to `@[i32 in Positive]` to fail closed"
-    );
+    assert_pipeline_fails(neg_slice_policy);
 }
 
 #[test]
 fn stage06_unproved_guarantee_byte_predicates_and_conformance_bool_twins() {
-    let root = repo_root();
-    let library_root = root.join("source/library");
     for rel in [
         "samples/programs/basics/text_greeting/main.omg",
         "samples/programs/systems/status_report/main.omg",
         "samples/programs/text/string_catalog/main.omg",
         "samples/spec/language/static_evidence_premise/local/main.omg",
     ] {
-        let outcome = publish_sample_entry_with_imports(&root, rel, &library_root);
+        let outcome = publish_sample(rel);
         assert!(
             outcome.is_ok(),
             "expected {rel} to publish cleanly via side-table pipeline, got: {:?}",
@@ -5787,10 +5459,7 @@ machine main() -> bool8 {
     project::<NoKept>(true)
 }
 "#;
-    assert!(
-        check_additive_pipeline(neg_premise).is_err(),
-        "expected `project::<NoKept>(true)` to fail closed in Stage 06"
-    );
+    assert_pipeline_fails(neg_premise);
 
     // Fail-closed negative twin 2: a fixed `[u8; 8]` field without an `Ascii` invariant
     // must NOT satisfy `ensures result in Ascii` via `EstablishElementView` or `ByteSequenceSubslice`.
@@ -5808,10 +5477,7 @@ machine main() {
     _ = bad_live(@b);
 }
 "#;
-    assert!(
-        check_additive_pipeline(neg_unqualified_bytes).is_err(),
-        "expected unqualified `[u8; 8]` subslice to fail closed on `Ascii` guarantee"
-    );
+    assert_pipeline_fails(neg_unqualified_bytes);
 }
 
 #[test]
@@ -5826,7 +5492,7 @@ fn stage03_alias_const_params_open_array_const_args_and_atomic_zero_omission_twi
         "samples/spec/language/open_array_const_implementation/local/main.omg",
         "samples/spec/language/case_payload_atomic/main.omg",
     ] {
-        let outcome = publish_sample_entry_with_imports(&root, rel, &library_root);
+        let outcome = publish_sample(rel);
         assert!(
             outcome.is_ok(),
             "expected {rel} to publish cleanly through Stage 07, got: {:?}",
@@ -5873,17 +5539,11 @@ fn stage03_alias_const_params_open_array_const_args_and_atomic_zero_omission_twi
     // must still fail closed in Stage 03.
     let neg_overflow =
         "machine take<const A: [u7; 2]>() {} public machine main() { take::<([5u7, 128u7])>(); }";
-    assert!(
-        check_additive_pipeline(neg_overflow).is_err(),
-        "expected const array literal with out-of-range u7 element to fail closed"
-    );
+    assert_pipeline_fails(neg_overflow);
 
     // Negative twin 2: mismatched const-array length in generic argument must fail closed.
     let neg_len = "machine take<const A: [u64; 2]>() {} public machine main() { take::<([1u64, 2u64, 3u64])>(); }";
-    assert!(
-        check_additive_pipeline(neg_len).is_err(),
-        "expected const array literal with wrong length to fail closed"
-    );
+    assert_pipeline_fails(neg_len);
 }
 
 #[test]
@@ -5891,7 +5551,7 @@ fn scientific_integer_and_slice_obligations() {
     use diagnostics::CheckingRefusalKind::{UnprovedCallRequirement, UnprovedOperationSafety};
 
     let check_twins = |valid: &str, invalid: &str, refusal: diagnostics::CheckingRefusalKind| {
-        check_additive_pipeline(valid).unwrap_or_else(|errors| panic!("{valid}: {errors:?}"));
+        assert_pipeline_accepts(valid);
         let errors = check_additive_pipeline(invalid)
             .err()
             .expect("invalid twin passed");
@@ -5930,11 +5590,9 @@ fn scientific_programs_publish_and_controls_fail_at_their_obligations() {
         UnprovedOperationSafety,
     };
 
-    let root = repo_root();
-    let library = root.join("source/library");
     let publish = |entry: &str| {
         let path = format!("samples/programs/scientific/{entry}");
-        publish_sample_entry_with_imports(&root, &path, &library)
+        publish_sample(&path)
     };
     for sample in [
         "bounded_sequence_alignment",
@@ -6014,13 +5672,7 @@ fn exponential_grid_and_core_nat_math_term_twins() {
     let library = root.join("source/library");
 
     // 1. `exponential_grid/arithmetic.omg` lowers through Stage 05/06 cleanly on pure side-tables.
-    let artifact = publish_sample_entry_with_imports(
-        &root,
-        "samples/programs/verification/exponential_grid/arithmetic.omg",
-        &library,
-    )
-    .unwrap_or_else(|errors| panic!("exponential_grid/arithmetic.omg must publish: {errors:?}"));
-    assert!(artifact.semantic_bytes().starts_with(b"PSITERM\0"));
+    assert_sample_publishes("samples/programs/verification/exponential_grid/arithmetic.omg");
 
     // 2. Positive/negative twin for core `|nat|::add`, `|nat|::mul`, `as |nat|::Nat`, and
     //    `Nat::Zero`/`Nat::Succ` inside `|proof|::Identity::<|nat|::Nat>(...)`.
@@ -6093,20 +5745,11 @@ public machine check_signed(a: i64) -> i64
 }
 "#;
 
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let temp_dir = std::env::temp_dir().join(format!("omega_core_nat_math_twins_{unique}"));
-    std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+    let temp_dir = create_unique_temp_dir("omega_core_nat_math_twins");
     let run_inline = |name: &str, src: &str| {
         let entry = temp_dir.join(format!("{name}.omg"));
         std::fs::write(&entry, src).expect("write test case");
-        let import_roots = super::SideTableImportRoots::with_library_root(&library);
-        let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
-            &entry,
-            &import_roots,
-            &mut crate::CompileTimings::default(),
-        )?;
+        let request = load_entry_request_with_library(&entry, &library)?;
         publish_syntax_via_side_tables(request)
     };
 
@@ -6209,22 +5852,13 @@ public machine check_sat_sub(a: u64, b: u64) -> u64
 fn named_access_policy_rules_and_generic_domain_twins() {
     let root = repo_root();
     let library = root.join("source/library");
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let temp_dir = std::env::temp_dir().join(format!("omega_named_access_policy_twins_{unique}"));
-    std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+    let temp_dir = create_unique_temp_dir("omega_named_access_policy_twins");
     let publish_inline = |name: &str,
                           src: &str|
      -> Result<CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>> {
         let entry = temp_dir.join(format!("{name}.omg"));
         std::fs::write(&entry, src).expect("write test case");
-        let import_roots = super::SideTableImportRoots::with_library_root(&library);
-        let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
-            &entry,
-            &import_roots,
-            &mut crate::CompileTimings::default(),
-        )?;
+        let request = load_entry_request_with_library(&entry, &library)?;
         let produced = publish_syntax_via_side_tables(request)?;
         assert!(produced.evidence().is_some());
         produced.into_portable_publication().map_err(|error| {
@@ -6416,9 +6050,7 @@ fn short_circuit_boolean_preserves_left_operand_observations_and_obligations() {
         let positive_div = format!(
             "public machine main(divisor: u64) -> bool8 requires divisor > 0u64 {{ (10u64 / divisor == 2u64) {operator} {rhs} }}"
         );
-        check_additive_pipeline(&positive_div).unwrap_or_else(|errors| {
-            panic!("proved division on lhs of `{operator} {rhs}` must pass: {errors:?}")
-        });
+        assert_pipeline_accepts(&positive_div);
 
         let negative_call = format!(
             r#"
@@ -6460,9 +6092,7 @@ public machine main(value: u64) -> bool8
 }}
 "#
         );
-        check_additive_pipeline(&positive_call).unwrap_or_else(|errors| {
-            panic!("proved call requirement on lhs of `{operator} {rhs}` must pass: {errors:?}")
-        });
+        assert_pipeline_accepts(&positive_call);
     }
 
     // 2. Runtime side-effect preservation: `lhs || true` and `lhs && false` must
@@ -6498,11 +6128,7 @@ public machine main() -> bool8 {
         let short_circuited = format!(
             "public machine main(divisor: u64) -> bool8 {{ {lhs} {operator} (10u64 / divisor == 2u64) }}"
         );
-        check_additive_pipeline(&short_circuited).unwrap_or_else(|errors| {
-            panic!(
-                "`{lhs} {operator} rhs` must short-circuit rhs without evaluating it: {errors:?}"
-            )
-        });
+        assert_pipeline_accepts(&short_circuited);
     }
 }
 
@@ -6745,12 +6371,7 @@ public machine main() -> u64 {
     assert_sealed_psi_artifact(&publish(program).expect("the number case carries i32"));
     let wrong = program.replace("Typed<i32>", "Typed<bool8>");
     let errors = publish(&wrong).expect_err("a number cannot establish the flag predicate");
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("cannot prove")),
-        "{errors:?}"
-    );
+    assert_diagnostics_contain(&errors, "cannot prove");
 }
 
 #[test]
@@ -6769,10 +6390,7 @@ public machine main() -> u64 {
     assert_sealed_psi_artifact(&publish(program).expect("explicit domain removal"));
     let implicit = program.replace("text as - Text", "text");
     let errors = publish(&implicit).expect_err("the call cannot discard an attached domain");
-    assert!(
-        errors.iter().any(|error| error.message.contains("Text")),
-        "{errors:?}"
-    );
+    assert_diagnostics_contain(&errors, "Text");
 }
 
 #[test]
@@ -6797,12 +6415,7 @@ public machine main() -> u64 {{
         };
         drop(publish(valid).unwrap());
         let errors = publish(invalid).expect_err("cast used the other carrier's observation");
-        assert!(
-            errors.iter().any(|error| error
-                .message
-                .contains("a byte literal's contents do not establish")),
-            "{errors:?}"
-        );
+        assert_diagnostics_contain(&errors, "a byte literal's contents do not establish");
     }
 }
 
@@ -6819,12 +6432,7 @@ fn byte_literal_establishes_the_declared_whole_view_predicate() {
                 .unwrap_or_else(|errors| panic!("{errors:?}"));
             let errors = publish_inline_with_bundled_library(name, &valid.replace("ok", invalid))
                 .expect_err("invalid byte literal was qualified");
-            assert!(
-                errors.iter().any(|error| error
-                    .message
-                    .contains("a byte literal's contents do not establish")),
-                "{errors:?}"
-            );
+            assert_diagnostics_contain(&errors, "a byte literal's contents do not establish");
         }
     }
 }
@@ -7093,10 +6701,7 @@ public machine main() -> bool8 {
     $view == 19u64
 }
 "#;
-    assert!(
-        check_additive_pipeline(negative_local_escape).is_err(),
-        "returning a stored reference local to stack storage must fail closed"
-    );
+    assert_pipeline_fails(negative_local_escape);
 }
 
 #[test]
@@ -7273,10 +6878,7 @@ public machine main() { _ = diff_u(5u, 10u); }
     let err = check_additive_pipeline(unbounded_invalid)
         .err()
         .expect("unbounded subtraction must fail");
-    assert!(
-        err.iter().any(|diag| diag.message.contains("may overflow")),
-        "expected overflow diagnostic for unbounded u subtraction, got: {err:?}"
-    );
+    assert_diagnostics_contain(&err, "may overflow");
 
     let unbounded_valid = r#"
 machine diff_u(left: u, right: u) -> u
@@ -7284,8 +6886,7 @@ requires right <= left
 { left - right }
 public machine main() -> bool8 { diff_u(10u, 5u) == 5u }
 "#;
-    check_additive_pipeline(unbounded_valid)
-        .unwrap_or_else(|err| panic!("guarded unbounded u subtraction must pass: {err:?}"));
+    assert_pipeline_accepts(unbounded_valid);
 
     // 2. Runtime value-generic call arguments (local and field) are substituted into requires
     //    diagnostics and counterexamples.
@@ -7403,9 +7004,7 @@ public machine main() -> u64 {
     shared.token + mutable_cap.token
 }
 "#;
-    check_additive_pipeline(positive).expect(
-        "carrier-qualified domains sharing leaf name `Available` must resolve to each carrier",
-    );
+    assert_pipeline_accepts(positive);
 
     let negative = r#"
 public data Capacity { token: u64; }
@@ -7451,8 +7050,7 @@ public machine main() -> u64 {
     buffer.value
 }
 "#;
-    check_additive_pipeline(positive)
-        .expect("matching structural domains on mutable borrow argument must check cleanly");
+    assert_pipeline_accepts(positive);
 
     let negative = r#"
 public data Buffer { value: u64; }
@@ -7502,8 +7100,7 @@ public machine main() -> bool8 {
     selected[0][0] == 19 && selected[0].length == 1
 }
 "#;
-    check_additive_pipeline(valid_byte_view)
-        .unwrap_or_else(|errors| panic!("valid stored exclusive byte view must check: {errors:?}"));
+    assert_pipeline_accepts(valid_byte_view);
 
     let invalid_byte_view = r#"
 public machine main() -> bool8 {
@@ -7516,12 +7113,7 @@ public machine main() -> bool8 {
     let errors = check_additive_pipeline(invalid_byte_view)
         .err()
         .expect("empty stored exclusive byte view must be rejected");
-    assert!(
-        errors
-            .iter()
-            .any(|diag| diag.message.contains("cannot prove index")),
-        "expected index proof diagnostic, got: {errors:?}"
-    );
+    assert_diagnostics_contain(&errors, "cannot prove index");
 
     // 2. Stored reference descriptor inside an array literal (`[view.receipt][0]`):
     //    violated cleanup contract reports requires failure.
@@ -7544,30 +7136,19 @@ public machine main() -> u64 {
     let errors = {
         let root = repo_root();
         let library = root.join("source/library");
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!("omega_stored_ref_array_{unique}"));
-        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let dir = create_unique_temp_dir("omega_stored_ref_array");
         let entry = dir.join("main.omg");
         std::fs::write(&entry, stored_ref_array_invalid).expect("write temp entry");
-        let import_roots = super::SideTableImportRoots::with_library_root(&library);
-        let result = super::SideTablePipelineRequest::from_entry_file_with_imports(
-            &entry,
-            &import_roots,
-            &mut crate::CompileTimings::default(),
-        )
-        .and_then(check_syntax_via_side_tables);
+        let result = load_entry_request_with_library(&entry, &library)
+            .and_then(check_syntax_via_side_tables);
         let _ = std::fs::remove_dir_all(&dir);
         result
             .err()
             .expect("violated cleanup contract on borrowed temporary in array literal must reject")
     };
-    assert!(
-        errors.iter().any(|diag| diag
-            .message
-            .contains("cannot prove requires contract for call drop_receipt")),
-        "expected cleanup requires diagnostic, got: {errors:?}"
+    assert_diagnostics_contain(
+        &errors,
+        "cannot prove requires contract for call drop_receipt",
     );
 
     // 3. Use-after-move in call arguments formats as `unestablished storage: ...`.
@@ -7641,9 +7222,7 @@ public machine main() -> u64 {
     inspect(invoke chosen(first, second))
 }
 "#;
-    check_additive_pipeline(positive).unwrap_or_else(|errors| {
-        panic!("dynamic returned view with matching domain must pass: {errors:?}")
-    });
+    assert_pipeline_accepts(positive);
 
     let negative = r#"
 public domain [u8]::NonEmpty requires self.length > 0u64;
@@ -7667,15 +7246,7 @@ public machine main() -> u64 {
     inspect(invoke chosen(first, second))
 }
 "#;
-    let Err(errors) = check_additive_pipeline(negative) else {
-        panic!("dynamic returned view without declared domain must be rejected");
-    };
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("carries no domain")),
-        "expected 'carries no domain' rejection, got: {errors:?}"
-    );
+    assert_pipeline_refuses(negative, "carries no domain");
 }
 
 #[test]
@@ -7713,9 +7284,7 @@ public machine main() -> u64 {
     invoke::<Impl>(5u64)
 }
 "#;
-    check_additive_pipeline(positive).unwrap_or_else(|errors| {
-        panic!("subtrait conformance must satisfy supertrait static bound: {errors:?}")
-    });
+    assert_pipeline_accepts(positive);
 
     let negative = r#"
 trait Base {
@@ -7750,21 +7319,11 @@ public machine main() -> u64 {
     invoke::<Impl>(5u64)
 }
 "#;
-    let Err(errors) = check_additive_pipeline(negative) else {
-        panic!("weakened guard before nested emit call must be rejected");
-    };
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("requires contract for call emit from Impl::run")),
-        "expected qualified conformance member name in rejection, got: {errors:?}"
-    );
+    assert_pipeline_refuses(negative, "requires contract for call emit from Impl::run");
 }
 
 #[test]
 fn simd_scoped_selected_package_and_shared_erasure_diagnostics() {
-    let root = repo_root();
-    let library = root.join("source/library");
     for (case, fragments) in [
         (
             "simd_lane_bounds/invalid",
@@ -7796,14 +7355,11 @@ fn simd_scoped_selected_package_and_shared_erasure_diagnostics() {
         ),
     ] {
         let path = format!("samples/spec/language/{case}/main.omg");
-        let Err(errors) = publish_sample_entry_with_imports(&root, &path, &library) else {
+        let Err(errors) = publish_sample(&path) else {
             panic!("{case} published without proof");
         };
         for fragment in fragments {
-            assert!(
-                errors.iter().any(|error| error.message.contains(fragment)),
-                "{case} expected fragment `{fragment}`, got {errors:?}"
-            );
+            assert_diagnostics_contain(&errors, fragment);
         }
     }
 }
@@ -7832,20 +7388,10 @@ public machine main() -> i32 {
     checked_double::<sum_nonneg_lemma>(21)
 }
 "#;
-    check_additive_pipeline(positive).unwrap_or_else(|errors| {
-        panic!("valid theorem parameter application must pass: {errors:?}")
-    });
+    assert_pipeline_accepts(positive);
 
     let negative = positive.replace("Lemma(value);", "Lemma(-1);");
-    let errors = check_additive_pipeline(&negative)
-        .err()
-        .expect("invalid theorem premise must fail Stage 06 checking");
-    assert!(
-        errors
-            .iter()
-            .any(|diag| diag.message.contains("premise 1 of the supplied theorem")),
-        "expected premise 1 failure for Lemma(-1), got: {errors:?}"
-    );
+    assert_pipeline_refuses(&negative, "premise 1 of the supplied theorem");
 }
 
 #[test]
@@ -7868,20 +7414,10 @@ public machine main() -> u64 {
     probe(Choice::Full { amount: 7 as +Divisor })
 }
 "#;
-    check_additive_pipeline(positive).unwrap_or_else(|errors| {
-        panic!("saved case predicate through reference with disjoint write must pass: {errors:?}")
-    });
+    assert_pipeline_accepts(positive);
 
     let negative = positive.replace("clear(@mutable other);", "clear(@mutable choice);");
-    let errors = check_additive_pipeline(&negative)
-        .err()
-        .expect("overwriting captured choice must invalidate saved case predicate");
-    assert!(
-        errors.iter().any(|diag| diag
-            .message
-            .contains("cannot prove selected case for payload access")),
-        "expected selected case payload refusal, got: {errors:?}"
-    );
+    assert_pipeline_refuses(&negative, "cannot prove selected case for payload access");
 }
 
 #[test]
@@ -7898,8 +7434,7 @@ public machine main() -> u64 reaches ConsoleIo {
     ConsoleIo::read()
 }
 "#;
-    let checked = check_additive_pipeline(valid_source)
-        .expect("boundary call with matching reaches ceiling must pass Stage 06");
+    let checked = assert_pipeline_accepts(valid_source);
     let elaboration = checked.checked.program().elaboration();
     let module = &elaboration.module;
     let boundary = module
@@ -8004,14 +7539,10 @@ public machine main() -> u64 {
     }
 }
 "#;
-    check_additive_pipeline(positive).unwrap_or_else(|errors| {
-        panic!("irrefutable subject binding in match and transition must pass: {errors:?}")
-    });
+    assert_pipeline_accepts(positive);
 
     let affine = positive.replace("Inspection [copy]", "Inspection");
-    check_additive_pipeline(&affine).unwrap_or_else(|errors| {
-        panic!("a whole subject can be consumed once in either fallback arm: {errors:?}")
-    });
+    assert_pipeline_accepts(&affine);
     let twice = affine.replacen(
         "other -> report(other)",
         "other -> { _ = report(other); report(other) }",
@@ -8020,11 +7551,9 @@ public machine main() -> u64 {
     let errors = check_additive_pipeline(&twice)
         .err()
         .expect("a second use must not reacquire the subject");
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("owned storage is used after its value was transferred or consumed")),
-        "{errors:?}"
+    assert_diagnostics_contain(
+        &errors,
+        "owned storage is used after its value was transferred or consumed",
     );
 
     // Negative twin: returning 0 from the irrefutable subject-binding arm must still fail the postcondition.
@@ -8060,20 +7589,13 @@ public machine main() -> u64 {
     score(Mode::Safe, true)
 }
 "#;
-    check_additive_pipeline(positive).unwrap_or_else(|errors| {
-        panic!("sum match mixing case arms and guarded wildcard must pass: {errors:?}")
-    });
+    assert_pipeline_accepts(positive);
 
     // Negative twin: returning 0 in the guarded wildcard arm must still fail the postcondition.
     let negative = positive.replace("_ if boost -> 10u64,", "_ if boost -> 0u64,");
-    let errors = check_additive_pipeline(&negative)
-        .err()
-        .expect("violated postcondition in guarded wildcard arm must be rejected");
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("cannot prove ensures contract for exit from score")),
-        "expected postcondition refusal for mixed sum match negative twin: {errors:?}"
+    assert_pipeline_refuses(
+        &negative,
+        "cannot prove ensures contract for exit from score",
     );
 }
 
@@ -8092,9 +7614,7 @@ public machine main() -> u64 {
     to_nonzero(5u64) as -NonZero
 }
 "#;
-    check_additive_pipeline(positive).unwrap_or_else(|errors| {
-        panic!("type-qualified scalar domain cast with proved predicate must pass: {errors:?}")
-    });
+    assert_pipeline_accepts(positive);
 
     // Negative twin: without `requires value > 0u64`, Stage 06 must refuse the unproved predicate
     // obligation cleanly rather than accepting or ICEing with MalformedStructuralFoundation.
@@ -8181,10 +7701,7 @@ public machine main() -> bool8 {
         "let selected: SourceGet = QuietSource::get;",
         "let selected: SourceGet = JournaledSource::get;",
     );
-    assert!(
-        check_additive_pipeline(&invalid_caller).is_err(),
-        "JournaledSource::get called under `reaches none` must fail closed"
-    );
+    assert_pipeline_fails(&invalid_caller);
 
     // Negative twin 2: selecting JournaledSource::get into a `reaches none` callable contract
     // must fail closed on the callable service ceiling.
@@ -8194,10 +7711,7 @@ public machine main() -> bool8 {
             "let selected: SourceGet = QuietSource::get;",
             "let selected: SourceGet = JournaledSource::get;",
         );
-    assert!(
-        check_additive_pipeline(&invalid_ceiling).is_err(),
-        "selected machine exceeding callable contract service ceiling must fail closed"
-    );
+    assert_pipeline_fails(&invalid_ceiling);
 }
 
 #[test]
@@ -8245,14 +7759,9 @@ public machine main() {
     write_raw(@cell.value, 10);
 }
 "#;
-    let Err(errors) = check_additive_pipeline(invalid_source) else {
-        panic!("undomained operand to Atomic<u32 in AtMost<100>> must fail closed");
-    };
-    assert!(
-        errors.iter().any(|diagnostic| diagnostic.message.contains(
-            "atomic operand must have the cell's exact resident type, including its domains"
-        )),
-        "expected atomic resident domain diagnostic, got: {errors:?}"
+    assert_pipeline_refuses(
+        invalid_source,
+        "atomic operand must have the cell's exact resident type, including its domains",
     );
 }
 
@@ -8291,10 +7800,7 @@ public machine main() -> f64 {
     bad(0.5)
 }
 "#;
-    assert!(
-        check_additive_pipeline(invalid_source).is_err(),
-        "suffixed integer literal `1u64` in float addition must fail closed"
-    );
+    assert_pipeline_fails(invalid_source);
 }
 
 #[test]
@@ -9253,10 +8759,9 @@ fn build_obligations_preserve_source_identity() {
             "cell: @mutable", "cell: @", "this value grants only shared access"
         ),
     ] {
-        check_additive_pipeline(valid).expect("valid twin");
+        assert_pipeline_accepts(valid);
         let invalid = valid.replace(original, replacement);
-        let errors = check_additive_pipeline(&invalid).err().expect("invalid twin");
-        assert!(errors.iter().any(|error| error.message.contains(expected)), "{invalid}: {errors:?}");
+        assert_pipeline_refuses(&invalid, expected);
     }
 }
 
@@ -9273,27 +8778,20 @@ fn finite_call_permissions_follow_the_declared_generic_only() {
     let Err(errors) = publish("invalid_local") else {
         panic!("ordinary runtime argument reached a const-only kernel");
     };
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("cannot pass a runtime value to `const` finite-family parameter")),
-        "{errors:?}"
+    assert_diagnostics_contain(
+        &errors,
+        "cannot pass a runtime value to `const` finite-family parameter",
     );
 }
 
 #[test]
 fn indexed_record_contract_preserves_both_bounds_and_the_selected_field() {
     let source = include_str!("../../tests/fixtures/indexed_contract/run/record_field/main.omg");
-    check_additive_pipeline(source).expect("the selected count bounds the subtraction");
+    assert_pipeline_accepts(source);
     for bound in ["row < 4 && ", "column < 3 && "] {
-        let errors = check_additive_pipeline(&source.replace(bound, ""))
-            .err()
-            .expect("each indexed selection must prove its own bound");
-        assert!(
-            errors.iter().any(|error| error
-                .message
-                .contains("contract index is not proved within its collection extent")),
-            "{bound}: {errors:?}"
+        assert_pipeline_refuses(
+            &source.replace(bound, ""),
+            "contract index is not proved within its collection extent",
         );
     }
 }
@@ -9301,49 +8799,34 @@ fn indexed_record_contract_preserves_both_bounds_and_the_selected_field() {
 #[test]
 fn range_failure_signed_index() {
     let source = include_str!("../../tests/fixtures/signed_index/refuse/outside_range/main.omg");
-    check_additive_pipeline(&source.replace("-1", "1")).expect("in range");
-    let errors = check_additive_pipeline(source).err().expect("out of range");
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("cannot prove index is within length 8")),
-        "{errors:?}"
-    );
+    assert_pipeline_accepts(&source.replace("-1", "1"));
+    assert_pipeline_refuses(source, "cannot prove index is within length 8");
 }
 
 #[test]
 fn range_failure_literal_difference() {
     let source =
         include_str!("../../tests/fixtures/literal_difference/refuse/outside_range/main.omg");
-    check_additive_pipeline(&source.replace("0 - 1", "1 - 1")).expect("in range");
-    let errors = check_additive_pipeline(source).err().expect("out of range");
-    assert!(
-        errors.iter().any(|error| error.message.contains(
-            "this anonymous calculation has the exact value -1, which does not fit in `u64`"
-        )),
-        "{errors:?}"
+    assert_pipeline_accepts(&source.replace("0 - 1", "1 - 1"));
+    assert_pipeline_refuses(
+        source,
+        "this anonymous calculation has the exact value -1, which does not fit in `u64`",
     );
 }
 
 #[test]
 fn range_failure_matrix_extent() {
     let source = include_str!("../../tests/fixtures/matrix_extent/refuse/outside_range/main.omg");
-    check_additive_pipeline(&source.replace("values[6]", "values[5]")).expect("in range");
-    let errors = check_additive_pipeline(source).err().expect("out of range");
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("cannot prove index `6` is within length 6")),
-        "{errors:?}"
-    );
+    assert_pipeline_accepts(&source.replace("values[6]", "values[5]"));
+    assert_pipeline_refuses(source, "cannot prove index `6` is within length 6");
 }
 
 #[test]
 fn result_domain_overload_requires_the_declared_marker() {
     let source = include_str!("../../tests/fixtures/result_domain/accept/overload/main.omg");
-    check_additive_pipeline(source).expect("select the duration overload");
+    assert_pipeline_accepts(source);
     let mismatch = source.replace("in Duration { measure", "in Distance { measure");
-    assert!(check_additive_pipeline(&mismatch).is_err());
+    assert_pipeline_fails(&mismatch);
 }
 
 #[test]
@@ -9358,7 +8841,7 @@ fn layout_query_on_reference_to_nominal_record_uses_reference_descriptor() {
             size_of::<@string>()
         }
     ";
-    let checked = check_additive_pipeline(source).expect("layout query on @string must check");
+    let checked = assert_pipeline_accepts(source);
     let has_reference_layout_subject = checked
         .checked
         .program()
@@ -9423,16 +8906,12 @@ fn retained_mutable_loan_restores_nested_array_field_domain_invariants() {
             let _sum: u64 = remaining +% marker_remaining;
         }
     ";
-    check_additive_pipeline(valid)
-        .expect("restored Buffer invariants must discharge exact subtraction");
+    assert_pipeline_accepts(valid);
     let invalid = valid.replace(
         "Writer::complete(pending);",
         "let _forbidden: u64 = buffer.cells[1].value as -ResidentValue;\nWriter::complete(pending);",
     );
-    assert!(
-        check_additive_pipeline(&invalid).is_err(),
-        "reading buffer while retained mutable loan is still live must fail closed"
-    );
+    assert_pipeline_fails(&invalid);
 }
 
 #[test]
@@ -9443,7 +8922,7 @@ fn constant_record_array_checks_each_domain_cast() {
         const VALUES: [Cell; 2] = [Cell { value: 1u64 as +Small }, Cell { value: 100u64 as +Small }];
         machine main() -> u64 { VALUES[1].value as -Small }
     "#;
-    check_additive_pipeline(source).unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert_pipeline_accepts(source);
     for invalid in ["101u64", "42u64"] {
         let errors = check_additive_pipeline(&source.replace("100u64", invalid))
             .err()
@@ -9460,16 +8939,8 @@ fn stored_scalar_domain_bounds_a_fresh_read() {
         machine consume(boxed: Box) -> u64 { 100u64 - (boxed.number as -Small) }
         machine main() -> u64 { consume(Box { number: 1u64 as +Small }) }
     "#;
-    check_additive_pipeline(source).unwrap_or_else(|errors| panic!("{errors:?}"));
-    let errors = check_additive_pipeline(&source.replace("100u64", "99u64"))
-        .err()
-        .expect("100 is still possible");
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("may overflow")),
-        "{errors:?}"
-    );
+    assert_pipeline_accepts(source);
+    assert_pipeline_refuses(&source.replace("100u64", "99u64"), "may overflow");
 }
 
 #[test]
@@ -9529,12 +9000,7 @@ fn package_review_delegates_only_the_named_boundary_input() {
             valid.replace("machine inspect", "public machine inspect"),
         ] {
             let errors = review(&denied).expect_err("every path must authorize the read");
-            assert!(
-                errors
-                    .iter()
-                    .any(|error| error.message.contains("not allowed to read")),
-                "{errors:?}"
-            );
+            assert_diagnostics_contain(&errors, "not allowed to read");
         }
     }
     std::fs::remove_dir_all(directory).unwrap();
@@ -9544,23 +9010,13 @@ fn package_review_delegates_only_the_named_boundary_input() {
 fn shared_slice_of_shared_byte_views_crosses_boundary_under_live_run() {
     let root = repo_root();
     let library = root.join("source/library");
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let temp_dir =
-        std::env::temp_dir().join(format!("omega_shared_slice_of_byte_views_twins_{unique}"));
-    std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+    let temp_dir = create_unique_temp_dir("omega_shared_slice_of_byte_views_twins");
     let publish_inline = |name: &str,
                           src: &str|
      -> Result<CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>> {
         let entry = temp_dir.join(format!("{name}.omg"));
         std::fs::write(&entry, src).expect("write test case");
-        let import_roots = super::SideTableImportRoots::with_library_root(&library);
-        let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
-            &entry,
-            &import_roots,
-            &mut crate::CompileTimings::default(),
-        )?;
+        let request = load_entry_request_with_library(&entry, &library)?;
         let produced = publish_syntax_via_side_tables(request)?;
         assert!(produced.evidence().is_some());
         produced.into_portable_publication().map_err(|error| {
@@ -9656,23 +9112,13 @@ blocks? {
 fn authorized_boundary_operations_on_access_policy_domain_twins() {
     let root = repo_root();
     let library = root.join("source/library");
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let temp_dir =
-        std::env::temp_dir().join(format!("omega_authorized_boundary_access_policy_{unique}"));
-    std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+    let temp_dir = create_unique_temp_dir("omega_authorized_boundary_access_policy");
     let publish_inline = |name: &str,
                           src: &str|
      -> Result<CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>> {
         let entry = temp_dir.join(format!("{name}.omg"));
         std::fs::write(&entry, src).expect("write test case");
-        let import_roots = super::SideTableImportRoots::with_library_root(&library);
-        let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
-            &entry,
-            &import_roots,
-            &mut crate::CompileTimings::default(),
-        )?;
+        let request = load_entry_request_with_library(&entry, &library)?;
         let produced = publish_syntax_via_side_tables(request)?;
         assert!(produced.evidence().is_some());
         produced.into_portable_publication().map_err(|error| {
@@ -9779,22 +9225,13 @@ blocks? {
 fn nonpkgrev_local_mutable_slice_service_parents_and_plain_scalar_carrier_twins() {
     let root = repo_root();
     let library = root.join("source/library");
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_nanos());
-    let temp_dir = std::env::temp_dir().join(format!("omega_nonpkgrev_part1_twins_{unique}"));
-    std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+    let temp_dir = create_unique_temp_dir("omega_nonpkgrev_part1_twins");
     let publish_inline = |name: &str,
                           source_text: &str|
      -> Result<CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>> {
         let entry = temp_dir.join(format!("{name}.omg"));
         std::fs::write(&entry, source_text).expect("write test case");
-        let import_roots = super::SideTableImportRoots::with_library_root(&library);
-        let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
-            &entry,
-            &import_roots,
-            &mut crate::CompileTimings::default(),
-        )?;
+        let request = load_entry_request_with_library(&entry, &library)?;
         let produced = publish_syntax_via_side_tables(request)?;
         produced.into_portable_publication().map_err(|error| {
             vec![diagnostics::Diagnostic::error(format!(
@@ -9900,7 +9337,7 @@ reaches PositionHost {
 
 #[test]
 fn generic_slice_specializations_emit_unique_structural_type_identities() {
-    let artifact = publish_additive_portable(
+    assert_portable_publishes(
         r#"
 machine slice_len<T>(xs: @[T]) -> u64 {
     xs.length
@@ -9918,14 +9355,12 @@ machine main() -> u64 {
 }
 "#,
         false,
-    )
-    .expect("generic slice specialized for distinct element types must publish");
-    assert_sealed_psi_artifact(&artifact);
+    );
 }
 
 #[test]
 fn generic_structural_domain_specializations_emit_unique_domain_identities() {
-    let artifact = publish_additive_portable(
+    assert_portable_publishes(
         r#"
 data Holder<T> [copy] {
     value: T;
@@ -9950,9 +9385,7 @@ machine main() -> u64 {
 }
 "#,
         false,
-    )
-    .expect("generic structural domain specialized for distinct carriers must publish");
-    assert_sealed_psi_artifact(&artifact);
+    );
 }
 
 #[test]
@@ -10253,12 +9686,7 @@ fn internal_inductive_citation_requires_the_instantiated_premise() {
             let diagnostics = verdict
                 .err()
                 .expect("reflexivity cannot discharge the citation");
-            assert!(
-                diagnostics
-                    .iter()
-                    .any(|diagnostic| diagnostic.message.contains("premise")),
-                "{diagnostics:?}"
-            );
+            assert_diagnostics_contain(&diagnostics, "premise");
         }
     }
 }
@@ -10281,12 +9709,7 @@ fn borrowed_array_predicate_checks_the_referent() {
             verdict.expect("the final word establishes the predicate");
         } else {
             let diagnostics = verdict.err().expect("the last element is nonzero");
-            assert!(
-                diagnostics
-                    .iter()
-                    .any(|diagnostic| diagnostic.message.contains("Terminated")),
-                "{diagnostics:?}"
-            );
+            assert_diagnostics_contain(&diagnostics, "Terminated");
         }
     }
 }
@@ -10325,12 +9748,7 @@ fn selected_decoder_preserves_the_proved_payload_field() {
             let diagnostics = verdict
                 .err()
                 .expect("the first field cannot stand in for the last");
-            assert!(
-                diagnostics
-                    .iter()
-                    .any(|diagnostic| diagnostic.message.contains("ensures")),
-                "{diagnostics:?}"
-            );
+            assert_diagnostics_contain(&diagnostics, "ensures");
         }
     }
 }

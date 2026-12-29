@@ -1,10 +1,9 @@
 // Tests for compile-time constant initializer settlement, layout queries, crash coverage, and scalar range diagnostics in the side-table pipeline.
 
 use super::{
-    SealedPsiExecutionOutcome, execute_sealed_psi_artifact,
-    publish_additive_sample_entry_for_parity, repo_root,
+    assert_artifact_returns_true, assert_diagnostics_contain, assert_pipeline_accepts,
+    assert_pipeline_refuses, publish_additive_sample_entry_for_parity, publish_sample, repo_root,
 };
-use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus, TerminalScalarValue};
 
 #[test]
 fn product_lookups_publish_the_table_without_its_initializer() {
@@ -55,12 +54,7 @@ fn product_lookups_publish_the_table_without_its_initializer() {
     };
     assert_eq!(runtime_calls(&generated), runtime_calls(&literal));
     for artifact in [generated, literal] {
-        assert_eq!(
-            execute_sealed_psi_artifact(&artifact),
-            SealedPsiExecutionOutcome::Executed(TerminalExecutionStatus::Complete(
-                TerminalExecutionResult::Scalar(TerminalScalarValue::Boolean(true))
-            ))
-        );
+        assert_artifact_returns_true(&artifact);
     }
     let errors = compile(&source.replace("build_table(7u64)", "build_table(8u64)"))
         .expect_err("retain the initializer's precondition");
@@ -88,22 +82,11 @@ fn imported_constant_initializers_keep_their_distinct_applications() {
     };
     for case in ["run/distinct_calls", "run/nested_calls"] {
         let artifact = publish(case).expect("publish both constant applications");
-        assert_eq!(
-            execute_sealed_psi_artifact(&artifact),
-            SealedPsiExecutionOutcome::Executed(TerminalExecutionStatus::Complete(
-                TerminalExecutionResult::Scalar(TerminalScalarValue::Boolean(true))
-            )),
-            "{case}"
-        );
+        assert_artifact_returns_true(&artifact);
     }
     for case in ["fail/precondition", "fail/nested_precondition"] {
         let errors = publish(case).expect_err("retain the initializer's precondition");
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.message.contains("requires")),
-            "{case}: {errors:?}"
-        );
+        assert_diagnostics_contain(&errors, "requires");
     }
 }
 
@@ -153,12 +136,7 @@ fn constant_crash_coverage_tracks_only_demanded_calls() {
         false,
     )
     .expect("the skipped call cannot crash");
-    assert_eq!(
-        execute_sealed_psi_artifact(&artifact),
-        SealedPsiExecutionOutcome::Executed(TerminalExecutionStatus::Complete(
-            TerminalExecutionResult::Scalar(TerminalScalarValue::Boolean(true))
-        ))
-    );
+    assert_artifact_returns_true(&artifact);
 }
 
 #[test]
@@ -171,8 +149,7 @@ fn scalar_range_failure_reports_closed_layout_arithmetic() {
             size - (alignment * 2u64)
         }
     "#;
-    super::check_additive_pipeline(&program.replace("word: u64;", "tag: u8; word: u64;"))
-        .unwrap_or_else(|errors| panic!("padded row must fit: {errors:?}"));
+    assert_pipeline_accepts(&program.replace("word: u64;", "tag: u8; word: u64;"));
     let errors = super::check_additive_pipeline(program)
         .err()
         .expect("the smaller row must underflow");
@@ -231,7 +208,7 @@ fn layout_initializers_check_each_intermediate_and_dependency() {
         const LIMIT: u64 = 18446744073709551615u64;
         const TOTAL: u64 = size_of::<Row>() + (LIMIT - 8u64);
         public machine main() -> u64 { TOTAL }";
-    super::check_additive_pipeline(program).unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert_pipeline_accepts(program);
     for (invalid, reason) in [
         (
             program.replace("(LIMIT - 8u64)", "LIMIT - 8u64"),
@@ -242,25 +219,15 @@ fn layout_initializers_check_each_intermediate_and_dependency() {
             "none of them can be evaluated first",
         ),
     ] {
-        let Err(errors) = super::check_additive_pipeline(&invalid) else {
-            panic!("accepted invalid initializer: {invalid}")
-        };
-        assert!(
-            errors.iter().any(|error| error.message.contains(reason)),
-            "{errors:?}"
-        );
+        assert_pipeline_refuses(&invalid, reason);
     }
 }
 
 #[test]
 fn atomic_exchange_identifies_the_incompatible_operand_carrier() {
-    let root = repo_root();
-    let errors = super::publish_sample_entry_with_imports(
-        &root,
-        "samples/spec/language/atomic_operand_carrier_once/invalid_local/main.omg",
-        &root.join("source/library"),
-    )
-    .expect_err("reject a u64 replacement for an atomic u32");
+    let errors =
+        publish_sample("samples/spec/language/atomic_operand_carrier_once/invalid_local/main.omg")
+            .expect_err("reject a u64 replacement for an atomic u32");
     assert!(
         errors
             .iter()
