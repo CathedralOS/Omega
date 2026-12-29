@@ -38,4 +38,5 @@ machine build(
     _ = builder.tests.group::<|ext_op_tests|::RefWriteNllViewTests::run>();
     _ = builder.tests.group::<|ext_op_tests|::PlainStorageViewRecastTests::run>();
     _ = builder.tests.group::<|ext_op_tests|::PackedOperationTests::run>();
+    _ = builder.tests.group::<|ext_op_tests|::AtomicFenceTests::run>();
 }

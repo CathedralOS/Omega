@@ -6207,6 +6207,7 @@ machine proves_byte_domain_ensures(
             || op == |lowered_program|::OP_STORAGE_ADDRESS || op == |lowered_program|::OP_BYTE_PREDICATE || op == |lowered_program|::OP_BYTE_WORD_READ
             || op == |lowered_program|::OP_CPU_SUPPORTS || op == |lowered_program|::OP_SCALAR_BIT || op == |lowered_program|::OP_FLOAT_OPERATION
             || op == |lowered_program|::OP_CPU_PAUSE || op == |lowered_program|::OP_BORROW || op == |lowered_program|::OP_DECOMPOSE || op == |lowered_program|::OP_PACKED_OPERATION
+            || op == |lowered_program|::OP_ATOMIC_FENCE
     }
 
     machine suffix_offsets_match(

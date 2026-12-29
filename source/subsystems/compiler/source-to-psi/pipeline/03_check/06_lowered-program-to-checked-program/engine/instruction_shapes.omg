@@ -195,6 +195,93 @@ machine valid_atomic_op_shape(
     }
 }
 
+machine atomic_ordering_arg_code(
+    program: @|lowered_program|::LoweredProgram,
+    inst_slot: u64,
+    arg_index: u64
+) -> u8 {
+    let outcome: u8 = match arg_index >= (program.arg_count as u64) || arg_index >= program.args.length {
+        true -> 0u8,
+        false -> {
+            let argument_id: u64 = |lowered_program|::args_at(program, arg_index) as u64;
+            match argument_id == 0u64 || argument_id > inst_slot || argument_id > program.insts.length {
+                true -> 0u8,
+                false -> {
+                    let ordering_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, argument_id - 1u64);
+                    match ordering_inst.op == |lowered_program|::OP_CONST_UINT && ordering_inst.type_id == |lowered_types|::TYPE_U8 && ordering_inst.imm_u64 <= 4u64 {
+                        true -> (ordering_inst.imm_u64 as u8) + 1u8,
+                        false -> 0u8
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine valid_atomic_cas_failure_ordering(
+    success_ordering: u8,
+    failure_ordering: u8
+) -> bool8 {
+    transition {
+        success_ordering == 1u8 -> failure_ordering == 1u8,
+        success_ordering == 2u8 -> failure_ordering == 1u8 || failure_ordering == 2u8,
+        success_ordering == 3u8 -> failure_ordering == 1u8,
+        success_ordering == 4u8 -> failure_ordering == 1u8 || failure_ordering == 2u8,
+        success_ordering == 5u8 -> failure_ordering == 1u8 || failure_ordering == 2u8 || failure_ordering == 5u8,
+        _ -> false
+    }
+}
+
+// Validates explicit atomic memory ordering arguments (1=NoOrdering, 2=Receive,
+// 3=Publish, 4=ReceivePublish, 5=GlobalOrder) so illegal combinations such as
+// `store(..., Receive)` or `load(..., Publish)` fail closed in Stage 06.
+machine valid_atomic_op_ordering(
+    program: @|lowered_program|::LoweredProgram,
+    inst: |lowered_program|::LoweredInst,
+    inst_slot: u64
+) -> bool8 {
+    let operation_kind: u32 = inst.arg_a;
+    let args_start: u64 = inst.arg_b as u64;
+    let count: u64 = inst.imm_u64;
+    let outcome: bool8 = match {
+        operation_kind == |lowered_program|::ATOMIC_OP_LOAD ->
+            match count == 1u64 {
+                true -> true,
+                false -> {
+                    let ordering: u8 = atomic_ordering_arg_code(program, inst_slot, args_start + 1u64);
+                    ordering == 1u8 || ordering == 2u8 || ordering == 5u8
+                }
+            },
+        operation_kind == |lowered_program|::ATOMIC_OP_STORE ->
+            match count == 2u64 {
+                true -> true,
+                false -> {
+                    let ordering: u8 = atomic_ordering_arg_code(program, inst_slot, args_start + 2u64);
+                    ordering == 1u8 || ordering == 3u8 || ordering == 5u8
+                }
+            },
+        operation_kind == |lowered_program|::ATOMIC_OP_SWAP || (operation_kind >= |lowered_program|::ATOMIC_OP_FETCH_ADD && operation_kind <= |lowered_program|::ATOMIC_OP_FETCH_XOR) ->
+            match count == 2u64 {
+                true -> true,
+                false -> atomic_ordering_arg_code(program, inst_slot, args_start + 2u64) != 0u8
+            },
+        operation_kind == |lowered_program|::ATOMIC_OP_COMPARE_EXCHANGE || operation_kind == |lowered_program|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE ->
+            match {
+                count == 3u64 -> true,
+                count == 4u64 -> atomic_ordering_arg_code(program, inst_slot, args_start + 3u64) != 0u8,
+                count == 5u64 -> {
+                    let success_ordering: u8 = atomic_ordering_arg_code(program, inst_slot, args_start + 3u64);
+                    let failure_ordering: u8 = atomic_ordering_arg_code(program, inst_slot, args_start + 4u64);
+                    valid_atomic_cas_failure_ordering(success_ordering, failure_ordering)
+                },
+                _ -> false
+            },
+        _ -> false
+    };
+    outcome
+}
+
 // A byte word is an unaligned access into a slice, not an element of
 // a word array. Derive the span from the checked result or source value.
 machine byte_word_width(

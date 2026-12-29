@@ -1198,7 +1198,7 @@ machine is_pure_param_preserving_op(
         || op == |lowered_program|::OP_CONST_FLOAT || op == |lowered_program|::OP_SIZE_OF || op == |lowered_program|::OP_ALIGN_OF || op == |lowered_program|::OP_STORAGE_ALIGNMENT
         || op == |lowered_program|::OP_STORAGE_ADDRESS || op == |lowered_program|::OP_BYTE_PREDICATE || op == |lowered_program|::OP_BYTE_WORD_READ
         || op == |lowered_program|::OP_CPU_SUPPORTS || op == |lowered_program|::OP_SCALAR_BIT || op == |lowered_program|::OP_FLOAT_OPERATION || op == |lowered_program|::OP_CPU_PAUSE
-        || op == |lowered_program|::OP_DECOMPOSE || op == |lowered_program|::OP_PACKED_OPERATION
+        || op == |lowered_program|::OP_DECOMPOSE || op == |lowered_program|::OP_PACKED_OPERATION || op == |lowered_program|::OP_ATOMIC_FENCE
 }
 
 machine inst_preserves_param_field(

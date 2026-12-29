@@ -147,6 +147,11 @@ public const OP_DESCRIPTOR_OP: u8 = 66u8;
 // `arg_b` = `args_start` in `program.args`; `imm_u64` = wire immediate (0, scalar count/control, or 8-byte shuffle lanes);
 // `selection` = 0; `type_id` = result fixed-array type (`[T; N]`).
 public const OP_PACKED_OPERATION: u8 = 67u8;
+// Atomic memory fence (`|atomic|::fence(...)`, wire tag 119 `AtomicFence`):
+// `arg_a` = wire fence ordering (`FENCE_ORDERING_RECEIVE = 1`, `FENCE_ORDERING_PUBLISH = 2`,
+// `FENCE_ORDERING_RECEIVE_PUBLISH = 3`); `arg_b = 0`; `imm_u64 = 0`; `selection = 0`;
+// `type_id = TYPE_UNIT`.
+public const OP_ATOMIC_FENCE: u8 = 68u8;
 
 public machine pack_packed_op_meta(
     wire_op_tag: u8,
@@ -226,6 +231,10 @@ public const ATOMIC_OP_FETCH_SUB: u32 = 7u32;
 public const ATOMIC_OP_FETCH_AND: u32 = 8u32;
 public const ATOMIC_OP_FETCH_OR: u32 = 9u32;
 public const ATOMIC_OP_FETCH_XOR: u32 = 10u32;
+
+public const FENCE_ORDERING_RECEIVE: u32 = 1u32;
+public const FENCE_ORDERING_PUBLISH: u32 = 2u32;
+public const FENCE_ORDERING_RECEIVE_PUBLISH: u32 = 3u32;
 
 // Fail-closed Stage 05 refusal kinds.
 public const LOWER_REFUSAL_NONE: u8 = 0u8;
@@ -626,6 +635,15 @@ public machine valid_cpu_pause(
 {
     instruction.op == OP_CPU_PAUSE && instruction.type_id == |lowered_types|::TYPE_UNIT && instruction.arg_a == 0 && instruction.arg_b == 0 && instruction.imm_u64 == 0
         && instruction.selection == 0
+}
+
+public machine valid_atomic_fence(
+    instruction: LoweredInst
+) -> bool8
+    reaches none
+{
+    instruction.op == OP_ATOMIC_FENCE && instruction.type_id == |lowered_types|::TYPE_UNIT && instruction.arg_a >= FENCE_ORDERING_RECEIVE && instruction.arg_a <= FENCE_ORDERING_RECEIVE_PUBLISH
+        && instruction.arg_b == 0u32 && instruction.imm_u64 == 0u64 && instruction.selection == 0u32
 }
 
 public machine needs_exact_arithmetic_proof(
@@ -10970,7 +10988,7 @@ public machine summarize_returns(
                         true
                     },
                     instruction.op == OP_CALL -> collect_arguments(program, instruction, slot, 0),
-                    _ -> instruction.op >= OP_CONST_UINT && instruction.op <= OP_PACKED_OPERATION
+                    _ -> instruction.op >= OP_CONST_UINT && instruction.op <= OP_ATOMIC_FENCE
                 };
                 match recorded {
                     true -> collect(program, slot + 1, end),

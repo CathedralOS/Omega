@@ -10950,3 +10950,70 @@ public machine test_stage07_packed_field_read_observed_place_twins()
 
     |lowered_program|::lowered_program_release(move program);
 }
+
+public trait AtomicFenceTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine atomic_fence_publishes_all_orderings_and_fails_closed()
+    satisfies AtomicFenceTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
+    reset_workspace(@mutable workspace);
+
+    // Positive twins: Receive (1), Publish (2), ReceivePublish (3) each publish wire tag 119
+    // with unit result, zero IDs/ranges, and valid codec structural op representation.
+    mutable fence_inst: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_ATOMIC_FENCE,
+        type_id: |typed_table|::TYPE_UNIT,
+        arg_a: |lowered_program|::FENCE_ORDERING_RECEIVE,
+        ..
+    };
+    let after_receive: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_fence(fence_inst, fresh_state(), @mutable workspace);
+    check(after_receive.error_code == 0u8 && after_receive.next_op_id == 2u64 && after_receive.next_value_id == 10u64);
+    fence_inst.arg_a = |lowered_program|::FENCE_ORDERING_PUBLISH;
+    let after_publish: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_fence(fence_inst, after_receive, @mutable workspace);
+    check(after_publish.error_code == 0u8 && after_publish.next_op_id == 3u64 && after_publish.next_value_id == 10u64);
+    fence_inst.arg_a = |lowered_program|::FENCE_ORDERING_RECEIVE_PUBLISH;
+    let after_both: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_fence(fence_inst, after_publish, @mutable workspace);
+    check(after_both.error_code == 0u8 && after_both.next_op_id == 4u64 && after_both.next_value_id == 10u64);
+    check(workspace.input.op_count == 3u64 && workspace.input.struct_op_count == 3u64 && workspace.input.struct_arg_count == 0u64);
+
+    let first_event: |codec|::PublishedStructOp = workspace.input.struct_ops[0u64];
+    let second_event: |codec|::PublishedStructOp = workspace.input.struct_ops[1u64];
+    let third_event: |codec|::PublishedStructOp = workspace.input.struct_ops[2u64];
+    check(first_event.op_tag == |extended_operation_encoding|::OP_ATOMIC_FENCE && first_event.result_kind == |bwire|::TAG_OP_RESULT_UNIT && first_event.sub_tag == 1u8
+        && validate_ext_ok(@workspace.input, first_event));
+    check(second_event.op_tag == |extended_operation_encoding|::OP_ATOMIC_FENCE && second_event.result_kind == |bwire|::TAG_OP_RESULT_UNIT && second_event.sub_tag == 2u8
+        && validate_ext_ok(@workspace.input, second_event));
+    check(third_event.op_tag == |extended_operation_encoding|::OP_ATOMIC_FENCE && third_event.result_kind == |bwire|::TAG_OP_RESULT_UNIT && third_event.sub_tag == 3u8
+        && validate_ext_ok(@workspace.input, third_event));
+    check(workspace.input.ops[0u64].kind == |codec|::OP_STRUCTURAL_DISPATCH && workspace.input.ops[0u64].constant == 0u64 && workspace.input.ops[0u64].result.id == 0u64);
+
+    // Negative twins: invalid ordering (0, 4), non-unit type, non-zero arg_b/imm_u64/selection fail closed.
+    fence_inst.arg_a = 0u32;
+    check(|atomic_access|::emit_atomic_fence(fence_inst, after_both, @mutable workspace).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    fence_inst.arg_a = 4u32;
+    check(|atomic_access|::emit_atomic_fence(fence_inst, after_both, @mutable workspace).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    fence_inst.arg_a = |lowered_program|::FENCE_ORDERING_RECEIVE;
+    fence_inst.type_id = |typed_table|::TYPE_BOOL;
+    check(|atomic_access|::emit_atomic_fence(fence_inst, after_both, @mutable workspace).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    fence_inst.type_id = |typed_table|::TYPE_UNIT;
+    fence_inst.arg_b = 1u32;
+    check(|atomic_access|::emit_atomic_fence(fence_inst, after_both, @mutable workspace).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    fence_inst.arg_b = 0u32;
+    fence_inst.imm_u64 = 1u64;
+    check(|atomic_access|::emit_atomic_fence(fence_inst, after_both, @mutable workspace).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    fence_inst.imm_u64 = 0u64;
+    fence_inst.selection = 1u32;
+    check(|atomic_access|::emit_atomic_fence(fence_inst, after_both, @mutable workspace).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(workspace.input.op_count == 3u64 && workspace.input.struct_op_count == 3u64);
+
+    |publisher|::release_arena(move _test_arena);
+}
