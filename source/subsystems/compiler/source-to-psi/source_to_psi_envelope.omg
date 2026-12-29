@@ -2240,7 +2240,7 @@ machine direct_application(
             let root: |parser|::Root = |parser|::root_items_get(roots, index);
             let supported: bool8 = match root {
                 |parser|::Root::Data { item } ->
-                    callable_alias(workspace, declaration_index, item) || |lower_batch|::direct_storage(
+                    callable_alias(workspace, declaration_index, item) || transparent_alias(workspace, declaration_index, item) || |lower_batch|::direct_storage(
                         roots,
                         declaration_index,
                         item,
@@ -2320,6 +2320,32 @@ machine supported_boundary_machine(
 
 // A callable alias supplies a checked contract for a static argument.
 // Other aliases still need their own storage and qualification rules.
+// Transparent non-callable type aliases expand in Stage 03 and carry no storage
+// layout of their own; fields and locals using them are still checked on use.
+machine transparent_alias(
+    workspace: @Stage06Workspace,
+    index: u32,
+    item: |records|::DataItem
+) -> bool8 {
+    let outcome: bool8 = match item {
+        |records|::DataItem::Alias { definition } -> {
+            let symbol: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                @workspace.resolved,
+                |resolved_syntax_side_table|::ROOT_SYMBOL,
+                index,
+                |resolved_syntax_side_table|::KIND_TYPE_ALIAS
+            );
+            let target_type: u32 = |stage03_type|::get_sym_type(@workspace.typed, symbol);
+            definition.generics.lifetime_parameters.count == 0u32 && symbol != 0u32 && target_type != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::type_kind(
+                @workspace.typed.pool,
+                target_type
+            ) != |typed_syntax_side_table|::TY_KIND_MACHINE
+        },
+        |records|::DataItem::Definition { .. } -> false
+    };
+    outcome
+}
+
 machine callable_alias(
     workspace: @Stage06Workspace,
     index: u32,
@@ -2427,7 +2453,8 @@ machine has_field_bounds(
             let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, offset);
             match bound.owner == owner {
                 true ->
-                    match bound.depth >= 1u64 || bound.sufficient_case != 0u32 || retained_alternative(program, bound.alternative as u64) {
+                    match bound.depth >= 1u64 || bound.sufficient_case != 0u32 || (bound.array_field != 0u32 && bound.depth == 0u64 && (bound.lower
+                            || bound.upper)) || retained_alternative(program, bound.alternative as u64) {
                         true -> has_field_bounds(program, owner, offset + 1u64, missing -| 1),
                         false -> false
                     },
@@ -2527,6 +2554,12 @@ machine supported_constant(
         value.kind == |prepared_syntax_side_table|::CONST_INTEGER128 ->
             |application|::local_integer(@workspace.typed, carrier) || unbounded_integer_carrier(@workspace.typed.pool, carrier),
         value.kind == |prepared_syntax_side_table|::CONST_FLOAT -> |application|::float_scalar(@workspace.typed, carrier),
+        value.kind == |prepared_syntax_side_table|::CONST_CASE -> |application|::nominal_value(@workspace.typed, carrier),
+        value.kind == |prepared_syntax_side_table|::CONST_DEFERRED_CALL ->
+            value.source_expression != 0u32 && (|application|::local_scalar(@workspace.typed, carrier) || |application|::nominal_value(
+                @workspace.typed,
+                carrier
+            ) || unbounded_integer_carrier(@workspace.typed.pool, carrier)),
         value.kind == |prepared_syntax_side_table|::CONST_AGGREGATE ->
             (|typed_syntax_side_table|::array_length(@workspace.typed.pool, carrier) in |typed_syntax_side_table|::FixedArrayLength::Literal && |application|::direct_value(
                 @workspace.typed,
@@ -3016,8 +3049,9 @@ machine direct_field(
             || (|typed_syntax_side_table|::array_length(@typed.pool, ty) in |typed_syntax_side_table|::FixedArrayLength::Literal && |application|::direct_value(
             typed,
             |typed_syntax_side_table|::type_data_a(@typed.pool, ty)
-        )) || record_reference(typed, ty) || |application|::shared_bytes(@typed.pool, ty)))) && receiver_index > 0 && receiver_index <= roots.tables.expressions.count
-            && receiver_index <= roots.tables.expressions.nodes.length && receiver_index <= typed.expr_types.length {
+        )) || record_reference(typed, ty) || |application|::shared_bytes(@typed.pool, ty) || |typed_syntax_side_table|::type_kind(@typed.pool, ty) == |typed_syntax_side_table|::TY_KIND_ATOMIC)))
+            && receiver_index > 0 && receiver_index <= roots.tables.expressions.count && receiver_index <= roots.tables.expressions.nodes.length
+            && receiver_index <= typed.expr_types.length {
         false -> false,
         true -> {
             let receiver: |values|::ExpressionNode = |values|::expr_nodes_get(@roots.tables.expressions, receiver_index - 1);
@@ -3050,7 +3084,10 @@ machine writable_scalar_deref(
             let access: u32 = |typed_syntax_side_table|::type_data_b(@workspace.typed.pool, reference_type);
             |typed_syntax_side_table|::type_kind(@workspace.typed.pool, reference_type) == |typed_syntax_side_table|::TY_KIND_REFERENCE && (access == |typed_syntax_side_table|::REF_ACCESS_MUTABLE
                 || access == (|semantics|::REF_WRITE_ONLY as u32)) && |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, reference_type) == type_id
-                && (|application|::scalar_referent(@workspace.typed, type_id) || |application|::float_scalar(@workspace.typed, type_id))
+                && (|application|::scalar_referent(@workspace.typed, type_id) || |application|::float_scalar(@workspace.typed, type_id) || |application|::nominal_value(
+                @workspace.typed,
+                type_id
+            ) || |application|::fixed_nested_scalar_array(@workspace.typed, type_id) || |typed_syntax_side_table|::type_kind(@workspace.typed.pool, type_id) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM)
         }
     };
     outcome
@@ -3077,7 +3114,7 @@ machine writable_indexed_store(
                 @workspace.typed.pool,
                 referent
             ) == type_id;
-            writable_reference && is_seq && (|application|::direct_value(@workspace.typed, type_id) || |application|::fixed_scalar_array(
+            writable_reference && is_seq && (|application|::direct_value(@workspace.typed, type_id) || |application|::fixed_nested_scalar_array(
                 @workspace.typed,
                 type_id
             ))
@@ -3104,10 +3141,13 @@ machine supported_local_store(
                 |values|::ExpressionNode::Name { .. } ->
                     names_kind(|resolved_syntax_side_table|::symbol_kind_slice(@workspace.resolved), symbol, |resolved_syntax_side_table|::KIND_LOCAL)
                         && (|application|::local_scalar(@workspace.typed, type_id) || |application|::nominal_value(@workspace.typed, type_id)
-                        || |application|::fixed_nested_scalar_array(@workspace.typed, type_id) || |typed_syntax_side_table|::type_kind(
+                        || |application|::fixed_nested_scalar_array(@workspace.typed, type_id) || (|typed_syntax_side_table|::array_length(
                         @workspace.typed.pool,
                         type_id
-                    ) == |typed_syntax_side_table|::TY_KIND_REFERENCE),
+                    ) in |typed_syntax_side_table|::FixedArrayLength::Literal && |application|::direct_value(
+                        @workspace.typed,
+                        |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, type_id)
+                    )) || |typed_syntax_side_table|::type_kind(@workspace.typed.pool, type_id) == |typed_syntax_side_table|::TY_KIND_REFERENCE),
                 |values|::ExpressionNode::Member { slot as member_slot } -> {
                     let value: |values|::TableMemberExpression = |values|::member_at(@roots.tables.expressions, member_slot);
                     let receiver: u64 = value.receiver.arena_index as u64;
@@ -3117,7 +3157,9 @@ machine supported_local_store(
                         value,
                         type_id,
                         |application|::nominal_value(@workspace.typed, type_id) || |application|::fixed_nested_scalar_array(@workspace.typed, type_id)
-                            || |application|::shared_bytes(@workspace.typed.pool, type_id)
+                            || (|typed_syntax_side_table|::array_length(@workspace.typed.pool, type_id) in |typed_syntax_side_table|::FixedArrayLength::Literal
+                            && |application|::direct_value(@workspace.typed, |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, type_id)))
+                            || record_reference(@workspace.typed, type_id) || |application|::shared_bytes(@workspace.typed.pool, type_id)
                     )
                 },
                 |values|::ExpressionNode::Unary { expression } ->
@@ -3218,19 +3260,38 @@ machine supported_default(
             let type_id: u32 = local.type_id as u32;
             let kind: u8 = |typed_syntax_side_table|::type_kind(@workspace.typed.pool, type_id);
             let element: u32 = |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, type_id);
-            let is_data: bool8 = kind == |typed_syntax_side_table|::TY_KIND_DATA || (kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
+            let is_plain_data: bool8 = kind == |typed_syntax_side_table|::TY_KIND_DATA || (kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
                 && |typed_syntax_side_table|::type_data_c(@workspace.typed.pool, type_id) == 0u32);
+            let is_applied_data: bool8 = kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && |typed_syntax_side_table|::type_data_c(
+                @workspace.typed.pool,
+                type_id
+            ) > 0u32 && |typed_syntax_side_table|::valid_data_application(@workspace.typed, type_id);
+            let zeroable_plain: bool8 = |lowered_program|::can_zero_record(@workspace.lowered, element) || (kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
+                && |lowered_program|::can_zero_application(@workspace.lowered, element, type_id));
+            let zeroable_applied: bool8 = |lowered_program|::can_zero_application(@workspace.lowered, element, type_id);
             !local.is_param && match {
-                is_data && |lowered_program|::record_for(@workspace.lowered, element) in |lowered_program|::SourceRecord::Fields ->
-                    local.defaulted == |lowered_program|::can_zero_record(@workspace.lowered, element),
+                is_plain_data && |lowered_program|::record_for(@workspace.lowered, element) in |lowered_program|::SourceRecord::Fields ->
+                    local.defaulted == zeroable_plain,
+                is_applied_data && |lowered_program|::record_for(@workspace.lowered, element) in |lowered_program|::SourceRecord::Fields ->
+                    local.defaulted == zeroable_applied,
                 !local.defaulted -> false,
-                is_data -> |lowered_program|::can_zero_record(@workspace.lowered, element),
+                is_plain_data -> zeroable_plain,
+                is_applied_data -> zeroable_applied,
                 kind == |typed_syntax_side_table|::TY_KIND_ARRAY ->
                     |application|::fixed_nested_scalar_array(@workspace.typed, type_id) || (|typed_syntax_side_table|::array_length(
                         @workspace.typed.pool,
                         type_id
-                    ) in |typed_syntax_side_table|::FixedArrayLength::Literal && |typed_syntax_side_table|::type_kind(@workspace.typed.pool, element) == |typed_syntax_side_table|::TY_KIND_DATA
-                        && |lowered_program|::can_zero_record(@workspace.lowered, |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, element))),
+                    ) in |typed_syntax_side_table|::FixedArrayLength::Literal && ((|typed_syntax_side_table|::type_kind(@workspace.typed.pool, element) == |typed_syntax_side_table|::TY_KIND_DATA
+                        && |lowered_program|::can_zero_record(@workspace.lowered, |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, element)))
+                        || (|typed_syntax_side_table|::type_kind(@workspace.typed.pool, element) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
+                        && |typed_syntax_side_table|::valid_data_application(@workspace.typed, element) && (|lowered_program|::can_zero_application(
+                        @workspace.lowered,
+                        |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, element),
+                        element
+                    ) || (|typed_syntax_side_table|::type_data_c(@workspace.typed.pool, element) == 0u32 && |lowered_program|::can_zero_record(
+                        @workspace.lowered,
+                        |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, element)
+                    )))))),
                 _ -> |application|::local_scalar(@workspace.typed, type_id)
             }
         }
@@ -3520,39 +3581,69 @@ machine callable_alias_clause_fact(
     ) -> bool8 {
         let outcome: bool8 = match root {
             |parser|::Root::Data { item } ->
-                match allow_alias {
-                    false -> false,
-                    true ->
-                        match item {
-                            |records|::DataItem::Alias { definition } -> {
-                                let reference_id: u64 = definition.expansion.arena_index as u64;
-                                match reference_id > 0 && reference_id <= roots.tables.type_references.count && reference_id <= roots.tables.type_references.nodes.length {
-                                    false -> false,
-                                    true -> {
-                                        let reference_slot: u64 = reference_id - 1;
-                                        let node: |syntax_types|::TypeReferenceNode = |syntax_types|::tref_nodes_get(
-                                            @roots.tables.type_references,
-                                            reference_slot
-                                        );
-                                        match node {
-                                            |syntax_types|::TypeReferenceNode::Callable { signature } -> {
-                                                let signature_id: u64 = signature.arena_index as u64;
-                                                match signature_id > 0 && signature_id <= (roots.signatures.used as u64) && signature_id <= roots.signatures.items.length {
+                match item {
+                    |records|::DataItem::Alias { definition } -> {
+                        let reference_id: u64 = definition.expansion.arena_index as u64;
+                        match reference_id > 0 && reference_id <= roots.tables.type_references.count && reference_id <= roots.tables.type_references.nodes.length {
+                            false -> false,
+                            true -> {
+                                let reference_slot: u64 = reference_id - 1;
+                                let node: |syntax_types|::TypeReferenceNode = |syntax_types|::tref_nodes_get(@roots.tables.type_references, reference_slot);
+                                match node {
+                                    |syntax_types|::TypeReferenceNode::Callable { signature } if allow_alias -> {
+                                        let signature_id: u64 = signature.arena_index as u64;
+                                        match signature_id > 0 && signature_id <= (roots.signatures.used as u64) && signature_id <= roots.signatures.items.length {
+                                            false -> false,
+                                            true -> {
+                                                let signature_slot: u64 = signature_id - 1;
+                                                let decl: |machine_decl|::Machine = |machine_decl|::mach_items_get(@roots.signatures, signature_slot);
+                                                scan_clauses(roots, decl.clauses.start.arena_index as u64, decl.clauses.count as u64, target, false)
+                                            }
+                                        }
+                                    },
+                                    |syntax_types|::TypeReferenceNode::FixedArray { length,.. } ->
+                                        match length {
+                                            |syntax_types|::FixedArrayLength::Expression { type_reference } -> {
+                                                let expr_ref: u64 = type_reference.arena_index as u64;
+                                                match expr_ref > 0 && expr_ref <= roots.tables.type_references.count && expr_ref <= roots.tables.type_references.nodes.length {
                                                     false -> false,
-                                                    true -> {
-                                                        let signature_slot: u64 = signature_id - 1;
-                                                        let decl: |machine_decl|::Machine = |machine_decl|::mach_items_get(@roots.signatures, signature_slot);
-                                                        scan_clauses(roots, decl.clauses.start.arena_index as u64, decl.clauses.count as u64, target, false)
-                                                    }
+                                                    true ->
+                                                        match |syntax_types|::tref_nodes_get(@roots.tables.type_references, expr_ref - 1) {
+                                                            |syntax_types|::TypeReferenceNode::ConstExpression { expression } ->
+                                                                expr_contains(roots, expression.arena_index as u64, target),
+                                                            |syntax_types|::TypeReferenceNode::Unit -> false,
+                                                            |syntax_types|::TypeReferenceNode::Callable { .. } -> false,
+                                                            |syntax_types|::TypeReferenceNode::Constrained { .. } -> false,
+                                                            |syntax_types|::TypeReferenceNode::Named { .. } -> false,
+                                                            |syntax_types|::TypeReferenceNode::StaticSelection { .. } -> false,
+                                                            |syntax_types|::TypeReferenceNode::ConstructorCarrier { .. } -> false,
+                                                            |syntax_types|::TypeReferenceNode::SomeOpening { .. } -> false,
+                                                            |syntax_types|::TypeReferenceNode::Generic { .. } -> false,
+                                                            |syntax_types|::TypeReferenceNode::Reference { .. } -> false,
+                                                            |syntax_types|::TypeReferenceNode::Slice { .. } -> false,
+                                                            |syntax_types|::TypeReferenceNode::FixedArray { .. } -> false
+                                                        }
                                                 }
                                             },
-                                            _ -> false
-                                        }
-                                    }
+                                            |syntax_types|::FixedArrayLength::Literal { .. } -> false,
+                                            |syntax_types|::FixedArrayLength::ConstParameter { .. } -> false
+                                        },
+                                    |syntax_types|::TypeReferenceNode::Callable { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::Unit -> false,
+                                    |syntax_types|::TypeReferenceNode::Constrained { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::Named { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::StaticSelection { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::ConstructorCarrier { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::SomeOpening { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::Generic { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::Reference { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::Slice { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::ConstExpression { .. } -> false
                                 }
-                            },
-                            _ -> false
+                            }
                         }
+                    },
+                    |records|::DataItem::Definition { .. } -> false
                 },
             |parser|::Root::Trait { declaration } ->
                 scan_trait_signatures(roots, declaration.machines.start.arena_index as u64, declaration.machines.count as u64, target),
@@ -3757,6 +3848,141 @@ machine argument_length(
     outcome
 }
 
+// Stage 03 resolves built-in atomic cell operations (load/store/fetch_*/
+// compare_exchange) directly on `TY_KIND_ATOMIC` receivers with no field symbol.
+machine direct_atomic_member(
+    roots: @|parser|::ParsedRootItems,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    member: |values|::TableMemberExpression,
+    index: u64
+) -> bool8 {
+    let receiver_index: u64 = member.receiver.arena_index as u64;
+    let outcome: bool8 = match index < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, index) == 0 && index < typed.expr_types.length
+            && |typed_syntax_side_table|::expr_types_get(typed, index) != |typed_syntax_side_table|::TYPE_NONE && member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME
+            && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end && receiver_index > 0
+            && receiver_index <= roots.tables.expressions.count && receiver_index <= roots.tables.expressions.nodes.length && receiver_index <= typed.expr_types.length {
+        false -> false,
+        true -> {
+            let receiver_type: u32 = |typed_syntax_side_table|::expr_types_get(typed, receiver_index - 1);
+            let carrier: u32 = |typed_syntax_side_table|::reference_carrier(@typed.pool, receiver_type);
+            |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_ATOMIC
+        }
+    };
+    outcome
+}
+
+// Access-policy static arguments (such as `IssuedByAny<2, [callable(a), callable(b)]>`)
+// are retained for Stage 05 policy checks without typing the array as a runtime value.
+// Admit an untyped ArrayLiteral only when it sits directly inside a root access policy.
+machine access_policy_array_literal(
+    roots: @|parser|::ParsedRootItems,
+    index: u64
+) -> bool8 {
+    scan_roots(roots, index +| 1u64, 0u64)
+
+    machine scan_roots(
+        roots: @|parser|::ParsedRootItems,
+        target: u64,
+        root_index: u64
+    ) -> bool8
+        requires root_index <= roots.count
+        terminates by roots.count - root_index
+    {
+        let outcome: bool8 = match root_index == roots.count || root_index >= roots.items.length {
+            true -> false,
+            false -> {
+                let policy: |relocation|::PageHandle = match |parser|::root_items_get(roots, root_index) {
+                    |parser|::Root::Domain { declaration } -> declaration.access_policy,
+                    |parser|::Root::Data { item } ->
+                        match item {
+                            |records|::DataItem::Definition { definition } -> definition.access_policy,
+                            |records|::DataItem::Alias { .. } -> |relocation|::PageHandle { .. }
+                        },
+                    |parser|::Root::Measure { .. } -> |relocation|::PageHandle { .. },
+                    |parser|::Root::Mathematical { .. } -> |relocation|::PageHandle { .. },
+                    |parser|::Root::Constant { .. } -> |relocation|::PageHandle { .. },
+                    |parser|::Root::Conformance { .. } -> |relocation|::PageHandle { .. },
+                    |parser|::Root::Trait { .. } -> |relocation|::PageHandle { .. },
+                    |parser|::Root::Capability { .. } -> |relocation|::PageHandle { .. },
+                    |parser|::Root::Package { .. } -> |relocation|::PageHandle { .. },
+                    |parser|::Root::Machine { .. } -> |relocation|::PageHandle { .. },
+                    |parser|::Root::Use { .. } -> |relocation|::PageHandle { .. }
+                };
+                match policy_contains(roots, policy.arena_index as u64, target) {
+                    true -> true,
+                    false -> scan_roots(roots, target, root_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine policy_contains(
+        roots: @|parser|::ParsedRootItems,
+        policy_id: u64,
+        target: u64
+    ) -> bool8 {
+        let outcome: bool8 = match policy_id > 0u64 && policy_id <= (roots.tables.expressions.static_count as u64) && policy_id <= roots.tables.expressions.static_arguments.length {
+            false -> false,
+            true ->
+                match |values|::expr_static_arguments_get(@roots.tables.expressions, policy_id - 1u64) {
+                    |values|::StaticMachineArgument::Name { application,.. } ->
+                        scan_static_args(roots, application.arguments.start.arena_index as u64, application.arguments.count as u64, target),
+                    |values|::StaticMachineArgument::TypeReference { .. } -> false,
+                    |values|::StaticMachineArgument::EvidenceProjection { .. } -> false,
+                    |values|::StaticMachineArgument::ConstLiteral { .. } -> false
+                }
+        };
+        outcome
+    }
+
+    machine scan_static_args(
+        roots: @|parser|::ParsedRootItems,
+        first: u64,
+        remaining: u64,
+        target: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 || first == 0u64 || first >(roots.tables.expressions.static_count as u64) || first > roots.tables.expressions.static_arguments.length {
+            true -> false,
+            false -> {
+                let matched: bool8 = match |values|::expr_static_arguments_get(@roots.tables.expressions, first - 1u64) {
+                    |values|::StaticMachineArgument::TypeReference { type_reference } -> {
+                        let ref_id: u64 = type_reference.arena_index as u64;
+                        match ref_id > 0u64 && ref_id <= roots.tables.type_references.count && ref_id <= roots.tables.type_references.nodes.length {
+                            false -> false,
+                            true ->
+                                match |syntax_types|::tref_nodes_get(@roots.tables.type_references, ref_id - 1u64) {
+                                    |syntax_types|::TypeReferenceNode::ConstExpression { expression } -> expression.arena_index as u64 == target,
+                                    |syntax_types|::TypeReferenceNode::Unit -> false,
+                                    |syntax_types|::TypeReferenceNode::Callable { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::Constrained { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::Named { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::StaticSelection { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::ConstructorCarrier { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::SomeOpening { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::Generic { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::Reference { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::Slice { .. } -> false,
+                                    |syntax_types|::TypeReferenceNode::FixedArray { .. } -> false
+                                }
+                        }
+                    },
+                    |values|::StaticMachineArgument::Name { .. } -> false,
+                    |values|::StaticMachineArgument::EvidenceProjection { .. } -> false,
+                    |values|::StaticMachineArgument::ConstLiteral { .. } -> false
+                };
+                match matched {
+                    true -> true,
+                    false -> scan_static_args(roots, first + 1u64, remaining - 1u64, target)
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine supported_expressions(
     roots: @|parser|::ParsedRootItems,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -3788,7 +4014,12 @@ machine supported_expressions(
                         value,
                         |typed_syntax_side_table|::expr_types_get(typed, index),
                         true
-                    ) || direct_array_length(roots, typed, value, index) || argument_length(roots, typed, index, value))
+                    ) || direct_array_length(roots, typed, value, index) || argument_length(roots, typed, index, value) || direct_atomic_member(
+                        roots,
+                        typed,
+                        value,
+                        index
+                    ))
                 },
                 // Stage 05 orders operands and Stage 07 binds the exact case or
                 // record fields. The declaration gate admits only plain storage.
@@ -3798,15 +4029,24 @@ machine supported_expressions(
                 // storage and binds the selector to a fixed path or a checked index.
                 |values|::ExpressionNode::ArrayLiteral { elements } -> {
                     let array: u32 = |typed_syntax_side_table|::expr_types_get(typed, index);
-                    let element: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, array);
-                    match |typed_syntax_side_table|::array_length(@typed.pool, array) {
-                        |typed_syntax_side_table|::FixedArrayLength::Literal { value } ->
-                            value == elements.count as u64 && (|application|::direct_value(typed, element) || |application|::fixed_scalar_array(typed, element)
-                                || (element == |typed_syntax_side_table|::TYPE_UNTYPED_INT && index < prepared.expr_const.length && |prepared_syntax_side_table|::expr_const_get(
-                                prepared,
-                                index
-                            ).kind == |prepared_syntax_side_table|::CONST_AGGREGATE)),
-                        _ -> false
+                    match array == |typed_syntax_side_table|::TYPE_NONE {
+                        true -> access_policy_array_literal(roots, index),
+                        false -> {
+                            let element: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, array);
+                            match |typed_syntax_side_table|::array_length(@typed.pool, array) {
+                                |typed_syntax_side_table|::FixedArrayLength::Literal { value } ->
+                                    value == elements.count as u64 && (|application|::direct_value(typed, element) || |application|::fixed_nested_scalar_array(
+                                        typed,
+                                        element
+                                    ) || (element == |typed_syntax_side_table|::TYPE_UNTYPED_INT && index < prepared.expr_const.length && |prepared_syntax_side_table|::expr_const_get(
+                                        prepared,
+                                        index
+                                    ).kind == |prepared_syntax_side_table|::CONST_AGGREGATE)),
+                                |typed_syntax_side_table|::FixedArrayLength::Missing -> false,
+                                |typed_syntax_side_table|::FixedArrayLength::ConstParameter { .. } -> false,
+                                |typed_syntax_side_table|::FixedArrayLength::Expression { .. } -> false
+                            }
+                        }
                     }
                 },
                 |values|::ExpressionNode::Range { .. } -> index < typed.expr_types.length,
@@ -3834,7 +4074,8 @@ machine supported_expressions(
                         result == |typed_syntax_side_table|::TYPE_NONE -> callable_alias_clause_fact(roots, index, expression),
                         result == |typed_syntax_side_table|::TYPE_UNTYPED_INT ->
                             index < prepared.expr_const.length && |prepared_syntax_side_table|::expr_const_get(prepared, index).kind != |prepared_syntax_side_table|::CONST_NONE,
-                        |application|::boolean(typed, result) -> |application|::supported_boolean_operation(typed, expression),
+                        |application|::boolean(typed, result) || |typed_syntax_side_table|::type_kind(@typed.pool, result) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_SORT ->
+                            |application|::supported_boolean_operation(typed, expression),
                         _ ->
                             |application|::local_integer(typed, result) || |application|::float_scalar(typed, result) || |typed_syntax_side_table|::type_kind(
                                 @typed.pool,
@@ -3842,15 +4083,18 @@ machine supported_expressions(
                             ) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM || unbounded_integer_carrier(@typed.pool, result)
                     }
                 },
-                |values|::ExpressionNode::Unary { expression } ->
-                    index < typed.expr_types.length && ((|application|::boolean(typed, |typed_syntax_side_table|::expr_types_get(typed, index))
-                        && expression.operator in |values|::UnaryOperator::LogicalNot) || (|application|::local_integer(
+                |values|::ExpressionNode::Unary { expression } -> {
+                    let result: u32 = |typed_syntax_side_table|::expr_types_get(typed, index);
+                    index < typed.expr_types.length && (((|application|::boolean(typed, result) || |typed_syntax_side_table|::type_kind(@typed.pool, result) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_SORT)
+                        && expression.operator in |values|::UnaryOperator::LogicalNot) || (|application|::local_integer(typed, result) && expression.operator in |values|::UnaryOperator::BitwiseNot)
+                        || ((|application|::scalar_referent(typed, result) || |application|::float_scalar(typed, result) || |application|::nominal_value(
                         typed,
-                        |typed_syntax_side_table|::expr_types_get(typed, index)
-                    ) && expression.operator in |values|::UnaryOperator::BitwiseNot) || (|application|::scalar_referent(
-                        typed,
-                        |typed_syntax_side_table|::expr_types_get(typed, index)
-                    ) && expression.operator in |values|::UnaryOperator::Dereference)),
+                        result
+                    ) || |application|::fixed_nested_scalar_array(typed, result) || |typed_syntax_side_table|::type_kind(@typed.pool, result) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM)
+                        && expression.operator in |values|::UnaryOperator::Dereference))
+                },
+                |values|::ExpressionNode::TypeExpression { .. } ->
+                    index < typed.expr_types.length && |typed_syntax_side_table|::expr_types_get(typed, index) != |typed_syntax_side_table|::TYPE_NONE,
                 // The statement walk checks the entire block, including each
                 // local initializer. Use its checked exit type just as for a
                 // match arm. A terminal dispatch or crash has no value to store.
@@ -3885,6 +4129,14 @@ machine supported_expressions(
                         |resolved_syntax_side_table|::symbol_kind_slice(resolved),
                         |resolved_syntax_side_table|::expr_syms_get(resolved, index),
                         |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION
+                    ) || names_kind(
+                        |resolved_syntax_side_table|::symbol_kind_slice(resolved),
+                        |resolved_syntax_side_table|::expr_syms_get(resolved, index),
+                        |resolved_syntax_side_table|::KIND_CONFORMANCE
+                    ) || names_kind(
+                        |resolved_syntax_side_table|::symbol_kind_slice(resolved),
+                        |resolved_syntax_side_table|::expr_syms_get(resolved, index),
+                        |resolved_syntax_side_table|::KIND_STATE
                     ))),
                 |values|::ExpressionNode::Call { .. } -> true,
                 _ -> false

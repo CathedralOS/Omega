@@ -304,6 +304,7 @@ machine build(
     _ = builder.tests.group::<|application_values_test|::ApplicationValueTests::run>();
     _ = builder.tests.group::<|application_values_test|::SymbolicProviderValueTests::run>();
     _ = builder.tests.group::<|application_values_test|::DeclarationPreflightTests::run>();
+    _ = builder.tests.group::<|application_values_test|::Wave2BBodyPreflightTests::run>();
     _ = builder.tests.group::<|retained_program_test|::RetainedProgramTests::run, |retained_program_test|::with_checked_source>();
     _ = builder.tests.group::<|retained_program_test|::CheckedCallTests::run, |retained_program_test|::with_checked_source>();
     _ = builder.tests.group::<|lower_source_batch_test|::LowerSourceBatchTests::run>();

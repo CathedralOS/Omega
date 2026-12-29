@@ -1587,10 +1587,10 @@ public trait Wave2AStorageExprTests {
         crashes? Trap;
 }
 
-// Positive + fail-closed negative twins for Wave 2A record storage:
+// Positive + fail-closed negative twins for Wave 2A/2B record storage:
 // - FixedArray in case payload (`FieldUse::Payload`) is admitted iff extent matches.
-// - `@'view Cell` / `@mutable Cell` reference fields are admitted for storage,
-//   while failing closed on `FieldUse::Default`, `REF_WRITE_ONLY`, and access mismatch.
+// - `@'view Cell` / `@mutable Cell` / `@write Cell` reference fields are admitted
+//   for storage, while failing closed on `FieldUse::Default` and access mismatch.
 public machine test_payload_fixed_array_and_reference_field_storage_twins()
     satisfies Wave2AStorageExprTests::run
     crashes? Trap
@@ -1671,7 +1671,7 @@ public machine test_payload_fixed_array_and_reference_field_storage_twins()
         }
     );
     |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 4u64, mut_cell_ty);
-    // TypeRef 5: Reference @write Cell (must fail closed!)
+    // TypeRef 5: Reference @write Cell (admitted on Record, refused on Default & mismatch)
     |type_references|::tref_nodes_set(
         @mutable tables.type_references,
         5u64,
@@ -1744,16 +1744,195 @@ public machine test_payload_fixed_array_and_reference_field_storage_twins()
     |support|::require_ok(!|record_storage|::plain_storage(@tables, @resolved, @typed, slot_def, false, 0u32));
     |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 1u64, arr_2_ty);
 
-    // Positive 2 & 3: `@Cell` and `@mutable Cell` fields are admitted for storage.
+    // Positive 2, 3 & 4: `@Cell`, `@mutable Cell`, and `@write Cell` fields are admitted for storage.
     |support|::require_ok(|record_storage|::plain_storage(@tables, @resolved, @typed, shared_ref_def, false, 0u32));
     |support|::require_ok(|record_storage|::plain_storage(@tables, @resolved, @typed, mut_ref_def, false, 0u32));
-    // Negative twin 2: Reference field NEVER admits defaulting (`FieldUse::Default`).
+    |support|::require_ok(|record_storage|::plain_storage(@tables, @resolved, @typed, write_ref_def, false, 0u32));
+    // Negative twin 2 & 3: Reference fields NEVER admit defaulting (`FieldUse::Default`).
     |support|::require_ok(!|record_storage|::plain_storage(@tables, @resolved, @typed, shared_ref_def, true, 0u32));
-    // Negative twin 3: `@write Cell` fails closed.
-    |support|::require_ok(!|record_storage|::plain_storage(@tables, @resolved, @typed, write_ref_def, false, 0u32));
-    // Negative twin 4: access mismatch (syntax REF_SHARED vs pool REF_ACCESS_MUTABLE) fails closed.
+    |support|::require_ok(!|record_storage|::plain_storage(@tables, @resolved, @typed, write_ref_def, true, 0u32));
+    // Negative twin 4 & 5: access mismatch (syntax vs pool) fails closed.
     |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 3u64, mut_cell_ty);
     |support|::require_ok(!|record_storage|::plain_storage(@tables, @resolved, @typed, shared_ref_def, false, 0u32));
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 5u64, mut_cell_ty);
+    |support|::require_ok(!|record_storage|::plain_storage(@tables, @resolved, @typed, write_ref_def, false, 0u32));
+
+    |syntax_trees|::syntax_tree_tables_release(move tables);
+    |support|::release_resolved_typed(move resolved, move typed);
+}
+
+// Positive + fail-closed negative twins for Wave 2B record storage:
+// - Constrained scalar (`u64 in SlotDomain`) & constrained byte-array (`[u8; 20] in Utf8`)
+//   admitted for explicit `FieldUse::Record`, strictly refused for `FieldUse::Default`.
+// - Transparent generic type alias (`Chosen<u64>` -> `Choice<u64>`) admitted for
+//   `FieldUse::Record`, strictly refused for `FieldUse::Default`.
+public machine test_w2b_constrained_and_alias_field_storage_twins()
+    satisfies Wave2AStorageExprTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_cleared_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+
+    let u64_sym: u32 = |support|::declare_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::KIND_BUILTIN_TYPE,
+        "u64",
+        1u32
+    );
+    let u8_sym: u32 = |support|::declare_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::KIND_BUILTIN_TYPE,
+        "u8",
+        2u32
+    );
+    let dom_sym: u32 = |support|::declare_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::KIND_DOMAIN,
+        "SlotDomain",
+        3u32
+    );
+    let choice_sym: u32 = |support|::declare_data(@mutable resolved, "Choice", 4u32, 0u64, 6u64);
+    let chosen_alias_sym: u32 = |support|::declare_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        "Chosen",
+        5u32
+    );
+    |typed_syntax_side_table|::data_parameters_set(
+        @mutable typed,
+        (choice_sym -| 1u32) as u64,
+        |typed_syntax_side_table|::DataParameters { arguments: 1u32, lifetimes: 0u32 }
+    );
+    let arg_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, |typed_syntax_side_table|::TYPE_U64));
+    let choice_u64_ty: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        choice_sym,
+        arg_start,
+        1u32
+    );
+    let bytes20_ty: u32 = |typed_syntax_side_table|::intern_array(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TYPE_U8,
+        |typed_syntax_side_table|::FixedArrayLength::Literal { value: 20u64 }
+    );
+
+    // TypeRef 0: Named u64
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        0u64,
+        |type_references|::TypeReferenceNode::Named { name: |type_references|::StaticName { .. } }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 0u64, u64_sym);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 0u64, |typed_syntax_side_table|::TYPE_U64);
+    // TypeRef 1: Constrained (u64 in SlotDomain)
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        1u64,
+        |type_references|::TypeReferenceNode::Constrained {
+            base_type: |support|::make_handle(0u64),
+            constraints: |support|::make_span(0u64, 1u64)
+        }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 1u64, dom_sym);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 1u64, |typed_syntax_side_table|::TYPE_U64);
+    // TypeRef 2: Named u8
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        2u64,
+        |type_references|::TypeReferenceNode::Named { name: |type_references|::StaticName { .. } }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 2u64, u8_sym);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 2u64, |typed_syntax_side_table|::TYPE_U8);
+    // TypeRef 3: FixedArray [u8; 20]
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        3u64,
+        |type_references|::TypeReferenceNode::FixedArray {
+            element_type: |support|::make_handle(2u64),
+            length: |type_references|::FixedArrayLength::Literal { value: 20u64 }
+        }
+    );
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 3u64, bytes20_ty);
+    // TypeRef 4: Constrained ([u8; 20] in UnsealedDomain)
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        4u64,
+        |type_references|::TypeReferenceNode::Constrained {
+            base_type: |support|::make_handle(3u64),
+            constraints: |support|::make_span(0u64, 1u64)
+        }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 4u64, dom_sym);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 4u64, bytes20_ty);
+    // TypeRef 5: Generic Chosen<u64> (alias expanding to Choice<u64>)
+    |type_references|::tref_arguments_set(@mutable tables.type_references, 0u64, |support|::make_handle(0u64));
+    tables.type_references.argument_count = 1u64;
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        5u64,
+        |type_references|::TypeReferenceNode::Generic { arguments: |support|::make_span(0u64, 1u64), .. }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 5u64, chosen_alias_sym);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 5u64, choice_u64_ty);
+    tables.type_references.count = 6u64;
+    tables.type_references.constraint_count = 1u64;
+
+    |syntax_trees|::tables_data_members_set(
+        @mutable tables,
+        0u64,
+        |declarations|::DataMember::Field {
+            value: |declarations|::DataField { type_reference: |support|::make_handle(1u64), .. }
+        }
+    );
+    |syntax_trees|::tables_data_members_set(
+        @mutable tables,
+        1u64,
+        |declarations|::DataMember::Field {
+            value: |declarations|::DataField { type_reference: |support|::make_handle(4u64), .. }
+        }
+    );
+    |syntax_trees|::tables_data_members_set(
+        @mutable tables,
+        2u64,
+        |declarations|::DataMember::Field {
+            value: |declarations|::DataField { type_reference: |support|::make_handle(5u64), .. }
+        }
+    );
+    tables.data_member_count = 3u64;
+
+    let constrained_scalar_def: |declarations|::DataDefinition = |declarations|::DataDefinition {
+        supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+        members: |support|::make_span(0u64, 1u64),
+        ..
+    };
+    let constrained_bytes_def: |declarations|::DataDefinition = |declarations|::DataDefinition {
+        supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+        members: |support|::make_span(1u64, 1u64),
+        ..
+    };
+    let alias_field_def: |declarations|::DataDefinition = |declarations|::DataDefinition {
+        supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+        members: |support|::make_span(2u64, 1u64),
+        ..
+    };
+
+    // Positives: explicit FieldUse::Record admits constrained scalar, constrained bytes, and transparent generic alias.
+    |support|::require_ok(|record_storage|::plain_storage(@tables, @resolved, @typed, constrained_scalar_def, false, 0u32));
+    |support|::require_ok(|record_storage|::plain_storage(@tables, @resolved, @typed, constrained_bytes_def, false, 0u32));
+    |support|::require_ok(|record_storage|::plain_storage(@tables, @resolved, @typed, alias_field_def, false, 0u32));
+
+    // Fail-closed negative twins: FieldUse::Default still strictly refuses all three!
+    |support|::require_ok(!|record_storage|::plain_storage(@tables, @resolved, @typed, constrained_scalar_def, true, 0u32));
+    |support|::require_ok(!|record_storage|::plain_storage(@tables, @resolved, @typed, constrained_bytes_def, true, 0u32));
+    |support|::require_ok(!|record_storage|::plain_storage(@tables, @resolved, @typed, alias_field_def, true, 0u32));
 
     |syntax_trees|::syntax_tree_tables_release(move tables);
     |support|::release_resolved_typed(move resolved, move typed);

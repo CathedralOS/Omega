@@ -83,10 +83,27 @@ machine fixed_nested_scalar_array(
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool8 {
-    fixed_scalar_array(typed, ty) || (fixed_scalar_array(typed, |typed_syntax_side_table|::type_data_a(@typed.pool, ty)) && |typed_syntax_side_table|::array_length(
-        @typed.pool,
-        ty
-    ) in |typed_syntax_side_table|::FixedArrayLength::Literal)
+    peel(typed, ty, 16u32)
+
+    machine peel(
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        current: u32,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining > 0u32 && |typed_syntax_side_table|::array_length(@typed.pool, current) in |typed_syntax_side_table|::FixedArrayLength::Literal {
+            false -> false,
+            true -> {
+                let element: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, current);
+                match scalar_field(typed, |typed_syntax_side_table|::runtime_carrier(typed, element)) {
+                    true -> true,
+                    false -> peel(typed, element, remaining - 1u32)
+                }
+            }
+        };
+        outcome
+    }
 }
 
 // An applied record or sum retains its argument span. Stage 07 selects
@@ -137,10 +154,13 @@ machine supported_boolean_operation(
         _ -> {
             let left_operand: u32 = |typed_syntax_side_table|::expr_types_get(typed, left - 1);
             let right_operand: u32 = |typed_syntax_side_table|::expr_types_get(typed, right - 1);
+            let left_truth: bool8 = boolean(typed, left_operand) || |typed_syntax_side_table|::type_kind(@typed.pool, left_operand) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_SORT;
+            let right_truth: bool8 = boolean(typed, right_operand) || |typed_syntax_side_table|::type_kind(@typed.pool, right_operand) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_SORT;
             match {
                 // Logical operands contribute truth independently. Equality
                 // requires identical stored carriers, regardless of result width.
                 boolean(typed, left_operand) && boolean(typed, right_operand) -> logical || (equality && left_operand == right_operand),
+                left_truth && right_truth -> logical,
                 shared_bytes(@typed.pool, left_operand) && shared_bytes(@typed.pool, right_operand) -> equality,
                 logical -> false,
                 left_operand == |typed_syntax_side_table|::TYPE_ADDRESS || right_operand == |typed_syntax_side_table|::TYPE_ADDRESS ->
