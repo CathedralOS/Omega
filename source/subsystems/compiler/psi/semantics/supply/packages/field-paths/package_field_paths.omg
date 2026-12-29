@@ -13,7 +13,7 @@ public const SHAPE_REFERENCE: u8 = 3u8;
 public const SEG_FIELD: u8 = 0u8;
 public const SEG_FIXED_INDEX: u8 = 1u8;
 
-public const MAX_EXPANSION: u64 = 4096u64;
+public const FIXED_ARRAY_EXPANSION_LIMIT: u64 = 4096u64;
 
 public data FieldDecl [copy] {
     field_id: u64;
@@ -608,7 +608,7 @@ machine walk_step_fixed_array(
             walk_step_continue(top, pair_count + 1u64, pool_used)
         },
         from.elem_type == to.elem_type -> walk_step_fail(pair_count, pool_used),
-        from.array_len > MAX_EXPANSION -> walk_step_fail(pair_count, pool_used),
+        from.array_len > FIXED_ARRAY_EXPANSION_LIMIT -> walk_step_fail(pair_count, pool_used),
         from.array_len == 0u64 -> walk_step_continue(top, pair_count, pool_used),
         _ -> {
             active_public[b_idx] = true;
@@ -840,7 +840,7 @@ machine intersect_indices_slice_loop(
 
 /// Unbounded scratch-slice counterpart of `select_fixed_array_memberships`:
 /// lifts the 64-domain `u64` bitmask cap while preserving fail-closed rejection
-/// of non-uniform arrays longer than `MAX_EXPANSION` and out-of-range domains.
+/// of non-uniform arrays longer than `FIXED_ARRAY_EXPANSION_LIMIT` and out-of-range domains.
 public machine select_fixed_array_memberships_with_scratch(
     array_length: u64,
     quals: @[ProjectedQual],
@@ -849,7 +849,7 @@ public machine select_fixed_array_memberships_with_scratch(
     index_domains: @mutable [bool8]
 ) -> ArraySelectSliceResult {
     let uniform: bool8 = !has_fixed_index_qual(quals, 0u64);
-    let outcome: ArraySelectSliceResult = match array_length == 0u64 || (array_length > MAX_EXPANSION && !uniform) || domain_count > common_domains.length
+    let outcome: ArraySelectSliceResult = match array_length == 0u64 || (array_length > FIXED_ARRAY_EXPANSION_LIMIT && !uniform) || domain_count > common_domains.length
             || domain_count > index_domains.length {
         true -> ArraySelectSliceResult { ok: false, uniform: uniform, common_count: 0u64 },
         false -> {

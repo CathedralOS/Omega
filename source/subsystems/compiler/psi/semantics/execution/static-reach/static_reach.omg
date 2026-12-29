@@ -6,7 +6,7 @@
 
 use {compiler_foundation}/numerics/slice_ordering.omg;
 
-public const MAX_UNBOUNDED_MACHINES: u64 = 1000000u64;
+public const STATIC_REACH_RANK_U64_BOUND: u64 = 1000000000000000u64;
 const RANK_PER_MACHINE: u64 = 453u64;
 
 public const DECL_NONE: u32 = 0u32;
@@ -162,7 +162,7 @@ machine lattice_rank_loop(
     index: u64,
     accumulator: u64
 ) -> u64
-    requires count <= MAX_UNBOUNDED_MACHINES
+    requires count <= STATIC_REACH_RANK_U64_BOUND
         && max_rank == count * RANK_PER_MACHINE
         && count <= out_reach.length
         && count <= out_suspend.length
@@ -199,7 +199,7 @@ machine lattice_remaining(
     out_abort: @[OpTerm],
     out_diverge: @[OpTerm]
 ) -> u64
-    requires count <= MAX_UNBOUNDED_MACHINES
+    requires count <= STATIC_REACH_RANK_U64_BOUND
         && count <= out_reach.length
         && count <= out_suspend.length
         && count <= out_block.length
@@ -542,7 +542,7 @@ machine apply_declared_axis(
 
 /// 1:1 port of the two-phase propagation engine in `static_reach::derive` over
 /// caller-owned unbounded machine, output, and scratch slices (no 32-machine or 64-stack cap).
-/// Returns `false` (fail-closed) if any output/scratch slice is undersized or `machines.length > MAX_UNBOUNDED_MACHINES`.
+/// Returns `false` (fail-closed) if any output/scratch slice is undersized or `machines.length > STATIC_REACH_RANK_U64_BOUND`.
 public machine derive_static_reach_into(
     machines: @[MachineStaticDesc],
     contribs: @[ContribDesc],
@@ -557,7 +557,7 @@ public machine derive_static_reach_into(
     op_stack: @mutable [OpSubFrame],
     used_args: @mutable [bool8]
 ) -> bool8 {
-    let outcome: bool8 = match machines.length > MAX_UNBOUNDED_MACHINES || out_reach.length < machines.length || out_suspend.length < machines.length
+    let outcome: bool8 = match machines.length > STATIC_REACH_RANK_U64_BOUND || out_reach.length < machines.length || out_suspend.length < machines.length
             || out_block.length < machines.length || out_trap.length < machines.length || out_abort.length < machines.length || out_diverge.length < machines.length
             || reach_stack.length == 0u64 || op_stack.length == 0u64 || used_args.length < args.length {
         true -> false,
@@ -1003,7 +1003,7 @@ public machine derive_static_reach_into(
         used_args: @mutable [bool8],
         prev_rem: u64
     )
-        requires machines.length <= MAX_UNBOUNDED_MACHINES
+        requires machines.length <= STATIC_REACH_RANK_U64_BOUND
             && machines.length <= out_reach.length
             && machines.length <= out_suspend.length
             && machines.length <= out_block.length

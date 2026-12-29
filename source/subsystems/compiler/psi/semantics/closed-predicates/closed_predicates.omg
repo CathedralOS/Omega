@@ -321,7 +321,7 @@ public machine closed_guard(
         requires fp <= frames.length
     {
         let prop_index: u64 = id as u64;
-        let selected_outcome: WalkStep = match fp < |budget|::MAX_BUDGET_DEPTH && fp < frames.length && prop_index < props.length {
+        let selected_outcome: WalkStep = match fp < |budget|::DEPTH_LIMIT && fp < frames.length && prop_index < props.length {
             true -> {
                 let position: |budget|::PropNode = props[prop_index];
                 match position.kind == |budget|::PROP_CONJUNCTION || position.kind == |budget|::PROP_DISJUNCTION {

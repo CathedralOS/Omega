@@ -123,20 +123,20 @@ machine failed_alpha(
     }
 }
 
-const MAX_ADMITTED_SLICE_LEN: u64 = 4294967295u64;
+const ADMITTED_SLICE_U32_LIMIT: u64 = 4294967295u64;
 
 machine clamp_alpha_admitted_cap(
     minimum: u64,
     scaled: u64
 ) -> u64
-    ensures result <= MAX_ADMITTED_SLICE_LEN
+    ensures result <= ADMITTED_SLICE_U32_LIMIT
 {
     let raw: u64 = match scaled > minimum {
         true -> scaled,
         false -> minimum
     };
-    transition raw > MAX_ADMITTED_SLICE_LEN {
-        true -> MAX_ADMITTED_SLICE_LEN,
+    transition raw > ADMITTED_SLICE_U32_LIMIT {
+        true -> ADMITTED_SLICE_U32_LIMIT,
         false -> raw
     }
 }
@@ -436,9 +436,9 @@ machine compile_with_admitted_buffers(
     let input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.functions);
     let input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable admitted_buffers.blocks);
     let input_operations: @mutable [|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable admitted_buffers.operations);
-    let outcome: AlphaNativeResult = match input_bindings.length <= MAX_ADMITTED_SLICE_LEN && input_arguments.length <= MAX_ADMITTED_SLICE_LEN
-            && evidence_indices.length <= MAX_ADMITTED_SLICE_LEN && evidence_rows.length <= MAX_ADMITTED_SLICE_LEN && input_functions.length <= MAX_ADMITTED_SLICE_LEN
-            && input_blocks.length <= MAX_ADMITTED_SLICE_LEN && input_operations.length <= MAX_ADMITTED_SLICE_LEN {
+    let outcome: AlphaNativeResult = match input_bindings.length <= ADMITTED_SLICE_U32_LIMIT && input_arguments.length <= ADMITTED_SLICE_U32_LIMIT
+            && evidence_indices.length <= ADMITTED_SLICE_U32_LIMIT && evidence_rows.length <= ADMITTED_SLICE_U32_LIMIT && input_functions.length <= ADMITTED_SLICE_U32_LIMIT
+            && input_blocks.length <= ADMITTED_SLICE_U32_LIMIT && input_operations.length <= ADMITTED_SLICE_U32_LIMIT {
         false -> failed_alpha(STAGE_DECODE, |admitted_bridge|::BRIDGE_ERR_INVALID_PSIART, 0u64),
         true -> {
             let lowered: |admitted_bridge|::BlockTranslationStatus = decode_artifact(
@@ -533,13 +533,13 @@ public machine compile_psiart_v4_to_alpha_with_bufs(
     image_output: @mutable [u8]
 ) -> AlphaNativeResult
     reaches |virtual_memory|::OsPageMemory
-    requires input_bindings.length <= MAX_ADMITTED_SLICE_LEN
-    requires input_arguments.length <= MAX_ADMITTED_SLICE_LEN
-    requires evidence_indices.length <= MAX_ADMITTED_SLICE_LEN
-    requires evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
-    requires input_functions.length <= MAX_ADMITTED_SLICE_LEN
-    requires input_blocks.length <= MAX_ADMITTED_SLICE_LEN
-    requires input_operations.length <= MAX_ADMITTED_SLICE_LEN
+    requires input_bindings.length <= ADMITTED_SLICE_U32_LIMIT
+    requires input_arguments.length <= ADMITTED_SLICE_U32_LIMIT
+    requires evidence_indices.length <= ADMITTED_SLICE_U32_LIMIT
+    requires evidence_rows.length <= ADMITTED_SLICE_U32_LIMIT
+    requires input_functions.length <= ADMITTED_SLICE_U32_LIMIT
+    requires input_blocks.length <= ADMITTED_SLICE_U32_LIMIT
+    requires input_operations.length <= ADMITTED_SLICE_U32_LIMIT
     requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
     requires parameter_moves.length == PARAMETER_MOVE_CAPACITY
     requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
@@ -698,13 +698,13 @@ machine decode_artifact(
     input_operations: @mutable [|abstract_ir|::AdmittedOpInput]
 ) -> |admitted_bridge|::BlockTranslationStatus
     reaches |virtual_memory|::OsPageMemory
-    requires input_bindings.length <= MAX_ADMITTED_SLICE_LEN
-    requires input_arguments.length <= MAX_ADMITTED_SLICE_LEN
-    requires evidence_indices.length <= MAX_ADMITTED_SLICE_LEN
-    requires evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
-    requires input_functions.length <= MAX_ADMITTED_SLICE_LEN
-    requires input_blocks.length <= MAX_ADMITTED_SLICE_LEN
-    requires input_operations.length <= MAX_ADMITTED_SLICE_LEN
+    requires input_bindings.length <= ADMITTED_SLICE_U32_LIMIT
+    requires input_arguments.length <= ADMITTED_SLICE_U32_LIMIT
+    requires evidence_indices.length <= ADMITTED_SLICE_U32_LIMIT
+    requires evidence_rows.length <= ADMITTED_SLICE_U32_LIMIT
+    requires input_functions.length <= ADMITTED_SLICE_U32_LIMIT
+    requires input_blocks.length <= ADMITTED_SLICE_U32_LIMIT
+    requires input_operations.length <= ADMITTED_SLICE_U32_LIMIT
 {
     |psiart_storage|::inspect_and_lower_to_admitted_hosted(
         artifact_bytes,

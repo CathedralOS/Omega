@@ -200,7 +200,7 @@ machine bsearch_vc_type(
 const VC_MARK_WHITE: u8 = 0u8;
 const VC_MARK_GRAY: u8 = 1u8;
 const VC_MARK_BLACK: u8 = 2u8;
-const MAX_VC_BUDGET_COMPONENT: u64 = 0x0FFF_FFFF_FFFF_FFFFu64;
+const VC_BUDGET_COMPONENT_U64_LIMIT: u64 = 0x0FFF_FFFF_FFFF_FFFFu64;
 
 machine clear_vc_marks(
     marks: @mutable [u8],
@@ -224,8 +224,8 @@ machine sum_vc_record_fields(
     index: u64,
     accumulator: u64
 ) -> u64
-    requires index <= types.length && accumulator <= MAX_VC_BUDGET_COMPONENT
-    ensures result <= MAX_VC_BUDGET_COMPONENT
+    requires index <= types.length && accumulator <= VC_BUDGET_COMPONENT_U64_LIMIT
+    ensures result <= VC_BUDGET_COMPONENT_U64_LIMIT
     terminates by types.length - index
 {
     let outcome: u64 = match index < types.length {
@@ -236,9 +236,9 @@ machine sum_vc_record_fields(
                 true -> row.fields_len,
                 false -> 0u64
             };
-            match add <= MAX_VC_BUDGET_COMPONENT - accumulator {
+            match add <= VC_BUDGET_COMPONENT_U64_LIMIT - accumulator {
                 true -> sum_vc_record_fields(types, index + 1u64, accumulator + add),
-                false -> MAX_VC_BUDGET_COMPONENT
+                false -> VC_BUDGET_COMPONENT_U64_LIMIT
             }
         }
     };
@@ -471,7 +471,7 @@ public machine validate_access_view_content(
     let outcome: u8 = match vc_types_strictly_sorted_loop(types, 0u64) {
         false -> VC_ERR_MISSING,
         true -> {
-            match types.length <= marks.length && types.length <= MAX_VC_BUDGET_COMPONENT {
+            match types.length <= marks.length && types.length <= VC_BUDGET_COMPONENT_U64_LIMIT {
                 false -> VC_ERR_SCRATCH,
                 true -> {
                     clear_vc_marks(marks, types.length, 0u64);

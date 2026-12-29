@@ -5,7 +5,7 @@
 // - Bottom-promotion pass for cyclic formal-parameter chains and final unresolved ceilings
 
 public const MAX_MASK_MACHINES: u64 = 64u64;
-public const MAX_UNBOUNDED_SITES: u64 = 1048576u64;
+public const CALLABLE_SITE_U64_BOUND: u64 = 0x00FF_FFFF_FFFF_FFFFu64;
 
 public const TARGET_DIRECT: u32 = 0u32;
 public const TARGET_DYNAMIC_CONSTRUCTED: u32 = 1u32;
@@ -73,8 +73,8 @@ machine popcount64(
 
 /// 1:1 port of `reachable_callable_invocations_with_roots` over caller-owned slices
 /// supporting up to 64 machines (full `u64` bitmask) and unbounded call sites (up to
-/// `MAX_UNBOUNDED_SITES`) without stack-array caps.
-/// Fails closed (`ok == false`) if `num_machines > 64`, `sites.length > MAX_UNBOUNDED_SITES`,
+/// `CALLABLE_SITE_U64_BOUND`) without stack-array caps.
+/// Fails closed (`ok == false`) if `num_machines > 64`, `sites.length > CALLABLE_SITE_U64_BOUND`,
 /// or any output/scratch slice is undersized.
 public machine solve_reachable_callables_into(
     num_machines: u64,
@@ -92,7 +92,7 @@ public machine solve_reachable_callables_into(
         roots_mask: 0u64,
         formal_ceiling_mask: 0u64
     };
-    let outcome: ReachSolveResult = match num_machines > MAX_MASK_MACHINES || sites.length > MAX_UNBOUNDED_SITES || out_selected.length < sites.length
+    let outcome: ReachSolveResult = match num_machines > MAX_MASK_MACHINES || sites.length > CALLABLE_SITE_U64_BOUND || out_selected.length < sites.length
             || out_unresolved.length < sites.length || formal_desc.length < num_machines || formal_inputs.length < num_machines || formal_active.length < num_machines
             || formal_ceiling.length < num_machines {
         true -> ReachSolveResult { ok: false, summary: empty_summary },
@@ -239,20 +239,21 @@ public machine solve_reachable_callables_into(
                         ),
                     true -> {
                         let valid_mask: u64 = machine_mask_limit(num_machines);
-                        let sel_add: u64 = match
-                        state.target_kind == TARGET_DIRECT {
-                            true -> bit_u64(state.direct_callee) & valid_mask, false -> match
-                            state.target_kind == TARGET_DYNAMIC_CONSTRUCTED {
-                                true ->
-                                state.constructed_mask & valid_mask, false -> match state.target_kind == TARGET_DYNAMIC_FORMAL {
-                                    true -> {
-                                        formal_active[state.caller] = true;
-                                        formal_desc[state.caller] & valid_mask
-                                    }, false -> 0u64
+                        let sel_add: u64 = match state.target_kind == TARGET_DIRECT {
+                            true -> bit_u64(state.direct_callee) & valid_mask,
+                            false ->
+                                match state.target_kind == TARGET_DYNAMIC_CONSTRUCTED {
+                                    true -> state.constructed_mask & valid_mask,
+                                    false ->
+                                        match state.target_kind == TARGET_DYNAMIC_FORMAL {
+                                            true -> {
+                                                formal_active[state.caller] = true;
+                                                formal_desc[state.caller] & valid_mask
+                                            },
+                                            false -> 0u64
+                                        }
                                 }
-                            }
-                        }
-                        ;
+                        };
                         let previous_sel: u64 = out_selected[index];
                         let merged_sel: u64 = previous_sel | sel_add;
                         out_selected[index] = merged_sel;
@@ -577,7 +578,7 @@ public machine solve_reachable_callables_into(
         index: u64,
         accumulator: u64
     ) -> u64
-        requires num_sites <= MAX_UNBOUNDED_SITES && num_sites <= out_selected.length && index <= num_sites && accumulator <= num_sites * 64u64
+        requires num_sites <= CALLABLE_SITE_U64_BOUND && num_sites <= out_selected.length && index <= num_sites && accumulator <= num_sites * 64u64
         ensures result <= num_sites * 64u64
         terminates by num_sites - index
     {
@@ -609,7 +610,7 @@ public machine solve_reachable_callables_into(
         out_selected: @[u64]
     ) -> u64
         requires num_machines <= MAX_MASK_MACHINES
-            && num_sites <= MAX_UNBOUNDED_SITES
+            && num_sites <= CALLABLE_SITE_U64_BOUND
             && max_rank == 128u64 + num_machines * 130u64 + num_sites * 64u64
             && num_sites <= out_selected.length
             && num_machines <= formal_desc.length
@@ -643,7 +644,7 @@ public machine solve_reachable_callables_into(
         rem_rank: u64
     ) -> ReachSummary
         requires num_machines <= MAX_MASK_MACHINES
-            && sites.length <= MAX_UNBOUNDED_SITES
+            && sites.length <= CALLABLE_SITE_U64_BOUND
             && max_rank == 128u64 + num_machines * 130u64 + sites.length * 64u64
             && sites.length <= out_selected.length
             && num_machines <= formal_desc.length

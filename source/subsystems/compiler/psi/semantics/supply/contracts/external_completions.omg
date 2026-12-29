@@ -168,7 +168,7 @@ data TraceStep [copy] {
     next_child_val: u32;
 }
 
-const MAX_EXT_TRACE_DIM: u64 = 268435455u64;
+const EXT_TRACE_DIM_U64_BOUND: u64 = 268435455u64;
 
 machine trace_step_abort(
 ) -> TraceStep
@@ -661,8 +661,9 @@ public machine received_value_with_scratch(
     };
     let outcome: ReceivedResult = match true {
         _ if formal_contains_step(formals, 0u64, formals_length, value_id) -> ReceivedResult { found: true, value_id: value_id },
-        _ if blocks_length == 0u64 || blocks_length > MAX_EXT_TRACE_DIM -> ReceivedResult { found: false, value_id: 0u32 },
-        _ if frames.length == 0u64 || maximum_parameters == 0u64 || maximum_parameters > MAX_EXT_TRACE_DIM -> ReceivedResult { found: false, value_id: 0u32 },
+        _ if blocks_length == 0u64 || blocks_length > EXT_TRACE_DIM_U64_BOUND -> ReceivedResult { found: false, value_id: 0u32 },
+        _ if frames.length == 0u64 || maximum_parameters == 0u64 || maximum_parameters > EXT_TRACE_DIM_U64_BOUND ->
+            ReceivedResult { found: false, value_id: 0u32 },
         _ -> {
             let loc: ParamLocation = find_block_param_step(blocks, 0u64, blocks_length, block_parameters, value_id);
             match loc.found {

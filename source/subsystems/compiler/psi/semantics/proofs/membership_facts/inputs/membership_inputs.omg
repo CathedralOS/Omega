@@ -1,10 +1,10 @@
 // 1:1 Omega port of `proofs/membership_facts/inputs.rs`:
 // - `bind_formal_input`: scalar/structural formal lookup + argument arity validation
-// - `selected_alternative_span`: runtime-index array span discovery (capped at MAX_SELECTED_ALTERNATIVES = 64)
+// - `selected_alternative_span`: runtime-index array span discovery (capped at DEFAULT_SELECTED_ALTERNATIVE_LIMIT = 64)
 // - `expand_selected_alternatives`: in-place single-path substitution emitting `0..length` fixed indices
 // - `check_input_entailment`: rebasing selected callable input requirements onto the public signature
 
-public const MAX_SELECTED_ALTERNATIVES: u64 = 64u64;
+public const DEFAULT_SELECTED_ALTERNATIVE_LIMIT: u64 = 64u64;
 
 public const PARAM_SCALAR: u8 = 0u8;
 public const PARAM_STRUCTURAL: u8 = 1u8;
@@ -237,7 +237,7 @@ public machine selected_alternative_span_with_limit(
 
 /// 1:1 port of `inputs::selected_alternative_span`: locates the first
 /// `SEG_RUNTIME_INDEX` in the formal's actual argument path and checks
-/// `1 <= array_len <= MAX_SELECTED_ALTERNATIVES`.
+/// `1 <= array_len <= DEFAULT_SELECTED_ALTERNATIVE_LIMIT`.
 public machine selected_alternative_span(
     formal_places: @[u64],
     row: MembershipRow,
@@ -245,7 +245,7 @@ public machine selected_alternative_span(
     is_fixed_array: bool8,
     array_length: u64
 ) -> SelectedSpan {
-    selected_alternative_span_with_limit(formal_places, row, argument_path, is_fixed_array, array_length, MAX_SELECTED_ALTERNATIVES)
+    selected_alternative_span_with_limit(formal_places, row, argument_path, is_fixed_array, array_length, DEFAULT_SELECTED_ALTERNATIVE_LIMIT)
 }
 
 /// Fail-closed single-path in-place substitution into caller-owned `out_indices`:

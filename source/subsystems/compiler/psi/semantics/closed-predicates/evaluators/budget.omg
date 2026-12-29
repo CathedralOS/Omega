@@ -4,7 +4,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/closed-predicates/budget.rs` 1:1.
 
 public const NODE_LIMIT: u64 = 4096u64;
-public const MAX_BUDGET_DEPTH: u64 = 64u64;
+public const DEPTH_LIMIT: u64 = 64u64;
 
 // Flat proposition node kinds.
 public const PROP_TRUTH: u8 = 0u8;
@@ -139,7 +139,7 @@ public machine budget_step(
     budget: @mutable PredicateBudget,
     depth: u64
 ) -> bool8 {
-    transition depth < MAX_BUDGET_DEPTH {
+    transition depth < DEPTH_LIMIT {
         true -> budget_count(budget, 1u64),
         _ -> false
     }
@@ -266,7 +266,7 @@ public machine budget_charge_proposition(
                     true -> {
                         let next_sp: u64 = sp - 1u64;
                         let item: BudgetWorkItem = stack[next_sp];
-                        match item.depth < MAX_BUDGET_DEPTH && budget_step(budget, item.depth) {
+                        match item.depth < DEPTH_LIMIT && budget_step(budget, item.depth) {
                             true -> {
                                 let step_result: PushRes = dispatch(
                                     budget,
@@ -318,7 +318,7 @@ public machine budget_charge_proposition(
         sp: u64,
         item: BudgetWorkItem
     ) -> PushRes
-        requires sp <= stack.length, item.depth < MAX_BUDGET_DEPTH
+        requires sp <= stack.length, item.depth < DEPTH_LIMIT
     {
         let next_depth: u64 = item.depth + 1u64;
         let node_index: u64 = item.id as u64;

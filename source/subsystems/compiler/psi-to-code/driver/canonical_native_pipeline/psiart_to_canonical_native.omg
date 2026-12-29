@@ -39,7 +39,7 @@ public data PsiartCanonicalNativeWorkspace {
     pipeline_workspace: |driver|::CanonicalNativeWorkspace;
 }
 
-const MAX_ADMITTED_SLICE_LEN: u64 = 4294967295u64;
+const ADMITTED_SLICE_U32_LIMIT: u64 = 4294967295u64;
 
 data AdmittedInputCapacities [copy] {
     types: u64;
@@ -65,10 +65,10 @@ machine max_u64(
 machine clamp_admitted_len(
     requested: u64
 ) -> u64
-    ensures result <= MAX_ADMITTED_SLICE_LEN
+    ensures result <= ADMITTED_SLICE_U32_LIMIT
 {
-    transition requested > MAX_ADMITTED_SLICE_LEN {
-        true -> MAX_ADMITTED_SLICE_LEN,
+    transition requested > ADMITTED_SLICE_U32_LIMIT {
+        true -> ADMITTED_SLICE_U32_LIMIT,
         false -> requested
     }
 }
@@ -78,10 +78,10 @@ machine sat_mul_u64(
     factor: u64
 ) -> u64
     requires factor <= 64u64
-    ensures result <= MAX_ADMITTED_SLICE_LEN
+    ensures result <= ADMITTED_SLICE_U32_LIMIT
 {
-    let outcome: u64 = match value > MAX_ADMITTED_SLICE_LEN {
-        true -> MAX_ADMITTED_SLICE_LEN,
+    let outcome: u64 = match value > ADMITTED_SLICE_U32_LIMIT {
+        true -> ADMITTED_SLICE_U32_LIMIT,
         false -> clamp_admitted_len(value * factor)
     };
     outcome
@@ -721,13 +721,13 @@ machine lower_loaded_rows_into_ad(
     admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
     admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput]
 ) -> |admitted_bridge|::BlockTranslationStatus
-    requires admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
-        && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
-        && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
-        && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
-        && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
-        && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
-        && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
+    requires admitted_operations.length <= ADMITTED_SLICE_U32_LIMIT
+        && admitted_blocks.length <= ADMITTED_SLICE_U32_LIMIT
+        && admitted_functions.length <= ADMITTED_SLICE_U32_LIMIT
+        && admitted_arguments.length <= ADMITTED_SLICE_U32_LIMIT
+        && admitted_bindings.length <= ADMITTED_SLICE_U32_LIMIT
+        && admitted_evidence_index.length <= ADMITTED_SLICE_U32_LIMIT
+        && admitted_evidence_rows.length <= ADMITTED_SLICE_U32_LIMIT
     reaches |virtual_memory|::OsPageMemory
 {
     let block_rows: @mutable [|scalar_body|::ScalarBlock] = |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable rows.blocks.block_rows);
@@ -867,10 +867,10 @@ public machine compile_saved_psi_capture_pcc(
                             let admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.functions);
                             let admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable admitted_buffers.blocks);
                             let admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable admitted_buffers.operations);
-                            let ad_ok: bool8 = admitted_operations.length <= MAX_ADMITTED_SLICE_LEN && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
-                                && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
-                                && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
-                                && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN;
+                            let ad_ok: bool8 = admitted_operations.length <= ADMITTED_SLICE_U32_LIMIT && admitted_blocks.length <= ADMITTED_SLICE_U32_LIMIT
+                                && admitted_functions.length <= ADMITTED_SLICE_U32_LIMIT && admitted_arguments.length <= ADMITTED_SLICE_U32_LIMIT
+                                && admitted_bindings.length <= ADMITTED_SLICE_U32_LIMIT && admitted_evidence_index.length <= ADMITTED_SLICE_U32_LIMIT
+                                && admitted_evidence_rows.length <= ADMITTED_SLICE_U32_LIMIT;
                             let lowered: |admitted_bridge|::BlockTranslationStatus = match ad_ok {
                                 false -> |admitted_bridge|::BlockTranslationStatus {
                                         ok: false,
@@ -987,10 +987,10 @@ public machine compile_saved_psi_with_ad(
     ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
     ad_ops: @mutable [|abstract_ir|::AdmittedOpInput]
 ) -> |driver|::CanonicalNativeResult
-    requires ad_ops.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_args.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
+    requires ad_ops.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_blks.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_args.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_bindings.length <= ADMITTED_SLICE_U32_LIMIT
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: |driver|::CanonicalNativeResult = match image_output.length == 0u64 {
@@ -1029,8 +1029,8 @@ public machine compile_saved_psi_with_ad(
                             let admitted_evidence_index: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable admitted_buffers.evidence_index);
                             let admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable admitted_buffers.evidence_rows);
                             let admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.functions);
-                            let ad_ok: bool8 = admitted_functions.length <= MAX_ADMITTED_SLICE_LEN && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
-                                && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN;
+                            let ad_ok: bool8 = admitted_functions.length <= ADMITTED_SLICE_U32_LIMIT && admitted_evidence_index.length <= ADMITTED_SLICE_U32_LIMIT
+                                && admitted_evidence_rows.length <= ADMITTED_SLICE_U32_LIMIT;
                             let lowered: |admitted_bridge|::BlockTranslationStatus = match ad_ok {
                                 false -> |admitted_bridge|::BlockTranslationStatus {
                                         ok: false,
@@ -1347,9 +1347,9 @@ machine emit_inspected_program(
             let admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.functions);
             let admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable admitted_buffers.blocks);
             let admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable admitted_buffers.operations);
-            let outcome: |driver|::CanonicalNativeResult = match admitted_operations.length <= MAX_ADMITTED_SLICE_LEN && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
-                    && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
-                    && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN {
+            let outcome: |driver|::CanonicalNativeResult = match admitted_operations.length <= ADMITTED_SLICE_U32_LIMIT && admitted_blocks.length <= ADMITTED_SLICE_U32_LIMIT
+                    && admitted_functions.length <= ADMITTED_SLICE_U32_LIMIT && admitted_arguments.length <= ADMITTED_SLICE_U32_LIMIT && admitted_bindings.length <= ADMITTED_SLICE_U32_LIMIT
+                    && admitted_evidence_index.length <= ADMITTED_SLICE_U32_LIMIT && admitted_evidence_rows.length <= ADMITTED_SLICE_U32_LIMIT {
                 false -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, selected_profile),
                 true ->
                     emit_inspected_program_with_ad(
@@ -1426,13 +1426,13 @@ machine emit_inspected_program_with_ad(
     pipeline: @mutable |driver|::CanonicalNativeWorkspace,
     output: @mutable [u8]
 ) -> |driver|::CanonicalNativeResult
-    requires admitted_operations.length <= MAX_ADMITTED_SLICE_LEN
-        && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
-        && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
-        && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN
-        && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
-        && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
-        && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN
+    requires admitted_operations.length <= ADMITTED_SLICE_U32_LIMIT
+        && admitted_blocks.length <= ADMITTED_SLICE_U32_LIMIT
+        && admitted_functions.length <= ADMITTED_SLICE_U32_LIMIT
+        && admitted_arguments.length <= ADMITTED_SLICE_U32_LIMIT
+        && admitted_bindings.length <= ADMITTED_SLICE_U32_LIMIT
+        && admitted_evidence_index.length <= ADMITTED_SLICE_U32_LIMIT
+        && admitted_evidence_rows.length <= ADMITTED_SLICE_U32_LIMIT
     reaches |virtual_memory|::OsPageMemory
 {
     mutable declarations: |publication|::ExternalImportTable = imports.table;
@@ -1592,9 +1592,9 @@ public machine compile_program_wasm_with_imports(
                     let admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.functions);
                     let admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable admitted_buffers.blocks);
                     let admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable admitted_buffers.operations);
-                    let admitted_ok: bool8 = admitted_operations.length <= MAX_ADMITTED_SLICE_LEN && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN
-                        && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN
-                        && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN;
+                    let admitted_ok: bool8 = admitted_operations.length <= ADMITTED_SLICE_U32_LIMIT && admitted_blocks.length <= ADMITTED_SLICE_U32_LIMIT
+                        && admitted_functions.length <= ADMITTED_SLICE_U32_LIMIT && admitted_arguments.length <= ADMITTED_SLICE_U32_LIMIT && admitted_bindings.length <= ADMITTED_SLICE_U32_LIMIT
+                        && admitted_evidence_index.length <= ADMITTED_SLICE_U32_LIMIT && admitted_evidence_rows.length <= ADMITTED_SLICE_U32_LIMIT;
                     let lowered: |admitted_bridge|::BlockTranslationStatus = match admitted_ok {
                         false -> |admitted_bridge|::BlockTranslationStatus { ok: false, .. },
                         true ->

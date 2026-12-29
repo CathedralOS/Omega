@@ -27,8 +27,8 @@ data DomainIdLookup [copy] {
     index: u64;
 }
 
-public const MAX_UNBOUNDED_DOMAINS: u64 = 1048576u64;
-public const MAX_UNBOUNDED_PENDING: u64 = 1048576u64;
+public const THEORY_DOMAIN_U64_BOUND: u64 = 2147483647u64;
+public const THEORY_PENDING_U64_BOUND: u64 = 2147483647u64;
 
 const THEORY_MARK_UNVISITED: u8 = 0u8;
 const THEORY_MARK_ACTIVE: u8 = 1u8;
@@ -289,10 +289,10 @@ machine same_theory_dfs_step(
 ) -> bool8
     requires domains_length <= domains.length
     requires domains_length <= marks.length
-    requires pending.length <= MAX_UNBOUNDED_PENDING
+    requires pending.length <= THEORY_PENDING_U64_BOUND
     requires stack_stride == pending.length + 1u64
     requires stack_pointer <= pending.length
-    requires remaining_unstarted <= MAX_UNBOUNDED_DOMAINS
+    requires remaining_unstarted <= THEORY_DOMAIN_U64_BOUND
     terminates by stack_stride * remaining_unstarted + stack_pointer
 {
     let outcome: bool8 = match stack_pointer == 0u64 {
@@ -422,7 +422,8 @@ public machine same_presented_theory_with_scratch(
     requires source_index < domains_length
     requires destination_index < domains_length
 {
-    let outcome: bool8 = match domains_length > MAX_UNBOUNDED_DOMAINS || pending.length == 0u64 || pending.length > MAX_UNBOUNDED_PENDING || marks.length < domains_length {
+    let outcome: bool8 = match domains_length > THEORY_DOMAIN_U64_BOUND || pending.length == 0u64 || pending.length > THEORY_PENDING_U64_BOUND
+            || marks.length < domains_length {
         true -> false,
         false -> {
             let source: DomainDeclRow = domains[source_index];

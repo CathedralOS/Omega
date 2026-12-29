@@ -330,7 +330,6 @@ machine pack_call_arguments(
     values: @mutable [u32]
 ) -> bool8
     requires zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY
-        && fields_buffer.length == |record_fields|::MAX_RECORD_FIELDS
         && homes_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && arrays_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
 {
@@ -395,7 +394,6 @@ machine pack_external_call_arguments(
     values: @mutable [u32]
 ) -> bool8
     requires zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY
-        && fields_buffer.length == |record_fields|::MAX_RECORD_FIELDS
         && homes_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && arrays_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
 {
@@ -573,7 +571,6 @@ machine lower_one_scalar_op(
         && admitted_evidence_index.length <= 4294967295u64
         && admitted_evidence_rows.length <= 4294967295u64
         && zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY
-        && fields_buffer.length == |record_fields|::MAX_RECORD_FIELDS
         && homes_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && arrays_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && destination_cursor <= admitted_operations.length
@@ -1093,7 +1090,6 @@ machine translate_scalar_ops(
         && admitted_evidence_index.length <= 4294967295u64
         && admitted_evidence_rows.length <= 4294967295u64
         && zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY
-        && fields_buffer.length == |record_fields|::MAX_RECORD_FIELDS
         && homes_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && arrays_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && offset <= count
@@ -1284,7 +1280,6 @@ machine append_bindings(
 ) -> bool8
     requires admitted_bindings.length <= 4294967295u64
         && zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY
-        && fields_buffer.length == |record_fields|::MAX_RECORD_FIELDS
         && homes_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && arrays_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && first <= block_rows.length
@@ -1405,7 +1400,6 @@ machine case_blocks(
         && admitted_evidence_index.length <= 4294967295u64
         && admitted_evidence_rows.length <= 4294967295u64
         && zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY
-        && fields_buffer.length == |record_fields|::MAX_RECORD_FIELDS
         && homes_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && arrays_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && first <= block_rows.length
@@ -1555,7 +1549,6 @@ machine payload_bindings(
 ) -> bool8
     requires admitted_bindings.length <= 4294967295u64
         && zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY
-        && fields_buffer.length == |record_fields|::MAX_RECORD_FIELDS
         && homes_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && arrays_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && first <= block_rows.length
@@ -1608,7 +1601,6 @@ machine bind_payload(
 ) -> bool8
     requires admitted_bindings.length <= 4294967295u64
         && zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY
-        && fields_buffer.length == |record_fields|::MAX_RECORD_FIELDS
         && homes_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && arrays_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && index <= parameters.length
@@ -1721,7 +1713,6 @@ machine lower_block_exit(
     requires admitted_bindings.length <= 4294967295u64
         && admitted_arguments.length <= 4294967295u64
         && zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY
-        && fields_buffer.length == |record_fields|::MAX_RECORD_FIELDS
         && homes_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && arrays_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && first <= block_rows.length
@@ -1931,7 +1922,6 @@ machine translate_blocks(
         && admitted_evidence_index.length <= 4294967295u64
         && admitted_evidence_rows.length <= 4294967295u64
         && zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY
-        && fields_buffer.length == |record_fields|::MAX_RECORD_FIELDS
         && homes_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && arrays_buffer.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && block_offset <= block_count
@@ -2346,7 +2336,6 @@ machine translate_machines(
         && ad_ev_idx.length <= 4294967295u64
         && ad_ev_rows.length <= 4294967295u64
         && zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY
-        && fields_buf.length == |record_fields|::MAX_RECORD_FIELDS
         && homes_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && machine_index <= machine_count
@@ -3363,9 +3352,9 @@ public data TranslateMachineBuffers {
     summary: |scalar_inspection|::LoadedMachine;
     registers: [|direct_probe|::DirectProbeSlotU64U32; |dense_values|::REGISTER_PROBE_SLOTS];
     constants: [|dense_values|::IntegerConstSlot; |dense_values|::INTEGER_CONST_PROBE_SLOTS];
-    types: [|scalar_body|::ScalarType; |value_types|::MAX_VALUE_TYPE_ROWS];
+    types: [|scalar_body|::ScalarType; |record_fields|::LOCAL_ZERO_EXT_CAPACITY];
     extensions: [u8; |record_fields|::LOCAL_ZERO_EXT_CAPACITY];
-    fields: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
+    fields: [|record_fields|::FieldBytes; |record_fields|::LOCAL_RECORD_FIELDS_CAPACITY];
     homes: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
     arrays: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
 }

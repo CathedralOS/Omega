@@ -3,7 +3,7 @@
 // - `combine_dependencies`, `accept_transfer_survives`, `invalidate_fact_survives`, `intersect_fact_sets`
 // - `domain_supplies` (same-kind transitive required-domain closure)
 
-public const MAX_PATH: u64 = 4u64;
+public const INLINE_LOC_PATH_SEGMENTS: u64 = 4u64;
 
 public const SEG_FIELD: u8 = 0u8;
 public const SEG_INDEX: u8 = 1u8;
@@ -553,7 +553,7 @@ public machine loc_contains(
     parent: LocPath,
     child: LocPath
 ) -> bool8 {
-    transition parent.root != child.root || parent.len > child.len || parent.len > MAX_PATH {
+    transition parent.root != child.root || parent.len > child.len || parent.len > INLINE_LOC_PATH_SEGMENTS {
         true -> false,
         _ -> prefix_eq(parent, child, 0u64)
     }
@@ -563,7 +563,7 @@ public machine loc_contains(
         child: LocPath,
         index: u64
     ) -> bool8
-        requires parent.len <= MAX_PATH
+        requires parent.len <= INLINE_LOC_PATH_SEGMENTS
         requires index <= parent.len
         terminates by parent.len - index
     {
@@ -584,7 +584,7 @@ public machine loc_overlaps(
     left: LocPath,
     right: LocPath
 ) -> bool8 {
-    let outcome: bool8 = match left.root != right.root || left.len > MAX_PATH || right.len > MAX_PATH {
+    let outcome: bool8 = match left.root != right.root || left.len > INLINE_LOC_PATH_SEGMENTS || right.len > INLINE_LOC_PATH_SEGMENTS {
         true -> false,
         _ -> {
             let min_len: u64 = match left.len < right.len {
@@ -602,7 +602,7 @@ public machine loc_overlaps(
         min_len: u64,
         index: u64
     ) -> bool8
-        requires min_len <= MAX_PATH
+        requires min_len <= INLINE_LOC_PATH_SEGMENTS
         requires index <= min_len
         terminates by min_len - index
     {
@@ -624,11 +624,11 @@ public machine loc_transported(
     source: LocPath,
     destination: LocPath
 ) -> TransportedLoc {
-    let outcome: TransportedLoc = match !loc_contains(source, loc) || loc.len > MAX_PATH || source.len > loc.len || destination.len > MAX_PATH {
+    let outcome: TransportedLoc = match !loc_contains(source, loc) || loc.len > INLINE_LOC_PATH_SEGMENTS || source.len > loc.len || destination.len > INLINE_LOC_PATH_SEGMENTS {
         true -> TransportedLoc { ok: false, loc: loc },
         _ -> {
             let suffix_len: u64 = loc.len - source.len;
-            match suffix_len > MAX_PATH - destination.len {
+            match suffix_len > INLINE_LOC_PATH_SEGMENTS - destination.len {
                 true -> TransportedLoc { ok: false, loc: loc },
                 _ -> {
                     let base: LocPath = LocPath {
@@ -655,10 +655,10 @@ public machine loc_transported(
         index: u64,
         accumulator: LocPath
     ) -> LocPath
-        requires src_len <= MAX_PATH
-        requires dst_len <= MAX_PATH
-        requires suffix_len <= MAX_PATH - src_len
-        requires suffix_len <= MAX_PATH - dst_len
+        requires src_len <= INLINE_LOC_PATH_SEGMENTS
+        requires dst_len <= INLINE_LOC_PATH_SEGMENTS
+        requires suffix_len <= INLINE_LOC_PATH_SEGMENTS - src_len
+        requires suffix_len <= INLINE_LOC_PATH_SEGMENTS - dst_len
         requires index <= suffix_len
         terminates by suffix_len - index
     {
@@ -673,12 +673,12 @@ public machine loc_transported(
     }
 }
 
-/// Returns index of first `SEG_REFERENT` in `loc`, or `MAX_PATH` if none.
+/// Returns index of first `SEG_REFERENT` in `loc`, or `INLINE_LOC_PATH_SEGMENTS` if none.
 public machine first_referent_crossing(
     loc: LocPath
 ) -> u64 {
-    transition loc.len > MAX_PATH {
-        true -> MAX_PATH,
+    transition loc.len > INLINE_LOC_PATH_SEGMENTS {
+        true -> INLINE_LOC_PATH_SEGMENTS,
         _ -> scan(loc, 0u64)
     }
 
@@ -686,12 +686,12 @@ public machine first_referent_crossing(
         loc: LocPath,
         index: u64
     ) -> u64
-        requires loc.len <= MAX_PATH
+        requires loc.len <= INLINE_LOC_PATH_SEGMENTS
         requires index <= loc.len
         terminates by loc.len - index
     {
         let outcome: u64 = match index < loc.len {
-            false -> MAX_PATH,
+            false -> INLINE_LOC_PATH_SEGMENTS,
             true ->
                 match seg_at(loc, index).kind == SEG_REFERENT {
                     true -> index,
@@ -711,7 +711,7 @@ public machine rewrites_only_own_carrier(
     written: LocPath
 ) -> bool8 {
     let crossing: u64 = first_referent_crossing(referent);
-    let outcome: bool8 = match crossing >= MAX_PATH {
+    let outcome: bool8 = match crossing >= INLINE_LOC_PATH_SEGMENTS {
         true -> false,
         _ -> destination.len <= crossing && written.len <= crossing && loc_contains(destination, referent) && loc_contains(written, referent)
     };
@@ -737,7 +737,7 @@ public machine dep_transported(
                 _ -> dep
             },
         _ ->
-            match tr.ok && first_referent_crossing(dep.loc) < MAX_PATH {
+            match tr.ok && first_referent_crossing(dep.loc) < INLINE_LOC_PATH_SEGMENTS {
                 true -> DepItem { kind: DEP_REFERENT, loc: tr.loc, is_private: dep.is_private },
                 _ -> dep
             }

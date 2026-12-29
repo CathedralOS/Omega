@@ -243,7 +243,7 @@ machine ad_release(
     |dynamic_buffer|::release::<|abstract_operation_program|::AdmittedOpInput>(move ad_ops);
 }
 
-const MAX_ADMITTED_SLICE_LEN: u64 = 4294967295u64;
+const ADMITTED_SLICE_U32_LIMIT: u64 = 4294967295u64;
 
 data StackBufferCaps [copy] {
     types: u64;
@@ -257,14 +257,14 @@ machine clamp_stack_cap(
     minimum: u64,
     scaled: u64
 ) -> u64
-    ensures result <= MAX_ADMITTED_SLICE_LEN
+    ensures result <= ADMITTED_SLICE_U32_LIMIT
 {
     let raw: u64 = match scaled > minimum {
         true -> scaled,
         false -> minimum
     };
-    transition raw > MAX_ADMITTED_SLICE_LEN {
-        true -> MAX_ADMITTED_SLICE_LEN,
+    transition raw > ADMITTED_SLICE_U32_LIMIT {
+        true -> ADMITTED_SLICE_U32_LIMIT,
         false -> raw
     }
 }
@@ -886,9 +886,9 @@ machine inspect_with_bufs_with_dyn(
         |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } -> |wasm|::WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE,
         |scalar_inspection|::InspectionStatus::UnsupportedShape -> |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
         |scalar_inspection|::InspectionStatus::Program -> {
-            match !(admitted_operations.length <= MAX_ADMITTED_SLICE_LEN && admitted_blocks.length <= MAX_ADMITTED_SLICE_LEN && admitted_functions.length <= MAX_ADMITTED_SLICE_LEN
-                    && admitted_arguments.length <= MAX_ADMITTED_SLICE_LEN && admitted_bindings.length <= MAX_ADMITTED_SLICE_LEN && admitted_evidence_index.length <= MAX_ADMITTED_SLICE_LEN
-                    && admitted_evidence_rows.length <= MAX_ADMITTED_SLICE_LEN) {
+            match !(admitted_operations.length <= ADMITTED_SLICE_U32_LIMIT && admitted_blocks.length <= ADMITTED_SLICE_U32_LIMIT && admitted_functions.length <= ADMITTED_SLICE_U32_LIMIT
+                    && admitted_arguments.length <= ADMITTED_SLICE_U32_LIMIT && admitted_bindings.length <= ADMITTED_SLICE_U32_LIMIT && admitted_evidence_index.length <= ADMITTED_SLICE_U32_LIMIT
+                    && admitted_evidence_rows.length <= ADMITTED_SLICE_U32_LIMIT) {
                 true -> |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT,
                 false -> {
                     mutable imports: |publication|::ExternalImportTable;

@@ -95,7 +95,7 @@ public data RecordFieldTestBufs<'storage>
     ad_arg_vals: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     lf_zext: [u8; |places|::LOCAL_ZERO_EXT_CAPACITY];
-    lf_fields: [|places|::FieldBytes; |places|::MAX_RECORD_FIELDS];
+    lf_fields: [|places|::FieldBytes; |places|::LOCAL_RECORD_FIELDS_CAPACITY];
     lf_homes: [|places|::RecordHome; |places|::LOCAL_HOMES_CAPACITY];
     lf_arrays: [|places|::ArrayHome; |places|::LOCAL_HOMES_CAPACITY];
     image_output: [u8; 131072];
@@ -389,7 +389,7 @@ public machine test_array_result_forwards_the_returned_registers_in_element_orde
     // this call follows a control-flow join.
     mutable escaped: |places|::LocalFields;
     mutable esc_zext: [u8; |places|::LOCAL_ZERO_EXT_CAPACITY];
-    mutable esc_fields: [|places|::FieldBytes; |places|::MAX_RECORD_FIELDS];
+    mutable esc_fields: [|places|::FieldBytes; |places|::LOCAL_RECORD_FIELDS_CAPACITY];
     mutable esc_homes: [|places|::RecordHome; |places|::LOCAL_HOMES_CAPACITY];
     mutable esc_arrays: [|places|::ArrayHome; |places|::LOCAL_HOMES_CAPACITY];
     escaped.layout = locals.layout;
@@ -3487,7 +3487,6 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
         operation: |scalar_body|::ScalarOperation
     ) -> bool8
         requires zext.length == |places|::LOCAL_ZERO_EXT_CAPACITY
-            && fields_buffer.length == |places|::MAX_RECORD_FIELDS
             && homes_buffer.length == |places|::LOCAL_HOMES_CAPACITY
             && arrays_buffer.length == |places|::LOCAL_HOMES_CAPACITY
             && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
