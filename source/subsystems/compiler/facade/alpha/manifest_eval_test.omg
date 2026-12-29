@@ -1,0 +1,871 @@
+use manifest_eval.omg as eval;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait ManifestEvalTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool8
+    reaches none
+{
+    transition left.length != right.length {
+        true -> false,
+        false -> compare_loop(left, right, 0u64)
+    }
+
+    machine compare_loop(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index
+        reaches none
+    {
+        transition {
+            index == left.length -> true,
+            left[index] != right[index] -> false,
+            _ -> compare_loop(left, right, index + 1u64)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Test fixture builder backed by DynamicBuffer (zero fixed capacity limits)
+// ---------------------------------------------------------------------------
+
+data FixtureBuilder [linear] {
+    arena: |dynamic_buffer|::DynamicBuffer<u8>;
+    files: |dynamic_buffer|::DynamicBuffer<|eval|::ManifestFile>;
+    product_edges: |dynamic_buffer|::DynamicBuffer<|eval|::ManifestEdge>;
+    build_edges: |dynamic_buffer|::DynamicBuffer<|eval|::ManifestEdge>;
+    owners: |dynamic_buffer|::DynamicBuffer<|eval|::ManifestOwner>;
+    activation_order: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+machine fixture_create(
+) -> FixtureBuilder
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let built: FixtureBuilder = match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as arena } ->
+            match |dynamic_buffer|::allocate::<|eval|::ManifestFile>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move arena);
+                    crash Trap;
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as files } ->
+                    match |dynamic_buffer|::allocate::<|eval|::ManifestEdge>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|eval|::ManifestFile>(move files);
+                            |dynamic_buffer|::release::<u8>(move arena);
+                            crash Trap;
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as product_edges } ->
+                            match |dynamic_buffer|::allocate::<|eval|::ManifestEdge>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|eval|::ManifestEdge>(move product_edges);
+                                    |dynamic_buffer|::release::<|eval|::ManifestFile>(move files);
+                                    |dynamic_buffer|::release::<u8>(move arena);
+                                    crash Trap;
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as build_edges } ->
+                                    match |dynamic_buffer|::allocate::<|eval|::ManifestOwner>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|eval|::ManifestEdge>(move build_edges);
+                                            |dynamic_buffer|::release::<|eval|::ManifestEdge>(move product_edges);
+                                            |dynamic_buffer|::release::<|eval|::ManifestFile>(move files);
+                                            |dynamic_buffer|::release::<u8>(move arena);
+                                            crash Trap;
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as owners } ->
+                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<|eval|::ManifestOwner>(move owners);
+                                                    |dynamic_buffer|::release::<|eval|::ManifestEdge>(move build_edges);
+                                                    |dynamic_buffer|::release::<|eval|::ManifestEdge>(move product_edges);
+                                                    |dynamic_buffer|::release::<|eval|::ManifestFile>(move files);
+                                                    |dynamic_buffer|::release::<u8>(move arena);
+                                                    crash Trap;
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as activation_order } ->
+                                                    FixtureBuilder {
+                                                        arena: move arena,
+                                                        files: move files,
+                                                        product_edges: move product_edges,
+                                                        build_edges: move build_edges,
+                                                        owners: move owners,
+                                                        activation_order: move activation_order
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move built
+}
+
+machine fixture_release(
+    fixture: FixtureBuilder
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        arena,
+        files,
+        product_edges,
+        build_edges,
+        owners,
+        activation_order
+    } = move fixture;
+    |dynamic_buffer|::release::<u32>(move activation_order);
+    |dynamic_buffer|::release::<|eval|::ManifestOwner>(move owners);
+    |dynamic_buffer|::release::<|eval|::ManifestEdge>(move build_edges);
+    |dynamic_buffer|::release::<|eval|::ManifestEdge>(move product_edges);
+    |dynamic_buffer|::release::<|eval|::ManifestFile>(move files);
+    |dynamic_buffer|::release::<u8>(move arena);
+}
+
+machine fixture_append_bytes(
+    fixture: @mutable FixtureBuilder,
+    bytes: @[u8]
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let start_offset: u64 = |dynamic_buffer|::len::<u8>(@fixture.arena);
+    require_true(|dynamic_buffer|::extend_bytes_in_place(@mutable fixture.arena, bytes));
+    start_offset
+}
+
+machine fixture_add_file(
+    fixture: @mutable FixtureBuilder,
+    package_index: u32,
+    path: @[u8],
+    source: @[u8]
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let path_start: u64 = fixture_append_bytes(fixture, path);
+    let source_start: u64 = fixture_append_bytes(fixture, source);
+    let file_index: u64 = |dynamic_buffer|::len::<|eval|::ManifestFile>(@fixture.files);
+    let record: |eval|::ManifestFile = |eval|::ManifestFile {
+        package_index: package_index,
+        path_start: path_start,
+        path_len: path.length,
+        source_start: source_start,
+        source_len: source.length
+    };
+    require_true(|dynamic_buffer|::push_in_place::<|eval|::ManifestFile>(@mutable fixture.files, record));
+    file_index
+}
+
+machine fixture_add_product_edge(
+    fixture: @mutable FixtureBuilder,
+    requester_package: u32,
+    alias: @[u8],
+    target_package: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let alias_start: u64 = fixture_append_bytes(fixture, alias);
+    let edge: |eval|::ManifestEdge = |eval|::ManifestEdge {
+        requester_package: requester_package,
+        alias_start: alias_start,
+        alias_len: alias.length,
+        target_package: target_package
+    };
+    require_true(|dynamic_buffer|::push_in_place::<|eval|::ManifestEdge>(@mutable fixture.product_edges, edge));
+}
+
+machine fixture_add_build_edge(
+    fixture: @mutable FixtureBuilder,
+    requester_package: u32,
+    alias: @[u8],
+    target_package: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let alias_start: u64 = fixture_append_bytes(fixture, alias);
+    let edge: |eval|::ManifestEdge = |eval|::ManifestEdge {
+        requester_package: requester_package,
+        alias_start: alias_start,
+        alias_len: alias.length,
+        target_package: target_package
+    };
+    require_true(|dynamic_buffer|::push_in_place::<|eval|::ManifestEdge>(@mutable fixture.build_edges, edge));
+}
+
+machine fixture_add_owner(
+    fixture: @mutable FixtureBuilder,
+    package_index: u32,
+    has_build_file: bool8,
+    build_file_index: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let owner: |eval|::ManifestOwner = |eval|::ManifestOwner {
+        package_index: package_index,
+        has_build_file: has_build_file,
+        build_file_index: build_file_index
+    };
+    require_true(|dynamic_buffer|::push_in_place::<|eval|::ManifestOwner>(@mutable fixture.owners, owner));
+    require_true(|dynamic_buffer|::push_in_place::<u32>(@mutable fixture.activation_order, package_index));
+}
+
+machine create_plan_or_trap(
+) -> |eval|::LeanManifestPlan
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let created: |eval|::LeanManifestPlan = match |eval|::lean_manifest_plan_create() {
+        |eval|::LeanManifestPlanCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |eval|::LeanManifestPlanCreateOutcome::Ok { plan } -> move plan
+    };
+    move created
+}
+
+machine eval_fixture(
+    fixture: @FixtureBuilder,
+    root_package: u32,
+    product_kind: u32,
+    target_profile: u8,
+    plan: @mutable |eval|::LeanManifestPlan
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |eval|::evaluate_manifests(
+        |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
+        |dynamic_buffer|::as_slice::<|eval|::ManifestFile>(@fixture.files),
+        |dynamic_buffer|::as_slice::<|eval|::ManifestEdge>(@fixture.product_edges),
+        |dynamic_buffer|::as_slice::<|eval|::ManifestEdge>(@fixture.build_edges),
+        |dynamic_buffer|::as_slice::<|eval|::ManifestOwner>(@fixture.owners),
+        |dynamic_buffer|::as_slice::<u32>(@fixture.activation_order),
+        root_package,
+        product_kind,
+        target_profile,
+        plan
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 1. Target profile vocabulary
+// ---------------------------------------------------------------------------
+
+public machine test_target_profile_vocabulary()
+    satisfies ManifestEvalTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_true(|eval|::profile_from_target_name("linux_arm64") == |eval|::PROFILE_LINUX_ARM64);
+    require_true(|eval|::profile_from_target_name("linux_x86_64") == |eval|::PROFILE_LINUX_X64);
+    require_true(|eval|::profile_from_target_name("macos_arm64") == |eval|::PROFILE_MACOS_ARM64);
+    require_true(|eval|::profile_from_target_name("windows_x86_64") == |eval|::PROFILE_WINDOWS_X64);
+    require_true(|eval|::profile_from_target_name("uefi_x86_64") == |eval|::PROFILE_UEFI_X64);
+    require_true(|eval|::profile_from_target_name("cross_platform_cli") == |eval|::PROFILE_CROSS_PLATFORM_CLI);
+    require_true(|eval|::profile_from_target_name("local_unchecked") == |eval|::PROFILE_LOCAL_UNCHECKED);
+    require_true(|eval|::profile_from_target_name("alpha_bootstrap") == |eval|::PROFILE_ALPHA_BOOTSTRAP);
+    require_true(|eval|::profile_from_target_name("macos_x86_64") == |eval|::PROFILE_MACOS_X64);
+    require_true(|eval|::profile_from_target_name("windows_arm64") == |eval|::PROFILE_WINDOWS_ARM64);
+    require_true(|eval|::profile_from_target_name("wasm32_wasi") == |eval|::PROFILE_WASM32_WASI);
+    require_true(|eval|::profile_from_target_name("wasm32_freestanding") == |eval|::PROFILE_WASM32_FREESTANDING);
+    require_true(|eval|::profile_from_target_name("wasm32_wasi_p2") == |eval|::PROFILE_WASM32_WASI_P2);
+    require_true(|eval|::profile_from_target_name("wasm64_wasi") == |eval|::PROFILE_WASM64_WASI);
+    require_true(|eval|::profile_from_target_name("wasm64_freestanding") == |eval|::PROFILE_WASM64_FREESTANDING);
+    require_true(|eval|::profile_from_target_name("linux_riscv64") == |eval|::PROFILE_LINUX_RISCV64);
+    require_true(|eval|::profile_from_target_name("ios_arm64") == |eval|::PROFILE_IOS_ARM64);
+    require_true(|eval|::profile_from_target_name("ios_arm64_simulator") == |eval|::PROFILE_IOS_ARM64_SIMULATOR);
+    require_true(|eval|::profile_from_target_name("unknown_target") == |eval|::PROFILE_NONE);
+    require_true(|eval|::profile_from_target_name("") == |eval|::PROFILE_NONE);
+}
+
+// ---------------------------------------------------------------------------
+// 2. Positive & negative BUILD_DEFAULT root (`main.omg`)
+// ---------------------------------------------------------------------------
+
+public machine test_build_default_root_and_missing_main()
+    satisfies ManifestEvalTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Positive: non-root default package is a no-op; root default package resolves `main.omg` -> `main`.
+    mutable fixture: FixtureBuilder = fixture_create();
+    _ = fixture_add_file(@mutable fixture, 0u32, "helper.omg", "public machine helper() {}");
+    let main_file_index: u64 = fixture_add_file(@mutable fixture, 1u32, "main.omg", "public machine main() {}");
+    fixture_add_owner(@mutable fixture, 0u32, false, 0u64);
+    fixture_add_owner(@mutable fixture, 1u32, false, 0u64);
+
+    mutable plan: |eval|::LeanManifestPlan = create_plan_or_trap();
+    let status: u8 = eval_fixture(@fixture, 1u32, 2u32, |eval|::PROFILE_LINUX_X64, @mutable plan);
+    require_true(status == |eval|::MANIFEST_OK);
+    require_true(plan.target_profile == |eval|::PROFILE_LINUX_X64);
+    require_true(plan.product_kind == 2u32);
+    require_true(plan.has_entry);
+    require_true(plan.entry_file_index == main_file_index);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, plan.entry_machine_name), "main"));
+    require_true(plan.provider_count == 0u64);
+    require_true(plan.native_count == 0u64);
+    require_true(plan.enabled_unsafe_atoms == 0u8);
+    fixture_release(move fixture);
+
+    // Negative twin: default root package without `main.omg` fails closed with `MANIFEST_ERR_MISSING_ENTRY`.
+    mutable missing_fixture: FixtureBuilder = fixture_create();
+    _ = fixture_add_file(@mutable missing_fixture, 0u32, "other.omg", "public machine other() {}");
+    fixture_add_owner(@mutable missing_fixture, 0u32, false, 0u64);
+    let missing_status: u8 = eval_fixture(@missing_fixture, 0u32, 2u32, |eval|::PROFILE_LINUX_X64, @mutable plan);
+    require_true(missing_status == |eval|::MANIFEST_ERR_MISSING_ENTRY);
+    require_true(!plan.has_entry);
+
+    fixture_release(move missing_fixture);
+    |eval|::lean_manifest_plan_release(move plan);
+}
+
+// ---------------------------------------------------------------------------
+// 3. Positive InterpretedBuild chain (`build.omg` -> `product.omg`)
+// ---------------------------------------------------------------------------
+
+public machine test_interpreted_build_chain_and_entry_selection()
+    satisfies ManifestEvalTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable fixture: FixtureBuilder = fixture_create();
+
+    let build_src: @[u8] = "use {omega}/build/dependency.omg;\nuse {system}/virtual_memory/virtual_memory.omg;\n\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::InterpretedBuild { entry: \"product.omg\" };\n    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];\n    let empty_allowed: [BoundaryServiceReference; 0] = [];\n    let sys_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: \"system\" });\n    let reg: DependencyRegistration = |dependency|::add(builder, sys_dep, @allowed[..]);\n    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../subsystems/compiler\" }));\n    _ = Optimizations::enable(@mutable builder.optimizations, Optimization::Inline);\n    _ = Optimizations::disable(@mutable builder.optimizations, Optimization::TailCall);\n}\n";
+
+    let product_src: @[u8] = "use main.omg as app;\nuse alpha_main.omg;\nuse cli_test.omg as cli_tests;\n\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"omega\" };\n    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);\n    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);\n    Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);\n    Build::bind(builder, alpha_bootstrap::ProgramEntry, |alpha_main|::entry_start);\n    let tests: TestGroup = builder.tests.group::<|cli_tests|::CliTests::run>();\n    tests.inputs.private_filesystem = true;\n    TestGroup::tag(tests, \"smoke\");\n    TestGroup::engine(tests, TestEngine::Native);\n}\n";
+
+    let build_idx: u64 = fixture_add_file(@mutable fixture, 0u32, "build.omg", build_src);
+    _ = fixture_add_file(@mutable fixture, 0u32, "product.omg", product_src);
+    let main_idx: u64 = fixture_add_file(@mutable fixture, 0u32, "main.omg", "public machine entry_start() {}");
+    let alpha_main_idx: u64 = fixture_add_file(@mutable fixture, 0u32, "alpha_main.omg", "public machine entry_start() {}");
+    _ = fixture_add_file(@mutable fixture, 0u32, "cli_test.omg", "public trait CliTests { machine run(); }");
+    _ = fixture_add_file(@mutable fixture, 1u32, "build/dependency.omg", "");
+    _ = fixture_add_file(@mutable fixture, 2u32, "virtual_memory/virtual_memory.omg", "");
+
+    fixture_add_build_edge(@mutable fixture, 0u32, "omega", 1u32);
+    fixture_add_build_edge(@mutable fixture, 0u32, "system", 2u32);
+    fixture_add_owner(@mutable fixture, 0u32, true, build_idx);
+
+    mutable plan: |eval|::LeanManifestPlan = create_plan_or_trap();
+
+    // Linux x86_64 -> main.omg::entry_start
+    require_true(eval_fixture(@fixture, 0u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_OK);
+    require_true(plan.has_entry && plan.entry_file_index == main_idx);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, plan.entry_machine_name), "entry_start"));
+
+    // Windows x86_64 -> main.omg::entry_start
+    require_true(eval_fixture(@fixture, 0u32, 1u32, |eval|::PROFILE_WINDOWS_X64, @mutable plan) == |eval|::MANIFEST_OK);
+    require_true(plan.has_entry && plan.entry_file_index == main_idx);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, plan.entry_machine_name), "entry_start"));
+
+    // macOS arm64 -> main.omg::entry_start
+    require_true(eval_fixture(@fixture, 0u32, 1u32, |eval|::PROFILE_MACOS_ARM64, @mutable plan) == |eval|::MANIFEST_OK);
+    require_true(plan.has_entry && plan.entry_file_index == main_idx);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, plan.entry_machine_name), "entry_start"));
+
+    // alpha_bootstrap -> alpha_main.omg::entry_start
+    require_true(eval_fixture(@fixture, 0u32, 1u32, |eval|::PROFILE_ALPHA_BOOTSTRAP, @mutable plan) == |eval|::MANIFEST_OK);
+    require_true(plan.has_entry && plan.entry_file_index == alpha_main_idx);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, plan.entry_machine_name), "entry_start"));
+
+    // Negative twin: unbound target `linux_arm64` fails closed with `MANIFEST_ERR_MISSING_ENTRY`.
+    require_true(eval_fixture(@fixture, 0u32, 1u32, |eval|::PROFILE_LINUX_ARM64, @mutable plan) == |eval|::MANIFEST_ERR_MISSING_ENTRY);
+    require_true(!plan.has_entry);
+
+    fixture_release(move fixture);
+    |eval|::lean_manifest_plan_release(move plan);
+}
+
+// ---------------------------------------------------------------------------
+// 4. Positive Build::select_provider (plain, 6-arg generic, target filter,
+//    and 3-arg TestGroup ignore)
+// ---------------------------------------------------------------------------
+
+public machine test_select_provider_plain_generic_and_test_group_ignore()
+    satisfies ManifestEvalTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable fixture: FixtureBuilder = fixture_create();
+
+    let lib_build_src: @[u8] = "use console.omg;\nuse posix_console.omg;\nuse win_console.omg;\nuse mock_console.omg;\nuse virtual_memory/virtual_memory.omg;\nuse virtual_memory/platforms/linux/backing.omg as linux_vm;\nuse {omega}/language/core/memory/region.omg;\nuse console_test.omg as tests;\n\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"system\" };\n    Build::select_provider::<|console|::ConsoleIo, |posix_console|::PosixConsoleIo>(builder, linux_x86_64);\n    Build::select_provider::<|console|::ConsoleIo, |win_console|::WinConsoleIo>(builder, windows_x86_64);\n    Build::select_provider::<|virtual_memory|::BackingAcquisition<|virtual_memory|::OsPageBackingRole, |region|::ActiveVirtual, |virtual_memory|::OsPageGrantHost, |virtual_memory|::PageGrantRequest, |virtual_memory|::OsPageUnit, i32>, |linux_vm|::LinuxOsPageBacking>(builder, linux_x86_64);\n    let test_group: TestGroup = builder.tests.group::<|tests|::ConsoleTests::run>();\n    Build::select_provider::<|console|::ConsoleIo, |mock_console|::MockConsoleIo>(builder, linux_x86_64, test_group);\n}\n";
+
+    let app_build_src: @[u8] = "use main.omg;\n\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"app\" };\n    Build::bind(builder, linux_x86_64::ProgramEntry, |main|::start);\n    Build::bind(builder, windows_x86_64::ProgramEntry, |main|::start);\n}\n";
+
+    let lib_build_idx: u64 = fixture_add_file(@mutable fixture, 0u32, "build.omg", lib_build_src);
+    let console_idx: u64 = fixture_add_file(@mutable fixture, 0u32, "console.omg", "");
+    let posix_idx: u64 = fixture_add_file(@mutable fixture, 0u32, "posix_console.omg", "");
+    let win_idx: u64 = fixture_add_file(@mutable fixture, 0u32, "win_console.omg", "");
+    _ = fixture_add_file(@mutable fixture, 0u32, "mock_console.omg", "");
+    let vm_idx: u64 = fixture_add_file(@mutable fixture, 0u32, "virtual_memory/virtual_memory.omg", "");
+    let linux_vm_idx: u64 = fixture_add_file(@mutable fixture, 0u32, "virtual_memory/platforms/linux/backing.omg", "");
+    _ = fixture_add_file(@mutable fixture, 0u32, "console_test.omg", "");
+    let region_idx: u64 = fixture_add_file(@mutable fixture, 2u32, "language/core/memory/region.omg", "");
+
+    let app_build_idx: u64 = fixture_add_file(@mutable fixture, 1u32, "build.omg", app_build_src);
+    let app_main_idx: u64 = fixture_add_file(@mutable fixture, 1u32, "main.omg", "");
+
+    fixture_add_product_edge(@mutable fixture, 0u32, "omega", 2u32);
+    fixture_add_owner(@mutable fixture, 0u32, true, lib_build_idx);
+    fixture_add_owner(@mutable fixture, 1u32, true, app_build_idx);
+
+    mutable plan: |eval|::LeanManifestPlan = create_plan_or_trap();
+
+    // Linux x86_64: plain ConsoleIo + 6-arg generic BackingAcquisition (3-arg TestGroup MockConsoleIo MUST be ignored).
+    require_true(eval_fixture(@fixture, 1u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_OK);
+    require_true(plan.entry_file_index == app_main_idx);
+    require_true(plan.provider_count == 2u64);
+    require_true(plan.type_arg_count == 6u64);
+
+    let providers: @[|eval|::ManifestProviderSelection] = |eval|::plan_providers_slice(@plan);
+    let type_args: @[|eval|::ManifestTypeArg] = |eval|::plan_type_args_slice(@plan);
+    require_true(providers.length == 2u64 && type_args.length == 6u64);
+
+    let first_provider: |eval|::ManifestProviderSelection = providers[0u64];
+    require_true(first_provider.owner_package == 0u32);
+    require_true((first_provider.subject_file_index as u64) == console_idx);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, first_provider.subject_trait_name), "ConsoleIo"));
+    require_true(first_provider.subject_arg_count == 0u32);
+    require_true((first_provider.provider_file_index as u64) == posix_idx);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, first_provider.provider_name), "PosixConsoleIo"));
+
+    let generic_provider: |eval|::ManifestProviderSelection = providers[1u64];
+    require_true(generic_provider.owner_package == 0u32);
+    require_true((generic_provider.subject_file_index as u64) == vm_idx);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, generic_provider.subject_trait_name), "BackingAcquisition"));
+    require_true(generic_provider.subject_arg_start == 0u32);
+    require_true(generic_provider.subject_arg_count == 6u32);
+    require_true((generic_provider.provider_file_index as u64) == linux_vm_idx);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, generic_provider.provider_name), "LinuxOsPageBacking"));
+
+    require_true(!type_args[0u64].is_primitive && (type_args[0u64].file_index as u64) == vm_idx);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, type_args[0u64].type_name), "OsPageBackingRole"));
+    require_true(!type_args[1u64].is_primitive && (type_args[1u64].file_index as u64) == region_idx);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, type_args[1u64].type_name), "ActiveVirtual"));
+    require_true(!type_args[2u64].is_primitive && (type_args[2u64].file_index as u64) == vm_idx);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, type_args[2u64].type_name), "OsPageGrantHost"));
+    require_true(!type_args[3u64].is_primitive && (type_args[3u64].file_index as u64) == vm_idx);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, type_args[3u64].type_name), "PageGrantRequest"));
+    require_true(!type_args[4u64].is_primitive && (type_args[4u64].file_index as u64) == vm_idx);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, type_args[4u64].type_name), "OsPageUnit"));
+    require_true(type_args[5u64].is_primitive && type_args[5u64].file_index == 0u32);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, type_args[5u64].type_name), "i32"));
+
+    // Windows x86_64: only WinConsoleIo applies.
+    require_true(eval_fixture(@fixture, 1u32, 1u32, |eval|::PROFILE_WINDOWS_X64, @mutable plan) == |eval|::MANIFEST_OK);
+    require_true(plan.provider_count == 1u64 && plan.type_arg_count == 0u64);
+    let win_providers: @[|eval|::ManifestProviderSelection] = |eval|::plan_providers_slice(@plan);
+    require_true(win_providers.length == 1u64);
+    require_true((win_providers[0u64].provider_file_index as u64) == win_idx);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, win_providers[0u64].provider_name), "WinConsoleIo"));
+
+    fixture_release(move fixture);
+    |eval|::lean_manifest_plan_release(move plan);
+}
+
+// ---------------------------------------------------------------------------
+// 5. Positive Build::bind_native (direct, generic callbacks, 2-level helpers,
+//    configure helpers, same-file configure_bootstrap, UEFI FunctionField,
+//    and Build::enable_unsafe bitmask)
+// ---------------------------------------------------------------------------
+
+public machine test_bind_native_direct_callbacks_helpers_configure_and_unsafe()
+    satisfies ManifestEvalTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable fixture: FixtureBuilder = fixture_create();
+
+    let build_bindings_src: @[u8] = "use {omega}/build/native_bindings.omg as native;\n\nmachine elf_versioned<const ObjectLength: u64, const SymbolLength: u64, const VersionLength: u64>(object_name: [u8; ObjectLength], symbol_name: [u8; SymbolLength], version_name: [u8; VersionLength]) -> |native|::ForeignBinding<ObjectLength, SymbolLength, VersionLength> {\n    |native|::ForeignBinding::DllImport {\n        import: |native|::DllImport::ElfVersioned {\n            object: object_name,\n            symbol: symbol_name,\n            version: version_name\n        }\n    }\n}\n\nmachine libc_symbol<const SymbolLength: u64, const VersionLength: u64>(symbol_name: [u8; SymbolLength], version_name: [u8; VersionLength]) -> |native|::ForeignBinding<9, SymbolLength, VersionLength> {\n    elf_versioned::<9, SymbolLength, VersionLength>(\"libc.so.6\", symbol_name, version_name)\n}\n\nmachine macho_symbol<const InstallNameLength: u64, const SymbolLength: u64>(install_name: [u8; InstallNameLength], symbol_name: [u8; SymbolLength]) -> |native|::ForeignBinding<InstallNameLength, SymbolLength, 0> {\n    |native|::ForeignBinding::DllImport {\n        import: |native|::DllImport::MachODylibSymbol {\n            install_name: install_name,\n            symbol: symbol_name\n        }\n    }\n}\n\nmachine pe_export<const LibraryLength: u64, const ExportLength: u64>(library_name: [u8; LibraryLength], export_name: [u8; ExportLength]) -> |native|::ForeignBinding<LibraryLength, ExportLength, 0> {\n    |native|::ForeignBinding::DllImport {\n        import: |native|::DllImport::PeByName {\n            library: library_name,\n            export: export_name\n        }\n    }\n}\n\nmachine kernel32_export<const ExportLength: u64>(export_name: [u8; ExportLength]) -> |native|::ForeignBinding<12, ExportLength, 0> {\n    pe_export::<12, ExportLength>(\"kernel32.dll\", export_name)\n}\n";
+
+    let linux_bindings_src: @[u8] = "use {omega}/build/native_bindings.omg as native;\nuse build_bindings.omg as bind;\nuse thread/io.omg as thread_io;\nuse thread/worker.omg as thread_impl;\n\npublic machine configure(builder: @mutable BuildPlan) {\n    Build::bind_native::<|thread_io|::LinuxThreadIo::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1u64 });\n    Build::bind_native::<|thread_io|::LinuxThreadIo::pthread_create<|thread_impl|::WorkerA::run>>(builder, linux_x86_64, |bind|::libc_symbol::<14, 10>(\"pthread_create\", \"GLIBC_2.34\"));\n    Build::bind_native::<|thread_io|::LinuxThreadIo::pthread_create<|thread_impl|::WorkerB::run>>(builder, linux_x86_64, |bind|::libc_symbol::<14, 10>(\"pthread_create\", \"GLIBC_2.34\"));\n    Build::bind_native::<|thread_io|::WinThreadIo::create_thread>(builder, windows_x86_64, |bind|::kernel32_export::<12>(\"CreateThread\"));\n    Build::bind_native::<|thread_io|::WinThreadIo::exit_process>(builder, windows_x86_64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: \"kernel32.dll\", export: \"ExitProcess\" } });\n    Build::bind_native::<|thread_io|::WinThreadIo::wsa_startup>(builder, windows_x86_64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByOrdinal { library: \"ws2_32.dll\", ordinal: 115u16 } });\n    Build::bind_native::<|thread_io|::WasmIo::fd_write>(builder, wasm32_wasi, |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: \"wasi_snapshot_preview1\", name: \"fd_write\" } });\n}\n";
+
+    let desktop_bindings_src: @[u8] = "use {omega}/build/native_bindings.omg as native;\nuse build_bindings.omg as bind;\nuse window/io.omg as window_io;\n\nmachine core_graphics<const SymbolLength: u64>(symbol_name: [u8; SymbolLength]) -> |native|::ForeignBinding<65, SymbolLength, 0> {\n    |bind|::macho_symbol::<65, SymbolLength>(\"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics\", symbol_name)\n}\n\npublic machine configure(builder: @mutable BuildPlan) {\n    Build::bind_native::<|window_io|::MacDisplay::main_display_id>(builder, macos_arm64, core_graphics::<16>(\"_CGMainDisplayID\"));\n    Build::bind_native::<|window_io|::MacDisplay::direct_symbol>(builder, macos_arm64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: \"/usr/lib/libSystem.B.dylib\", symbol: \"_write\" } });\n}\n";
+
+    let uefi_bindings_src: @[u8] = "use {omega}/build/native_bindings.omg as native;\nuse firmware/io.omg as uefi_io;\n\npublic machine configure<'selection>(builder: @mutable BuildPlan) {\n    let allocate_pages: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding { owner: \"boot_services\", field: \"allocate_pages\" };\n    Build::bind_native::<|uefi_io|::UefiBoot::allocate_pages>(builder, uefi_x86_64, allocate_pages);\n}\n";
+
+    let system_build_src: @[u8] = "use {omega}/build/native_bindings.omg as native;\nuse {omega}/language/core/unsafe/authority.omg as unsafe;\nuse {omega}/language/core/unsafe/authority.omg as authority;\nuse thread/platforms/linux/bindings.omg as linux_thread;\nuse window/desktop_bindings.omg as desktop;\nuse firmware/platforms/uefi/bindings.omg as uefi;\nuse thread/io.omg as thread_io;\n\nmachine configure_bootstrap(builder: @mutable BuildPlan) {\n    Build::bind_native::<|thread_io|::AlphaBootIo::write_all>(builder, alpha_bootstrap, |native|::ForeignBinding::Syscall { number: 42u64 });\n}\n\nmachine build<'selection>(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"system\" };\n    Build::enable_unsafe::<|unsafe|::RawMemoryRead>(builder);\n    Build::enable_unsafe::<|unsafe|::RawMemoryWrite>(builder);\n    Build::enable_unsafe::<|authority|::BorrowMutabilityUpgrade>(builder);\n    Build::enable_unsafe::<|authority|::ForeignCodeExecution>(builder);\n    |linux_thread|::configure(builder);\n    |desktop|::configure(builder);\n    |uefi|::configure(builder);\n    configure_bootstrap(builder);\n}\n";
+
+    let app_build_src: @[u8] = "use main.omg;\n\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"app\" };\n    Build::bind(builder, linux_x86_64::ProgramEntry, |main|::start);\n    Build::bind(builder, windows_x86_64::ProgramEntry, |main|::start);\n    Build::bind(builder, macos_arm64::ProgramEntry, |main|::start);\n    Build::bind(builder, wasm32_wasi::ProgramEntry, |main|::start);\n    Build::bind(builder, uefi_x86_64::ProgramEntry, |main|::start);\n    Build::bind(builder, alpha_bootstrap::ProgramEntry, |main|::start);\n}\n";
+
+    let sys_build_idx: u64 = fixture_add_file(@mutable fixture, 0u32, "build.omg", system_build_src);
+    _ = fixture_add_file(@mutable fixture, 0u32, "build_bindings.omg", build_bindings_src);
+    _ = fixture_add_file(@mutable fixture, 0u32, "thread/platforms/linux/bindings.omg", linux_bindings_src);
+    _ = fixture_add_file(@mutable fixture, 0u32, "window/desktop_bindings.omg", desktop_bindings_src);
+    _ = fixture_add_file(@mutable fixture, 0u32, "firmware/platforms/uefi/bindings.omg", uefi_bindings_src);
+    let thread_io_idx: u64 = fixture_add_file(@mutable fixture, 0u32, "thread/io.omg", "");
+    _ = fixture_add_file(@mutable fixture, 0u32, "thread/worker.omg", "");
+    let window_io_idx: u64 = fixture_add_file(@mutable fixture, 0u32, "window/io.omg", "");
+    let uefi_io_idx: u64 = fixture_add_file(@mutable fixture, 0u32, "firmware/io.omg", "");
+
+    let app_build_idx: u64 = fixture_add_file(@mutable fixture, 1u32, "build.omg", app_build_src);
+    _ = fixture_add_file(@mutable fixture, 1u32, "main.omg", "");
+
+    _ = fixture_add_file(@mutable fixture, 2u32, "build/native_bindings.omg", "");
+    _ = fixture_add_file(@mutable fixture, 2u32, "language/core/unsafe/authority.omg", "");
+
+    fixture_add_build_edge(@mutable fixture, 0u32, "omega", 2u32);
+    fixture_add_owner(@mutable fixture, 0u32, true, sys_build_idx);
+    fixture_add_owner(@mutable fixture, 1u32, true, app_build_idx);
+
+    mutable plan: |eval|::LeanManifestPlan = create_plan_or_trap();
+
+    // 1. Linux x86_64: Syscall(1) + deduped ElfVersioned (`libc.so.6`, `pthread_create`, `GLIBC_2.34`) + all 4 unsafe bits (15).
+    require_true(eval_fixture(@fixture, 1u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_OK);
+    require_true(plan.enabled_unsafe_atoms == 15u8);
+    require_true(plan.native_count == 2u64);
+    let linux_natives: @[|eval|::ManifestNativeBinding] = |eval|::plan_natives_slice(@plan);
+    require_true(linux_natives.length == 2u64);
+    require_true((linux_natives[0u64].file_index as u64) == thread_io_idx);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, linux_natives[0u64].trait_name), "LinuxThreadIo"));
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, linux_natives[0u64].member_name), "write"));
+    require_true(linux_natives[0u64].binding_kind == |eval|::NATIVE_BINDING_SYSCALL);
+    require_true(linux_natives[0u64].syscall_number == 1u64);
+
+    require_true((linux_natives[1u64].file_index as u64) == thread_io_idx);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, linux_natives[1u64].trait_name), "LinuxThreadIo"));
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, linux_natives[1u64].member_name), "pthread_create"));
+    require_true(linux_natives[1u64].binding_kind == |eval|::NATIVE_BINDING_DLL_IMPORT);
+    require_true(linux_natives[1u64].import_kind == |eval|::DLL_IMPORT_ELF_VERSIONED);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, linux_natives[1u64].object_name), "libc.so.6"));
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, linux_natives[1u64].symbol_name), "pthread_create"));
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, linux_natives[1u64].version_name), "GLIBC_2.34"));
+
+    // 2. Windows x86_64: 2-level helper `kernel32_export` + direct `PeByName` + direct `PeByOrdinal`.
+    require_true(eval_fixture(@fixture, 1u32, 1u32, |eval|::PROFILE_WINDOWS_X64, @mutable plan) == |eval|::MANIFEST_OK);
+    require_true(plan.native_count == 3u64);
+    let win_natives: @[|eval|::ManifestNativeBinding] = |eval|::plan_natives_slice(@plan);
+    require_true(win_natives.length == 3u64);
+    require_true(win_natives[0u64].binding_kind == |eval|::NATIVE_BINDING_DLL_IMPORT);
+    require_true(win_natives[0u64].import_kind == |eval|::DLL_IMPORT_PE_BY_NAME);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, win_natives[0u64].object_name), "kernel32.dll"));
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, win_natives[0u64].symbol_name), "CreateThread"));
+    require_true(win_natives[1u64].import_kind == |eval|::DLL_IMPORT_PE_BY_NAME);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, win_natives[1u64].symbol_name), "ExitProcess"));
+    require_true(win_natives[2u64].import_kind == |eval|::DLL_IMPORT_PE_BY_ORDINAL);
+    require_true(win_natives[2u64].ordinal == 115u16);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, win_natives[2u64].object_name), "ws2_32.dll"));
+
+    // 3. macOS arm64: local `core_graphics` -> `|bind|::macho_symbol` + direct `MachODylibSymbol`.
+    require_true(eval_fixture(@fixture, 1u32, 1u32, |eval|::PROFILE_MACOS_ARM64, @mutable plan) == |eval|::MANIFEST_OK);
+    require_true(plan.native_count == 2u64);
+    let mac_natives: @[|eval|::ManifestNativeBinding] = |eval|::plan_natives_slice(@plan);
+    require_true(mac_natives.length == 2u64);
+    require_true((mac_natives[0u64].file_index as u64) == window_io_idx);
+    require_true(mac_natives[0u64].import_kind == |eval|::DLL_IMPORT_MACHO_DYLIB_SYMBOL);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, mac_natives[0u64].object_name), "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"));
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, mac_natives[0u64].symbol_name), "_CGMainDisplayID"));
+    require_true(mac_natives[1u64].import_kind == |eval|::DLL_IMPORT_MACHO_DYLIB_SYMBOL);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, mac_natives[1u64].object_name), "/usr/lib/libSystem.B.dylib"));
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, mac_natives[1u64].symbol_name), "_write"));
+
+    // 4. wasm32_wasi: direct `WasmImport`.
+    require_true(eval_fixture(@fixture, 1u32, 1u32, |eval|::PROFILE_WASM32_WASI, @mutable plan) == |eval|::MANIFEST_OK);
+    require_true(plan.native_count == 1u64);
+    let wasm_natives: @[|eval|::ManifestNativeBinding] = |eval|::plan_natives_slice(@plan);
+    require_true(wasm_natives.length == 1u64);
+    require_true(wasm_natives[0u64].import_kind == |eval|::DLL_IMPORT_WASM_IMPORT);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, wasm_natives[0u64].object_name), "wasi_snapshot_preview1"));
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, wasm_natives[0u64].symbol_name), "fd_write"));
+
+    // 5. uefi_x86_64: FunctionFieldBinding local.
+    require_true(eval_fixture(@fixture, 1u32, 1u32, |eval|::PROFILE_UEFI_X64, @mutable plan) == |eval|::MANIFEST_OK);
+    require_true(plan.native_count == 1u64);
+    let uefi_natives: @[|eval|::ManifestNativeBinding] = |eval|::plan_natives_slice(@plan);
+    require_true(uefi_natives.length == 1u64);
+    require_true((uefi_natives[0u64].file_index as u64) == uefi_io_idx);
+    require_true(uefi_natives[0u64].binding_kind == |eval|::NATIVE_BINDING_FUNCTION_FIELD);
+
+    // 6. alpha_bootstrap: same-file `configure_bootstrap(builder)` syscall(42).
+    require_true(eval_fixture(@fixture, 1u32, 1u32, |eval|::PROFILE_ALPHA_BOOTSTRAP, @mutable plan) == |eval|::MANIFEST_OK);
+    require_true(plan.native_count == 1u64);
+    let alpha_natives: @[|eval|::ManifestNativeBinding] = |eval|::plan_natives_slice(@plan);
+    require_true(alpha_natives.length == 1u64);
+    require_true(alpha_natives[0u64].binding_kind == |eval|::NATIVE_BINDING_SYSCALL);
+    require_true(alpha_natives[0u64].syscall_number == 42u64);
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, alpha_natives[0u64].trait_name), "AlphaBootIo"));
+    require_true(bytes_equal(|eval|::plan_text_slice(@plan, alpha_natives[0u64].member_name), "write_all"));
+
+    fixture_release(move fixture);
+    |eval|::lean_manifest_plan_release(move plan);
+}
+
+// ---------------------------------------------------------------------------
+// 6. Negative twins: conflicts, cycles, non-root violations, parse/import errors
+// ---------------------------------------------------------------------------
+
+public machine test_negative_twins_conflicts_and_generic_distinction()
+    satisfies ManifestEvalTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable plan: |eval|::LeanManifestPlan = create_plan_or_trap();
+
+    // 1. Conflicting duplicate plain `Build::select_provider` -> MANIFEST_ERR_CONFLICT.
+    mutable dup_plain: FixtureBuilder = fixture_create();
+    let dup_plain_build: u64 = fixture_add_file(
+        @mutable dup_plain,
+        0u32,
+        "build.omg",
+        "use main.omg;\nuse io.omg;\nuse p1.omg;\nuse p2.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"app\" };\n    Build::select_provider::<|io|::Io, |p1|::P1>(builder, linux_x86_64);\n    Build::select_provider::<|io|::Io, |p2|::P2>(builder, linux_x86_64);\n    Build::bind(builder, linux_x86_64::ProgramEntry, |main|::start);\n}\n"
+    );
+    _ = fixture_add_file(@mutable dup_plain, 0u32, "main.omg", "");
+    _ = fixture_add_file(@mutable dup_plain, 0u32, "io.omg", "");
+    _ = fixture_add_file(@mutable dup_plain, 0u32, "p1.omg", "");
+    _ = fixture_add_file(@mutable dup_plain, 0u32, "p2.omg", "");
+    fixture_add_owner(@mutable dup_plain, 0u32, true, dup_plain_build);
+    require_true(eval_fixture(@dup_plain, 0u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_ERR_CONFLICT);
+    require_true(!plan.has_entry && plan.provider_count == 0u64);
+    fixture_release(move dup_plain);
+
+    // 2. Conflicting duplicate generic `Build::select_provider` (same args) -> MANIFEST_ERR_CONFLICT.
+    mutable dup_gen: FixtureBuilder = fixture_create();
+    let dup_gen_build: u64 = fixture_add_file(
+        @mutable dup_gen,
+        0u32,
+        "build.omg",
+        "use main.omg;\nuse io.omg;\nuse p1.omg;\nuse p2.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"app\" };\n    Build::select_provider::<|io|::Store<i32>, |p1|::P1>(builder, linux_x86_64);\n    Build::select_provider::<|io|::Store<i32>, |p2|::P2>(builder, linux_x86_64);\n    Build::bind(builder, linux_x86_64::ProgramEntry, |main|::start);\n}\n"
+    );
+    _ = fixture_add_file(@mutable dup_gen, 0u32, "main.omg", "");
+    _ = fixture_add_file(@mutable dup_gen, 0u32, "io.omg", "");
+    _ = fixture_add_file(@mutable dup_gen, 0u32, "p1.omg", "");
+    _ = fixture_add_file(@mutable dup_gen, 0u32, "p2.omg", "");
+    fixture_add_owner(@mutable dup_gen, 0u32, true, dup_gen_build);
+    require_true(eval_fixture(@dup_gen, 0u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_ERR_CONFLICT);
+    fixture_release(move dup_gen);
+
+    // 3. Distinct generic args (`Store<i32>` vs `Store<u64>`) do NOT conflict -> MANIFEST_OK.
+    mutable distinct_gen: FixtureBuilder = fixture_create();
+    let distinct_gen_build: u64 = fixture_add_file(
+        @mutable distinct_gen,
+        0u32,
+        "build.omg",
+        "use main.omg;\nuse io.omg;\nuse p1.omg;\nuse p2.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"app\" };\n    Build::select_provider::<|io|::Store<i32>, |p1|::P1>(builder, linux_x86_64);\n    Build::select_provider::<|io|::Store<u64>, |p2|::P2>(builder, linux_x86_64);\n    Build::bind(builder, linux_x86_64::ProgramEntry, |main|::start);\n}\n"
+    );
+    _ = fixture_add_file(@mutable distinct_gen, 0u32, "main.omg", "");
+    _ = fixture_add_file(@mutable distinct_gen, 0u32, "io.omg", "");
+    _ = fixture_add_file(@mutable distinct_gen, 0u32, "p1.omg", "");
+    _ = fixture_add_file(@mutable distinct_gen, 0u32, "p2.omg", "");
+    fixture_add_owner(@mutable distinct_gen, 0u32, true, distinct_gen_build);
+    require_true(eval_fixture(@distinct_gen, 0u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_OK);
+    require_true(plan.provider_count == 2u64 && plan.type_arg_count == 2u64);
+    fixture_release(move distinct_gen);
+
+    // 4. Conflicting duplicate `Build::bind` for same target -> MANIFEST_ERR_CONFLICT.
+    mutable dup_entry: FixtureBuilder = fixture_create();
+    let dup_entry_build: u64 = fixture_add_file(
+        @mutable dup_entry,
+        0u32,
+        "build.omg",
+        "use main.omg;\nuse other.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"app\" };\n    Build::bind(builder, linux_x86_64::ProgramEntry, |main|::start);\n    Build::bind(builder, linux_x86_64::ProgramEntry, |other|::start);\n}\n"
+    );
+    _ = fixture_add_file(@mutable dup_entry, 0u32, "main.omg", "");
+    _ = fixture_add_file(@mutable dup_entry, 0u32, "other.omg", "");
+    fixture_add_owner(@mutable dup_entry, 0u32, true, dup_entry_build);
+    require_true(eval_fixture(@dup_entry, 0u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_ERR_CONFLICT);
+    fixture_release(move dup_entry);
+
+    // 5. Conflicting `Build::bind_native` (same slot, different syscall number) -> MANIFEST_ERR_CONFLICT.
+    mutable dup_native: FixtureBuilder = fixture_create();
+    let dup_native_build: u64 = fixture_add_file(
+        @mutable dup_native,
+        0u32,
+        "build.omg",
+        "use main.omg;\nuse io.omg;\nuse {omega}/build/native_bindings.omg as native;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"app\" };\n    Build::bind_native::<|io|::Sys::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1u64 });\n    Build::bind_native::<|io|::Sys::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 2u64 });\n    Build::bind(builder, linux_x86_64::ProgramEntry, |main|::start);\n}\n"
+    );
+    _ = fixture_add_file(@mutable dup_native, 0u32, "main.omg", "");
+    _ = fixture_add_file(@mutable dup_native, 0u32, "io.omg", "");
+    _ = fixture_add_file(@mutable dup_native, 1u32, "build/native_bindings.omg", "");
+    fixture_add_build_edge(@mutable dup_native, 0u32, "omega", 1u32);
+    fixture_add_owner(@mutable dup_native, 0u32, true, dup_native_build);
+    require_true(eval_fixture(@dup_native, 0u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_ERR_CONFLICT);
+    fixture_release(move dup_native);
+
+    |eval|::lean_manifest_plan_release(move plan);
+}
+
+public machine test_negative_twins_cycles_scope_parse_and_imports()
+    satisfies ManifestEvalTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable plan: |eval|::LeanManifestPlan = create_plan_or_trap();
+
+    // 1. InterpretedBuild self-cycle (`build.omg` -> `build.omg`) -> MANIFEST_ERR_UNSUPPORTED.
+    mutable self_cycle: FixtureBuilder = fixture_create();
+    let self_cycle_build: u64 = fixture_add_file(
+        @mutable self_cycle,
+        0u32,
+        "build.omg",
+        "machine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::InterpretedBuild { entry: \"build.omg\" };\n}\n"
+    );
+    fixture_add_owner(@mutable self_cycle, 0u32, true, self_cycle_build);
+    require_true(eval_fixture(@self_cycle, 0u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_ERR_UNSUPPORTED);
+    fixture_release(move self_cycle);
+
+    // 2. InterpretedBuild depth > 1 (`build.omg` -> `product.omg` -> `third.omg`) -> MANIFEST_ERR_UNSUPPORTED.
+    mutable deep_chain: FixtureBuilder = fixture_create();
+    let deep_build: u64 = fixture_add_file(
+        @mutable deep_chain,
+        0u32,
+        "build.omg",
+        "machine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::InterpretedBuild { entry: \"product.omg\" };\n}\n"
+    );
+    _ = fixture_add_file(
+        @mutable deep_chain,
+        0u32,
+        "product.omg",
+        "machine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::InterpretedBuild { entry: \"third.omg\" };\n}\n"
+    );
+    _ = fixture_add_file(@mutable deep_chain, 0u32, "third.omg", "");
+    fixture_add_owner(@mutable deep_chain, 0u32, true, deep_build);
+    require_true(eval_fixture(@deep_chain, 0u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_ERR_UNSUPPORTED);
+    fixture_release(move deep_chain);
+
+    // 3. InterpretedBuild on non-root package -> MANIFEST_ERR_UNSUPPORTED.
+    mutable non_root_interp: FixtureBuilder = fixture_create();
+    let lib_interp_build: u64 = fixture_add_file(
+        @mutable non_root_interp,
+        0u32,
+        "build.omg",
+        "machine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::InterpretedBuild { entry: \"product.omg\" };\n}\n"
+    );
+    _ = fixture_add_file(@mutable non_root_interp, 0u32, "product.omg", "");
+    _ = fixture_add_file(@mutable non_root_interp, 1u32, "main.omg", "");
+    fixture_add_owner(@mutable non_root_interp, 0u32, true, lib_interp_build);
+    fixture_add_owner(@mutable non_root_interp, 1u32, false, 0u64);
+    require_true(eval_fixture(@non_root_interp, 1u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_ERR_UNSUPPORTED);
+    fixture_release(move non_root_interp);
+
+    // 4. Non-root `Build::bind` -> MANIFEST_ERR_UNSUPPORTED.
+    mutable non_root_bind: FixtureBuilder = fixture_create();
+    let lib_bind_build: u64 = fixture_add_file(
+        @mutable non_root_bind,
+        0u32,
+        "build.omg",
+        "use main.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"lib\" };\n    Build::bind(builder, linux_x86_64::ProgramEntry, |main|::start);\n}\n"
+    );
+    _ = fixture_add_file(@mutable non_root_bind, 0u32, "main.omg", "");
+    _ = fixture_add_file(@mutable non_root_bind, 1u32, "main.omg", "");
+    fixture_add_owner(@mutable non_root_bind, 0u32, true, lib_bind_build);
+    fixture_add_owner(@mutable non_root_bind, 1u32, false, 0u64);
+    require_true(eval_fixture(@non_root_bind, 1u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_ERR_UNSUPPORTED);
+    fixture_release(move non_root_bind);
+
+    // 5. Control flow (`match`) in manifest -> MANIFEST_ERR_UNSUPPORTED.
+    mutable control_flow: FixtureBuilder = fixture_create();
+    let cf_build: u64 = fixture_add_file(
+        @mutable control_flow,
+        0u32,
+        "build.omg",
+        "use main.omg;\nmachine build(builder: @mutable BuildPlan) {\n    match true { true -> {}, false -> {} };\n    Build::bind(builder, linux_x86_64::ProgramEntry, |main|::start);\n}\n"
+    );
+    _ = fixture_add_file(@mutable control_flow, 0u32, "main.omg", "");
+    fixture_add_owner(@mutable control_flow, 0u32, true, cf_build);
+    require_true(eval_fixture(@control_flow, 0u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_ERR_UNSUPPORTED);
+    fixture_release(move control_flow);
+
+    // 6. Invalid target profile (`PROFILE_NONE`) -> MANIFEST_ERR_UNSUPPORTED.
+    mutable bad_target: FixtureBuilder = fixture_create();
+    _ = fixture_add_file(@mutable bad_target, 0u32, "main.omg", "");
+    fixture_add_owner(@mutable bad_target, 0u32, false, 0u64);
+    require_true(eval_fixture(@bad_target, 0u32, 1u32, |eval|::PROFILE_NONE, @mutable plan) == |eval|::MANIFEST_ERR_UNSUPPORTED);
+    fixture_release(move bad_target);
+
+    // 7. Parse error (unterminated string literal) -> MANIFEST_ERR_PARSE.
+    mutable bad_parse: FixtureBuilder = fixture_create();
+    let bad_parse_build: u64 = fixture_add_file(
+        @mutable bad_parse,
+        0u32,
+        "build.omg",
+        "machine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"unterminated\n}\n"
+    );
+    fixture_add_owner(@mutable bad_parse, 0u32, true, bad_parse_build);
+    require_true(eval_fixture(@bad_parse, 0u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_ERR_PARSE);
+    fixture_release(move bad_parse);
+
+    // 8. Unknown import alias (`|missing|::start`) -> MANIFEST_ERR_IMPORT.
+    mutable unknown_alias: FixtureBuilder = fixture_create();
+    let unknown_alias_build: u64 = fixture_add_file(
+        @mutable unknown_alias,
+        0u32,
+        "build.omg",
+        "machine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"app\" };\n    Build::bind(builder, linux_x86_64::ProgramEntry, |missing|::start);\n}\n"
+    );
+    fixture_add_owner(@mutable unknown_alias, 0u32, true, unknown_alias_build);
+    require_true(eval_fixture(@unknown_alias, 0u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_ERR_IMPORT);
+    fixture_release(move unknown_alias);
+
+    // 9. Missing imported file (`use missing.omg;`) -> MANIFEST_ERR_IMPORT.
+    mutable missing_import: FixtureBuilder = fixture_create();
+    let missing_import_build: u64 = fixture_add_file(
+        @mutable missing_import,
+        0u32,
+        "build.omg",
+        "use missing.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"app\" };\n    Build::bind(builder, linux_x86_64::ProgramEntry, |missing|::start);\n}\n"
+    );
+    fixture_add_owner(@mutable missing_import, 0u32, true, missing_import_build);
+    require_true(eval_fixture(@missing_import, 0u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_ERR_IMPORT);
+    fixture_release(move missing_import);
+
+    // 10. Duplicate `use` alias in same file -> MANIFEST_ERR_IMPORT.
+    mutable dup_use: FixtureBuilder = fixture_create();
+    let dup_use_build: u64 = fixture_add_file(
+        @mutable dup_use,
+        0u32,
+        "build.omg",
+        "use main.omg as app;\nuse other.omg as app;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"app\" };\n    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::start);\n}\n"
+    );
+    _ = fixture_add_file(@mutable dup_use, 0u32, "main.omg", "");
+    _ = fixture_add_file(@mutable dup_use, 0u32, "other.omg", "");
+    fixture_add_owner(@mutable dup_use, 0u32, true, dup_use_build);
+    require_true(eval_fixture(@dup_use, 0u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_ERR_IMPORT);
+    fixture_release(move dup_use);
+
+    // 11. Field assignment on non-TestGroup local fails closed with MANIFEST_ERR_UNSUPPORTED.
+    mutable bad_field_assign: FixtureBuilder = fixture_create();
+    let bad_field_build: u64 = fixture_add_file(
+        @mutable bad_field_assign,
+        0u32,
+        "build.omg",
+        "use main.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"app\" };\n    let empty_allowed: [BoundaryServiceReference; 0] = [];\n    empty_allowed.inputs.private_filesystem = true;\n    Build::bind(builder, linux_x86_64::ProgramEntry, |main|::start);\n}\n"
+    );
+    _ = fixture_add_file(@mutable bad_field_assign, 0u32, "main.omg", "");
+    fixture_add_owner(@mutable bad_field_assign, 0u32, true, bad_field_build);
+    require_true(eval_fixture(@bad_field_assign, 0u32, 1u32, |eval|::PROFILE_LINUX_X64, @mutable plan) == |eval|::MANIFEST_ERR_UNSUPPORTED);
+    fixture_release(move bad_field_assign);
+
+    |eval|::lean_manifest_plan_release(move plan);
+}
