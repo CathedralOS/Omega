@@ -3592,11 +3592,11 @@ public machine type_conformance_application(
         true -> |resolved_syntax_side_table|::type_syms_get(resolved, index - 1) as u64,
         false -> 0
     };
+    bind_const_parameters(tables, resolved, owner, declaration.generics.type_parameters, 0, typed);
     match target > 0 && target <= resolved.generic_binders.length && |resolved_syntax_side_table|::generic_binders_get(resolved, target -1).plain_types
             && |resolved_syntax_side_table|::generic_binders_get(resolved, target -1).lifetimes == 0 {
         false -> {},
         true -> {
-            bind_const_parameters(tables, resolved, owner, declaration.generics.type_parameters, 0, typed);
             let application: u32 = lower_type_reference(tables, resolved, declaration.trait_reference, typed);
             set_sym_type(typed, owner, application);
         }
@@ -4031,6 +4031,18 @@ public machine type_data_definition(
                 false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, data_sym, 0)
             };
             bind_const_parameters(tables, resolved, data_sym, definition.generics.type_parameters, 0, typed);
+            match definition.quotient.carrier.arena_index != 0u32 && |typed_syntax_side_table|::is_ok(typed) {
+                true -> {
+                    let carrier_type: u32 = lower_type_reference(tables, resolved, definition.quotient.carrier, typed);
+                    match carrier_type != |typed_syntax_side_table|::TYPE_NONE {
+                        true -> {
+                            _ = |typed_syntax_side_table|::record_quotient_carrier(typed, data_sym, carrier_type);
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
             let data_type: u32 = get_sym_type(typed, data_sym);
             let members_span: |relocation|::PageHandleSpan = definition.members;
             match members_span.count == 0u32 || members_span.start.arena_index == 0u32 {
@@ -4604,6 +4616,7 @@ public machine type_mathematical_definition(
     let span: |relocation|::SyntaxSpan = definition.name.source_span.span;
     match {
         !|typed_syntax_side_table|::is_ok(typed) -> {},
+        definition.body in |math|::Body::DependentArrow -> {},
         owner > resolved.symbol_count || lookup_symbol_kind(resolved, owner) != |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION ->
             |typed_syntax_side_table|::record_refusal(
                 typed,

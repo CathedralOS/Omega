@@ -55,6 +55,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "types/undeclared_type_names" }));
     _ = builder.tests.group::<|lifetime_tests|::LifetimeGrowthTests::run>();
     _ = builder.tests.group::<|type_tests|::TypeSyntaxTests::run>();
+    _ = builder.tests.group::<|type_tests|::QuotientCarrierLiftTests::run>();
     _ = builder.tests.group::<|type_tests|::BodyGrowthTests::run>();
     _ = builder.tests.group::<|type_tests|::TypeSyntaxTests::build_prelude>();
     _ = builder.tests.group::<|type_tests|::TypeSyntaxTests::primitive_contracts>();

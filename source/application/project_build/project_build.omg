@@ -7652,13 +7652,15 @@ machine finish_application<'stage, 'library>(
     let selected_outcome: bool8 = match planned {
         |local|::PlanResult::InvalidDependencies { reason } -> fail_child(command, display_path, |plan_core|::child_reason(reason)),
         |local|::PlanResult::NeedsPackages -> fail_child(command, display_path, "Application package closure is not readable"),
-        |local|::PlanResult::InvalidCount { .. } -> {
+        |local|::PlanResult::InvalidCount { selected } -> {
             mutable message: [u8; 8192];
             mutable repeated: |relocation|::SyntaxSpan;
             let end: u64 = |local|::slot_error(@product.planning, product_manifest, product_plan, @product.selected, @mutable message[..], @mutable repeated);
-            // Admission resolves the member before rejecting a
-            // duplicate. Arity is checked only after all rows bind.
-            let diagnosed: bool8 = match product.selected.count != 0 {
+            // Admission resolves the member before rejecting a duplicate on the
+            // selected target when local dependencies are not deferred. Never
+            // scan Product imports with an unloaded dependency closure when
+            // the selected target has zero bound root slots.
+            let diagnosed: bool8 = match selected > 1 && product.selected.count != 0 && product.planning.validated.dependency_count == 0 {
                 false -> false,
                 true -> {
                     let prepared: |bound|::Preparation = blocks? prepare_bound_member(

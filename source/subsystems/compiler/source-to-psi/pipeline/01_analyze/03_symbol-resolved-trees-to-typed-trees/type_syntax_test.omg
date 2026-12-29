@@ -12313,3 +12313,104 @@ public machine test_b4_qualified_domain_carrier_and_generic_overload_twins()
     |trees|::syntax_tree_tables_release(move tables);
     |resolved_table|::resolved_syntax_side_table_release(move resolved);
 }
+
+public trait QuotientCarrierLiftTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_quotient_carrier_lift_and_define_expected_class_twins()
+    satisfies QuotientCarrierLiftTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "Quotient lift define Rep EqClass keep";
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_resolved_page();
+    let quotient_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_BUILTIN_TYPE, "Quotient", true, 0u32, 0u64, 8u64);
+    let lift_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_BUILTIN_FUNCTION, quotient_symbol, "lift", true, 0u32, 9u64, 13u64);
+    let define_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_BUILTIN_FUNCTION, quotient_symbol, "define", true, 0u32, 14u64, 20u64);
+    let rep_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "Rep", true, 1u32, 21u64, 24u64);
+    let class_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "EqClass", true, 2u32, 25u64, 32u64);
+    let keep_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "keep", true, 3u32, 33u64, 37u64);
+    let caller_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "caller", true, 4u32, 0u64, 6u64);
+
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    // Node 0: receiver `Quotient` (static receiver that has NO sym_type â€” must NOT be expanded into UNRESOLVED_SYMBOL).
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0, |expressions|::ExpressionNode::Name { members: make_span(0, 1), extra: 0u32 });
+    // Node 1: `Quotient::lift::<keep>()` with target_is_static=true and receiver=node 0.
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        1,
+        make_call_expr(
+            @mutable tables.expressions,
+            |expressions|::TableCallExpression {
+                receiver: make_handle(0),
+                target_is_static: true,
+                machine_arguments: make_span(0, 1),
+                ..
+            }
+        )
+    );
+    // Node 2: `Quotient::define::<keep>()` with target_is_static=true and receiver=node 0.
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        2,
+        make_call_expr(
+            @mutable tables.expressions,
+            |expressions|::TableCallExpression {
+                receiver: make_handle(0),
+                target_is_static: true,
+                machine_arguments: make_span(0, 1),
+                ..
+            }
+        )
+    );
+    tables.expressions.count = 3u64;
+
+    |resolved_table|::expr_syms_set(@mutable resolved, 0, quotient_symbol);
+    |resolved_table|::expr_syms_set(@mutable resolved, 1, lift_symbol);
+    |resolved_table|::expr_syms_set(@mutable resolved, 2, define_symbol);
+    |resolved_table|::static_syms_set(@mutable resolved, 0, keep_symbol);
+
+    // Return statement with node 1 (expected return type = EqClass).
+    set_stmt_expr(@mutable tables.statements, 0, 1);
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0, make_handle(0));
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_typed_page(@resolved);
+    let rep_type: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, rep_symbol, 0u32, 0u32);
+    let class_type: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, class_symbol, 0u32, 0u32);
+    |type_declarations|::set_sym_type(@mutable typed, rep_symbol, rep_type);
+    |type_declarations|::set_sym_type(@mutable typed, class_symbol, class_type);
+    require_ok(|typed_table|::record_quotient_carrier(@mutable typed, class_symbol, rep_type));
+    require_ok(|typed_table|::quotient_carrier_type(@typed, class_symbol) == rep_type);
+    // Negative twin: non-quotient data type has no quotient carrier.
+    require_ok(|typed_table|::quotient_carrier_type(@typed, rep_symbol) == |typed_table|::TYPE_NONE);
+
+    let keep_sig: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, 0u32, 0u32, rep_type);
+    |type_declarations|::set_sym_type(@mutable typed, keep_symbol, keep_sig);
+    let caller_sig: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, 0u32, 0u32, class_type);
+    |type_declarations|::set_sym_type(@mutable typed, caller_symbol, caller_sig);
+
+    mutable parameters: |machines|::ParameterPage = create_test_parameters();
+    mutable clauses: |machines|::ClausePage = create_test_clauses();
+    let caller_declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+    |fixtures|::prepare(@mutable tables.spellings, source);
+    |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, caller_declaration, caller_symbol, @mutable typed);
+    // Positive twin: static receiver `Quotient` does NOT trigger UNRESOLVED_SYMBOL, and `Quotient::lift::<keep>()` lifts `Rep` to expected `EqClass`.
+    require_ok(|typed_table|::is_ok(@typed));
+    require_ok(|typed_table|::expr_types_get(@typed, 1) == class_type);
+
+    // Negative twin: when expected return type is unrelated (`u64`), `Quotient::define::<keep>()` returns `Rep` (not `u64`) and fails closed with TYPE_MISMATCH.
+    set_stmt_expr(@mutable tables.statements, 0, 2);
+    let bad_caller_sig: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, 0u32, 0u32, |typed_table|::TYPE_U64);
+    |type_declarations|::set_sym_type(@mutable typed, caller_symbol, bad_caller_sig);
+    |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, caller_declaration, caller_symbol, @mutable typed);
+    require_ok(!|typed_table|::is_ok(@typed) && typed.refusal.kind == |typed_table|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |machines|::clause_page_release(move clauses);
+    |machines|::parameter_page_release(move parameters);
+    |trees|::syntax_tree_tables_release(move tables);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}

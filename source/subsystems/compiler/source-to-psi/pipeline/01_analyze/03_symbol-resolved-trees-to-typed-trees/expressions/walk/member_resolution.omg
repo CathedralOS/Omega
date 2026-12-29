@@ -502,6 +502,17 @@ machine builtin_function_call_return_type(
     callee_sym: u32,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> u32 {
+    builtin_function_call_return_type_expected(resolved, tables, value, callee_sym, |typed_syntax_side_table|::TYPE_NONE, typed)
+}
+
+machine builtin_function_call_return_type_expected(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    tables: @|trees|::SyntaxTreeTables,
+    value: |exprs|::TableCallExpression,
+    callee_sym: u32,
+    expected_type: u32,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) -> u32 {
     let symbol_slot: u64 = (callee_sym -| 1u32) as u64;
     let limit: u64 = resolved.symbol_count as u64;
     let outcome: u32 = match callee_sym == |resolved_syntax_side_table|::SYMBOL_NONE || symbol_slot >= limit || symbol_slot >= |resolved_syntax_side_table|::MAX_SYMBOLS {
@@ -523,8 +534,22 @@ machine builtin_function_call_return_type(
                 || |resolved_syntax_side_table|::name_equals(@resolved.names, name_id, "define"));
             match {
                 is_quotient_intrinsic -> {
-                    let first_static_slot: u64 = (value.machine_arguments.start.arena_index -| 1u32) as u64;
-                    match value.machine_arguments.count > 0u32 && value.machine_arguments.start.arena_index > 0u32 && first_static_slot < resolved.static_syms.length {
+                    let static_span: |relocation|::PageHandleSpan = match value.machine_arguments.count > 0u32 {
+                        true -> value.machine_arguments,
+                        false -> {
+                            let callee_index: u64 = value.callee.arena_index as u64;
+                            match callee_index > 0u64 && callee_index <= tables.expressions.count && callee_index <= tables.expressions.nodes.length {
+                                true ->
+                                    match |exprs|::expr_nodes_get(@tables.expressions, callee_index - 1u64) {
+                                        |exprs|::ExpressionNode::Name { extra,.. } -> |exprs|::name_application(@tables.expressions, extra).arguments,
+                                        _ -> value.machine_arguments
+                                    },
+                                false -> value.machine_arguments
+                            }
+                        }
+                    };
+                    let first_static_slot: u64 = (static_span.start.arena_index -| 1u32) as u64;
+                    match static_span.count > 0u32 && static_span.start.arena_index > 0u32 && first_static_slot < resolved.static_syms.length {
                         true -> {
                             let operator_symbol: u32 = |resolved_syntax_side_table|::static_syms_get(resolved, first_static_slot);
                             let operator_signature_type: u32 = match operator_symbol != |resolved_syntax_side_table|::SYMBOL_NONE {
@@ -536,10 +561,21 @@ machine builtin_function_call_return_type(
                                     operator_signature_type
                                 ) == |typed_syntax_side_table|::TY_KIND_MACHINE {
                                 true -> {
-                                    let operator_return_type: u32 = |typed_syntax_side_table|::type_data_c(@typed.pool, operator_signature_type);
-                                    match operator_return_type != |typed_syntax_side_table|::TYPE_NONE {
-                                        true -> operator_return_type,
+                                    let raw_return_type: u32 = |typed_syntax_side_table|::type_data_c(@typed.pool, operator_signature_type);
+                                    let operator_return_type: u32 = match raw_return_type != |typed_syntax_side_table|::TYPE_NONE {
+                                        true -> raw_return_type,
                                         false -> |typed_syntax_side_table|::TYPE_UNIT
+                                    };
+                                    let lifts_to_expected: bool8 = expected_type != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::type_kind(
+                                        @typed.pool,
+                                        expected_type
+                                    ) == |typed_syntax_side_table|::TY_KIND_DATA && |typed_syntax_side_table|::quotient_carrier_type(
+                                        typed,
+                                        |typed_syntax_side_table|::type_data_a(@typed.pool, expected_type)
+                                    ) == operator_return_type;
+                                    match lifts_to_expected {
+                                        true -> expected_type,
+                                        false -> operator_return_type
                                     }
                                 },
                                 false -> |typed_syntax_side_table|::TYPE_UNIT

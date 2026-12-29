@@ -848,7 +848,7 @@ machine schedule_call(
                 true -> {},
                 false -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, call.callee, 0u32, 0u32, typed)
             };
-            match call.target_is_static && callee_index != 0 && symbol != |resolved_syntax_side_table|::SYMBOL_NONE {
+            match (call.target_is_static && callee_index != 0 && symbol != |resolved_syntax_side_table|::SYMBOL_NONE) || (call.target_is_static && builtin) {
                 true -> {},
                 false -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, call.receiver, 0u32, 0u32, typed)
             };
