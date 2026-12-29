@@ -24,6 +24,7 @@ use engine/clock.omg as host_clock;
 use engine/indexing.omg;
 use engine/op_dispatch.omg;
 use engine/owned_provider_boundary.omg;
+use engine/virtual_memory_boundary.omg;
 use engine/paths_and_views.omg as paths;
 use engine/processor_state_ops.omg as proc_ops;
 use engine/scalar_and_atomic_ops.omg as scalar_and_atomic_operations;
@@ -2015,6 +2016,31 @@ machine exec_boundary_call_op(
                                                 has_scalar_result,
                                                 has_place_result,
                                                 place_result_id
+                                            ),
+                                        |bounds|::is_virtual_memory_host_kind(host_kind) ->
+                                            |virtual_memory_boundary|::exec_virtual_memory_or_alloc(
+                                                semantic,
+                                                interpreter,
+                                                bid.value,
+                                                host_kind,
+                                                counts.scalars,
+                                                counts.structural,
+                                                has_scalar_result,
+                                                scalar_result_id,
+                                                scalar_result_type,
+                                                has_place_result
+                                            ),
+                                        |bounds|::is_process_arguments_host_kind(host_kind) ->
+                                            |virtual_memory_boundary|::exec_process_arguments(
+                                                semantic,
+                                                interpreter,
+                                                host_kind,
+                                                counts.scalars,
+                                                counts.structural,
+                                                has_scalar_result,
+                                                scalar_result_id,
+                                                scalar_result_type,
+                                                has_place_result
                                             ),
                                         host_kind == |storage|::HOST_ADAPTER_KIND_NUMERIC ->
                                             |scalar_and_atomic_operations|::exec_numeric_boundary(

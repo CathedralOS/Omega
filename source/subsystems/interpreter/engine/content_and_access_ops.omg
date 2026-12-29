@@ -1,5 +1,5 @@
 // Live execution for opcodes 120 (`EstablishAccessReference`),
-// 125 (`TransformContent`), and 145 (`BorrowAt`).
+// 125 (`TransformContent`), 145 (`BorrowAt`), and 158 (`BorrowAt` bounded slice).
 //
 // Opcode 125 mirrors `source-rust/subsystems/interpreter/instructions/structural/field_mutations.rs`
 // (`execute_move_structural_value` / `TransformContent`) and `encoding.md:1417`:
@@ -46,6 +46,7 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 
 data AccessPlanMatch [copy] {
@@ -380,6 +381,78 @@ machine exec_borrow_at(
             };
             match address_id.status == |codec|::CODEC_OK && reader.offset == site.payload_end && address_lookup.found && address_lookup.val.tag == |vals|::VAL_INT
                     && address_lookup.val.sign == |places|::INT_WIRE_ADDRESS {
+                true -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                false -> invalid
+            }
+        }
+    };
+    outcome
+}
+
+machine is_u64_scalar_value(
+    value: |vals|::ScalarVal
+) -> bool8 {
+    value.tag == |vals|::VAL_INT && value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64u16
+}
+
+machine is_native_slice_row(
+    semantic: @[u8],
+    row: |structural|::StructuralRow
+) -> bool8 {
+    let shape_tag: u8 = row.header.shape.shape_tag;
+    let outcome: bool8 = match shape_tag {
+        |stype|::TAG_ELEMENT_VIEW -> is_borrow_access(row.target_access),
+        |stype|::TAG_BYTE_SEQUENCE ->
+            match row.header.shape.offset <= semantic.length {
+                false -> false,
+                true -> {
+                    let carrier: |sfield|::DecodeCarrier = |sfield|::decode_byte_sequence_carrier(semantic, row.header.shape.offset);
+                    carrier.code == |sfield|::OK && carrier.value.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW && (carrier.value.access == |sfield|::TAG_ACCESS_SHARED_BORROW
+                        || carrier.value.access == |sfield|::TAG_ACCESS_MUTABLE_BORROW)
+                }
+            },
+        _ -> false
+    };
+    outcome
+}
+
+// Opcode 158 (`BorrowAt` bounded slice): `base_address: ValueId (u64)`,
+// `element_count: ValueId (u64)` -> affine unqualified claimless borrowed slice
+// (`ElementView` or `ByteSequence::BorrowedView` with SharedBorrow/MutableBorrow).
+// Mirrors `storage_foundations.rs:257-272` and `capabilities.rs:68-82`.
+machine exec_borrow_at_bounded_slice(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    site: @|operations|::Operation
+) -> |eng|::OpOutcome {
+    let invalid: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 158u8 });
+    let slice_row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, site.structural_type, 0u64);
+    let outcome: |eng|::OpOutcome = match {
+        site.place == 0u64 || site.structural_type == 0u64 || site.scalar.identity != 0u64 -> invalid,
+        |st|::frame_get_place(vm, site.place).found -> invalid,
+        site.multiplicity != |tags|::MULTIPLICITY_AFFINE || site.qualification_start != 0u64 || site.claims.count != 0u64 -> invalid,
+        !slice_row.found || slice_row.index >= stypes.length -> invalid,
+        !is_native_slice_row(semantic, stypes[slice_row.index]) -> invalid,
+        site.payload_end > semantic.length || site.payload_start > site.payload_end || reader.offset != site.payload_start -> invalid,
+        _ -> {
+            let bounded: @[u8] = @semantic[..site.payload_end];
+            let base_address_id: |wire|::ReadU64Result = |wire|::read_id(reader, bounded);
+            let element_count_id: |wire|::ReadU64Result = match base_address_id.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, bounded),
+                false -> |wire|::ReadU64Result { status: base_address_id.status, value: 0u64 }
+            };
+            let base_lookup: |st|::ScalarLookupResult = match base_address_id.status == |codec|::CODEC_OK {
+                true -> |st|::frame_get_scalar(vm, base_address_id.value),
+                false -> |st|::ScalarLookupResult { found: false, val: |vals|::zero_val() }
+            };
+            let count_lookup: |st|::ScalarLookupResult = match element_count_id.status == |codec|::CODEC_OK {
+                true -> |st|::frame_get_scalar(vm, element_count_id.value),
+                false -> |st|::ScalarLookupResult { found: false, val: |vals|::zero_val() }
+            };
+            match base_address_id.status == |codec|::CODEC_OK && element_count_id.status == |codec|::CODEC_OK && reader.offset == site.payload_end
+                    && base_lookup.found && count_lookup.found && is_u64_scalar_value(base_lookup.val) && is_u64_scalar_value(count_lookup.val) {
                 true -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
                 false -> invalid
             }
