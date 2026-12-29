@@ -36,14 +36,9 @@ machine compact_block(
     block_end: u64,
     live: @[bool8]
 ) -> u64
-    requires write_cursor <= read_cursor && read_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires write_cursor <= read_cursor && read_cursor <= block_end && block_end <= selected_instructions.length
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
     terminates by block_end - read_cursor
 {
     let outcome: u64 = match read_cursor < block_end {
@@ -104,20 +99,16 @@ machine prev_flag_writer_is_cmp(
     start_position: u64,
     remaining_length: u64
 ) -> bool8
-    requires start_position <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && remaining_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_position
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires start_position <= selected_instructions.length && remaining_length <= selected_instructions.length - start_position
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
     terminates by remaining_length
 {
-    let outcome: bool8 = match remaining_length == 0u64 {
+    let last: u64 = start_position +| (remaining_length -| 1u64);
+    let outcome: bool8 = match remaining_length == 0u64 || last >= selected_instructions.length {
         true -> false,
         false -> {
-            let opc: u8 = selected_instructions[start_position + remaining_length - 1u64].opcode;
+            let opc: u8 = selected_instructions[last].opcode;
             match opc == |selected_ir|::SEL_OP_NOP || opc == |selected_ir|::SEL_OP_MAT_BOOL {
                 true ->
                     prev_flag_writer_is_cmp(
@@ -153,23 +144,19 @@ machine try_fuse_trailing_cmp_mat_bool_branch(
     block_cursor: u64,
     start_position: u64
 ) -> bool8
-    requires block_cursor < |selected_ir|::MAX_SELECTED_BLOCKS && start_position <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires block_cursor < selected_blocks.length && start_position <= selected_instructions.length
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
 {
     let terminator: |selected_ir|::SelectedTerminatorEntry = selected_terminators[block_cursor];
     let current_length: u64 = selected_blocks[block_cursor].instructions_len;
     let eligible_term: bool8 = terminator.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && (terminator.branch_condition_kind == 2u64
         || terminator.branch_condition_kind == 3u64);
-    let outcome: bool8 = match eligible_term && current_length >= 2u64 && current_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_position {
+    let last: u64 = start_position +| (current_length -| 1u64);
+    let outcome: bool8 = match eligible_term && current_length >= 2u64 && current_length <= selected_instructions.length - start_position && last < selected_instructions.length {
         false -> false,
         true -> {
-            let last_instruction: |selected_ir|::SelectedInstructionEntry = selected_instructions[start_position + current_length - 1u64];
+            let last_instruction: |selected_ir|::SelectedInstructionEntry = selected_instructions[last];
             let is_cmp_pair: bool8 = last_instruction.opcode == |selected_ir|::SEL_OP_MAT_BOOL && (last_instruction.destination_vreg as u64) == terminator.condition_vreg
                 && prev_flag_writer_is_cmp(
                 program,
@@ -222,14 +209,9 @@ machine block_may_read_incoming_flags_loop(
     end_position: u64,
     term_kind: u8
 ) -> bool8
-    requires cursor <= end_position && end_position <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires cursor <= end_position && end_position <= selected_instructions.length
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
     terminates by end_position - cursor
 {
     let outcome: bool8 = match cursor < end_position {
@@ -275,19 +257,14 @@ machine block_may_read_incoming_flags(
     selected_argument_parameter_bits: @[u16],
     target_block: u64
 ) -> bool8
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
 {
-    let outcome: bool8 = match target_block < program.block_count && target_block < |selected_ir|::MAX_SELECTED_BLOCKS {
+    let outcome: bool8 = match target_block < program.block_count && target_block < selected_blocks.length {
         false -> true,
         true -> {
             let block: @|selected_ir|::SelectedBlockEntry = @selected_blocks[target_block];
-            match block.instructions_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && block.instructions_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block.instructions_start {
+            match block.instructions_start <= selected_instructions.length && block.instructions_len <= selected_instructions.length - block.instructions_start {
                 false -> true,
                 true ->
                     block_may_read_incoming_flags_loop(
@@ -323,21 +300,16 @@ machine try_apply_pending_commuted_compare(
     instruction_length: u64,
     constants: @|ctrack|::ConstantTrackTable
 )
-    requires block_cursor < |selected_ir|::MAX_SELECTED_BLOCKS
-        && start_position <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && instruction_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_position
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires block_cursor < selected_blocks.length
+        && start_position <= selected_instructions.length
+        && instruction_length <= selected_instructions.length - start_position
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
 {
     let cmp_cursor: u64 = constants.pending_commuted_cmp_cursor;
     let terminator: |selected_ir|::SelectedTerminatorEntry = selected_terminators[block_cursor];
     let swapped_branch: u64 = |scalar_imm|::commute_unsigned_or_eq_branch(terminator.branch_condition_kind);
-    match constants.has_pending_commuted_cmp && constants.rules.scalar && constants.pending_commuted_cmp_rhs < |selected_ir|::MAX_SELECTED_VREGS
+    match constants.has_pending_commuted_cmp && constants.rules.scalar && constants.pending_commuted_cmp_rhs < |selected_ir|::VREG_ID_END && cmp_cursor < selected_instructions.length
             && cmp_cursor >= start_position && cmp_cursor < start_position + instruction_length && terminator.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH
             && swapped_branch != 0u64 {
         true -> {
@@ -402,28 +374,20 @@ machine finish_conditional_branch(
     block_index: u64,
     terminator: |selected_ir|::SelectedTerminatorEntry,
     tracks: @[|ctrack|::VregTrack],
-    bv_defined: @[u16]
+    bv_defined: @[u64]
 )
-    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS
-        && bv_defined.length == |selected_ir|::MAX_SELECTED_VREGS
-        && block_index < |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires tracks.length <= |selected_ir|::VREG_ID_END && bv_defined.length == tracks.length && block_index < selected_blocks.length
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
 {
     let condition: u64 = terminator.condition_vreg;
     let tests_zero: bool8 = terminator.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && (terminator.branch_condition_kind == 2u64 || terminator.branch_condition_kind == 3u64);
-    let bit_index: u8 = match tests_zero && condition < |selected_ir|::MAX_SELECTED_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, condition)
-            && (tracks[condition].imm_def_opcode == |selected_ir|::SEL_OP_AND_RI || tracks[condition].imm_def_opcode == |selected_ir|::SEL_OP_AND_MASK)
-            && tracks[condition].imm_def_imm != 0u64 {
+    let bit_index: u8 = match tests_zero && condition < tracks.length && |ctrack|::imm_def_live(tracks, bv_defined, condition) && (tracks[condition].imm_def_opcode == |selected_ir|::SEL_OP_AND_RI
+            || tracks[condition].imm_def_opcode == |selected_ir|::SEL_OP_AND_MASK) && tracks[condition].imm_def_imm != 0u64 {
         true -> |ctrack|::power_of_two_shift(tracks[condition].imm_def_imm),
         false -> 64u8
     };
-    match bit_index < 64u8 && condition < |selected_ir|::MAX_SELECTED_VREGS {
+    match bit_index < 64u8 && condition < tracks.length {
         true -> {
             let want_nonzero: u64 = match terminator.branch_condition_kind == 2u64 {
                 true -> 64u64,
@@ -454,14 +418,9 @@ machine compact_range(
     block_end: u64,
     used: @[bool8]
 )
-    requires block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires block_cursor <= block_end && block_end <= selected_blocks.length
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
     terminates by block_end - block_cursor
 {
     match block_cursor < block_end {
@@ -470,7 +429,7 @@ machine compact_range(
             let block_entry: @|selected_ir|::SelectedBlockEntry = @selected_blocks[block_cursor];
             let start_position: u64 = block_entry.instructions_start;
             let instruction_length: u64 = block_entry.instructions_len;
-            match start_position <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && instruction_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_position {
+            match start_position <= selected_instructions.length && instruction_length <= selected_instructions.length - start_position {
                 false -> {},
                 true -> {
                     let new_end: u64 = compact_block(
@@ -525,23 +484,18 @@ machine eliminate_in_range(
     limit: u64,
     uses: @mutable |operands|::Uses,
     u_used: @mutable [bool8],
-    u_head: @mutable [u16],
+    u_head: @mutable [u64],
     u_defs: @mutable [|operands|::Definition],
     u_pend: @mutable [u16]
 )
-    requires u_used.length == |selected_ir|::MAX_SELECTED_VREGS
-        && u_head.length == |selected_ir|::MAX_SELECTED_VREGS
-        && u_defs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && u_pend.length == |selected_ir|::MAX_SELECTED_VREGS
+    requires u_used.length <= |selected_ir|::VREG_ID_END
+        && u_head.length == u_used.length
+        && u_defs.length >= selected_instructions.length
+        && u_pend.length == u_used.length
         && first <= limit
-        && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && limit <= selected_blocks.length
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
 {
     match |operands|::trace_uses(
             program,
@@ -606,14 +560,9 @@ machine block_insts_read_vreg(
     block_end: u64,
     target_virtual_register: u64
 ) -> bool8
-    requires cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires cursor <= block_end && block_end <= selected_instructions.length
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
     terminates by block_end - cursor
 {
     let outcome: bool8 = match cursor < block_end {
@@ -669,14 +618,9 @@ machine range_has_other_vreg_use(
     own_block: u64,
     target_virtual_register: u64
 ) -> bool8
-    requires block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires block_cursor <= block_end && block_end <= selected_blocks.length
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
     terminates by block_end - block_cursor
 {
     let outcome: bool8 = match block_cursor < block_end {
@@ -685,7 +629,7 @@ machine range_has_other_vreg_use(
             let block_entry: @|selected_ir|::SelectedBlockEntry = @selected_blocks[block_cursor];
             let start_position: u64 = block_entry.instructions_start;
             let instruction_length: u64 = block_entry.instructions_len;
-            match start_position <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && instruction_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_position {
+            match start_position <= selected_instructions.length && instruction_length <= selected_instructions.length - start_position {
                 false -> true,
                 true -> {
                     let instruction_hit: bool8 = block_insts_read_vreg(
@@ -881,14 +825,14 @@ machine clear_use_counts(
     uc_dirty: @[u16],
     uc_mark: @mutable [bool8]
 )
-    requires uc_instruction.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_term.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_mark.length == |selected_ir|::MAX_SELECTED_VREGS
+    requires uc_instruction.length <= |selected_ir|::VREG_ID_END
+        && uc_term.length == uc_instruction.length
+        && uc_dirty.length == uc_instruction.length
+        && uc_mark.length == uc_instruction.length
 {
-    let limit: u64 = match counts.dirty_len <= |selected_ir|::MAX_SELECTED_VREGS {
+    let limit: u64 = match counts.dirty_len <= uc_instruction.length {
         true -> counts.dirty_len,
-        false -> |selected_ir|::MAX_SELECTED_VREGS
+        false -> uc_instruction.length
     };
     reset_loop(uc_instruction, uc_term, uc_dirty, uc_mark, 0u64, limit);
     counts.dirty_len = 0u64;
@@ -902,19 +846,19 @@ machine clear_use_counts(
         index: u64,
         limit: u64
     )
-        requires instructions.length == |selected_ir|::MAX_SELECTED_VREGS
-            && terms.length == |selected_ir|::MAX_SELECTED_VREGS
-            && dirty.length == |selected_ir|::MAX_SELECTED_VREGS
-            && marks.length == |selected_ir|::MAX_SELECTED_VREGS
+        requires instructions.length <= |selected_ir|::VREG_ID_END
+            && terms.length == instructions.length
+            && dirty.length == instructions.length
+            && marks.length == instructions.length
             && index <= limit
-            && limit <= |selected_ir|::MAX_SELECTED_VREGS
+            && limit <= instructions.length
         terminates by limit - index
     {
         match index < limit {
             false -> {},
             true -> {
                 let register: u64 = dirty[index] as u64;
-                match register < |selected_ir|::MAX_SELECTED_VREGS {
+                match register < instructions.length {
                     true -> {
                         instructions[register] = 0u8;
                         terms[register] = 0u8;
@@ -937,18 +881,18 @@ machine note_use_vreg(
     register: u64,
     is_term: bool8
 )
-    requires uc_instruction.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_term.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_mark.length == |selected_ir|::MAX_SELECTED_VREGS
+    requires uc_instruction.length <= |selected_ir|::VREG_ID_END
+        && uc_term.length == uc_instruction.length
+        && uc_dirty.length == uc_instruction.length
+        && uc_mark.length == uc_instruction.length
 {
-    match register < |selected_ir|::MAX_SELECTED_VREGS {
+    match register < uc_instruction.length {
         false -> {
             counts.built = false;
         },
         true -> {
             let dlen: u64 = counts.dirty_len;
-            match !uc_mark[register] && dlen < |selected_ir|::MAX_SELECTED_VREGS {
+            match !uc_mark[register] && dlen < uc_instruction.length {
                 true -> {
                     uc_mark[register] = true;
                     uc_dirty[dlen] = register as u16;
@@ -991,19 +935,14 @@ machine build_use_counts_for_range(
     uc_dirty: @mutable [u16],
     uc_mark: @mutable [bool8]
 )
-    requires uc_inst.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_term.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_mark.length == |selected_ir|::MAX_SELECTED_VREGS
+    requires uc_inst.length <= |selected_ir|::VREG_ID_END
+        && uc_term.length == uc_inst.length
+        && uc_dirty.length == uc_inst.length
+        && uc_mark.length == uc_inst.length
         && range_start <= range_end
-        && range_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && range_end <= si_blocks.length
+    requires si_blocks.length <= 4294967295u64
+    requires si_terminators.length == si_blocks.length
 {
     clear_use_counts(counts, uc_inst, uc_term, uc_dirty, uc_mark);
     counts.built = true;
@@ -1034,10 +973,10 @@ machine build_use_counts_for_range(
         uc_dirty: @mutable [u16],
         uc_mark: @mutable [bool8]
     )
-        requires uc_instruction.length == |selected_ir|::MAX_SELECTED_VREGS
-            && uc_term.length == |selected_ir|::MAX_SELECTED_VREGS
-            && uc_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
-            && uc_mark.length == |selected_ir|::MAX_SELECTED_VREGS
+        requires uc_instruction.length <= |selected_ir|::VREG_ID_END
+            && uc_term.length == uc_instruction.length
+            && uc_dirty.length == uc_instruction.length
+            && uc_mark.length == uc_instruction.length
             && index <= arguments.length
         terminates by arguments.length - index
     {
@@ -1067,19 +1006,14 @@ machine build_use_counts_for_range(
         uc_dirty: @mutable [u16],
         uc_mark: @mutable [bool8]
     )
-        requires uc_instruction.length == |selected_ir|::MAX_SELECTED_VREGS
-            && uc_term.length == |selected_ir|::MAX_SELECTED_VREGS
-            && uc_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
-            && uc_mark.length == |selected_ir|::MAX_SELECTED_VREGS
+        requires uc_instruction.length <= |selected_ir|::VREG_ID_END
+            && uc_term.length == uc_instruction.length
+            && uc_dirty.length == uc_instruction.length
+            && uc_mark.length == uc_instruction.length
             && cursor <= block_end
-            && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires si_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+            && block_end <= selected_instructions.length
+        requires selected_blocks.length <= 4294967295u64
+        requires selected_terminators.length == selected_blocks.length
         terminates by block_end - cursor
     {
         match cursor < block_end {
@@ -1157,19 +1091,14 @@ machine build_use_counts_for_range(
         uc_dirty: @mutable [u16],
         uc_mark: @mutable [bool8]
     )
-        requires uc_instruction.length == |selected_ir|::MAX_SELECTED_VREGS
-            && uc_term.length == |selected_ir|::MAX_SELECTED_VREGS
-            && uc_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
-            && uc_mark.length == |selected_ir|::MAX_SELECTED_VREGS
+        requires uc_instruction.length <= |selected_ir|::VREG_ID_END
+            && uc_term.length == uc_instruction.length
+            && uc_dirty.length == uc_instruction.length
+            && uc_mark.length == uc_instruction.length
             && block_cursor <= block_end
-            && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires si_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+            && block_end <= selected_blocks.length
+        requires selected_blocks.length <= 4294967295u64
+        requires selected_terminators.length == selected_blocks.length
         terminates by block_end - block_cursor
     {
         match block_cursor < block_end {
@@ -1178,7 +1107,7 @@ machine build_use_counts_for_range(
                 let block_entry: @|selected_ir|::SelectedBlockEntry = @selected_blocks[block_cursor];
                 let start_position: u64 = block_entry.instructions_start;
                 let instruction_length: u64 = block_entry.instructions_len;
-                match start_position <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && instruction_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_position {
+                match start_position <= selected_instructions.length && instruction_length <= selected_instructions.length - start_position {
                     true ->
                         scan_insts(
                             program,
@@ -1255,20 +1184,15 @@ machine has_other_vreg_use_fast(
     uc_dirty: @mutable [u16],
     uc_mark: @mutable [bool8]
 ) -> bool8
-    requires uc_instruction.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_term.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_mark.length == |selected_ir|::MAX_SELECTED_VREGS
+    requires uc_instruction.length <= |selected_ir|::VREG_ID_END
+        && uc_term.length == uc_instruction.length
+        && uc_dirty.length == uc_instruction.length
+        && uc_mark.length == uc_instruction.length
         && range_start <= own_block
         && own_block < block_end
-        && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && block_end <= selected_blocks.length
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
 {
     match !counts.built {
         true ->
@@ -1291,7 +1215,7 @@ machine has_other_vreg_use_fast(
             ),
         false -> {}
     };
-    let outcome: bool8 = match !counts.built || target_virtual_register >= |selected_ir|::MAX_SELECTED_VREGS {
+    let outcome: bool8 = match !counts.built || target_virtual_register >= uc_instruction.length {
         true ->
             range_has_other_vreg_use(
                 program,
@@ -1346,30 +1270,26 @@ machine fold_trailing_eq_cmp_branch_in_block(
     uc_dirty: @mutable [u16],
     uc_mark: @mutable [bool8]
 )
-    requires uc_instruction.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_term.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_mark.length == |selected_ir|::MAX_SELECTED_VREGS
+    requires uc_instruction.length <= |selected_ir|::VREG_ID_END
+        && uc_term.length == uc_instruction.length
+        && uc_dirty.length == uc_instruction.length
+        && uc_mark.length == uc_instruction.length
         && range_start <= block_cursor
         && block_cursor < block_end
-        && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && block_end <= selected_blocks.length
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
 {
     let eq_term: |selected_ir|::SelectedTerminatorEntry = selected_terminators[block_cursor];
     let eq_block: |selected_ir|::SelectedBlockEntry = selected_blocks[block_cursor];
     let eq_start: u64 = eq_block.instructions_start;
     let eq_length: u64 = eq_block.instructions_len;
+    let comparison_index: u64 = eq_start +| (eq_length -| 1u64);
+    let previous_index: u64 = comparison_index -| 1u64;
     match eq_term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && (eq_term.branch_condition_kind == 2u64 || eq_term.branch_condition_kind == 3u64)
-            && eq_length >= 2u64 && eq_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && eq_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - eq_start {
+            && eq_length >= 2u64 && eq_start <= selected_instructions.length && eq_length <= selected_instructions.length - eq_start && previous_index < selected_instructions.length
+            && comparison_index < selected_instructions.length {
         true -> {
-            let comparison_index: u64 = eq_start + eq_length - 1u64;
-            let previous_index: u64 = comparison_index - 1u64;
             let previous_instruction: |selected_ir|::SelectedInstructionEntry = selected_instructions[previous_index];
             let comparison_instruction: |selected_ir|::SelectedInstructionEntry = selected_instructions[comparison_index];
             let eq_fold: EqCmpFoldResult = classify_eq_cmp_imm_fold(
@@ -1446,20 +1366,15 @@ machine fuse_trailing_and_branches_in_range(
     uc_dirty: @mutable [u16],
     uc_mark: @mutable [bool8]
 )
-    requires uc_instruction.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_term.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
-        && uc_mark.length == |selected_ir|::MAX_SELECTED_VREGS
+    requires uc_instruction.length <= |selected_ir|::VREG_ID_END
+        && uc_term.length == uc_instruction.length
+        && uc_dirty.length == uc_instruction.length
+        && uc_mark.length == uc_instruction.length
         && range_start <= block_cursor
         && block_cursor <= block_end
-        && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && block_end <= selected_blocks.length
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
     terminates by block_end - block_cursor
 {
     match block_cursor < block_end {
@@ -1469,10 +1384,11 @@ machine fuse_trailing_and_branches_in_range(
             let block_entry: @|selected_ir|::SelectedBlockEntry = @selected_blocks[block_cursor];
             let start_position: u64 = block_entry.instructions_start;
             let instruction_length: u64 = block_entry.instructions_len;
+            let last_index: u64 = start_position +| (instruction_length -| 1u64);
             match terminator.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && (terminator.branch_condition_kind == 2u64 || terminator.branch_condition_kind == 3u64)
-                    && instruction_length >= 1u64 && start_position <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && instruction_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_position {
+                    && instruction_length >= 1u64 && start_position <= selected_instructions.length && instruction_length <= selected_instructions.length - start_position
+                    && last_index < selected_instructions.length {
                 true -> {
-                    let last_index: u64 = start_position + instruction_length - 1u64;
                     let last_instruction: |selected_ir|::SelectedInstructionEntry = selected_instructions[last_index];
                     let fusion_kind: u8 = classify_trailing_branch_fusion(last_instruction, program.target_arch == |selected_ir|::SEL_ARCH_X86_64);
                     match fusion_kind != 0u8 && (last_instruction.destination_vreg as u64) == terminator.condition_vreg && !has_other_vreg_use_fast(
@@ -1574,14 +1490,9 @@ machine find_block_slot_by_id(
     block_end: u64,
     wanted_id: u64
 ) -> u64
-    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires block_start <= block_end && block_end <= si_blocks.length
+    requires si_blocks.length <= 4294967295u64
+    requires si_terminators.length == si_blocks.length
 {
     // Streamed functions start at nonzero program block IDs while occupying
     // local slots `[block_start..block_end)`. Probe relative to the first slot
@@ -1662,18 +1573,13 @@ machine find_block_slot_by_id(
         limit: u64,
         target_id: u64
     ) -> u64
-        requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires si_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires cursor <= limit && limit <= selected_blocks.length
+        requires selected_blocks.length <= 4294967295u64
+        requires selected_terminators.length == selected_blocks.length
         terminates by limit - cursor
     {
         let outcome: u64 = match cursor < limit {
-            false -> |selected_ir|::MAX_SELECTED_BLOCKS,
+            false -> selected_blocks.length,
             true ->
                 match selected_blocks[cursor].block_id == target_id {
                     true -> cursor,
@@ -1714,18 +1620,9 @@ machine collect_successors(
     end: u64,
     cursor: u64
 ) -> bool8
-    requires succ_spans.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        && succ_targets.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
-        && start <= cursor
-        && cursor <= end
-        && end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires succ_spans.length == si_blocks.length && succ_targets.length == 2 * si_blocks.length && start <= cursor && cursor <= end && end <= si_blocks.length
+    requires si_blocks.length <= 4294967295u64
+    requires si_terminators.length == si_blocks.length
     terminates by end - cursor
 {
     let outcome: bool8 = match cursor < end {
@@ -1742,32 +1639,36 @@ machine collect_successors(
             };
             let local: u64 = cursor - start;
             let offset: u64 = local * 2;
-            succ_spans[local] = |reachability|::BlockSuccessorSpan { successor_start: offset as u32, successor_count: count };
-            // An absent arm must not retain an edge of the previous function.
-            succ_targets[offset] = 0;
-            succ_targets[offset + 1] = 0;
-            match {
-                count > 2 -> false,
-                count > 0 && !add_target(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, selected_argument_virtual_registers, selected_argument_parameter_bits, succ_targets, start, end, terminator.taken_target_block, offset) ->
-                    false,
-                count == 2 && !add_target(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, selected_argument_virtual_registers, selected_argument_parameter_bits, succ_targets, start, end, terminator.fallthrough_target_block, offset + 1) ->
-                    false,
-                _ ->
-                    collect_successors(
-                        program,
-                        si_functions,
-                        si_blocks,
-                        si_instructions,
-                        si_terminators,
-                        si_trapping,
-                        selected_argument_virtual_registers,
-                        selected_argument_parameter_bits,
-                        succ_spans,
-                        succ_targets,
-                        start,
-                        end,
-                        cursor + 1
-                    )
+            match offset <= 4294967295u64 && offset < succ_targets.length && offset + 1u64 < succ_targets.length && count <= 2u32 {
+                false -> false,
+                true -> {
+                    succ_spans[local] = |reachability|::BlockSuccessorSpan { successor_start: offset as u32, successor_count: count };
+                    // An absent arm must not retain an edge of the previous function.
+                    succ_targets[offset] = 0;
+                    succ_targets[offset + 1] = 0;
+                    match {
+                        count > 0 && !add_target(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, selected_argument_virtual_registers, selected_argument_parameter_bits, succ_targets, start, end, terminator.taken_target_block, offset) ->
+                            false,
+                        count == 2 && !add_target(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, selected_argument_virtual_registers, selected_argument_parameter_bits, succ_targets, start, end, terminator.fallthrough_target_block, offset + 1) ->
+                            false,
+                        _ ->
+                            collect_successors(
+                                program,
+                                si_functions,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                si_trapping,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
+                                succ_spans,
+                                succ_targets,
+                                start,
+                                end,
+                                cursor + 1
+                            )
+                    }
+                }
             }
         }
     };
@@ -1788,14 +1689,9 @@ machine collect_successors(
         id: u64,
         offset: u64
     ) -> bool8
-        requires targets.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS && start <= end && end <= |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires si_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires targets.length == 2 * selected_blocks.length && start <= end && end <= selected_blocks.length
+        requires selected_blocks.length <= 4294967295u64
+        requires selected_terminators.length == selected_blocks.length
     {
         let slot: u64 = find_block_slot_by_id(
             program,
@@ -1859,14 +1755,9 @@ machine thread_edges(
     routes: @[|jumps|::Route],
     cursor: u64
 ) -> bool8
-    requires start <= cursor && cursor <= end && end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires start <= cursor && cursor <= end && end <= selected_blocks.length
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
     terminates by end - cursor
 {
     let outcome: bool8 = match cursor < end {
@@ -1955,18 +1846,13 @@ machine insert_instruction_at_block_end(
     insert_position: u64,
     new_instruction: |selected_ir|::SelectedInstructionEntry
 ) -> bool8
-    requires block_cursor < |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires block_cursor < si_blocks.length
+    requires si_blocks.length <= 4294967295u64
+    requires si_terminators.length == si_blocks.length
 {
     let total_instructions: u64 = program.instruction_count;
     let total_blocks: u64 = program.block_count;
-    let outcome: bool8 = match total_instructions < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && insert_position <= total_instructions && total_blocks <= |selected_ir|::MAX_SELECTED_BLOCKS {
+    let outcome: bool8 = match total_instructions < si_instructions.length && insert_position <= total_instructions && total_blocks <= si_blocks.length {
         false -> false,
         true -> {
             shift_right(
@@ -2015,14 +1901,9 @@ machine insert_instruction_at_block_end(
         destination_index: u64,
         stop_position: u64
     )
-        requires stop_position <= destination_index && destination_index < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires si_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires stop_position <= destination_index && destination_index < selected_instructions.length
+        requires selected_blocks.length <= 4294967295u64
+        requires selected_terminators.length == selected_blocks.length
         terminates by destination_index - stop_position
     {
         match destination_index > stop_position {
@@ -2059,14 +1940,9 @@ machine insert_instruction_at_block_end(
         owner_block: u64,
         position: u64
     )
-        requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires si_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires cursor <= limit && limit <= selected_blocks.length
+        requires selected_blocks.length <= 4294967295u64
+        requires selected_terminators.length == selected_blocks.length
         terminates by limit - cursor
     {
         match cursor < limit {
@@ -2120,9 +1996,9 @@ machine build_if_convert_select_inst(
     false_virtual_register: u64,
     branch_condition: u64
 ) -> |selected_ir|::SelectedInstructionEntry
-    requires result_virtual_register < |selected_ir|::MAX_SELECTED_VREGS
-        && true_virtual_register < |selected_ir|::MAX_SELECTED_VREGS
-        && false_virtual_register < |selected_ir|::MAX_SELECTED_VREGS
+    requires result_virtual_register < |selected_ir|::VREG_ID_END
+        && true_virtual_register < |selected_ir|::VREG_ID_END
+        && false_virtual_register < |selected_ir|::VREG_ID_END
 {
     let condition_u8: u8 = (branch_condition & 255u64) as u8;
     let outcome: |selected_ir|::SelectedInstructionEntry = match {
@@ -2210,18 +2086,13 @@ machine valid_function_ranges(
     owned: @mutable [bool8]
 ) -> bool8
     requires
-    blocks <= |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    blocks <= si_blocks.length
+    requires si_blocks.length <= 4294967295u64
+    requires si_terminators.length == si_blocks.length
     reaches none
 {
     let count: u64 = program.function_count;
-    let outcome: bool8 = match count <= |selected_ir|::MAX_SELECTED_FUNCTIONS && count <= blocks && blocks <= owned.length {
+    let outcome: bool8 = match count <= si_functions.length && count <= blocks && blocks <= owned.length {
         false -> false,
         true -> {
             // Reachability runs later and initializes its own live prefix.
@@ -2294,15 +2165,10 @@ machine valid_function_ranges(
         flags: @mutable [bool8],
         remaining: u64
     ) -> bool8
-        requires index <= limit && limit <= |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires flags.length <= |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires si_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires index <= limit && limit <= selected_functions.length
+        requires flags.length <= selected_blocks.length
+        requires selected_blocks.length <= 4294967295u64
+        requires selected_terminators.length == selected_blocks.length
         terminates by limit - index
     {
         let outcome: bool8 = match index < limit {

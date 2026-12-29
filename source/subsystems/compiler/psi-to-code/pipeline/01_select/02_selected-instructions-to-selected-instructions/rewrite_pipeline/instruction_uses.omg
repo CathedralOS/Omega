@@ -3,9 +3,6 @@
 // reaches an effect or a terminator. A cycle alone supplies no root.
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 
-const REGISTERS: u64 = |selected_ir|::MAX_SELECTED_VREGS;
-const INSTRUCTIONS: u64 = |selected_ir|::MAX_SELECTED_INSTRUCTIONS;
-
 // Every pass classifies every instruction, so an opcode family is one bit
 // per opcode. An opcode past the last bit belongs to no family.
 const WITHOUT_DESTINATION: u64 = (1u64 << (|selected_ir|::SEL_OP_NOP as u64)) | (1u64 << (|selected_ir|::SEL_OP_STORE_MEM as u64)) | (1u64 << (|selected_ir|::SEL_OP_CMP_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_CMP_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_CMP_ZERO as u64)) | (1u64 << (|selected_ir|::SEL_OP_TEST_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_TEST_RI as u64));
@@ -15,9 +12,9 @@ const WITHOUT_LEFT_OPERAND: u64 = (1u64 << (|selected_ir|::SEL_OP_NOP as u64)) |
 const READS_RIGHT_OPERAND: u64 = (1u64 << (|selected_ir|::SEL_OP_TRAPPING_INTEGER as u64)) | (1u64 << (|selected_ir|::SEL_OP_SATURATING_INTEGER as u64)) | (1u64 << (|selected_ir|::SEL_OP_ADD_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SUB_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_MUL_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_MNEG as u64)) | (1u64 << (|selected_ir|::SEL_OP_DIV_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_REM_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_AND_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_OR_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_XOR_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHL_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHR_U_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHR_S_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHIFTED_ALU_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_CMP_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_ALPHA_COMPARE_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_ALPHA_MIN_MAX as u64)) | (1u64 << (|selected_ir|::SEL_OP_TEST_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_STORE_MEM as u64)) | (1u64 << (|selected_ir|::SEL_OP_MUL_ADD_SHIFTED as u64)) | (1u64 << (|selected_ir|::SEL_OP_CALL_DIRECT as u64)) | (1u64 << (|selected_ir|::SEL_OP_CALL_EXTERNAL as u64)) | (1u64 << (|selected_ir|::SEL_OP_CSEL as u64)) | (1u64 << (|selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE as u64)) | (1u64 << (|selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL as u64)) | (1u64 << (|selected_ir|::SEL_OP_SCALAR_FLOAT as u64));
 
 public data Definition [copy] {
-    left: u16;
-    right: u16;
-    previous: u16;
+    left: u32;
+    right: u32;
+    previous: u64;
     register: u16;
 }
 
@@ -68,7 +65,7 @@ public machine removable(
 machine removable_row(
     instruction: @|selected_ir|::SelectedInstructionEntry
 ) -> bool8 {
-    opcode_is_pure_dce_candidate(instruction.opcode) && !instruction.writes_flags && instruction.trapping_index == 0u16 && (instruction.destination_vreg as u64) < REGISTERS
+    opcode_is_pure_dce_candidate(instruction.opcode) && !instruction.writes_flags && instruction.trapping_index == 0u16
 }
 
 machine reset_used(
@@ -76,14 +73,14 @@ machine reset_used(
     u_pend: @[u16],
     remaining: u64
 )
-    requires u_used.length == REGISTERS && u_pend.length == REGISTERS && remaining <= REGISTERS
+    requires u_used.length <= |selected_ir|::VREG_ID_END && u_pend.length == u_used.length && remaining <= u_used.length
     terminates by remaining
 {
     match remaining > 0 {
         false -> {},
         true -> {
             let register: u64 = u_pend[remaining - 1] as u64;
-            match register < REGISTERS {
+            match register < u_used.length {
                 true -> {
                     u_used[register] = false;
                 },
@@ -95,20 +92,20 @@ machine reset_used(
 }
 
 machine reset_heads(
-    u_head: @mutable [u16],
+    u_head: @mutable [u64],
     u_defs: @[Definition],
     remaining: u64
 )
-    requires u_head.length == REGISTERS && u_defs.length == INSTRUCTIONS && remaining <= INSTRUCTIONS
+    requires u_head.length <= |selected_ir|::VREG_ID_END && remaining <= u_defs.length
     terminates by remaining
 {
     match remaining > 0 {
         false -> {},
         true -> {
             let register_id: u64 = u_defs[remaining - 1].register as u64;
-            match register_id < REGISTERS {
+            match register_id < u_head.length {
                 true -> {
-                    u_head[register_id] = 0u16;
+                    u_head[register_id] = 0u64;
                 },
                 false -> {}
             };
@@ -123,9 +120,9 @@ machine mark(
     u_pend: @mutable [u16],
     register: u64
 )
-    requires u_used.length == REGISTERS && u_pend.length == REGISTERS
+    requires u_used.length <= |selected_ir|::VREG_ID_END && u_pend.length == u_used.length
 {
-    match register < REGISTERS {
+    match register < u_used.length && register < |selected_ir|::VREG_ID_END {
         false -> {
             trace.invalid = true;
         },
@@ -133,7 +130,7 @@ machine mark(
             let end: u64 = trace.end;
             match {
                 u_used[register] -> {},
-                end < REGISTERS -> {
+                end < u_used.length -> {
                     u_used[register] = true;
                     u_pend[end] = register as u16;
                     trace.end = end + 1;
@@ -152,7 +149,7 @@ machine mark_inputs(
     u_pend: @mutable [u16],
     instruction: @|selected_ir|::SelectedInstructionEntry
 )
-    requires u_used.length == REGISTERS && u_pend.length == REGISTERS
+    requires u_used.length <= |selected_ir|::VREG_ID_END && u_pend.length == u_used.length
 {
     match opcode_reads_left_operand(instruction.opcode) {
         true -> mark(trace, u_used, u_pend, (instruction.source_left_vreg as u64)),
@@ -171,7 +168,7 @@ machine mark_call_arguments(
     arguments: @[u64],
     index: u64
 )
-    requires u_used.length == REGISTERS && u_pend.length == REGISTERS && index <= arguments.length
+    requires u_used.length <= |selected_ir|::VREG_ID_END && u_pend.length == u_used.length && index <= arguments.length
     terminates by arguments.length - index
 {
     match index < arguments.length {
@@ -194,25 +191,19 @@ machine index_instructions(
     selected_argument_parameter_bits: @[u16],
     trace: @mutable Uses,
     u_used: @mutable [bool8],
-    u_head: @mutable [u16],
+    u_head: @mutable [u64],
     u_defs: @mutable [Definition],
     u_pend: @mutable [u16],
     cursor: u64,
     end: u64
 )
-    requires u_used.length == REGISTERS
-        && u_head.length == REGISTERS
-        && u_defs.length == INSTRUCTIONS
-        && u_pend.length == REGISTERS
+    requires u_used.length <= |selected_ir|::VREG_ID_END
+        && u_head.length == u_used.length
+        && u_defs.length >= selected_instructions.length
+        && u_pend.length == u_used.length
         && cursor <= end
-        && end <= INSTRUCTIONS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && end <= selected_instructions.length
+    requires selected_terminators.length == selected_blocks.length
     terminates by end - cursor
 {
     match cursor < end {
@@ -248,20 +239,20 @@ machine index_instructions(
                         }
                     }
                 },
-                destination < REGISTERS && row < INSTRUCTIONS -> {
-                    let previous: u16 = u_head[destination];
+                destination < u_used.length && row < selected_instructions.length -> {
+                    let previous: u64 = u_head[destination];
                     let operation: u8 = instruction.opcode;
                     let reads_l: bool8 = opcode_reads_left_operand(operation);
                     let reads_r: bool8 = opcode_reads_right_operand(operation);
-                    let left_operation: u16 = match {
-                        !reads_l -> REGISTERS as u16,
-                        (instruction.source_left_vreg as u64) < REGISTERS -> instruction.source_left_vreg as u16,
-                        _ -> (REGISTERS + 1) as u16
+                    let left_operation: u32 = match {
+                        !reads_l -> u_used.length as u32,
+                        (instruction.source_left_vreg as u64) < u_used.length -> instruction.source_left_vreg as u32,
+                        _ -> (u_used.length + 1) as u32
                     };
-                    let right_operation: u16 = match {
-                        !reads_r -> REGISTERS as u16,
-                        (instruction.source_right_vreg as u64) < REGISTERS -> instruction.source_right_vreg as u16,
-                        _ -> (REGISTERS + 1) as u16
+                    let right_operation: u32 = match {
+                        !reads_r -> u_used.length as u32,
+                        (instruction.source_right_vreg as u64) < u_used.length -> instruction.source_right_vreg as u32,
+                        _ -> (u_used.length + 1) as u32
                     };
                     u_defs[row] = Definition {
                         left: left_operation,
@@ -269,7 +260,7 @@ machine index_instructions(
                         previous: previous,
                         register: destination as u16
                     };
-                    u_head[destination] = (row + 1) as u16;
+                    u_head[destination] = row + 1;
                     trace.count = row + 1;
                 },
                 _ -> {
@@ -310,23 +301,17 @@ machine index_blocks(
     block_end: u64,
     trace: @mutable Uses,
     u_used: @mutable [bool8],
-    u_head: @mutable [u16],
+    u_head: @mutable [u64],
     u_defs: @mutable [Definition],
     u_pend: @mutable [u16]
 )
-    requires u_used.length == REGISTERS
-        && u_head.length == REGISTERS
-        && u_defs.length == INSTRUCTIONS
-        && u_pend.length == REGISTERS
+    requires u_used.length <= |selected_ir|::VREG_ID_END
+        && u_head.length == u_used.length
+        && u_defs.length >= selected_instructions.length
+        && u_pend.length == u_used.length
         && block_cursor <= block_end
-        && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && block_end <= selected_blocks.length
+    requires selected_terminators.length == selected_blocks.length
     terminates by block_end - block_cursor
 {
     match block_cursor < block_end {
@@ -335,7 +320,7 @@ machine index_blocks(
             let block_entry: @|selected_ir|::SelectedBlockEntry = @selected_blocks[block_cursor];
             let start_position: u64 = block_entry.instructions_start;
             let instruction_length: u64 = block_entry.instructions_len;
-            match start_position <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && instruction_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_position {
+            match start_position <= selected_instructions.length && instruction_length <= selected_instructions.length - start_position {
                 false -> {
                     trace.invalid = true;
                 },
@@ -402,12 +387,12 @@ machine follow_definitions(
     u_pend: @mutable [u16],
     link: u64
 )
-    requires u_used.length == REGISTERS && u_defs.length == INSTRUCTIONS && u_pend.length == REGISTERS
+    requires u_used.length <= |selected_ir|::VREG_ID_END && u_pend.length == u_used.length
     terminates by link
 {
     match {
         link == 0 -> {},
-        link <= INSTRUCTIONS -> {
+        link <= u_defs.length -> {
             let row: Definition = u_defs[link - 1];
             let left_operation: u64 = row.left as u64;
             let right_operation: u64 = row.right as u64;
@@ -417,11 +402,11 @@ machine follow_definitions(
                     trace.invalid = true;
                 },
                 true -> {
-                    match left_operation != REGISTERS {
+                    match left_operation != u_used.length {
                         true -> mark(trace, u_used, u_pend, left_operation),
                         false -> {}
                     };
-                    match right_operation != REGISTERS {
+                    match right_operation != u_used.length {
                         true -> mark(trace, u_used, u_pend, right_operation),
                         false -> {}
                     };
@@ -440,19 +425,19 @@ machine follow_definitions(
 machine visit(
     trace: @mutable Uses,
     u_used: @mutable [bool8],
-    u_head: @[u16],
+    u_head: @[u64],
     u_defs: @[Definition],
     u_pend: @mutable [u16],
     index: u64
 )
-    requires u_used.length == REGISTERS && u_head.length == REGISTERS && u_defs.length == INSTRUCTIONS && u_pend.length == REGISTERS && index <= REGISTERS
-    terminates by REGISTERS - index
+    requires u_used.length <= |selected_ir|::VREG_ID_END && u_head.length == u_used.length && u_pend.length == u_used.length && index <= u_used.length
+    terminates by u_used.length - index
 {
-    match index < REGISTERS && index < trace.end && !trace.invalid {
+    match index < u_used.length && index < trace.end && !trace.invalid {
         false -> {},
         true -> {
             let register: u64 = u_pend[index] as u64;
-            match register < REGISTERS {
+            match register < u_used.length {
                 false -> {
                     trace.invalid = true;
                 },
@@ -479,27 +464,21 @@ public machine trace_uses(
     limit: u64,
     trace: @mutable Uses,
     u_used: @mutable [bool8],
-    u_head: @mutable [u16],
+    u_head: @mutable [u64],
     u_defs: @mutable [Definition],
     u_pend: @mutable [u16]
 ) -> bool8
-    requires u_used.length == REGISTERS
-        && u_head.length == REGISTERS
-        && u_defs.length == INSTRUCTIONS
-        && u_pend.length == REGISTERS
+    requires u_used.length <= |selected_ir|::VREG_ID_END
+        && u_head.length == u_used.length
+        && u_defs.length >= si_instructions.length
+        && u_pend.length == u_used.length
         && first <= limit
-        && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && limit <= si_blocks.length
+    requires si_terminators.length == si_blocks.length
 {
     let queued: u64 = trace.end;
     let rows: u64 = trace.count;
-    let outcome: bool8 = match queued <= REGISTERS && rows <= INSTRUCTIONS {
+    let outcome: bool8 = match queued <= u_used.length && rows <= si_instructions.length {
         false -> false,
         true -> {
             reset_used(u_used, u_pend, queued);

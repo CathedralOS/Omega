@@ -17,6 +17,11 @@ machine build(
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system_dep, @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/page-slab" }), @vm_services[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline" }),
+        @vm_services[..]
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/machine-forms" }));
     _ = |dependency|::add(
         builder,

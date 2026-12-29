@@ -1,0 +1,255 @@
+// These columns live for one compilation. Both Alpha entry points use the
+// admitted program's demand. Hosted targets reuse one set across the stream.
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use admit_pipeline.omg as admission;
+
+// Size a stream for the largest root function and the small callees the
+// admission policy can inline. Never reserve slots for absent callees.
+public machine for_stream(
+    largest: |abstract_ir|::BatchShape,
+    allow_inlining: bool8
+) -> |abstract_ir|::BatchShape {
+    let slots: u64 = match {
+        !allow_inlining || largest.direct_calls == 0u64 -> 1u64,
+        largest.functions < |admission|::STREAM_INLINE_MAX_SLOTS -> largest.functions,
+        _ -> |admission|::STREAM_INLINE_MAX_SLOTS
+    };
+    let callees: u64 = slots -| 1u64;
+    let callee_blocks: u64 = minimum(largest.blocks, |admission|::STREAM_INLINE_MAX_BLOCKS);
+    let callee_operations: u64 = minimum(largest.operations, |admission|::STREAM_INLINE_MAX_OPS);
+    |abstract_ir|::BatchShape {
+        functions: slots,
+        blocks: largest.blocks +| (callees *| callee_blocks),
+        operations: largest.operations +| (callees *| callee_operations),
+        arguments: largest.arguments *| slots,
+        bindings: largest.bindings *| slots,
+        types: largest.types *| slots,
+        result_fields: largest.result_fields *| slots,
+        direct_calls: largest.direct_calls +| (callees *| minimum(largest.direct_calls, callee_operations))
+    }
+
+    machine minimum(
+        left: u64,
+        right: u64
+    ) -> u64 {
+        transition left < right {
+            true -> left,
+            false -> right
+        }
+    }
+}
+
+public machine for_program(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    functions: @[|abstract_ir|::AdmittedFunctionInput],
+    operations: @[|abstract_ir|::AdmittedOpInput]
+) -> |abstract_ir|::BatchShape
+    requires input.function_count <= functions.length && input.operation_count <= operations.length
+{
+    let types: u64 = count_types(input.function_count, functions, 0u64, 0u64);
+    let usage: OperationUsage = count_operations(input.operation_count, operations, 0u64, OperationUsage { .. });
+    |abstract_ir|::BatchShape {
+        functions: input.function_count,
+        blocks: input.block_count,
+        operations: input.operation_count,
+        arguments: input.arguments.count,
+        bindings: input.bindings.count,
+        types: types,
+        result_fields: usage.fields,
+        direct_calls: usage.calls
+    }
+}
+
+machine count_types(
+    count: u64,
+    functions: @[|abstract_ir|::AdmittedFunctionInput],
+    index: u64,
+    total: u64
+) -> u64
+    requires index <= count && count <= functions.length
+    terminates by count - index
+{
+    transition {
+        index == count -> total,
+        _ ->
+            count_types(
+                count,
+                functions,
+                index + 1u64,
+                total +| (functions[index].parameter_types.count as u64) +| (functions[index].result_fields.count as u64)
+            )
+    }
+}
+
+data OperationUsage [copy] {
+    fields: u64;
+    calls: u64;
+}
+
+machine count_operations(
+    count: u64,
+    operations: @[|abstract_ir|::AdmittedOpInput],
+    index: u64,
+    usage: OperationUsage
+) -> OperationUsage
+    requires index <= count && count <= operations.length
+    terminates by count - index
+{
+    let result: OperationUsage = match {
+        index == count -> usage,
+        _ -> {
+            let call: u64 = match operations[index].operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+                true -> 1u64,
+                false -> 0u64
+            };
+            count_operations(
+                count,
+                operations,
+                index + 1u64,
+                OperationUsage {
+                    fields: usage.fields +| (operations[index].result_field_count as u64),
+                    calls: usage.calls +| call
+                }
+            )
+        }
+    };
+    result
+}
+
+public data BatchBuffers [linear] {
+    functions: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>;
+    blocks: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>;
+    terminators: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>;
+    operations: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AbstractOperationEntry>;
+    arguments: |dynamic_buffer|::DynamicBuffer<u32>;
+    bindings: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::ScalarBinding>;
+    facts: |dynamic_buffer|::DynamicBuffer<|proof|::AcceptedObligationFactRecord>;
+    scalar_type_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+public data BatchBuffersOutcome {
+    case Ok(bufs: BatchBuffers);
+    case Failed;
+}
+
+public machine release_batch(
+    buffers: BatchBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let BatchBuffers {
+        functions,
+        blocks,
+        terminators,
+        operations,
+        arguments,
+        bindings,
+        facts,
+        scalar_type_bytes
+    } = move buffers;
+    |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
+    |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
+    |dynamic_buffer|::release::<|abstract_ir|::AbstractTerminatorEntry>(move terminators);
+    |dynamic_buffer|::release::<|abstract_ir|::AbstractOperationEntry>(move operations);
+    |dynamic_buffer|::release::<u32>(move arguments);
+    |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
+    |dynamic_buffer|::release::<|proof|::AcceptedObligationFactRecord>(move facts);
+    |dynamic_buffer|::release::<u8>(move scalar_type_bytes);
+}
+
+public machine alloc_batch(
+    plan: |abstract_ir|::BatchShape
+) -> BatchBuffersOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: BatchBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AbstractFunctionEntry>(plan.functions) {
+        |dynamic_buffer|::CreateOutcome::Failed -> BatchBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as functions } ->
+            match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AbstractBlockEntry>(plan.blocks) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
+                    BatchBuffersOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as blocks } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AbstractTerminatorEntry>(plan.blocks) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
+                            |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
+                            BatchBuffersOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as terminators } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AbstractOperationEntry>(plan.operations) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
+                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
+                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractTerminatorEntry>(move terminators);
+                                    BatchBuffersOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as operations } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u32>(plan.arguments) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AbstractTerminatorEntry>(move terminators);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AbstractOperationEntry>(move operations);
+                                            BatchBuffersOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as arguments } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::ScalarBinding>(plan.bindings) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
+                                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
+                                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractTerminatorEntry>(move terminators);
+                                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractOperationEntry>(move operations);
+                                                    |dynamic_buffer|::release::<u32>(move arguments);
+                                                    BatchBuffersOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as bindings } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<|proof|::AcceptedObligationFactRecord>(plan.operations) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
+                                                            |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
+                                                            |dynamic_buffer|::release::<|abstract_ir|::AbstractTerminatorEntry>(move terminators);
+                                                            |dynamic_buffer|::release::<|abstract_ir|::AbstractOperationEntry>(move operations);
+                                                            |dynamic_buffer|::release::<u32>(move arguments);
+                                                            |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
+                                                            BatchBuffersOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as facts } ->
+                                                            match |dynamic_buffer|::allocate_zeroed::<u8>(plan.types) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractFunctionEntry>(move functions);
+                                                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractBlockEntry>(move blocks);
+                                                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractTerminatorEntry>(move terminators);
+                                                                    |dynamic_buffer|::release::<|abstract_ir|::AbstractOperationEntry>(move operations);
+                                                                    |dynamic_buffer|::release::<u32>(move arguments);
+                                                                    |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
+                                                                    |dynamic_buffer|::release::<|proof|::AcceptedObligationFactRecord>(move facts);
+                                                                    BatchBuffersOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as scalar_type_bytes } ->
+                                                                    BatchBuffersOutcome::Ok {
+                                                                        bufs: BatchBuffers {
+                                                                            functions: move functions,
+                                                                            blocks: move blocks,
+                                                                            terminators: move terminators,
+                                                                            operations: move operations,
+                                                                            arguments: move arguments,
+                                                                            bindings: move bindings,
+                                                                            facts: move facts,
+                                                                            scalar_type_bytes: move scalar_type_bytes
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}

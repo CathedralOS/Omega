@@ -130,13 +130,13 @@ public machine test_signature_scratch_capacity_scales_for_large_macho()
 
 public data Stage04EmitPipelineBufs {
     bound: |bound_ir|::BoundFramedMachineProgram;
-    bf_functions: [|bound_ir|::BoundFunctionEntry; |bound_ir|::MAX_BOUND_FUNCTIONS];
-    bf_parameter_moves: [|bound_ir|::ParameterMove; |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS];
-    bf_blocks: [|bound_ir|::BoundBlockEntry; |bound_ir|::MAX_BOUND_BLOCKS];
-    bf_instructions: [|bound_ir|::BoundInstructionEntry; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
-    bf_terminators: [|bound_ir|::BoundTerminatorEntry; |bound_ir|::MAX_BOUND_BLOCKS];
-    bf_trapping: [|bound_ir|::TrappingInteger; |bound_ir|::MAX_BOUND_TRAPPING];
-    bf_arg_rows: [|bound_ir|::CallArgument; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
+    bf_functions: [|bound_ir|::BoundFunctionEntry; 128];
+    bf_parameter_moves: [|bound_ir|::ParameterMove; 8192];
+    bf_blocks: [|bound_ir|::BoundBlockEntry; 2048];
+    bf_instructions: [|bound_ir|::BoundInstructionEntry; 8192];
+    bf_terminators: [|bound_ir|::BoundTerminatorEntry; 2048];
+    bf_trapping: [|bound_ir|::TrappingInteger; 512];
+    bf_arg_rows: [|bound_ir|::CallArgument; 8192];
     workspace: |emit_pipe|::EmitPipelineWorkspace;
     image_output: [u8; 131072];
     enc: |digest_encoder|::DomainDigestEncoder;
@@ -165,10 +165,7 @@ machine seed_addition(
     bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
     bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry]
 )
-    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_functions.length >= 1u64 && bound_blocks.length >= 1u64 && bound_terminators.length >= 1u64 && bound_instructions.length >= 3u64
 {
     program.admitted = true;
     program.external_imports.darwin = |runtime_imports|::darwin_runtime();

@@ -133,13 +133,9 @@ public const REWRITE_REFUSAL_ADDRESS_OFFSET: u32 = 203u32;
 public const REWRITE_REFUSAL_INVALID_SPAN: u32 = 204u32;
 public const REWRITE_REFUSAL_INVALID_CONDITION: u32 = 205u32;
 
-public const MAX_SELECTED_FUNCTIONS: u64 = 128u64;
-// The bridge numbers local definitions from one. Preserve the full
-// abstract register domain through selection and register allocation.
-public const MAX_SELECTED_VREGS: u64 = 2049u64;
-public const MAX_SELECTED_INSTRUCTIONS: u64 = 8192u64;
-public const MAX_SELECTED_BLOCKS: u64 = 2048u64;
-public const MAX_SELECTED_TRAPPING: u64 = 512u64;
+// A selected operand is encoded as u16, with zero denoting absence.
+// The first unencodable ID also serves as the refusal sentinel in lowering.
+public const VREG_ID_END: u64 = 1u64 << 16u64;
 
 // A selected call owns a range of virtual registers in argument order.
 // Rewriting an operand never changes the admitted input or another call.
@@ -275,6 +271,17 @@ public const SEL_BATCH_FLAG_DIRECT_CALL: u8 = 1u8;
 public const SEL_BATCH_FLAG_STORE_MEM: u8 = 2u8;
 public const SEL_BATCH_FLAG_FLAGS: u8 = 4u8;
 
+// The selected and bound programs use the same row extents. Each stage
+// still checks the live counts against all of its caller-supplied slices.
+public data SelectionShape [copy] {
+    functions: u64;
+    blocks: u64;
+    instructions: u64;
+    arguments: u64;
+    trapping: u64;
+    parameters: u64;
+}
+
 public data SelectedInstructionProgram {
     literals: |literals|::Pool;
     arguments: CallArguments;
@@ -329,7 +336,7 @@ public machine trapping_of(
     inst: @SelectedInstructionEntry
 ) -> TrappingInteger {
     let index: u64 = inst.trapping_index as u64;
-    transition index > 0u64 && index <= program.trapping_count && index <= trapping_records.length {
+    transition index > 0u64 && index <= program.trapping_count && program.trapping_count <= trapping_records.length {
         false -> TrappingInteger { .. },
         true -> trapping_records[index - 1u64]
     }
@@ -340,11 +347,10 @@ public machine selected_program_has_opcode(
     si_instructions: @[SelectedInstructionEntry],
     opcode: u8
 ) -> bool8 {
-    let bounded_length: u64 = match program.instruction_count <= si_instructions.length {
-        true -> program.instruction_count,
-        false -> si_instructions.length
-    };
-    scan_instructions(si_instructions, opcode, 0u64, bounded_length)
+    transition program.instruction_count <= si_instructions.length {
+        true -> scan_instructions(si_instructions, opcode, 0u64, program.instruction_count),
+        false -> false
+    }
 
     machine scan_instructions(
         instructions: @[SelectedInstructionEntry],
@@ -372,11 +378,10 @@ public machine selected_program_count_opcode(
     si_instructions: @[SelectedInstructionEntry],
     opcode: u8
 ) -> u64 {
-    let bounded_length: u64 = match program.instruction_count <= si_instructions.length {
-        true -> program.instruction_count,
-        false -> si_instructions.length
-    };
-    count_instructions(si_instructions, opcode, 0u64, bounded_length, 0u64)
+    transition program.instruction_count <= si_instructions.length {
+        true -> count_instructions(si_instructions, opcode, 0u64, program.instruction_count, 0u64),
+        false -> 0u64
+    }
 
     machine count_instructions(
         instructions: @[SelectedInstructionEntry],

@@ -31,13 +31,13 @@ public data FrontHalfTestBufs {
     ab_types: [u8; 65536];
     selected_program: |selected_ir|::SelectedInstructionProgram;
     carriers: [|selected_ir|::ParameterCarrier; 65536];
-    si_functions: [|selected_ir|::SelectedFunctionEntry; |selected_ir|::MAX_SELECTED_FUNCTIONS];
-    si_blocks: [|selected_ir|::SelectedBlockEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
-    si_instructions: [|selected_ir|::SelectedInstructionEntry; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
-    si_terminators: [|selected_ir|::SelectedTerminatorEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
-    si_trapping: [|selected_ir|::TrappingInteger; |selected_ir|::MAX_SELECTED_TRAPPING];
-    si_arg_vregs: [u64; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
-    si_arg_param_bits: [u16; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
+    si_functions: [|selected_ir|::SelectedFunctionEntry; 128];
+    si_blocks: [|selected_ir|::SelectedBlockEntry; 2048];
+    si_instructions: [|selected_ir|::SelectedInstructionEntry; 8192];
+    si_terminators: [|selected_ir|::SelectedTerminatorEntry; 2048];
+    si_trapping: [|selected_ir|::TrappingInteger; 512];
+    si_arg_vregs: [u64; 8192];
+    si_arg_param_bits: [u16; 8192];
 }
 
 public data FrontHalfTestFn = machine(bufs: @mutable FrontHalfTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
@@ -907,8 +907,7 @@ machine check_call_arguments(
     selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
     selected_argument_virtual_registers: @[u64]
 )
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_instructions.length >= 3u64 && selected_argument_virtual_registers.length >= 4u64
     crashes? Trap
 {
     let direct: |selected_ir|::SelectedInstructionEntry = selected_instructions[1];
@@ -1721,7 +1720,7 @@ public machine test_alpha_cpu_pause_through_front_half_pipeline(
     );
     let blk_start: u64 = bufs.si_blocks[0u64].instructions_start;
     require_ok(outcome.admitted && outcome.failed_stage == |driver|::FRONT_HALF_STAGE_NONE && bufs.selected_program.admitted && bufs.si_blocks[0u64].instructions_len == 1u64
-        && blk_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && bufs.si_instructions[blk_start].opcode == |selected_ir|::SEL_OP_CPU_PAUSE);
+        && blk_start < bufs.si_instructions.length && bufs.si_instructions[blk_start].opcode == |selected_ir|::SEL_OP_CPU_PAUSE);
 
     // Negative twin: malformed ADMIT_OP_CPU_PAUSE with a result operand is refused during admission.
     bufs.ad_ops[0u64].result_value_id = 1u64;

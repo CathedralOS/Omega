@@ -88,14 +88,6 @@ public const ALLOC_REFUSAL_REGISTER_EXHAUSTED: u32 = 306u32;
 public const ALLOC_REFUSAL_FRAME_ALIGNMENT: u32 = 307u32;
 public const ALLOC_REFUSAL_CAPACITY: u32 = 308u32;
 
-// Legacy batch-dimension constants kept for external callers (`driver/`, `03_emit/`, `targets/isa-alpha/`).
-// Helpers in this representation operate on caller slices without enforcing these ceilings.
-public const MAX_BOUND_FUNCTIONS: u64 = 128u64;
-public const MAX_BOUND_INSTRUCTIONS: u64 = 8192u64;
-public const MAX_BOUND_BLOCKS: u64 = 2048u64;
-public const MAX_BOUND_TRAPPING: u64 = 512u64;
-public const MAX_PARAMETERS: u64 = 64;
-
 // All scalar calls in a bound program use the same argument bank. Words
 // beyond that bank start at shadow_bytes on the caller's stack.
 public data ScalarCallLayout [copy] {
@@ -154,6 +146,7 @@ public data ScalarInput [copy] {
 
 // Entry moves run after saving the caller state and before any branch target.
 public data ParameterMove [copy] {
+    parameter_index: u16;
     stack_offset: u16;
     stack_bytes: u8;
     carrier: |arithmetic|::ClosedIntegerDesc;
@@ -168,7 +161,9 @@ public data BoundFunctionEntry [copy] {
     machine_id: u64;
     entry_block_id: u64;
     parameter_count: u64;
-    parameter_move_mask: u64;
+    // Only inputs that move occupy rows, in increasing parameter order.
+    parameter_moves_start: u64;
+    parameter_moves_len: u64;
     blocks_start: u64;
     blocks_len: u64;
     frame_size_bytes: u64;
@@ -304,7 +299,7 @@ public machine trapping_of(
     inst: @BoundInstructionEntry
 ) -> TrappingInteger {
     let index: u64 = inst.trapping_index as u64;
-    transition index > 0u64 && index <= table.count && index <= records.length {
+    transition index > 0u64 && index <= table.count && table.count <= records.length {
         false -> TrappingInteger { .. },
         true -> records[index - 1u64]
     }
@@ -325,6 +320,7 @@ public data BoundFramedMachineProgram {
     entry: |publication|::AdmittedEntry;
     external_imports: |publication|::ExternalImportTable;
     function_count: u64;
+    parameter_move_count: u64;
     block_count: u64;
     instruction_count: u64;
     direct_calls: u64;
@@ -333,6 +329,23 @@ public data BoundFramedMachineProgram {
     spilled_vreg_count: u64;
     total_frame_bytes: u64;
     callee_saved_count: u64;
+}
+
+// Each function owns a span within the live prefix of the move table.
+// The emitting target additionally validates each move against its ABI.
+public machine contains_parameter_moves(
+    program: @BoundFramedMachineProgram,
+    moves: @[ParameterMove],
+    function: @BoundFunctionEntry
+) -> bool8
+    ensures !result || (function.parameter_moves_start <= moves.length && function.parameter_moves_len <= moves.length - function.parameter_moves_start)
+{
+    transition function.parameter_moves_start <= moves.length && function.parameter_moves_len <= moves.length - function.parameter_moves_start {
+        false -> false,
+        true ->
+            program.parameter_move_count <= moves.length && function.parameter_moves_start <= program.parameter_move_count && function.parameter_moves_len <= program.parameter_move_count - function.parameter_moves_start
+                && function.parameter_moves_len <= function.parameter_count
+    }
 }
 
 public machine bound_program_frames_aligned_16(

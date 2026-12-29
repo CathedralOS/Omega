@@ -20,13 +20,13 @@ machine require_true(
 
 data ReusedBoundOutput {
     bound: |bound_framed_machine_program|::BoundFramedMachineProgram;
-    functions: [|bound_framed_machine_program|::BoundFunctionEntry; |bound_framed_machine_program|::MAX_BOUND_FUNCTIONS];
-    parameter_moves: [|bound_framed_machine_program|::ParameterMove; |bound_framed_machine_program|::MAX_BOUND_FUNCTIONS * |bound_framed_machine_program|::MAX_PARAMETERS];
-    blocks: [|bound_framed_machine_program|::BoundBlockEntry; |bound_framed_machine_program|::MAX_BOUND_BLOCKS];
-    instructions: [|bound_framed_machine_program|::BoundInstructionEntry; |bound_framed_machine_program|::MAX_BOUND_INSTRUCTIONS];
-    terminators: [|bound_framed_machine_program|::BoundTerminatorEntry; |bound_framed_machine_program|::MAX_BOUND_BLOCKS];
-    trapping: [|bound_framed_machine_program|::TrappingInteger; |bound_framed_machine_program|::MAX_BOUND_TRAPPING];
-    argument_rows: [|bound_framed_machine_program|::CallArgument; |bound_framed_machine_program|::MAX_BOUND_INSTRUCTIONS];
+    functions: [|bound_framed_machine_program|::BoundFunctionEntry; 128];
+    parameter_moves: [|bound_framed_machine_program|::ParameterMove; 8192];
+    blocks: [|bound_framed_machine_program|::BoundBlockEntry; 2048];
+    instructions: [|bound_framed_machine_program|::BoundInstructionEntry; 8192];
+    terminators: [|bound_framed_machine_program|::BoundTerminatorEntry; 2048];
+    trapping: [|bound_framed_machine_program|::TrappingInteger; 512];
+    argument_rows: [|bound_framed_machine_program|::CallArgument; 8192];
 }
 
 machine selected_function(
@@ -176,11 +176,11 @@ machine build_two_param_add_and_call(
     selected_terminators: @mutable [|selected_instruction_program|::SelectedTerminatorEntry],
     selected_argument_virtual_registers: @mutable [u64]
 )
-    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_functions.length >= 1u64
+    requires selected_blocks.length >= 1u64
+    requires selected_instructions.length >= 2u64
+    requires selected_terminators.length >= 1u64
+    requires selected_argument_virtual_registers.length >= 1u64
 {
     selected.admitted = true;
     selected.refusal_code = |selected_instruction_program|::REWRITE_OK;
@@ -222,12 +222,12 @@ machine build_rolling_sums(
     selected_terminators: @mutable [|selected_instruction_program|::SelectedTerminatorEntry],
     selected_argument_virtual_registers: @mutable [u64]
 )
-    requires window > 0u64 && count <= |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_functions.length >= 1u64
+    requires selected_blocks.length >= 1u64
+    requires selected_instructions.length >= 2u64
+    requires selected_terminators.length >= 1u64
+    requires selected_argument_virtual_registers.length >= 1u64
+    requires window > 0u64 && count <= selected_instructions.length && count < |selected_instruction_program|::VREG_ID_END
 {
     build_two_param_add_and_call(
         |selected_instruction_program|::SEL_ARCH_X86_64,
@@ -252,9 +252,7 @@ machine build_rolling_sums(
         index: u64,
         instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry]
     )
-        requires index <= count
-            && count <= |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-            && instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+        requires index <= count && count <= instructions.length && count < |selected_instruction_program|::VREG_ID_END
         terminates by count - index
     {
         match index < count {
@@ -278,10 +276,10 @@ machine build_caller_and_leaf(
     selected_instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
     selected_terminators: @mutable [|selected_instruction_program|::SelectedTerminatorEntry]
 )
-    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires selected_functions.length >= 2u64
+    requires selected_blocks.length >= 2u64
+    requires selected_instructions.length >= 4u64
+    requires selected_terminators.length >= 2u64
 {
     selected.admitted = true;
     selected.refusal_code = |selected_instruction_program|::SELECT_OK;
@@ -322,11 +320,11 @@ machine build_byte_sequence_equal(
     selected_terminators: @mutable [|selected_instruction_program|::SelectedTerminatorEntry],
     selected_argument_virtual_registers: @mutable [u64]
 )
-    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_functions.length >= 1u64
+    requires selected_blocks.length >= 1u64
+    requires selected_instructions.length >= 5u64
+    requires selected_terminators.length >= 1u64
+    requires selected_argument_virtual_registers.length >= 2u64
 {
     $selected = |selected_instruction_program|::SelectedInstructionProgram {
         admitted: true,
@@ -362,7 +360,7 @@ machine build_byte_sequence_equal(
 machine fill_leaf_clobber_nine(
     selected_instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry]
 )
-    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_instructions.length >= 20u64
 {
     fill_immediates_loop(selected_instructions, 0u64);
     selected_instructions[12] = add_rr(10u16, 1u16, 2u16);
@@ -372,7 +370,7 @@ machine fill_leaf_clobber_nine(
         instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
         index: u64
     )
-        requires index <= 9u64 && instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+        requires index <= 9u64 && instructions.length >= 12u64
         terminates by 9u64 - index
     {
         match index < 9u64 {
@@ -388,7 +386,7 @@ machine fill_leaf_clobber_nine(
         instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
         index: u64
     )
-        requires index <= 7u64 && instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+        requires index <= 7u64 && instructions.length >= 20u64
         terminates by 7u64 - index
     {
         match index < 7u64 {
@@ -408,13 +406,11 @@ machine same_bound_instructions(
     expected_instructions: @[|bound_framed_machine_program|::BoundInstructionEntry],
     index: u64
 ) -> bool8
-    requires index <= |bound_framed_machine_program|::MAX_BOUND_INSTRUCTIONS
-        && actual_instructions.length == |bound_framed_machine_program|::MAX_BOUND_INSTRUCTIONS
-        && expected_instructions.length == |bound_framed_machine_program|::MAX_BOUND_INSTRUCTIONS
-    terminates by |bound_framed_machine_program|::MAX_BOUND_INSTRUCTIONS - index
+    requires index <= expected.instruction_count
+    terminates by expected.instruction_count - index
 {
-    let outcome: bool8 = match index < expected.instruction_count && index < |bound_framed_machine_program|::MAX_BOUND_INSTRUCTIONS {
-        false -> actual.instruction_count == expected.instruction_count,
+    let outcome: bool8 = match index < expected.instruction_count && index < expected_instructions.length && index < actual_instructions.length {
+        false -> index == expected.instruction_count && actual.instruction_count == expected.instruction_count,
         true -> {
             let left: |bound_framed_machine_program|::BoundInstructionEntry = actual_instructions[index];
             let right: |bound_framed_machine_program|::BoundInstructionEntry = expected_instructions[index];

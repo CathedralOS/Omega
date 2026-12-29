@@ -24,7 +24,9 @@ use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psiart_to_admitted_input}/hosted_storage.omg as psiart_storage;
-use {omega_page_slab}/page_slab.omg;
+use {admit_native_pipeline}/batch_storage.omg;
+use {select_native_pipeline}/selected_program_storage.omg as selected_storage;
+use {allocate_native_pipeline}/bound_program_storage.omg as bound_storage;
 use {psiart_to_admitted_input}/psiart_to_admitted_input.omg as admitted_bridge;
 use {select_native_pipeline}/select_pipeline.omg as stage01_select;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -85,7 +87,6 @@ const INITIAL_CALL_PATCH_CAPACITY: u64 = 256u64;
 // size their DynamicBuffer<u8> directly from `artifact_bytes.length` with zero
 // arbitrary 1 MiB ceiling.
 const BATCH_TYPE_POOL_BYTES: u64 = 65536u64;
-const PARAMETER_MOVE_CAPACITY: u64 = |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS;
 
 public data AlphaNativeWorkspace {
     input_program: |abstract_ir|::AdmittedNativeInputProgram;
@@ -325,11 +326,11 @@ machine release_admitted_buffers(
 }
 
 data AlphaStageBuffers [linear] {
-    batch_slab: |page_slab|::PageHetero8<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>;
-    selected_slab: |page_slab|::PageHetero8<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>;
-    bound_slab: |page_slab|::PageHetero8<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>;
+    bt_bufs: |batch_storage|::BatchBuffers;
+    si_bufs: |selected_storage|::SelectedBuffers;
+    bf_bufs: |bound_storage|::BoundBuffers;
     symbols: |dynamic_buffer|::DynamicBuffer<|alpha|::AlphaPackageSymbol>;
-    carriers: |dynamic_buffer|::DynamicBuffer<|selected_ir|::ParameterCarrier>;
+    alpha_labels: |dynamic_buffer|::DynamicBuffer<u64>;
     alpha_functions: |dynamic_buffer|::DynamicBuffer<u64>;
 }
 
@@ -338,114 +339,93 @@ data AlphaStageBuffersOutcome {
     case Ok(bufs: AlphaStageBuffers);
 }
 
-machine alloc_stage_buffers(
-    symbol_capacity: u64
-) -> AlphaStageBuffersOutcome
-    reaches |virtual_memory|::OsPageMemory
-{
-    let symbol_count: u64 = match symbol_capacity == 0u64 {
-        true -> 1u64,
-        false -> symbol_capacity
-    };
-    let outcome: AlphaStageBuffersOutcome = match |page_slab|::alloc_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |
-    proof|::AcceptedObligationFactRecord, u8>(|selected_ir|::MAX_SELECTED_FUNCTIONS, |selected_ir|::MAX_SELECTED_BLOCKS, |selected_ir|::MAX_SELECTED_BLOCKS, |selected_ir|::MAX_SELECTED_INSTRUCTIONS, 16384u64, 16384u64, |selected_ir|::MAX_SELECTED_INSTRUCTIONS, BATCH_TYPE_POOL_BYTES) {
-        |page_slab|::PageHetero8Outcome::Failed -> AlphaStageBuffersOutcome::Failed, |page_slab|::PageHetero8Outcome::Ok { slab as batch_slab } -> match |page_slab|::alloc_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(
-                |selected_ir|::MAX_SELECTED_FUNCTIONS,
-                |selected_ir|::MAX_SELECTED_BLOCKS,
-                |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
-                |selected_ir|::MAX_SELECTED_BLOCKS,
-                |selected_ir|::MAX_SELECTED_TRAPPING,
-                |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
-                |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
-                1u64
-            ) {
-            |page_slab|::PageHetero8Outcome::Failed -> {
-                |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
-                AlphaStageBuffersOutcome::Failed
-            },
-            |page_slab|::PageHetero8Outcome::Ok { slab as selected_slab } ->
-                match |page_slab|::alloc_hetero8::<|bound_ir|::BoundFunctionEntry,
-            |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>(
-                |bound_ir|::MAX_BOUND_FUNCTIONS,
-                PARAMETER_MOVE_CAPACITY,
-                |bound_ir|::MAX_BOUND_BLOCKS,
-                |bound_ir|::MAX_BOUND_INSTRUCTIONS,
-                |bound_ir|::MAX_BOUND_BLOCKS,
-                |bound_ir|::MAX_BOUND_TRAPPING,
-                |bound_ir|::MAX_BOUND_INSTRUCTIONS,
-                |bound_ir|::MAX_BOUND_BLOCKS
-            ) {
-                |page_slab|::PageHetero8Outcome::Failed -> {
-                    |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
-                    |page_slab|::release_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(move selected_slab);
-                    AlphaStageBuffersOutcome::Failed
-                },
-                |page_slab|::PageHetero8Outcome::Ok { slab as bound_slab } -> match |dynamic_buffer|::allocate_zeroed::<|alpha|::AlphaPackageSymbol>(symbol_count) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> {
-                        |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
-                        |page_slab|::release_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(move selected_slab);
-                        |page_slab|::release_hetero8::<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>(move bound_slab);
-                        AlphaStageBuffersOutcome::Failed
-                    },
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer as symbols } ->
-                        match |dynamic_buffer|::allocate_zeroed::<|selected_ir|::ParameterCarrier>(BATCH_TYPE_POOL_BYTES) {
-                            |dynamic_buffer|::CreateOutcome::Failed -> {
-                                |dynamic_buffer|::release::<|alpha|::AlphaPackageSymbol>(move symbols);
-                                |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
-                                |page_slab|::release_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(move selected_slab);
-                                |page_slab|::release_hetero8::<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>(move bound_slab);
-                                AlphaStageBuffersOutcome::Failed
-                            },
-                            |dynamic_buffer|::CreateOutcome::Ok { buffer as carriers } ->
-                                match |dynamic_buffer|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
-                                    |dynamic_buffer|::CreateOutcome::Failed -> {
-                                        |dynamic_buffer|::release::<|selected_ir|::ParameterCarrier>(move carriers);
-                                        |dynamic_buffer|::release::<|alpha|::AlphaPackageSymbol>(move symbols);
-                                        |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
-                                        |page_slab|::release_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(move selected_slab);
-                                        |page_slab|::release_hetero8::<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>(move bound_slab);
-                                        AlphaStageBuffersOutcome::Failed
-                                    },
-                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as alpha_functions } ->
-                                        AlphaStageBuffersOutcome::Ok {
-                                            bufs: AlphaStageBuffers {
-                                                batch_slab: move batch_slab,
-                                                selected_slab: move selected_slab,
-                                                bound_slab: move bound_slab,
-                                                symbols: move symbols,
-                                                carriers: move carriers,
-                                                alpha_functions: move alpha_functions
-                                            }
-                                        }
-                                }
-                        }
-                }
-            }
-        }
-    }
-    ;
-    outcome
-}
-
 machine release_stage_buffers(
-    buffers: AlphaStageBuffers
+    bufs: AlphaStageBuffers
 )
     reaches |virtual_memory|::OsPageMemory
 {
     let AlphaStageBuffers {
-        batch_slab,
-        selected_slab,
-        bound_slab,
+        bt_bufs,
+        si_bufs,
+        bf_bufs,
         symbols,
-        carriers,
+        alpha_labels,
         alpha_functions
-    } = move buffers;
+    } = move bufs;
     |dynamic_buffer|::release::<u64>(move alpha_functions);
-    |dynamic_buffer|::release::<|selected_ir|::ParameterCarrier>(move carriers);
-    |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
-    |page_slab|::release_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(move selected_slab);
-    |page_slab|::release_hetero8::<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>(move bound_slab);
+    |dynamic_buffer|::release::<u64>(move alpha_labels);
     |dynamic_buffer|::release::<|alpha|::AlphaPackageSymbol>(move symbols);
+    |bound_storage|::release_bound(move bf_bufs);
+    |selected_storage|::release_selected(move si_bufs);
+    |batch_storage|::release_batch(move bt_bufs);
+}
+
+machine alloc_stage_buffers(
+    plan: |abstract_ir|::BatchShape
+) -> AlphaStageBuffersOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let selected_shape: |selected_ir|::SelectionShape = |selected_storage|::shape(plan);
+    let outcome: AlphaStageBuffersOutcome = match |batch_storage|::alloc_batch(plan) {
+        |batch_storage|::BatchBuffersOutcome::Failed -> AlphaStageBuffersOutcome::Failed,
+        |batch_storage|::BatchBuffersOutcome::Ok { bufs as bt_bufs } ->
+            match |selected_storage|::alloc_selected(selected_shape) {
+                |selected_storage|::SelectedBuffersOutcome::Failed -> {
+                    |batch_storage|::release_batch(move bt_bufs);
+                    AlphaStageBuffersOutcome::Failed
+                },
+                |selected_storage|::SelectedBuffersOutcome::Ok { bufs as si_bufs } ->
+                    match |bound_storage|::alloc_bound(selected_shape) {
+                        |bound_storage|::BoundBuffersOutcome::Failed -> {
+                            |selected_storage|::release_selected(move si_bufs);
+                            |batch_storage|::release_batch(move bt_bufs);
+                            AlphaStageBuffersOutcome::Failed
+                        },
+                        |bound_storage|::BoundBuffersOutcome::Ok { bufs as bf_bufs } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|alpha|::AlphaPackageSymbol>(plan.functions) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |bound_storage|::release_bound(move bf_bufs);
+                                    |selected_storage|::release_selected(move si_bufs);
+                                    |batch_storage|::release_batch(move bt_bufs);
+                                    AlphaStageBuffersOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as symbols } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(selected_shape.blocks) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|alpha|::AlphaPackageSymbol>(move symbols);
+                                            |bound_storage|::release_bound(move bf_bufs);
+                                            |selected_storage|::release_selected(move si_bufs);
+                                            |batch_storage|::release_batch(move bt_bufs);
+                                            AlphaStageBuffersOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as alpha_labels } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<u64>(plan.functions) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u64>(move alpha_labels);
+                                                    |dynamic_buffer|::release::<|alpha|::AlphaPackageSymbol>(move symbols);
+                                                    |bound_storage|::release_bound(move bf_bufs);
+                                                    |selected_storage|::release_selected(move si_bufs);
+                                                    |batch_storage|::release_batch(move bt_bufs);
+                                                    AlphaStageBuffersOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as alpha_functions } ->
+                                                    AlphaStageBuffersOutcome::Ok {
+                                                        bufs: AlphaStageBuffers {
+                                                            bt_bufs: move bt_bufs,
+                                                            si_bufs: move si_bufs,
+                                                            bf_bufs: move bf_bufs,
+                                                            symbols: move symbols,
+                                                            alpha_labels: move alpha_labels,
+                                                            alpha_functions: move alpha_functions
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
 }
 
 // Only the admitted rows cross the boundary from decoding to batch compilation.
@@ -604,21 +584,6 @@ public machine compile_psiart_v4_to_alpha_with_bufs(
     requires input_functions.length <= ADMITTED_SLICE_U32_LIMIT
     requires input_blocks.length <= ADMITTED_SLICE_U32_LIMIT
     requires input_operations.length <= ADMITTED_SLICE_U32_LIMIT
-    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires parameter_moves.length == PARAMETER_MOVE_CAPACITY
-    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bound_traps.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires call_arguments.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires alpha_labels.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_traps.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires argument_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires argument_widths.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
     let selected_outcome: AlphaNativeResult = match artifact_bytes.length < 16u64 {
         true -> failed_alpha(STAGE_DECODE, |admitted_bridge|::BRIDGE_ERR_INVALID_PSIART, 0u64),
@@ -698,7 +663,7 @@ public machine compile_psiart_v4_to_alpha_with_bufs(
                                                     failed_alpha(STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, 0u64)
                                                 },
                                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_carriers } ->
-                                                    match |dynamic_buffer|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
+                                                    match |dynamic_buffer|::allocate_zeroed::<u64>(bound_functions.length) {
                                                         |dynamic_buffer|::CreateOutcome::Failed -> {
                                                             |dynamic_buffer|::release::<|selected_ir|::ParameterCarrier>(move raw_carriers);
                                                             |dynamic_buffer|::release::<|alpha|::AlphaCallPatch>(move patches_raw);
@@ -832,58 +797,65 @@ machine compile_admitted(
     reaches |virtual_memory|::OsPageMemory
 {
     workspace.progress = |link|::Progress { .. };
-    let total: u64 = workspace.input_program.function_count;
-    let limit: u64 = batch_end(
-        @workspace.input_program,
-        input_types,
-        input_bindings,
-        input_arguments,
-        evidence_indices,
-        evidence_rows,
-        input_functions,
-        input_blocks,
-        input_operations,
-        0u64,
-        total,
-        |selected_ir|::MAX_SELECTED_FUNCTIONS,
-        |selected_ir|::MAX_SELECTED_BLOCKS,
-        |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
-        16384u64,
-        16384u64
-    );
-    let selected_outcome: AlphaNativeResult = match alloc_stage_buffers(total) {
-        AlphaStageBuffersOutcome::Failed -> failed_alpha(STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
-        AlphaStageBuffersOutcome::Ok { bufs as stage_raw } ->
-            match |dynamic_buffer|::allocate_zeroed::<|alpha|::AlphaCallPatch>(INITIAL_CALL_PATCH_CAPACITY) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    release_stage_buffers(move stage_raw);
-                    failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, 0u64)
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as patches_raw } -> {
-                    mutable stage_buffers: AlphaStageBuffers = move stage_raw;
-                    let outcome: AlphaNativeResult = compile_with_stage_buffers(
-                        workspace,
-                        @mutable stage_buffers,
-                        move patches_raw,
-                        input_types,
-                        input_bindings,
-                        input_arguments,
-                        evidence_indices,
-                        evidence_rows,
-                        input_functions,
-                        input_blocks,
-                        input_operations,
-                        external_literals,
-                        image_output,
-                        limit,
-                        total
-                    );
-                    release_stage_buffers(move stage_buffers);
-                    outcome
-                }
-            }
+    let compiled: AlphaNativeResult = match workspace.input_program.function_count <= input_functions.length && workspace.input_program.operation_count <= input_operations.length {
+        false -> failed_alpha(STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
+        true -> {
+            let total: u64 = workspace.input_program.function_count;
+            let plan: |abstract_ir|::BatchShape = |batch_storage|::for_program(@workspace.input_program, input_functions, input_operations);
+            let limit: u64 = batch_end(
+                @workspace.input_program,
+                input_types,
+                input_bindings,
+                input_arguments,
+                evidence_indices,
+                evidence_rows,
+                input_functions,
+                input_blocks,
+                input_operations,
+                0u64,
+                total,
+                plan.functions,
+                plan.blocks,
+                plan.operations,
+                plan.bindings,
+                plan.arguments
+            );
+            let selected_outcome: AlphaNativeResult = match alloc_stage_buffers(plan) {
+                AlphaStageBuffersOutcome::Failed -> failed_alpha(STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
+                AlphaStageBuffersOutcome::Ok { bufs as stage_raw } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|alpha|::AlphaCallPatch>(INITIAL_CALL_PATCH_CAPACITY) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            release_stage_buffers(move stage_raw);
+                            failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, 0u64)
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as patches_raw } -> {
+                            mutable stage_buffers: AlphaStageBuffers = move stage_raw;
+                            let outcome: AlphaNativeResult = compile_with_stage_buffers(
+                                workspace,
+                                @mutable stage_buffers,
+                                move patches_raw,
+                                input_types,
+                                input_bindings,
+                                input_arguments,
+                                evidence_indices,
+                                evidence_rows,
+                                input_functions,
+                                input_blocks,
+                                input_operations,
+                                external_literals,
+                                image_output,
+                                limit,
+                                total
+                            );
+                            release_stage_buffers(move stage_buffers);
+                            outcome
+                        }
+                    }
+            };
+            selected_outcome
+        }
     };
-    selected_outcome
+    compiled
 }
 
 machine compile_with_stage_buffers(
@@ -906,91 +878,77 @@ machine compile_with_stage_buffers(
     requires limit <= total
     reaches |virtual_memory|::OsPageMemory
 {
-    let batch_functions: @mutable [|abstract_ir|::AbstractFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractFunctionEntry>(@mutable stage_buffers.batch_slab.tree.lo.lo.a);
-    let batch_blocks: @mutable [|abstract_ir|::AbstractBlockEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractBlockEntry>(@mutable stage_buffers.batch_slab.tree.lo.lo.b);
-    let batch_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractTerminatorEntry>(@mutable stage_buffers.batch_slab.tree.lo.hi.a);
-    let batch_operations: @mutable [|abstract_ir|::AbstractOperationEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractOperationEntry>(@mutable stage_buffers.batch_slab.tree.lo.hi.b);
-    let batch_arguments: @mutable [u32] = |page_slab|::as_chunk_mut_slice::<u32>(@mutable stage_buffers.batch_slab.tree.hi.lo.a);
-    let batch_bindings: @mutable [|abstract_ir|::ScalarBinding] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable stage_buffers.batch_slab.tree.hi.lo.b);
-    let batch_facts: @mutable [|proof|::AcceptedObligationFactRecord] = |page_slab|::as_chunk_mut_slice::<|proof|::AcceptedObligationFactRecord>(@mutable stage_buffers.batch_slab.tree.hi.hi.a);
-    let batch_types: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable stage_buffers.batch_slab.tree.hi.hi.b);
-    let selected_functions: @mutable [|selected_ir|::SelectedFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedFunctionEntry>(@mutable stage_buffers.selected_slab.tree.lo.lo.a);
-    let selected_blocks: @mutable [|selected_ir|::SelectedBlockEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedBlockEntry>(@mutable stage_buffers.selected_slab.tree.lo.lo.b);
-    let selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedInstructionEntry>(@mutable stage_buffers.selected_slab.tree.lo.hi.a);
-    let selected_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedTerminatorEntry>(@mutable stage_buffers.selected_slab.tree.lo.hi.b);
-    let selected_traps: @mutable [|selected_ir|::TrappingInteger] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::TrappingInteger>(@mutable stage_buffers.selected_slab.tree.hi.lo.a);
-    let argument_registers: @mutable [u64] = |page_slab|::as_chunk_mut_slice::<u64>(@mutable stage_buffers.selected_slab.tree.hi.lo.b);
-    let argument_widths: @mutable [u16] = |page_slab|::as_chunk_mut_slice::<u16>(@mutable stage_buffers.selected_slab.tree.hi.hi.a);
-    let bound_functions: @mutable [|bound_ir|::BoundFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::BoundFunctionEntry>(@mutable stage_buffers.bound_slab.tree.lo.lo.a);
-    let parameter_moves: @mutable [|bound_ir|::ParameterMove] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::ParameterMove>(@mutable stage_buffers.bound_slab.tree.lo.lo.b);
-    let bound_blocks: @mutable [|bound_ir|::BoundBlockEntry] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::BoundBlockEntry>(@mutable stage_buffers.bound_slab.tree.lo.hi.a);
-    let bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::BoundInstructionEntry>(@mutable stage_buffers.bound_slab.tree.lo.hi.b);
-    let bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable stage_buffers.bound_slab.tree.hi.lo.a);
-    let bound_traps: @mutable [|bound_ir|::TrappingInteger] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::TrappingInteger>(@mutable stage_buffers.bound_slab.tree.hi.lo.b);
-    let call_arguments: @mutable [|bound_ir|::CallArgument] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::CallArgument>(@mutable stage_buffers.bound_slab.tree.hi.hi.a);
-    let alpha_labels: @mutable [u64] = |page_slab|::as_chunk_mut_slice::<u64>(@mutable stage_buffers.bound_slab.tree.hi.hi.b);
+    let batch_functions: @mutable [|abstract_ir|::AbstractFunctionEntry] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AbstractFunctionEntry>(@mutable stage_buffers.bt_bufs.functions);
+    let batch_blocks: @mutable [|abstract_ir|::AbstractBlockEntry] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AbstractBlockEntry>(@mutable stage_buffers.bt_bufs.blocks);
+    let batch_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AbstractTerminatorEntry>(@mutable stage_buffers.bt_bufs.terminators);
+    let batch_operations: @mutable [|abstract_ir|::AbstractOperationEntry] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AbstractOperationEntry>(@mutable stage_buffers.bt_bufs.operations);
+    let batch_arguments: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stage_buffers.bt_bufs.arguments);
+    let batch_bindings: @mutable [|abstract_ir|::ScalarBinding] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable stage_buffers.bt_bufs.bindings);
+    let batch_facts: @mutable [|proof|::AcceptedObligationFactRecord] = |dynamic_buffer|::as_mut_slice::<|proof|::AcceptedObligationFactRecord>(@mutable stage_buffers.bt_bufs.facts);
+    let batch_types: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable stage_buffers.bt_bufs.scalar_type_bytes);
+    let carriers: @mutable [|selected_ir|::ParameterCarrier] = |dynamic_buffer|::as_mut_slice::<|selected_ir|::ParameterCarrier>(@mutable stage_buffers.si_bufs.carriers);
+    let selected_functions: @mutable [|selected_ir|::SelectedFunctionEntry] = |dynamic_buffer|::as_mut_slice::<|selected_ir|::SelectedFunctionEntry>(@mutable stage_buffers.si_bufs.functions);
+    let selected_blocks: @mutable [|selected_ir|::SelectedBlockEntry] = |dynamic_buffer|::as_mut_slice::<|selected_ir|::SelectedBlockEntry>(@mutable stage_buffers.si_bufs.blocks);
+    let selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry] = |dynamic_buffer|::as_mut_slice::<|selected_ir|::SelectedInstructionEntry>(@mutable stage_buffers.si_bufs.instructions);
+    let selected_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry] = |dynamic_buffer|::as_mut_slice::<|selected_ir|::SelectedTerminatorEntry>(@mutable stage_buffers.si_bufs.terminators);
+    let selected_traps: @mutable [|selected_ir|::TrappingInteger] = |dynamic_buffer|::as_mut_slice::<|selected_ir|::TrappingInteger>(@mutable stage_buffers.si_bufs.trapping);
+    let argument_registers: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable stage_buffers.si_bufs.arguments);
+    let argument_widths: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable stage_buffers.si_bufs.widths);
+    let bound_functions: @mutable [|bound_ir|::BoundFunctionEntry] = |dynamic_buffer|::as_mut_slice::<|bound_ir|::BoundFunctionEntry>(@mutable stage_buffers.bf_bufs.functions);
+    let parameter_moves: @mutable [|bound_ir|::ParameterMove] = |dynamic_buffer|::as_mut_slice::<|bound_ir|::ParameterMove>(@mutable stage_buffers.bf_bufs.parameter_moves);
+    let bound_blocks: @mutable [|bound_ir|::BoundBlockEntry] = |dynamic_buffer|::as_mut_slice::<|bound_ir|::BoundBlockEntry>(@mutable stage_buffers.bf_bufs.blocks);
+    let bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry] = |dynamic_buffer|::as_mut_slice::<|bound_ir|::BoundInstructionEntry>(@mutable stage_buffers.bf_bufs.instructions);
+    let bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry] = |dynamic_buffer|::as_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable stage_buffers.bf_bufs.terminators);
+    let bound_traps: @mutable [|bound_ir|::TrappingInteger] = |dynamic_buffer|::as_mut_slice::<|bound_ir|::TrappingInteger>(@mutable stage_buffers.bf_bufs.trapping);
+    let call_arguments: @mutable [|bound_ir|::CallArgument] = |dynamic_buffer|::as_mut_slice::<|bound_ir|::CallArgument>(@mutable stage_buffers.bf_bufs.arguments);
     let symbols: @mutable [|alpha|::AlphaPackageSymbol] = |dynamic_buffer|::as_mut_slice::<|alpha|::AlphaPackageSymbol>(@mutable stage_buffers.symbols);
-    let carriers: @mutable [|selected_ir|::ParameterCarrier] = |dynamic_buffer|::as_mut_slice::<|selected_ir|::ParameterCarrier>(@mutable stage_buffers.carriers);
+    let alpha_labels: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable stage_buffers.alpha_labels);
     let alpha_functions: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable stage_buffers.alpha_functions);
-    let outcome: AlphaNativeResult = match bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS && parameter_moves.length == PARAMETER_MOVE_CAPACITY
-            && bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS && bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-            && bound_traps.length == |bound_ir|::MAX_BOUND_TRAPPING && call_arguments.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && alpha_labels.length == |bound_ir|::MAX_BOUND_BLOCKS
-            && selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS && selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-            && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-            && selected_traps.length == |selected_ir|::MAX_SELECTED_TRAPPING && argument_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-            && argument_widths.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-        false -> {
-            |dynamic_buffer|::release::<|alpha|::AlphaCallPatch>(move patches_buffer);
-            failed_alpha(STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64)
-        },
-        true ->
-            compile_alpha_batches(
-                workspace,
-                bound_functions,
-                parameter_moves,
-                bound_blocks,
-                bound_instructions,
-                bound_terminators,
-                bound_traps,
-                call_arguments,
-                alpha_labels,
-                alpha_functions,
-                selected_functions,
-                selected_blocks,
-                selected_instructions,
-                selected_terminators,
-                selected_traps,
-                argument_registers,
-                argument_widths,
-                carriers,
-                input_types,
-                input_bindings,
-                input_arguments,
-                evidence_indices,
-                evidence_rows,
-                input_functions,
-                input_blocks,
-                input_operations,
-                external_literals,
-                batch_functions,
-                batch_blocks,
-                batch_terminators,
-                batch_operations,
-                batch_arguments,
-                batch_bindings,
-                batch_facts,
-                batch_types,
-                symbols,
-                move patches_buffer,
-                |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
-                image_output,
-                0u64,
-                limit,
-                total,
-                total
-            )
-    };
-    outcome
+    compile_alpha_batches(
+        workspace,
+        bound_functions,
+        parameter_moves,
+        bound_blocks,
+        bound_instructions,
+        bound_terminators,
+        bound_traps,
+        call_arguments,
+        alpha_labels,
+        alpha_functions,
+        selected_functions,
+        selected_blocks,
+        selected_instructions,
+        selected_terminators,
+        selected_traps,
+        argument_registers,
+        argument_widths,
+        carriers,
+        input_types,
+        input_bindings,
+        input_arguments,
+        evidence_indices,
+        evidence_rows,
+        input_functions,
+        input_blocks,
+        input_operations,
+        external_literals,
+        batch_functions,
+        batch_blocks,
+        batch_terminators,
+        batch_operations,
+        batch_arguments,
+        batch_bindings,
+        batch_facts,
+        batch_types,
+        symbols,
+        move patches_buffer,
+        |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
+        image_output,
+        0u64,
+        limit,
+        total,
+        total
+    )
 }
 
 data AlphaBatchUsage [copy] {
@@ -1302,16 +1260,7 @@ machine emit_alpha_batch(
     image_output: @mutable [u8],
     first: u64,
     total: u64
-) -> AlphaNativeResult
-    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires alpha_labels.length == |bound_ir|::MAX_BOUND_BLOCKS
-{
+) -> AlphaNativeResult {
     let outcome: |link|::Outcome = |link|::append_with_literals(
         @workspace.bound_program,
         bound_functions,
@@ -1400,20 +1349,6 @@ machine run_alpha_batch_stages(
     first: u64,
     limit: u64
 ) -> AlphaNativeResult
-    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires first <= limit
     reaches |virtual_memory|::OsPageMemory
 {
@@ -1552,21 +1487,6 @@ machine compile_alpha_batches(
     total: u64,
     remaining: u64
 ) -> AlphaNativeResult
-    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires alpha_labels.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires first <= limit && limit <= total
     reaches |virtual_memory|::OsPageMemory
     terminates by remaining

@@ -6,54 +6,239 @@ use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {selected_instruction_program}/selected_functions.omg as sel_funcs;
-use {omega_page_slab}/page_slab.omg;
 use lowering/record_results.omg as record;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-data SelectLoA [linear]
-    requires self.u64s.base == self.base, self.u64s.byte_length > 0u64, self.u32s.byte_length > 0u64, embed(self.u32s.base) == embed(self.u64s.base) + embed(self.u64s.byte_length), embed(self.u64s.byte_length) + embed(self.u32s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
-{
-    base: address;
-    byte_length: u64;
-    u64s: |page_slab|::ChunkSplit8<u64>;
-    u32s: |page_slab|::ChunkSplit2<u32>;
+data RegisterUses [linear] {
+    use_owner: |dynamic_buffer|::DynamicBuffer<u32>;
+    defined: |dynamic_buffer|::DynamicBuffer<bool8>;
+    count_block: |dynamic_buffer|::DynamicBuffer<u32>;
+    use_counts: |dynamic_buffer|::DynamicBuffer<u64>;
 }
 
-data SelectLoB [linear]
-    requires self.bools.base == self.base, self.bools.byte_length > 0u64, self.pad.byte_length > 0u64, embed(self.pad.base) == embed(self.bools.base) + embed(self.bools.byte_length), embed(self.bools.byte_length) + embed(self.pad.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
-{
-    base: address;
-    byte_length: u64;
-    bools: |page_slab|::ChunkSplit2<bool8>;
-    pad: |page_slab|::SlabChunk<u8>;
+data RegisterUsesOutcome {
+    case Ok(buffers: RegisterUses);
+    case Failed;
 }
 
-data SelectLo [linear]
-    requires self.a.base == self.base, self.a.byte_length > 0u64, self.b.byte_length > 0u64, embed(self.b.base) == embed(self.a.base) + embed(self.a.byte_length), embed(self.a.byte_length) + embed(self.b.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+machine release_register_uses(
+    buffers: RegisterUses
+)
+    reaches |virtual_memory|::OsPageMemory
 {
-    base: address;
-    byte_length: u64;
-    a: SelectLoA;
-    b: SelectLoB;
+    let RegisterUses { use_owner, defined, count_block, use_counts } = move buffers;
+    |dynamic_buffer|::release::<u32>(move use_owner);
+    |dynamic_buffer|::release::<bool8>(move defined);
+    |dynamic_buffer|::release::<u32>(move count_block);
+    |dynamic_buffer|::release::<u64>(move use_counts);
 }
 
-data SelectRoot [linear]
-    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+machine alloc_register_uses(
+) -> RegisterUsesOutcome
+    reaches |virtual_memory|::OsPageMemory
 {
-    base: address;
-    byte_length: u64;
-    lo: SelectLo;
-    hi: |page_slab|::Chunk4<|sel_funcs|::FunctionPageMeta, |sel_funcs|::FunctionSlotRef, u8, u8>;
+    let outcome: RegisterUsesOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> RegisterUsesOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as use_owner } ->
+            match |dynamic_buffer|::allocate_zeroed::<bool8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move use_owner);
+                    RegisterUsesOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as defined } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move use_owner);
+                            |dynamic_buffer|::release::<bool8>(move defined);
+                            RegisterUsesOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as count_block } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move use_owner);
+                                    |dynamic_buffer|::release::<bool8>(move defined);
+                                    |dynamic_buffer|::release::<u32>(move count_block);
+                                    RegisterUsesOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as use_counts } ->
+                                    RegisterUsesOutcome::Ok {
+                                        buffers: RegisterUses {
+                                            use_owner: move use_owner,
+                                            defined: move defined,
+                                            count_block: move count_block,
+                                            use_counts: move use_counts
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
 }
 
-public data SelectBuffers [linear]
-    requires self.root.byte_length > 0u64, embed(self.root.byte_length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
-        || embed(self.tail_slack.base) == embed(self.root.base) + embed(self.root.byte_length)
+data ShiftFusion [linear] {
+    shift_defs: |dynamic_buffer|::DynamicBuffer<u64>;
+    shift_uses: |dynamic_buffer|::DynamicBuffer<u64>;
+    shift_pinned: |dynamic_buffer|::DynamicBuffer<bool8>;
+    shift_eligible_pos: |dynamic_buffer|::DynamicBuffer<u64>;
+    shift_last_write: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+data ShiftFusionOutcome {
+    case Ok(buffers: ShiftFusion);
+    case Failed;
+}
+
+machine release_shift_fusion(
+    buffers: ShiftFusion
+)
+    reaches |virtual_memory|::OsPageMemory
 {
-    ticket: |virtual_memory|::OsPageTicket;
-    tail_slack: |page_slab|::Extent;
-    root: SelectRoot;
+    let ShiftFusion {
+        shift_defs,
+        shift_uses,
+        shift_pinned,
+        shift_eligible_pos,
+        shift_last_write
+    } = move buffers;
+    |dynamic_buffer|::release::<u64>(move shift_defs);
+    |dynamic_buffer|::release::<u64>(move shift_uses);
+    |dynamic_buffer|::release::<bool8>(move shift_pinned);
+    |dynamic_buffer|::release::<u64>(move shift_eligible_pos);
+    |dynamic_buffer|::release::<u64>(move shift_last_write);
+}
+
+machine alloc_shift_fusion(
+) -> ShiftFusionOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ShiftFusionOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ShiftFusionOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as shift_defs } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move shift_defs);
+                    ShiftFusionOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as shift_uses } ->
+                    match |dynamic_buffer|::allocate_zeroed::<bool8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move shift_defs);
+                            |dynamic_buffer|::release::<u64>(move shift_uses);
+                            ShiftFusionOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as shift_pinned } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move shift_defs);
+                                    |dynamic_buffer|::release::<u64>(move shift_uses);
+                                    |dynamic_buffer|::release::<bool8>(move shift_pinned);
+                                    ShiftFusionOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as shift_eligible_pos } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move shift_defs);
+                                            |dynamic_buffer|::release::<u64>(move shift_uses);
+                                            |dynamic_buffer|::release::<bool8>(move shift_pinned);
+                                            |dynamic_buffer|::release::<u64>(move shift_eligible_pos);
+                                            ShiftFusionOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as shift_last_write } ->
+                                            ShiftFusionOutcome::Ok {
+                                                buffers: ShiftFusion {
+                                                    shift_defs: move shift_defs,
+                                                    shift_uses: move shift_uses,
+                                                    shift_pinned: move shift_pinned,
+                                                    shift_eligible_pos: move shift_eligible_pos,
+                                                    shift_last_write: move shift_last_write
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+data SelectionTables [linear] {
+    edge_last_read: |dynamic_buffer|::DynamicBuffer<u64>;
+    edge_saved_slots: |dynamic_buffer|::DynamicBuffer<u64>;
+    function_pages: |dynamic_buffer|::DynamicBuffer<|sel_funcs|::FunctionPageMeta>;
+    function_entries: |dynamic_buffer|::DynamicBuffer<|sel_funcs|::FunctionSlotRef>;
+}
+
+data SelectionTablesOutcome {
+    case Ok(buffers: SelectionTables);
+    case Failed;
+}
+
+machine release_selection_tables(
+    buffers: SelectionTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let SelectionTables {
+        edge_last_read,
+        edge_saved_slots,
+        function_pages,
+        function_entries
+    } = move buffers;
+    |dynamic_buffer|::release::<u64>(move edge_last_read);
+    |dynamic_buffer|::release::<u64>(move edge_saved_slots);
+    |dynamic_buffer|::release::<|sel_funcs|::FunctionPageMeta>(move function_pages);
+    |dynamic_buffer|::release::<|sel_funcs|::FunctionSlotRef>(move function_entries);
+}
+
+machine alloc_selection_tables(
+) -> SelectionTablesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SelectionTablesOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SelectionTablesOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as edge_last_read } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move edge_last_read);
+                    SelectionTablesOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as edge_saved_slots } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|sel_funcs|::FunctionPageMeta>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move edge_last_read);
+                            |dynamic_buffer|::release::<u64>(move edge_saved_slots);
+                            SelectionTablesOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as function_pages } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|sel_funcs|::FunctionSlotRef>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move edge_last_read);
+                                    |dynamic_buffer|::release::<u64>(move edge_saved_slots);
+                                    |dynamic_buffer|::release::<|sel_funcs|::FunctionPageMeta>(move function_pages);
+                                    SelectionTablesOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as function_entries } ->
+                                    SelectionTablesOutcome::Ok {
+                                        buffers: SelectionTables {
+                                            edge_last_read: move edge_last_read,
+                                            edge_saved_slots: move edge_saved_slots,
+                                            function_pages: move function_pages,
+                                            function_entries: move function_entries
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public data SelectBuffers [linear] {
+    values: RegisterUses;
+    fusion: ShiftFusion;
+    edges: SelectionTables;
     record_rows: |dynamic_buffer|::DynamicBuffer<|record|::Field>;
 }
 
@@ -62,164 +247,92 @@ public data SelectBuffersOutcome {
     case Failed;
 }
 
-machine retire_select_loa(
-    selection_integer_storage: SelectLoA
-) -> |page_slab|::Extent
-    ensures result.base == selection_integer_storage.base, result.length == selection_integer_storage.byte_length
-    reaches none
-{
-    let SelectLoA { base as _, byte_length as _, u64s, u32s } = move selection_integer_storage;
-    let retired_chunk_extent_0: |page_slab|::Extent = |page_slab|::retire_chunk_split8::<u64>(move u64s);
-    let retired_chunk_extent_1: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<u32>(move u32s);
-    |page_slab|::merge_extents(move retired_chunk_extent_0, move retired_chunk_extent_1)
-}
-
-machine retire_select_lob(
-    selection_flag_storage: SelectLoB
-) -> |page_slab|::Extent
-    ensures result.base == selection_flag_storage.base, result.length == selection_flag_storage.byte_length
-    reaches none
-{
-    let SelectLoB { base as _, byte_length as _, bools, pad } = move selection_flag_storage;
-    let retired_chunk_extent_0: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<bool8>(move bools);
-    let retired_chunk_extent_1: |page_slab|::Extent = |page_slab|::retire_chunk::<u8>(move pad);
-    |page_slab|::merge_extents(move retired_chunk_extent_0, move retired_chunk_extent_1)
-}
-
-machine retire_select_lo(
-    lo: SelectLo
-) -> |page_slab|::Extent
-    ensures result.base == lo.base, result.length == lo.byte_length
-    reaches none
-{
-    let SelectLo { base as _, byte_length as _, a, b } = move lo;
-    let e0: |page_slab|::Extent = retire_select_loa(move a);
-    let e1: |page_slab|::Extent = retire_select_lob(move b);
-    |page_slab|::merge_extents(move e0, move e1)
-}
-
-machine retire_select_root(
-    root: SelectRoot
-) -> |page_slab|::Extent
-    ensures result.base == root.base, result.length == root.byte_length
-    reaches none
-{
-    let SelectRoot { base as _, byte_length as _, lo, hi } = move root;
-    let e0: |page_slab|::Extent = retire_select_lo(move lo);
-    let retired_function_page_meta_extent: |page_slab|::Extent = |page_slab|::retire_chunk4::<|sel_funcs|::FunctionPageMeta, |sel_funcs|::FunctionSlotRef, u8, u8>(move hi);
-    |page_slab|::merge_extents(move e0, move retired_function_page_meta_extent)
-}
-
 public machine release_select_buffers(
-    bufs: SelectBuffers
+    buffers: SelectBuffers
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let SelectBuffers { ticket, tail_slack, root, record_rows } = move bufs;
+    let SelectBuffers { values, fusion, edges, record_rows } = move buffers;
+    release_register_uses(move values);
+    release_shift_fusion(move fusion);
+    release_selection_tables(move edges);
     |dynamic_buffer|::release::<|record|::Field>(move record_rows);
-    let prefix: |page_slab|::Extent = retire_select_root(move root);
-    let whole: |page_slab|::Extent = |page_slab|::merge_extents(move prefix, move tail_slack);
-    |page_slab|::deallocate_extent(move ticket, move whole);
 }
 
 public machine alloc_select_buffers(
 ) -> SelectBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let virtual_register_capacity: u64 = |selected_ir|::MAX_SELECTED_VREGS;
-    let u64_tot: u64 = virtual_register_capacity + virtual_register_capacity + virtual_register_capacity + virtual_register_capacity + virtual_register_capacity + virtual_register_capacity + virtual_register_capacity + 1u64;
-    let outcome: SelectBuffersOutcome = match |page_slab|::alloc_hetero8::<u64, u32, bool8, u8, |sel_funcs|::FunctionPageMeta, |sel_funcs|::FunctionSlotRef, u8, u8>(
-            u64_tot,
-            virtual_register_capacity + virtual_register_capacity,
-            virtual_register_capacity + virtual_register_capacity,
-            1u64,
-            |selection|::SELECT_FUNCTION_PAGE_COUNT,
-            |selected_ir|::MAX_SELECTED_FUNCTIONS,
-            1u64,
-            1u64
-        ) {
-        |page_slab|::PageHetero8Outcome::Failed -> SelectBuffersOutcome::Failed,
-        |page_slab|::PageHetero8Outcome::Ok { slab } -> {
-            match slab.tree.lo.lo.a.page_run.run.count == u64_tot && slab.tree.lo.lo.b.page_run.run.count == virtual_register_capacity + virtual_register_capacity
-                    && slab.tree.lo.hi.a.page_run.run.count == virtual_register_capacity + virtual_register_capacity {
-                false -> {
-                    |page_slab|::release_hetero8::<u64, u32, bool8, u8, |sel_funcs|::FunctionPageMeta, |sel_funcs|::FunctionSlotRef, u8, u8>(move slab);
+    let outcome: SelectBuffersOutcome = match alloc_register_uses() {
+        RegisterUsesOutcome::Failed -> SelectBuffersOutcome::Failed,
+        RegisterUsesOutcome::Ok { buffers as values } ->
+            match alloc_shift_fusion() {
+                ShiftFusionOutcome::Failed -> {
+                    release_register_uses(move values);
                     SelectBuffersOutcome::Failed
                 },
-                true -> {
-                    match |dynamic_buffer|::allocate_zeroed::<|record|::Field>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |page_slab|::release_hetero8::<u64, u32, bool8, u8, |sel_funcs|::FunctionPageMeta, |sel_funcs|::FunctionSlotRef, u8, u8>(move slab);
+                ShiftFusionOutcome::Ok { buffers as fusion } ->
+                    match alloc_selection_tables() {
+                        SelectionTablesOutcome::Failed -> {
+                            release_register_uses(move values);
+                            release_shift_fusion(move fusion);
                             SelectBuffersOutcome::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as record_rows } -> {
-                            let |page_slab|::PageHetero8 { ticket, tail_slack, tree } = move slab;
-                            let |page_slab|::Chunk8 { base as root_base, byte_length as root_len, lo, hi } = move tree;
-                            let |page_slab|::Chunk4 {
-                                base as lo_base,
-                                byte_length as lo_len,
-                                lo as c_loa,
-                                hi as c_lob
-                            } = move lo;
-                            let |page_slab|::Chunk2 {
-                                base as loa_base,
-                                byte_length as loa_len,
-                                a as c_u64,
-                                b as c_u32
-                            } = move c_loa;
-                            let |page_slab|::Chunk2 {
-                                base as lob_base,
-                                byte_length as lob_len,
-                                a as c_bool,
-                                b as c_pad
-                            } = move c_lob;
-                            let s_u64: |page_slab|::ChunkSplit8<u64> = |page_slab|::chunk_to_split8::<u64>(
-                                move c_u64,
-                                virtual_register_capacity + virtual_register_capacity + virtual_register_capacity + virtual_register_capacity,
-                                virtual_register_capacity + virtual_register_capacity,
-                                virtual_register_capacity,
-                                virtual_register_capacity,
-                                virtual_register_capacity + virtual_register_capacity,
-                                virtual_register_capacity,
-                                virtual_register_capacity
-                            );
-                            let s_u32: |page_slab|::ChunkSplit2<u32> = |page_slab|::chunk_to_split2::<u32>(move c_u32, virtual_register_capacity);
-                            let s_bool: |page_slab|::ChunkSplit2<bool8> = |page_slab|::chunk_to_split2::<bool8>(move c_bool, virtual_register_capacity);
-                            SelectBuffersOutcome::Ok {
-                                buffers: SelectBuffers {
-                                    record_rows: move record_rows,
-                                    ticket: move ticket,
-                                    tail_slack: move tail_slack,
-                                    root: SelectRoot {
-                                        base: root_base,
-                                        byte_length: root_len,
-                                        lo: SelectLo {
-                                            base: lo_base,
-                                            byte_length: lo_len,
-                                            a: SelectLoA {
-                                                base: loa_base,
-                                                byte_length: loa_len,
-                                                u64s: move s_u64,
-                                                u32s: move s_u32
-                                            },
-                                            b: SelectLoB {
-                                                base: lob_base,
-                                                byte_length: lob_len,
-                                                bools: move s_bool,
-                                                pad: move c_pad
-                                            }
-                                        },
-                                        hi: move hi
+                        SelectionTablesOutcome::Ok { buffers as edges } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|record|::Field>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    release_register_uses(move values);
+                                    release_shift_fusion(move fusion);
+                                    release_selection_tables(move edges);
+                                    SelectBuffersOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as record_rows } ->
+                                    SelectBuffersOutcome::Ok {
+                                        buffers: SelectBuffers {
+                                            values: move values,
+                                            fusion: move fusion,
+                                            edges: move edges,
+                                            record_rows: move record_rows
+                                        }
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     };
     outcome
+}
+
+public machine reserve_tables(
+    buffers: @mutable SelectBuffers,
+    functions: u64,
+    registers: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let partial: u64 = match functions % |sel_funcs|::SF_PAGE_SIZE != 0u64 {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let pages: u64 = functions / |sel_funcs|::SF_PAGE_SIZE + partial;
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable buffers.values.use_owner, registers) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(
+        @mutable buffers.values.defined,
+        registers
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable buffers.values.count_block, registers) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+        @mutable buffers.values.use_counts,
+        registers
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable buffers.fusion.shift_defs, registers) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+        @mutable buffers.fusion.shift_uses,
+        registers
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable buffers.fusion.shift_pinned, registers) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+        @mutable buffers.fusion.shift_eligible_pos,
+        registers
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable buffers.fusion.shift_last_write, registers) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+        @mutable buffers.edges.edge_last_read,
+        registers
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable buffers.edges.edge_saved_slots, registers) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|sel_funcs|::FunctionPageMeta>(
+        @mutable buffers.edges.function_pages,
+        pages
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|sel_funcs|::FunctionSlotRef>(@mutable buffers.edges.function_entries, functions)
 }
 
 machine select_range_with_buffers_impl(
@@ -250,13 +363,6 @@ machine select_range_with_buffers_impl(
     workspace: @mutable |selection|::SelectionWorkspace,
     bufs: @mutable SelectBuffers
 ) -> u32
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
     |selection|::select_slices(
@@ -297,20 +403,7 @@ machine select_range_with_buffers_impl(
         first,
         limit,
         workspace,
-        @mutable bufs.record_rows,
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.lo.a.u32s.tree.left),
-        |page_slab|::as_mut_slice::<bool8>(@mutable bufs.root.lo.b.bools.tree.left),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.lo.a.u32s.tree.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.lo.ab.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.lo.ab.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.lo.cd.left),
-        |page_slab|::as_mut_slice::<bool8>(@mutable bufs.root.lo.b.bools.tree.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.lo.cd.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.hi.ab.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.hi.ab.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.hi.cd.left),
-        |page_slab|::as_chunk_mut_slice::<|sel_funcs|::FunctionPageMeta>(@mutable bufs.root.hi.lo.a),
-        |page_slab|::as_chunk_mut_slice::<|sel_funcs|::FunctionSlotRef>(@mutable bufs.root.hi.lo.b)
+        bufs
     )
 }
 
@@ -342,13 +435,6 @@ public machine select_single_function_with_buffers(
     workspace: @mutable |selection|::SelectionWorkspace,
     bufs: @mutable SelectBuffers
 ) -> u32
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: u32 = match batch.function_count == 0u64 {
@@ -412,13 +498,6 @@ public machine select_batch_with_buffers(
     workspace: @mutable |selection|::SelectionWorkspace,
     bufs: @mutable SelectBuffers
 ) -> u32
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
     select_range_with_buffers_impl(

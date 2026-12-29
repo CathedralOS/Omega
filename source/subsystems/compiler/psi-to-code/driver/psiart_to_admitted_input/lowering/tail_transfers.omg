@@ -73,7 +73,7 @@ machine lookup(
 // scalar or single-field result, or `ADMIT_TERM_RETURN_VALUE` returning the
 // call's exact consecutive multi-field structural result `returned_fields`, at
 // the final operation of its block with matching parameter count and return
-// signature) and whose combined register space fits below `MAX_ABSTRACT_VREGS`.
+// signature) and whose combined register IDs fit the native operands.
 // Non-tail or join-arm recursive groups remain ordinary machine calls.
 machine same_result_field_types(
     scalar_types: @|abstract_operation_program|::ScalarTypePool,
@@ -118,8 +118,7 @@ machine returned_fields_match_call_result(
     let returned_start: u64 = returned_fields.start as u64;
     transition {
         field_count == 0u64 || (returned_fields.count as u64) != field_count || call_result_value_id == 0u64 -> false,
-        field_count > |abstract_operation_program|::MAX_ABSTRACT_VREGS || call_result_value_id > |abstract_operation_program|::MAX_ABSTRACT_VREGS - field_count ->
-            false,
+        field_count > |abstract_operation_program|::VALUE_ID_END || call_result_value_id > |abstract_operation_program|::VALUE_ID_END - field_count -> false,
         returned_start > arguments.count || field_count > arguments.count - returned_start || returned_start > source_arguments.length || field_count > source_arguments.length - returned_start ->
             false,
         field_index == field_count -> true,
@@ -433,8 +432,8 @@ machine filter_foldable_groups(
                         let function_row: |abstract_operation_program|::AdmittedFunctionInput = source_functions[index];
                         let block_end: u64 = function_row.blocks_start +| function_row.blocks_len;
                         let total_registers: u64 = group_registers(@rows[..], source.function_count, group, 0u64, 0u64);
-                        let foldable: bool8 = total_registers < |abstract_operation_program|::MAX_ABSTRACT_VREGS && block_end >= function_row.blocks_start
-                            && scan_blocks(
+                        // Keep separate functions when merging their namespaces would overflow a u16 operand.
+                        let foldable: bool8 = total_registers <= 65535u64 && block_end >= function_row.blocks_start && scan_blocks(
                             source,
                             source_functions,
                             source_blocks,
@@ -614,7 +613,7 @@ machine layout(
     terminates by rows.length - index
 {
     let outcome: u8 = match {
-        cursor >= |abstract_operation_program|::MAX_ABSTRACT_VREGS -> FOLD_INVALID,
+        cursor >= |abstract_operation_program|::VALUE_ID_END -> FOLD_INVALID,
         index >= function_count || index == rows.length -> FOLD_OK,
         (rows[index].group as u64) != group -> layout(rows, function_count, group, index + 1u64, cursor),
         _ -> {
@@ -735,7 +734,7 @@ machine bindings(
             let binding: |abstract_operation_program|::ScalarBinding = source_bindings[slot];
             let shifted_argument: u64 = shifted(binding.argument as u64, base);
             let shifted_parameter: u64 = shifted(binding.parameter as u64, base);
-            match shifted_argument >= |abstract_operation_program|::MAX_ABSTRACT_VREGS || shifted_parameter >= |abstract_operation_program|::MAX_ABSTRACT_VREGS {
+            match shifted_argument >= |abstract_operation_program|::VALUE_ID_END || shifted_parameter >= |abstract_operation_program|::VALUE_ID_END {
                 true -> FOLD_INVALID,
                 false -> {
                     output_bindings[next] = |abstract_operation_program|::ScalarBinding {
@@ -786,7 +785,7 @@ machine transfer(
                 false -> shifted(source_arguments[slot] as u64, base)
             };
             let parameter_id: u64 = destination +| (index + 1u64);
-            match argument >= |abstract_operation_program|::MAX_ABSTRACT_VREGS || parameter_id >= |abstract_operation_program|::MAX_ABSTRACT_VREGS {
+            match argument >= |abstract_operation_program|::VALUE_ID_END || parameter_id >= |abstract_operation_program|::VALUE_ID_END {
                 true -> FOLD_INVALID,
                 false -> {
                     output_bindings[next] = |abstract_operation_program|::ScalarBinding {

@@ -739,13 +739,13 @@ public machine test_wired_all_boolean_value_and_conversion_entrypoints()
 
     mutable operation: |abstract_operation_program|::AbstractOperationEntry;
     mutable prog: |selected|::SelectedInstructionProgram;
-    mutable selected_f: [|selected|::SelectedFunctionEntry; |selected|::MAX_SELECTED_FUNCTIONS];
-    mutable selected_b: [|selected|::SelectedBlockEntry; |selected|::MAX_SELECTED_BLOCKS];
-    mutable selected_i: [|selected|::SelectedInstructionEntry; |selected|::MAX_SELECTED_INSTRUCTIONS];
-    mutable selected_t: [|selected|::SelectedTerminatorEntry; |selected|::MAX_SELECTED_BLOCKS];
-    mutable selected_tr: [|selected|::TrappingInteger; |selected|::MAX_SELECTED_TRAPPING];
-    mutable selected_av: [u64; |selected|::MAX_SELECTED_INSTRUCTIONS];
-    mutable selected_ap: [u16; |selected|::MAX_SELECTED_INSTRUCTIONS];
+    mutable selected_f: [|selected|::SelectedFunctionEntry; 128];
+    mutable selected_b: [|selected|::SelectedBlockEntry; 2048];
+    mutable selected_i: [|selected|::SelectedInstructionEntry; 8192];
+    mutable selected_t: [|selected|::SelectedTerminatorEntry; 2048];
+    mutable selected_tr: [|selected|::TrappingInteger; 512];
+    mutable selected_av: [u64; 8192];
+    mutable selected_ap: [u16; 8192];
     assert_true(|compare|::select_comparison(
         @operation,
         1u64,

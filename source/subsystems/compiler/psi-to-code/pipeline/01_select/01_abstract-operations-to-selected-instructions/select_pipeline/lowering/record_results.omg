@@ -116,23 +116,15 @@ machine shift(
     value: u64,
     offset: u8,
     next: @mutable u64
-) -> u64
-    requires selected_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-{
+) -> u64 {
     let scratch: u64 = $next;
     let amount: u64 = (offset as u64) * 8;
     let outcome: u64 = match {
-        value >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
+        value >= |selected|::VREG_ID_END -> |selected|::VREG_ID_END,
         offset == 0 -> value,
-        amount >= 64 || scratch >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
+        amount >= 64 || scratch >= |selected|::VREG_ID_END -> |selected|::VREG_ID_END,
         !append_shift(output, selected_functions, selected_blocks, selected_instructions, selected_terminators, si_trapping, selected_argument_virtual_registers, selected_argument_parameter_bits, opcode, scratch, value, amount) ->
-            |selected|::MAX_SELECTED_VREGS,
+            |selected|::VREG_ID_END,
         _ -> {
             $next = scratch + 1;
             scratch
@@ -157,18 +149,10 @@ public machine pack_word(
     si_arg_param_bits: @mutable [u16],
     upper: bool8,
     first_scratch: u64
-) -> u64
-    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-{
+) -> u64 {
     transition {
         plan.count > rows.length || plan.bytes > 16 || values.length != plan.count || plan.low_count == 0 || plan.low_count > plan.count ->
-            |selected|::MAX_SELECTED_VREGS,
+            |selected|::VREG_ID_END,
         !upper ->
             combine(
                 rows,
@@ -187,7 +171,7 @@ public machine pack_word(
                 first_scratch,
                 0
             ),
-        plan.low_count == plan.count -> |selected|::MAX_SELECTED_VREGS,
+        plan.low_count == plan.count -> |selected|::VREG_ID_END,
         _ ->
             combine(
                 rows,
@@ -225,19 +209,12 @@ public machine pack_word(
         start: u64,
         previous: u64
     ) -> u64
-        requires selected_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-        requires selected_argument_virtual_registers.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_argument_parameter_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
         terminates by remaining
     {
         let outcome: u64 = match {
             remaining == 0 -> previous,
-            index >= values.length -> |selected|::MAX_SELECTED_VREGS,
-            index >= rows.length || (values[index] as u64) >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
+            index >= values.length -> |selected|::VREG_ID_END,
+            index >= rows.length || (values[index] as u64) >= |selected|::VREG_ID_END -> |selected|::VREG_ID_END,
             _ -> {
                 mutable next: u64 = start;
                 let unsigned: u8 = |abstract_operation_program|::integer_type(|abstract_operation_program|::integer_bits(rows[index].scalar_type), false);
@@ -282,7 +259,7 @@ public machine pack_word(
                     index == 0 || index == plan.low_count,
                     @mutable next
                 );
-                match combined < |selected|::MAX_SELECTED_VREGS {
+                match combined < |selected|::VREG_ID_END {
                     true ->
                         combine(
                             rows,
@@ -301,7 +278,7 @@ public machine pack_word(
                             next,
                             combined
                         ),
-                    false -> |selected|::MAX_SELECTED_VREGS
+                    false -> |selected|::VREG_ID_END
                 }
             }
         };
@@ -321,21 +298,13 @@ public machine pack_word(
         lane: u64,
         first: bool8,
         next: @mutable u64
-    ) -> u64
-        requires selected_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-        requires selected_argument_virtual_registers.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_argument_parameter_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    {
+    ) -> u64 {
         let scratch: u64 = $next;
         let outcome: u64 = match {
-            first || lane >= |selected|::MAX_SELECTED_VREGS -> lane,
-            scratch >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
-            scratch >= |selected|::MAX_SELECTED_VREGS || previous >= |selected|::MAX_SELECTED_VREGS || lane >= |selected|::MAX_SELECTED_VREGS || !append_or(output, selected_functions, selected_blocks, selected_instructions, selected_terminators, si_trapping, selected_argument_virtual_registers, selected_argument_parameter_bits, scratch, previous, lane) ->
-                |selected|::MAX_SELECTED_VREGS,
+            first || lane >= |selected|::VREG_ID_END -> lane,
+            scratch >= |selected|::VREG_ID_END -> |selected|::VREG_ID_END,
+            scratch >= |selected|::VREG_ID_END || previous >= |selected|::VREG_ID_END || lane >= |selected|::VREG_ID_END || !append_or(output, selected_functions, selected_blocks, selected_instructions, selected_terminators, si_trapping, selected_argument_virtual_registers, selected_argument_parameter_bits, scratch, previous, lane) ->
+                |selected|::VREG_ID_END,
             _ -> {
                 $next = scratch + 1;
                 scratch
@@ -360,16 +329,8 @@ public machine unpack(
     si_arg_param_bits: @mutable [u16],
     raw: u64,
     destination: u64
-) -> bool8
-    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-{
-    plan.count <= rows.length && plan.bytes <= 16 && raw < |selected|::MAX_SELECTED_VREGS && (plan.low_count == plan.count || raw + 1 < |selected|::MAX_SELECTED_VREGS)
+) -> bool8 {
+    plan.count <= rows.length && plan.bytes <= 16 && raw < |selected|::VREG_ID_END && (plan.low_count == plan.count || raw + 1 < |selected|::VREG_ID_END)
         && destination <= raw && plan.count > 0 && plan.count <= raw - destination && project(
         rows,
         plan,
@@ -403,18 +364,11 @@ public machine unpack(
         index: u64,
         remaining: u64
     ) -> bool8
-        requires selected_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-        requires selected_argument_virtual_registers.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_argument_parameter_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
         terminates by remaining
     {
         let outcome: bool8 = match {
             remaining == 0 -> true,
-            index >= rows.length || destination >= |selected|::MAX_SELECTED_VREGS || raw >= |selected|::MAX_SELECTED_VREGS -> false,
+            index >= rows.length || destination >= |selected|::VREG_ID_END || raw >= |selected|::VREG_ID_END -> false,
             _ -> {
                 mutable next: u64 = match plan.low_count < plan.count {
                     true -> raw + 2,
@@ -438,7 +392,7 @@ public machine unpack(
                     (rows[index].offset & 7u16) as u8,
                     @mutable next
                 );
-                match field < |selected|::MAX_SELECTED_VREGS && |word|::append_transfer(
+                match field < |selected|::VREG_ID_END && |word|::append_transfer(
                         output,
                         selected_functions,
                         selected_blocks,
@@ -491,14 +445,7 @@ machine append_shift(
     value: u64,
     amount: u64
 ) -> bool8
-    requires scratch < |selected|::MAX_SELECTED_VREGS && value < |selected|::MAX_SELECTED_VREGS && amount <= 255u64
-    requires selected_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires scratch < |selected|::VREG_ID_END && value < |selected|::VREG_ID_END && amount <= 255u64
 {
     let instruction: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
         opcode: opcode,
@@ -535,14 +482,7 @@ machine append_or(
     previous: u64,
     lane: u64
 ) -> bool8
-    requires scratch < |selected|::MAX_SELECTED_VREGS && previous < |selected|::MAX_SELECTED_VREGS && lane < |selected|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires scratch < |selected|::VREG_ID_END && previous < |selected|::VREG_ID_END && lane < |selected|::VREG_ID_END
 {
     let instruction: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
         opcode: |selected|::SEL_OP_OR_RR,

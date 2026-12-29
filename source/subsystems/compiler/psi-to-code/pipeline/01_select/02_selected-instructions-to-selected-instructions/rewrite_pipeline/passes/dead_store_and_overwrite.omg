@@ -35,7 +35,7 @@ machine normalized_width(
 }
 
 machine clear_dirty_loop(
-    dso_last: @mutable [u32],
+    dso_last: @mutable [u64],
     dso_dirty: @[u16],
     dso_is_dirty: @mutable [bool8],
     remaining: u64
@@ -49,7 +49,7 @@ machine clear_dirty_loop(
             let virtual_register: u64 = dso_dirty[remaining - 1u64] as u64;
             match virtual_register < dso_last.length {
                 true -> {
-                    dso_last[virtual_register] = 0u32;
+                    dso_last[virtual_register] = 0u64;
                     dso_is_dirty[virtual_register] = false;
                 },
                 false -> {}
@@ -61,7 +61,7 @@ machine clear_dirty_loop(
 
 machine reset_block(
     state: @mutable DeadStoreAndOverwriteState,
-    dso_last: @mutable [u32],
+    dso_last: @mutable [u64],
     dso_dirty: @[u16],
     dso_is_dirty: @mutable [bool8]
 )
@@ -79,7 +79,7 @@ machine reset_block(
 
 machine clear_defs_only(
     state: @mutable DeadStoreAndOverwriteState,
-    dso_last: @mutable [u32],
+    dso_last: @mutable [u64],
     dso_dirty: @[u16],
     dso_is_dirty: @mutable [bool8]
 )
@@ -94,12 +94,12 @@ machine clear_defs_only(
 }
 
 machine mark_read(
-    dso_last: @mutable [u32],
+    dso_last: @mutable [u64],
     virtual_register: u64
 ) {
-    match virtual_register < dso_last.length && dso_last[virtual_register] != 0u32 {
+    match virtual_register < dso_last.length && dso_last[virtual_register] != 0u64 {
         true -> {
-            dso_last[virtual_register] = 0u32;
+            dso_last[virtual_register] = 0u64;
         },
         false -> {}
     };
@@ -107,17 +107,17 @@ machine mark_read(
 
 machine record_def(
     state: @mutable DeadStoreAndOverwriteState,
-    dso_last: @mutable [u32],
+    dso_last: @mutable [u64],
     dso_dirty: @mutable [u16],
     dso_is_dirty: @mutable [bool8],
     virtual_register: u64,
     cursor: u64
 )
-    requires dso_dirty.length == dso_last.length && dso_is_dirty.length == dso_last.length && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires dso_dirty.length == dso_last.length && dso_is_dirty.length == dso_last.length && cursor < 18446744073709551615u64
 {
     match virtual_register < dso_last.length && virtual_register <= 65535u64 {
         true -> {
-            dso_last[virtual_register] = (cursor + 1u64) as u32;
+            dso_last[virtual_register] = cursor + 1u64;
             match !dso_is_dirty[virtual_register] && state.dirty_count < dso_last.length {
                 true -> {
                     let slot: u64 = state.dirty_count;
@@ -171,7 +171,7 @@ machine sweep_step_store(
     memory_barrier: bool8,
     state: @mutable DeadStoreAndOverwriteState
 )
-    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires cursor < selected_instructions.length
 {
     match is_store {
         true -> {
@@ -230,15 +230,14 @@ machine sweep_step_destination(
     high_destination: u64,
     overwritable: bool8,
     state: @mutable DeadStoreAndOverwriteState,
-    dso_last: @mutable [u32],
+    dso_last: @mutable [u64],
     dso_dirty: @mutable [u16],
     dso_is_dirty: @mutable [bool8]
 )
-    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires cursor < selected_instructions.length
         && destination < dso_last.length
         && dso_dirty.length == dso_last.length
         && dso_is_dirty.length == dso_last.length
-        && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
     match state.store_active && state.store_base == destination {
         true -> {
@@ -255,8 +254,8 @@ machine sweep_step_destination(
     };
     match overwritable && high_destination == 0u64 {
         true -> {
-            let previous_plus_one: u32 = dso_last[destination];
-            match previous_plus_one != 0u32 && ((previous_plus_one as u64) - 1u64) < cursor {
+            let previous_plus_one: u64 = dso_last[destination];
+            match previous_plus_one != 0u64 && ((previous_plus_one as u64) - 1u64) < cursor {
                 true -> {
                     let previous_index: u64 = (previous_plus_one as u64) - 1u64;
                     match is_overwritable_row(@selected_instructions[previous_index]) {
@@ -272,10 +271,10 @@ machine sweep_step_destination(
             record_def(state, dso_last, dso_dirty, dso_is_dirty, destination, cursor);
         },
         false -> {
-            dso_last[destination] = 0u32;
+            dso_last[destination] = 0u64;
             match high_destination != 0u64 && high_destination < dso_last.length {
                 true -> {
-                    dso_last[high_destination] = 0u32;
+                    dso_last[high_destination] = 0u64;
                 },
                 false -> {}
             };
@@ -308,18 +307,12 @@ machine sweep_block_loop(
     cursor: u64,
     end: u64,
     state: @mutable DeadStoreAndOverwriteState,
-    dso_last: @mutable [u32],
+    dso_last: @mutable [u64],
     dso_dirty: @mutable [u16],
     dso_is_dirty: @mutable [bool8]
 )
-    requires dso_dirty.length == dso_last.length && dso_is_dirty.length == dso_last.length && cursor <= end && end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires dso_dirty.length == dso_last.length && dso_is_dirty.length == dso_last.length && cursor <= end && end <= selected_instructions.length
+    requires selected_terminators.length == selected_blocks.length
     terminates by end - cursor
 {
     match cursor >= end {
@@ -439,21 +432,12 @@ public machine eliminate_in_range(
     block_cursor: u64,
     block_end: u64,
     state: @mutable DeadStoreAndOverwriteState,
-    dso_last: @mutable [u32],
+    dso_last: @mutable [u64],
     dso_dirty: @mutable [u16],
     dso_is_dirty: @mutable [bool8]
 )
-    requires dso_dirty.length == dso_last.length
-        && dso_is_dirty.length == dso_last.length
-        && block_cursor <= block_end
-        && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires dso_dirty.length == dso_last.length && dso_is_dirty.length == dso_last.length && block_cursor <= block_end && block_end <= si_blocks.length
+    requires si_terminators.length == si_blocks.length
     terminates by block_end - block_cursor
 {
     match block_cursor >= block_end {
@@ -461,7 +445,7 @@ public machine eliminate_in_range(
         false -> {
             let start: u64 = si_blocks[block_cursor].instructions_start;
             let byte_length: u64 = si_blocks[block_cursor].instructions_len;
-            match start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && byte_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start {
+            match start <= si_instructions.length && byte_length <= si_instructions.length - start {
                 true -> {
                     reset_block(state, dso_last, dso_dirty, dso_is_dirty);
                     sweep_block_loop(

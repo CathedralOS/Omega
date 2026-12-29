@@ -963,8 +963,10 @@ public machine test_edge_parameters_accept_any_order_and_refuse_repeats(
     |test_support|::require_ok(admit_parameters(6u32, 5u32, 6u32, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
     |test_support|::require_ok(admit_parameters(0u32, 5u32, 6u32, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
     |test_support|::require_ok(admit_parameters(6u32, 0u32, 5u32, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
-    |test_support|::require_ok(admit_parameters(5u32, 6u32, |abstract_ir|::MAX_ABSTRACT_VREGS as u32, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
-    |test_support|::require_ok(admit_parameters(6u32, 5u32, |abstract_ir|::MAX_ABSTRACT_VREGS as u32, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    |test_support|::require_ok(admit_parameters(5u32, 6u32, 2049u32, bufs) == |abstract_ir|::ADMIT_OK);
+    |test_support|::require_ok(admit_parameters(6u32, 5u32, 65535u32, bufs) == |abstract_ir|::ADMIT_OK);
+    |test_support|::require_ok(admit_parameters(5u32, 6u32, 65536u32, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    |test_support|::require_ok(admit_parameters(6u32, 5u32, 65536u32, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
 
     machine binding(
         parameter: u32

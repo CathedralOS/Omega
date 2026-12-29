@@ -1,0 +1,124 @@
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Binding preserves the selected program's row layout. Only parameters
+// with an incoming move consume a row of the compact move prefix.
+public data BoundBuffers [linear] {
+    functions: |dynamic_buffer|::DynamicBuffer<|bound_ir|::BoundFunctionEntry>;
+    parameter_moves: |dynamic_buffer|::DynamicBuffer<|bound_ir|::ParameterMove>;
+    blocks: |dynamic_buffer|::DynamicBuffer<|bound_ir|::BoundBlockEntry>;
+    instructions: |dynamic_buffer|::DynamicBuffer<|bound_ir|::BoundInstructionEntry>;
+    terminators: |dynamic_buffer|::DynamicBuffer<|bound_ir|::BoundTerminatorEntry>;
+    trapping: |dynamic_buffer|::DynamicBuffer<|bound_ir|::TrappingInteger>;
+    arguments: |dynamic_buffer|::DynamicBuffer<|bound_ir|::CallArgument>;
+}
+
+public data BoundBuffersOutcome {
+    case Ok(bufs: BoundBuffers);
+    case Failed;
+}
+
+public machine release_bound(
+    buffers: BoundBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let BoundBuffers {
+        functions,
+        parameter_moves,
+        blocks,
+        instructions,
+        terminators,
+        trapping,
+        arguments
+    } = move buffers;
+    |dynamic_buffer|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
+    |dynamic_buffer|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
+    |dynamic_buffer|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
+    |dynamic_buffer|::release::<|bound_ir|::BoundInstructionEntry>(move instructions);
+    |dynamic_buffer|::release::<|bound_ir|::BoundTerminatorEntry>(move terminators);
+    |dynamic_buffer|::release::<|bound_ir|::TrappingInteger>(move trapping);
+    |dynamic_buffer|::release::<|bound_ir|::CallArgument>(move arguments);
+}
+
+public machine alloc_bound(
+    plan: |selected_ir|::SelectionShape
+) -> BoundBuffersOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: BoundBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|bound_ir|::BoundFunctionEntry>(plan.functions) {
+        |dynamic_buffer|::CreateOutcome::Failed -> BoundBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as functions } ->
+            match |dynamic_buffer|::allocate_zeroed::<|bound_ir|::ParameterMove>(plan.parameters) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
+                    BoundBuffersOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as parameter_moves } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|bound_ir|::BoundBlockEntry>(plan.blocks) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
+                            |dynamic_buffer|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
+                            BoundBuffersOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as blocks } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|bound_ir|::BoundInstructionEntry>(plan.instructions) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
+                                    |dynamic_buffer|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
+                                    |dynamic_buffer|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
+                                    BoundBuffersOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as instructions } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<|bound_ir|::BoundTerminatorEntry>(plan.blocks) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
+                                            |dynamic_buffer|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
+                                            |dynamic_buffer|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
+                                            |dynamic_buffer|::release::<|bound_ir|::BoundInstructionEntry>(move instructions);
+                                            BoundBuffersOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as terminators } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<|bound_ir|::TrappingInteger>(plan.trapping) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
+                                                    |dynamic_buffer|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
+                                                    |dynamic_buffer|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
+                                                    |dynamic_buffer|::release::<|bound_ir|::BoundInstructionEntry>(move instructions);
+                                                    |dynamic_buffer|::release::<|bound_ir|::BoundTerminatorEntry>(move terminators);
+                                                    BoundBuffersOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as trapping } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<|bound_ir|::CallArgument>(plan.arguments) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
+                                                            |dynamic_buffer|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
+                                                            |dynamic_buffer|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
+                                                            |dynamic_buffer|::release::<|bound_ir|::BoundInstructionEntry>(move instructions);
+                                                            |dynamic_buffer|::release::<|bound_ir|::BoundTerminatorEntry>(move terminators);
+                                                            |dynamic_buffer|::release::<|bound_ir|::TrappingInteger>(move trapping);
+                                                            BoundBuffersOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as arguments } ->
+                                                            BoundBuffersOutcome::Ok {
+                                                                bufs: BoundBuffers {
+                                                                    functions: move functions,
+                                                                    parameter_moves: move parameter_moves,
+                                                                    blocks: move blocks,
+                                                                    instructions: move instructions,
+                                                                    terminators: move terminators,
+                                                                    trapping: move trapping,
+                                                                    arguments: move arguments
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}

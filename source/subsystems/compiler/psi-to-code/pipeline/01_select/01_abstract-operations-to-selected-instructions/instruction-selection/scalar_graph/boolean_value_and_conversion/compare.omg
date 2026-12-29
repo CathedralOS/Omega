@@ -16,15 +16,7 @@ public machine select_comparison(
     si_trapping: @mutable [|selected|::TrappingInteger],
     si_arg_vregs: @mutable [u64],
     si_arg_param_bits: @mutable [u16]
-) -> u32
-    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-{
+) -> u32 {
     let pair: |abstract_operation_program|::ScalarComparison = operation.comparison;
     let pred: u64 = pair.predicate as u64;
     let left_signed: bool8 = |abstract_operation_program|::signed_integer(pair.left_type);
@@ -93,7 +85,7 @@ public machine select_comparison(
                 @mutable next
             );
             match {
-                left >= |selected|::MAX_SELECTED_VREGS || right >= |selected|::MAX_SELECTED_VREGS -> |selected|::SELECT_REFUSAL_CAPACITY,
+                left >= |selected|::VREG_ID_END || right >= |selected|::VREG_ID_END -> |selected|::SELECT_REFUSAL_CAPACITY,
                 left_signed == right_signed ->
                     status(registers(
                         program,
@@ -110,7 +102,7 @@ public machine select_comparison(
                         pred,
                         left_signed
                     )),
-                next > |selected|::MAX_SELECTED_VREGS - 3 -> |selected|::SELECT_REFUSAL_CAPACITY,
+                next > |selected|::VREG_ID_END - 3 -> |selected|::SELECT_REFUSAL_CAPACITY,
                 _ ->
                     status(mixed_integer(
                         program,
@@ -159,14 +151,7 @@ machine mixed_integer(
     signed_left: bool8,
     zero: u64
 ) -> bool8
-    requires zero <= |selected|::MAX_SELECTED_VREGS - 3
-    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires zero <= |selected|::VREG_ID_END - 3
 {
     let sign: u64 = zero + 1;
     let raw: u64 = zero + 2;
@@ -255,15 +240,7 @@ public machine registers(
     right: u64,
     pred: u64,
     signed: bool8
-) -> bool8
-    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-{
+) -> bool8 {
     compare(
         program,
         si_functions,
@@ -297,17 +274,9 @@ machine compare(
     right: u64,
     immediate: u64,
     condition: u64
-) -> bool8
-    requires selected_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-{
+) -> bool8 {
     let materialize: u8 = (condition & 255) as u8;
-    let outcome: bool8 = match result < |selected|::MAX_SELECTED_VREGS && left < |selected|::MAX_SELECTED_VREGS && right < |selected|::MAX_SELECTED_VREGS {
+    let outcome: bool8 = match result < |selected|::VREG_ID_END && left < |selected|::VREG_ID_END && right < |selected|::VREG_ID_END {
         false -> false,
         true -> {
             match program.target_arch == |selected|::SEL_ARCH_ALPHA {

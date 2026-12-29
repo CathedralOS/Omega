@@ -1,0 +1,159 @@
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// A conditional edge can need its own block. Parallel moves need at most
+// one save and one copy per binding. A scalar operation can lower to two
+// saturation clamps and their inputs. Field packing and projection also
+// scale with the number of operands and results. Guard inlining reserves
+// up to sixteen block slots at a direct call.
+public machine shape(
+    batch: |abstract_ir|::BatchShape
+) -> |selected_ir|::SelectionShape {
+    let copies: u64 = batch.bindings *| 2u64;
+    let transfers: u64 = (batch.arguments +| batch.result_fields) *| 3u64;
+    |selected_ir|::SelectionShape {
+        functions: batch.functions,
+        blocks: batch.blocks +| batch.bindings +| (batch.direct_calls *| 16u64),
+        instructions: batch.functions +| (batch.operations *| 16u64) +| copies +| transfers,
+        arguments: batch.arguments,
+        trapping: batch.operations,
+        parameters: batch.types
+    }
+}
+
+public data SelectedBuffers [linear] {
+    functions: |dynamic_buffer|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>;
+    blocks: |dynamic_buffer|::DynamicBuffer<|selected_ir|::SelectedBlockEntry>;
+    instructions: |dynamic_buffer|::DynamicBuffer<|selected_ir|::SelectedInstructionEntry>;
+    terminators: |dynamic_buffer|::DynamicBuffer<|selected_ir|::SelectedTerminatorEntry>;
+    trapping: |dynamic_buffer|::DynamicBuffer<|selected_ir|::TrappingInteger>;
+    arguments: |dynamic_buffer|::DynamicBuffer<u64>;
+    widths: |dynamic_buffer|::DynamicBuffer<u16>;
+    carriers: |dynamic_buffer|::DynamicBuffer<|selected_ir|::ParameterCarrier>;
+}
+
+public data SelectedBuffersOutcome {
+    case Ok(bufs: SelectedBuffers);
+    case Failed;
+}
+
+public machine release_selected(
+    buffers: SelectedBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let SelectedBuffers {
+        functions,
+        blocks,
+        instructions,
+        terminators,
+        trapping,
+        arguments,
+        widths,
+        carriers
+    } = move buffers;
+    |dynamic_buffer|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+    |dynamic_buffer|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
+    |dynamic_buffer|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
+    |dynamic_buffer|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
+    |dynamic_buffer|::release::<|selected_ir|::TrappingInteger>(move trapping);
+    |dynamic_buffer|::release::<u64>(move arguments);
+    |dynamic_buffer|::release::<u16>(move widths);
+    |dynamic_buffer|::release::<|selected_ir|::ParameterCarrier>(move carriers);
+}
+
+public machine alloc_selected(
+    plan: |selected_ir|::SelectionShape
+) -> SelectedBuffersOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SelectedBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|selected_ir|::SelectedFunctionEntry>(plan.functions) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SelectedBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as functions } ->
+            match |dynamic_buffer|::allocate_zeroed::<|selected_ir|::SelectedBlockEntry>(plan.blocks) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+                    SelectedBuffersOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as blocks } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|selected_ir|::SelectedInstructionEntry>(plan.instructions) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+                            |dynamic_buffer|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
+                            SelectedBuffersOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as instructions } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|selected_ir|::SelectedTerminatorEntry>(plan.blocks) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+                                    |dynamic_buffer|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
+                                    |dynamic_buffer|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
+                                    SelectedBuffersOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as terminators } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<|selected_ir|::TrappingInteger>(plan.trapping) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+                                            |dynamic_buffer|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
+                                            |dynamic_buffer|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
+                                            |dynamic_buffer|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
+                                            SelectedBuffersOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as trapping } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<u64>(plan.arguments) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+                                                    |dynamic_buffer|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
+                                                    |dynamic_buffer|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
+                                                    |dynamic_buffer|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
+                                                    |dynamic_buffer|::release::<|selected_ir|::TrappingInteger>(move trapping);
+                                                    SelectedBuffersOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as arguments } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<u16>(plan.arguments) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+                                                            |dynamic_buffer|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
+                                                            |dynamic_buffer|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
+                                                            |dynamic_buffer|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
+                                                            |dynamic_buffer|::release::<|selected_ir|::TrappingInteger>(move trapping);
+                                                            |dynamic_buffer|::release::<u64>(move arguments);
+                                                            SelectedBuffersOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as widths } ->
+                                                            match |dynamic_buffer|::allocate_zeroed::<|selected_ir|::ParameterCarrier>(plan.parameters) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |dynamic_buffer|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
+                                                                    |dynamic_buffer|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
+                                                                    |dynamic_buffer|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
+                                                                    |dynamic_buffer|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
+                                                                    |dynamic_buffer|::release::<|selected_ir|::TrappingInteger>(move trapping);
+                                                                    |dynamic_buffer|::release::<u64>(move arguments);
+                                                                    |dynamic_buffer|::release::<u16>(move widths);
+                                                                    SelectedBuffersOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as carriers } ->
+                                                                    SelectedBuffersOutcome::Ok {
+                                                                        bufs: SelectedBuffers {
+                                                                            functions: move functions,
+                                                                            blocks: move blocks,
+                                                                            instructions: move instructions,
+                                                                            terminators: move terminators,
+                                                                            trapping: move trapping,
+                                                                            arguments: move arguments,
+                                                                            widths: move widths,
+                                                                            carriers: move carriers
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}

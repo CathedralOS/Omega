@@ -1254,21 +1254,21 @@ public machine test_unbounded_allocate_and_bind_function_into()
 public data Stage03AllocateTestBufs {
     selected: |selected_ir|::SelectedInstructionProgram;
     carriers: [|selected_ir|::ParameterCarrier; 65536];
-    si_functions: [|selected_ir|::SelectedFunctionEntry; |selected_ir|::MAX_SELECTED_FUNCTIONS];
-    si_blocks: [|selected_ir|::SelectedBlockEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
-    si_instructions: [|selected_ir|::SelectedInstructionEntry; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
-    si_terminators: [|selected_ir|::SelectedTerminatorEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
-    si_trapping: [|selected_ir|::TrappingInteger; |selected_ir|::MAX_SELECTED_TRAPPING];
-    si_arg_vregs: [u64; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
-    si_arg_param_bits: [u16; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
+    si_functions: [|selected_ir|::SelectedFunctionEntry; 128];
+    si_blocks: [|selected_ir|::SelectedBlockEntry; 2048];
+    si_instructions: [|selected_ir|::SelectedInstructionEntry; 8192];
+    si_terminators: [|selected_ir|::SelectedTerminatorEntry; 2048];
+    si_trapping: [|selected_ir|::TrappingInteger; 512];
+    si_arg_vregs: [u64; 8192];
+    si_arg_param_bits: [u16; 8192];
     bound: |bound_ir|::BoundFramedMachineProgram;
-    bf_functions: [|bound_ir|::BoundFunctionEntry; |bound_ir|::MAX_BOUND_FUNCTIONS];
-    bf_parameter_moves: [|bound_ir|::ParameterMove; |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS];
-    bf_blocks: [|bound_ir|::BoundBlockEntry; |bound_ir|::MAX_BOUND_BLOCKS];
-    bf_instructions: [|bound_ir|::BoundInstructionEntry; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
-    bf_terminators: [|bound_ir|::BoundTerminatorEntry; |bound_ir|::MAX_BOUND_BLOCKS];
-    bf_trapping: [|bound_ir|::TrappingInteger; |bound_ir|::MAX_BOUND_TRAPPING];
-    bf_arg_rows: [|bound_ir|::CallArgument; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
+    bf_functions: [|bound_ir|::BoundFunctionEntry; 128];
+    bf_parameter_moves: [|bound_ir|::ParameterMove; 8192];
+    bf_blocks: [|bound_ir|::BoundBlockEntry; 2048];
+    bf_instructions: [|bound_ir|::BoundInstructionEntry; 8192];
+    bf_terminators: [|bound_ir|::BoundTerminatorEntry; 2048];
+    bf_trapping: [|bound_ir|::TrappingInteger; 512];
+    bf_arg_rows: [|bound_ir|::CallArgument; 8192];
 }
 
 public data Stage03AllocateTestFn = machine(bufs: @mutable Stage03AllocateTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
@@ -1298,11 +1298,11 @@ machine seed_stage03_allocate_selected(
     selected_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
     selected_argument_virtual_registers: @mutable [u64]
 )
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_functions.length >= 1u64
+    requires selected_blocks.length >= 1u64
+    requires selected_instructions.length >= 2u64
+    requires selected_terminators.length >= 1u64
+    requires selected_argument_virtual_registers.length >= 9u64
 {
     selected.admitted = true;
     selected.refusal_code = |selected_ir|::REWRITE_OK;

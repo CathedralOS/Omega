@@ -171,7 +171,7 @@ public data Rotate32Match [copy] {
 // register names the values its sources held at that position. The fact lapses
 // once a source has a later definition, without visiting the facts it feeds.
 machine source_unchanged(
-    bv_defined: @[u16],
+    bv_defined: @[u64],
     source: u64,
     result_virtual_register: u64
 ) -> bool8 {
@@ -180,7 +180,7 @@ machine source_unchanged(
 
 machine imm_def_live(
     tracks: @[VregTrack],
-    bv_defined: @[u16],
+    bv_defined: @[u64],
     virtual_register: u64
 ) -> bool8
     requires bv_defined.length == tracks.length
@@ -194,7 +194,7 @@ machine imm_def_live(
 
 machine rr_def_live(
     tracks: @[VregTrack],
-    bv_defined: @[u16],
+    bv_defined: @[u64],
     virtual_register: u64
 ) -> bool8
     requires bv_defined.length == tracks.length
@@ -294,7 +294,7 @@ machine opcode_is_imm_def_trackable(
 
 machine resolve_copy_alias(
     tracks: @[VregTrack],
-    bv_defined: @[u16],
+    bv_defined: @[u64],
     virtual_register: u64
 ) -> u64
     requires bv_defined.length == tracks.length
@@ -314,18 +314,18 @@ machine invalidate_definition(
     constants: @mutable ConstantTrackTable,
     tracks: @mutable [VregTrack],
     dirty_virtual_registers: @mutable [u16],
-    bv_expressions: @mutable [u16],
-    bv_accesses: @mutable [u16],
-    bv_defined: @mutable [u16],
+    bv_expressions: @mutable [u64],
+    bv_accesses: @mutable [u64],
+    bv_defined: @mutable [u64],
     written: u64,
     cursor: u64
 )
-    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS
+    requires tracks.length <= |selected_ir|::VREG_ID_END
         && dirty_virtual_registers.length == tracks.length
         && bv_expressions.length == tracks.length
         && bv_accesses.length == tracks.length
         && bv_defined.length == tracks.length
-        && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && cursor < 18446744073709551615u64
 {
     match written < tracks.length {
         true -> {
@@ -365,15 +365,7 @@ machine record_rewrite_refusal(
     selected_argument_parameter_bits: @mutable [u16],
     refusal_code: u32,
     refusal_site: u64
-) -> u32
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-{
+) -> u32 {
     program.admitted = false;
     program.refusal_code = refusal_code;
     program.refusal_site = refusal_site;
@@ -429,17 +421,17 @@ machine clear_constant_track(
     constants: @mutable ConstantTrackTable,
     tracks: @mutable [VregTrack],
     dirty_virtual_registers: @[u16],
-    bv_expressions: @mutable [u16],
-    bv_accesses: @mutable [u16],
-    bv_defined: @mutable [u16]
+    bv_expressions: @mutable [u64],
+    bv_accesses: @mutable [u64],
+    bv_defined: @mutable [u64]
 )
-    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS
+    requires tracks.length <= |selected_ir|::VREG_ID_END
         && dirty_virtual_registers.length == tracks.length
         && bv_expressions.length == tracks.length
         && bv_accesses.length == tracks.length
         && bv_defined.length == tracks.length
 {
-    constants.block_values.barrier = 0u16;
+    constants.block_values.barrier = 0u64;
     constants.block_values.has_any_expression = false;
 
     constants.wrote_nop = false;
@@ -460,13 +452,13 @@ machine clear_constant_track(
     machine clear_loop(
         rows: @mutable [VregTrack],
         dirty: @[u16],
-        expressions: @mutable [u16],
-        accs: @mutable [u16],
-        definitions: @mutable [u16],
+        expressions: @mutable [u64],
+        accs: @mutable [u64],
+        definitions: @mutable [u64],
         dirty_cursor: u64,
         dirty_limit: u64
     )
-        requires rows.length == |selected_ir|::MAX_SELECTED_VREGS
+        requires rows.length <= |selected_ir|::VREG_ID_END
             && dirty.length == rows.length
             && expressions.length == rows.length
             && accs.length == rows.length

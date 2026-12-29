@@ -16,8 +16,8 @@ machine encode_via_facade(
     fixture: @|support|::BoundProgramFixture,
     output_bytes: @mutable [u8]
 ) -> |encoding|::Outcome {
-    mutable block_labels: [u64; |bound|::MAX_BOUND_BLOCKS];
-    mutable function_offsets: [u64; |bound|::MAX_BOUND_FUNCTIONS];
+    mutable block_labels: [u64; 2048];
+    mutable function_offsets: [u64; 128];
     |isa_alpha|::alpha_encode(
         @fixture.program,
         @fixture.functions[..],
@@ -41,8 +41,8 @@ machine encode_relocatable_via_facade(
     exported_symbols: @mutable [|encoding|::AlphaPackageSymbol],
     pending_patches: @mutable [|encoding|::AlphaCallPatch]
 ) -> |encoding|::RelocatablePackageOutcome {
-    mutable block_labels: [u64; |bound|::MAX_BOUND_BLOCKS];
-    mutable function_offsets: [u64; |bound|::MAX_BOUND_FUNCTIONS];
+    mutable block_labels: [u64; 2048];
+    mutable function_offsets: [u64; 128];
     |isa_alpha|::alpha_encode_package_relocatable(
         @fixture.program,
         @fixture.functions[..],

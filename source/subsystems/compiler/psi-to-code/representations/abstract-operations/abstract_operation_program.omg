@@ -338,9 +338,9 @@ public const ADMIT_REFUSAL_INVALID_SPAN: u32 = 13u32;
 // Nominal legacy/test capacities for fixed test workspaces; Stage 00 and
 // hosted drivers accept dynamically sized slices up to `u32::MAX`.
 public const INITIAL_ABSTRACT_FUNCTION_CAPACITY: u64 = 32768u64;
-// Dense function-local definitions include both scalar producers and
-// the addresses used to materialize their storage. Zero means absent.
-public const MAX_ABSTRACT_VREGS: u64 = 2049u64;
+// Zero denotes an absent value. Scalar bindings and terminators carry u32 IDs.
+// This exclusive end checks conversions independently of the backing slices.
+public const VALUE_ID_END: u64 = 1u64 << 32u64;
 // Nominal legacy/test flat-table capacities (not runtime program ceilings).
 // Value identifiers restart in each function.
 public const INITIAL_ABSTRACT_OPERATION_CAPACITY: u64 = 49152u64;
@@ -850,6 +850,18 @@ public data AbstractTerminatorEntry [copy] {
     edge_structural_arg_count: u32;
     terminator_kind: u8;
     return_kind: u8;
+}
+
+// Input rows needed while selecting an admitted program or a streamed function.
+public data BatchShape [copy] {
+    functions: u64;
+    blocks: u64;
+    operations: u64;
+    arguments: u64;
+    bindings: u64;
+    types: u64;
+    result_fields: u64;
+    direct_calls: u64;
 }
 
 public data AbstractOperationProgram {

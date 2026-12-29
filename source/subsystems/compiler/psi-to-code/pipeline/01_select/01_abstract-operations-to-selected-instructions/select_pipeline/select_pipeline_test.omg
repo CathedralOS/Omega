@@ -25,13 +25,13 @@ public data SelectTestBufs {
     ab_types: [u8; 65536];
     selected_program: |selected_program|::SelectedInstructionProgram;
     carriers: [|arithmetic|::ClosedIntegerDesc; 65536];
-    si_functions: [|selected_program|::SelectedFunctionEntry; |selected_program|::MAX_SELECTED_FUNCTIONS];
-    si_blocks: [|selected_program|::SelectedBlockEntry; |selected_program|::MAX_SELECTED_BLOCKS];
-    si_instructions: [|selected_program|::SelectedInstructionEntry; |selected_program|::MAX_SELECTED_INSTRUCTIONS];
-    si_terminators: [|selected_program|::SelectedTerminatorEntry; |selected_program|::MAX_SELECTED_BLOCKS];
-    si_trapping: [|selected_program|::TrappingInteger; |selected_program|::MAX_SELECTED_TRAPPING];
-    si_arg_vregs: [u64; |selected_program|::MAX_SELECTED_INSTRUCTIONS];
-    si_arg_param_bits: [u16; |selected_program|::MAX_SELECTED_INSTRUCTIONS];
+    si_functions: [|selected_program|::SelectedFunctionEntry; 128];
+    si_blocks: [|selected_program|::SelectedBlockEntry; 2048];
+    si_instructions: [|selected_program|::SelectedInstructionEntry; 8192];
+    si_terminators: [|selected_program|::SelectedTerminatorEntry; 2048];
+    si_trapping: [|selected_program|::TrappingInteger; 513];
+    si_arg_vregs: [u64; 8192];
+    si_arg_param_bits: [u16; 8192];
 }
 
 public data SelectTestFn = machine(bufs: @mutable SelectTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
@@ -113,14 +113,15 @@ machine set_single_block_operation_count(
     buffers.ab_blocks[0u64].operations_len = operation_count;
 }
 
-machine select_with_carrier_limit(
+machine select_with_limits(
     buffers: @mutable SelectTestBufs,
     carrier_limit: u64,
+    trapping_limit: u64,
     optimizations: |selections|::OptimizationSelections,
     first_function: u64,
     function_limit: u64
 ) -> u32
-    requires carrier_limit <= 65536u64
+    requires carrier_limit <= buffers.carriers.length && trapping_limit <= buffers.si_trapping.length
     reaches |virtual_memory|::OsPageMemory
 {
     |select_pipeline|::select_range(
@@ -140,7 +141,7 @@ machine select_with_carrier_limit(
         @mutable buffers.si_blocks[..],
         @mutable buffers.si_instructions[..],
         @mutable buffers.si_terminators[..],
-        @mutable buffers.si_trapping[..],
+        @mutable buffers.si_trapping[..trapping_limit],
         @mutable buffers.si_arg_vregs[..],
         @mutable buffers.si_arg_param_bits[..],
         first_function,
@@ -156,7 +157,9 @@ machine select_functions(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    select_with_carrier_limit(buffers, 65536u64, optimizations, first_function, function_limit)
+    let trap_slots: u64 = buffers.si_trapping.length;
+    let carrier_slots: u64 = buffers.carriers.length;
+    select_with_limits(buffers, carrier_slots, trap_slots, optimizations, first_function, function_limit)
 }
 
 machine select_program(
@@ -616,7 +619,7 @@ public machine test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64(
     |test_support|::require_true(bufs.si_instructions[0u64].opcode == |selected_program|::SEL_OP_SHIFTED_ALU_RR);
 }
 
-public machine test_selection_retains_the_last_abstract_register(
+public machine test_selection_checks_the_encoded_register_width(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
@@ -624,12 +627,12 @@ public machine test_selection_retains_the_last_abstract_register(
     crashes? Trap
 {
     seed_shifted_add(bufs, |abstract_program|::TARGET_ARCH_X86_64);
-    let last_register: u64 = |abstract_program|::MAX_ABSTRACT_VREGS - 1u64;
+    let last_register: u64 = |selected_program|::VREG_ID_END - 1u64;
     bufs.ab_operations[1u64].result_value_id = last_register;
     bufs.ab_terminators[0u64].value_id = last_register as u32;
     |test_support|::require_true(select_program(bufs, |test_support|::all_opt_selections()) == |selected_program|::SELECT_OK);
-    bufs.ab_operations[1u64].result_value_id = |selected_program|::MAX_SELECTED_VREGS;
-    bufs.ab_terminators[0u64].value_id = |selected_program|::MAX_SELECTED_VREGS as u32;
+    bufs.ab_operations[1u64].result_value_id = |selected_program|::VREG_ID_END;
+    bufs.ab_terminators[0u64].value_id = |selected_program|::VREG_ID_END as u32;
     |test_support|::require_true(select_program(bufs, |test_support|::all_opt_selections()) == |selected_program|::SELECT_REFUSAL_CAPACITY);
 }
 
@@ -1272,10 +1275,9 @@ public machine test_fused_inclusive_comparison_keeps_rewritten_operands(
         left_operand: u64,
         right_operand: u64
     )
-        requires selected_instructions.length == |selected_program|::MAX_SELECTED_INSTRUCTIONS
-            && selected_terminators.length == |selected_program|::MAX_SELECTED_BLOCKS
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
+        requires selected_instructions.length > 0u64 && selected_terminators.length > 0u64
     {
         |test_support|::require_true(program.branch_fusions == 1u64 && program.instruction_count == 1u64);
         |test_support|::require_true(selected_instructions[0u64].opcode == |selected_program|::SEL_OP_CMP_RR);
@@ -1461,6 +1463,55 @@ public machine test_narrow_shift_and_add_use_selection_scratch(
     |test_support|::require_true(bufs.si_instructions[1u64].opcode == |selected_program|::SEL_OP_SHR_S_RR && (bufs.si_instructions[1u64].source_right_vreg as u64) == 1u64);
 }
 
+public machine test_selection_checks_trap_storage_at_the_first_missing_row(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_shifted_add(bufs, |abstract_program|::TARGET_ARCH_ALPHA);
+    let count: u64 = bufs.si_trapping.length;
+    set_single_block_operation_count(bufs, count as u32);
+    bufs.ab_terminators[0].value_id = (count + 2u64) as u32;
+    fill_traps(@mutable bufs.ab_operations[..count], 0u64);
+    let selected: u32 = select_with_limits(bufs, 2u64, count, |test_support|::all_opt_selections(), 0u64, 1u64);
+    |test_support|::require_true(selected == |selected_program|::SELECT_OK && bufs.selected_program.admitted);
+    |test_support|::require_true(bufs.selected_program.trapping_count == count && bufs.selected_program.instruction_count == count);
+    |test_support|::require_true(bufs.si_instructions[count - 1u64].trapping_index == 513u16 && bufs.si_trapping[count - 1u64].psi_operation == 523u64);
+    let short: u32 = select_with_limits(bufs, 2u64, count - 1u64, |test_support|::all_opt_selections(), 0u64, 1u64);
+    |test_support|::require_true(short == |selected_program|::SELECT_REFUSAL_CAPACITY && !bufs.selected_program.admitted);
+
+    machine fill_traps(
+        operations: @mutable [|abstract_program|::AbstractOperationEntry],
+        index: u64
+    )
+        requires index <= operations.length && operations.length <= 513u64
+        terminates by operations.length - index
+    {
+        match index < operations.length {
+            false -> {},
+            true -> {
+                operations[index] = |abstract_program|::AbstractOperationEntry {
+                    operation_kind: |abstract_program|::ADMIT_OP_TRAPPING_INTEGER,
+                    psi_operation: 11u64 + index,
+                    result_value_id: 3u64 + index,
+                    result_scalar_type: |abstract_program|::SCALAR_TYPE_I64,
+                    register_class: |abstract_program|::REG_CLASS_GPR64,
+                    left_value_id: 1u64,
+                    right_value_id: 2u64,
+                    trapping: |abstract_program|::TrappingInteger {
+                        primitive: |abstract_program|::TRAPPING_ADD,
+                        operand_type: |abstract_program|::SCALAR_TYPE_I64
+                    },
+                    ..
+                };
+                fill_traps(operations, index + 1u64)
+            }
+        };
+    }
+}
+
 public machine test_alpha_selects_trapping_integer_forms_without_flags(
     bufs: @mutable SelectTestBufs
 )
@@ -1566,10 +1617,11 @@ public machine test_select_full_parameter_carriers(
     bufs.ab_types[65u64] = |abstract_program|::SCALAR_TYPE_I16;
     bufs.ab_terminators[0u64].value_id = 65u32;
     let function_limit: u64 = bufs.abstract_program.function_count;
-    |test_support|::require_true(select_with_carrier_limit(bufs, 66u64, |test_support|::all_opt_selections(), 0u64, function_limit) == |selected_program|::SELECT_OK);
+    let trap_slots: u64 = bufs.si_trapping.length;
+    |test_support|::require_true(select_with_limits(bufs, 66u64, trap_slots, |test_support|::all_opt_selections(), 0u64, function_limit) == |selected_program|::SELECT_OK);
     |test_support|::require_true(bufs.si_functions[0u64].parameter_start == 1u32 && bufs.si_functions[0u64].parameter_count == 65u32);
     |test_support|::require_true(bufs.carriers[65u64].bits == 16u8 && bufs.carriers[65u64].sign == |arithmetic|::SIGN_SIGNED);
-    |test_support|::require_true(select_with_carrier_limit(bufs, 65u64, |test_support|::all_opt_selections(), 0u64, function_limit) == |selected_program|::SELECT_REFUSAL_INVALID_CALL_MARSHAL);
+    |test_support|::require_true(select_with_limits(bufs, 65u64, trap_slots, |test_support|::all_opt_selections(), 0u64, function_limit) == |selected_program|::SELECT_REFUSAL_INVALID_CALL_MARSHAL);
 
     mutable record_rows: [|record_results|::Field; 65];
     let wide_layout: |record_results|::Layout = |record_results|::layout(@mutable record_rows[..], @bufs.ab_types[..65u64]);
@@ -1710,7 +1762,7 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
     |test_support|::require_true(bufs.si_instructions[9u64].word_extension.bits == 1u8 && (bufs.si_instructions[9u64].destination_vreg as u64) == 6u64);
     |test_support|::require_true(bufs.si_instructions[10u64].shift_amount == 32u8 && (bufs.si_instructions[11u64].destination_vreg as u64) == 7u64);
     |test_support|::require_true(!unpack_record(bufs, @field_rows[..], @packed_layout, packed_value, 9u64));
-    |test_support|::require_true(pack_record_word(bufs, @field_rows[..], @packed_layout, @registers[..2u64], false, 4u64) == |selected_program|::MAX_SELECTED_VREGS);
+    |test_support|::require_true(pack_record_word(bufs, @field_rows[..], @packed_layout, @registers[..2u64], false, 4u64) == |selected_program|::VREG_ID_END);
 
     let two_word_types: [u8; 2] = [
         |abstract_program|::SCALAR_TYPE_U8,
@@ -1720,7 +1772,7 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
     let pair_layout: |record_results|::Layout = |record_results|::layout(@mutable pair_rows[..], @two_word_types[..]);
     |test_support|::require_true(pair_layout.low_count == 1u64 && pair_layout.bytes == 16u64 && pair_rows[1u64].offset == 8u64);
     |test_support|::require_true(pack_record_word(bufs, @pair_rows[..], @pair_layout, @registers[..2u64], true, 20u64) == (registers[1u64] as u64));
-    |test_support|::require_true(!unpack_record(bufs, @pair_rows[..], @pair_layout, |selected_program|::MAX_SELECTED_VREGS - 1u64, 5u64));
+    |test_support|::require_true(!unpack_record(bufs, @pair_rows[..], @pair_layout, |selected_program|::VREG_ID_END - 1u64, 5u64));
     let projection_index: u64 = bufs.selected_program.instruction_count +| 1u64;
     |test_support|::require_true(unpack_record(bufs, @pair_rows[..], @pair_layout, 20u64, 5u64));
     |test_support|::require_true(projection_index < bufs.si_instructions.length && (bufs.si_instructions[projection_index].source_left_vreg as u64) == 21u64);
@@ -1733,7 +1785,7 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
     mutable slot_rows: [|record_results|::Field; 3];
     mutable slot_layout: |record_results|::Layout = |record_results|::layout(@mutable slot_rows[..], @in_memory_types[..]);
     |test_support|::require_true(slot_layout.count == 3u64 && slot_layout.bytes == 24u64 && slot_rows[2u64].offset == 16u64);
-    |test_support|::require_true(pack_record_word(bufs, @slot_rows[..], @slot_layout, @registers[..], false, 20u64) == |selected_program|::MAX_SELECTED_VREGS);
+    |test_support|::require_true(pack_record_word(bufs, @slot_rows[..], @slot_layout, @registers[..], false, 20u64) == |selected_program|::VREG_ID_END);
     |test_support|::require_true(!unpack_record(bufs, @slot_rows[..], @slot_layout, 20u64, 5u64));
     slot_layout.indirect = true;
     |test_support|::require_true(return_indirect_result(bufs, @slot_rows[..], @slot_layout, 18u64, @registers[..], 20u64));
@@ -2128,7 +2180,7 @@ public machine test_element_view_return_twins(
     |test_support|::require_true(count_opcode(bufs, |selected_program|::SEL_OP_CALL_DIRECT) == 1u64);
 }
 
-public machine test_rot32_high_vreg_scratch_ring_stays_distinct(
+public machine test_rot32_high_vreg_scratch_stays_distinct(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run

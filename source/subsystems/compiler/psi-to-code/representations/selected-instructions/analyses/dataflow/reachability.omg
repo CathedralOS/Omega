@@ -17,18 +17,17 @@ public machine mark_reachable_blocks(
     reachable: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
-    requires spans.length <= 1048576u64
-    requires successor_pool.length <= 1048576u64
     requires reachable.length == spans.length
     requires worklist.length >= spans.length
 {
     clear_reachable(reachable, 0u64);
-    let outcome: u64 = match entry_block_index < spans.length {
+    let outcome: u64 = match entry_block_index < spans.length && entry_block_index <= 4294967295u64 {
         false -> 0u64,
         true -> {
             reachable[entry_block_index] = true;
             worklist[0u64] = entry_block_index as u32;
-            let step_budget: u64 = spans.length + successor_pool.length + 1u64;
+            // A block is marked before it is pushed, so it is popped at most once.
+            let step_budget: u64 = spans.length;
             drain_worklist(spans, successor_pool, reachable, worklist, 1u64, 1u64, step_budget)
         }
     };

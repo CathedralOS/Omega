@@ -12,7 +12,6 @@ use {native_machine_forms}/entry.omg as publication;
 use {psi_wire_block_wire}/block_wire.omg;
 use {psi_artifact_codec}/integer_evidence.omg as facts;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
-use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
@@ -4575,11 +4574,11 @@ public machine test_dense_value_capacity_and_invalid_references(
     satisfies PsiartMultifuncBridgeTests::run
     crashes? Trap
 {
-    mutable parameters: [|scalar_body|::ScalarValue; |abstract_ir|::MAX_ABSTRACT_VREGS];
+    mutable parameters: [|scalar_body|::ScalarValue; 2049];
     mutable operations: [|scalar_body|::ScalarOperation; 1];
     mutable arguments: [u64; 1];
     seed(@mutable parameters[..], 0);
-    let last: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
+    let last: u64 = parameters.length - 1;
     arguments[0] = 3146 + (last - 1) * 256;
     let fit: u64 = |dense|::compact(
         @mutable bufs.test_scalar_blocks,
@@ -4615,7 +4614,7 @@ public machine test_dense_value_capacity_and_invalid_references(
         @mutable operations[..0],
         @mutable arguments[..0]
     );
-    require_ok(full == 0);
+    require_ok(full == parameters.length + 1 && parameters[last].id == parameters.length);
     parameters[0].id = 3146;
     parameters[1].id = 3146;
     let duplicate: u64 = |dense|::compact(
@@ -4659,7 +4658,7 @@ public machine test_dense_value_capacity_and_invalid_references(
         rows: @mutable [|scalar_body|::ScalarValue],
         index: u64
     )
-        requires index <= rows.length && rows.length <= |abstract_ir|::MAX_ABSTRACT_VREGS
+        requires index <= rows.length && rows.length <= 4294967295u64
         terminates by rows.length - index
     {
         match index < rows.length {

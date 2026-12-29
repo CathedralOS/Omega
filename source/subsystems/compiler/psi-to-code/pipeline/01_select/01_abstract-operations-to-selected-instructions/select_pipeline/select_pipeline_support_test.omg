@@ -463,9 +463,9 @@ machine verify_fused_add(
     selected_instructions: @[|selected_program|::SelectedInstructionEntry],
     encoding: u8
 )
-    requires selected_instructions.length == |selected_program|::MAX_SELECTED_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
+    requires selected_instructions.length > 0u64
 {
     require_true(program.admitted && program.instruction_count == 1u64 && program.shifted_alu_fusions == 1u64);
     let instruction: |selected_program|::SelectedInstructionEntry = selected_instructions[0u64];

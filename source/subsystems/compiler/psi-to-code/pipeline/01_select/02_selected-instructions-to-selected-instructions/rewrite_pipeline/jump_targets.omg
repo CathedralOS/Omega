@@ -18,7 +18,7 @@ public machine resolve(
     path: @mutable [u32]
 ) -> bool8
     requires
-    blocks.length <= |selected_ir|::MAX_SELECTED_BLOCKS
+    blocks.length <= 4294967295u64
 {
     let outcome: bool8 = match blocks.length == terms.length && routes.length == blocks.length && path.length == blocks.length && targets.length == blocks.length * 2 {
         false -> false,
@@ -61,7 +61,7 @@ public machine resolve(
         targets: @[u32],
         slot: u64
     ) -> bool8
-        requires slot <= routes.length && routes.length <= |selected_ir|::MAX_SELECTED_BLOCKS
+        requires slot <= routes.length && routes.length <= 4294967295u64
         terminates by routes.length - slot
     {
         let outcome: bool8 = match {
@@ -79,7 +79,7 @@ public machine resolve(
         slot: u64,
         depth: u64
     ) -> bool8
-        requires depth <= path.length && routes.length <= |selected_ir|::MAX_SELECTED_BLOCKS
+        requires depth <= path.length && routes.length <= 4294967295u64
         terminates by path.length - depth
     {
         let outcome: bool8 = match slot < routes.length {

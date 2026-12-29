@@ -1,18 +1,7 @@
 # MAX_*, CANONICAL_MAX_* and TIER_* declarations in source/**/*.omg, keyed by file and symbol.
 # Counts may only fall. Use DynamicBuffer for variable-size storage (AGENTS.md).
 # Written by `./target/release/xtask check-rules --update-fixed-capacity`.
-# Total declarations: 47
-1 source/subsystems/compiler/psi-to-code/representations/abstract-operations/abstract_operation_program.omg::MAX_ABSTRACT_VREGS
-1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_BOUND_BLOCKS
-1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_BOUND_FUNCTIONS
-1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_BOUND_INSTRUCTIONS
-1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_BOUND_TRAPPING
-1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_PARAMETERS
-1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/selected_instruction_program.omg::MAX_SELECTED_BLOCKS
-1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/selected_instruction_program.omg::MAX_SELECTED_FUNCTIONS
-1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/selected_instruction_program.omg::MAX_SELECTED_INSTRUCTIONS
-1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/selected_instruction_program.omg::MAX_SELECTED_TRAPPING
-1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/selected_instruction_program.omg::MAX_SELECTED_VREGS
+# Total declarations: 36
 1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_BOUNDARY_RESULT_RANGES
 1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_CASE_DISJUNCTION_VARIANTS
 1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_CRASH_ROUTES

@@ -1,6 +1,7 @@
 use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
 use alpha_native_pipeline.omg as driver;
 use {backend_isa_alpha}/encoding.omg as alpha;
+use {backend_isa_alpha}/lowering/alpha_test_support.omg as alpha_test;
 use {backend_isa_alpha}/tape.omg;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
@@ -28,29 +29,29 @@ public data AlphaTestBufs {
     input_functions: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY];
     input_blocks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY];
     input_operations: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    batch_functions: [|abstract_ir|::AbstractFunctionEntry; |selected_ir|::MAX_SELECTED_FUNCTIONS];
-    batch_blocks: [|abstract_ir|::AbstractBlockEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
-    batch_terminators: [|abstract_ir|::AbstractTerminatorEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
-    batch_operations: [|abstract_ir|::AbstractOperationEntry; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
+    batch_functions: [|abstract_ir|::AbstractFunctionEntry; 128];
+    batch_blocks: [|abstract_ir|::AbstractBlockEntry; 2048];
+    batch_terminators: [|abstract_ir|::AbstractTerminatorEntry; 2048];
+    batch_operations: [|abstract_ir|::AbstractOperationEntry; 8192];
     batch_arguments: [u32; 16384];
     batch_bindings: [|abstract_ir|::ScalarBinding; 16384];
-    batch_facts: [|proof|::AcceptedObligationFactRecord; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
+    batch_facts: [|proof|::AcceptedObligationFactRecord; 8192];
     batch_types: [u8; 65536];
-    selected_functions: [|selected_ir|::SelectedFunctionEntry; |selected_ir|::MAX_SELECTED_FUNCTIONS];
-    selected_blocks: [|selected_ir|::SelectedBlockEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
-    selected_instructions: [|selected_ir|::SelectedInstructionEntry; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
-    selected_terminators: [|selected_ir|::SelectedTerminatorEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
-    selected_traps: [|selected_ir|::TrappingInteger; |selected_ir|::MAX_SELECTED_TRAPPING];
-    argument_registers: [u64; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
-    argument_widths: [u16; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
-    bound_functions: [|bound_ir|::BoundFunctionEntry; |bound_ir|::MAX_BOUND_FUNCTIONS];
-    parameter_moves: [|bound_ir|::ParameterMove; |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS];
-    bound_blocks: [|bound_ir|::BoundBlockEntry; |bound_ir|::MAX_BOUND_BLOCKS];
-    bound_instructions: [|bound_ir|::BoundInstructionEntry; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
-    bound_terminators: [|bound_ir|::BoundTerminatorEntry; |bound_ir|::MAX_BOUND_BLOCKS];
-    bound_traps: [|bound_ir|::TrappingInteger; |bound_ir|::MAX_BOUND_TRAPPING];
-    call_arguments: [|bound_ir|::CallArgument; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
-    alpha_labels: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
+    selected_functions: [|selected_ir|::SelectedFunctionEntry; 128];
+    selected_blocks: [|selected_ir|::SelectedBlockEntry; 2048];
+    selected_instructions: [|selected_ir|::SelectedInstructionEntry; 8192];
+    selected_terminators: [|selected_ir|::SelectedTerminatorEntry; 2048];
+    selected_traps: [|selected_ir|::TrappingInteger; 512];
+    argument_registers: [u64; 8192];
+    argument_widths: [u16; 8192];
+    bound_functions: [|bound_ir|::BoundFunctionEntry; 128];
+    parameter_moves: [|bound_ir|::ParameterMove; 8192];
+    bound_blocks: [|bound_ir|::BoundBlockEntry; 2048];
+    bound_instructions: [|bound_ir|::BoundInstructionEntry; 8192];
+    bound_terminators: [|bound_ir|::BoundTerminatorEntry; 2048];
+    bound_traps: [|bound_ir|::TrappingInteger; 512];
+    call_arguments: [|bound_ir|::CallArgument; 8192];
+    alpha_labels: [u64; 2048];
 }
 
 public data AlphaTestFn = machine(bufs: @mutable AlphaTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
@@ -704,6 +705,28 @@ public machine test_alpha_compiles_beyond_128_functions_end_to_end(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
+    check_last_machine_call(bufs, false);
+}
+
+public machine test_alpha_links_the_last_machine_across_caller_sized_batches(
+    bufs: @mutable AlphaTestBufs
+)
+    satisfies AlphaScaleTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_last_machine_call(bufs, true);
+}
+
+// The production driver fits all 132 functions in one batch. A caller with 128
+// function slots must patch the call across batches. Execute both images.
+machine check_last_machine_call(
+    bufs: @mutable AlphaTestBufs,
+    caller_sized: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let machine_total: u64 = 132u64;
     match |dynamic_buffer|::allocate_zeroed::<u8>(262144u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> check(false),
@@ -722,14 +745,21 @@ public machine test_alpha_compiles_beyond_128_functions_end_to_end(
                     let ok: bool8 = match published.ok && published.written > 0u64 && published.written <= artifact.length && tape.length >= 16u64 {
                         false -> false,
                         true -> {
-                            // Positive: full multi-batch compilation past 128 machines with cross-batch call.
-                            let emitted: |driver|::AlphaNativeResult = |driver|::compile_psiart_v4_to_alpha(
-                                @artifact[..published.written],
-                                @mutable bufs.workspace,
-                                tape
-                            );
-                            emitted.admitted && emitted.failed_stage == |driver|::STAGE_NONE && emitted.machine_count == machine_total && emitted.entry_machine_id == 1u64
-                                && emitted.image_byte_length > |tape|::ENTRY_STUB_BYTES && emitted.image_byte_length <= tape.length && tape[0u64] == 1u8
+                            let emitted: |driver|::AlphaNativeResult = match caller_sized {
+                                true -> compile_with_test_bufs(@artifact[..published.written], bufs, tape),
+                                false -> |driver|::compile_psiart_v4_to_alpha(@artifact[..published.written], @mutable bufs.workspace, tape)
+                            };
+                            let valid: bool8 = emitted.admitted && emitted.failed_stage == |driver|::STAGE_NONE && emitted.machine_count == machine_total
+                                && emitted.entry_machine_id == 1u64 && emitted.image_byte_length > |tape|::ENTRY_STUB_BYTES && emitted.image_byte_length <= tape.length
+                                && tape[0u64] == 1u8;
+                            match valid {
+                                false -> {},
+                                true -> {
+                                    let no_input: [u8; 0] = [];
+                                    |alpha_test|::assert_full_tape_halts_with_exit(@tape[..], emitted.image_byte_length, @no_input[..], machine_total);
+                                }
+                            };
+                            valid
                         }
                     };
                     |dynamic_buffer|::release::<u8>(move tape_buffer);

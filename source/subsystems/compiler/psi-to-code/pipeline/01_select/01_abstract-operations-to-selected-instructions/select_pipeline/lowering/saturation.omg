@@ -18,15 +18,7 @@ machine clamp_saturating_word(
     instruction: |selected|::SelectedInstructionEntry,
     ty: u8,
     first: u64
-) -> bool8
-    requires selected_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-{
+) -> bool8 {
     let signed: bool8 = |abstract_operation_program|::signed_integer(ty);
     let bits: u64 = |abstract_operation_program|::integer_bits(ty) as u64;
     mutable next: u64 = first;
@@ -64,8 +56,8 @@ machine clamp_saturating_word(
         false -> 7
     };
     let outcome: bool8 = match {
-        left >= |selected|::MAX_SELECTED_VREGS || right >= |selected|::MAX_SELECTED_VREGS -> false,
-        bits == 0 || bits >= 64 || raw > |selected|::MAX_SELECTED_VREGS || needed > |selected|::MAX_SELECTED_VREGS - raw -> false,
+        left >= |selected|::VREG_ID_END || right >= |selected|::VREG_ID_END -> false,
+        bits == 0 || bits >= 64 || raw >= |selected|::VREG_ID_END || needed > |selected|::VREG_ID_END - raw -> false,
         _ -> {
             mutable physical: |selected|::SelectedInstructionEntry = instruction;
             physical.source_left_vreg = (left) as u16;
@@ -168,16 +160,8 @@ machine constant(
     selected_argument_parameter_bits: @mutable [u16],
     result: u64,
     value: u64
-) -> bool8
-    requires selected_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-{
-    let outcome: bool8 = match result < |selected|::MAX_SELECTED_VREGS {
+) -> bool8 {
+    let outcome: bool8 = match result < |selected|::VREG_ID_END {
         false -> false,
         true -> {
             let instruction: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
@@ -215,16 +199,8 @@ machine binary(
     result: u64,
     left: u64,
     right: u64
-) -> bool8
-    requires selected_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-{
-    let outcome: bool8 = match result < |selected|::MAX_SELECTED_VREGS && left < |selected|::MAX_SELECTED_VREGS && right < |selected|::MAX_SELECTED_VREGS {
+) -> bool8 {
+    let outcome: bool8 = match result < |selected|::VREG_ID_END && left < |selected|::VREG_ID_END && right < |selected|::VREG_ID_END {
         false -> false,
         true -> {
             let instruction: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
@@ -266,16 +242,8 @@ machine choose_bound(
     signed: bool8,
     minimum: bool8,
     result: u64
-) -> bool8
-    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-{
-    let outcome: bool8 = match bound > |selected|::MAX_SELECTED_VREGS - 5 {
+) -> bool8 {
+    let outcome: bool8 = match bound > |selected|::VREG_ID_END - 5 {
         true -> false,
         false -> {
             let left: u64 = match minimum {
