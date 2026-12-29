@@ -2680,7 +2680,7 @@ public machine test_riscv64_literals_and_byte_ops_and_refusals(
         result_value_id: 1u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
-        literal: |literals|::Span { start: 4u16, length: 10u16 },
+        literal: |literals|::Span { start: 4u32, length: 10u32 },
         ..
     };
     let lit_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
@@ -2696,7 +2696,7 @@ public machine test_riscv64_literals_and_byte_ops_and_refusals(
 
     // Positive 4: empty literal span in empty pool still emits valid ELF and targets aligned data_address.
     bufs.input_program.literals.count = 0u64;
-    bufs.ad_ops[0u64].literal = |literals|::Span { start: 0u16, length: 0u16 };
+    bufs.ad_ops[0u64].literal = |literals|::Span { start: 0u32, length: 0u32 };
     let empty_lit_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
     let empty_lit_end: u64 = verify_rv64_elf(@bufs.image_output[..], empty_lit_res);
     require_ok(empty_lit_res.image_byte_length == empty_lit_end);
@@ -2704,11 +2704,11 @@ public machine test_riscv64_literals_and_byte_ops_and_refusals(
 
     // Negative 3: LITERAL_ADDRESS invalid span, non-u64 result, and non-zero left operand.
     bufs.input_program.literals.count = 14u64;
-    bufs.ad_ops[0u64].literal = |literals|::Span { start: 10u16, length: 8u16 };
+    bufs.ad_ops[0u64].literal = |literals|::Span { start: 10u32, length: 8u32 };
     let bad_lit_span: |driver|::CanonicalNativeResult = run_rv64(bufs);
     require_ok(!bad_lit_span.admitted && bad_lit_span.failed_stage == |driver|::STAGE_SELECT && bad_lit_span.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
-    bufs.ad_ops[0u64].literal = |literals|::Span { start: 4u16, length: 10u16 };
+    bufs.ad_ops[0u64].literal = |literals|::Span { start: 4u32, length: 10u32 };
     bufs.ad_ops[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
     let bad_lit_ty: |driver|::CanonicalNativeResult = run_rv64(bufs);
     require_ok(!bad_lit_ty.admitted && bad_lit_ty.failed_stage == |driver|::STAGE_SELECT && bad_lit_ty.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);

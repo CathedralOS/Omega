@@ -143,6 +143,7 @@ machine clamp_alpha_admitted_cap(
 
 data AlphaAdmittedBuffers [linear] {
     type_buf: |dynamic_buffer|::DynamicBuffer<u8>;
+    literals: |dynamic_buffer|::DynamicBuffer<u8>;
     bindings: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::ScalarBinding>;
     arguments: |dynamic_buffer|::DynamicBuffer<u32>;
     evidence_indices: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -163,42 +164,54 @@ machine alloc_admitted_buffers(
     reaches |virtual_memory|::OsPageMemory
 {
     let type_pool_bytes: u64 = clamp_alpha_admitted_cap(BATCH_TYPE_POOL_BYTES, artifact_bytes_len);
+    let literal_pool_bytes: u64 = clamp_alpha_admitted_cap(BATCH_TYPE_POOL_BYTES, artifact_bytes_len *| 4u64);
     let functions_cap: u64 = clamp_alpha_admitted_cap(|abstract_ir|::MAX_ABSTRACT_FUNCTIONS, artifact_bytes_len / 64u64);
     let blocks_cap: u64 = clamp_alpha_admitted_cap(|abstract_ir|::MAX_ABSTRACT_BLOCKS, artifact_bytes_len / 32u64);
     let operations_cap: u64 = clamp_alpha_admitted_cap(|abstract_ir|::MAX_ABSTRACT_OPERATIONS, artifact_bytes_len / 8u64);
     let outcome: AlphaAdmittedBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(type_pool_bytes) {
         |dynamic_buffer|::CreateOutcome::Failed -> AlphaAdmittedBuffersOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_type_buf } ->
-            match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::ScalarBinding>(operations_cap) {
+            match |dynamic_buffer|::allocate_zeroed::<u8>(literal_pool_bytes) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u8>(move raw_type_buf);
                     AlphaAdmittedBuffersOutcome::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as bindings } ->
-                    match |dynamic_buffer|::allocate_zeroed::<u32>(operations_cap) {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_literals } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::ScalarBinding>(operations_cap) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<u8>(move raw_type_buf);
-                            |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
+                            |dynamic_buffer|::release::<u8>(move raw_literals);
                             AlphaAdmittedBuffersOutcome::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as arguments } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as bindings } ->
                             match |dynamic_buffer|::allocate_zeroed::<u32>(operations_cap) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<u8>(move raw_type_buf);
+                                    |dynamic_buffer|::release::<u8>(move raw_literals);
                                     |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
-                                    |dynamic_buffer|::release::<u32>(move arguments);
                                     AlphaAdmittedBuffersOutcome::Failed
                                 },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as evidence_indices } ->
-                                    alloc_admitted_tail(
-                                        move raw_type_buf,
-                                        move bindings,
-                                        move arguments,
-                                        move evidence_indices,
-                                        functions_cap,
-                                        blocks_cap,
-                                        operations_cap
-                                    )
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as arguments } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u32>(operations_cap) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u8>(move raw_type_buf);
+                                            |dynamic_buffer|::release::<u8>(move raw_literals);
+                                            |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
+                                            |dynamic_buffer|::release::<u32>(move arguments);
+                                            AlphaAdmittedBuffersOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as evidence_indices } ->
+                                            alloc_admitted_tail(
+                                                move raw_type_buf,
+                                                move raw_literals,
+                                                move bindings,
+                                                move arguments,
+                                                move evidence_indices,
+                                                functions_cap,
+                                                blocks_cap,
+                                                operations_cap
+                                            )
+                                    }
                             }
                     }
             }
@@ -207,6 +220,7 @@ machine alloc_admitted_buffers(
 
     machine alloc_admitted_tail(
         type_buf: |dynamic_buffer|::DynamicBuffer<u8>,
+        literals: |dynamic_buffer|::DynamicBuffer<u8>,
         bindings: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::ScalarBinding>,
         arguments: |dynamic_buffer|::DynamicBuffer<u32>,
         evidence_indices: |dynamic_buffer|::DynamicBuffer<u32>,
@@ -219,6 +233,7 @@ machine alloc_admitted_buffers(
         let outcome: AlphaAdmittedBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::IntegerEvidence>(operations_cap) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 |dynamic_buffer|::release::<u8>(move type_buf);
+                |dynamic_buffer|::release::<u8>(move literals);
                 |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
                 |dynamic_buffer|::release::<u32>(move arguments);
                 |dynamic_buffer|::release::<u32>(move evidence_indices);
@@ -228,6 +243,7 @@ machine alloc_admitted_buffers(
                 match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AdmittedFunctionInput>(functions_cap) {
                     |dynamic_buffer|::CreateOutcome::Failed -> {
                         |dynamic_buffer|::release::<u8>(move type_buf);
+                        |dynamic_buffer|::release::<u8>(move literals);
                         |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
                         |dynamic_buffer|::release::<u32>(move arguments);
                         |dynamic_buffer|::release::<u32>(move evidence_indices);
@@ -238,6 +254,7 @@ machine alloc_admitted_buffers(
                         match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AdmittedBlockInput>(blocks_cap) {
                             |dynamic_buffer|::CreateOutcome::Failed -> {
                                 |dynamic_buffer|::release::<u8>(move type_buf);
+                                |dynamic_buffer|::release::<u8>(move literals);
                                 |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
                                 |dynamic_buffer|::release::<u32>(move arguments);
                                 |dynamic_buffer|::release::<u32>(move evidence_indices);
@@ -249,6 +266,7 @@ machine alloc_admitted_buffers(
                                 match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::AdmittedOpInput>(operations_cap) {
                                     |dynamic_buffer|::CreateOutcome::Failed -> {
                                         |dynamic_buffer|::release::<u8>(move type_buf);
+                                        |dynamic_buffer|::release::<u8>(move literals);
                                         |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
                                         |dynamic_buffer|::release::<u32>(move arguments);
                                         |dynamic_buffer|::release::<u32>(move evidence_indices);
@@ -261,6 +279,7 @@ machine alloc_admitted_buffers(
                                         AlphaAdmittedBuffersOutcome::Ok {
                                             bufs: AlphaAdmittedBuffers {
                                                 type_buf: move type_buf,
+                                                literals: move literals,
                                                 bindings: move bindings,
                                                 arguments: move arguments,
                                                 evidence_indices: move evidence_indices,
@@ -285,6 +304,7 @@ machine release_admitted_buffers(
 {
     let AlphaAdmittedBuffers {
         type_buf,
+        literals,
         bindings,
         arguments,
         evidence_indices,
@@ -294,6 +314,7 @@ machine release_admitted_buffers(
         operations
     } = move buffers;
     |dynamic_buffer|::release::<u8>(move type_buf);
+    |dynamic_buffer|::release::<u8>(move literals);
     |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
     |dynamic_buffer|::release::<u32>(move arguments);
     |dynamic_buffer|::release::<u32>(move evidence_indices);
@@ -308,6 +329,8 @@ data AlphaStageBuffers [linear] {
     selected_slab: |page_slab|::PageHetero8<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>;
     bound_slab: |page_slab|::PageHetero8<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>;
     symbols: |dynamic_buffer|::DynamicBuffer<|alpha|::AlphaPackageSymbol>;
+    carriers: |dynamic_buffer|::DynamicBuffer<|selected_ir|::ParameterCarrier>;
+    alpha_functions: |dynamic_buffer|::DynamicBuffer<u64>;
 }
 
 data AlphaStageBuffersOutcome {
@@ -365,13 +388,36 @@ machine alloc_stage_buffers(
                         AlphaStageBuffersOutcome::Failed
                     },
                     |dynamic_buffer|::CreateOutcome::Ok { buffer as symbols } ->
-                        AlphaStageBuffersOutcome::Ok {
-                            bufs: AlphaStageBuffers {
-                                batch_slab: move batch_slab,
-                                selected_slab: move selected_slab,
-                                bound_slab: move bound_slab,
-                                symbols: move symbols
-                            }
+                        match |dynamic_buffer|::allocate_zeroed::<|selected_ir|::ParameterCarrier>(BATCH_TYPE_POOL_BYTES) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<|alpha|::AlphaPackageSymbol>(move symbols);
+                                |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
+                                |page_slab|::release_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(move selected_slab);
+                                |page_slab|::release_hetero8::<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>(move bound_slab);
+                                AlphaStageBuffersOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as carriers } ->
+                                match |dynamic_buffer|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<|selected_ir|::ParameterCarrier>(move carriers);
+                                        |dynamic_buffer|::release::<|alpha|::AlphaPackageSymbol>(move symbols);
+                                        |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
+                                        |page_slab|::release_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(move selected_slab);
+                                        |page_slab|::release_hetero8::<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>(move bound_slab);
+                                        AlphaStageBuffersOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as alpha_functions } ->
+                                        AlphaStageBuffersOutcome::Ok {
+                                            bufs: AlphaStageBuffers {
+                                                batch_slab: move batch_slab,
+                                                selected_slab: move selected_slab,
+                                                bound_slab: move bound_slab,
+                                                symbols: move symbols,
+                                                carriers: move carriers,
+                                                alpha_functions: move alpha_functions
+                                            }
+                                        }
+                                }
                         }
                 }
             }
@@ -386,7 +432,16 @@ machine release_stage_buffers(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let AlphaStageBuffers { batch_slab, selected_slab, bound_slab, symbols } = move buffers;
+    let AlphaStageBuffers {
+        batch_slab,
+        selected_slab,
+        bound_slab,
+        symbols,
+        carriers,
+        alpha_functions
+    } = move buffers;
+    |dynamic_buffer|::release::<u64>(move alpha_functions);
+    |dynamic_buffer|::release::<|selected_ir|::ParameterCarrier>(move carriers);
     |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
     |page_slab|::release_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(move selected_slab);
     |page_slab|::release_hetero8::<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>(move bound_slab);
@@ -429,6 +484,7 @@ machine compile_with_admitted_buffers(
     reaches |virtual_memory|::OsPageMemory
 {
     let input_types: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable admitted_buffers.type_buf);
+    let input_literals: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable admitted_buffers.literals);
     let input_bindings: @mutable [|abstract_ir|::ScalarBinding] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable admitted_buffers.bindings);
     let input_arguments: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable admitted_buffers.arguments);
     let evidence_indices: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable admitted_buffers.evidence_indices);
@@ -451,30 +507,20 @@ machine compile_with_admitted_buffers(
                 evidence_rows,
                 input_functions,
                 input_blocks,
-                input_operations
+                input_operations,
+                input_literals
             );
             match lowered.ok {
                 false -> failed_alpha(STAGE_DECODE, lowered.error_code, lowered.error_site),
                 true -> {
                     workspace.abstract_batch.admitted = false;
                     workspace.selected_program.admitted = false;
-                    let valid_status: u32 = |stage00_admit|::validate_input_for_batches(
-                        @workspace.input_program,
-                        @input_types[..],
-                        @input_bindings[..],
-                        @input_arguments[..],
-                        @evidence_indices[..],
-                        @evidence_rows[..],
-                        @input_functions[..],
-                        @input_blocks[..],
-                        @input_operations[..],
-                        @mutable workspace.abstract_batch
-                    );
-                    match valid_status != |abstract_ir|::ADMIT_OK {
-                        true -> failed_alpha(STAGE_ADMIT, valid_status, workspace.abstract_batch.refusal_site),
-                        false ->
-                            compile_admitted(
-                                workspace,
+                    let ext_lit_count: u64 = |abstract_ir|::admitted_external_literal_count(@workspace.input_program);
+                    match ext_lit_count > input_literals.length {
+                        true -> failed_alpha(STAGE_DECODE, |admitted_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE, ext_lit_count),
+                        false -> {
+                            let valid_status: u32 = |stage00_admit|::validate_input_for_batches(
+                                @workspace.input_program,
                                 @input_types[..],
                                 @input_bindings[..],
                                 @input_arguments[..],
@@ -483,8 +529,26 @@ machine compile_with_admitted_buffers(
                                 @input_functions[..],
                                 @input_blocks[..],
                                 @input_operations[..],
-                                image_output
-                            )
+                                @mutable workspace.abstract_batch
+                            );
+                            match valid_status != |abstract_ir|::ADMIT_OK {
+                                true -> failed_alpha(STAGE_ADMIT, valid_status, workspace.abstract_batch.refusal_site),
+                                false ->
+                                    compile_admitted(
+                                        workspace,
+                                        @input_types[..],
+                                        @input_bindings[..],
+                                        @input_arguments[..],
+                                        @evidence_indices[..],
+                                        @evidence_rows[..],
+                                        @input_functions[..],
+                                        @input_blocks[..],
+                                        @input_operations[..],
+                                        @input_literals[..ext_lit_count],
+                                        image_output
+                                    )
+                            }
+                        }
                     }
                 }
             }
@@ -626,53 +690,78 @@ public machine compile_psiart_v4_to_alpha_with_bufs(
                                             |dynamic_buffer|::release::<|alpha|::AlphaPackageSymbol>(move raw_syms);
                                             failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, 0u64)
                                         },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as patches_raw } -> {
-                                            mutable symbols_buffer: |dynamic_buffer|::DynamicBuffer<|alpha|::AlphaPackageSymbol> = move raw_syms;
-                                            let outcome: AlphaNativeResult = compile_alpha_batches(
-                                                workspace,
-                                                bound_functions,
-                                                parameter_moves,
-                                                bound_blocks,
-                                                bound_instructions,
-                                                bound_terminators,
-                                                bound_traps,
-                                                call_arguments,
-                                                alpha_labels,
-                                                selected_functions,
-                                                selected_blocks,
-                                                selected_instructions,
-                                                selected_terminators,
-                                                selected_traps,
-                                                argument_registers,
-                                                argument_widths,
-                                                @input_types[..],
-                                                @input_bindings[..],
-                                                @input_arguments[..],
-                                                @evidence_indices[..],
-                                                @evidence_rows[..],
-                                                @input_functions[..],
-                                                @input_blocks[..],
-                                                @input_operations[..],
-                                                batch_functions,
-                                                batch_blocks,
-                                                batch_terminators,
-                                                batch_operations,
-                                                batch_arguments,
-                                                batch_bindings,
-                                                batch_facts,
-                                                batch_types,
-                                                |dynamic_buffer|::as_mut_slice::<|alpha|::AlphaPackageSymbol>(@mutable symbols_buffer),
-                                                move patches_raw,
-                                                |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
-                                                image_output,
-                                                0u64,
-                                                limit,
-                                                total,
-                                                total
-                                            );
-                                            |dynamic_buffer|::release::<|alpha|::AlphaPackageSymbol>(move symbols_buffer);
-                                            outcome
-                                        }
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as patches_raw } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<|selected_ir|::ParameterCarrier>(batch_types.length) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<|alpha|::AlphaCallPatch>(move patches_raw);
+                                                    |dynamic_buffer|::release::<|alpha|::AlphaPackageSymbol>(move raw_syms);
+                                                    failed_alpha(STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, 0u64)
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_carriers } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<|selected_ir|::ParameterCarrier>(move raw_carriers);
+                                                            |dynamic_buffer|::release::<|alpha|::AlphaCallPatch>(move patches_raw);
+                                                            |dynamic_buffer|::release::<|alpha|::AlphaPackageSymbol>(move raw_syms);
+                                                            failed_alpha(STAGE_EMIT, EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64)
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_alpha_funcs } -> {
+                                                            mutable symbols_buffer: |dynamic_buffer|::DynamicBuffer<|alpha|::AlphaPackageSymbol> = move raw_syms;
+                                                            mutable carriers_buffer: |dynamic_buffer|::DynamicBuffer<|selected_ir|::ParameterCarrier> = move raw_carriers;
+                                                            mutable alpha_funcs_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move raw_alpha_funcs;
+                                                            let empty_literals: [u8; 0] = [];
+                                                            let outcome: AlphaNativeResult = compile_alpha_batches(
+                                                                workspace,
+                                                                bound_functions,
+                                                                parameter_moves,
+                                                                bound_blocks,
+                                                                bound_instructions,
+                                                                bound_terminators,
+                                                                bound_traps,
+                                                                call_arguments,
+                                                                alpha_labels,
+                                                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable alpha_funcs_buffer),
+                                                                selected_functions,
+                                                                selected_blocks,
+                                                                selected_instructions,
+                                                                selected_terminators,
+                                                                selected_traps,
+                                                                argument_registers,
+                                                                argument_widths,
+                                                                |dynamic_buffer|::as_mut_slice::<|selected_ir|::ParameterCarrier>(@mutable carriers_buffer),
+                                                                @input_types[..],
+                                                                @input_bindings[..],
+                                                                @input_arguments[..],
+                                                                @evidence_indices[..],
+                                                                @evidence_rows[..],
+                                                                @input_functions[..],
+                                                                @input_blocks[..],
+                                                                @input_operations[..],
+                                                                @empty_literals[..],
+                                                                batch_functions,
+                                                                batch_blocks,
+                                                                batch_terminators,
+                                                                batch_operations,
+                                                                batch_arguments,
+                                                                batch_bindings,
+                                                                batch_facts,
+                                                                batch_types,
+                                                                |dynamic_buffer|::as_mut_slice::<|alpha|::AlphaPackageSymbol>(@mutable symbols_buffer),
+                                                                move patches_raw,
+                                                                |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
+                                                                image_output,
+                                                                0u64,
+                                                                limit,
+                                                                total,
+                                                                total
+                                                            );
+                                                            |dynamic_buffer|::release::<u64>(move alpha_funcs_buffer);
+                                                            |dynamic_buffer|::release::<|selected_ir|::ParameterCarrier>(move carriers_buffer);
+                                                            |dynamic_buffer|::release::<|alpha|::AlphaPackageSymbol>(move symbols_buffer);
+                                                            outcome
+                                                        }
+                                                    }
+                                            }
                                     }
                             }
                         }
@@ -695,7 +784,8 @@ machine decode_artifact(
     evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
     input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    input_operations: @mutable [|abstract_ir|::AdmittedOpInput]
+    input_operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    input_literals: @mutable [u8]
 ) -> |admitted_bridge|::BlockTranslationStatus
     reaches |virtual_memory|::OsPageMemory
     requires input_bindings.length <= ADMITTED_SLICE_U32_LIMIT
@@ -706,7 +796,7 @@ machine decode_artifact(
     requires input_blocks.length <= ADMITTED_SLICE_U32_LIMIT
     requires input_operations.length <= ADMITTED_SLICE_U32_LIMIT
 {
-    |psiart_storage|::inspect_and_lower_to_admitted_hosted(
+    |psiart_storage|::inspect_and_lower_to_admitted_hosted_with_literals(
         artifact_bytes,
         |closed_module|::default_load_limits(),
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
@@ -718,7 +808,9 @@ machine decode_artifact(
         evidence_rows,
         input_functions,
         input_blocks,
-        input_operations
+        input_operations,
+        input_literals,
+        true
     )
 }
 
@@ -734,6 +826,7 @@ machine compile_admitted(
     input_functions: @[|abstract_ir|::AdmittedFunctionInput],
     input_blocks: @[|abstract_ir|::AdmittedBlockInput],
     input_operations: @[|abstract_ir|::AdmittedOpInput],
+    external_literals: @[u8],
     image_output: @mutable [u8]
 ) -> AlphaNativeResult
     reaches |virtual_memory|::OsPageMemory
@@ -780,6 +873,7 @@ machine compile_admitted(
                         input_functions,
                         input_blocks,
                         input_operations,
+                        external_literals,
                         image_output,
                         limit,
                         total
@@ -804,6 +898,7 @@ machine compile_with_stage_buffers(
     input_functions: @[|abstract_ir|::AdmittedFunctionInput],
     input_blocks: @[|abstract_ir|::AdmittedBlockInput],
     input_operations: @[|abstract_ir|::AdmittedOpInput],
+    external_literals: @[u8],
     image_output: @mutable [u8],
     limit: u64,
     total: u64
@@ -835,6 +930,8 @@ machine compile_with_stage_buffers(
     let call_arguments: @mutable [|bound_ir|::CallArgument] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::CallArgument>(@mutable stage_buffers.bound_slab.tree.hi.hi.a);
     let alpha_labels: @mutable [u64] = |page_slab|::as_chunk_mut_slice::<u64>(@mutable stage_buffers.bound_slab.tree.hi.hi.b);
     let symbols: @mutable [|alpha|::AlphaPackageSymbol] = |dynamic_buffer|::as_mut_slice::<|alpha|::AlphaPackageSymbol>(@mutable stage_buffers.symbols);
+    let carriers: @mutable [|selected_ir|::ParameterCarrier] = |dynamic_buffer|::as_mut_slice::<|selected_ir|::ParameterCarrier>(@mutable stage_buffers.carriers);
+    let alpha_functions: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable stage_buffers.alpha_functions);
     let outcome: AlphaNativeResult = match bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS && parameter_moves.length == PARAMETER_MOVE_CAPACITY
             && bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS && bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
             && bound_traps.length == |bound_ir|::MAX_BOUND_TRAPPING && call_arguments.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && alpha_labels.length == |bound_ir|::MAX_BOUND_BLOCKS
@@ -857,6 +954,7 @@ machine compile_with_stage_buffers(
                 bound_traps,
                 call_arguments,
                 alpha_labels,
+                alpha_functions,
                 selected_functions,
                 selected_blocks,
                 selected_instructions,
@@ -864,6 +962,7 @@ machine compile_with_stage_buffers(
                 selected_traps,
                 argument_registers,
                 argument_widths,
+                carriers,
                 input_types,
                 input_bindings,
                 input_arguments,
@@ -872,6 +971,7 @@ machine compile_with_stage_buffers(
                 input_functions,
                 input_blocks,
                 input_operations,
+                external_literals,
                 batch_functions,
                 batch_blocks,
                 batch_terminators,
@@ -1194,7 +1294,9 @@ machine emit_alpha_batch(
     bound_terminators: @[|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @[|bound_ir|::TrappingInteger],
     bound_argument_rows: @[|bound_ir|::CallArgument],
+    external_literals: @[u8],
     alpha_labels: @mutable [u64],
+    alpha_functions: @mutable [u64],
     alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
     alpha_patches: @mutable [|alpha|::AlphaCallPatch],
     image_output: @mutable [u8],
@@ -1209,167 +1311,59 @@ machine emit_alpha_batch(
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires alpha_labels.length == |bound_ir|::MAX_BOUND_BLOCKS
-    reaches |virtual_memory|::OsPageMemory
 {
-    let selected_outcome: AlphaNativeResult = match |dynamic_buffer|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
-        |dynamic_buffer|::CreateOutcome::Failed -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_BUFFER_TOO_SMALL, first),
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_funcs } -> {
-            mutable alpha_functions_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move raw_funcs;
-            let outcome: |link|::Outcome = |link|::append(
-                @workspace.bound_program,
-                bound_functions,
-                bound_parameter_moves,
-                bound_blocks,
-                bound_instructions,
-                bound_terminators,
-                bf_trapping,
-                bound_argument_rows,
-                first,
-                total,
-                workspace.progress,
-                image_output,
-                alpha_symbols,
-                alpha_patches,
-                alpha_labels,
-                |dynamic_buffer|::as_mut_slice::<u64>(@mutable alpha_functions_buffer)
-            );
-            |dynamic_buffer|::release::<u64>(move alpha_functions_buffer);
-            match outcome {
-                |link|::Outcome::Pending { progress,.. } -> {
-                    workspace.progress = progress;
-                    failed_alpha(STAGE_EMIT, EMIT_BATCH_PENDING, first)
-                },
-                |link|::Outcome::Ready { progress } ->
-                    AlphaNativeResult {
-                        admitted: true,
-                        failed_stage: STAGE_NONE,
-                        status_code: EMIT_OK,
-                        entry_machine_id: workspace.bound_program.entry_machine_id,
-                        machine_count: total,
-                        encoded_instruction_count: progress.encoded,
-                        image_byte_length: progress.length,
-                        ..
-                    },
-                |link|::Outcome::EmptyProgram -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_EMPTY_PROGRAM, 0),
-                |link|::Outcome::InvalidSpan { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_INVALID_SPAN, site),
-                |link|::Outcome::BufferTooSmall { site, required } ->
-                    AlphaNativeResult {
-                        failed_stage: STAGE_EMIT,
-                        status_code: EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                        refusal_site: site,
-                        required_tape_bytes: required,
-                        ..
-                    },
-                |link|::Outcome::Unsupported { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_UNSUPPORTED_OP, site),
-                |link|::Outcome::EncodingFailure { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, site)
-            }
-        }
+    let outcome: |link|::Outcome = |link|::append_with_literals(
+        @workspace.bound_program,
+        bound_functions,
+        bound_parameter_moves,
+        bound_blocks,
+        bound_instructions,
+        bound_terminators,
+        bf_trapping,
+        bound_argument_rows,
+        external_literals,
+        first,
+        total,
+        workspace.progress,
+        image_output,
+        alpha_symbols,
+        alpha_patches,
+        alpha_labels,
+        alpha_functions
+    );
+    let selected_outcome: AlphaNativeResult = match outcome {
+        |link|::Outcome::Pending { progress,.. } -> {
+            workspace.progress = progress;
+            failed_alpha(STAGE_EMIT, EMIT_BATCH_PENDING, first)
+        },
+        |link|::Outcome::Ready { progress } ->
+            AlphaNativeResult {
+                admitted: true,
+                failed_stage: STAGE_NONE,
+                status_code: EMIT_OK,
+                entry_machine_id: workspace.bound_program.entry_machine_id,
+                machine_count: total,
+                encoded_instruction_count: progress.encoded,
+                image_byte_length: progress.length,
+                ..
+            },
+        |link|::Outcome::EmptyProgram -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_EMPTY_PROGRAM, 0),
+        |link|::Outcome::InvalidSpan { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_INVALID_SPAN, site),
+        |link|::Outcome::BufferTooSmall { site, required } ->
+            AlphaNativeResult {
+                failed_stage: STAGE_EMIT,
+                status_code: EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                refusal_site: site,
+                required_tape_bytes: required,
+                ..
+            },
+        |link|::Outcome::Unsupported { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_UNSUPPORTED_OP, site),
+        |link|::Outcome::EncodingFailure { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, site)
     };
     selected_outcome
 }
 
 machine run_alpha_batch_stages(
-    workspace: @mutable AlphaNativeWorkspace,
-    bound_functions: @mutable [|bound_ir|::BoundFunctionEntry],
-    bound_parameter_moves: @mutable [|bound_ir|::ParameterMove],
-    bound_blocks: @mutable [|bound_ir|::BoundBlockEntry],
-    bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
-    bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
-    bf_trapping: @mutable [|bound_ir|::TrappingInteger],
-    bound_argument_rows: @mutable [|bound_ir|::CallArgument],
-    selected_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
-    selected_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
-    selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
-    selected_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
-    si_trapping: @mutable [|selected_ir|::TrappingInteger],
-    selected_argument_virtual_registers: @mutable [u64],
-    selected_argument_parameter_bits: @mutable [u16],
-    admitted_types: @[u8],
-    admitted_bindings: @[|abstract_ir|::ScalarBinding],
-    admitted_arguments: @[u32],
-    admitted_evidence_index: @[u32],
-    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
-    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
-    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
-    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
-    bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
-    bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
-    bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
-    bt_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
-    bt_arguments: @mutable [u32],
-    bt_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    bt_facts: @mutable [|proof|::AcceptedObligationFactRecord],
-    bt_types: @mutable [u8],
-    selections: |selections|::OptimizationSelections,
-    first: u64,
-    limit: u64
-) -> AlphaNativeResult
-    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires first <= limit
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: AlphaNativeResult = match |dynamic_buffer|::allocate_zeroed::<|selected_ir|::ParameterCarrier>(bt_types.length) {
-        |dynamic_buffer|::CreateOutcome::Failed -> failed_alpha(STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, first),
-        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-            mutable storage: |dynamic_buffer|::DynamicBuffer<|selected_ir|::ParameterCarrier> = move buffer;
-            let result: AlphaNativeResult = run_alpha_batch_stages_with_carriers(
-                |dynamic_buffer|::as_mut_slice::<|selected_ir|::ParameterCarrier>(@mutable storage),
-                workspace,
-                bound_functions,
-                bound_parameter_moves,
-                bound_blocks,
-                bound_instructions,
-                bound_terminators,
-                bf_trapping,
-                bound_argument_rows,
-                selected_functions,
-                selected_blocks,
-                selected_instructions,
-                selected_terminators,
-                si_trapping,
-                selected_argument_virtual_registers,
-                selected_argument_parameter_bits,
-                admitted_types,
-                admitted_bindings,
-                admitted_arguments,
-                admitted_evidence_index,
-                admitted_evidence_rows,
-                admitted_functions,
-                admitted_blocks,
-                admitted_operations,
-                bt_functions,
-                bt_blocks,
-                bt_terminators,
-                bt_operations,
-                bt_arguments,
-                bt_bindings,
-                bt_facts,
-                bt_types,
-                selections,
-                first,
-                limit
-            );
-            |dynamic_buffer|::release::<|selected_ir|::ParameterCarrier>(move storage);
-            result
-        }
-    };
-    outcome
-}
-
-machine run_alpha_batch_stages_with_carriers(
     carriers: @mutable [|selected_ir|::ParameterCarrier],
     workspace: @mutable AlphaNativeWorkspace,
     bound_functions: @mutable [|bound_ir|::BoundFunctionEntry],
@@ -1523,6 +1517,7 @@ machine compile_alpha_batches(
     bf_trapping: @mutable [|bound_ir|::TrappingInteger],
     bound_argument_rows: @mutable [|bound_ir|::CallArgument],
     alpha_labels: @mutable [u64],
+    alpha_functions: @mutable [u64],
     selected_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     selected_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
     selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
@@ -1530,6 +1525,7 @@ machine compile_alpha_batches(
     si_trapping: @mutable [|selected_ir|::TrappingInteger],
     selected_argument_virtual_registers: @mutable [u64],
     selected_argument_parameter_bits: @mutable [u16],
+    carriers: @mutable [|selected_ir|::ParameterCarrier],
     admitted_types: @[u8],
     admitted_bindings: @[|abstract_ir|::ScalarBinding],
     admitted_arguments: @[u32],
@@ -1538,6 +1534,7 @@ machine compile_alpha_batches(
     admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
     admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    external_literals: @[u8],
     bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
     bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
     bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
@@ -1575,6 +1572,7 @@ machine compile_alpha_batches(
     terminates by remaining
 {
     let staged: AlphaNativeResult = run_alpha_batch_stages(
+        carriers,
         workspace,
         bound_functions,
         bound_parameter_moves,
@@ -1642,7 +1640,9 @@ machine compile_alpha_batches(
                         bound_terminators,
                         bf_trapping,
                         bound_argument_rows,
+                        external_literals,
                         alpha_labels,
+                        alpha_functions,
                         alpha_symbols,
                         |dynamic_buffer|::as_mut_slice::<|alpha|::AlphaCallPatch>(@mutable active_patches),
                         image_output,
@@ -1681,6 +1681,7 @@ machine compile_alpha_batches(
                                         bf_trapping,
                                         bound_argument_rows,
                                         alpha_labels,
+                                        alpha_functions,
                                         selected_functions,
                                         selected_blocks,
                                         selected_instructions,
@@ -1688,6 +1689,7 @@ machine compile_alpha_batches(
                                         si_trapping,
                                         selected_argument_virtual_registers,
                                         selected_argument_parameter_bits,
+                                        carriers,
                                         admitted_types,
                                         admitted_bindings,
                                         admitted_arguments,
@@ -1696,6 +1698,7 @@ machine compile_alpha_batches(
                                         admitted_functions,
                                         admitted_blocks,
                                         admitted_operations,
+                                        external_literals,
                                         bt_functions,
                                         bt_blocks,
                                         bt_terminators,

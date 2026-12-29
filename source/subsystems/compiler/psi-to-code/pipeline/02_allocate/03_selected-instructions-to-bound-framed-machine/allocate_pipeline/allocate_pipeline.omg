@@ -7757,9 +7757,10 @@ machine allocate_with_session(
     output_program.frame_protocol_codec = |frame_proto|::CODEC_NONE;
     output_program.entry_machine_id = selected.entry_machine_id;
     output_program.entry = selected.entry;
-    match selected.literals.count == 0u64 {
+    match selected.literals.count == 0u64 && selected.literals.external_count == 0u64 {
         true -> {
             output_program.literals.count = 0u64;
+            output_program.literals.external_count = 0u64;
         },
         false -> |literals|::copy_pool(@mutable output_program.literals, @selected.literals)
     };

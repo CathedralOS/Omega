@@ -164,6 +164,7 @@ machine clear_selection(
     output_selected.trapping_count = 0u64;
     output_selected.arguments.count = 0;
     output_selected.literals.count = 0;
+    output_selected.literals.external_count = 0;
     output_selected.vreg_count = 0u64;
     output_selected.shifted_alu_fusions = 0u64;
     output_selected.branch_fusions = 0u64;
@@ -1914,6 +1915,7 @@ machine select_literal_address_op(
     let lit_start: u64 = span.start as u64;
     let literal_length: u64 = span.length as u64;
     let start: u64 = output_selected.literals.count;
+    let external: bool8 = literals.external_count > 0u64;
     let outcome: u32 = match {
         target_arch != |abstract_ir|::TARGET_ARCH_ALPHA || operation.result_scalar_type != |abstract_ir|::SCALAR_TYPE_U64 || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || operation.local_storage_bytes != 0 ->
             record_select_refusal(
@@ -1928,7 +1930,58 @@ machine select_literal_address_op(
                 |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP,
                 operation_index
             ),
-        start > 65535u64 || lit_start > literals.count || literals.count > literals.bytes.length || literal_length > literals.count - lit_start ->
+        external ->
+            match !|literals|::valid(literals, span) {
+                true ->
+                    record_select_refusal(
+                        output_selected,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
+                        si_trapping,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
+                        |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND,
+                        operation_index
+                    ),
+                false -> {
+                    let address: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                        opcode: |selected_ir|::SEL_OP_LITERAL_ADDRESS,
+                        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                        destination_vreg: (operation.result_value_id) as u16,
+                        literal: span,
+                        ..
+                    };
+                    match note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) && |word|::append(
+                            output_selected,
+                            selected_functions,
+                            selected_blocks,
+                            selected_instructions,
+                            selected_terminators,
+                            si_trapping,
+                            selected_argument_virtual_registers,
+                            selected_argument_parameter_bits,
+                            @address
+                        ) {
+                        true -> |selected_ir|::SELECT_OK,
+                        false ->
+                            record_select_refusal(
+                                output_selected,
+                                selected_functions,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
+                                si_trapping,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
+                                |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                                operation_index
+                            )
+                    }
+                }
+            },
+        start > 4294967295u64 || lit_start > literals.count || literals.count > literals.bytes.length || literal_length > literals.count - lit_start ->
             record_select_refusal(
                 output_selected,
                 selected_functions,
@@ -1963,7 +2016,7 @@ machine select_literal_address_op(
                         opcode: |selected_ir|::SEL_OP_LITERAL_ADDRESS,
                         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                         destination_vreg: (operation.result_value_id) as u16,
-                        literal: |literals|::Span { start: start as u16, length: span.length },
+                        literal: |literals|::Span { start: start as u32, length: span.length },
                         ..
                     };
                     match note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) && |literals|::append(
@@ -10835,6 +10888,7 @@ machine select_with_record_rows(
                             output_selected.refusal_site = 0;
                             output_selected.target_arch = target_arch;
                             output_selected.entry_machine_id = entry_machine_id;
+                            output_selected.literals.external_count = literals.external_count;
                             |sel_funcs|::functions_table_init_header(@mutable workspace.functions_header);
                             workspace.state.selections = selections;
                             let status: u32 = match first <= limit && limit <= function_count && limit <= functions.length && function_count <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS

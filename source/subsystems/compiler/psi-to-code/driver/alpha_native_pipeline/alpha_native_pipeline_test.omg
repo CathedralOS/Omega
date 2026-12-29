@@ -88,6 +88,14 @@ public trait AlphaDriverTests {
         crashes? Trap;
 }
 
+public trait AlphaScaleTests {
+    machine run(
+        bufs: @mutable AlphaTestBufs
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
 machine compile_with_test_bufs(
     artifact_bytes: @[u8],
     buffers: @mutable AlphaTestBufs,
@@ -539,4 +547,381 @@ public machine test_alpha_link_patch_beyond_4096_symbols_and_patches(
             };
         }
     };
+}
+
+machine fill_byte_slice(
+    destination: @mutable [u8],
+    value: u8,
+    index: u64
+)
+    requires index <= destination.length
+    terminates by destination.length - index
+{
+    match index < destination.length {
+        true -> {
+            destination[index] = value;
+            fill_byte_slice(destination, value, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine populate_many_alpha_machines(
+    input: @mutable |publication|::CanonicalPublishInput,
+    package_key: [u8; 32],
+    total_machines: u64,
+    index: u64
+)
+    requires total_machines >= 2u64 && total_machines <= input.machines.length && total_machines <= input.
+    blocks.rows.length && total_machines <= input.ops.length && index <= total_machines
+    terminates by total_machines - index
+{
+    match index >= total_machines {
+        true -> {},
+        false -> {
+            let machine_id: u64 = index + 1u64;
+            let word: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(64u16) };
+            mutable name_buf: [u8; 10] = [
+                114u8, 111u8, 111u8, 116u8, 58u8, 58u8, 109u8, 48u8, 48u8, 48u8
+            ];
+            let digit_hundreds: u64 = (machine_id / 100u64) % 10u64;
+            let digit_tens: u64 = (machine_id / 10u64) % 10u64;
+            let digit_ones: u64 = machine_id % 10u64;
+            name_buf[7] = (48u64 +| digit_hundreds) as u8;
+            name_buf[8] = (48u64 +| digit_tens) as u8;
+            name_buf[9] = (48u64 +| digit_ones) as u8;
+            let name_start: u64 = match index == 0u64 {
+                true -> |publication|::push_name_bytes(input, "root::main"),
+                false -> |publication|::push_name_bytes(input, @name_buf[..])
+            };
+            input.ops[index] = match index == 0u64 {
+                true -> |scalar|::ScalarOperation {
+                        id: 1u64,
+                        result: word,
+                        kind: |scalar|::SCALAR_CALL,
+                        callee: total_machines,
+                        argument_count: 0u64,
+                        ..
+                    },
+                false -> |scalar|::ScalarOperation {
+                        id: 1u64,
+                        result: word,
+                        kind: |scalar|::INTEGER_CONSTANT,
+                        constant: machine_id,
+                        ..
+                    }
+            };
+            input.blocks.rows[index] = |scalar|::ScalarBlock {
+                id: 1u64,
+                first_param: 0u64,
+                param_count: 0u64,
+                first_op: index,
+                op_count: 1u64,
+                exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 1u64 },
+                ..
+            };
+            input.machines[index] = |publication|::PublishedMachineSpec {
+                package_key: package_key,
+                promises: |publication|::ScalarPromises { termination: true, .. },
+                id: machine_id,
+                name_start: name_start,
+                name_len: 10u64,
+                first_block: index,
+                block_count: 1u64,
+                entry_block: 1u64,
+                result: word,
+                ..
+            };
+            populate_many_alpha_machines(input, package_key, total_machines, index + 1u64)
+        }
+    };
+}
+
+machine publish_many_alpha_machines_with_storage(
+    input_storage: @mutable |pub_test_storage|::TestPublishInputStorage,
+    scratch_storage: @mutable |pub_test_storage|::TestPublishScratchStorage,
+    total_machines: u64,
+    output: @mutable [u8]
+) -> |publication|::CanonicalPublishResult
+    requires total_machines >= 2u64
+{
+    mutable input: |publication|::CanonicalPublishInput = |pub_test_storage|::bind_test_input(input_storage);
+    mutable scratch: |publication|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(scratch_storage);
+    |publication|::reset_publish_input(@mutable input);
+    let outcome: |publication|::CanonicalPublishResult = match total_machines <= input.machines.length && total_machines <= input.blocks.rows.length
+            && total_machines <= input.ops.length {
+        false -> |publication|::CanonicalPublishResult { .. },
+        true -> {
+            input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+            mutable package_key: [u8; 32];
+            package_key[0] = 7u8;
+            populate_many_alpha_machines(@mutable input, package_key, total_machines, 0u64);
+            input.op_count = total_machines;
+            input.blocks.count = total_machines;
+            input.machine_count = total_machines;
+            |publication|::publish_canonical_psiart_v4(@input, @mutable scratch, output)
+        }
+    };
+    outcome
+}
+
+machine publish_many_alpha_machines(
+    total_machines: u64,
+    output: @mutable [u8]
+) -> |publication|::CanonicalPublishResult
+    requires total_machines >= 2u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |publication|::CanonicalPublishResult = match |vm_pages|::allocate_zeroed::<|pub_test_storage|::TestPublishInputStorage>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> |publication|::CanonicalPublishResult { .. },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_in } -> {
+            mutable in_page: |vm_pages|::PageBuffer<|pub_test_storage|::TestPublishInputStorage> = move raw_in;
+            let result: |publication|::CanonicalPublishResult = match |vm_pages|::allocate_zeroed::<|pub_test_storage|::TestPublishScratchStorage>(1u64) {
+                |vm_pages|::ZeroedAllocation::Failed -> |publication|::CanonicalPublishResult { .. },
+                |vm_pages|::ZeroedAllocation::Ready { storage as raw_sc } -> {
+                    mutable sc_page: |vm_pages|::PageBuffer<|pub_test_storage|::TestPublishScratchStorage> = move raw_sc;
+                    let in_slice: @mutable [|pub_test_storage|::TestPublishInputStorage] = |vm_pages|::as_mut_slice::<|pub_test_storage|::TestPublishInputStorage>(@mutable in_page);
+                    let sc_slice: @mutable [|pub_test_storage|::TestPublishScratchStorage] = |vm_pages|::as_mut_slice::<|pub_test_storage|::TestPublishScratchStorage>(@mutable sc_page);
+                    let published: |publication|::CanonicalPublishResult = match in_slice.length >= 1u64 && sc_slice.length >= 1u64 {
+                        false -> |publication|::CanonicalPublishResult { .. },
+                        true -> publish_many_alpha_machines_with_storage(@mutable in_slice[0u64], @mutable sc_slice[0u64], total_machines, output)
+                    };
+                    |vm_pages|::release_plain::<|pub_test_storage|::TestPublishScratchStorage>(move sc_page);
+                    published
+                }
+            };
+            |vm_pages|::release_plain::<|pub_test_storage|::TestPublishInputStorage>(move in_page);
+            result
+        }
+    };
+    outcome
+}
+
+public machine test_alpha_compiles_beyond_128_functions_end_to_end(
+    bufs: @mutable AlphaTestBufs
+)
+    satisfies AlphaScaleTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let machine_total: u64 = 132u64;
+    match |dynamic_buffer|::allocate_zeroed::<u8>(262144u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> check(false),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_art } -> {
+            mutable artifact_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move raw_art;
+            match |dynamic_buffer|::allocate_zeroed::<u8>(131072u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move artifact_buffer);
+                    check(false);
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_tape } -> {
+                    mutable tape_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move raw_tape;
+                    let artifact: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable artifact_buffer);
+                    let tape: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable tape_buffer);
+                    let published: |publication|::CanonicalPublishResult = publish_many_alpha_machines(machine_total, artifact);
+                    let ok: bool8 = match published.ok && published.written > 0u64 && published.written <= artifact.length && tape.length >= 16u64 {
+                        false -> false,
+                        true -> {
+                            // Positive: full multi-batch compilation past 128 machines with cross-batch call.
+                            let emitted: |driver|::AlphaNativeResult = |driver|::compile_psiart_v4_to_alpha(
+                                @artifact[..published.written],
+                                @mutable bufs.workspace,
+                                tape
+                            );
+                            emitted.admitted && emitted.failed_stage == |driver|::STAGE_NONE && emitted.machine_count == machine_total && emitted.entry_machine_id == 1u64
+                                && emitted.image_byte_length > |tape|::ENTRY_STUB_BYTES && emitted.image_byte_length <= tape.length && tape[0u64] == 1u8
+                        }
+                    };
+                    |dynamic_buffer|::release::<u8>(move tape_buffer);
+                    |dynamic_buffer|::release::<u8>(move artifact_buffer);
+                    check(ok);
+                }
+            };
+        }
+    };
+}
+
+machine publish_large_literal_program_with_storage(
+    input_storage: @mutable |pub_test_storage|::TestPublishInputStorage,
+    scratch_storage: @mutable |pub_test_storage|::TestPublishScratchStorage,
+    first_literal: @[u8],
+    second_literal: @[u8],
+    output: @mutable [u8]
+) -> |publication|::CanonicalPublishResult {
+    mutable input: |publication|::CanonicalPublishInput = |pub_test_storage|::bind_test_input(input_storage);
+    mutable scratch: |publication|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(scratch_storage);
+    |publication|::reset_publish_input(@mutable input);
+    let entry: u64 = |publication|::push_name_bytes(@mutable input, "root::main");
+    let view: u64 = |publication|::push_name_bytes(@mutable input, "@[u8]");
+    input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    input.structural_types[0] = |publication|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        name_start: view,
+        name_len: 5u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: 4u8,
+        target_access: |decl_tags|::ACCESS_SHARED_BORROW,
+        has_target_access: true,
+        ..
+    };
+    input.structural_type_count = 1u64;
+    let place_first: u64 = |publication|::push_byte_literal(@mutable input, 1u64, 0u32, 1u64, first_literal);
+    let place_second: u64 = |publication|::push_byte_literal(@mutable input, 2u64, 1u32, 1u64, second_literal);
+    let outcome: |publication|::CanonicalPublishResult = match place_first == 1u64 && place_second == 2u64 {
+        false -> |publication|::CanonicalPublishResult { .. },
+        true -> {
+            input.blocks.rows[0] = |scalar|::ScalarBlock {
+                id: 1u64,
+                op_count: 2u64,
+                exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+                ..
+            };
+            input.blocks.count = 1u64;
+            mutable key: [u8; 32];
+            key[0] = 9u8;
+            input.machines[0] = |publication|::PublishedMachineSpec {
+                package_key: key,
+                id: 1u64,
+                name_start: entry,
+                name_len: 10u64,
+                block_count: 1u64,
+                entry_block: 1u64,
+                structural_place_count: 2u32,
+                result: |scalar|::ScalarValue { scalar_type: |scalar|::unit_result_type(), .. },
+                promises: |publication|::ScalarPromises { termination: true, .. },
+                ..
+            };
+            input.machine_count = 1u64;
+            |publication|::publish_canonical_psiart_v4(@input, @mutable scratch, output)
+        }
+    };
+    outcome
+}
+
+machine publish_large_literal_program(
+    first_literal: @[u8],
+    second_literal: @[u8],
+    output: @mutable [u8]
+) -> |publication|::CanonicalPublishResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |publication|::CanonicalPublishResult = match |vm_pages|::allocate_zeroed::<|pub_test_storage|::TestPublishInputStorage>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> |publication|::CanonicalPublishResult { .. },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_in } -> {
+            mutable in_page: |vm_pages|::PageBuffer<|pub_test_storage|::TestPublishInputStorage> = move raw_in;
+            let result: |publication|::CanonicalPublishResult = match |vm_pages|::allocate_zeroed::<|pub_test_storage|::TestPublishScratchStorage>(1u64) {
+                |vm_pages|::ZeroedAllocation::Failed -> |publication|::CanonicalPublishResult { .. },
+                |vm_pages|::ZeroedAllocation::Ready { storage as raw_sc } -> {
+                    mutable sc_page: |vm_pages|::PageBuffer<|pub_test_storage|::TestPublishScratchStorage> = move raw_sc;
+                    let in_slice: @mutable [|pub_test_storage|::TestPublishInputStorage] = |vm_pages|::as_mut_slice::<|pub_test_storage|::TestPublishInputStorage>(@mutable in_page);
+                    let sc_slice: @mutable [|pub_test_storage|::TestPublishScratchStorage] = |vm_pages|::as_mut_slice::<|pub_test_storage|::TestPublishScratchStorage>(@mutable sc_page);
+                    let published: |publication|::CanonicalPublishResult = match in_slice.length >= 1u64 && sc_slice.length >= 1u64 {
+                        false -> |publication|::CanonicalPublishResult { .. },
+                        true ->
+                            publish_large_literal_program_with_storage(@mutable in_slice[0u64], @mutable sc_slice[0u64], first_literal, second_literal, output)
+                    };
+                    |vm_pages|::release_plain::<|pub_test_storage|::TestPublishScratchStorage>(move sc_page);
+                    published
+                }
+            };
+            |vm_pages|::release_plain::<|pub_test_storage|::TestPublishInputStorage>(move in_page);
+            result
+        }
+    };
+    outcome
+}
+
+machine run_large_literal_phase(
+    bufs: @mutable AlphaTestBufs
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let first_len: u64 = 9000u64;
+    let second_len: u64 = 1240u64;
+    let total_lit: u64 = first_len + second_len;
+    let outcome: u8 = match |dynamic_buffer|::allocate_zeroed::<u8>(first_len) {
+        |dynamic_buffer|::CreateOutcome::Failed -> 9u8,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_first } -> {
+            mutable first_buf: |dynamic_buffer|::DynamicBuffer<u8> = move raw_first;
+            let r1: u8 = match |dynamic_buffer|::allocate_zeroed::<u8>(second_len) {
+                |dynamic_buffer|::CreateOutcome::Failed -> 9u8,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_second } -> {
+                    mutable second_buf: |dynamic_buffer|::DynamicBuffer<u8> = move raw_second;
+                    let r2: u8 = match |dynamic_buffer|::allocate_zeroed::<u8>(131072u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> 9u8,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_art } -> {
+                            mutable artifact_buf: |dynamic_buffer|::DynamicBuffer<u8> = move raw_art;
+                            let r3: u8 = match |dynamic_buffer|::allocate_zeroed::<u8>(65536u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> 9u8,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_tape } -> {
+                                    mutable tape_buf: |dynamic_buffer|::DynamicBuffer<u8> = move raw_tape;
+                                    let first_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable first_buf);
+                                    let second_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable second_buf);
+                                    fill_byte_slice(first_slice, 65u8, 0u64);
+                                    fill_byte_slice(second_slice, 90u8, 0u64);
+                                    let artifact: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable artifact_buf);
+                                    let tape: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable tape_buf);
+                                    let published: |publication|::CanonicalPublishResult = publish_large_literal_program(
+                                        @first_slice[..],
+                                        @second_slice[..],
+                                        artifact
+                                    );
+                                    let lit_base: u64 = |tape|::ENTRY_STUB_BYTES;
+                                    let phase_err: u8 = match published.ok && published.written > 0u64 && published.written <= artifact.length
+                                            && tape.length >= lit_base +| total_lit +| 16u64 {
+                                        false -> 1u8,
+                                        true -> {
+                                            let short: |driver|::AlphaNativeResult = |driver|::compile_psiart_v4_to_alpha(
+                                                @artifact[..published.written],
+                                                @mutable bufs.workspace,
+                                                @mutable tape[..8192u64]
+                                            );
+                                            let emitted: |driver|::AlphaNativeResult = |driver|::compile_psiart_v4_to_alpha(
+                                                @artifact[..published.written],
+                                                @mutable bufs.workspace,
+                                                tape
+                                            );
+                                            match {
+                                                !emitted.admitted && emitted.failed_stage == |driver|::STAGE_DECODE -> 2u8,
+                                                !emitted.admitted && emitted.failed_stage == |driver|::STAGE_ADMIT -> 3u8,
+                                                !emitted.admitted && emitted.failed_stage == |driver|::STAGE_SELECT -> 4u8,
+                                                !emitted.admitted && emitted.failed_stage == |driver|::STAGE_ALLOCATE -> 5u8,
+                                                !emitted.admitted -> 6u8,
+                                                !(!short.admitted && short.failed_stage == |driver|::STAGE_EMIT && short.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL && short.required_tape_bytes >= lit_base +| total_lit) ->
+                                                    7u8,
+                                                !(emitted.failed_stage == |driver|::STAGE_NONE && emitted.machine_count == 1u64 && emitted.image_byte_length > lit_base +| total_lit && emitted.image_byte_length <= tape.length && tape[0u64] == 1u8 && tape[lit_base] == 65u8 && tape[lit_base +| 8999u64] == 65u8 && tape[lit_base +| 9000u64] == 90u8 && tape[lit_base +| 10239u64] == 90u8) ->
+                                                    8u8,
+                                                _ -> 0u8
+                                            }
+                                        }
+                                    };
+                                    |dynamic_buffer|::release::<u8>(move tape_buf);
+                                    phase_err
+                                }
+                            };
+                            |dynamic_buffer|::release::<u8>(move artifact_buf);
+                            r3
+                        }
+                    };
+                    |dynamic_buffer|::release::<u8>(move second_buf);
+                    r2
+                }
+            };
+            |dynamic_buffer|::release::<u8>(move first_buf);
+            r1
+        }
+    };
+    outcome
+}
+
+public machine test_alpha_compiles_literal_pool_beyond_8192_bytes(
+    bufs: @mutable AlphaTestBufs
+)
+    satisfies AlphaScaleTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check(run_large_literal_phase(bufs) == 0u8);
 }

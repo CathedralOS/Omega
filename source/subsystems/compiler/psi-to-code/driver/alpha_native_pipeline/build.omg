@@ -41,4 +41,5 @@ machine build(
         @system_allowed[..]
     );
     _ = builder.tests.group::<|tests|::AlphaDriverTests::run, |tests|::with_alpha_driver_bufs>();
+    _ = builder.tests.group::<|tests|::AlphaScaleTests::run, |tests|::with_alpha_driver_bufs>();
 }

@@ -27,6 +27,8 @@ use {native_stack_demand}/stack_demand.omg as demand;
 use {native_image}/imports_and_thunks.omg;
 use {psiart_to_admitted_input}/lowering/value_types.omg;
 use {psiart_to_admitted_input}/lowering/zeroed_record_fields.omg;
+use {backend_isa_alpha}/encoding.omg as alpha_enc;
+use {backend_isa_alpha}/link.omg as alpha_link;
 use {backend_wasm}/emit.omg as wasm;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
@@ -2966,6 +2968,8 @@ data AlphaSlabs [linear] {
     carriers: |dynamic_buffer|::DynamicBuffer<|selected_ir|::ParameterCarrier>;
     front_bufs: |front_half|::FrontHalfBuffers;
     alloc_bufs: |allocate_storage|::AllocBuffers;
+    alpha_labels: |dynamic_buffer|::DynamicBuffer<u64>;
+    alpha_functions: |dynamic_buffer|::DynamicBuffer<u64>;
 }
 
 data AlphaSlabsOutcome {
@@ -2978,7 +2982,18 @@ machine release_alpha_slabs(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let AlphaSlabs { bt_bufs, si_bufs, bf_bufs, carriers, front_bufs, alloc_bufs } = move slabs;
+    let AlphaSlabs {
+        bt_bufs,
+        si_bufs,
+        bf_bufs,
+        carriers,
+        front_bufs,
+        alloc_bufs,
+        alpha_labels,
+        alpha_functions
+    } = move slabs;
+    |dynamic_buffer|::release::<u64>(move alpha_functions);
+    |dynamic_buffer|::release::<u64>(move alpha_labels);
     |allocate_storage|::release_alloc_buffers(move alloc_bufs);
     |front_half|::release_front_half_buffers(move front_bufs);
     |dynamic_buffer|::release::<|selected_ir|::ParameterCarrier>(move carriers);
@@ -3052,15 +3067,48 @@ machine alloc_alpha_slabs(
                                                     }
                                                 },
                                                 |allocate_storage|::AllocBuffersOutcome::Ok { buffers as alloc_bufs } ->
-                                                    AlphaSlabsOutcome::Ready {
-                                                        slabs: AlphaSlabs {
-                                                            bt_bufs: move bt_bufs,
-                                                            si_bufs: move si_bufs,
-                                                            bf_bufs: move bf_bufs,
-                                                            carriers: move carriers,
-                                                            front_bufs: move front_bufs,
-                                                            alloc_bufs: move alloc_bufs
-                                                        }
+                                                    match |dynamic_buffer|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_BLOCKS) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |allocate_storage|::release_alloc_buffers(move alloc_bufs);
+                                                            |front_half|::release_front_half_buffers(move front_bufs);
+                                                            |dynamic_buffer|::release::<|selected_ir|::ParameterCarrier>(move carriers);
+                                                            release_bounddynbufs(move bf_bufs);
+                                                            release_selecteddynbufs(move si_bufs);
+                                                            bt_release(move bt_bufs);
+                                                            AlphaSlabsOutcome::Failed {
+                                                                failed_stage: STAGE_EMIT,
+                                                                status_code: |stage04_emit|::EMIT_REFUSAL_CODE_ENCODING
+                                                            }
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as alpha_labels } ->
+                                                            match |dynamic_buffer|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |dynamic_buffer|::release::<u64>(move alpha_labels);
+                                                                    |allocate_storage|::release_alloc_buffers(move alloc_bufs);
+                                                                    |front_half|::release_front_half_buffers(move front_bufs);
+                                                                    |dynamic_buffer|::release::<|selected_ir|::ParameterCarrier>(move carriers);
+                                                                    release_bounddynbufs(move bf_bufs);
+                                                                    release_selecteddynbufs(move si_bufs);
+                                                                    bt_release(move bt_bufs);
+                                                                    AlphaSlabsOutcome::Failed {
+                                                                        failed_stage: STAGE_EMIT,
+                                                                        status_code: |stage04_emit|::EMIT_REFUSAL_CODE_ENCODING
+                                                                    }
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as alpha_functions } ->
+                                                                    AlphaSlabsOutcome::Ready {
+                                                                        slabs: AlphaSlabs {
+                                                                            bt_bufs: move bt_bufs,
+                                                                            si_bufs: move si_bufs,
+                                                                            bf_bufs: move bf_bufs,
+                                                                            carriers: move carriers,
+                                                                            front_bufs: move front_bufs,
+                                                                            alloc_bufs: move alloc_bufs,
+                                                                            alpha_labels: move alpha_labels,
+                                                                            alpha_functions: move alpha_functions
+                                                                        }
+                                                                    }
+                                                            }
                                                     }
                                             }
                                     }
@@ -3701,6 +3749,719 @@ machine run_hosted_streamed_pipeline(
 // Dedicated Alpha Bootstrap Path (`PROFILE_ALPHA_BOOTSTRAP` only)
 // =========================================================================
 
+data AlphaCanonicalBatchUsage [copy] {
+    ops: u64;
+    bindings: u64;
+    args: u64;
+    overflow: bool8;
+}
+
+data AlphaCanonicalTotals [copy] {
+    operations: u64;
+    instructions: u64;
+    registers: u64;
+    frames: u64;
+}
+
+machine alpha_add_bounded(
+    current: u64,
+    delta: u64,
+    limit: u64
+) -> u64 {
+    transition current <= limit && delta <= limit - current {
+        true -> current + delta,
+        false -> limit +| 1u64
+    }
+}
+
+machine alpha_canonical_batch_end(
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    first: u64,
+    total: u64,
+    max_functions: u64,
+    max_blocks: u64,
+    max_operations: u64,
+    max_bindings: u64,
+    max_arguments: u64
+) -> u64
+    requires first <= total
+    ensures result <= total
+{
+    pack_next(ad_fns, ad_blks, ad_ops, first, total, max_functions, max_blocks, max_operations, max_bindings, max_arguments, 0u64, 0u64, 0u64, 0u64, 0u64)
+
+    machine count_block_args(
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        op_base: u64,
+        op_len: u64,
+        offset: u64,
+        max_arguments: u64,
+        accumulator: u64
+    ) -> u64
+        requires offset <= op_len
+        terminates by op_len - offset
+    {
+        let outcome: u64 = match offset < op_len && op_base < ad_ops.length && offset < ad_ops.length - op_base {
+            false -> accumulator,
+            true -> {
+                let next_acc: u64 = alpha_add_bounded(accumulator, ad_ops[op_base + offset].arguments.count as u64, max_arguments);
+                match next_acc > max_arguments {
+                    true -> next_acc,
+                    false -> count_block_args(ad_ops, op_base, op_len, offset + 1u64, max_arguments, next_acc)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine count_fn_usage(
+        ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        blk_base: u64,
+        blk_len: u64,
+        offset: u64,
+        max_operations: u64,
+        max_bindings: u64,
+        max_arguments: u64,
+        accumulator: AlphaCanonicalBatchUsage
+    ) -> AlphaCanonicalBatchUsage
+        requires offset <= blk_len
+        terminates by blk_len - offset
+    {
+        let outcome: AlphaCanonicalBatchUsage = match accumulator.overflow || offset >= blk_len || blk_base >= ad_blks.length || offset >= ad_blks.length - blk_base {
+            true -> accumulator,
+            false -> {
+                let block: @|abstract_ir|::AdmittedBlockInput = @ad_blks[blk_base + offset];
+                let op_base: u64 = block.operations_start as u64;
+                let op_len: u64 = block.operations_len as u64;
+                let next_ops: u64 = alpha_add_bounded(accumulator.ops, op_len, max_operations);
+                let taken: u64 = block.scalar_edges.taken.count as u64;
+                let other: u64 = block.scalar_edges.other.count as u64;
+                let next_bindings: u64 = alpha_add_bounded(alpha_add_bounded(accumulator.bindings, taken, max_bindings), other, max_bindings);
+                let ret_args: u64 = alpha_add_bounded(accumulator.args, block.returned_fields.count as u64, max_arguments);
+                let next_args: u64 = match ret_args > max_arguments {
+                    true -> ret_args,
+                    false -> count_block_args(ad_ops, op_base, op_len, 0u64, max_arguments, ret_args)
+                };
+                let overflow: bool8 = next_ops > max_operations || next_bindings > max_bindings || next_args > max_arguments;
+                count_fn_usage(
+                    ad_blks,
+                    ad_ops,
+                    blk_base,
+                    blk_len,
+                    offset + 1u64,
+                    max_operations,
+                    max_bindings,
+                    max_arguments,
+                    AlphaCanonicalBatchUsage {
+                        ops: next_ops,
+                        bindings: next_bindings,
+                        args: next_args,
+                        overflow: overflow
+                    }
+                )
+            }
+        };
+        outcome
+    }
+
+    machine pack_next(
+        ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        cursor: u64,
+        limit: u64,
+        max_functions: u64,
+        max_blocks: u64,
+        max_operations: u64,
+        max_bindings: u64,
+        max_arguments: u64,
+        used_blocks: u64,
+        used_operations: u64,
+        used_bindings: u64,
+        used_arguments: u64,
+        function_count: u64
+    ) -> u64
+        requires cursor <= limit
+        ensures result <= limit
+        terminates by limit - cursor
+    {
+        let outcome: u64 = match cursor < limit && function_count < max_functions && cursor < ad_fns.length {
+            false -> cursor,
+            true -> {
+                let fn_blocks: u64 = ad_fns[cursor].blocks_len;
+                let fn_start: u64 = ad_fns[cursor].blocks_start;
+                let usage: AlphaCanonicalBatchUsage = count_fn_usage(
+                    ad_blks,
+                    ad_ops,
+                    fn_start,
+                    fn_blocks,
+                    0u64,
+                    max_operations,
+                    max_bindings,
+                    max_arguments,
+                    AlphaCanonicalBatchUsage { .. }
+                );
+                let fits_blocks: bool8 = fn_blocks <= max_blocks && used_blocks <= max_blocks - fn_blocks;
+                let fits_ops: bool8 = !usage.overflow && usage.ops <= max_operations && used_operations <= max_operations - usage.ops;
+                let fits_bindings: bool8 = !usage.overflow && usage.bindings <= max_bindings && used_bindings <= max_bindings - usage.bindings;
+                let fits_args: bool8 = !usage.overflow && usage.args <= max_arguments && used_arguments <= max_arguments - usage.args;
+                match fits_blocks && fits_ops && fits_bindings && fits_args {
+                    true ->
+                        pack_next(
+                            ad_fns,
+                            ad_blks,
+                            ad_ops,
+                            cursor + 1u64,
+                            limit,
+                            max_functions,
+                            max_blocks,
+                            max_operations,
+                            max_bindings,
+                            max_arguments,
+                            used_blocks +| fn_blocks,
+                            used_operations +| usage.ops,
+                            used_bindings +| usage.bindings,
+                            used_arguments +| usage.args,
+                            function_count + 1u64
+                        ),
+                    false ->
+                        match function_count > 0u64 {
+                            true -> cursor,
+                            false -> cursor + 1u64
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine run_alpha_canonical_batches(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u32],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable CanonicalNativeWorkspace,
+    front_bufs: @mutable |front_half|::FrontHalfBuffers,
+    alloc_bufs: @mutable |allocate_storage|::AllocBuffers,
+    carriers: @mutable [|selected_ir|::ParameterCarrier],
+    bt_fn: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    bt_bl: @mutable [|abstract_ir|::AbstractBlockEntry],
+    bt_tm: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    bt_op: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bt_ar: @mutable [u32],
+    bt_bn: @mutable [|abstract_ir|::ScalarBinding],
+    bt_fa: @mutable [|proof|::AcceptedObligationFactRecord],
+    bt_ty: @mutable [u8],
+    s_si_fn: @mutable [|selected_ir|::SelectedFunctionEntry],
+    s_si_bl: @mutable [|selected_ir|::SelectedBlockEntry],
+    s_si_in: @mutable [|selected_ir|::SelectedInstructionEntry],
+    s_si_tm: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    s_si_tr: @mutable [|selected_ir|::TrappingInteger],
+    s_si_av: @mutable [u64],
+    s_si_ap: @mutable [u16],
+    s_bf_fn: @mutable [|bound_ir|::BoundFunctionEntry],
+    s_bf_pm: @mutable [|bound_ir|::ParameterMove],
+    s_bf_bl: @mutable [|bound_ir|::BoundBlockEntry],
+    s_bf_in: @mutable [|bound_ir|::BoundInstructionEntry],
+    s_bf_tm: @mutable [|bound_ir|::BoundTerminatorEntry],
+    s_bf_tr: @mutable [|bound_ir|::TrappingInteger],
+    s_bf_ar: @mutable [|bound_ir|::CallArgument],
+    alpha_labels: @mutable [u64],
+    alpha_functions: @mutable [u64],
+    alpha_symbols: @mutable [|alpha_enc|::AlphaPackageSymbol],
+    patches_buffer: |dynamic_buffer|::DynamicBuffer<|alpha_enc|::AlphaCallPatch>,
+    image_output: @mutable [u8],
+    progress: |alpha_link|::Progress,
+    totals: AlphaCanonicalTotals,
+    first: u64,
+    limit: u64,
+    total: u64,
+    remaining: u64
+) -> CanonicalNativeResult
+    requires ad_fns.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_blks.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_ops.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_bindings.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_args.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_ev_idx.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_ev_rows.length <= ADMITTED_SLICE_U32_LIMIT
+        && s_si_fn.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+        && s_si_bl.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && s_si_in.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && s_si_tm.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && s_si_tr.length == |selected_ir|::MAX_SELECTED_TRAPPING
+        && s_si_av.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && s_si_ap.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && s_bf_fn.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+        && s_bf_pm.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+        && s_bf_bl.length == |bound_ir|::MAX_BOUND_BLOCKS
+        && s_bf_in.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        && s_bf_tm.length == |bound_ir|::MAX_BOUND_BLOCKS
+        && s_bf_tr.length == |bound_ir|::MAX_BOUND_TRAPPING
+        && s_bf_ar.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        && first <= limit
+        && limit <= total
+    reaches |virtual_memory|::OsPageMemory
+    terminates by remaining
+{
+    let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_batch_with_buffers(
+        carriers,
+        input,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        first,
+        limit,
+        selections,
+        @mutable workspace.abstract_batch,
+        bt_fn,
+        bt_bl,
+        bt_tm,
+        bt_op,
+        bt_ar,
+        bt_bn,
+        bt_fa,
+        bt_ty,
+        @mutable workspace.selected_program,
+        s_si_fn,
+        s_si_bl,
+        s_si_in,
+        s_si_tm,
+        s_si_tr,
+        s_si_av,
+        s_si_ap,
+        @mutable workspace.front_half,
+        front_bufs
+    );
+    let outcome: CanonicalNativeResult = match !front.admitted {
+        true -> {
+            |dynamic_buffer|::release::<|alpha_enc|::AlphaCallPatch>(move patches_buffer);
+            CanonicalNativeResult {
+                admitted: false,
+                failed_stage: front.failed_stage,
+                status_code: front.status_code,
+                refusal_site: front.refusal_site,
+                entry_machine_id: input.entry_machine_id,
+                machine_count: total,
+                abstract_operation_count: totals.operations +| front.abstract_operation_count,
+                selected_instruction_count: totals.instructions +| front.selected_instruction_count,
+                allocated_vreg_count: totals.registers,
+                total_frame_bytes: totals.frames,
+                target_profile: selected_profile,
+                ..
+            }
+        },
+        false -> {
+            let alloc_status: u32 = |allocate_storage|::allocate_with_buffers_mode(
+                workspace.abstract_batch.function_count,
+                @carriers[..],
+                @workspace.selected_program,
+                s_si_fn,
+                s_si_bl,
+                s_si_in,
+                s_si_tm,
+                s_si_tr,
+                s_si_av,
+                s_si_ap,
+                |frame_proto|::ABI_ALPHA,
+                @mutable workspace.bound_program,
+                s_bf_fn,
+                s_bf_pm,
+                s_bf_bl,
+                s_bf_in,
+                s_bf_tm,
+                s_bf_tr,
+                s_bf_ar,
+                @mutable workspace.allocation,
+                alloc_bufs,
+                false
+            );
+            let next_totals: AlphaCanonicalTotals = AlphaCanonicalTotals {
+                operations: totals.operations +| front.abstract_operation_count,
+                instructions: totals.instructions +| front.selected_instruction_count,
+                registers: totals.registers +| workspace.bound_program.allocated_vreg_count,
+                frames: totals.frames +| workspace.bound_program.total_frame_bytes
+            };
+            match {
+                alloc_status != |bound_ir|::ALLOC_OK || !workspace.bound_program.admitted -> {
+                    |dynamic_buffer|::release::<|alpha_enc|::AlphaCallPatch>(move patches_buffer);
+                    CanonicalNativeResult {
+                        admitted: false,
+                        failed_stage: STAGE_ALLOCATE,
+                        status_code: alloc_status,
+                        refusal_site: workspace.bound_program.refusal_site,
+                        entry_machine_id: input.entry_machine_id,
+                        machine_count: total,
+                        abstract_operation_count: next_totals.operations,
+                        selected_instruction_count: next_totals.instructions,
+                        target_profile: selected_profile,
+                        ..
+                    }
+                },
+                workspace.bound_program.external_imports.count != 0u64 -> {
+                    |dynamic_buffer|::release::<|alpha_enc|::AlphaCallPatch>(move patches_buffer);
+                    CanonicalNativeResult {
+                        admitted: false,
+                        failed_stage: STAGE_EMIT,
+                        status_code: |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION,
+                        refusal_site: first,
+                        entry_machine_id: input.entry_machine_id,
+                        machine_count: total,
+                        abstract_operation_count: next_totals.operations,
+                        selected_instruction_count: next_totals.instructions,
+                        allocated_vreg_count: next_totals.registers,
+                        total_frame_bytes: next_totals.frames,
+                        target_profile: selected_profile,
+                        ..
+                    }
+                },
+                !|publication|::entry_matches_profile(workspace.bound_program.entry, selected_profile) -> {
+                    |dynamic_buffer|::release::<|alpha_enc|::AlphaCallPatch>(move patches_buffer);
+                    CanonicalNativeResult {
+                        admitted: false,
+                        failed_stage: STAGE_EMIT,
+                        status_code: |stage04_emit|::EMIT_REFUSAL_UNSUPPORTED_TARGET,
+                        refusal_site: selected_profile as u64,
+                        entry_machine_id: input.entry_machine_id,
+                        machine_count: total,
+                        abstract_operation_count: next_totals.operations,
+                        selected_instruction_count: next_totals.instructions,
+                        allocated_vreg_count: next_totals.registers,
+                        total_frame_bytes: next_totals.frames,
+                        target_profile: selected_profile,
+                        ..
+                    }
+                },
+                workspace.bound_program.target_arch != |bound_ir|::BOUND_ARCH_ALPHA || workspace.bound_program.abi != |bound_ir|::BOUND_ABI_ALPHA || workspace.bound_program.frame_protocol_codec != |bound_ir|::BOUND_CODEC_ALPHA -> {
+                    |dynamic_buffer|::release::<|alpha_enc|::AlphaCallPatch>(move patches_buffer);
+                    CanonicalNativeResult {
+                        admitted: false,
+                        failed_stage: STAGE_EMIT,
+                        status_code: |stage04_emit|::EMIT_REFUSAL_ARCH_MISMATCH,
+                        refusal_site: workspace.bound_program.target_arch as u64,
+                        entry_machine_id: input.entry_machine_id,
+                        machine_count: total,
+                        abstract_operation_count: next_totals.operations,
+                        selected_instruction_count: next_totals.instructions,
+                        allocated_vreg_count: next_totals.registers,
+                        total_frame_bytes: next_totals.frames,
+                        target_profile: selected_profile,
+                        ..
+                    }
+                },
+                _ -> {
+                    let prior_patches: u64 = match first == 0u64 {
+                        true -> 0u64,
+                        false -> progress.patches
+                    };
+                    let needed_patches: u64 = prior_patches +| workspace.bound_program.instruction_count;
+                    let current_patches: u64 = |dynamic_buffer|::len::<|alpha_enc|::AlphaCallPatch>(@patches_buffer);
+                    let target_patches: u64 = match needed_patches > current_patches {
+                        true -> needed_patches,
+                        false -> current_patches
+                    };
+                    match |dynamic_buffer|::resize_zeroed::<|alpha_enc|::AlphaCallPatch>(move patches_buffer, target_patches) {
+                        |dynamic_buffer|::GrowOutcome::Failed { buffer as failed_patches } -> {
+                            |dynamic_buffer|::release::<|alpha_enc|::AlphaCallPatch>(move failed_patches);
+                            CanonicalNativeResult {
+                                admitted: false,
+                                failed_stage: STAGE_EMIT,
+                                status_code: |stage04_emit|::EMIT_REFUSAL_CODE_ENCODING,
+                                refusal_site: prior_patches,
+                                entry_machine_id: input.entry_machine_id,
+                                machine_count: total,
+                                abstract_operation_count: next_totals.operations,
+                                selected_instruction_count: next_totals.instructions,
+                                allocated_vreg_count: next_totals.registers,
+                                total_frame_bytes: next_totals.frames,
+                                target_profile: selected_profile,
+                                ..
+                            }
+                        },
+                        |dynamic_buffer|::GrowOutcome::Ok { buffer as ready_patches } -> {
+                            mutable active_patches: |dynamic_buffer|::DynamicBuffer<|alpha_enc|::AlphaCallPatch> = move ready_patches;
+                            let linked: |alpha_link|::Outcome = |alpha_link|::append(
+                                @workspace.bound_program,
+                                s_bf_fn,
+                                s_bf_pm,
+                                s_bf_bl,
+                                s_bf_in,
+                                s_bf_tm,
+                                s_bf_tr,
+                                s_bf_ar,
+                                first,
+                                total,
+                                progress,
+                                image_output,
+                                alpha_symbols,
+                                |dynamic_buffer|::as_mut_slice::<|alpha_enc|::AlphaCallPatch>(@mutable active_patches),
+                                alpha_labels,
+                                alpha_functions
+                            );
+                            match linked {
+                                |alpha_link|::Outcome::Pending { progress as next_progress,.. } ->
+                                    match limit < total && remaining > 0u64 {
+                                        true -> {
+                                            let next_limit: u64 = alpha_canonical_batch_end(
+                                                ad_fns,
+                                                ad_blks,
+                                                ad_ops,
+                                                limit,
+                                                total,
+                                                bt_fn.length,
+                                                bt_bl.length,
+                                                bt_op.length,
+                                                bt_bn.length,
+                                                bt_ar.length
+                                            );
+                                            match next_limit > limit {
+                                                true ->
+                                                    run_alpha_canonical_batches(
+                                                        input,
+                                                        ad_types,
+                                                        ad_bindings,
+                                                        ad_args,
+                                                        ad_ev_idx,
+                                                        ad_ev_rows,
+                                                        ad_fns,
+                                                        ad_blks,
+                                                        ad_ops,
+                                                        selected_profile,
+                                                        selections,
+                                                        workspace,
+                                                        front_bufs,
+                                                        alloc_bufs,
+                                                        carriers,
+                                                        bt_fn,
+                                                        bt_bl,
+                                                        bt_tm,
+                                                        bt_op,
+                                                        bt_ar,
+                                                        bt_bn,
+                                                        bt_fa,
+                                                        bt_ty,
+                                                        s_si_fn,
+                                                        s_si_bl,
+                                                        s_si_in,
+                                                        s_si_tm,
+                                                        s_si_tr,
+                                                        s_si_av,
+                                                        s_si_ap,
+                                                        s_bf_fn,
+                                                        s_bf_pm,
+                                                        s_bf_bl,
+                                                        s_bf_in,
+                                                        s_bf_tm,
+                                                        s_bf_tr,
+                                                        s_bf_ar,
+                                                        alpha_labels,
+                                                        alpha_functions,
+                                                        alpha_symbols,
+                                                        move active_patches,
+                                                        image_output,
+                                                        next_progress,
+                                                        next_totals,
+                                                        limit,
+                                                        next_limit,
+                                                        total,
+                                                        remaining - 1u64
+                                                    ),
+                                                false -> {
+                                                    |dynamic_buffer|::release::<|alpha_enc|::AlphaCallPatch>(move active_patches);
+                                                    CanonicalNativeResult {
+                                                        admitted: false,
+                                                        failed_stage: STAGE_SELECT,
+                                                        status_code: |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                                                        refusal_site: limit,
+                                                        entry_machine_id: input.entry_machine_id,
+                                                        machine_count: total,
+                                                        abstract_operation_count: next_totals.operations,
+                                                        selected_instruction_count: next_totals.instructions,
+                                                        allocated_vreg_count: next_totals.registers,
+                                                        total_frame_bytes: next_totals.frames,
+                                                        target_profile: selected_profile,
+                                                        ..
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            |dynamic_buffer|::release::<|alpha_enc|::AlphaCallPatch>(move active_patches);
+                                            CanonicalNativeResult {
+                                                admitted: false,
+                                                failed_stage: STAGE_EMIT,
+                                                status_code: |stage04_emit|::EMIT_REFUSAL_INVALID_SPAN,
+                                                refusal_site: limit,
+                                                entry_machine_id: input.entry_machine_id,
+                                                machine_count: total,
+                                                abstract_operation_count: next_totals.operations,
+                                                selected_instruction_count: next_totals.instructions,
+                                                allocated_vreg_count: next_totals.registers,
+                                                total_frame_bytes: next_totals.frames,
+                                                target_profile: selected_profile,
+                                                ..
+                                            }
+                                        }
+                                    },
+                                |alpha_link|::Outcome::Ready { progress as done } -> {
+                                    |dynamic_buffer|::release::<|alpha_enc|::AlphaCallPatch>(move active_patches);
+                                    match done.length == 0u64 || done.length > image_output.length {
+                                        true ->
+                                            CanonicalNativeResult {
+                                                admitted: false,
+                                                failed_stage: STAGE_EMIT,
+                                                status_code: |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                                refusal_site: done.length,
+                                                entry_machine_id: input.entry_machine_id,
+                                                machine_count: total,
+                                                abstract_operation_count: next_totals.operations,
+                                                selected_instruction_count: next_totals.instructions,
+                                                allocated_vreg_count: next_totals.registers,
+                                                total_frame_bytes: next_totals.frames,
+                                                target_profile: selected_profile,
+                                                ..
+                                            },
+                                        false -> {
+                                            workspace.completed = AllocationSummary {
+                                                admitted: true,
+                                                argument_count: workspace.bound_program.arguments.count,
+                                                function_count: total,
+                                                allocated_vreg_count: next_totals.registers
+                                            };
+                                            CanonicalNativeResult {
+                                                admitted: true,
+                                                failed_stage: STAGE_NONE,
+                                                status_code: EMIT_OK,
+                                                refusal_site: 0u64,
+                                                entry_machine_id: input.entry_machine_id,
+                                                machine_count: total,
+                                                abstract_operation_count: next_totals.operations,
+                                                selected_instruction_count: next_totals.instructions,
+                                                allocated_vreg_count: next_totals.registers,
+                                                total_frame_bytes: next_totals.frames,
+                                                encoded_instruction_count: done.encoded,
+                                                target_profile: selected_profile,
+                                                object_format: |target_profile_mod|::FMT_ALPHA_TAPE,
+                                                architecture: |target_profile_mod|::ARCH_ALPHA,
+                                                text_byte_length: done.length,
+                                                text_file_offset: 0u64,
+                                                entry_address: 0u64,
+                                                image_byte_length: done.length,
+                                                ..
+                                            }
+                                        }
+                                    }
+                                },
+                                |alpha_link|::Outcome::EmptyProgram -> {
+                                    |dynamic_buffer|::release::<|alpha_enc|::AlphaCallPatch>(move active_patches);
+                                    CanonicalNativeResult {
+                                        admitted: false,
+                                        failed_stage: STAGE_EMIT,
+                                        status_code: |stage04_emit|::EMIT_REFUSAL_EMPTY_PROGRAM,
+                                        refusal_site: 0u64,
+                                        entry_machine_id: input.entry_machine_id,
+                                        machine_count: total,
+                                        abstract_operation_count: next_totals.operations,
+                                        selected_instruction_count: next_totals.instructions,
+                                        allocated_vreg_count: next_totals.registers,
+                                        total_frame_bytes: next_totals.frames,
+                                        target_profile: selected_profile,
+                                        ..
+                                    }
+                                },
+                                |alpha_link|::Outcome::InvalidSpan { site } -> {
+                                    |dynamic_buffer|::release::<|alpha_enc|::AlphaCallPatch>(move active_patches);
+                                    CanonicalNativeResult {
+                                        admitted: false,
+                                        failed_stage: STAGE_EMIT,
+                                        status_code: |stage04_emit|::EMIT_REFUSAL_INVALID_SPAN,
+                                        refusal_site: site,
+                                        entry_machine_id: input.entry_machine_id,
+                                        machine_count: total,
+                                        abstract_operation_count: next_totals.operations,
+                                        selected_instruction_count: next_totals.instructions,
+                                        allocated_vreg_count: next_totals.registers,
+                                        total_frame_bytes: next_totals.frames,
+                                        target_profile: selected_profile,
+                                        ..
+                                    }
+                                },
+                                |alpha_link|::Outcome::BufferTooSmall { site, required as _ } -> {
+                                    |dynamic_buffer|::release::<|alpha_enc|::AlphaCallPatch>(move active_patches);
+                                    CanonicalNativeResult {
+                                        admitted: false,
+                                        failed_stage: STAGE_EMIT,
+                                        status_code: EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                        refusal_site: site,
+                                        entry_machine_id: input.entry_machine_id,
+                                        machine_count: total,
+                                        abstract_operation_count: next_totals.operations,
+                                        selected_instruction_count: next_totals.instructions,
+                                        allocated_vreg_count: next_totals.registers,
+                                        total_frame_bytes: next_totals.frames,
+                                        target_profile: selected_profile,
+                                        ..
+                                    }
+                                },
+                                |alpha_link|::Outcome::Unsupported { site } -> {
+                                    |dynamic_buffer|::release::<|alpha_enc|::AlphaCallPatch>(move active_patches);
+                                    CanonicalNativeResult {
+                                        admitted: false,
+                                        failed_stage: STAGE_EMIT,
+                                        status_code: |stage04_emit|::EMIT_REFUSAL_UNSUPPORTED_OP,
+                                        refusal_site: site,
+                                        entry_machine_id: input.entry_machine_id,
+                                        machine_count: total,
+                                        abstract_operation_count: next_totals.operations,
+                                        selected_instruction_count: next_totals.instructions,
+                                        allocated_vreg_count: next_totals.registers,
+                                        total_frame_bytes: next_totals.frames,
+                                        target_profile: selected_profile,
+                                        ..
+                                    }
+                                },
+                                |alpha_link|::Outcome::EncodingFailure { site } -> {
+                                    |dynamic_buffer|::release::<|alpha_enc|::AlphaCallPatch>(move active_patches);
+                                    CanonicalNativeResult {
+                                        admitted: false,
+                                        failed_stage: STAGE_EMIT,
+                                        status_code: |stage04_emit|::EMIT_REFUSAL_CODE_ENCODING,
+                                        refusal_site: site,
+                                        entry_machine_id: input.entry_machine_id,
+                                        machine_count: total,
+                                        abstract_operation_count: next_totals.operations,
+                                        selected_instruction_count: next_totals.instructions,
+                                        allocated_vreg_count: next_totals.registers,
+                                        total_frame_bytes: next_totals.frames,
+                                        target_profile: selected_profile,
+                                        ..
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine run_alpha_canonical_pipeline(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @[u8],
@@ -3804,6 +4565,9 @@ machine run_alpha_canonical_pipeline(
         let s_bf_tm: @mutable [|bound_ir|::BoundTerminatorEntry] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable slabs.bf_bufs.slab.tree.hi.lo.a);
         let s_bf_tr: @mutable [|bound_ir|::TrappingInteger] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::TrappingInteger>(@mutable slabs.bf_bufs.slab.tree.hi.lo.b);
         let s_bf_ar: @mutable [|bound_ir|::CallArgument] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::CallArgument>(@mutable slabs.bf_bufs.slab.tree.hi.hi.a);
+        let carriers: @mutable [|selected_ir|::ParameterCarrier] = |dynamic_buffer|::as_mut_slice::<|selected_ir|::ParameterCarrier>(@mutable slabs.carriers);
+        let alpha_labels: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable slabs.alpha_labels);
+        let alpha_functions: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable slabs.alpha_functions);
         let ran: CanonicalNativeResult = match s_si_fn.length == |selected_ir|::MAX_SELECTED_FUNCTIONS && s_si_bl.length == |selected_ir|::MAX_SELECTED_BLOCKS
                 && s_si_in.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && s_si_tm.length == |selected_ir|::MAX_SELECTED_BLOCKS && s_si_tr.length == |selected_ir|::MAX_SELECTED_TRAPPING
                 && s_si_av.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && s_si_ap.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
@@ -3826,116 +4590,73 @@ machine run_alpha_canonical_pipeline(
                             ..
                         },
                     true -> {
-                        let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_batch_with_buffers(
-                            |dynamic_buffer|::as_mut_slice::<|selected_ir|::ParameterCarrier>(@mutable slabs.carriers),
-                            input,
-                            ad_types,
-                            ad_bindings,
-                            ad_args,
-                            ad_ev_idx,
-                            ad_ev_rows,
-                            ad_fns,
-                            ad_blks,
-                            ad_ops,
-                            0u64,
-                            input.function_count,
-                            selections,
-                            @mutable workspace.abstract_batch,
-                            bt_fn,
-                            bt_bl,
-                            bt_tm,
-                            bt_op,
-                            bt_ar,
-                            bt_bn,
-                            bt_fa,
-                            bt_ty,
-                            @mutable workspace.selected_program,
-                            s_si_fn,
-                            s_si_bl,
-                            s_si_in,
-                            s_si_tm,
-                            s_si_tr,
-                            s_si_av,
-                            s_si_ap,
-                            @mutable workspace.front_half,
-                            @mutable slabs.front_bufs
-                        );
-                        match !front.admitted {
-                            true ->
+                        let total: u64 = input.function_count;
+                        let symbol_count: u64 = match total == 0u64 {
+                            true -> 1u64,
+                            false -> total
+                        };
+                        match |dynamic_buffer|::allocate_zeroed::<|alpha_enc|::AlphaPackageSymbol>(symbol_count) {
+                            |dynamic_buffer|::CreateOutcome::Failed ->
                                 CanonicalNativeResult {
-                                    admitted: false,
-                                    failed_stage: front.failed_stage,
-                                    status_code: front.status_code,
-                                    refusal_site: front.refusal_site,
-                                    entry_machine_id: input.entry_machine_id,
-                                    machine_count: input.function_count,
-                                    abstract_operation_count: front.abstract_operation_count,
-                                    selected_instruction_count: front.selected_instruction_count,
+                                    failed_stage: STAGE_ADMIT,
+                                    status_code: |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
                                     target_profile: selected_profile,
                                     ..
                                 },
-                            false -> {
-                                let alloc_status: u32 = |allocate_storage|::allocate_with_buffers_mode(
-                                    workspace.abstract_batch.function_count,
-                                    |dynamic_buffer|::as_slice::<|selected_ir|::ParameterCarrier>(@slabs.carriers),
-                                    @workspace.selected_program,
-                                    s_si_fn,
-                                    s_si_bl,
-                                    s_si_in,
-                                    s_si_tm,
-                                    s_si_tr,
-                                    s_si_av,
-                                    s_si_ap,
-                                    |frame_proto|::ABI_ALPHA,
-                                    @mutable workspace.bound_program,
-                                    s_bf_fn,
-                                    s_bf_pm,
-                                    s_bf_bl,
-                                    s_bf_in,
-                                    s_bf_tm,
-                                    s_bf_tr,
-                                    s_bf_ar,
-                                    @mutable workspace.allocation,
-                                    @mutable slabs.alloc_bufs,
-                                    false
-                                );
-                                match alloc_status != |bound_ir|::ALLOC_OK || !workspace.bound_program.admitted {
-                                    true ->
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_syms } -> {
+                                mutable symbols_buffer: |dynamic_buffer|::DynamicBuffer<|alpha_enc|::AlphaPackageSymbol> = move raw_syms;
+                                let batch_result: CanonicalNativeResult = match |dynamic_buffer|::allocate_zeroed::<|alpha_enc|::AlphaCallPatch>(256u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed ->
                                         CanonicalNativeResult {
-                                            admitted: false,
-                                            failed_stage: STAGE_ALLOCATE,
-                                            status_code: alloc_status,
-                                            refusal_site: workspace.bound_program.refusal_site,
-                                            entry_machine_id: input.entry_machine_id,
-                                            machine_count: input.function_count,
-                                            abstract_operation_count: front.abstract_operation_count,
-                                            selected_instruction_count: front.selected_instruction_count,
+                                            failed_stage: STAGE_EMIT,
+                                            status_code: |stage04_emit|::EMIT_REFUSAL_CODE_ENCODING,
                                             target_profile: selected_profile,
                                             ..
                                         },
-                                    false -> {
-                                        mutable dummy_text: [u8; 1] = [0u8];
-                                        mutable dummy_pkind: [u8; 1] = [0u8];
-                                        mutable dummy_pcond: [u8; 1] = [0u8];
-                                        mutable dummy_flags: [u8; 1] = [0u8];
-                                        mutable dummy_sig: [u8; 1] = [0u8];
-                                        mutable dummy_cont: [u8; 1] = [0u8];
-                                        mutable dummy_fn_off: [u32; 1] = [0u32];
-                                        mutable dummy_cp_off: [u32; 1] = [0u32];
-                                        mutable dummy_path: [u64; 1] = [0u64];
-                                        mutable dummy_contrib: [u64; 1] = [0u64];
-                                        mutable dummy_bids: [u64; 1] = [0u64];
-                                        mutable dummy_boffs: [u64; 1] = [0u64];
-                                        mutable dummy_ptoff: [u64; 1] = [0u64];
-                                        mutable dummy_ptblk: [u64; 1] = [0u64];
-                                        mutable dummy_fn: [|physical|::PhysicalStackFunction; 1];
-                                        mutable dummy_slot: [|imports_and_thunks|::SlotCallSite; 1];
-                                        mutable dummy_call: [|physical|::PhysicalStackCall; 1];
-                                        mutable dummy_node: [|demand|::VisitNode; 1];
-                                        mutable dummy_stk: [|demand|::DfsFrame; 1];
-                                        let emitted: |stage04_emit|::EmittedNativeImage = |stage04_emit|::emit_batch(
-                                            @mutable dummy_text[..],
-                                            @workspace.bound_program,
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_patches } -> {
+                                        let first_limit: u64 = alpha_canonical_batch_end(
+                                            ad_fns,
+                                            ad_blks,
+                                            ad_ops,
+                                            0u64,
+                                            total,
+                                            bt_fn.length,
+                                            bt_bl.length,
+                                            bt_op.length,
+                                            bt_bn.length,
+                                            bt_ar.length
+                                        );
+                                        run_alpha_canonical_batches(
+                                            input,
+                                            ad_types,
+                                            ad_bindings,
+                                            ad_args,
+                                            ad_ev_idx,
+                                            ad_ev_rows,
+                                            ad_fns,
+                                            ad_blks,
+                                            ad_ops,
+                                            selected_profile,
+                                            selections,
+                                            workspace,
+                                            @mutable slabs.front_bufs,
+                                            @mutable slabs.alloc_bufs,
+                                            carriers,
+                                            bt_fn,
+                                            bt_bl,
+                                            bt_tm,
+                                            bt_op,
+                                            bt_ar,
+                                            bt_bn,
+                                            bt_fa,
+                                            bt_ty,
+                                            s_si_fn,
+                                            s_si_bl,
+                                            s_si_in,
+                                            s_si_tm,
+                                            s_si_tr,
+                                            s_si_av,
+                                            s_si_ap,
                                             s_bf_fn,
                                             s_bf_pm,
                                             s_bf_bl,
@@ -3943,79 +4664,22 @@ machine run_alpha_canonical_pipeline(
                                             s_bf_tm,
                                             s_bf_tr,
                                             s_bf_ar,
-                                            selected_profile,
-                                            selections,
-                                            @mutable workspace.emit_workspace.state,
-                                            @mutable dummy_fn[..],
-                                            @mutable dummy_fn_off[..],
-                                            @mutable dummy_slot[..],
-                                            @mutable dummy_cp_off[..],
-                                            @mutable dummy_call[..],
-                                            @mutable dummy_node[..],
-                                            @mutable dummy_stk[..],
-                                            @mutable dummy_path[..],
-                                            @mutable dummy_contrib[..],
-                                            @mutable dummy_bids[..],
-                                            @mutable dummy_boffs[..],
-                                            @mutable dummy_ptoff[..],
-                                            @mutable dummy_ptblk[..],
-                                            @mutable dummy_pkind[..],
-                                            @mutable dummy_pcond[..],
-                                            @mutable dummy_flags[..],
-                                            @mutable dummy_sig[..],
-                                            @mutable dummy_cont[..],
+                                            alpha_labels,
+                                            alpha_functions,
+                                            |dynamic_buffer|::as_mut_slice::<|alpha_enc|::AlphaPackageSymbol>(@mutable symbols_buffer),
+                                            move raw_patches,
                                             image_output,
+                                            |alpha_link|::Progress { .. },
+                                            AlphaCanonicalTotals { .. },
                                             0u64,
-                                            input.function_count
-                                        );
-                                        match !emitted.admitted || emitted.status != EMIT_OK || emitted.image_byte_length == 0u64 || emitted.image_byte_length > image_output.length {
-                                            true ->
-                                                CanonicalNativeResult {
-                                                    admitted: false,
-                                                    failed_stage: STAGE_EMIT,
-                                                    status_code: emitted.status,
-                                                    refusal_site: emitted.refusal_site,
-                                                    entry_machine_id: input.entry_machine_id,
-                                                    machine_count: input.function_count,
-                                                    abstract_operation_count: front.abstract_operation_count,
-                                                    selected_instruction_count: front.selected_instruction_count,
-                                                    allocated_vreg_count: workspace.bound_program.allocated_vreg_count,
-                                                    total_frame_bytes: workspace.bound_program.total_frame_bytes,
-                                                    target_profile: selected_profile,
-                                                    ..
-                                                },
-                                            false -> {
-                                                workspace.completed = AllocationSummary {
-                                                    admitted: true,
-                                                    argument_count: workspace.bound_program.arguments.count,
-                                                    function_count: input.function_count,
-                                                    allocated_vreg_count: workspace.bound_program.allocated_vreg_count
-                                                };
-                                                CanonicalNativeResult {
-                                                    admitted: true,
-                                                    failed_stage: STAGE_NONE,
-                                                    status_code: EMIT_OK,
-                                                    refusal_site: 0u64,
-                                                    entry_machine_id: input.entry_machine_id,
-                                                    machine_count: input.function_count,
-                                                    abstract_operation_count: front.abstract_operation_count,
-                                                    selected_instruction_count: front.selected_instruction_count,
-                                                    allocated_vreg_count: workspace.bound_program.allocated_vreg_count,
-                                                    total_frame_bytes: workspace.bound_program.total_frame_bytes,
-                                                    encoded_instruction_count: emitted.encoded_instruction_count,
-                                                    target_profile: emitted.target_profile,
-                                                    object_format: emitted.object_format,
-                                                    architecture: emitted.architecture,
-                                                    text_byte_length: emitted.text_byte_length,
-                                                    text_file_offset: emitted.text_file_offset,
-                                                    entry_address: emitted.entry_address,
-                                                    image_byte_length: emitted.image_byte_length,
-                                                    ..
-                                                }
-                                            }
-                                        }
+                                            first_limit,
+                                            total,
+                                            total
+                                        )
                                     }
-                                }
+                                };
+                                |dynamic_buffer|::release::<|alpha_enc|::AlphaPackageSymbol>(move symbols_buffer);
+                                batch_result
                             }
                         }
                     }

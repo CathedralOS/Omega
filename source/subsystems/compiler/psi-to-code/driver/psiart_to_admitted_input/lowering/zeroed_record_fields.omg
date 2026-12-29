@@ -5203,7 +5203,7 @@ machine store_literal_chunks(
         && homes_buffer.length == LOCAL_HOMES_CAPACITY
         && arrays_buffer.length == LOCAL_HOMES_CAPACITY
         && offset <= literal.length
-        && literal.length <= 65535u64
+        && literal.length <= 4294967295u64
     terminates by literal.length - offset
 {
     let outcome: bool8 = match offset == literal.length {
@@ -5273,14 +5273,14 @@ machine literal_address(
     requires zext.length == LOCAL_ZERO_EXT_CAPACITY
         && homes_buffer.length == LOCAL_HOMES_CAPACITY
         && arrays_buffer.length == LOCAL_HOMES_CAPACITY
-        && bytes.length <= 65535u64
+        && bytes.length <= 4294967295u64
 {
     let outcome: u64 = match {
-        output_input.target_arch == |abstract_operation_program|::TARGET_ARCH_ALPHA && start > 65535u64 -> 0,
+        output_input.target_arch == |abstract_operation_program|::TARGET_ARCH_ALPHA && start > 4294967295u64 -> 0,
         output_input.target_arch == |abstract_operation_program|::TARGET_ARCH_ALPHA -> {
             let at: u64 = $cursor;
             let pointer: u64 = locals.next_register;
-            let span: |literals|::Span = |literals|::Span { start: start as u16, length: bytes.length as u16 };
+            let span: |literals|::Span = |literals|::Span { start: start as u32, length: bytes.length as u32 };
             match {
                 at >= output_operations.length || pointer == 0 || pointer >= |abstract_operation_program|::MAX_ABSTRACT_VREGS || !|literals|::valid(@output_input.literals, span) ->
                     0,
@@ -5338,7 +5338,7 @@ public machine lower_byte_literal(
         place == 0 || place > homes_buf.length || !|sets|::contains (locals.layout.byte_views, place) -> rejected,
         !|body|::same_type(|body|::local_field_type(@locals.layout, place, 0), |body|::address_type()) || !|body|::same_type(|body|::local_field_type(@locals.layout, place, 1), |body|::unsigned_type(64)) ->
             rejected,
-        literal_start > literals.length || byte_length > literals.length - literal_start || byte_length > 65535u64 -> rejected,
+        literal_start > literals.length || byte_length > literals.length - literal_start || byte_length > 4294967295u64 -> rejected,
         _ -> {
             mutable cursor: u64 = dest;
             let base_pointer: u64 = literal_address(

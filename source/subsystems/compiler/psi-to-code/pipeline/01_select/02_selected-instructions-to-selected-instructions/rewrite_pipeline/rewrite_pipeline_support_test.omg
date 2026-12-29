@@ -555,7 +555,7 @@ public machine literal_address(
         opcode: |selected_ir|::SEL_OP_LITERAL_ADDRESS,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         destination_vreg: destination_register,
-        literal: |literals|::Span { start: literal_start, length: literal_length },
+        literal: |literals|::Span { start: literal_start as u32, length: literal_length as u32 },
         ..
     }
 }
