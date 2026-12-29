@@ -13,15 +13,206 @@ public trait PsiSemanticsStructuralProjectionsTests {
 }
 
 machine expect(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
         }
+    }
+}
+
+machine make_segment(
+    kind: u8,
+    first_value: u64,
+    second_value: u64
+) -> |static_path|::PathSegment {
+    |static_path|::PathSegment { kind: kind, a: first_value, b: second_value }
+}
+
+machine make_span(
+    start: u64,
+    length: u64
+) -> |static_path|::PathSpan {
+    |static_path|::PathSpan { start: start, len: length }
+}
+
+machine make_type_row(
+    type_id: u64,
+    shape: u8,
+    child_type: u64,
+    fields_length: u64,
+    cases_length: u64
+) -> |static_path|::StructuralTypeRow {
+    |static_path|::StructuralTypeRow {
+        type_id: type_id,
+        shape: shape,
+        child_type: child_type,
+        fields_len: fields_length,
+        cases_len: cases_length,
+        ..
+    }
+}
+
+machine make_array_type_row(
+    type_id: u64,
+    child_type: u64,
+    literal_length: u64
+) -> |static_path|::StructuralTypeRow {
+    |static_path|::StructuralTypeRow {
+        type_id: type_id,
+        shape: |static_path|::SP_SHAPE_FIXED_ARRAY,
+        child_type: child_type,
+        has_literal_len: true,
+        literal_len: literal_length,
+        ..
+    }
+}
+
+machine make_field_row(
+    field_id: u64,
+    identity: u32,
+    erased: bool8,
+    child_type: u64
+) -> |static_path|::StructuralFieldRow {
+    |static_path|::StructuralFieldRow {
+        field_id: field_id,
+        identity: identity,
+        erased: erased,
+        child_type: child_type,
+        ..
+    }
+}
+
+machine make_window_parameter(
+    place_id: u64,
+    access: |capabilities|::StructuralAccess,
+    multiplicity: |capabilities|::StructuralMultiplicity
+) -> |structural_window|::WindowParameter {
+    |structural_window|::WindowParameter { place: place_id, access: access, multiplicity: multiplicity }
+}
+
+machine make_contract_field(
+    field_id: u64,
+    is_erased: bool8,
+    field_type_kind: u8,
+    has_scalar_type: bool8,
+    scalar_type_id: u32,
+    structural_type_id: u64
+) -> |record_field_and_storage|::ContractFieldDeclaration {
+    |record_field_and_storage|::ContractFieldDeclaration {
+        field_id: field_id,
+        is_erased_relevance: is_erased,
+        field_type_kind: field_type_kind,
+        has_scalar_type: has_scalar_type,
+        scalar_type_id: scalar_type_id,
+        structural_type_id: structural_type_id
+    }
+}
+
+machine resolve_borrowed_field(
+    kind: u8,
+    scalar_tag: u32,
+    carrier_kind: u8,
+    capacity: u64,
+    atomic_supported: bool8
+) -> |place|::BorrowedStorageFieldResult {
+    |projections|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
+        kind: kind,
+        scalar_tag: scalar_tag,
+        carrier_kind: carrier_kind,
+        capacity: capacity,
+        atomic_supported: atomic_supported
+    })
+}
+
+machine selected_runtime_index(
+    selection: |static_path|::RuntimeIndex,
+    expected: u64
+) -> bool8 {
+    transition selection {
+        |static_path|::RuntimeIndex::Invalid -> false,
+        |static_path|::RuntimeIndex::Selected { value } -> value == expected
+    }
+}
+
+machine measured_goal_is_less_than(
+    goal: |place|::MeasuredIndexGoal,
+    expected_index: u64,
+    expected_length: u64,
+    expected_obligation: u64
+) -> bool8 {
+    transition goal {
+        |place|::MeasuredIndexGoal::InvalidPath -> false,
+        |place|::MeasuredIndexGoal::MissingSelector -> false,
+        |place|::MeasuredIndexGoal::MissingExtent -> false,
+        |place|::MeasuredIndexGoal::UnsupportedSelector -> false,
+        |place|::MeasuredIndexGoal::LessThan { obligation, index, length } ->
+            index == expected_index && length == expected_length && obligation == expected_obligation
+    }
+}
+
+machine bound_is_less_than(
+    bound: |static_path|::RuntimeIndexBound,
+    subject: u64,
+    selector: |integers|::OptIntegerType,
+    limit: u64
+) -> bool8 {
+    let outcome: bool8 = match bound {
+        |static_path|::RuntimeIndexBound::Invalid -> false,
+        |static_path|::RuntimeIndexBound::Truth -> false,
+        |static_path|::RuntimeIndexBound::Nonnegative { .. } -> false,
+        |static_path|::RuntimeIndexBound::LessThan { index, integer, extent } ->
+            index == subject && |integers|::int_type_eq(integer, selector.value) && extent == limit,
+        |static_path|::RuntimeIndexBound::Conjunction { .. } -> false
+    };
+    outcome
+}
+
+machine bound_is_nonnegative(
+    subject: u64,
+    selector: |integers|::OptIntegerType,
+    limit: u64
+) -> bool8 {
+    let bound: |static_path|::RuntimeIndexBound = |static_path|::runtime_index_bound(subject, selector, limit);
+    let outcome: bool8 = match bound {
+        |static_path|::RuntimeIndexBound::Invalid -> false,
+        |static_path|::RuntimeIndexBound::Truth -> false,
+        |static_path|::RuntimeIndexBound::Nonnegative { index, integer } -> index == subject && |integers|::int_type_eq(integer, selector.value),
+        |static_path|::RuntimeIndexBound::LessThan { .. } -> false,
+        |static_path|::RuntimeIndexBound::Conjunction { .. } -> false
+    };
+    outcome
+}
+
+machine bound_is_conjunction(
+    subject: u64,
+    selector: |integers|::OptIntegerType,
+    limit: u64
+) -> bool8 {
+    let bound: |static_path|::RuntimeIndexBound = |static_path|::runtime_index_bound(subject, selector, limit);
+    let outcome: bool8 = match bound {
+        |static_path|::RuntimeIndexBound::Invalid -> false,
+        |static_path|::RuntimeIndexBound::Truth -> false,
+        |static_path|::RuntimeIndexBound::Nonnegative { .. } -> false,
+        |static_path|::RuntimeIndexBound::LessThan { .. } -> false,
+        |static_path|::RuntimeIndexBound::Conjunction { index, integer, extent } ->
+            index == subject && |integers|::int_type_eq(integer, selector.value) && extent == limit
+    };
+    outcome
+}
+
+machine matches_suffix(
+    result_path: |record_field_and_storage|::RelativePath,
+    start: u64,
+    length: u64
+) -> bool8 {
+    transition result_path {
+        |record_field_and_storage|::RelativePath::Missing -> false,
+        |record_field_and_storage|::RelativePath::Matched { span } -> span.start == start && span.len == length
     }
 }
 
@@ -35,12 +226,12 @@ public machine runtime_index_selection_test()
     let negative: |static_path|::IntegerBits = |static_path|::IntegerBits { low: 0u64, high: maximum };
     let large: |static_path|::IntegerBits = |static_path|::IntegerBits { low: 9223372036854775808u64, high: 0u64 };
     let last: |static_path|::IntegerBits = |static_path|::IntegerBits { low: maximum, high: 0u64 };
-    expect(invalid_index(|static_path|::runtime_index_selects(negative, maximum)));
-    expect(invalid_index(|static_path|::runtime_index_selects(zero, 0u64)));
-    expect(selected_index(|static_path|::runtime_index_selects(zero, 1u64), 0u64));
-    expect(invalid_index(|static_path|::runtime_index_selects(wide, 1u64)));
-    expect(selected_index(|static_path|::runtime_index_selects(large, maximum), large.low));
-    expect(invalid_index(|static_path|::runtime_index_selects(last, maximum)));
+    expect(|static_path|::runtime_index_selects(negative, maximum) in |static_path|::RuntimeIndex::Invalid);
+    expect(|static_path|::runtime_index_selects(zero, 0u64) in |static_path|::RuntimeIndex::Invalid);
+    expect(selected_runtime_index(|static_path|::runtime_index_selects(zero, 1u64), 0u64));
+    expect(|static_path|::runtime_index_selects(wide, 1u64) in |static_path|::RuntimeIndex::Invalid);
+    expect(selected_runtime_index(|static_path|::runtime_index_selects(large, maximum), large.low));
+    expect(|static_path|::runtime_index_selects(last, maximum) in |static_path|::RuntimeIndex::Invalid);
 
     let index: u64 = 4294967303u64;
     let constant: |static_path|::ScalarProducer = |static_path|::ScalarProducer::IntegerConstant { result_id: index, value: last };
@@ -53,33 +244,14 @@ public machine runtime_index_selection_test()
         |static_path|::ScalarProducer::IntegerConstant { result_id: index, value: wide },
         |static_path|::ScalarProducer::IntegerConstant { result_id: 0u64, value: zero }
     ];
-    expect(selected_index(|static_path|::constant_runtime_index(@producers[..2u64], index), maximum));
-    expect(selected_index(|static_path|::constant_runtime_index(@producers[..], 7u64), 0u64));
-    expect(invalid_index(|static_path|::constant_runtime_index(@producers[..1u64], index)));
-    expect(invalid_index(|static_path|::constant_runtime_index(@producers[..3u64], index)));
-    expect(invalid_index(|static_path|::constant_runtime_index(@producers[2u64..4u64], index)));
-    expect(invalid_index(|static_path|::constant_runtime_index(@producers[3u64..4u64], index)));
-    expect(invalid_index(|static_path|::constant_runtime_index(@producers[4u64..], index)));
-    expect(invalid_index(|static_path|::constant_runtime_index(@producers[..], 0u64)));
-
-    machine invalid_index(
-        result: |static_path|::RuntimeIndex
-    ) -> bool8 {
-        transition result {
-            |static_path|::RuntimeIndex::Invalid -> true,
-            _ -> false
-        }
-    }
-
-    machine selected_index(
-        result: |static_path|::RuntimeIndex,
-        expected: u64
-    ) -> bool8 {
-        transition result {
-            |static_path|::RuntimeIndex::Selected { value } -> value == expected,
-            _ -> false
-        }
-    }
+    expect(selected_runtime_index(|static_path|::constant_runtime_index(@producers[..2u64], index), maximum));
+    expect(selected_runtime_index(|static_path|::constant_runtime_index(@producers[..], 7u64), 0u64));
+    expect(|static_path|::constant_runtime_index(@producers[..1u64], index) in |static_path|::RuntimeIndex::Invalid);
+    expect(|static_path|::constant_runtime_index(@producers[..3u64], index) in |static_path|::RuntimeIndex::Invalid);
+    expect(|static_path|::constant_runtime_index(@producers[2u64..4u64], index) in |static_path|::RuntimeIndex::Invalid);
+    expect(|static_path|::constant_runtime_index(@producers[3u64..4u64], index) in |static_path|::RuntimeIndex::Invalid);
+    expect(|static_path|::constant_runtime_index(@producers[4u64..], index) in |static_path|::RuntimeIndex::Invalid);
+    expect(|static_path|::constant_runtime_index(@producers[..], 0u64) in |static_path|::RuntimeIndex::Invalid);
 }
 
 public machine measured_root_length_cannot_cross_an_operation()
@@ -87,9 +259,9 @@ public machine measured_root_length_cannot_cross_an_operation()
     crashes? Trap
 {
     let count: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_UNSIGNED, 64);
-    let path: [|static_path|::PathSegment; 1] = [|static_path|::PathSegment { kind: |static_path|::SP_SEG_RUNTIME_INDEX, a: 4, b: 10 }];
-    let selected: |static_path|::PathSpan = |static_path|::PathSpan { start: 0, len: 1 };
-    let length: |place|::LengthOperation = |place|::LengthOperation {
+    let path: [|static_path|::PathSegment; 1] = [make_segment(|static_path|::SP_SEG_RUNTIME_INDEX, 4, 10)];
+    let selected: |static_path|::PathSpan = make_span(0, 1);
+    let length_operation: |place|::LengthOperation = |place|::LengthOperation {
         operand: |place|::LengthOperand::View { access: |capabilities|::StructuralAccess::SharedBorrow },
         place: 2,
         result: 5,
@@ -97,15 +269,10 @@ public machine measured_root_length_cannot_cross_an_operation()
         ..
     };
     let operations: [|place|::LengthOperation; 2] = [
-        length,
+        length_operation,
         |place|::LengthOperation { operand: |place|::LengthOperand::Other, .. }
     ];
-    expect(
-        match |place|::measured_index_goal(@operations[..1], @path[..], 2, selected, 0, count) {
-            |place|::MeasuredIndexGoal::LessThan { index, length as measured, obligation } -> index == 4 && measured == 5 && obligation == 10,
-            _ -> false
-        }
-    );
+    expect(measured_goal_is_less_than(|place|::measured_index_goal(@operations[..1], @path[..], 2, selected, 0, count), 4, 5, 10));
     expect(|place|::measured_index_goal(@operations[..], @path[..], 2, selected, 0, count) in |place|::MeasuredIndexGoal::MissingExtent);
     expect(|place|::measured_index_goal(@operations[..0], @path[..], 2, selected, 0, count) in |place|::MeasuredIndexGoal::MissingExtent);
 }
@@ -122,15 +289,15 @@ public machine measured_index_tracks_the_selected_view()
     let value: u64 = 4294967302;
     let index: u64 = 4294967303;
     let segments: [|static_path|::PathSegment; 6] = [
-        |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 12, .. },
-        |static_path|::PathSegment { kind: |static_path|::SP_SEG_RUNTIME_INDEX, a: 5, b: 21 },
-        |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 12, .. },
-        |static_path|::PathSegment { kind: |static_path|::SP_SEG_RUNTIME_INDEX, a: 5, b: 31 },
-        |static_path|::PathSegment { kind: |static_path|::SP_SEG_RUNTIME_INDEX, a: index, b: 32 },
-        |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 13, .. }
+        make_segment(|static_path|::SP_SEG_FIELD, 12, 0),
+        make_segment(|static_path|::SP_SEG_RUNTIME_INDEX, 5, 21),
+        make_segment(|static_path|::SP_SEG_FIELD, 12, 0),
+        make_segment(|static_path|::SP_SEG_RUNTIME_INDEX, 5, 31),
+        make_segment(|static_path|::SP_SEG_RUNTIME_INDEX, index, 32),
+        make_segment(|static_path|::SP_SEG_FIELD, 13, 0)
     ];
-    let selected: |static_path|::PathSpan = |static_path|::PathSpan { start: 2, len: 3 };
-    let source: |static_path|::PathSpan = |static_path|::PathSpan { start: 0, len: 2 };
+    let selected: |static_path|::PathSpan = make_span(2, 3);
+    let source: |static_path|::PathSpan = make_span(0, 2);
     let first: |place|::LengthOperation = |place|::LengthOperation {
         operand: shared,
         place: root,
@@ -142,12 +309,7 @@ public machine measured_index_tracks_the_selected_view()
     // A second length on a different root can intervene. Obligation IDs
     // on the same earlier selector differ between the two operations.
     operations[1].place = 5;
-    expect(
-        match |place|::measured_index_goal(@operations[..], @segments[..], root, selected, 0, count) {
-            |place|::MeasuredIndexGoal::LessThan { index as selector, length, obligation } -> selector == index && length == value && obligation == 32,
-            _ -> false
-        }
-    );
+    expect(measured_goal_is_less_than(|place|::measured_index_goal(@operations[..], @segments[..], root, selected, 0, count), index, value, 32));
     expect(|place|::measured_index_goal(@operations[..], @segments[..], root, selected, 0, wrong) in |place|::MeasuredIndexGoal::UnsupportedSelector);
     expect(|place|::measured_index_goal(@operations[..], @segments[..], root, selected, 0, |integers|::int_type_address(64)) in |place|::MeasuredIndexGoal::UnsupportedSelector);
     expect(|place|::measured_index_goal(@operations[..], @segments[..], root, selected, 0, zero_value::<|integers|::OptIntegerType>()) in |place|::MeasuredIndexGoal::MissingSelector);
@@ -165,8 +327,8 @@ public machine measured_index_tracks_the_selected_view()
     operations[0].operand = other;
     expect(|place|::preceding_collection_length(@operations[..], @segments[..], root, source, 0) == 0);
     operations[0] = first;
-    operations[0].path = |static_path|::PathSpan { start: 5, len: 1 };
-    expect(|place|::preceding_collection_length(@operations[..], @segments[..], root, |static_path|::PathSpan { start: 2, len: 1 }, 0) == 0);
+    operations[0].path = make_span(5, 1);
+    expect(|place|::preceding_collection_length(@operations[..], @segments[..], root, make_span(2, 1), 0) == 0);
 }
 
 public machine byte_field_length_requires_the_exact_prefix_and_leaf()
@@ -175,21 +337,16 @@ public machine byte_field_length_requires_the_exact_prefix_and_leaf()
 {
     let count: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_UNSIGNED, 64);
     let field: u64 = 4294967300;
-    let source: |static_path|::PathSpan = |static_path|::PathSpan { start: 0, len: 1 };
-    let selected: |static_path|::PathSpan = |static_path|::PathSpan { start: 1, len: 3 };
+    let source: |static_path|::PathSpan = make_span(0, 1);
+    let selected: |static_path|::PathSpan = make_span(1, 3);
     mutable segments: [|static_path|::PathSegment; 4] = [
-        |static_path|::PathSegment { kind: |static_path|::SP_SEG_RUNTIME_INDEX, a: 6, b: 4 },
-        |static_path|::PathSegment { kind: |static_path|::SP_SEG_RUNTIME_INDEX, a: 6, b: 5 },
-        |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 99, .. },
-        |static_path|::PathSegment { kind: |static_path|::SP_SEG_RUNTIME_INDEX, a: 8, b: 7 }
+        make_segment(|static_path|::SP_SEG_RUNTIME_INDEX, 6, 4),
+        make_segment(|static_path|::SP_SEG_RUNTIME_INDEX, 6, 5),
+        make_segment(|static_path|::SP_SEG_FIELD, 99, 0),
+        make_segment(|static_path|::SP_SEG_RUNTIME_INDEX, 8, 7)
     ];
     let operations: [|place|::LengthOperation; 1] = [|place|::LengthOperation { operand: |place|::LengthOperand::ByteField { field: field }, place: 1, path: source, result: 12, result_type: count }];
-    expect(
-        match |place|::measured_index_goal(@operations[..], @segments[..], 1, selected, field, count) {
-            |place|::MeasuredIndexGoal::LessThan { index, length, obligation } -> index == 8 && length == 12 && obligation == 7,
-            _ -> false
-        }
-    );
+    expect(measured_goal_is_less_than(|place|::measured_index_goal(@operations[..], @segments[..], 1, selected, field, count), 8, 12, 7));
     expect(|place|::measured_index_goal(@operations[..], @segments[..], 1, selected, 99, count) in |place|::MeasuredIndexGoal::MissingExtent);
     segments[1].a = 7;
     expect(|place|::measured_index_goal(@operations[..], @segments[..], 1, selected, field, count) in |place|::MeasuredIndexGoal::MissingExtent);
@@ -224,84 +381,32 @@ public machine runtime_index_bounds_test()
 {
     let subject: u64 = 4294967303u64;
     let maximum: u64 = 18446744073709551615u64;
-    let byte: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_UNSIGNED, 8u16);
-    let bit: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_SIGNED, 1u16);
-    let word: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_SIGNED, 64u16);
-    let wide: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_SIGNED, 65u16);
-    let unbounded: |integers|::OptIntegerType = present(|integers|::int_type_unbounded(|carrier|::SIGN_SIGNED));
-    let upper: |static_path|::RuntimeIndexBound = |static_path|::runtime_index_bound(subject, byte, 255u64);
-    expect(
-        match upper {
-            |static_path|::RuntimeIndexBound::LessThan { index, integer, extent } ->
-                index == subject && |integers|::int_type_eq(integer, byte.value) && extent == 255u64,
-            _ -> false
-        }
-    );
-    expect(truth(|static_path|::runtime_index_bound(subject, byte, 256u64)));
-    expect(both(subject, bit, 0u64));
-    expect(nonnegative(subject, bit, 1u64));
-    expect(nonnegative(subject, word, 9223372036854775808u64));
-    expect(both(subject, wide, maximum));
-    expect(both(subject, unbounded, maximum));
+    let byte_type: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_UNSIGNED, 8u16);
+    let bit_type: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_SIGNED, 1u16);
+    let word_type: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_SIGNED, 64u16);
+    let wide_type: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_SIGNED, 65u16);
+    let unbounded_type: |integers|::OptIntegerType = present_integer_type(|integers|::int_type_unbounded(|carrier|::SIGN_SIGNED));
+    expect(bound_is_less_than(|static_path|::runtime_index_bound(subject, byte_type, 255u64), subject, byte_type, 255u64));
+    expect(|static_path|::runtime_index_bound(subject, byte_type, 256u64) in |static_path|::RuntimeIndexBound::Truth);
+    expect(bound_is_conjunction(subject, bit_type, 0u64));
+    expect(bound_is_nonnegative(subject, bit_type, 1u64));
+    expect(bound_is_nonnegative(subject, word_type, 9223372036854775808u64));
+    expect(bound_is_conjunction(subject, wide_type, maximum));
+    expect(bound_is_conjunction(subject, unbounded_type, maximum));
 
     let width: |integers|::WidthParameter = |integers|::WidthParameter { owner: 1u64, value: subject };
-    let unsigned: |integers|::OptIntegerType = present(|integers|::int_type_parameterized(|carrier|::SIGN_UNSIGNED, width));
-    let signed: |integers|::OptIntegerType = present(|integers|::int_type_parameterized(|carrier|::SIGN_SIGNED, width));
-    expect(truth(|static_path|::runtime_index_bound(subject, unsigned, 8u64)));
-    expect(invalid(|static_path|::runtime_index_bound(subject, signed, 8u64)));
-    expect(invalid(|static_path|::runtime_index_bound(subject, |integers|::int_type_address(64u16), 8u64)));
-    expect(invalid(|static_path|::runtime_index_bound(subject, zero_value::<|integers|::OptIntegerType>(), 8u64)));
-    expect(invalid(|static_path|::runtime_index_bound(0u64, byte, 8u64)));
+    let unsigned_param: |integers|::OptIntegerType = present_integer_type(|integers|::int_type_parameterized(|carrier|::SIGN_UNSIGNED, width));
+    let signed_param: |integers|::OptIntegerType = present_integer_type(|integers|::int_type_parameterized(|carrier|::SIGN_SIGNED, width));
+    expect(|static_path|::runtime_index_bound(subject, unsigned_param, 8u64) in |static_path|::RuntimeIndexBound::Truth);
+    expect(|static_path|::runtime_index_bound(subject, signed_param, 8u64) in |static_path|::RuntimeIndexBound::Invalid);
+    expect(|static_path|::runtime_index_bound(subject, |integers|::int_type_address(64u16), 8u64) in |static_path|::RuntimeIndexBound::Invalid);
+    expect(|static_path|::runtime_index_bound(subject, zero_value::<|integers|::OptIntegerType>(), 8u64) in |static_path|::RuntimeIndexBound::Invalid);
+    expect(|static_path|::runtime_index_bound(0u64, byte_type, 8u64) in |static_path|::RuntimeIndexBound::Invalid);
 
-    machine present(
+    machine present_integer_type(
         integer: |integers|::IntegerType
     ) -> |integers|::OptIntegerType {
         |integers|::OptIntegerType { some: true, value: integer }
-    }
-
-    machine invalid(
-        bound: |static_path|::RuntimeIndexBound
-    ) -> bool8 {
-        transition bound {
-            |static_path|::RuntimeIndexBound::Invalid -> true,
-            _ -> false
-        }
-    }
-
-    machine truth(
-        bound: |static_path|::RuntimeIndexBound
-    ) -> bool8 {
-        transition bound {
-            |static_path|::RuntimeIndexBound::Truth -> true,
-            _ -> false
-        }
-    }
-
-    machine nonnegative(
-        subject: u64,
-        selector: |integers|::OptIntegerType,
-        limit: u64
-    ) -> bool8 {
-        let bound: |static_path|::RuntimeIndexBound = |static_path|::runtime_index_bound(subject, selector, limit);
-        let outcome: bool8 = match bound {
-            |static_path|::RuntimeIndexBound::Nonnegative { index, integer } -> index == subject && |integers|::int_type_eq(integer, selector.value),
-            _ -> false
-        };
-        outcome
-    }
-
-    machine both(
-        subject: u64,
-        selector: |integers|::OptIntegerType,
-        limit: u64
-    ) -> bool8 {
-        let bound: |static_path|::RuntimeIndexBound = |static_path|::runtime_index_bound(subject, selector, limit);
-        let outcome: bool8 = match bound {
-            |static_path|::RuntimeIndexBound::Conjunction { index, integer, extent } ->
-                index == subject && |integers|::int_type_eq(integer, selector.value) && extent == limit,
-            _ -> false
-        };
-        outcome
     }
 }
 
@@ -309,69 +414,72 @@ public machine structural_path_overlap_and_disjoint_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
-    mutable segs: [|static_path|::PathSegment; 8];
-    // [0..2]: Field(1), FixedRange(2..5)
-    segs[0u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
-    segs[1u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIXED_RANGE, a: 2u64, b: 5u64 };
-    // [2..4]: Field(1), FixedIndex(4) -> overlaps [2..5)
-    segs[2u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
-    segs[3u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIXED_INDEX, a: 4u64, b: 0u64 };
-    // [4..6]: Field(1), FixedIndex(5) -> disjoint from [2..5)
-    segs[4u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
-    segs[5u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIXED_INDEX, a: 5u64, b: 0u64 };
-    // [6..7]: RuntimeIndex(idx=9, obl=1), RuntimeIndex(idx=9, obl=77)
-    segs[6u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_RUNTIME_INDEX, a: 9u64, b: 1u64 };
-    segs[7u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_RUNTIME_INDEX, a: 9u64, b: 77u64 };
+    let segments: [|static_path|::PathSegment; 8] = [
+        // [0..2]: Field(1), FixedRange(2..5)
+        make_segment(|static_path|::SP_SEG_FIELD, 1u64, 0u64),
+        make_segment(|static_path|::SP_SEG_FIXED_RANGE, 2u64, 5u64),
+        // [2..4]: Field(1), FixedIndex(4) -> overlaps [2..5)
+        make_segment(|static_path|::SP_SEG_FIELD, 1u64, 0u64),
+        make_segment(|static_path|::SP_SEG_FIXED_INDEX, 4u64, 0u64),
+        // [4..6]: Field(1), FixedIndex(5) -> disjoint from [2..5)
+        make_segment(|static_path|::SP_SEG_FIELD, 1u64, 0u64),
+        make_segment(|static_path|::SP_SEG_FIXED_INDEX, 5u64, 0u64),
+        // [6..7]: RuntimeIndex(idx=9, obl=1), RuntimeIndex(idx=9, obl=77)
+        make_segment(|static_path|::SP_SEG_RUNTIME_INDEX, 9u64, 1u64),
+        make_segment(|static_path|::SP_SEG_RUNTIME_INDEX, 9u64, 77u64)
+    ];
 
-    let range_span: |static_path|::PathSpan = |static_path|::PathSpan { start: 0u64, len: 2u64 };
-    let idx4_span: |static_path|::PathSpan = |static_path|::PathSpan { start: 2u64, len: 2u64 };
-    let idx5_span: |static_path|::PathSpan = |static_path|::PathSpan { start: 4u64, len: 2u64 };
-    let rt_a: |static_path|::PathSpan = |static_path|::PathSpan { start: 6u64, len: 1u64 };
-    let rt_b: |static_path|::PathSpan = |static_path|::PathSpan { start: 7u64, len: 1u64 };
+    let range_span: |static_path|::PathSpan = make_span(0u64, 2u64);
+    let index_four_span: |static_path|::PathSpan = make_span(2u64, 2u64);
+    let index_five_span: |static_path|::PathSpan = make_span(4u64, 2u64);
+    let runtime_first: |static_path|::PathSpan = make_span(6u64, 1u64);
+    let runtime_second: |static_path|::PathSpan = make_span(7u64, 1u64);
 
-    expect(|static_path|::structural_paths_may_overlap(@segs[..], range_span, idx4_span));
-    expect(!|static_path|::structural_paths_may_overlap(@segs[..], range_span, idx5_span));
-    expect(|static_path|::structural_paths_select_same_location(@segs[..], rt_a, rt_b));
+    expect(|static_path|::structural_paths_may_overlap(@segments[..], range_span, index_four_span));
+    expect(!|static_path|::structural_paths_may_overlap(@segments[..], range_span, index_five_span));
+    expect(|static_path|::structural_paths_select_same_location(@segments[..], runtime_first, runtime_second));
 
-    mutable projected: [|static_path|::PathSpan; 1];
-    projected[0u64] = range_span;
+    let projected: [|static_path|::PathSpan; 1] = [range_span];
 
     // Disjoint when no whole memberships and projected range [2..5) misses index 5.
-    expect(|static_path|::structural_memberships_disjoint_from_write(false, @segs[..], @projected[..], 1u64, idx5_span));
-    expect(!|static_path|::structural_memberships_disjoint_from_write(false, @segs[..], @projected[..], 1u64, idx4_span));
-    expect(!|static_path|::structural_memberships_disjoint_from_write(true, @segs[..], @projected[..], 1u64, idx5_span));
+    expect(|static_path|::structural_memberships_disjoint_from_write(false, @segments[..], @projected[..], 1u64, index_five_span));
+    expect(!|static_path|::structural_memberships_disjoint_from_write(false, @segments[..], @projected[..], 1u64, index_four_span));
+    expect(!|static_path|::structural_memberships_disjoint_from_write(true, @segments[..], @projected[..], 1u64, index_five_span));
 }
 
 public machine projected_overlap_preserves_prefix_decisions_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
-    let first: |static_path|::PathSegment = |static_path|::PathSegment { kind: |static_path|::SP_SEG_CASE, a: 1u64, b: 0u64 };
-    let range: |static_path|::PathSegment = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIXED_RANGE, a: 2u64, b: 5u64 };
-    let inside: |static_path|::PathSegment = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIXED_INDEX, a: 4u64, b: 0u64 };
-    let outside: |static_path|::PathSegment = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIXED_INDEX, a: 5u64, b: 0u64 };
-    mutable segs: [|static_path|::PathSegment; 5] = [first, range, first, inside, outside];
-    let left: |static_path|::PathSpan = |static_path|::PathSpan { start: 0u64, len: 2u64 };
-    let base: |static_path|::PathSpan = |static_path|::PathSpan { start: 2u64, len: 1u64 };
-    let hit: |static_path|::PathSpan = |static_path|::PathSpan { start: 3u64, len: 1u64 };
-    let miss: |static_path|::PathSpan = |static_path|::PathSpan { start: 4u64, len: 1u64 };
-    let empty: |static_path|::PathSpan = |static_path|::PathSpan { start: 0u64, len: 0u64 };
-    let invalid: |static_path|::PathSpan = |static_path|::PathSpan { start: 5u64, len: 1u64 };
-    let overflow: |static_path|::PathSpan = |static_path|::PathSpan { start: 18446744073709551615u64, len: 2u64 };
-    expect(|static_path|::structural_path_may_overlap_projection(@segs[..], overflow, base, miss));
-    expect(|static_path|::structural_path_may_overlap_projection(@segs[..], left, invalid, miss));
-    expect(|static_path|::structural_path_may_overlap_projection(@segs[..], left, base, hit));
-    expect(!|static_path|::structural_path_may_overlap_projection(@segs[..], left, base, miss));
-    expect(|static_path|::structural_path_may_overlap_projection(@segs[..], left, base, empty));
-    expect(!|static_path|::structural_path_may_overlap_projection(@segs[..], left, empty, miss));
-    expect(|static_path|::structural_path_may_overlap_projection(@segs[..], left, base, invalid));
-    expect(|static_path|::structural_path_may_overlap_projection(@segs[..], base, base, miss));
-    segs[2u64].a = 2u64;
-    expect(|static_path|::structural_path_may_overlap_projection(@segs[..], left, base, miss));
-    segs[2u64].kind = |static_path|::SP_SEG_REP_VIEW;
-    expect(|static_path|::structural_path_may_overlap_projection(@segs[..], left, base, miss));
-    segs[2u64].kind = |static_path|::SP_SEG_REFERENT;
-    expect(!|static_path|::structural_path_may_overlap_projection(@segs[..], left, base, hit));
+    let first: |static_path|::PathSegment = make_segment(|static_path|::SP_SEG_CASE, 1u64, 0u64);
+    mutable segments: [|static_path|::PathSegment; 5] = [
+        first,
+        make_segment(|static_path|::SP_SEG_FIXED_RANGE, 2u64, 5u64),
+        first,
+        make_segment(|static_path|::SP_SEG_FIXED_INDEX, 4u64, 0u64),
+        make_segment(|static_path|::SP_SEG_FIXED_INDEX, 5u64, 0u64)
+    ];
+    let left: |static_path|::PathSpan = make_span(0u64, 2u64);
+    let base: |static_path|::PathSpan = make_span(2u64, 1u64);
+    let hit: |static_path|::PathSpan = make_span(3u64, 1u64);
+    let miss: |static_path|::PathSpan = make_span(4u64, 1u64);
+    let empty: |static_path|::PathSpan = make_span(0u64, 0u64);
+    let invalid: |static_path|::PathSpan = make_span(5u64, 1u64);
+    let overflow: |static_path|::PathSpan = make_span(18446744073709551615u64, 2u64);
+    expect(|static_path|::structural_path_may_overlap_projection(@segments[..], overflow, base, miss));
+    expect(|static_path|::structural_path_may_overlap_projection(@segments[..], left, invalid, miss));
+    expect(|static_path|::structural_path_may_overlap_projection(@segments[..], left, base, hit));
+    expect(!|static_path|::structural_path_may_overlap_projection(@segments[..], left, base, miss));
+    expect(|static_path|::structural_path_may_overlap_projection(@segments[..], left, base, empty));
+    expect(!|static_path|::structural_path_may_overlap_projection(@segments[..], left, empty, miss));
+    expect(|static_path|::structural_path_may_overlap_projection(@segments[..], left, base, invalid));
+    expect(|static_path|::structural_path_may_overlap_projection(@segments[..], base, base, miss));
+    segments[2u64].a = 2u64;
+    expect(|static_path|::structural_path_may_overlap_projection(@segments[..], left, base, miss));
+    segments[2u64].kind = |static_path|::SP_SEG_REP_VIEW;
+    expect(|static_path|::structural_path_may_overlap_projection(@segments[..], left, base, miss));
+    segments[2u64].kind = |static_path|::SP_SEG_REFERENT;
+    expect(!|static_path|::structural_path_may_overlap_projection(@segments[..], left, base, hit));
 }
 
 public machine canonical_projection_and_qualification_carrier_test()
@@ -381,54 +489,26 @@ public machine canonical_projection_and_qualification_carrier_test()
     // 1: Sum with Case(10) -> Field(100) -> 2
     // 2: FixedArray[4] of 3
     // 3: Reference -> 4 (Leaf)
-    mutable types: [|static_path|::StructuralTypeRow; 4];
-    types[0u64] = |static_path|::StructuralTypeRow {
-        type_id: 1u64,
-        shape: |static_path|::SP_SHAPE_SUM,
-        cases_len: 1u64,
-        ..
-    };
-    types[1u64] = |static_path|::StructuralTypeRow {
-        type_id: 2u64,
-        shape: |static_path|::SP_SHAPE_FIXED_ARRAY,
-        child_type: 3u64,
-        has_literal_len: true,
-        literal_len: 4u64,
-        ..
-    };
-    types[2u64] = |static_path|::StructuralTypeRow {
-        type_id: 3u64,
-        shape: |static_path|::SP_SHAPE_REFERENCE,
-        child_type: 4u64,
-        ..
-    };
-    types[3u64] = |static_path|::StructuralTypeRow { type_id: 4u64, shape: |static_path|::SP_SHAPE_LEAF, .. };
-
-    mutable fields: [|static_path|::StructuralFieldRow; 2];
-    fields[0u64] = |static_path|::StructuralFieldRow {
-        field_id: 100u64,
-        identity: 100u32,
-        erased: false,
-        child_type: 2u64,
-        ..
-    };
-    fields[1u64] = |static_path|::StructuralFieldRow {
-        field_id: 101u64,
-        identity: 101u32,
-        erased: true,
-        child_type: 2u64,
-        ..
-    };
-
+    mutable types: [|static_path|::StructuralTypeRow; 4] = [
+        make_type_row(1u64, |static_path|::SP_SHAPE_SUM, 0u64, 0u64, 1u64),
+        make_array_type_row(2u64, 3u64, 4u64),
+        make_type_row(3u64, |static_path|::SP_SHAPE_REFERENCE, 4u64, 0u64, 0u64),
+        make_type_row(4u64, |static_path|::SP_SHAPE_LEAF, 0u64, 0u64, 0u64)
+    ];
+    mutable fields: [|static_path|::StructuralFieldRow; 2] = [
+        make_field_row(100u64, 100u32, false, 2u64),
+        make_field_row(101u64, 101u32, true, 2u64)
+    ];
     mutable cases: [|static_path|::StructuralCaseRow; 2];
     cases[0u64] = |static_path|::StructuralCaseRow { case_id: 10u64, fields_start: 0u64, fields_len: 2u64 };
     cases[1u64] = cases[0u64];
 
-    mutable path: [|static_path|::PathSegment; 4];
-    path[0u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_CASE, a: 10u64, b: 0u64 };
-    path[1u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 100u64, b: 0u64 };
-    path[2u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_ALL_ELEMENTS, a: 0u64, b: 0u64 };
-    path[3u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_REFERENT, a: 0u64, b: 0u64 };
+    mutable path: [|static_path|::PathSegment; 4] = [
+        make_segment(|static_path|::SP_SEG_CASE, 10u64, 0u64),
+        make_segment(|static_path|::SP_SEG_FIELD, 100u64, 0u64),
+        make_segment(|static_path|::SP_SEG_ALL_ELEMENTS, 0u64, 0u64),
+        make_segment(|static_path|::SP_SEG_REFERENT, 0u64, 0u64)
+    ];
 
     expect(|static_path|::qualification_case_owner(@types[..], @fields[..], @cases[..], 1, @path[..0], 10) == 1);
     expect(|static_path|::qualification_case_owner(@types[..], @fields[..], @cases[..], 1, @path[..0], 11) == 0);
@@ -436,7 +516,7 @@ public machine canonical_projection_and_qualification_carrier_test()
     // Case(10) -> Field(100) -> AllElements -> Referent reaches Leaf (4).
     expect(|static_path|::qualification_path_carrier(@types[..], @fields[..], @cases[..], 1u64, @path[..]) == 4u64);
     expect(|static_path|::canonical_structural_path_tip(@types[..], @fields[..], @cases[..], 1u64, @path[..]) == 0u64);
-    path[2u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIXED_INDEX, a: 3u64, b: 0u64 };
+    path[2u64] = make_segment(|static_path|::SP_SEG_FIXED_INDEX, 3u64, 0u64);
     expect(|static_path|::canonical_structural_path_tip(@types[..], @fields[..], @cases[..], 1u64, @path[..]) == 4u64);
 
     // The same case ID is ambiguous only when both rows belong to this type.
@@ -463,12 +543,12 @@ public machine canonical_projection_and_qualification_carrier_test()
     expect(|static_path|::canonical_structural_path_tip(@types[..], @fields[..], @cases[..], 1u64, @path[..1u64]) == 0u64);
 
     // Erased field is rejected.
-    path[1u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 101u64, b: 0u64 };
+    path[1u64] = make_segment(|static_path|::SP_SEG_FIELD, 101u64, 0u64);
     expect(|static_path|::canonical_structural_path_tip(@types[..], @fields[..], @cases[..], 1u64, @path[..2u64]) == 0u64);
 
     // Out-of-bounds FixedIndex(4) on FixedArray[4] rejected.
-    path[1u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 100u64, b: 0u64 };
-    path[2u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIXED_INDEX, a: 4u64, b: 0u64 };
+    path[1u64] = make_segment(|static_path|::SP_SEG_FIELD, 100u64, 0u64);
+    path[2u64] = make_segment(|static_path|::SP_SEG_FIXED_INDEX, 4u64, 0u64);
     expect(|static_path|::canonical_structural_path_tip(@types[..], @fields[..], @cases[..], 1u64, @path[..3u64]) == 0u64);
 }
 
@@ -477,33 +557,16 @@ public machine projection_requires_unique_nonzero_types_test()
     crashes? Trap
 {
     mutable types: [|static_path|::StructuralTypeRow; 4];
-    types[0u64] = |static_path|::StructuralTypeRow {
-        type_id: 7u64,
-        shape: |static_path|::SP_SHAPE_RECORD,
-        fields_len: 1u64,
-        ..
-    };
-    types[1u64] = |static_path|::StructuralTypeRow { type_id: 9u64, shape: |static_path|::SP_SHAPE_LEAF, .. };
+    types[0u64] = make_type_row(7u64, |static_path|::SP_SHAPE_RECORD, 0u64, 1u64, 0u64);
+    types[1u64] = make_type_row(9u64, |static_path|::SP_SHAPE_LEAF, 0u64, 0u64, 0u64);
     types[2u64] = types[1u64];
     types[3u64] = types[0u64];
     let fields: [|static_path|::StructuralFieldRow; 2] = [
-        |static_path|::StructuralFieldRow {
-            field_id: 3u64,
-            identity: 3u32,
-            erased: false,
-            child_type: 9u64,
-            ..
-        },
-        |static_path|::StructuralFieldRow {
-            field_id: 3u64,
-            identity: 3u32,
-            erased: false,
-            child_type: 7u64,
-            ..
-        }
+        make_field_row(3u64, 3u32, false, 9u64),
+        make_field_row(3u64, 3u32, false, 7u64)
     ];
     let cases: [|static_path|::StructuralCaseRow; 1] = [|static_path|::StructuralCaseRow { case_id: 1u64, fields_start: 0u64, fields_len: 1u64 }];
-    let path: [|static_path|::PathSegment; 1] = [|static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 3u64, b: 0u64 }];
+    let path: [|static_path|::PathSegment; 1] = [make_segment(|static_path|::SP_SEG_FIELD, 3u64, 0u64)];
     expect(|static_path|::canonical_structural_path_tip(@types[..2u64], @fields[..], @cases[..0u64], 7u64, @path[..]) == 2u64);
     expect(|static_path|::canonical_structural_path_tip(@types[..3u64], @fields[..], @cases[..0u64], 7u64, @path[..1u64]) == 0u64);
     expect(|static_path|::canonical_structural_path_tip(@types[..], @fields[..], @cases[..0u64], 7u64, @path[..0u64]) == 0u64);
@@ -523,37 +586,24 @@ public machine projection_keeps_full_width_ids_and_runtime_field_indexes_test()
     let variant: u64 = 4294967306u64;
     let member: u64 = 4294967396u64;
     mutable types: [|static_path|::StructuralTypeRow; 4] = [
-        |static_path|::StructuralTypeRow { type_id: 1u64, shape: |static_path|::SP_SHAPE_LEAF, .. },
-        |static_path|::StructuralTypeRow {
-            type_id: 2u64,
-            shape: |static_path|::SP_SHAPE_FIXED_ARRAY,
-            child_type: leaf,
-            has_literal_len: true,
-            literal_len: 4u64,
-            ..
-        },
-        |static_path|::StructuralTypeRow {
-            type_id: root,
-            shape: |static_path|::SP_SHAPE_MIXED,
-            fields_len: 1u64,
-            cases_len: 2u64,
-            ..
-        },
-        |static_path|::StructuralTypeRow { type_id: leaf, shape: |static_path|::SP_SHAPE_LEAF, .. }
+        make_type_row(1u64, |static_path|::SP_SHAPE_LEAF, 0u64, 0u64, 0u64),
+        make_array_type_row(2u64, leaf, 4u64),
+        make_type_row(root, |static_path|::SP_SHAPE_MIXED, 0u64, 1u64, 2u64),
+        make_type_row(leaf, |static_path|::SP_SHAPE_LEAF, 0u64, 0u64, 0u64)
     ];
     mutable fields: [|static_path|::StructuralFieldRow; 3] = [
-        |static_path|::StructuralFieldRow { field_id: 100u64, identity: 100u32, child_type: 1u64, .. },
-        |static_path|::StructuralFieldRow { field_id: 100u64, identity: 100u32, child_type: 1u64, .. },
-        |static_path|::StructuralFieldRow { field_id: member, identity: 7u32, child_type: 2u64, .. }
+        make_field_row(100u64, 100u32, false, 1u64),
+        make_field_row(100u64, 100u32, false, 1u64),
+        make_field_row(member, 7u32, false, 2u64)
     ];
     let cases: [|static_path|::StructuralCaseRow; 2] = [
         |static_path|::StructuralCaseRow { case_id: 10u64, .. },
         |static_path|::StructuralCaseRow { case_id: variant, fields_start: 1u64, fields_len: 2u64 }
     ];
     mutable path: [|static_path|::PathSegment; 3] = [
-        |static_path|::PathSegment { kind: |static_path|::SP_SEG_CASE, a: variant, .. },
-        |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: member, .. },
-        |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIXED_INDEX, a: 3u64, .. }
+        make_segment(|static_path|::SP_SEG_CASE, variant, 0u64),
+        make_segment(|static_path|::SP_SEG_FIELD, member, 0u64),
+        make_segment(|static_path|::SP_SEG_FIXED_INDEX, 3u64, 0u64)
     ];
     expect(|static_path|::canonical_structural_path_tip(@types[..], @fields[..], @cases[..], root, @path[..]) == 4u64);
     expect(|static_path|::canonical_structural_path_tip(@types[..], @fields[..], @cases[..], 1u64, @path[..]) == 0u64);
@@ -569,9 +619,9 @@ public machine projection_keeps_full_width_ids_and_runtime_field_indexes_test()
     path[1u64].a = 7u64;
     expect(|static_path|::canonical_structural_path_tip(@types[..], @fields[..], @cases[..], root, @path[..]) == 0u64);
     expect(|static_path|::qualification_path_carrier(@types[..], @fields[..], @cases[..], root, @path[..]) == leaf);
-    path[2u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_RUNTIME_INDEX, a: 1u64, b: 2u64 };
+    path[2u64] = make_segment(|static_path|::SP_SEG_RUNTIME_INDEX, 1u64, 2u64);
     expect(|static_path|::qualification_path_carrier(@types[..], @fields[..], @cases[..], root, @path[..]) == leaf);
-    path[2u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_ALL_ELEMENTS, .. };
+    path[2u64] = make_segment(|static_path|::SP_SEG_ALL_ELEMENTS, 0u64, 0u64);
     expect(|static_path|::qualification_path_carrier(@types[..], @fields[..], @cases[..], root, @path[..]) == leaf);
     fields[1u64].identity = 7u32;
     expect(|static_path|::qualification_path_carrier(@types[..], @fields[..], @cases[..], root, @path[..]) == 0u64);
@@ -586,9 +636,10 @@ public machine structural_window_child_origins_and_policy_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
-    mutable path: [|static_path|::PathSegment; 2];
-    path[0u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
-    path[1u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_REFERENT, a: 0u64, b: 0u64 };
+    let path: [|static_path|::PathSegment; 2] = [
+        make_segment(|static_path|::SP_SEG_FIELD, 1u64, 0u64),
+        make_segment(|static_path|::SP_SEG_REFERENT, 0u64, 0u64)
+    ];
 
     // Field before Referent does not select a child of the referent; extra field does.
     expect(!|structural_window|::structural_window_selects_child(@path[..], false));
@@ -599,21 +650,9 @@ public machine structural_window_child_origins_and_policy_test()
     let high: u64 = 4294967303u64;
     let shared: |capabilities|::StructuralAccess = |capabilities|::StructuralAccess::SharedBorrow;
     let parameters: [|structural_window|::WindowParameter; 3] = [
-        |structural_window|::WindowParameter {
-            place: high,
-            access: |capabilities|::StructuralAccess::MutableBorrow,
-            multiplicity: |capabilities|::StructuralMultiplicity::Affine
-        },
-        |structural_window|::WindowParameter {
-            place: 2u64,
-            access: |capabilities|::StructuralAccess::MutableBorrow,
-            multiplicity: |capabilities|::StructuralMultiplicity::Linear
-        },
-        |structural_window|::WindowParameter {
-            place: 3u64,
-            access: |capabilities|::StructuralAccess::Owned,
-            multiplicity: |capabilities|::StructuralMultiplicity::Unrestricted
-        }
+        make_window_parameter(high, |capabilities|::StructuralAccess::MutableBorrow, |capabilities|::StructuralMultiplicity::Affine),
+        make_window_parameter(2u64, |capabilities|::StructuralAccess::MutableBorrow, |capabilities|::StructuralMultiplicity::Linear),
+        make_window_parameter(3u64, |capabilities|::StructuralAccess::Owned, |capabilities|::StructuralMultiplicity::Unrestricted)
     ];
     let origins: [|structural_window|::WindowOrigin; 6] = [
         |structural_window|::WindowOrigin { place: high, is_live_storage: false },
@@ -644,22 +683,23 @@ public machine primitive_place_and_record_field_test()
 {
     // Custody preservation: Referent always preserves; Linear(2) without Referent never does;
     // Affine(1) preserves only on non-empty path without claims.
-    mutable ref_path: [|static_path|::PathSegment; 2];
-    ref_path[0u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
-    ref_path[1u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_REFERENT, a: 0u64, b: 0u64 };
-    expect(|record_field_and_storage|::primitive_store_preserves_custody(2u64, true, @ref_path[..], 2u64));
-    expect(!|record_field_and_storage|::primitive_store_preserves_custody(2u64, false, @ref_path[..], 1u64));
-    expect(|record_field_and_storage|::primitive_store_preserves_custody(1u64, false, @ref_path[..], 1u64));
-    expect(!|record_field_and_storage|::primitive_store_preserves_custody(1u64, false, @ref_path[..], 0u64));
-    expect(!|record_field_and_storage|::primitive_store_preserves_custody(0u64, true, @ref_path[..], 1u64));
+    let referent_path: [|static_path|::PathSegment; 2] = [
+        make_segment(|static_path|::SP_SEG_FIELD, 1u64, 0u64),
+        make_segment(|static_path|::SP_SEG_REFERENT, 0u64, 0u64)
+    ];
+    expect(|record_field_and_storage|::primitive_store_preserves_custody(2u64, true, @referent_path[..], 2u64));
+    expect(!|record_field_and_storage|::primitive_store_preserves_custody(2u64, false, @referent_path[..], 1u64));
+    expect(|record_field_and_storage|::primitive_store_preserves_custody(1u64, false, @referent_path[..], 1u64));
+    expect(!|record_field_and_storage|::primitive_store_preserves_custody(1u64, false, @referent_path[..], 0u64));
+    expect(!|record_field_and_storage|::primitive_store_preserves_custody(0u64, true, @referent_path[..], 1u64));
 
     // Byte carrier geometry matching
-    let bv_shared: |record_field_and_storage|::ByteCarrierSpec = |record_field_and_storage|::ByteCarrierSpec { kind: 3u64, capacity: 16u64, access: 1u64 };
-    let bv_any: |record_field_and_storage|::ByteCarrierSpec = |record_field_and_storage|::ByteCarrierSpec { kind: 3u64, capacity: 16u64, access: 0u64 };
-    let bv_mut: |record_field_and_storage|::ByteCarrierSpec = |record_field_and_storage|::ByteCarrierSpec { kind: 3u64, capacity: 16u64, access: 2u64 };
-    expect(|record_field_and_storage|::byte_carrier_geometry_matches(bv_shared, bv_any));
-    expect(|record_field_and_storage|::byte_carrier_geometry_matches(bv_shared, bv_shared));
-    expect(!|record_field_and_storage|::byte_carrier_geometry_matches(bv_shared, bv_mut));
+    let shared_carrier: |record_field_and_storage|::ByteCarrierSpec = |record_field_and_storage|::ByteCarrierSpec { kind: 3u64, capacity: 16u64, access: 1u64 };
+    let any_carrier: |record_field_and_storage|::ByteCarrierSpec = |record_field_and_storage|::ByteCarrierSpec { kind: 3u64, capacity: 16u64, access: 0u64 };
+    let mutable_carrier: |record_field_and_storage|::ByteCarrierSpec = |record_field_and_storage|::ByteCarrierSpec { kind: 3u64, capacity: 16u64, access: 2u64 };
+    expect(|record_field_and_storage|::byte_carrier_geometry_matches(shared_carrier, any_carrier));
+    expect(|record_field_and_storage|::byte_carrier_geometry_matches(shared_carrier, shared_carrier));
+    expect(!|record_field_and_storage|::byte_carrier_geometry_matches(shared_carrier, mutable_carrier));
 
     // Sequence field observation & backing access downgrade across views
     expect(|record_field_and_storage|::sequence_field_allows_observation(true, 3u64, 0u64));
@@ -671,28 +711,17 @@ public machine primitive_place_and_record_field_test()
     expect(|record_field_and_storage|::observed_field_backing_access(false, 2u64) == 2u64);
 }
 
-machine matches_suffix(
-    result_path: |record_field_and_storage|::RelativePath,
-    start: u64,
-    length: u64
-) -> bool8 {
-    transition result_path {
-        |record_field_and_storage|::RelativePath::Missing -> false,
-        |record_field_and_storage|::RelativePath::Matched { span } -> span.start == start && span.len == length
-    }
-}
-
 public machine storage_selection_relative_path_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
-    let field: |static_path|::PathSegment = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 2u64, b: 0u64 };
-    let runtime: |static_path|::PathSegment = |static_path|::PathSegment { kind: |static_path|::SP_SEG_RUNTIME_INDEX, a: 9u64, b: 1u64 };
+    let field: |static_path|::PathSegment = make_segment(|static_path|::SP_SEG_FIELD, 2u64, 0u64);
+    let runtime: |static_path|::PathSegment = make_segment(|static_path|::SP_SEG_RUNTIME_INDEX, 9u64, 1u64);
     let selected: [|static_path|::PathSegment; 2] = [field, runtime];
     mutable stored: [|static_path|::PathSegment; 1001] = zero_value::<[|static_path|::PathSegment; 1001]>();
     stored[0u64] = field;
-    stored[1u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIXED_INDEX, a: 2u64, b: 0u64 };
-    stored[2u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 5u64, b: 0u64 };
+    stored[1u64] = make_segment(|static_path|::SP_SEG_FIXED_INDEX, 2u64, 0u64);
+    stored[2u64] = make_segment(|static_path|::SP_SEG_FIELD, 5u64, 0u64);
     expect(matches_suffix(|record_field_and_storage|::relative_path(@selected[..], @stored[..3u64]), 2u64, 1u64));
     expect(matches_suffix(|record_field_and_storage|::relative_path(@selected[..], @stored[..]), 2u64, 999u64));
     expect(matches_suffix(|record_field_and_storage|::relative_path(@selected[..0u64], @stored[..]), 0u64, 1001u64));
@@ -702,7 +731,7 @@ public machine storage_selection_relative_path_test()
     stored[0u64].a = 99u64;
     expect(|record_field_and_storage|::relative_path(@selected[..], @stored[..]) in |record_field_and_storage|::RelativePath::Missing);
     stored[0u64] = field;
-    stored[1u64] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_RUNTIME_INDEX, a: 9u64, b: 2u64 };
+    stored[1u64] = make_segment(|static_path|::SP_SEG_RUNTIME_INDEX, 9u64, 2u64);
     expect(|record_field_and_storage|::relative_path(@selected[..], @stored[..]) in |record_field_and_storage|::RelativePath::Missing);
 }
 
@@ -710,8 +739,8 @@ public machine stored_descriptor_paths_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
-    let runtime: |static_path|::PathSegment = |static_path|::PathSegment { kind: |static_path|::SP_SEG_RUNTIME_INDEX, a: 9u64, b: 1u64 };
-    let field: |static_path|::PathSegment = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 2u64, b: 0u64 };
+    let runtime: |static_path|::PathSegment = make_segment(|static_path|::SP_SEG_RUNTIME_INDEX, 9u64, 1u64);
+    let field: |static_path|::PathSegment = make_segment(|static_path|::SP_SEG_FIELD, 2u64, 0u64);
     let path: [|static_path|::PathSegment; 3] = [runtime, field, runtime];
     let extents: [u64; 2] = [2u64, 4u64];
     mutable output: [|static_path|::PathSegment; 24] = zero_value::<[|static_path|::PathSegment; 24]>();
@@ -762,25 +791,19 @@ public machine test_wired_structural_projections_entrypoints()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
-    let ib_z: |static_path|::IntegerBits = zero_value::<|static_path|::IntegerBits>();
-    let ri_ok: |static_path|::RuntimeIndex = |projections|::proj_runtime_index_selects(ib_z, 4u64);
-    let ri_bad: |static_path|::RuntimeIndex = |projections|::proj_runtime_index_selects(ib_z, 0u64);
-    let ok_sel: bool8 = match ri_ok {
-        |static_path|::RuntimeIndex::Selected { value } -> value == 0u64,
-        _ -> false
-    };
-    let bad_sel: bool8 = match ri_bad {
-        |static_path|::RuntimeIndex::Invalid -> true,
-        _ -> false
-    };
-    expect(ok_sel && bad_sel);
-    let fc: |place|::FixedIndexChecks = |projections|::proj_fixed_index_checks(1u64, false, 64u16, 4u64);
-    expect(fc.valid && fc.below_extent && !fc.nonnegative);
-    let bc_ok: |record_field_and_storage|::ByteCarrierSpec = |record_field_and_storage|::ByteCarrierSpec { kind: 1u64, capacity: 16u64, access: 0u64 };
-    let bc_bad: |record_field_and_storage|::ByteCarrierSpec = zero_value::<|record_field_and_storage|::ByteCarrierSpec>();
-    expect(|projections|::proj_byte_carrier_geometry_matches(bc_ok, bc_ok) && !|projections|::proj_byte_carrier_geometry_matches(bc_bad, bc_bad));
-    let empty_p: [|static_path|::PathSegment; 0] = [];
-    expect(!|projections|::proj_structural_window_selects_child(@empty_p[..], false));
+    let zero_bits: |static_path|::IntegerBits = zero_value::<|static_path|::IntegerBits>();
+    expect(selected_runtime_index(|projections|::proj_runtime_index_selects(zero_bits, 4u64), 0u64));
+    expect(|projections|::proj_runtime_index_selects(zero_bits, 0u64) in |static_path|::RuntimeIndex::Invalid);
+    let fixed_checks: |place|::FixedIndexChecks = |projections|::proj_fixed_index_checks(1u64, false, 64u16, 4u64);
+    expect(fixed_checks.valid && fixed_checks.below_extent && !fixed_checks.nonnegative);
+    let valid_carrier: |record_field_and_storage|::ByteCarrierSpec = |record_field_and_storage|::ByteCarrierSpec { kind: 1u64, capacity: 16u64, access: 0u64 };
+    let zero_carrier: |record_field_and_storage|::ByteCarrierSpec = zero_value::<|record_field_and_storage|::ByteCarrierSpec>();
+    expect(|projections|::proj_byte_carrier_geometry_matches(valid_carrier, valid_carrier) && !|projections|::proj_byte_carrier_geometry_matches(
+        zero_carrier,
+        zero_carrier
+    ));
+    let empty_path: [|static_path|::PathSegment; 0] = [];
+    expect(!|projections|::proj_structural_window_selects_child(@empty_path[..], false));
 }
 
 public machine test_nominal_member_requires_unique_declaration_and_field_type()
@@ -850,13 +873,13 @@ public machine test_custody_requires_exact_runtime_selectors()
     crashes? Trap
 {
     mutable steps: [|static_path|::PathSegment; 3] = [
-        |static_path|::PathSegment { kind: |static_path|::SP_SEG_RUNTIME_INDEX, a: 7, b: 1 },
-        |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: 11, b: 0 },
-        |static_path|::PathSegment { kind: |static_path|::SP_SEG_RUNTIME_INDEX, a: 7, b: 2 }
+        make_segment(|static_path|::SP_SEG_RUNTIME_INDEX, 7, 1),
+        make_segment(|static_path|::SP_SEG_FIELD, 11, 0),
+        make_segment(|static_path|::SP_SEG_RUNTIME_INDEX, 7, 2)
     ];
-    let path: |static_path|::PathSpan = |static_path|::PathSpan { start: 0, len: 2 };
-    let first: |static_path|::PathSpan = |static_path|::PathSpan { start: 0, len: 1 };
-    let prefix: |static_path|::PathSpan = |static_path|::PathSpan { start: 2, len: 1 };
+    let path: |static_path|::PathSpan = make_span(0, 2);
+    let first: |static_path|::PathSpan = make_span(0, 1);
+    let prefix: |static_path|::PathSpan = make_span(2, 1);
     expect(|static_path|::valid_runtime_path(@steps[..], path, false));
     expect(!|static_path|::valid_runtime_path(@steps[..], path, true));
     expect(|static_path|::structural_paths_select_same_location(@steps[..], first, prefix));
@@ -865,9 +888,9 @@ public machine test_custody_requires_exact_runtime_selectors()
     expect(|static_path|::structural_path_starts_with(@steps[..], path, prefix));
     steps[2].b = 0;
     expect(!|static_path|::valid_runtime_path(@steps[..], prefix, false));
-    steps[2] = |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIXED_RANGE, a: 7, b: 4 };
+    steps[2] = make_segment(|static_path|::SP_SEG_FIXED_RANGE, 7, 4);
     expect(!|static_path|::valid_runtime_path(@steps[..], prefix, false));
-    let outside: |static_path|::PathSpan = |static_path|::PathSpan { start: 1, len: 18446744073709551615 };
+    let outside: |static_path|::PathSpan = make_span(1, 18446744073709551615);
     expect(!|static_path|::structural_path_starts_with(@steps[..], outside, first));
     expect(!|static_path|::valid_runtime_path(@steps[..], outside, true));
 }
@@ -877,38 +900,10 @@ public machine test_observed_contract_field_and_erased_scalar_read_type()
     crashes? Trap
 {
     let fields: [|record_field_and_storage|::ContractFieldDeclaration; 4] = [
-        |record_field_and_storage|::ContractFieldDeclaration {
-            field_id: 1u64,
-            is_erased_relevance: false,
-            field_type_kind: |record_field_and_storage|::FIELD_TYPE_SCALAR,
-            has_scalar_type: true,
-            scalar_type_id: 64u32,
-            structural_type_id: 0u64
-        },
-        |record_field_and_storage|::ContractFieldDeclaration {
-            field_id: 2u64,
-            is_erased_relevance: true,
-            field_type_kind: |record_field_and_storage|::FIELD_TYPE_ERASED,
-            has_scalar_type: true,
-            scalar_type_id: 32u32,
-            structural_type_id: 0u64
-        },
-        |record_field_and_storage|::ContractFieldDeclaration {
-            field_id: 3u64,
-            is_erased_relevance: true,
-            field_type_kind: |record_field_and_storage|::FIELD_TYPE_ERASED,
-            has_scalar_type: false,
-            scalar_type_id: 0u32,
-            structural_type_id: 0u64
-        },
-        |record_field_and_storage|::ContractFieldDeclaration {
-            field_id: 4u64,
-            is_erased_relevance: false,
-            field_type_kind: |record_field_and_storage|::FIELD_TYPE_STRUCTURAL,
-            has_scalar_type: false,
-            scalar_type_id: 0u32,
-            structural_type_id: 90u64
-        }
+        make_contract_field(1u64, false, |record_field_and_storage|::FIELD_TYPE_SCALAR, true, 64u32, 0u64),
+        make_contract_field(2u64, true, |record_field_and_storage|::FIELD_TYPE_ERASED, true, 32u32, 0u64),
+        make_contract_field(3u64, true, |record_field_and_storage|::FIELD_TYPE_ERASED, false, 0u32, 0u64),
+        make_contract_field(4u64, false, |record_field_and_storage|::FIELD_TYPE_STRUCTURAL, false, 0u32, 90u64)
     ];
 
     // Live lookup rejects erased field 2; contract lookup accepts it.
@@ -948,93 +943,57 @@ public machine borrowed_storage_field_type_resolves_atomic_leaves_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
 {
-    let owned_bytes: |place|::BorrowedStorageFieldResult = |projections|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
-        kind: |place|::BORROWED_FIELD_PREDICATE_BYTE_SEQUENCE,
-        scalar_tag: 0u32,
-        carrier_kind: |place|::BYTE_CARRIER_BOUNDED_OWNED,
-        capacity: 32u64,
-        atomic_supported: false
-    });
+    let owned_bytes: |place|::BorrowedStorageFieldResult = resolve_borrowed_field(
+        |place|::BORROWED_FIELD_PREDICATE_BYTE_SEQUENCE,
+        0u32,
+        |place|::BYTE_CARRIER_BOUNDED_OWNED,
+        32u64,
+        false
+    );
     expect(owned_bytes.found && owned_bytes.field_kind == |place|::BORROWED_FIELD_BYTE_SEQUENCE && owned_bytes.capacity == 32u64);
 
-    let atomic_ok: |place|::BorrowedStorageFieldResult = |projections|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
-        kind: |place|::BORROWED_FIELD_ATOMIC,
-        scalar_tag: 64u32,
-        carrier_kind: |place|::BYTE_CARRIER_NONE,
-        capacity: 0u64,
-        atomic_supported: true
-    });
-    expect(atomic_ok.found && atomic_ok.field_kind == |place|::BORROWED_FIELD_ATOMIC && atomic_ok.scalar_tag == 64u32);
+    let atomic_valid: |place|::BorrowedStorageFieldResult = resolve_borrowed_field(
+        |place|::BORROWED_FIELD_ATOMIC,
+        64u32,
+        |place|::BYTE_CARRIER_NONE,
+        0u64,
+        true
+    );
+    expect(atomic_valid.found && atomic_valid.field_kind == |place|::BORROWED_FIELD_ATOMIC && atomic_valid.scalar_tag == 64u32);
 
-    let atomic_bounded_ok: |place|::BorrowedStorageFieldResult = |projections|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
-        kind: |place|::BORROWED_FIELD_ATOMIC_BOUNDED_INT,
-        scalar_tag: 32u32,
-        carrier_kind: |place|::BYTE_CARRIER_NONE,
-        capacity: 0u64,
-        atomic_supported: true
-    });
-    expect(atomic_bounded_ok.found && atomic_bounded_ok.field_kind == |place|::BORROWED_FIELD_ATOMIC_BOUNDED_INT && atomic_bounded_ok.scalar_tag == 32u32);
+    let atomic_bounded_valid: |place|::BorrowedStorageFieldResult = resolve_borrowed_field(
+        |place|::BORROWED_FIELD_ATOMIC_BOUNDED_INT,
+        32u32,
+        |place|::BYTE_CARRIER_NONE,
+        0u64,
+        true
+    );
+    expect(atomic_bounded_valid.found && atomic_bounded_valid.field_kind == |place|::BORROWED_FIELD_ATOMIC_BOUNDED_INT && atomic_bounded_valid.scalar_tag == 32u32);
 
-    let float_leaf: |place|::BorrowedStorageFieldResult = |projections|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
-        kind: |place|::BORROWED_FIELD_IEEE_FLOAT,
-        scalar_tag: 64u32,
-        carrier_kind: |place|::BYTE_CARRIER_NONE,
-        capacity: 0u64,
-        atomic_supported: false
-    });
+    let float_leaf: |place|::BorrowedStorageFieldResult = resolve_borrowed_field(
+        |place|::BORROWED_FIELD_IEEE_FLOAT,
+        64u32,
+        |place|::BYTE_CARRIER_NONE,
+        0u64,
+        false
+    );
     expect(float_leaf.found && float_leaf.field_kind == |place|::BORROWED_FIELD_SCALAR && float_leaf.scalar_tag == 64u32);
 
-    let bounded_int: |place|::BorrowedStorageFieldResult = |projections|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
-        kind: |place|::BORROWED_FIELD_BOUNDED_INT,
-        scalar_tag: 16u32,
-        carrier_kind: |place|::BYTE_CARRIER_NONE,
-        capacity: 0u64,
-        atomic_supported: false
-    });
-    expect(bounded_int.found && bounded_int.field_kind == |place|::BORROWED_FIELD_BOUNDED_INT && bounded_int.scalar_tag == 16u32);
+    let bounded_integer: |place|::BorrowedStorageFieldResult = resolve_borrowed_field(
+        |place|::BORROWED_FIELD_BOUNDED_INT,
+        16u32,
+        |place|::BYTE_CARRIER_NONE,
+        0u64,
+        false
+    );
+    expect(bounded_integer.found && bounded_integer.field_kind == |place|::BORROWED_FIELD_BOUNDED_INT && bounded_integer.scalar_tag == 16u32);
 
     // Negative twins: unsupported atomic, borrowed byte views, predicate byte sequence
     // without owned carrier, structural, erased, and unknown tags fail closed.
-    expect(!|projections|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
-        kind: |place|::BORROWED_FIELD_ATOMIC,
-        scalar_tag: 64u32,
-        carrier_kind: |place|::BYTE_CARRIER_NONE,
-        capacity: 0u64,
-        atomic_supported: false
-    }).found);
-    expect(!|projections|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
-        kind: |place|::BORROWED_FIELD_BYTE_SEQUENCE,
-        scalar_tag: 0u32,
-        carrier_kind: |place|::BYTE_CARRIER_BORROWED_VIEW,
-        capacity: 0u64,
-        atomic_supported: false
-    }).found);
-    expect(!|projections|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
-        kind: |place|::BORROWED_FIELD_PREDICATE_BYTE_SEQUENCE,
-        scalar_tag: 0u32,
-        carrier_kind: |place|::BYTE_CARRIER_BOUNDED_VIEW,
-        capacity: 16u64,
-        atomic_supported: false
-    }).found);
-    expect(!|projections|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
-        kind: |place|::BORROWED_FIELD_STRUCTURAL,
-        scalar_tag: 0u32,
-        carrier_kind: |place|::BYTE_CARRIER_NONE,
-        capacity: 0u64,
-        atomic_supported: false
-    }).found);
-    expect(!|projections|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
-        kind: |place|::BORROWED_FIELD_ERASED,
-        scalar_tag: 32u32,
-        carrier_kind: |place|::BYTE_CARRIER_NONE,
-        capacity: 0u64,
-        atomic_supported: false
-    }).found);
-    expect(!|projections|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
-        kind: 99u8,
-        scalar_tag: 0u32,
-        carrier_kind: |place|::BYTE_CARRIER_NONE,
-        capacity: 0u64,
-        atomic_supported: false
-    }).found);
+    expect(!resolve_borrowed_field(|place|::BORROWED_FIELD_ATOMIC, 64u32, |place|::BYTE_CARRIER_NONE, 0u64, false).found);
+    expect(!resolve_borrowed_field(|place|::BORROWED_FIELD_BYTE_SEQUENCE, 0u32, |place|::BYTE_CARRIER_BORROWED_VIEW, 0u64, false).found);
+    expect(!resolve_borrowed_field(|place|::BORROWED_FIELD_PREDICATE_BYTE_SEQUENCE, 0u32, |place|::BYTE_CARRIER_BOUNDED_VIEW, 16u64, false).found);
+    expect(!resolve_borrowed_field(|place|::BORROWED_FIELD_STRUCTURAL, 0u32, |place|::BYTE_CARRIER_NONE, 0u64, false).found);
+    expect(!resolve_borrowed_field(|place|::BORROWED_FIELD_ERASED, 32u32, |place|::BYTE_CARRIER_NONE, 0u64, false).found);
+    expect(!resolve_borrowed_field(99u8, 0u32, |place|::BYTE_CARRIER_NONE, 0u64, false).found);
 }

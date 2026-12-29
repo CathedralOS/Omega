@@ -15,28 +15,186 @@ public machine run_returned_addresses_test<const Test: ReturnedAddressesTestFn>(
     Test();
 }
 
+data FlatResolveWorkspace {
+    summary_header: |returned_addresses|::SummaryTableHeader;
+    summaries: [|returned_addresses|::FlatSummaryEntry; 8];
+    slots: [u64; 16];
+    summary_storage: [|returned_addresses|::FlatStorageInput; 32];
+    summary_parameters: [u64; 32];
+    summary_paths: [u64; 128];
+    summary_cursor: |returned_addresses|::FlatArenaCursor;
+    trace_stack: [u64; 128];
+    trace_visited: [bool8; 64];
+    trace_parameters: [u64; 32];
+    trace_sources: [|returned_addresses|::FlatStorage; 32];
+    trace_paths: [u64; 128];
+    active: [bool8; 4];
+    active_slots: [u64; 4];
+    edges: [|returned_addresses|::AddressCallEdge; 8];
+    discover: [u64; 8];
+    in_work: [bool8; 4];
+    queue: [u64; 16];
+    output_values: [u64; 32];
+    output_storage: [|returned_addresses|::FlatStorage; 32];
+    output_paths: [u64; 128];
+}
+
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
     reaches none
 {
-    transition cond {
-        true -> pass(),
-        _ -> fail()
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
+}
 
-    machine pass()
-        reaches none
-    {
+machine make_flat_call(
+    callee_id: u64,
+    scalar_start: u64,
+    scalar_count: u64,
+    storage_start: u64,
+    storage_count: u64
+) -> |returned_addresses|::FlatAddressCall
+    reaches none
+{
+    |returned_addresses|::FlatAddressCall {
+        callee_id: callee_id,
+        scalar_start: scalar_start,
+        scalar_count: scalar_count,
+        storage_start: storage_start,
+        storage_count: storage_count
     }
+}
 
-    machine fail()
-        crashes? Trap
-        reaches none
-    {
-        crash Trap;
+machine make_flat_storage(
+    kind: u8,
+    ordinal: u64,
+    path_start: u64,
+    path_length: u64
+) -> |returned_addresses|::FlatStorage
+    reaches none
+{
+    |returned_addresses|::FlatStorage {
+        kind: kind,
+        ordinal: ordinal,
+        path_start: path_start,
+        path_len: path_length,
+        exact: true
     }
+}
+
+machine make_flat_body(
+    machine_id: u64,
+    formal_start: u64,
+    formal_count: u64,
+    result_start: u64,
+    result_count: u64,
+    definition_start: u64,
+    definition_count: u64
+) -> |returned_addresses|::FlatAddressReturnBody
+    reaches none
+{
+    |returned_addresses|::FlatAddressReturnBody {
+        machine_id: machine_id,
+        formal_start: formal_start,
+        formal_count: formal_count,
+        result_start: result_start,
+        result_count: result_count,
+        def_start: definition_start,
+        def_count: definition_count
+    }
+}
+
+machine resolve_flat_with_limits(
+    workspace: @mutable FlatResolveWorkspace,
+    bodies: @[|returned_addresses|::FlatAddressReturnBody],
+    body_formals: @[u64],
+    body_results: @[u64],
+    body_definitions: @[|returned_addresses|::FlatAddressDefinition],
+    incoming_has_value: @[bool8],
+    incoming_values: @[u64],
+    call_scalars: @[u64],
+    call_storage: @[|returned_addresses|::FlatStorage],
+    input_paths: @[u64],
+    call: @|returned_addresses|::FlatAddressCall,
+    trace_visited_limit: u64,
+    output_values_limit: u64,
+    output_paths_limit: u64
+) -> |returned_addresses|::FlatReturnedActuals
+    requires trace_visited_limit <= 64u64 && output_values_limit <= 32u64 && output_paths_limit <= 128u64
+    reaches none
+{
+    |returned_addresses|::resolve_returned_actuals_flat_slice(
+        @mutable workspace.summary_header,
+        @mutable workspace.summaries[..],
+        @mutable workspace.slots[..],
+        @mutable workspace.summary_storage[..],
+        @mutable workspace.summary_parameters[..],
+        @mutable workspace.summary_paths[..],
+        @mutable workspace.summary_cursor,
+        bodies,
+        body_formals,
+        body_results,
+        body_definitions,
+        incoming_has_value,
+        incoming_values,
+        call_scalars,
+        call_storage,
+        input_paths,
+        call,
+        @mutable workspace.trace_stack[..],
+        @mutable workspace.trace_visited[..trace_visited_limit],
+        @mutable workspace.trace_parameters[..],
+        @mutable workspace.trace_sources[..],
+        @mutable workspace.trace_paths[..],
+        @mutable workspace.active[..],
+        @mutable workspace.active_slots[..],
+        @mutable workspace.edges[..],
+        @mutable workspace.discover[..],
+        @mutable workspace.in_work[..],
+        @mutable workspace.queue[..],
+        @mutable workspace.output_values[..output_values_limit],
+        @mutable workspace.output_storage[..],
+        @mutable workspace.output_paths[..output_paths_limit]
+    )
+}
+
+machine resolve_flat_workspace(
+    workspace: @mutable FlatResolveWorkspace,
+    bodies: @[|returned_addresses|::FlatAddressReturnBody],
+    body_formals: @[u64],
+    body_results: @[u64],
+    body_definitions: @[|returned_addresses|::FlatAddressDefinition],
+    incoming_has_value: @[bool8],
+    incoming_values: @[u64],
+    call_scalars: @[u64],
+    call_storage: @[|returned_addresses|::FlatStorage],
+    input_paths: @[u64],
+    call: @|returned_addresses|::FlatAddressCall
+) -> |returned_addresses|::FlatReturnedActuals
+    reaches none
+{
+    resolve_flat_with_limits(
+        workspace,
+        bodies,
+        body_formals,
+        body_results,
+        body_definitions,
+        incoming_has_value,
+        incoming_values,
+        call_scalars,
+        call_storage,
+        input_paths,
+        call,
+        64u64,
+        32u64,
+        128u64
+    )
 }
 
 public machine test_flat_recursive_permuted_formals()
@@ -46,113 +204,50 @@ public machine test_flat_recursive_permuted_formals()
 {
     // Machine 1(p0=1, p1=2): returns incoming(p0, self(p1, p0)).
     // Fixpoint must yield both formal parameters {0, 1} -> actual scalars {100, 200}.
-    mutable body_formals: [u64; 2] = [1u64, 2u64];
-    mutable body_results: [u64; 1] = [10u64];
-    mutable incoming_has_value: [bool8; 2] = [true, true];
-    mutable incoming_values: [u64; 2] = [1u64, 11u64];
-    mutable call_scalars: [u64; 4] = [2u64, 1u64, 100u64, 200u64];
+    let body_formals: [u64; 2] = [1u64, 2u64];
+    let body_results: [u64; 1] = [10u64];
+    let incoming_has_value: [bool8; 2] = [true, true];
+    let incoming_values: [u64; 2] = [1u64, 11u64];
+    let call_scalars: [u64; 4] = [2u64, 1u64, 100u64, 200u64];
     mutable call_storage: [|returned_addresses|::FlatStorage; 1];
     mutable input_paths: [u64; 1];
 
-    mutable body_defs: [|returned_addresses|::FlatAddressDefinition; 4];
-    body_defs[0u64].value_id = 10u64;
-    body_defs[0u64].kind = |returned_addresses|::DEF_INCOMING;
-    body_defs[0u64].incoming_start = 0u64;
-    body_defs[0u64].incoming_count = 2u64;
-    body_defs[1u64].value_id = 11u64;
-    body_defs[1u64].kind = |returned_addresses|::DEF_CALL;
-    body_defs[1u64].call = |returned_addresses|::FlatAddressCall {
-        callee_id: 1u64,
-        scalar_start: 0u64,
-        scalar_count: 2u64,
-        storage_start: 0u64,
-        storage_count: 0u64
-    };
-    body_defs[2u64].value_id = 1u64;
-    body_defs[2u64].kind = |returned_addresses|::DEF_PARAMETER;
-    body_defs[2u64].arg0 = 0u64;
-    body_defs[3u64].value_id = 2u64;
-    body_defs[3u64].kind = |returned_addresses|::DEF_PARAMETER;
-    body_defs[3u64].arg0 = 1u64;
+    mutable body_definitions: [|returned_addresses|::FlatAddressDefinition; 4];
+    body_definitions[0u64].value_id = 10u64;
+    body_definitions[0u64].kind = |returned_addresses|::DEF_INCOMING;
+    body_definitions[0u64].incoming_start = 0u64;
+    body_definitions[0u64].incoming_count = 2u64;
+    body_definitions[1u64].value_id = 11u64;
+    body_definitions[1u64].kind = |returned_addresses|::DEF_CALL;
+    body_definitions[1u64].call = make_flat_call(1u64, 0u64, 2u64, 0u64, 0u64);
+    body_definitions[2u64].value_id = 1u64;
+    body_definitions[2u64].kind = |returned_addresses|::DEF_PARAMETER;
+    body_definitions[2u64].arg0 = 0u64;
+    body_definitions[3u64].value_id = 2u64;
+    body_definitions[3u64].kind = |returned_addresses|::DEF_PARAMETER;
+    body_definitions[3u64].arg0 = 1u64;
 
-    mutable bodies: [|returned_addresses|::FlatAddressReturnBody; 1];
-    bodies[0u64] = |returned_addresses|::FlatAddressReturnBody {
-        machine_id: 1u64,
-        formal_start: 0u64,
-        formal_count: 2u64,
-        result_start: 0u64,
-        result_count: 1u64,
-        def_start: 0u64,
-        def_count: 4u64
-    };
-    require_true(|returned_addresses|::normalize_flat_body_defs(@mutable body_defs[..], 0u64, 4u64));
+    let bodies: [|returned_addresses|::FlatAddressReturnBody; 1] = [make_flat_body(1u64, 0u64, 2u64, 0u64, 1u64, 0u64, 4u64)];
+    require_true(|returned_addresses|::normalize_flat_body_defs(@mutable body_definitions[..], 0u64, 4u64));
 
-    let call: |returned_addresses|::FlatAddressCall = |returned_addresses|::FlatAddressCall {
-        callee_id: 1u64,
-        scalar_start: 2u64,
-        scalar_count: 2u64,
-        storage_start: 0u64,
-        storage_count: 0u64
-    };
-
-    mutable header: |returned_addresses|::SummaryTableHeader;
-    mutable summaries: [|returned_addresses|::FlatSummaryEntry; 8];
-    mutable slots: [u64; 16];
-    mutable sum_storage: [|returned_addresses|::FlatStorageInput; 8];
-    mutable sum_params: [u64; 16];
-    mutable sum_paths: [u64; 16];
-    mutable sum_cursor: |returned_addresses|::FlatArenaCursor;
-    mutable trace_stack: [u64; 16];
-    mutable trace_visited: [bool8; 16];
-    mutable trace_params: [u64; 16];
-    mutable trace_sources: [|returned_addresses|::FlatStorage; 16];
-    mutable trace_paths: [u64; 16];
-    mutable active: [bool8; 4];
-    mutable active_slots: [u64; 4];
-    mutable edges: [|returned_addresses|::AddressCallEdge; 8];
-    mutable discover: [u64; 8];
-    mutable in_work: [bool8; 4];
-    mutable queue: [u64; 8];
-    mutable out_values: [u64; 8];
-    mutable out_storage: [|returned_addresses|::FlatStorage; 8];
-    mutable out_paths: [u64; 8];
-
-    let actuals: |returned_addresses|::FlatReturnedActuals = |returned_addresses|::resolve_returned_actuals_flat_slice(
-        @mutable header,
-        @mutable summaries[..],
-        @mutable slots[..],
-        @mutable sum_storage[..],
-        @mutable sum_params[..],
-        @mutable sum_paths[..],
-        @mutable sum_cursor,
+    let call: |returned_addresses|::FlatAddressCall = make_flat_call(1u64, 2u64, 2u64, 0u64, 0u64);
+    mutable workspace: FlatResolveWorkspace;
+    let actuals: |returned_addresses|::FlatReturnedActuals = resolve_flat_workspace(
+        @mutable workspace,
         @bodies[..],
         @body_formals[..],
         @body_results[..],
-        @body_defs[..],
+        @body_definitions[..],
         @incoming_has_value[..],
         @incoming_values[..],
         @call_scalars[..],
         @call_storage[..],
         @input_paths[..],
-        @call,
-        @mutable trace_stack[..],
-        @mutable trace_visited[..],
-        @mutable trace_params[..],
-        @mutable trace_sources[..],
-        @mutable trace_paths[..],
-        @mutable active[..],
-        @mutable active_slots[..],
-        @mutable edges[..],
-        @mutable discover[..],
-        @mutable in_work[..],
-        @mutable queue[..],
-        @mutable out_values[..],
-        @mutable out_storage[..],
-        @mutable out_paths[..]
+        @call
     );
     require_true(!actuals.exact && !actuals.expired);
     require_true(actuals.value_count == 2u64 && actuals.storage_count == 0u64);
-    require_true(out_values[0u64] == 100u64 && out_values[1u64] == 200u64);
+    require_true(workspace.output_values[0u64] == 100u64 && workspace.output_values[1u64] == 200u64);
 }
 
 public machine test_flat_exact_storage_projection_and_local_expiry()
@@ -163,216 +258,83 @@ public machine test_flat_exact_storage_projection_and_local_expiry()
     // Machine 1: borrowed storage(ord=0, path=[7]) projected by DEF_ADJUST(arg1=11) -> [7, 11].
     // Machine 2: local storage(ord=0) -> expired == true.
     mutable body_formals: [u64; 1];
-    mutable body_results: [u64; 2] = [2u64, 1u64];
+    let body_results: [u64; 2] = [2u64, 1u64];
     mutable incoming_has_value: [bool8; 1];
     mutable incoming_values: [u64; 1];
     mutable call_scalars: [u64; 1];
-    mutable input_paths: [u64; 4] = [3u64, 7u64, 0u64, 0u64];
-    mutable call_storage: [|returned_addresses|::FlatStorage; 1];
-    call_storage[0u64] = |returned_addresses|::FlatStorage {
-        kind: |returned_addresses|::STORAGE_BORROWED,
-        ordinal: 5u64,
-        path_start: 0u64,
-        path_len: 1u64,
-        exact: true
-    };
+    let input_paths: [u64; 4] = [3u64, 7u64, 0u64, 0u64];
+    let call_storage: [|returned_addresses|::FlatStorage; 1] = [make_flat_storage(|returned_addresses|::STORAGE_BORROWED, 5u64, 0u64, 1u64)];
 
-    mutable body_defs: [|returned_addresses|::FlatAddressDefinition; 3];
-    body_defs[0u64].value_id = 1u64;
-    body_defs[0u64].kind = |returned_addresses|::DEF_STORAGE;
-    body_defs[0u64].storage = |returned_addresses|::FlatStorage {
-        kind: |returned_addresses|::STORAGE_BORROWED,
-        ordinal: 0u64,
-        path_start: 1u64,
-        path_len: 1u64,
-        exact: true
-    };
-    body_defs[1u64].value_id = 2u64;
-    body_defs[1u64].kind = |returned_addresses|::DEF_FORWARD;
-    body_defs[1u64].arg0 = 1u64;
-    body_defs[1u64].arg1 = 11u64;
-    body_defs[2u64].value_id = 1u64;
-    body_defs[2u64].kind = |returned_addresses|::DEF_STORAGE;
-    body_defs[2u64].storage = |returned_addresses|::FlatStorage {
-        kind: |returned_addresses|::STORAGE_LOCAL,
-        ordinal: 0u64,
-        path_start: 0u64,
-        path_len: 0u64,
-        exact: true
-    };
+    mutable body_definitions: [|returned_addresses|::FlatAddressDefinition; 3];
+    body_definitions[0u64].value_id = 1u64;
+    body_definitions[0u64].kind = |returned_addresses|::DEF_STORAGE;
+    body_definitions[0u64].storage = make_flat_storage(|returned_addresses|::STORAGE_BORROWED, 0u64, 1u64, 1u64);
+    body_definitions[1u64].value_id = 2u64;
+    body_definitions[1u64].kind = |returned_addresses|::DEF_FORWARD;
+    body_definitions[1u64].arg0 = 1u64;
+    body_definitions[1u64].arg1 = 11u64;
+    body_definitions[2u64].value_id = 1u64;
+    body_definitions[2u64].kind = |returned_addresses|::DEF_STORAGE;
+    body_definitions[2u64].storage = make_flat_storage(|returned_addresses|::STORAGE_LOCAL, 0u64, 0u64, 0u64);
 
-    mutable bodies: [|returned_addresses|::FlatAddressReturnBody; 2];
-    bodies[0u64] = |returned_addresses|::FlatAddressReturnBody {
-        machine_id: 1u64,
-        formal_start: 0u64,
-        formal_count: 0u64,
-        result_start: 0u64,
-        result_count: 1u64,
-        def_start: 0u64,
-        def_count: 2u64
-    };
-    bodies[1u64] = |returned_addresses|::FlatAddressReturnBody {
-        machine_id: 2u64,
-        formal_start: 0u64,
-        formal_count: 0u64,
-        result_start: 1u64,
-        result_count: 1u64,
-        def_start: 2u64,
-        def_count: 1u64
-    };
-    require_true(|returned_addresses|::normalize_flat_body_defs(@mutable body_defs[..], 0u64, 2u64));
-    require_true(|returned_addresses|::normalize_flat_body_defs(@mutable body_defs[..], 2u64, 1u64));
+    let bodies: [|returned_addresses|::FlatAddressReturnBody; 2] = [
+        make_flat_body(1u64, 0u64, 0u64, 0u64, 1u64, 0u64, 2u64),
+        make_flat_body(2u64, 0u64, 0u64, 1u64, 1u64, 2u64, 1u64)
+    ];
+    require_true(|returned_addresses|::normalize_flat_body_defs(@mutable body_definitions[..], 0u64, 2u64));
+    require_true(|returned_addresses|::normalize_flat_body_defs(@mutable body_definitions[..], 2u64, 1u64));
 
-    mutable header: |returned_addresses|::SummaryTableHeader;
-    mutable summaries: [|returned_addresses|::FlatSummaryEntry; 8];
-    mutable slots: [u64; 16];
-    mutable sum_storage: [|returned_addresses|::FlatStorageInput; 8];
-    mutable sum_params: [u64; 8];
-    mutable sum_paths: [u64; 16];
-    mutable sum_cursor: |returned_addresses|::FlatArenaCursor;
-    mutable trace_stack: [u64; 16];
-    mutable trace_visited: [bool8; 16];
-    mutable trace_params: [u64; 8];
-    mutable trace_sources: [|returned_addresses|::FlatStorage; 8];
-    mutable trace_paths: [u64; 16];
-    mutable active: [bool8; 4];
-    mutable active_slots: [u64; 4];
-    mutable edges: [|returned_addresses|::AddressCallEdge; 8];
-    mutable discover: [u64; 8];
-    mutable in_work: [bool8; 4];
-    mutable queue: [u64; 8];
-    mutable out_values: [u64; 8];
-    mutable out_storage: [|returned_addresses|::FlatStorage; 8];
-    mutable out_paths: [u64; 16];
-
-    let call1: |returned_addresses|::FlatAddressCall = |returned_addresses|::FlatAddressCall {
-        callee_id: 1u64,
-        scalar_start: 0u64,
-        scalar_count: 0u64,
-        storage_start: 0u64,
-        storage_count: 1u64
-    };
-    let act1: |returned_addresses|::FlatReturnedActuals = |returned_addresses|::resolve_returned_actuals_flat_slice(
-        @mutable header,
-        @mutable summaries[..],
-        @mutable slots[..],
-        @mutable sum_storage[..],
-        @mutable sum_params[..],
-        @mutable sum_paths[..],
-        @mutable sum_cursor,
+    mutable workspace: FlatResolveWorkspace;
+    let first_call: |returned_addresses|::FlatAddressCall = make_flat_call(1u64, 0u64, 0u64, 0u64, 1u64);
+    let first_actuals: |returned_addresses|::FlatReturnedActuals = resolve_flat_workspace(
+        @mutable workspace,
         @bodies[..],
         @body_formals[..],
         @body_results[..],
-        @body_defs[..],
+        @body_definitions[..],
         @incoming_has_value[..],
         @incoming_values[..],
         @call_scalars[..],
         @call_storage[..],
         @input_paths[..],
-        @call1,
-        @mutable trace_stack[..],
-        @mutable trace_visited[..],
-        @mutable trace_params[..],
-        @mutable trace_sources[..],
-        @mutable trace_paths[..],
-        @mutable active[..],
-        @mutable active_slots[..],
-        @mutable edges[..],
-        @mutable discover[..],
-        @mutable in_work[..],
-        @mutable queue[..],
-        @mutable out_values[..],
-        @mutable out_storage[..],
-        @mutable out_paths[..]
+        @first_call
     );
-    require_true(act1.exact && !act1.opaque && !act1.expired && act1.storage_count == 1u64);
-    require_true(out_storage[0u64].kind == |returned_addresses|::STORAGE_BORROWED && out_storage[0u64].ordinal == 5u64);
-    require_true(out_storage[0u64].path_len == 2u64 && out_paths[0u64] == 3u64 && out_paths[1u64] == 7u64);
+    require_true(first_actuals.exact && !first_actuals.opaque && !first_actuals.expired && first_actuals.storage_count == 1u64);
+    require_true(workspace.output_storage[0u64].kind == |returned_addresses|::STORAGE_BORROWED && workspace.output_storage[0u64].ordinal == 5u64);
+    require_true(workspace.output_storage[0u64].path_len == 2u64 && workspace.output_paths[0u64] == 3u64 && workspace.output_paths[1u64] == 7u64);
 
-    let call2: |returned_addresses|::FlatAddressCall = |returned_addresses|::FlatAddressCall {
-        callee_id: 2u64,
-        scalar_start: 0u64,
-        scalar_count: 0u64,
-        storage_start: 0u64,
-        storage_count: 1u64
-    };
-    let act2: |returned_addresses|::FlatReturnedActuals = |returned_addresses|::resolve_returned_actuals_flat_slice(
-        @mutable header,
-        @mutable summaries[..],
-        @mutable slots[..],
-        @mutable sum_storage[..],
-        @mutable sum_params[..],
-        @mutable sum_paths[..],
-        @mutable sum_cursor,
+    let second_call: |returned_addresses|::FlatAddressCall = make_flat_call(2u64, 0u64, 0u64, 0u64, 1u64);
+    let second_actuals: |returned_addresses|::FlatReturnedActuals = resolve_flat_workspace(
+        @mutable workspace,
         @bodies[..],
         @body_formals[..],
         @body_results[..],
-        @body_defs[..],
+        @body_definitions[..],
         @incoming_has_value[..],
         @incoming_values[..],
         @call_scalars[..],
         @call_storage[..],
         @input_paths[..],
-        @call2,
-        @mutable trace_stack[..],
-        @mutable trace_visited[..],
-        @mutable trace_params[..],
-        @mutable trace_sources[..],
-        @mutable trace_paths[..],
-        @mutable active[..],
-        @mutable active_slots[..],
-        @mutable edges[..],
-        @mutable discover[..],
-        @mutable in_work[..],
-        @mutable queue[..],
-        @mutable out_values[..],
-        @mutable out_storage[..],
-        @mutable out_paths[..]
+        @second_call
     );
-    require_true(act2.expired);
+    require_true(second_actuals.expired);
 
     // Negative twin: unknown callee fails closed to opaque.
-    let call_missing: |returned_addresses|::FlatAddressCall = |returned_addresses|::FlatAddressCall {
-        callee_id: 999u64,
-        scalar_start: 0u64,
-        scalar_count: 0u64,
-        storage_start: 0u64,
-        storage_count: 0u64
-    };
-    let act_missing: |returned_addresses|::FlatReturnedActuals = |returned_addresses|::resolve_returned_actuals_flat_slice(
-        @mutable header,
-        @mutable summaries[..],
-        @mutable slots[..],
-        @mutable sum_storage[..],
-        @mutable sum_params[..],
-        @mutable sum_paths[..],
-        @mutable sum_cursor,
+    let missing_call: |returned_addresses|::FlatAddressCall = make_flat_call(999u64, 0u64, 0u64, 0u64, 0u64);
+    let missing_actuals: |returned_addresses|::FlatReturnedActuals = resolve_flat_workspace(
+        @mutable workspace,
         @bodies[..],
         @body_formals[..],
         @body_results[..],
-        @body_defs[..],
+        @body_definitions[..],
         @incoming_has_value[..],
         @incoming_values[..],
         @call_scalars[..],
         @call_storage[..],
         @input_paths[..],
-        @call_missing,
-        @mutable trace_stack[..],
-        @mutable trace_visited[..],
-        @mutable trace_params[..],
-        @mutable trace_sources[..],
-        @mutable trace_paths[..],
-        @mutable active[..],
-        @mutable active_slots[..],
-        @mutable edges[..],
-        @mutable discover[..],
-        @mutable in_work[..],
-        @mutable queue[..],
-        @mutable out_values[..],
-        @mutable out_storage[..],
-        @mutable out_paths[..]
+        @missing_call
     );
-    require_true(act_missing.opaque && !act_missing.exact);
+    require_true(missing_actuals.opaque && !missing_actuals.exact);
 }
 
 public machine test_flat_open_table_promotion_and_heapsort()
@@ -383,17 +345,17 @@ public machine test_flat_open_table_promotion_and_heapsort()
     mutable header: |returned_addresses|::SummaryTableHeader;
     mutable summaries: [|returned_addresses|::FlatSummaryEntry; 32];
     mutable slots: [u64; 64];
-    insert_rev(@mutable header, @mutable summaries[..], @mutable slots[..], 24u64);
+    insert_reverse(@mutable header, @mutable summaries[..], @mutable slots[..], 24u64);
     require_true(header.summary_count == 24u64 && header.using_open_slots);
     verify_slots(@header, @summaries[..], @slots[..], 0u64);
 
     // Reverse-sorted 48-def array normalized strictly ascending via heapsort.
-    mutable defs: [|returned_addresses|::FlatAddressDefinition; 48];
-    fill_rev_defs(@mutable defs[..], 0u64);
-    require_true(|returned_addresses|::normalize_flat_body_defs(@mutable defs[..], 0u64, 48u64));
-    check_asc_defs(@defs[..], 0u64);
+    mutable definitions: [|returned_addresses|::FlatAddressDefinition; 48];
+    fill_reverse_definitions(@mutable definitions[..], 0u64);
+    require_true(|returned_addresses|::normalize_flat_body_defs(@mutable definitions[..], 0u64, 48u64));
+    check_ascending_definitions(@definitions[..], 0u64);
 
-    machine insert_rev(
+    machine insert_reverse(
         header: @mutable |returned_addresses|::SummaryTableHeader,
         summaries: @mutable [|returned_addresses|::FlatSummaryEntry],
         slots: @mutable [u64],
@@ -407,7 +369,7 @@ public machine test_flat_open_table_promotion_and_heapsort()
         match remaining == 0u64 {
             true -> {},
             false -> {
-                let mid: u64 = remaining * 3u64;
+                let machine_id: u64 = remaining * 3u64;
                 let inputs: |returned_addresses|::FlatReturnInputs = |returned_addresses|::FlatReturnInputs {
                     storage_start: 0u64,
                     storage_count: 0u64,
@@ -417,19 +379,19 @@ public machine test_flat_open_table_promotion_and_heapsort()
                     exact: true,
                     opaque: false
                 };
-                let empty_st: [|returned_addresses|::FlatStorageInput; 0] = [];
+                let empty_storage: [|returned_addresses|::FlatStorageInput; 0] = [];
                 let empty_u64: [u64; 0] = [];
                 require_true(|returned_addresses|::upsert_flat_summary_slice(
                     header,
                     summaries,
                     slots,
-                    @empty_st[..],
+                    @empty_storage[..],
                     @empty_u64[..],
                     @empty_u64[..],
-                    mid,
+                    machine_id,
                     inputs
                 ));
-                insert_rev(header, summaries, slots, remaining - 1u64)
+                insert_reverse(header, summaries, slots, remaining - 1u64)
             }
         };
     }
@@ -448,50 +410,138 @@ public machine test_flat_open_table_promotion_and_heapsort()
         match index == 24u64 {
             true -> {},
             false -> {
-                let mid: u64 = (index + 1u64) * 3u64;
-                let pos: u64 = |returned_addresses|::find_flat_summary_slot_slice(header, summaries, slots, mid);
-                require_true(pos < summaries.length && summaries[pos].machine_id == mid);
+                let machine_id: u64 = (index + 1u64) * 3u64;
+                let slot_index: u64 = |returned_addresses|::find_flat_summary_slot_slice(header, summaries, slots, machine_id);
+                require_true(slot_index < summaries.length && summaries[slot_index].machine_id == machine_id);
                 verify_slots(header, summaries, slots, index + 1u64)
             }
         };
     }
 
-    machine fill_rev_defs(
-        defs: @mutable [|returned_addresses|::FlatAddressDefinition],
+    machine fill_reverse_definitions(
+        definitions: @mutable [|returned_addresses|::FlatAddressDefinition],
         index: u64
     )
         reaches none
-        requires defs.length == 48u64 && index <= 48u64
+        requires definitions.length == 48u64 && index <= 48u64
         terminates by 48u64 - index
     {
         match index == 48u64 {
             true -> {},
             false -> {
-                defs[index].value_id = 48u64 - index;
-                defs[index].arg0 = (48u64 - index) * 10u64;
-                fill_rev_defs(defs, index + 1u64)
+                definitions[index].value_id = 48u64 - index;
+                definitions[index].arg0 = (48u64 - index) * 10u64;
+                fill_reverse_definitions(definitions, index + 1u64)
             }
         };
     }
 
-    machine check_asc_defs(
-        defs: @[|returned_addresses|::FlatAddressDefinition],
+    machine check_ascending_definitions(
+        definitions: @[|returned_addresses|::FlatAddressDefinition],
         index: u64
     )
         crashes? Trap
         reaches none
-        requires defs.length == 48u64 && index <= 48u64
+        requires definitions.length == 48u64 && index <= 48u64
         terminates by 48u64 - index
     {
         match index == 48u64 {
             true -> {},
             false -> {
                 let expected: u64 = index + 1u64;
-                require_true(defs[index].value_id == expected && defs[index].arg0 == expected * 10u64);
-                check_asc_defs(defs, index + 1u64)
+                require_true(definitions[index].value_id == expected && definitions[index].arg0 == expected * 10u64);
+                check_ascending_definitions(definitions, index + 1u64)
             }
         };
     }
+}
+
+machine callee_result_target(
+    index: u64
+) -> u64
+    requires index < 10u64
+    reaches none
+{
+    let target: u64 = match index == 0u64 {
+        true -> 48u64,
+        false ->
+            match index == 1u64 {
+                true -> 24u64,
+                false ->
+                    match index == 2u64 {
+                        true -> 22u64,
+                        false -> 11u64 + index
+                    }
+            }
+    };
+    target
+}
+
+machine build_callee_definition(
+    value_id: u64
+) -> |returned_addresses|::FlatAddressDefinition
+    requires value_id >= 1u64 && value_id <= 48u64
+    reaches none
+{
+    mutable definition: |returned_addresses|::FlatAddressDefinition;
+    definition.value_id = value_id;
+    match value_id <= 12u64 {
+        true -> {
+            definition.kind = |returned_addresses|::DEF_PARAMETER;
+        },
+        false -> {
+            match value_id <= 21u64 {
+                true -> {
+                    definition.kind = |returned_addresses|::DEF_STORAGE;
+                    definition.storage = make_flat_storage(|returned_addresses|::STORAGE_BORROWED, value_id - 13u64, 0u64, 4u64);
+                },
+                false -> {
+                    match value_id == 22u64 {
+                        true -> {
+                            definition.kind = |returned_addresses|::DEF_ADJUST;
+                            definition.arg0 = 13u64;
+                            definition.arg1 = 21u64;
+                        },
+                        false -> {
+                            match value_id == 23u64 {
+                                true -> {
+                                    definition.kind = |returned_addresses|::DEF_INCOMING;
+                                    definition.incoming_start = 0u64;
+                                    definition.incoming_count = 6u64;
+                                },
+                                false -> {
+                                    match value_id == 24u64 {
+                                        true -> {
+                                            definition.kind = |returned_addresses|::DEF_ADJUST;
+                                            definition.arg0 = 10u64;
+                                            definition.arg1 = 25u64;
+                                        },
+                                        false -> {
+                                            match value_id == 25u64 {
+                                                true -> {
+                                                    definition.kind = |returned_addresses|::DEF_ADJUST;
+                                                    definition.arg0 = 11u64;
+                                                    definition.arg1 = 12u64;
+                                                },
+                                                false -> {
+                                                    definition.kind = |returned_addresses|::DEF_FORWARD;
+                                                    definition.arg0 = match value_id == 26u64 {
+                                                        true -> 23u64,
+                                                        false -> value_id - 1u64
+                                                    };
+                                                }
+                                            };
+                                        }
+                                    };
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+    definition
 }
 
 public machine test_flat_csr_unbounded_returned_addresses_twins()
@@ -506,295 +556,150 @@ public machine test_flat_csr_unbounded_returned_addresses_twins()
     //    12 scalar args (>8) and 6 storage args (>4).
     mutable body_formals: [u64; 24];
     mutable body_results: [u64; 16];
-    mutable body_defs: [|returned_addresses|::FlatAddressDefinition; 96];
+    mutable body_definitions: [|returned_addresses|::FlatAddressDefinition; 96];
     mutable incoming_has_value: [bool8; 12];
     mutable incoming_values: [u64; 12];
     mutable call_scalars: [u64; 24];
     mutable call_storage: [|returned_addresses|::FlatStorage; 12];
     mutable input_paths: [u64; 96];
 
-    // Callee (machine 200): 12 formals (value_id 1..=12), 10 storage defs
-    // (value_id 13..=22, ordinals 0..=9 mapped via 6 storage args where
-    // ordinals 0..=5 are borrowed with 4-segment paths, and 6..=9 are borrowed
-    // on ordinals 0..=3), 1 DEF_INCOMING with 6 incoming formals (value_id 23 ->
-    // formals 1..=6), 25-hop DEF_FORWARD chain (value_id 24..=48 -> 23 -> ...).
-    // Total defs = 48 (> 32), stored in reverse order first to test heapsort > 32!
+    // Callee (machine 200): 12 formals (value_id 1..=12), 9 borrowed storage defs (13..=21),
+    // adjust/incoming defs (22..=25), 25-hop forward chain (26..=48 -> 23), stored reversed to test heapsort > 32.
+    input_paths[0u64] = 10u64;
+    input_paths[1u64] = 11u64;
+    input_paths[2u64] = 12u64;
+    input_paths[3u64] = 13u64;
     fill_formals_12(@mutable body_formals[..], 0u64);
-    fill_callee_defs_rev(@mutable body_defs[..], @mutable input_paths[..], 0u64);
+    fill_callee_definitions_reverse(@mutable body_definitions[..], 0u64);
     fill_incoming_6(@mutable incoming_has_value[..], @mutable incoming_values[..], 0u64);
     fill_callee_results_10(@mutable body_results[..], 0u64);
-    require_true(|returned_addresses|::normalize_flat_body_defs(@mutable body_defs[..], 0u64, 48u64));
-    require_true(body_defs[0u64].value_id == 1u64 && body_defs[47u64].value_id == 48u64);
+    require_true(|returned_addresses|::normalize_flat_body_defs(@mutable body_definitions[..], 0u64, 48u64));
+    require_true(body_definitions[0u64].value_id == 1u64 && body_definitions[47u64].value_id == 48u64);
 
     // Caller call arguments: 12 scalar actuals (1001..=1012) and 10 storage actuals
     // (each with a 2-segment base path -> combined projected path = 6 segments > 4!).
     fill_call_args_12_and_10(@mutable call_scalars[..], @mutable call_storage[..], @mutable input_paths[..], 0u64);
 
-    mutable bodies: [|returned_addresses|::FlatAddressReturnBody; 2];
-    bodies[0u64] = |returned_addresses|::FlatAddressReturnBody {
-        machine_id: 200u64,
-        formal_start: 0u64,
-        formal_count: 12u64,
-        result_start: 0u64,
-        result_count: 10u64,
-        def_start: 0u64,
-        def_count: 48u64
-    };
-
     // Body 1 (machine 300): exact single-source 40-hop DEF_FORWARD chain (> 32 defs)
     // returning storage ordinal 0 with 4-segment suffix -> projected with 2-segment
     // base path = 6-segment exact path (> 4).
-    fill_chain_body_40(@mutable body_defs[..], 48u64, 0u64);
+    fill_chain_body_40(@mutable body_definitions[..], 48u64, 0u64);
     body_results[10u64] = 40u64;
-    bodies[1u64] = |returned_addresses|::FlatAddressReturnBody {
-        machine_id: 300u64,
-        formal_start: 0u64,
-        formal_count: 0u64,
-        result_start: 10u64,
-        result_count: 1u64,
-        def_start: 48u64,
-        def_count: 40u64
-    };
-    require_true(|returned_addresses|::normalize_flat_body_defs(@mutable body_defs[..], 48u64, 40u64));
+    let bodies: [|returned_addresses|::FlatAddressReturnBody; 2] = [
+        make_flat_body(200u64, 0u64, 12u64, 0u64, 10u64, 0u64, 48u64),
+        make_flat_body(300u64, 0u64, 0u64, 10u64, 1u64, 48u64, 40u64)
+    ];
+    require_true(|returned_addresses|::normalize_flat_body_defs(@mutable body_definitions[..], 48u64, 40u64));
 
-    mutable summary_header: |returned_addresses|::SummaryTableHeader;
-    mutable summaries: [|returned_addresses|::FlatSummaryEntry; 8];
-    mutable slots: [u64; 16];
-    mutable summary_storage: [|returned_addresses|::FlatStorageInput; 32];
-    mutable summary_parameters: [u64; 32];
-    mutable summary_paths: [u64; 128];
-    mutable summary_cursor: |returned_addresses|::FlatArenaCursor;
-    mutable trace_stack: [u64; 128];
-    mutable trace_visited: [bool8; 64];
-    mutable trace_params: [u64; 32];
-    mutable trace_sources: [|returned_addresses|::FlatStorage; 32];
-    mutable trace_paths: [u64; 128];
-    mutable active: [bool8; 4];
-    mutable active_slots: [u64; 4];
-    mutable edges: [|returned_addresses|::AddressCallEdge; 8];
-    mutable discover: [u64; 8];
-    mutable in_work: [bool8; 4];
-    mutable queue: [u64; 16];
-    mutable out_values: [u64; 32];
-    mutable out_storage: [|returned_addresses|::FlatStorage; 32];
-    mutable out_paths: [u64; 128];
-
-    let wide_call: |returned_addresses|::FlatAddressCall = |returned_addresses|::FlatAddressCall {
-        callee_id: 200u64,
-        scalar_start: 0u64,
-        scalar_count: 12u64,
-        storage_start: 0u64,
-        storage_count: 10u64
-    };
-    let wide_actuals: |returned_addresses|::FlatReturnedActuals = |returned_addresses|::resolve_returned_actuals_flat_slice(
-        @mutable summary_header,
-        @mutable summaries[..],
-        @mutable slots[..],
-        @mutable summary_storage[..],
-        @mutable summary_parameters[..],
-        @mutable summary_paths[..],
-        @mutable summary_cursor,
+    mutable workspace: FlatResolveWorkspace;
+    let wide_call: |returned_addresses|::FlatAddressCall = make_flat_call(200u64, 0u64, 12u64, 0u64, 10u64);
+    let wide_actuals: |returned_addresses|::FlatReturnedActuals = resolve_flat_workspace(
+        @mutable workspace,
         @bodies[..],
         @body_formals[..],
         @body_results[..],
-        @body_defs[..],
+        @body_definitions[..],
         @incoming_has_value[..],
         @incoming_values[..],
         @call_scalars[..],
         @call_storage[..],
         @input_paths[..],
-        @wide_call,
-        @mutable trace_stack[..],
-        @mutable trace_visited[..],
-        @mutable trace_params[..],
-        @mutable trace_sources[..],
-        @mutable trace_paths[..],
-        @mutable active[..],
-        @mutable active_slots[..],
-        @mutable edges[..],
-        @mutable discover[..],
-        @mutable in_work[..],
-        @mutable queue[..],
-        @mutable out_values[..],
-        @mutable out_storage[..],
-        @mutable out_paths[..]
+        @wide_call
     );
     // 6 incoming formals (1..=6 -> actuals 1001..=1006) + 3 direct formals (10,11,12 -> 1010,1011,1012) = 9 scalar actuals (> 8!)
-    // and 6 borrowed storage inputs (ordinals 0..=5) or 10 storage inputs (> 8!)
+    // and 9 borrowed storage inputs (> 8!)
     require_true(!wide_actuals.opaque && !wide_actuals.expired);
     require_true(wide_actuals.value_count == 9u64);
-    require_true(out_values[0u64] == 1001u64 && out_values[5u64] == 1006u64 && out_values[8u64] == 1012u64);
+    require_true(workspace.output_values[0u64] == 1001u64 && workspace.output_values[5u64] == 1006u64 && workspace.output_values[8u64] == 1012u64);
     require_true(wide_actuals.storage_count == 9u64);
-    require_true(out_storage[0u64].kind == |returned_addresses|::STORAGE_BORROWED && out_storage[0u64].path_len == 6u64);
-    let p0: u64 = out_storage[0u64].path_start;
-    match p0 <= 122u64 {
+    require_true(workspace.output_storage[0u64].kind == |returned_addresses|::STORAGE_BORROWED && workspace.output_storage[0u64].path_len == 6u64);
+    let path_offset: u64 = workspace.output_storage[0u64].path_start;
+    match path_offset <= 122u64 {
         true -> {
-            require_true(out_paths[p0] == 70u64 && out_paths[p0 + 1u64] == 71u64 && out_paths[p0 + 2u64] == 10u64 && out_paths[p0 + 5u64] == 13u64);
+            require_true(workspace.output_paths[path_offset] == 70u64 && workspace.output_paths[path_offset + 1u64] == 71u64 && workspace.output_paths[path_offset + 2u64] == 10u64
+                && workspace.output_paths[path_offset + 5u64] == 13u64);
         },
         false -> require_true(false)
     };
 
     // 2. Positive twin B: exact 40-hop forward chain (> 32 defs) + 6-segment path (> 4).
-    let chain_call: |returned_addresses|::FlatAddressCall = |returned_addresses|::FlatAddressCall {
-        callee_id: 300u64,
-        scalar_start: 0u64,
-        scalar_count: 0u64,
-        storage_start: 0u64,
-        storage_count: 1u64
-    };
-    let chain_actuals: |returned_addresses|::FlatReturnedActuals = |returned_addresses|::resolve_returned_actuals_flat_slice(
-        @mutable summary_header,
-        @mutable summaries[..],
-        @mutable slots[..],
-        @mutable summary_storage[..],
-        @mutable summary_parameters[..],
-        @mutable summary_paths[..],
-        @mutable summary_cursor,
+    let chain_call: |returned_addresses|::FlatAddressCall = make_flat_call(300u64, 0u64, 0u64, 0u64, 1u64);
+    let chain_actuals: |returned_addresses|::FlatReturnedActuals = resolve_flat_workspace(
+        @mutable workspace,
         @bodies[..],
         @body_formals[..],
         @body_results[..],
-        @body_defs[..],
+        @body_definitions[..],
         @incoming_has_value[..],
         @incoming_values[..],
         @call_scalars[..],
         @call_storage[..],
         @input_paths[..],
-        @chain_call,
-        @mutable trace_stack[..],
-        @mutable trace_visited[..],
-        @mutable trace_params[..],
-        @mutable trace_sources[..],
-        @mutable trace_paths[..],
-        @mutable active[..],
-        @mutable active_slots[..],
-        @mutable edges[..],
-        @mutable discover[..],
-        @mutable in_work[..],
-        @mutable queue[..],
-        @mutable out_values[..],
-        @mutable out_storage[..],
-        @mutable out_paths[..]
+        @chain_call
     );
     require_true(chain_actuals.exact && !chain_actuals.opaque && !chain_actuals.expired);
-    require_true(chain_actuals.storage_count == 1u64 && out_storage[0u64].path_len == 6u64);
+    require_true(chain_actuals.storage_count == 1u64 && workspace.output_storage[0u64].path_len == 6u64);
 
-    // 3. Negative twin A: undersized `out_paths` (< 6 segments) fails closed to opaque & non-exact.
-    mutable short_paths: [u64; 4];
-    let short_path_actuals: |returned_addresses|::FlatReturnedActuals = |returned_addresses|::resolve_returned_actuals_flat_slice(
-        @mutable summary_header,
-        @mutable summaries[..],
-        @mutable slots[..],
-        @mutable summary_storage[..],
-        @mutable summary_parameters[..],
-        @mutable summary_paths[..],
-        @mutable summary_cursor,
+    // 3. Negative twin A: undersized `output_paths` (< 6 segments) fails closed to opaque & non-exact.
+    let short_path_actuals: |returned_addresses|::FlatReturnedActuals = resolve_flat_with_limits(
+        @mutable workspace,
         @bodies[..],
         @body_formals[..],
         @body_results[..],
-        @body_defs[..],
+        @body_definitions[..],
         @incoming_has_value[..],
         @incoming_values[..],
         @call_scalars[..],
         @call_storage[..],
         @input_paths[..],
         @chain_call,
-        @mutable trace_stack[..],
-        @mutable trace_visited[..],
-        @mutable trace_params[..],
-        @mutable trace_sources[..],
-        @mutable trace_paths[..],
-        @mutable active[..],
-        @mutable active_slots[..],
-        @mutable edges[..],
-        @mutable discover[..],
-        @mutable in_work[..],
-        @mutable queue[..],
-        @mutable out_values[..],
-        @mutable out_storage[..],
-        @mutable short_paths[..]
+        64u64,
+        32u64,
+        4u64
     );
     require_true(short_path_actuals.opaque && !short_path_actuals.exact);
 
-    // 4. Negative twin B: undersized `out_values` (4 < 9 values) fails closed to opaque & non-exact.
-    mutable short_values: [u64; 4];
-    let short_val_actuals: |returned_addresses|::FlatReturnedActuals = |returned_addresses|::resolve_returned_actuals_flat_slice(
-        @mutable summary_header,
-        @mutable summaries[..],
-        @mutable slots[..],
-        @mutable summary_storage[..],
-        @mutable summary_parameters[..],
-        @mutable summary_paths[..],
-        @mutable summary_cursor,
+    // 4. Negative twin B: undersized `output_values` (4 < 9 values) fails closed to opaque & non-exact.
+    let short_value_actuals: |returned_addresses|::FlatReturnedActuals = resolve_flat_with_limits(
+        @mutable workspace,
         @bodies[..],
         @body_formals[..],
         @body_results[..],
-        @body_defs[..],
+        @body_definitions[..],
         @incoming_has_value[..],
         @incoming_values[..],
         @call_scalars[..],
         @call_storage[..],
         @input_paths[..],
         @wide_call,
-        @mutable trace_stack[..],
-        @mutable trace_visited[..],
-        @mutable trace_params[..],
-        @mutable trace_sources[..],
-        @mutable trace_paths[..],
-        @mutable active[..],
-        @mutable active_slots[..],
-        @mutable edges[..],
-        @mutable discover[..],
-        @mutable in_work[..],
-        @mutable queue[..],
-        @mutable short_values[..],
-        @mutable out_storage[..],
-        @mutable out_paths[..]
+        64u64,
+        4u64,
+        128u64
     );
-    require_true(short_val_actuals.opaque && !short_val_actuals.exact);
+    require_true(short_value_actuals.opaque && !short_value_actuals.exact);
 
     // 5. Negative twin C: fresh summary table with undersized `trace_visited` (16 < 48 defs) fails closed.
-    mutable fresh_header: |returned_addresses|::SummaryTableHeader;
-    mutable fresh_summaries: [|returned_addresses|::FlatSummaryEntry; 8];
-    mutable fresh_slots: [u64; 16];
-    mutable fresh_cursor: |returned_addresses|::FlatArenaCursor;
-    mutable short_visited: [bool8; 16];
-    let short_vis_actuals: |returned_addresses|::FlatReturnedActuals = |returned_addresses|::resolve_returned_actuals_flat_slice(
-        @mutable fresh_header,
-        @mutable fresh_summaries[..],
-        @mutable fresh_slots[..],
-        @mutable summary_storage[..],
-        @mutable summary_parameters[..],
-        @mutable summary_paths[..],
-        @mutable fresh_cursor,
+    mutable fresh_workspace: FlatResolveWorkspace;
+    let short_visited_actuals: |returned_addresses|::FlatReturnedActuals = resolve_flat_with_limits(
+        @mutable fresh_workspace,
         @bodies[..],
         @body_formals[..],
         @body_results[..],
-        @body_defs[..],
+        @body_definitions[..],
         @incoming_has_value[..],
         @incoming_values[..],
         @call_scalars[..],
         @call_storage[..],
         @input_paths[..],
         @wide_call,
-        @mutable trace_stack[..],
-        @mutable short_visited[..],
-        @mutable trace_params[..],
-        @mutable trace_sources[..],
-        @mutable trace_paths[..],
-        @mutable active[..],
-        @mutable active_slots[..],
-        @mutable edges[..],
-        @mutable discover[..],
-        @mutable in_work[..],
-        @mutable queue[..],
-        @mutable out_values[..],
-        @mutable out_storage[..],
-        @mutable out_paths[..]
+        16u64,
+        32u64,
+        128u64
     );
-    require_true(short_vis_actuals.opaque && !short_vis_actuals.exact);
+    require_true(short_visited_actuals.opaque && !short_visited_actuals.exact);
 
     // 6. Negative twin D: out-of-range CSR `def_start + def_count` fails closed in normalize & solve.
-    require_true(!|returned_addresses|::normalize_flat_body_defs(@mutable body_defs[..], 90u64, 10u64));
+    require_true(!|returned_addresses|::normalize_flat_body_defs(@mutable body_definitions[..], 90u64, 10u64));
 
     machine fill_formals_12(
         formals: @mutable [u64],
@@ -814,19 +719,19 @@ public machine test_flat_csr_unbounded_returned_addresses_twins()
     }
 
     machine fill_incoming_6(
-        has_val: @mutable [bool8],
-        vals: @mutable [u64],
+        has_values: @mutable [bool8],
+        values: @mutable [u64],
         index: u64
     )
-        requires has_val.length >= 6u64 && vals.length >= 6u64 && index <= 6u64
+        requires has_values.length >= 6u64 && values.length >= 6u64 && index <= 6u64
         terminates by 6u64 - index
         reaches none
     {
         match index < 6u64 {
             true -> {
-                has_val[index] = true;
-                vals[index] = index + 1u64;
-                fill_incoming_6(has_val, vals, index + 1u64)
+                has_values[index] = true;
+                values[index] = index + 1u64;
+                fill_incoming_6(has_values, values, index + 1u64)
             },
             false -> {}
         };
@@ -840,99 +745,27 @@ public machine test_flat_csr_unbounded_returned_addresses_twins()
         terminates by 10u64 - index
         reaches none
     {
-        // Results 0..=8 -> storage defs 13..=21 (9 borrowed storage inputs > 8!)
-        // Result 9 -> value_id 48 (25-hop forward chain reaching 6-way incoming + formals 10,11,12 via adjust?
-        // Actually let's put:
-        //   results[0] = 48 (25-hop forward chain -> 23 -> 6-way incoming of formals 1..=6)
-        //   results[1..=3] = formals 10, 11, 12 (so total formals = 9 > 8!)
-        //   results[4..=9] -> wait, we want 9 storage inputs AND 9 formals! Let's make results[0..=8] be 9 storage defs (13..=21),
-        //   and results[9] be a 4-way adjust/incoming reaching 48 + formals 10..12! Even cleaner: use results[0..=9] = [48, 10, 11, 12, ...]:
-        //   Let's check: with 12 results (>8!):
-        //   Let's keep 10 results: results[0..=8] = 13..=21 (storage 0..=8, 9 borrowed storage inputs > 8!),
-        //   NO — we can chain 22 as DEF_INCOMING over [13..18] or just put 9 storage defs + 3 direct formals = 12 results!
-        //   Actually `results` has 16 slots, let's just use `results[0..=9]` with:
-        //   results[0] = 48 (reaches formals 1..=6 via 6-way incoming 23)
-        //   results[1] = 24 (DEF_ADJUST of 10, 25 where 25 is DEF_ADJUST of 11, 12 -> reaches formals 10,11,12 -> total 9 formals!)
-        //   results[2..=9] = 13..=20 (8 storage) + def 22 = DEF_ADJUST(13, 21) so results[2] = 22 -> reaches 13 AND 21 -> total 9 storage inputs!
         match index < 10u64 {
             true -> {
-                let target: u64 = match {
-                    index == 0u64 -> 48u64,
-                    index == 1u64 -> 24u64,
-                    index == 2u64 -> 22u64,
-                    _ -> 11u64 + index
-                };
-                results[index] = target;
+                results[index] = callee_result_target(index);
                 fill_callee_results_10(results, index + 1u64)
             },
             false -> {}
         };
     }
 
-    machine fill_callee_defs_rev(
-        defs: @mutable [|returned_addresses|::FlatAddressDefinition],
-        paths: @mutable [u64],
+    machine fill_callee_definitions_reverse(
+        definitions: @mutable [|returned_addresses|::FlatAddressDefinition],
         index: u64
     )
-        requires defs.length >= 48u64 && paths.length >= 96u64 && index <= 48u64
+        requires definitions.length >= 48u64 && index <= 48u64
         terminates by 48u64 - index
         reaches none
     {
         match index < 48u64 {
             true -> {
-                let vid: u64 = 48u64 - index;
-                // Store 4-segment suffix [10, 11, 12, 13] at paths[0..4]
-                paths[0u64] = 10u64;
-                paths[1u64] = 11u64;
-                paths[2u64] = 12u64;
-                paths[3u64] = 13u64;
-                mutable def: |returned_addresses|::FlatAddressDefinition;
-                def.value_id = vid;
-                match {
-                    vid <= 12u64 -> {
-                        def.kind = |returned_addresses|::DEF_PARAMETER;
-                    },
-                    vid <= 21u64 -> {
-                        def.kind = |returned_addresses|::DEF_STORAGE;
-                        def.storage = |returned_addresses|::FlatStorage {
-                            kind: |returned_addresses|::STORAGE_BORROWED,
-                            ordinal: vid - 13u64,
-                            path_start: 0u64,
-                            path_len: 4u64,
-                            exact: true
-                        };
-                    },
-                    vid == 22u64 -> {
-                        def.kind = |returned_addresses|::DEF_ADJUST;
-                        def.arg0 = 13u64;
-                        def.arg1 = 21u64;
-                    },
-                    vid == 23u64 -> {
-                        def.kind = |returned_addresses|::DEF_INCOMING;
-                        def.incoming_start = 0u64;
-                        def.incoming_count = 6u64;
-                    },
-                    vid == 24u64 -> {
-                        def.kind = |returned_addresses|::DEF_ADJUST;
-                        def.arg0 = 10u64;
-                        def.arg1 = 25u64;
-                    },
-                    vid == 25u64 -> {
-                        def.kind = |returned_addresses|::DEF_ADJUST;
-                        def.arg0 = 11u64;
-                        def.arg1 = 12u64;
-                    },
-                    vid == 26u64 -> {
-                        def.kind = |returned_addresses|::DEF_FORWARD;
-                        def.arg0 = 23u64;
-                    },
-                    _ -> {
-                        def.kind = |returned_addresses|::DEF_FORWARD;
-                        def.arg0 = vid - 1u64;
-                    }
-                };
-                defs[index] = def;
-                fill_callee_defs_rev(defs, paths, index + 1u64)
+                definitions[index] = build_callee_definition(48u64 - index);
+                fill_callee_definitions_reverse(definitions, index + 1u64)
             },
             false -> {}
         };
@@ -953,16 +786,10 @@ public machine test_flat_csr_unbounded_returned_addresses_twins()
                 scalars[index] = 1001u64 + index;
                 match index < 10u64 {
                     true -> {
-                        let base_pos: u64 = 16u64 + index * 2u64;
-                        paths[base_pos] = 70u64 + index;
-                        paths[base_pos + 1u64] = 71u64 + index;
-                        storage[index] = |returned_addresses|::FlatStorage {
-                            kind: |returned_addresses|::STORAGE_BORROWED,
-                            ordinal: index,
-                            path_start: base_pos,
-                            path_len: 2u64,
-                            exact: true
-                        };
+                        let base_offset: u64 = 16u64 + index * 2u64;
+                        paths[base_offset] = 70u64 + index;
+                        paths[base_offset + 1u64] = 71u64 + index;
+                        storage[index] = make_flat_storage(|returned_addresses|::STORAGE_BORROWED, index, base_offset, 2u64);
                     },
                     false -> {}
                 };
@@ -973,37 +800,31 @@ public machine test_flat_csr_unbounded_returned_addresses_twins()
     }
 
     machine fill_chain_body_40(
-        defs: @mutable [|returned_addresses|::FlatAddressDefinition],
+        definitions: @mutable [|returned_addresses|::FlatAddressDefinition],
         base: u64,
         index: u64
     )
-        requires base == 48u64 && defs.length >= 88u64 && index <= 40u64
+        requires base == 48u64 && definitions.length >= 88u64 && index <= 40u64
         terminates by 40u64 - index
         reaches none
     {
         match index < 40u64 {
             true -> {
-                let vid: u64 = 40u64 - index;
-                mutable def: |returned_addresses|::FlatAddressDefinition;
-                def.value_id = vid;
-                match vid == 1u64 {
+                let value_id: u64 = 40u64 - index;
+                mutable definition: |returned_addresses|::FlatAddressDefinition;
+                definition.value_id = value_id;
+                match value_id == 1u64 {
                     true -> {
-                        def.kind = |returned_addresses|::DEF_STORAGE;
-                        def.storage = |returned_addresses|::FlatStorage {
-                            kind: |returned_addresses|::STORAGE_BORROWED,
-                            ordinal: 0u64,
-                            path_start: 0u64,
-                            path_len: 4u64,
-                            exact: true
-                        };
+                        definition.kind = |returned_addresses|::DEF_STORAGE;
+                        definition.storage = make_flat_storage(|returned_addresses|::STORAGE_BORROWED, 0u64, 0u64, 4u64);
                     },
                     false -> {
-                        def.kind = |returned_addresses|::DEF_FORWARD;
-                        def.arg0 = vid - 1u64;
+                        definition.kind = |returned_addresses|::DEF_FORWARD;
+                        definition.arg0 = value_id - 1u64;
                     }
                 };
-                defs[base + index] = def;
-                fill_chain_body_40(defs, base, index + 1u64)
+                definitions[base + index] = definition;
+                fill_chain_body_40(definitions, base, index + 1u64)
             },
             false -> {}
         };

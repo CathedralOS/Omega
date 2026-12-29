@@ -4,11 +4,11 @@
 
 use scalar_observations.omg;
 use {psi_semantics_scalar_arrays}/scalar_array.omg;
-use {scalar_evaluation_roots}/scalar_evaluation_roots.omg as s_roots;
-use {psi_semantics_scalar_origins}/scalar_conditions.omg as s_orig;
-use {psi_semantics_scalar_producers}/float_meaning_sources.omg as s_prod;
+use {scalar_evaluation_roots}/scalar_evaluation_roots.omg as evaluation_roots;
+use {psi_semantics_scalar_origins}/scalar_conditions.omg as scalar_origins;
+use {psi_semantics_scalar_producers}/float_meaning_sources.omg as scalar_producers;
 use {psi_semantics_scalar_requirements}/scalar_field_requirements.omg;
-use {psi_semantics_scalar_target_ranges}/analysis/calls.omg as s_tr;
+use {psi_semantics_scalar_target_ranges}/analysis/calls.omg as target_ranges;
 
 public trait PsiSemanticsScalarObservationsTests {
     machine run()
@@ -16,11 +16,11 @@ public trait PsiSemanticsScalarObservationsTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition (cond) {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -28,20 +28,139 @@ machine assert_true(
     }
 }
 
-machine empty_field(
+machine make_type_decl(
+    type_id: u64,
+    shape: u8,
+    scalar: |scalar_observations|::ScalarType,
+    element_type_id: u64,
+    has_literal_length: bool8,
+    array_length: u64,
+    access: u8,
+    byte_carrier: u8,
+    inline_alignment: u64,
+    has_alignment_cap: bool8,
+    alignment_cap: u64
+) -> |scalar_observations|::TypeDecl {
+    |scalar_observations|::TypeDecl {
+        type_id: type_id,
+        shape: shape,
+        scalar: scalar,
+        element_type_id: element_type_id,
+        has_literal_length: has_literal_length,
+        array_length: array_length,
+        access: access,
+        byte_carrier: byte_carrier,
+        byte_capacity: 0u64,
+        inline_alignment: inline_alignment,
+        has_alignment_cap: has_alignment_cap,
+        alignment_cap: alignment_cap
+    }
+}
+
+machine record_type_decl(
+    type_id: u64,
+    has_alignment_cap: bool8,
+    alignment_cap: u64
+) -> |scalar_observations|::TypeDecl {
+    make_type_decl(
+        type_id,
+        |scalar_observations|::SHAPE_RECORD,
+        |scalar_observations|::u64_scalar(),
+        0u64,
+        false,
+        0u64,
+        |scalar_observations|::ACCESS_OWNED,
+        |scalar_observations|::CARRIER_OWNED,
+        8u64,
+        has_alignment_cap,
+        alignment_cap
+    )
+}
+
+machine primitive_u8_type_decl(
+    type_id: u64
+) -> |scalar_observations|::TypeDecl {
+    make_type_decl(
+        type_id,
+        |scalar_observations|::SHAPE_PRIMITIVE_SCALAR,
+        |scalar_observations|::u8_scalar(),
+        0u64,
+        false,
+        0u64,
+        |scalar_observations|::ACCESS_OWNED,
+        |scalar_observations|::CARRIER_OWNED,
+        1u64,
+        true,
+        1u64
+    )
+}
+
+machine make_field_decl(
+    owner_type_id: u64,
+    case_id: u64,
+    field_id: u64,
+    is_erased: bool8,
+    kind: u8,
+    scalar: |scalar_observations|::ScalarType,
+    child_type_id: u64,
+    byte_carrier: u8,
+    byte_capacity: u64
 ) -> |scalar_observations|::FieldDecl {
     |scalar_observations|::FieldDecl {
-        owner_type_id: 0u64,
-        case_id: 0u64,
-        field_id: 0u64,
-        is_erased: false,
-        kind: |scalar_observations|::FIELD_SCALAR,
-        scalar: |scalar_observations|::u64_scalar(),
-        child_type_id: 0u64,
-        byte_carrier: |scalar_observations|::CARRIER_OWNED,
+        owner_type_id: owner_type_id,
+        case_id: case_id,
+        field_id: field_id,
+        is_erased: is_erased,
+        kind: kind,
+        scalar: scalar,
+        child_type_id: child_type_id,
+        byte_carrier: byte_carrier,
         byte_access: |scalar_observations|::ACCESS_OWNED,
-        byte_capacity: 0u64
+        byte_capacity: byte_capacity
     }
+}
+
+machine empty_field(
+) -> |scalar_observations|::FieldDecl {
+    make_field_decl(
+        0u64,
+        0u64,
+        0u64,
+        false,
+        |scalar_observations|::FIELD_SCALAR,
+        |scalar_observations|::u64_scalar(),
+        0u64,
+        |scalar_observations|::CARRIER_OWNED,
+        0u64
+    )
+}
+
+machine make_projection(
+    kind: u8,
+    target_id: u64
+) -> |scalar_observations|::ReadProjection {
+    |scalar_observations|::ReadProjection {
+        kind: kind,
+        target_id: target_id,
+        index_is_valid_integer: false,
+        index_is_address: false
+    }
+}
+
+machine whole_source(
+    place: u64
+) -> |scalar_observations|::ForwardingSource {
+    |scalar_observations|::ForwardingSource { place: place, start: 0u64, end: 0u64, immutable: true }
+}
+
+machine read_equation(
+    catalog: @[|scalar_observations|::ScalarApplicationEntry],
+    has_application: bool8,
+    application_id: u64,
+    value_id: u64,
+    scalar: |scalar_observations|::ScalarType
+) -> |scalar_observations|::ReadEquationResult {
+    |scalar_observations|::scalar_application_read_equation(catalog, has_application, application_id, value_id, true, scalar)
 }
 
 public machine test_application_reads_and_layout_bounds()
@@ -63,264 +182,178 @@ public machine test_application_reads_and_layout_bounds()
     let catalog: [|scalar_observations|::ScalarApplicationEntry; 2] = [size_entry, align_entry];
 
     let duplicate: [|scalar_observations|::ScalarApplicationEntry; 2] = [align_entry, align_entry];
-    assert_true(!|scalar_observations|::scalar_application_read_equation(@duplicate[..], true, 2u64, 7u64, true, |scalar_observations|::u64_scalar()).ok);
+    assert_true(!read_equation(@duplicate[..], true, 2u64, 7u64, |scalar_observations|::u64_scalar()).ok);
     assert_true(!|scalar_observations|::layout_observation_bound(@duplicate[..], 2u64, |scalar_observations|::u64_scalar()).has_fact);
 
-    let eq_size: |scalar_observations|::ReadEquationResult = |scalar_observations|::scalar_application_read_equation(
-        @catalog[..],
-        true,
-        1u64,
-        7u64,
-        true,
-        |scalar_observations|::u64_scalar()
-    );
-    let eq_missing: |scalar_observations|::ReadEquationResult = |scalar_observations|::scalar_application_read_equation(
-        @catalog[..],
-        true,
-        99u64,
-        7u64,
-        true,
-        |scalar_observations|::u64_scalar()
-    );
-    let eq_wrong: |scalar_observations|::ReadEquationResult = |scalar_observations|::scalar_application_read_equation(
-        @catalog[..],
-        true,
-        1u64,
-        7u64,
-        true,
-        |scalar_observations|::bool_scalar()
-    );
-    let eq_noop: |scalar_observations|::ReadEquationResult = |scalar_observations|::scalar_application_read_equation(
-        @catalog[..],
-        false,
-        1u64,
-        7u64,
-        true,
-        |scalar_observations|::u64_scalar()
-    );
+    let size_equation: |scalar_observations|::ReadEquationResult = read_equation(@catalog[..], true, 1u64, 7u64, |scalar_observations|::u64_scalar());
+    let missing_equation: |scalar_observations|::ReadEquationResult = read_equation(@catalog[..], true, 99u64, 7u64, |scalar_observations|::u64_scalar());
+    let wrong_carrier_equation: |scalar_observations|::ReadEquationResult = read_equation(@catalog[..], true, 1u64, 7u64, |scalar_observations|::bool_scalar());
+    let noop_equation: |scalar_observations|::ReadEquationResult = read_equation(@catalog[..], false, 1u64, 7u64, |scalar_observations|::u64_scalar());
 
-    let b_size: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::layout_observation_bound(
+    let size_bound: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::layout_observation_bound(
         @catalog[..],
         1u64,
         |scalar_observations|::u64_scalar()
     );
-    let b_align: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::layout_observation_bound(
+    let align_bound: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::layout_observation_bound(
         @catalog[..],
         2u64,
         |scalar_observations|::u64_scalar()
     );
-    let b_wrong: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::layout_observation_bound(
+    let wrong_bound: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::layout_observation_bound(
         @catalog[..],
         2u64,
         |scalar_observations|::u8_scalar()
     );
 
-    assert_true(eq_size.ok && eq_size.has_equation && eq_size.value_id == 7u64 && eq_size.application_id == 1u64);
-    assert_true(!eq_missing.ok && eq_missing.error_code == |scalar_observations|::ERR_NO_CATALOG_DECL);
-    assert_true(!eq_wrong.ok && eq_wrong.error_code == |scalar_observations|::ERR_CARRIER_MISMATCH);
-    assert_true(eq_noop.ok && !eq_noop.has_equation);
-    assert_true(!b_size.has_fact);
-    assert_true(b_align.has_fact && b_align.minimum == 1u64 && !b_align.has_maximum);
-    assert_true(!b_wrong.has_fact);
+    assert_true(size_equation.ok && size_equation.has_equation && size_equation.value_id == 7u64 && size_equation.application_id == 1u64);
+    assert_true(!missing_equation.ok && missing_equation.error_code == |scalar_observations|::ERR_NO_CATALOG_DECL);
+    assert_true(!wrong_carrier_equation.ok && wrong_carrier_equation.error_code == |scalar_observations|::ERR_CARRIER_MISMATCH);
+    assert_true(noop_equation.ok && !noop_equation.has_equation);
+    assert_true(!size_bound.has_fact);
+    assert_true(align_bound.has_fact && align_bound.minimum == 1u64 && !align_bound.has_maximum);
+    assert_true(!wrong_bound.has_fact);
 }
 
 public machine test_structural_read_endpoint_and_extents()
     satisfies PsiSemanticsScalarObservationsTests::run
     crashes? Trap
 {
-    let bytes_declaration: |scalar_observations|::TypeDecl = |scalar_observations|::TypeDecl {
-        type_id: 1u64,
-        shape: |scalar_observations|::SHAPE_BYTE_SEQUENCE,
-        scalar: |scalar_observations|::u8_scalar(),
-        element_type_id: 0u64,
-        has_literal_length: false,
-        array_length: 0u64,
-        access: |scalar_observations|::ACCESS_MUTABLE_BORROW,
-        byte_carrier: |scalar_observations|::CARRIER_BORROWED_VIEW,
-        byte_capacity: 0u64,
-        inline_alignment: 1u64,
-        has_alignment_cap: true,
-        alignment_cap: 1u64
-    };
-    let array_declaration: |scalar_observations|::TypeDecl = |scalar_observations|::TypeDecl {
-        type_id: 2u64,
-        shape: |scalar_observations|::SHAPE_FIXED_ARRAY,
-        scalar: |scalar_observations|::u64_scalar(),
-        element_type_id: 1u64,
-        has_literal_length: true,
-        array_length: 2u64,
-        access: |scalar_observations|::ACCESS_OWNED,
-        byte_carrier: |scalar_observations|::CARRIER_OWNED,
-        byte_capacity: 0u64,
-        inline_alignment: 8u64,
-        has_alignment_cap: true,
-        alignment_cap: 8u64
-    };
-    let reference_declaration: |scalar_observations|::TypeDecl = |scalar_observations|::TypeDecl {
-        type_id: 3u64,
-        shape: |scalar_observations|::SHAPE_REFERENCE,
-        scalar: |scalar_observations|::u64_scalar(),
-        element_type_id: 2u64,
-        has_literal_length: false,
-        array_length: 0u64,
-        access: |scalar_observations|::ACCESS_MUTABLE_BORROW,
-        byte_carrier: |scalar_observations|::CARRIER_OWNED,
-        byte_capacity: 0u64,
-        inline_alignment: 8u64,
-        has_alignment_cap: true,
-        alignment_cap: 8u64
-    };
-    let write_only_reference_declaration: |scalar_observations|::TypeDecl = |scalar_observations|::TypeDecl {
-        type_id: 4u64,
-        shape: |scalar_observations|::SHAPE_REFERENCE,
-        scalar: |scalar_observations|::u64_scalar(),
-        element_type_id: 2u64,
-        has_literal_length: false,
-        array_length: 0u64,
-        access: |scalar_observations|::ACCESS_WRITE_ONLY_BORROW,
-        byte_carrier: |scalar_observations|::CARRIER_OWNED,
-        byte_capacity: 0u64,
-        inline_alignment: 8u64,
-        has_alignment_cap: true,
-        alignment_cap: 8u64
-    };
-    let primitive_declaration: |scalar_observations|::TypeDecl = |scalar_observations|::TypeDecl {
-        type_id: 5u64,
-        shape: |scalar_observations|::SHAPE_PRIMITIVE_SCALAR,
-        scalar: |scalar_observations|::u8_scalar(),
-        element_type_id: 0u64,
-        has_literal_length: false,
-        array_length: 0u64,
-        access: |scalar_observations|::ACCESS_OWNED,
-        byte_carrier: |scalar_observations|::CARRIER_OWNED,
-        byte_capacity: 0u64,
-        inline_alignment: 1u64,
-        has_alignment_cap: true,
-        alignment_cap: 1u64
-    };
-    let rec_declaration: |scalar_observations|::TypeDecl = |scalar_observations|::TypeDecl {
-        type_id: 6u64,
-        shape: |scalar_observations|::SHAPE_RECORD,
-        scalar: |scalar_observations|::u64_scalar(),
-        element_type_id: 0u64,
-        has_literal_length: false,
-        array_length: 0u64,
-        access: |scalar_observations|::ACCESS_OWNED,
-        byte_carrier: |scalar_observations|::CARRIER_OWNED,
-        byte_capacity: 0u64,
-        inline_alignment: 8u64,
-        has_alignment_cap: true,
-        alignment_cap: 8u64
-    };
+    let bytes_declaration: |scalar_observations|::TypeDecl = make_type_decl(
+        1u64,
+        |scalar_observations|::SHAPE_BYTE_SEQUENCE,
+        |scalar_observations|::u8_scalar(),
+        0u64,
+        false,
+        0u64,
+        |scalar_observations|::ACCESS_MUTABLE_BORROW,
+        |scalar_observations|::CARRIER_BORROWED_VIEW,
+        1u64,
+        true,
+        1u64
+    );
+    let array_declaration: |scalar_observations|::TypeDecl = make_type_decl(
+        2u64,
+        |scalar_observations|::SHAPE_FIXED_ARRAY,
+        |scalar_observations|::u64_scalar(),
+        1u64,
+        true,
+        2u64,
+        |scalar_observations|::ACCESS_OWNED,
+        |scalar_observations|::CARRIER_OWNED,
+        8u64,
+        true,
+        8u64
+    );
+    let reference_declaration: |scalar_observations|::TypeDecl = make_type_decl(
+        3u64,
+        |scalar_observations|::SHAPE_REFERENCE,
+        |scalar_observations|::u64_scalar(),
+        2u64,
+        false,
+        0u64,
+        |scalar_observations|::ACCESS_MUTABLE_BORROW,
+        |scalar_observations|::CARRIER_OWNED,
+        8u64,
+        true,
+        8u64
+    );
+    let write_only_reference_declaration: |scalar_observations|::TypeDecl = make_type_decl(
+        4u64,
+        |scalar_observations|::SHAPE_REFERENCE,
+        |scalar_observations|::u64_scalar(),
+        2u64,
+        false,
+        0u64,
+        |scalar_observations|::ACCESS_WRITE_ONLY_BORROW,
+        |scalar_observations|::CARRIER_OWNED,
+        8u64,
+        true,
+        8u64
+    );
+    let primitive_declaration: |scalar_observations|::TypeDecl = primitive_u8_type_decl(5u64);
+    let record_declaration: |scalar_observations|::TypeDecl = record_type_decl(6u64, true, 8u64);
     let types: [|scalar_observations|::TypeDecl; 6] = [
         bytes_declaration,
         array_declaration,
         reference_declaration,
         write_only_reference_declaration,
         primitive_declaration,
-        rec_declaration
+        record_declaration
     ];
 
-    let erased_f: |scalar_observations|::FieldDecl = |scalar_observations|::FieldDecl {
-        owner_type_id: 6u64,
-        case_id: 0u64,
-        field_id: 1u64,
-        is_erased: true,
-        kind: |scalar_observations|::FIELD_ERASED,
-        scalar: |scalar_observations|::u64_scalar(),
-        child_type_id: 0u64,
-        byte_carrier: |scalar_observations|::CARRIER_OWNED,
-        byte_access: |scalar_observations|::ACCESS_OWNED,
-        byte_capacity: 0u64
-    };
-    let prim_f: |scalar_observations|::FieldDecl = |scalar_observations|::FieldDecl {
-        owner_type_id: 6u64,
-        case_id: 0u64,
-        field_id: 2u64,
-        is_erased: false,
-        kind: |scalar_observations|::FIELD_STRUCTURAL,
-        scalar: |scalar_observations|::u64_scalar(),
-        child_type_id: 5u64,
-        byte_carrier: |scalar_observations|::CARRIER_OWNED,
-        byte_access: |scalar_observations|::ACCESS_OWNED,
-        byte_capacity: 0u64
-    };
-    let fields: [|scalar_observations|::FieldDecl; 2] = [erased_f, prim_f];
+    let fields: [|scalar_observations|::FieldDecl; 2] = [
+        make_field_decl(
+            6u64,
+            0u64,
+            1u64,
+            true,
+            |scalar_observations|::FIELD_ERASED,
+            |scalar_observations|::u64_scalar(),
+            0u64,
+            |scalar_observations|::CARRIER_OWNED,
+            0u64
+        ),
+        make_field_decl(
+            6u64,
+            0u64,
+            2u64,
+            false,
+            |scalar_observations|::FIELD_STRUCTURAL,
+            |scalar_observations|::u64_scalar(),
+            5u64,
+            |scalar_observations|::CARRIER_OWNED,
+            0u64
+        )
+    ];
 
-    let p_ref: |scalar_observations|::ReadProjection = |scalar_observations|::ReadProjection {
-        kind: |scalar_observations|::PROJ_REFERENT,
-        target_id: 0u64,
-        index_is_valid_integer: false,
-        index_is_address: false
-    };
-    let p_idx0: |scalar_observations|::ReadProjection = |scalar_observations|::ReadProjection {
-        kind: |scalar_observations|::PROJ_STATIC_FIXED_INDEX,
-        target_id: 0u64,
-        index_is_valid_integer: false,
-        index_is_address: false
-    };
-    let p_idx2: |scalar_observations|::ReadProjection = |scalar_observations|::ReadProjection {
-        kind: |scalar_observations|::PROJ_STATIC_FIXED_INDEX,
-        target_id: 2u64,
-        index_is_valid_integer: false,
-        index_is_address: false
-    };
-    let p_ext: |scalar_observations|::ReadProjection = |scalar_observations|::ReadProjection {
-        kind: |scalar_observations|::PROJ_EXTENT,
-        target_id: 0u64,
-        index_is_valid_integer: false,
-        index_is_address: false
-    };
-    let p_align: |scalar_observations|::ReadProjection = |scalar_observations|::ReadProjection {
-        kind: |scalar_observations|::PROJ_ALIGNMENT,
-        target_id: 0u64,
-        index_is_valid_integer: false,
-        index_is_address: false
-    };
-    let p_erased: |scalar_observations|::ReadProjection = |scalar_observations|::ReadProjection {
-        kind: |scalar_observations|::PROJ_STATIC_FIELD,
-        target_id: 1u64,
-        index_is_valid_integer: false,
-        index_is_address: false
-    };
-    let p_prim: |scalar_observations|::ReadProjection = |scalar_observations|::ReadProjection {
-        kind: |scalar_observations|::PROJ_STATIC_FIELD,
-        target_id: 2u64,
-        index_is_valid_integer: false,
-        index_is_address: false
-    };
+    let projection_referent: |scalar_observations|::ReadProjection = make_projection(|scalar_observations|::PROJ_REFERENT, 0u64);
+    let projection_index_zero: |scalar_observations|::ReadProjection = make_projection(|scalar_observations|::PROJ_STATIC_FIXED_INDEX, 0u64);
+    let projection_index_two: |scalar_observations|::ReadProjection = make_projection(|scalar_observations|::PROJ_STATIC_FIXED_INDEX, 2u64);
+    let projection_extent: |scalar_observations|::ReadProjection = make_projection(|scalar_observations|::PROJ_EXTENT, 0u64);
+    let projection_alignment: |scalar_observations|::ReadProjection = make_projection(|scalar_observations|::PROJ_ALIGNMENT, 0u64);
+    let projection_erased: |scalar_observations|::ReadProjection = make_projection(|scalar_observations|::PROJ_STATIC_FIELD, 1u64);
+    let projection_primitive: |scalar_observations|::ReadProjection = make_projection(|scalar_observations|::PROJ_STATIC_FIELD, 2u64);
 
-    let good_path: [|scalar_observations|::ReadProjection; 3] = [p_ref, p_idx0, p_ext];
-    let oob_path: [|scalar_observations|::ReadProjection; 3] = [p_ref, p_idx2, p_ext];
-    let erased_align_path: [|scalar_observations|::ReadProjection; 2] = [p_erased, p_align];
-    let erased_only_path: [|scalar_observations|::ReadProjection; 1] = [p_erased];
-    let prim_path: [|scalar_observations|::ReadProjection; 1] = [p_prim];
+    let good_path: [|scalar_observations|::ReadProjection; 3] = [projection_referent, projection_index_zero, projection_extent];
+    let oob_path: [|scalar_observations|::ReadProjection; 3] = [projection_referent, projection_index_two, projection_extent];
+    let erased_align_path: [|scalar_observations|::ReadProjection; 2] = [projection_erased, projection_alignment];
+    let erased_only_path: [|scalar_observations|::ReadProjection; 1] = [projection_erased];
+    let primitive_path: [|scalar_observations|::ReadProjection; 1] = [projection_primitive];
 
-    let r_good: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@types[..], @fields[..], 3u64, @good_path[..]);
-    let r_oob: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@types[..], @fields[..], 3u64, @oob_path[..]);
-    let r_wo: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@types[..], @fields[..], 4u64, @good_path[..]);
-    let r_erased_align: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(
+    let good_endpoint: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@types[..], @fields[..], 3u64, @good_path[..]);
+    let oob_endpoint: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@types[..], @fields[..], 3u64, @oob_path[..]);
+    let write_only_endpoint: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(
+        @types[..],
+        @fields[..],
+        4u64,
+        @good_path[..]
+    );
+    let erased_align_endpoint: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(
         @types[..],
         @fields[..],
         6u64,
         @erased_align_path[..]
     );
-    let r_erased_ok: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(
+    let erased_ok_endpoint: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(
         @types[..],
         @fields[..],
         6u64,
         @erased_only_path[..]
     );
-    let r_prim: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@types[..], @fields[..], 6u64, @prim_path[..]);
+    let primitive_endpoint: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(
+        @types[..],
+        @fields[..],
+        6u64,
+        @primitive_path[..]
+    );
 
-    assert_true(r_good.found && |scalar_observations|::is_u64_count(r_good.scalar) && r_good.crossing_count == 1u64 && r_good.fixed_indexed_count == 1u64
-        && r_good.last_fixed_extent == 2u64);
-    assert_true(!r_oob.found);
-    assert_true(!r_wo.found);
-    assert_true(!r_erased_align.found);
-    assert_true(r_erased_ok.found && |scalar_observations|::is_u64_count(r_erased_ok.scalar));
-    assert_true(r_prim.found && r_prim.has_primitive_decl && r_prim.primitive_decl_id == 5u64 && |scalar_observations|::scalar_type_eq(
-        r_prim.scalar,
+    assert_true(good_endpoint.found && |scalar_observations|::is_u64_count(good_endpoint.scalar) && good_endpoint.crossing_count == 1u64 && good_endpoint.fixed_indexed_count == 1u64
+        && good_endpoint.last_fixed_extent == 2u64);
+    assert_true(!oob_endpoint.found && !write_only_endpoint.found && !erased_align_endpoint.found);
+    assert_true(erased_ok_endpoint.found && |scalar_observations|::is_u64_count(erased_ok_endpoint.scalar));
+    assert_true(primitive_endpoint.found && primitive_endpoint.has_primitive_decl && primitive_endpoint.primitive_decl_id == 5u64 && |scalar_observations|::scalar_type_eq(
+        primitive_endpoint.scalar,
         |scalar_observations|::u8_scalar()
     ));
 
@@ -328,20 +361,27 @@ public machine test_structural_read_endpoint_and_extents()
     nested[0u64].byte_carrier = |scalar_observations|::CARRIER_BOUNDED_VIEW;
     nested[0u64].access = |scalar_observations|::ACCESS_SHARED_BORROW;
     nested[0u64].byte_capacity = 8u64;
-    mutable indexes: [|scalar_observations|::ReadProjection; 3] = [p_ref, p_idx0, p_idx0];
+    mutable indexes: [|scalar_observations|::ReadProjection; 3] = [
+        projection_referent,
+        projection_index_zero,
+        projection_index_zero
+    ];
     indexes[2u64].target_id = 7u64;
-    let last: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@nested[..], @fields[..], 3u64, @indexes[..]);
-    assert_true(last.found && last.crossing_count == 1u64 && |scalar_observations|::scalar_type_eq(last.scalar, |scalar_observations|::u8_scalar()));
+    let last_endpoint: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@nested[..], @fields[..], 3u64, @indexes[..]);
+    assert_true(last_endpoint.found && last_endpoint.crossing_count == 1u64 && |scalar_observations|::scalar_type_eq(
+        last_endpoint.scalar,
+        |scalar_observations|::u8_scalar()
+    ));
     indexes[2u64].target_id = 8u64;
     assert_true(!|scalar_observations|::scalar_read_endpoint(@nested[..], @fields[..], 3u64, @indexes[..]).found);
-    indexes[2u64] = p_ext;
-    let extent: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@nested[..], @fields[..], 3u64, @indexes[..]);
-    assert_true(extent.found && |scalar_observations|::scalar_type_eq(extent.scalar, |scalar_observations|::u64_scalar()));
+    indexes[2u64] = projection_extent;
+    let extent_endpoint: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@nested[..], @fields[..], 3u64, @indexes[..]);
+    assert_true(extent_endpoint.found && |scalar_observations|::scalar_type_eq(extent_endpoint.scalar, |scalar_observations|::u64_scalar()));
     nested[0u64].access = |scalar_observations|::ACCESS_WRITE_ONLY_BORROW;
     assert_true(!|scalar_observations|::scalar_read_endpoint(@nested[..], @fields[..], 3u64, @indexes[..]).found);
     nested[0u64].access = 99u8;
     assert_true(!|scalar_observations|::scalar_read_endpoint(@nested[..], @fields[..], 3u64, @indexes[..]).found);
-    indexes[2u64] = p_idx0;
+    indexes[2u64] = projection_index_zero;
     assert_true(!|scalar_observations|::scalar_read_endpoint(@nested[..], @fields[..], 3u64, @indexes[..]).found);
     nested[0u64].access = |scalar_observations|::ACCESS_SHARED_BORROW;
     nested[0u64].byte_carrier = 99u8;
@@ -354,16 +394,18 @@ public machine test_structural_read_endpoint_and_extents()
     nested[0u64] = primitive_declaration;
     nested[0u64].scalar = |scalar_observations|::u64_scalar();
     nested[1u64].element_type_id = 5u64;
-    let element: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@nested[..], @fields[..], 3u64, @indexes[0u64..2u64]);
-    assert_true(element.found && element.primitive_decl_id == 5u64 && |scalar_observations|::scalar_type_eq(element.scalar, |scalar_observations|::u64_scalar()));
+    let element_endpoint: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(
+        @nested[..],
+        @fields[..],
+        3u64,
+        @indexes[0u64..2u64]
+    );
+    assert_true(element_endpoint.found && element_endpoint.primitive_decl_id == 5u64 && |scalar_observations|::scalar_type_eq(
+        element_endpoint.scalar,
+        |scalar_observations|::u64_scalar()
+    ));
     nested[0u64].scalar.kind = 99u8;
     assert_true(!|scalar_observations|::scalar_read_endpoint(@nested[..], @fields[..], 3u64, @indexes[0u64..2u64]).found);
-}
-
-machine whole(
-    place: u64
-) -> |scalar_observations|::ForwardingSource {
-    |scalar_observations|::ForwardingSource { place: place, start: 0u64, end: 0u64, immutable: true }
 }
 
 public machine test_alignment_bounds_and_inline_chain()
@@ -376,15 +418,15 @@ public machine test_alignment_bounds_and_inline_chain()
     };
     let moved: |scalar_observations|::PlaceProducer = |scalar_observations|::PlaceProducer {
         place_id: 2u64,
-        operation: |scalar_observations|::Producer::Move { source: whole(1u64) }
+        operation: |scalar_observations|::Producer::Move { source: whole_source(1u64) }
     };
     let local: |scalar_observations|::PlaceProducer = |scalar_observations|::PlaceProducer {
         place_id: 3u64,
-        operation: |scalar_observations|::Producer::LocalReference { source: whole(2u64) }
+        operation: |scalar_observations|::Producer::LocalReference { source: whole_source(2u64) }
     };
-    mutable source: |scalar_observations|::ForwardingSource = whole(2u64);
+    mutable source: |scalar_observations|::ForwardingSource = whole_source(2u64);
     source.immutable = false;
-    mutable prods: [|scalar_observations|::PlaceProducer; 4] = [
+    mutable producers: [|scalar_observations|::PlaceProducer; 4] = [
         fresh,
         moved,
         local,
@@ -405,7 +447,7 @@ public machine test_alignment_bounds_and_inline_chain()
         cap: 8u64
     };
     let inline_ok: |scalar_observations|::StorageAlignment = |scalar_observations|::storage_alignment_bounds(
-        @prods[..],
+        @producers[..],
         @prefix[..],
         query,
         @mutable path[..],
@@ -414,7 +456,7 @@ public machine test_alignment_bounds_and_inline_chain()
     assert_true(inline_ok.fresh && |scalar_observations|::known_storage_alignment(inline_ok) == 8u64);
     query.place = 4u64;
     let unknown: |scalar_observations|::StorageAlignment = |scalar_observations|::storage_alignment_bounds(
-        @prods[..],
+        @producers[..],
         @prefix[..],
         query,
         @mutable path[..],
@@ -424,7 +466,7 @@ public machine test_alignment_bounds_and_inline_chain()
     query.place = 1u64;
     query.byte_offset = 0u64;
     let capped: |scalar_observations|::StorageAlignment = |scalar_observations|::storage_alignment_bounds(
-        @prods[..],
+        @producers[..],
         @prefix[..],
         query,
         @mutable path[..],
@@ -433,7 +475,7 @@ public machine test_alignment_bounds_and_inline_chain()
     assert_true(|scalar_observations|::known_storage_alignment(capped) == 8u64);
     query.byte_offset = 12u64;
     let range: |scalar_observations|::StorageAlignment = |scalar_observations|::storage_alignment_bounds(
-        @prods[..],
+        @producers[..],
         @prefix[..],
         query,
         @mutable path[..],
@@ -442,22 +484,22 @@ public machine test_alignment_bounds_and_inline_chain()
     assert_true(range.fresh && range.minimum == 4u64 && range.maximum == 8u64 && |scalar_observations|::known_storage_alignment(range) == 0u64);
 
     // A view's source prepends a referent before the fixed index.
-    source = whole(3u64);
+    source = whole_source(3u64);
     source.end = 1u64;
-    prods[3u64].operation = |scalar_observations|::Producer::WholeView { source: source };
+    producers[3u64].operation = |scalar_observations|::Producer::WholeView { source: source };
     query.place = 4u64;
     path[1u64] = |scalar_observations|::PathStep::RuntimeIndex { has_constant: true };
-    assert_true(|scalar_observations|::storage_alignment_bounds(@prods[..], @prefix[..], query, @mutable path[..], 1u64).fresh);
+    assert_true(|scalar_observations|::storage_alignment_bounds(@producers[..], @prefix[..], query, @mutable path[..], 1u64).fresh);
     path[1u64] = |scalar_observations|::PathStep::RuntimeIndex { has_constant: false };
-    assert_true(!|scalar_observations|::storage_alignment_bounds(@prods[..], @prefix[..], query, @mutable path[..], 1u64).fresh);
+    assert_true(!|scalar_observations|::storage_alignment_bounds(@producers[..], @prefix[..], query, @mutable path[..], 1u64).fresh);
     path[1u64] = |scalar_observations|::PathStep::FixedIndex;
-    assert_true(!|scalar_observations|::storage_alignment_bounds(@prods[..], @prefix[..], query, @mutable path[1u64..], 0u64).fresh);
-    assert_true(!|scalar_observations|::storage_alignment_bounds(@prods[..], @prefix[0u64..0u64], query, @mutable path[..], 1u64).fresh);
+    assert_true(!|scalar_observations|::storage_alignment_bounds(@producers[..], @prefix[..], query, @mutable path[1u64..], 0u64).fresh);
+    assert_true(!|scalar_observations|::storage_alignment_bounds(@producers[..], @prefix[0u64..0u64], query, @mutable path[..], 1u64).fresh);
 
     query.place = 1u64;
     query.cap = 0u64;
     let symbolic: |scalar_observations|::StorageAlignment = |scalar_observations|::storage_alignment_bounds(
-        @prods[..],
+        @producers[..],
         @prefix[..],
         query,
         @mutable path[..],
@@ -466,13 +508,13 @@ public machine test_alignment_bounds_and_inline_chain()
     assert_true(!symbolic.fresh && symbolic.minimum == 1u64 && symbolic.maximum == 0u64);
     query.cap = 8u64;
     query.stays_inline = false;
-    assert_true(!|scalar_observations|::storage_alignment_bounds(@prods[..], @prefix[..], query, @mutable path[..], 2u64).fresh);
+    assert_true(!|scalar_observations|::storage_alignment_bounds(@producers[..], @prefix[..], query, @mutable path[..], 2u64).fresh);
     query.stays_inline = true;
-    prods[0u64].operation = |scalar_observations|::Producer::FreshInline { base_alignment: 3u64 };
-    assert_true(!|scalar_observations|::storage_alignment_bounds(@prods[..], @prefix[..], query, @mutable path[..], 2u64).fresh);
-    prods[0u64] = fresh;
-    prods[1u64] = fresh;
-    assert_true(!|scalar_observations|::storage_alignment_bounds(@prods[..], @prefix[..], query, @mutable path[..], 2u64).fresh);
+    producers[0u64].operation = |scalar_observations|::Producer::FreshInline { base_alignment: 3u64 };
+    assert_true(!|scalar_observations|::storage_alignment_bounds(@producers[..], @prefix[..], query, @mutable path[..], 2u64).fresh);
+    producers[0u64] = fresh;
+    producers[1u64] = fresh;
+    assert_true(!|scalar_observations|::storage_alignment_bounds(@producers[..], @prefix[..], query, @mutable path[..], 2u64).fresh);
 
     let prop_bounded: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::storage_alignment_proposition(
         |scalar_observations|::u64_scalar(),
@@ -486,22 +528,15 @@ public machine test_alignment_bounds_and_inline_chain()
         true,
         4u64
     );
-
-    let p_align: |scalar_observations|::ReadProjection = |scalar_observations|::ReadProjection {
-        kind: |scalar_observations|::PROJ_ALIGNMENT,
-        target_id: 0u64,
-        index_is_valid_integer: false,
-        index_is_address: false
-    };
-    let align_path: [|scalar_observations|::ReadProjection; 1] = [p_align];
-    let obs_bound: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::structural_observation_bound(
+    let align_path: [|scalar_observations|::ReadProjection; 1] = [make_projection(|scalar_observations|::PROJ_ALIGNMENT, 0u64)];
+    let observation_bound: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::structural_observation_bound(
         @align_path[..],
         |scalar_observations|::u64_scalar()
     );
 
     assert_true(prop_bounded.has_fact && prop_bounded.minimum == 4u64 && prop_bounded.has_maximum && prop_bounded.maximum == 16u64);
     assert_true(prop_lower.has_fact && prop_lower.minimum == 8u64 && !prop_lower.has_maximum);
-    assert_true(obs_bound.has_fact && obs_bound.minimum == 1u64 && !obs_bound.has_maximum);
+    assert_true(observation_bound.has_fact && observation_bound.minimum == 1u64 && !observation_bound.has_maximum);
 }
 
 machine is_plain_packed_array_type(
@@ -535,8 +570,8 @@ machine lookup_single_boundary_machine(
     bound_machine_index: u64,
     query_boundary_id: u64
 ) -> u64 {
-    let bindings: [|s_roots|::BoundaryBinding; 1] = [|s_roots|::BoundaryBinding { boundary_id: bound_id, machine_idx: bound_machine_index }];
-    |s_roots|::lookup_boundary_machine(@bindings[..], query_boundary_id)
+    let bindings: [|evaluation_roots|::BoundaryBinding; 1] = [|evaluation_roots|::BoundaryBinding { boundary_id: bound_id, machine_idx: bound_machine_index }];
+    |evaluation_roots|::lookup_boundary_machine(@bindings[..], query_boundary_id)
 }
 
 machine single_provider_edge_status(
@@ -545,31 +580,31 @@ machine single_provider_edge_status(
     query_boundary_id: u64,
     query_machine_id: u64
 ) -> u8 {
-    let bindings: [|s_orig|::CallableDeclBinding; 2] = [
-        |s_orig|::CallableDeclBinding {
-            callable_kind: |s_orig|::CALLABLE_BOUNDARY,
+    let bindings: [|scalar_origins|::CallableDeclBinding; 2] = [
+        |scalar_origins|::CallableDeclBinding {
+            callable_kind: |scalar_origins|::CALLABLE_BOUNDARY,
             callable_id: boundary_id,
             declaration_id: 10u64
         },
-        |s_orig|::CallableDeclBinding {
-            callable_kind: |s_orig|::CALLABLE_MACHINE,
+        |scalar_origins|::CallableDeclBinding {
+            callable_kind: |scalar_origins|::CALLABLE_MACHINE,
             callable_id: machine_id,
             declaration_id: 20u64
         }
     ];
-    let providers: [|s_orig|::ProviderPair; 1] = [|s_orig|::ProviderPair { boundary_id: query_boundary_id, machine_id: query_machine_id }];
-    mutable out: [|s_orig|::ProofEdge; 1];
-    let outcome: |s_orig|::EdgeBuildResult = |s_orig|::proof_provider_edges(@bindings[..], @providers[..], @mutable out[..]);
+    let providers: [|scalar_origins|::ProviderPair; 1] = [|scalar_origins|::ProviderPair { boundary_id: query_boundary_id, machine_id: query_machine_id }];
+    mutable edges_output: [|scalar_origins|::ProofEdge; 1];
+    let outcome: |scalar_origins|::EdgeBuildResult = |scalar_origins|::proof_provider_edges(@bindings[..], @providers[..], @mutable edges_output[..]);
     outcome.error
 }
 
 machine float_source_matches_empty(
     owner_id: u32
 ) -> bool8 {
-    let empty: |s_prod|::FloatMeaningSourceRow = |s_prod|::empty_float_source();
-    mutable probe: |s_prod|::FloatMeaningSourceRow = empty;
+    let empty: |scalar_producers|::FloatMeaningSourceRow = |scalar_producers|::empty_float_source();
+    mutable probe: |scalar_producers|::FloatMeaningSourceRow = empty;
     probe.owner_id = owner_id;
-    |s_prod|::float_source_eq(empty, probe)
+    |scalar_producers|::float_source_eq(empty, probe)
 }
 
 machine scalar_field_needs_init_evidence(
@@ -585,15 +620,15 @@ machine scalar_field_needs_init_evidence(
     })
 }
 
-machine prop_is_reflexive_tautology(
-    prop_kind: u8,
+machine proposition_is_reflexive_tautology(
+    proposition_kind: u8,
     left_id: u64,
     right_id: u64
 ) -> bool8 {
-    |s_tr|::is_reflexive_tautology(|s_tr|::AtomicProp {
-        kind: prop_kind,
-        left: |s_tr|::ScalarTermRow { kind: |s_tr|::TERM_VALUE, id_or_val: left_id },
-        right: |s_tr|::ScalarTermRow { kind: |s_tr|::TERM_VALUE, id_or_val: right_id }
+    |target_ranges|::is_reflexive_tautology(|target_ranges|::AtomicProp {
+        kind: proposition_kind,
+        left: |target_ranges|::ScalarTermRow { kind: |target_ranges|::TERM_VALUE, id_or_val: left_id },
+        right: |target_ranges|::ScalarTermRow { kind: |target_ranges|::TERM_VALUE, id_or_val: right_id }
     })
 }
 
@@ -622,15 +657,15 @@ public machine test_scalar_observation_dependencies()
     assert_true(!scalar_field_needs_init_evidence(0u8));
 
     // target-ranges (`psi_semantics_scalar_target_ranges`)
-    assert_true(prop_is_reflexive_tautology(2u8, 4u64, 4u64));
-    assert_true(!prop_is_reflexive_tautology(2u8, 4u64, 5u64));
+    assert_true(proposition_is_reflexive_tautology(2u8, 4u64, 4u64));
+    assert_true(!proposition_is_reflexive_tautology(2u8, 4u64, 5u64));
 
     // direct module `scalar_observations`
     assert_true(|scalar_observations|::is_u64_count(|scalar_observations|::u64_scalar()));
     assert_true(!|scalar_observations|::is_u64_count(|scalar_observations|::u8_scalar()));
 }
 
-machine fill_apps_unbounded(
+machine fill_applications_unbounded(
     buffer: @mutable [|scalar_observations|::ScalarApplicationEntry],
     index: u64
 )
@@ -638,20 +673,20 @@ machine fill_apps_unbounded(
     requires buffer.length <= 1000u64
     terminates by buffer.length - index
 {
-    match (index == buffer.length) {
+    match index == buffer.length {
         true -> {},
         false -> {
-            let meas: u8 = match index == 14u64 {
+            let measurement: u8 = match index == 14u64 {
                 true -> |scalar_observations|::LAYOUT_ALIGNMENT,
                 false -> |scalar_observations|::LAYOUT_SIZE
             };
             buffer[index] = |scalar_observations|::ScalarApplicationEntry {
                 application_id: 100u64 + index,
                 subject_type_id: 500u64 + index,
-                measurement: meas,
+                measurement: measurement,
                 carrier: |scalar_observations|::u64_scalar()
             };
-            fill_apps_unbounded(buffer, index + 1u64)
+            fill_applications_unbounded(buffer, index + 1u64)
         }
     };
 }
@@ -664,14 +699,14 @@ machine fill_move_chain(
     requires buffer.length <= 1000u64
     terminates by buffer.length - index
 {
-    match (index == buffer.length) {
+    match index == buffer.length {
         true -> {},
         false -> {
-            let op_entry: |scalar_observations|::Producer = match index == 0u64 {
+            let producer_operation: |scalar_observations|::Producer = match index == 0u64 {
                 true -> |scalar_observations|::Producer::FreshInline { base_alignment: 32u64 },
-                false -> |scalar_observations|::Producer::Move { source: whole(index) }
+                false -> |scalar_observations|::Producer::Move { source: whole_source(index) }
             };
-            buffer[index] = |scalar_observations|::PlaceProducer { place_id: index + 1u64, operation: op_entry };
+            buffer[index] = |scalar_observations|::PlaceProducer { place_id: index + 1u64, operation: producer_operation };
             fill_move_chain(buffer, index + 1u64)
         }
     };
@@ -689,71 +724,26 @@ machine fill_deep_record_chain(
     requires index <= 12u64
     terminates by 12u64 - index
 {
-    match (index == 12u64) {
+    match index == 12u64 {
         true -> {
-            types[12u64] = |scalar_observations|::TypeDecl {
-                type_id: 13u64,
-                shape: |scalar_observations|::SHAPE_PRIMITIVE_SCALAR,
-                scalar: |scalar_observations|::u8_scalar(),
-                element_type_id: 0u64,
-                has_literal_length: false,
-                array_length: 0u64,
-                access: |scalar_observations|::ACCESS_OWNED,
-                byte_carrier: |scalar_observations|::CARRIER_OWNED,
-                byte_capacity: 0u64,
-                inline_alignment: 1u64,
-                has_alignment_cap: true,
-                alignment_cap: 1u64
-            };
-            types[13u64] = |scalar_observations|::TypeDecl {
-                type_id: 99u64,
-                shape: |scalar_observations|::SHAPE_RECORD,
-                scalar: |scalar_observations|::u64_scalar(),
-                element_type_id: 0u64,
-                has_literal_length: false,
-                array_length: 0u64,
-                access: |scalar_observations|::ACCESS_OWNED,
-                byte_carrier: |scalar_observations|::CARRIER_OWNED,
-                byte_capacity: 0u64,
-                inline_alignment: 8u64,
-                has_alignment_cap: true,
-                alignment_cap: 8u64
-            };
+            types[12u64] = primitive_u8_type_decl(13u64);
+            types[13u64] = record_type_decl(99u64, true, 8u64);
             fields[12u64] = empty_field();
         },
         false -> {
-            types[index] = |scalar_observations|::TypeDecl {
-                type_id: index + 1u64,
-                shape: |scalar_observations|::SHAPE_RECORD,
-                scalar: |scalar_observations|::u64_scalar(),
-                element_type_id: 0u64,
-                has_literal_length: false,
-                array_length: 0u64,
-                access: |scalar_observations|::ACCESS_OWNED,
-                byte_carrier: |scalar_observations|::CARRIER_OWNED,
-                byte_capacity: 0u64,
-                inline_alignment: 8u64,
-                has_alignment_cap: true,
-                alignment_cap: 8u64
-            };
-            fields[index] = |scalar_observations|::FieldDecl {
-                owner_type_id: index + 1u64,
-                case_id: 0u64,
-                field_id: 10u64 + index,
-                is_erased: false,
-                kind: |scalar_observations|::FIELD_STRUCTURAL,
-                scalar: |scalar_observations|::u64_scalar(),
-                child_type_id: index + 2u64,
-                byte_carrier: |scalar_observations|::CARRIER_OWNED,
-                byte_access: |scalar_observations|::ACCESS_OWNED,
-                byte_capacity: 0u64
-            };
-            path[index] = |scalar_observations|::ReadProjection {
-                kind: |scalar_observations|::PROJ_STATIC_FIELD,
-                target_id: 10u64 + index,
-                index_is_valid_integer: false,
-                index_is_address: false
-            };
+            types[index] = record_type_decl(index + 1u64, true, 8u64);
+            fields[index] = make_field_decl(
+                index + 1u64,
+                0u64,
+                10u64 + index,
+                false,
+                |scalar_observations|::FIELD_STRUCTURAL,
+                |scalar_observations|::u64_scalar(),
+                index + 2u64,
+                |scalar_observations|::CARRIER_OWNED,
+                0u64
+            );
+            path[index] = make_projection(|scalar_observations|::PROJ_STATIC_FIELD, 10u64 + index);
             fill_deep_record_chain(types, fields, path, index + 1u64)
         }
     };
@@ -764,52 +754,37 @@ public machine test_scalar_observations_slice_unbounded()
     crashes? Trap
 {
     // 1. 16-entry application catalog (past legacy 8-entry cap)
-    mutable apps: [|scalar_observations|::ScalarApplicationEntry; 16];
-    fill_apps_unbounded(@mutable apps[..], 0u64);
-    let eq_hi: |scalar_observations|::ReadEquationResult = |scalar_observations|::scalar_application_read_equation(
-        @apps[..],
+    mutable applications: [|scalar_observations|::ScalarApplicationEntry; 16];
+    fill_applications_unbounded(@mutable applications[..], 0u64);
+    let high_equation: |scalar_observations|::ReadEquationResult = read_equation(@applications[..], true, 114u64, 77u64, |scalar_observations|::u64_scalar());
+    let missing_equation: |scalar_observations|::ReadEquationResult = read_equation(@applications[..], true, 999u64, 77u64, |scalar_observations|::u64_scalar());
+    let bad_carrier_equation: |scalar_observations|::ReadEquationResult = read_equation(
+        @applications[..],
         true,
         114u64,
         77u64,
-        true,
-        |scalar_observations|::u64_scalar()
-    );
-    let eq_miss: |scalar_observations|::ReadEquationResult = |scalar_observations|::scalar_application_read_equation(
-        @apps[..],
-        true,
-        999u64,
-        77u64,
-        true,
-        |scalar_observations|::u64_scalar()
-    );
-    let eq_bad_carrier: |scalar_observations|::ReadEquationResult = |scalar_observations|::scalar_application_read_equation(
-        @apps[..],
-        true,
-        114u64,
-        77u64,
-        true,
         |scalar_observations|::u8_scalar()
     );
-    assert_true(eq_hi.ok && eq_hi.has_equation && eq_hi.value_id == 77u64 && eq_hi.application_id == 114u64);
-    assert_true(!eq_miss.ok && eq_miss.error_code == |scalar_observations|::ERR_NO_CATALOG_DECL);
-    assert_true(!eq_bad_carrier.ok && eq_bad_carrier.error_code == |scalar_observations|::ERR_CARRIER_MISMATCH);
+    assert_true(high_equation.ok && high_equation.has_equation && high_equation.value_id == 77u64 && high_equation.application_id == 114u64);
+    assert_true(!missing_equation.ok && missing_equation.error_code == |scalar_observations|::ERR_NO_CATALOG_DECL);
+    assert_true(!bad_carrier_equation.ok && bad_carrier_equation.error_code == |scalar_observations|::ERR_CARRIER_MISMATCH);
 
-    let b_hi: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::layout_observation_bound(
-        @apps[..],
+    let high_bound: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::layout_observation_bound(
+        @applications[..],
         114u64,
         |scalar_observations|::u64_scalar()
     );
-    let b_size: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::layout_observation_bound(
-        @apps[..],
+    let size_bound: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::layout_observation_bound(
+        @applications[..],
         113u64,
         |scalar_observations|::u64_scalar()
     );
-    assert_true(b_hi.has_fact && b_hi.minimum == 1u64 && !b_hi.has_maximum);
-    assert_true(!b_size.has_fact);
+    assert_true(high_bound.has_fact && high_bound.minimum == 1u64 && !high_bound.has_maximum);
+    assert_true(!size_bound.has_fact);
 
     // 2. 20-producer chain (past legacy 8-producer and 16-hop caps) + negative twins
-    mutable prods: [|scalar_observations|::PlaceProducer; 20];
-    fill_move_chain(@mutable prods[..], 0u64);
+    mutable producers: [|scalar_observations|::PlaceProducer; 20];
+    fill_move_chain(@mutable producers[..], 0u64);
     let query: |scalar_observations|::AlignmentLocation = |scalar_observations|::AlignmentLocation {
         place: 20u64,
         stays_inline: true,
@@ -819,7 +794,7 @@ public machine test_scalar_observations_slice_unbounded()
     mutable chain_path: [|scalar_observations|::PathStep; 1] = [|scalar_observations|::PathStep::Field];
     let prefix: [|scalar_observations|::PathStep; 1] = [|scalar_observations|::PathStep::Field];
     let deep: |scalar_observations|::StorageAlignment = |scalar_observations|::storage_alignment_bounds(
-        @prods[..],
+        @producers[..],
         @prefix[..],
         query,
         @mutable chain_path[..],
@@ -827,16 +802,16 @@ public machine test_scalar_observations_slice_unbounded()
     );
     assert_true(deep.fresh && deep.minimum == 16u64 && deep.maximum == 16u64);
     let missing: |scalar_observations|::StorageAlignment = |scalar_observations|::storage_alignment_bounds(
-        @prods[1u64..],
+        @producers[1u64..],
         @prefix[..],
         query,
         @mutable chain_path[..],
         1u64
     );
     assert_true(!missing.fresh);
-    prods[0u64].operation = |scalar_observations|::Producer::Move { source: whole(20u64) };
+    producers[0u64].operation = |scalar_observations|::Producer::Move { source: whole_source(20u64) };
     let cycle: |scalar_observations|::StorageAlignment = |scalar_observations|::storage_alignment_bounds(
-        @prods[..],
+        @producers[..],
         @prefix[..],
         query,
         @mutable chain_path[..],
@@ -849,213 +824,139 @@ public machine test_scalar_observations_slice_unbounded()
     mutable fields: [|scalar_observations|::FieldDecl; 13];
     mutable path: [|scalar_observations|::ReadProjection; 12];
     fill_deep_record_chain(@mutable types[..], @mutable fields[..], @mutable path[..], 0u64);
-    let ep_deep: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@types[..], @fields[..], 1u64, @path[..]);
-    assert_true(ep_deep.found && ep_deep.has_primitive_decl && ep_deep.primitive_decl_id == 13u64 && |scalar_observations|::scalar_type_eq(
-        ep_deep.scalar,
+    let deep_endpoint: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@types[..], @fields[..], 1u64, @path[..]);
+    assert_true(deep_endpoint.found && deep_endpoint.has_primitive_decl && deep_endpoint.primitive_decl_id == 13u64 && |scalar_observations|::scalar_type_eq(
+        deep_endpoint.scalar,
         |scalar_observations|::u8_scalar()
     ));
 
     // 12-step alignment observation path (past 8-step cap) + negative twin
     mutable align_path: [|scalar_observations|::ReadProjection; 12] = path;
-    align_path[11u64] = |scalar_observations|::ReadProjection {
-        kind: |scalar_observations|::PROJ_ALIGNMENT,
-        target_id: 0u64,
-        index_is_valid_integer: false,
-        index_is_address: false
-    };
-    let ob_deep: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::structural_observation_bound(
+    align_path[11u64] = make_projection(|scalar_observations|::PROJ_ALIGNMENT, 0u64);
+    let deep_observation: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::structural_observation_bound(
         @align_path[..],
         |scalar_observations|::u64_scalar()
     );
-    let ob_non_align: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::structural_observation_bound(
+    let non_align_observation: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::structural_observation_bound(
         @path[..],
         |scalar_observations|::u64_scalar()
     );
-    let ob_empty: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::structural_observation_bound(
+    let empty_observation: |scalar_observations|::AlignmentBoundFact = |scalar_observations|::structural_observation_bound(
         @path[0u64..0u64],
         |scalar_observations|::u64_scalar()
     );
-    assert_true(ob_deep.has_fact && ob_deep.minimum == 1u64 && !ob_deep.has_maximum);
-    assert_true(!ob_non_align.has_fact);
-    assert_true(!ob_empty.has_fact);
+    assert_true(deep_observation.has_fact && deep_observation.minimum == 1u64 && !deep_observation.has_maximum);
+    assert_true(!non_align_observation.has_fact && !empty_observation.has_fact);
 
     // Negative twin: duplicate/ambiguous TypeDecl ID fails closed
-    mutable dup_types: [|scalar_observations|::TypeDecl; 14] = types;
-    dup_types[13u64].type_id = 12u64;
-    let ep_dup_type: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@dup_types[..], @fields[..], 1u64, @path[..]);
-    assert_true(!ep_dup_type.found);
+    mutable duplicate_types: [|scalar_observations|::TypeDecl; 14] = types;
+    duplicate_types[13u64].type_id = 12u64;
+    assert_true(!|scalar_observations|::scalar_read_endpoint(@duplicate_types[..], @fields[..], 1u64, @path[..]).found);
 
     // Negative twin: duplicate/ambiguous FieldDecl fails closed
-    mutable dup_fields: [|scalar_observations|::FieldDecl; 13] = fields;
-    dup_fields[12u64] = fields[11u64];
-    let ep_dup_field: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@types[..], @dup_fields[..], 1u64, @path[..]);
-    assert_true(!ep_dup_field.found);
+    mutable duplicate_fields: [|scalar_observations|::FieldDecl; 13] = fields;
+    duplicate_fields[12u64] = fields[11u64];
+    assert_true(!|scalar_observations|::scalar_read_endpoint(@types[..], @duplicate_fields[..], 1u64, @path[..]).found);
 }
 
 public machine test_target_sum_scalar_read_endpoints()
     satisfies PsiSemanticsScalarObservationsTests::run
     crashes? Trap
 {
-    let types: [|scalar_observations|::TypeDecl; 1] = [|scalar_observations|::TypeDecl { type_id: 1u64, shape: |scalar_observations|::SHAPE_TARGET_SUM, scalar: |scalar_observations|::u64_scalar(), element_type_id: 0u64, has_literal_length: false, array_length: 0u64, access: |scalar_observations|::ACCESS_OWNED, byte_carrier: |scalar_observations|::CARRIER_OWNED, byte_capacity: 0u64, inline_alignment: 8u64, has_alignment_cap: false, alignment_cap: 0u64 }];
+    let types: [|scalar_observations|::TypeDecl; 1] = [make_type_decl(1u64, |scalar_observations|::SHAPE_TARGET_SUM, |scalar_observations|::u64_scalar(), 0u64, false, 0u64, |scalar_observations|::ACCESS_OWNED, |scalar_observations|::CARRIER_OWNED, 8u64, false, 0u64)];
     let fields: [|scalar_observations|::FieldDecl; 2] = [
         // Direct common field 10 -> u64
-        |scalar_observations|::FieldDecl {
-            owner_type_id: 1u64,
-            case_id: 0u64,
-            field_id: 10u64,
-            is_erased: false,
-            kind: |scalar_observations|::FIELD_SCALAR,
-            scalar: |scalar_observations|::u64_scalar(),
-            child_type_id: 0u64,
-            byte_carrier: |scalar_observations|::CARRIER_OWNED,
-            byte_access: |scalar_observations|::ACCESS_OWNED,
-            byte_capacity: 0u64
-        },
+        make_field_decl(
+            1u64,
+            0u64,
+            10u64,
+            false,
+            |scalar_observations|::FIELD_SCALAR,
+            |scalar_observations|::u64_scalar(),
+            0u64,
+            |scalar_observations|::CARRIER_OWNED,
+            0u64
+        ),
         // Case 5 payload field 20 -> u8
-        |scalar_observations|::FieldDecl {
-            owner_type_id: 1u64,
-            case_id: 5u64,
-            field_id: 20u64,
-            is_erased: false,
-            kind: |scalar_observations|::FIELD_SCALAR,
-            scalar: |scalar_observations|::u8_scalar(),
-            child_type_id: 0u64,
-            byte_carrier: |scalar_observations|::CARRIER_OWNED,
-            byte_access: |scalar_observations|::ACCESS_OWNED,
-            byte_capacity: 0u64
-        }
+        make_field_decl(
+            1u64,
+            5u64,
+            20u64,
+            false,
+            |scalar_observations|::FIELD_SCALAR,
+            |scalar_observations|::u8_scalar(),
+            0u64,
+            |scalar_observations|::CARRIER_OWNED,
+            0u64
+        )
     ];
-    let direct_path: [|scalar_observations|::ReadProjection; 1] = [|scalar_observations|::ReadProjection { kind: |scalar_observations|::PROJ_STATIC_FIELD, target_id: 10u64, index_is_valid_integer: false, index_is_address: false }];
+    let direct_path: [|scalar_observations|::ReadProjection; 1] = [make_projection(|scalar_observations|::PROJ_STATIC_FIELD, 10u64)];
     let case_path: [|scalar_observations|::ReadProjection; 2] = [
-        |scalar_observations|::ReadProjection {
-            kind: |scalar_observations|::PROJ_STATIC_CASE,
-            target_id: 5u64,
-            index_is_valid_integer: false,
-            index_is_address: false
-        },
-        |scalar_observations|::ReadProjection {
-            kind: |scalar_observations|::PROJ_STATIC_FIELD,
-            target_id: 20u64,
-            index_is_valid_integer: false,
-            index_is_address: false
-        }
+        make_projection(|scalar_observations|::PROJ_STATIC_CASE, 5u64),
+        make_projection(|scalar_observations|::PROJ_STATIC_FIELD, 20u64)
     ];
     let missing_case_path: [|scalar_observations|::ReadProjection; 2] = [
-        |scalar_observations|::ReadProjection {
-            kind: |scalar_observations|::PROJ_STATIC_CASE,
-            target_id: 99u64,
-            index_is_valid_integer: false,
-            index_is_address: false
-        },
-        |scalar_observations|::ReadProjection {
-            kind: |scalar_observations|::PROJ_STATIC_FIELD,
-            target_id: 20u64,
-            index_is_valid_integer: false,
-            index_is_address: false
-        }
+        make_projection(|scalar_observations|::PROJ_STATIC_CASE, 99u64),
+        make_projection(|scalar_observations|::PROJ_STATIC_FIELD, 20u64)
     ];
-    let missing_field_path: [|scalar_observations|::ReadProjection; 1] = [|scalar_observations|::ReadProjection { kind: |scalar_observations|::PROJ_STATIC_FIELD, target_id: 20u64, index_is_valid_integer: false, index_is_address: false }];
+    let missing_field_path: [|scalar_observations|::ReadProjection; 1] = [make_projection(|scalar_observations|::PROJ_STATIC_FIELD, 20u64)];
 
-    let ep_direct: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@types[..], @fields[..], 1u64, @direct_path[..]);
-    assert_true(ep_direct.found && |scalar_observations|::scalar_type_eq(ep_direct.scalar, |scalar_observations|::u64_scalar()));
+    let direct_endpoint: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(
+        @types[..],
+        @fields[..],
+        1u64,
+        @direct_path[..]
+    );
+    assert_true(direct_endpoint.found && |scalar_observations|::scalar_type_eq(direct_endpoint.scalar, |scalar_observations|::u64_scalar()));
 
-    let ep_case: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@types[..], @fields[..], 1u64, @case_path[..]);
-    assert_true(ep_case.found && |scalar_observations|::scalar_type_eq(ep_case.scalar, |scalar_observations|::u8_scalar()));
+    let case_endpoint: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(@types[..], @fields[..], 1u64, @case_path[..]);
+    assert_true(case_endpoint.found && |scalar_observations|::scalar_type_eq(case_endpoint.scalar, |scalar_observations|::u8_scalar()));
 
     // Negative: unknown case fails closed; case payload field accessed as direct field fails closed.
-    let ep_bad_case: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(
-        @types[..],
-        @fields[..],
-        1u64,
-        @missing_case_path[..]
-    );
-    assert_true(!ep_bad_case.found);
-
-    let ep_bad_field: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(
-        @types[..],
-        @fields[..],
-        1u64,
-        @missing_field_path[..]
-    );
-    assert_true(!ep_bad_field.found);
+    assert_true(!|scalar_observations|::scalar_read_endpoint(@types[..], @fields[..], 1u64, @missing_case_path[..]).found);
+    assert_true(!|scalar_observations|::scalar_read_endpoint(@types[..], @fields[..], 1u64, @missing_field_path[..]).found);
 }
 
 public machine test_predicate_byte_sequence_and_atomic_bounded_integer_field_reads()
     satisfies PsiSemanticsScalarObservationsTests::run
     crashes? Trap
 {
-    let record_declaration: |scalar_observations|::TypeDecl = |scalar_observations|::TypeDecl {
-        type_id: 1u64,
-        shape: |scalar_observations|::SHAPE_RECORD,
-        scalar: |scalar_observations|::u64_scalar(),
-        element_type_id: 0u64,
-        has_literal_length: false,
-        array_length: 0u64,
-        access: |scalar_observations|::ACCESS_OWNED,
-        byte_carrier: |scalar_observations|::CARRIER_OWNED,
-        byte_capacity: 0u64,
-        inline_alignment: 8u64,
-        has_alignment_cap: false,
-        alignment_cap: 0u64
-    };
-    let types: [|scalar_observations|::TypeDecl; 1] = [record_declaration];
+    let types: [|scalar_observations|::TypeDecl; 1] = [record_type_decl(1u64, false, 0u64)];
     let fields: [|scalar_observations|::FieldDecl; 2] = [
         // Field 10: predicate byte sequence (bounded owned, capacity 4) -> readable byte element and extent.
-        |scalar_observations|::FieldDecl {
-            owner_type_id: 1u64,
-            case_id: 0u64,
-            field_id: 10u64,
-            is_erased: false,
-            kind: |scalar_observations|::FIELD_PREDICATE_BYTE_SEQUENCE,
-            scalar: |scalar_observations|::u8_scalar(),
-            child_type_id: 0u64,
-            byte_carrier: |scalar_observations|::CARRIER_BOUNDED_OWNED,
-            byte_access: |scalar_observations|::ACCESS_OWNED,
-            byte_capacity: 4u64
-        },
+        make_field_decl(
+            1u64,
+            0u64,
+            10u64,
+            false,
+            |scalar_observations|::FIELD_PREDICATE_BYTE_SEQUENCE,
+            |scalar_observations|::u8_scalar(),
+            0u64,
+            |scalar_observations|::CARRIER_BOUNDED_OWNED,
+            4u64
+        ),
         // Field 20: atomic bounded integer -> rejected by plain scalar read walk.
-        |scalar_observations|::FieldDecl {
-            owner_type_id: 1u64,
-            case_id: 0u64,
-            field_id: 20u64,
-            is_erased: false,
-            kind: |scalar_observations|::FIELD_ATOMIC_BOUNDED_INTEGER,
-            scalar: |scalar_observations|::u64_scalar(),
-            child_type_id: 0u64,
-            byte_carrier: |scalar_observations|::CARRIER_OWNED,
-            byte_access: |scalar_observations|::ACCESS_OWNED,
-            byte_capacity: 0u64
-        }
+        make_field_decl(
+            1u64,
+            0u64,
+            20u64,
+            false,
+            |scalar_observations|::FIELD_ATOMIC_BOUNDED_INTEGER,
+            |scalar_observations|::u64_scalar(),
+            0u64,
+            |scalar_observations|::CARRIER_OWNED,
+            0u64
+        )
     ];
     let predicate_bytes_index_path: [|scalar_observations|::ReadProjection; 2] = [
-        |scalar_observations|::ReadProjection {
-            kind: |scalar_observations|::PROJ_STATIC_FIELD,
-            target_id: 10u64,
-            index_is_valid_integer: false,
-            index_is_address: false
-        },
-        |scalar_observations|::ReadProjection {
-            kind: |scalar_observations|::PROJ_STATIC_FIXED_INDEX,
-            target_id: 2u64,
-            index_is_valid_integer: false,
-            index_is_address: false
-        }
+        make_projection(|scalar_observations|::PROJ_STATIC_FIELD, 10u64),
+        make_projection(|scalar_observations|::PROJ_STATIC_FIXED_INDEX, 2u64)
     ];
     let predicate_bytes_oob_path: [|scalar_observations|::ReadProjection; 2] = [
-        |scalar_observations|::ReadProjection {
-            kind: |scalar_observations|::PROJ_STATIC_FIELD,
-            target_id: 10u64,
-            index_is_valid_integer: false,
-            index_is_address: false
-        },
-        |scalar_observations|::ReadProjection {
-            kind: |scalar_observations|::PROJ_STATIC_FIXED_INDEX,
-            target_id: 4u64,
-            index_is_valid_integer: false,
-            index_is_address: false
-        }
+        make_projection(|scalar_observations|::PROJ_STATIC_FIELD, 10u64),
+        make_projection(|scalar_observations|::PROJ_STATIC_FIXED_INDEX, 4u64)
     ];
-    let atomic_bounded_path: [|scalar_observations|::ReadProjection; 1] = [|scalar_observations|::ReadProjection { kind: |scalar_observations|::PROJ_STATIC_FIELD, target_id: 20u64, index_is_valid_integer: false, index_is_address: false }];
+    let atomic_bounded_path: [|scalar_observations|::ReadProjection; 1] = [make_projection(|scalar_observations|::PROJ_STATIC_FIELD, 20u64)];
 
     let endpoint_ok: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(
         @types[..],
@@ -1064,20 +965,6 @@ public machine test_predicate_byte_sequence_and_atomic_bounded_integer_field_rea
         @predicate_bytes_index_path[..]
     );
     assert_true(endpoint_ok.found && |scalar_observations|::scalar_type_eq(endpoint_ok.scalar, |scalar_observations|::u8_scalar()));
-
-    let endpoint_oob: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(
-        @types[..],
-        @fields[..],
-        1u64,
-        @predicate_bytes_oob_path[..]
-    );
-    assert_true(!endpoint_oob.found);
-
-    let endpoint_atomic_bounded: |scalar_observations|::ReadEndpointResult = |scalar_observations|::scalar_read_endpoint(
-        @types[..],
-        @fields[..],
-        1u64,
-        @atomic_bounded_path[..]
-    );
-    assert_true(!endpoint_atomic_bounded.found);
+    assert_true(!|scalar_observations|::scalar_read_endpoint(@types[..], @fields[..], 1u64, @predicate_bytes_oob_path[..]).found);
+    assert_true(!|scalar_observations|::scalar_read_endpoint(@types[..], @fields[..], 1u64, @atomic_bounded_path[..]).found);
 }
