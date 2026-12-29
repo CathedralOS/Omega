@@ -117,9 +117,6 @@
 1 source/subsystems/compiler/psi-to-code/representations/machine-forms/entry.omg::MAX_PROGRAM_OPERATIONS
 1 source/subsystems/compiler/psi-to-code/representations/operation-evidence/fact_transport.omg::MAX_CARRIER_HANDLE
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/auto_vectorize/model.omg::MAX_SIB_BASE_OFFSET
-1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/return_transport.omg::MAX_IMPLICIT_REGS
-1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/return_transport.omg::MAX_OPERANDS
-1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/return_transport.omg::MAX_PROVENANCE_ITEMS
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/selected_instruction_program.omg::MAX_SELECTED_BLOCKS
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/selected_instruction_program.omg::MAX_SELECTED_FUNCTIONS
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/selected_instruction_program.omg::MAX_SELECTED_INSTRUCTIONS

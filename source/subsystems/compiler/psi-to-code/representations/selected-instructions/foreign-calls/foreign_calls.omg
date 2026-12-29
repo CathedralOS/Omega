@@ -58,6 +58,8 @@ public machine fc_resolve_into_slice(
     virtual_registers: @[|return_transport|::VirtualRegister],
     local_storage_slots: @[|return_transport|::LocalStorageSlot],
     instructions: @[|return_transport|::SelectedInstruction],
+    instruction_operands: @[|return_transport|::RegisterOperand],
+    u32_pool: @[u32],
     terminator: @|return_transport|::SelectedBlockTerminator,
     record: @|return_transport|::SelectedNormalizedForeignCall,
     placement_locations: @[|return_transport|::ValueLocation],
@@ -68,6 +70,8 @@ public machine fc_resolve_into_slice(
         virtual_registers,
         local_storage_slots,
         instructions,
+        instruction_operands,
+        u32_pool,
         terminator,
         record,
         placement_locations,
@@ -81,11 +85,25 @@ public machine fc_save_position_slice(
     local_storage_slots: @[|return_transport|::LocalStorageSlot],
     memory_access_instructions: @[u32],
     instructions: @[|return_transport|::SelectedInstruction],
+    instruction_operands: @[|return_transport|::RegisterOperand],
+    constraint_operands: @[|return_transport|::ConstraintOperand],
+    u32_pool: @[u32],
     record: @|return_transport|::SelectedNormalizedForeignCall,
     call_position: u64,
     rows: @|return_transport|::SpillRows
 ) -> |return_transport|::LookupU64 {
-    |return_transport|::save_position_slice(virtual_registers, local_storage_slots, memory_access_instructions, instructions, record, call_position, rows)
+    |return_transport|::save_position_slice(
+        virtual_registers,
+        local_storage_slots,
+        memory_access_instructions,
+        instructions,
+        instruction_operands,
+        constraint_operands,
+        u32_pool,
+        record,
+        call_position,
+        rows
+    )
 }
 
 public machine fc_reloads_argument_slice(
@@ -93,6 +111,9 @@ public machine fc_reloads_argument_slice(
     local_storage_slots: @[|return_transport|::LocalStorageSlot],
     memory_access_instructions: @[u32],
     instructions: @[|return_transport|::SelectedInstruction],
+    instruction_operands: @[|return_transport|::RegisterOperand],
+    constraint_operands: @[|return_transport|::ConstraintOperand],
+    u32_pool: @[u32],
     position: u64,
     rows: @|return_transport|::SpillRows,
     source: u32,
@@ -103,6 +124,9 @@ public machine fc_reloads_argument_slice(
         local_storage_slots,
         memory_access_instructions,
         instructions,
+        instruction_operands,
+        constraint_operands,
+        u32_pool,
         position,
         rows,
         source,
