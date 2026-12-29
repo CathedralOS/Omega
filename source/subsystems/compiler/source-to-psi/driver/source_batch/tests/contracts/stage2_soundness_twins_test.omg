@@ -1,0 +1,214 @@
+// End-to-end Stages 01-06 positive and fail-closed negative twins for all six
+// pure-Omega Stage 2 frontend soundness families (8 real false-accepts):
+//   A. Reflection callback `requires` type-condition validation
+//   B. Structural domain `IssuedBy`/`IssuedByAny` establishment-route authorization on `as + Domain`
+//   C. Record/generic-instance call argument domain qualification checks
+//   D. Left-to-right call argument use-after-move on owned affine locals
+//   E. Runtime use of `[erased]` parameter / local bindings
+//   F1. Behavioral subtyping on trait requirements without `requires` clauses (including unselected conformances)
+
+use driver/source_batch/tests/envelope_test_helpers.omg;
+use driver/source_batch/tests/test_helpers.omg;
+use source_to_psi_envelope.omg as pipeline;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+
+public trait Stage2SoundnessTwinsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect_complete(
+    source: @[u8],
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
+    let ok: bool8 = result in |pipeline|::ParseThroughCheckResult::Complete;
+    |test_helpers|::require_true(ok);
+}
+
+machine expect_type_refusal(
+    source: @[u8],
+    expected_kind: u8,
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
+    let ok: bool8 = match result {
+        |pipeline|::ParseThroughCheckResult::TypeRefused { refusal } -> refusal.kind == expected_kind,
+        _ -> false
+    };
+    |test_helpers|::require_true(ok);
+}
+
+machine expect_prepare_refusal(
+    source: @[u8],
+    expected_kind: u8,
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
+    let ok: bool8 = match result {
+        |pipeline|::ParseThroughCheckResult::PrepareRefused { refusal } -> refusal.kind == expected_kind,
+        _ -> false
+    };
+    |test_helpers|::require_true(ok);
+}
+
+machine expect_lower_refusal(
+    source: @[u8],
+    expected_kind: u8,
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
+    let ok: bool8 = match result {
+        |pipeline|::ParseThroughCheckResult::LowerRefused { refusal } -> refusal.kind == expected_kind,
+        _ -> false
+    };
+    |test_helpers|::require_true(ok);
+}
+
+machine expect_check_refusal(
+    source: @[u8],
+    expected_kind: u8,
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
+    let ok: bool8 = match result {
+        |pipeline|::ParseThroughCheckResult::CheckRefused { refusal } -> refusal.kind == expected_kind,
+        _ -> false
+    };
+    |test_helpers|::require_true(ok);
+}
+
+public machine test_all_six_soundness_families_twins()
+    satisfies Stage2SoundnessTwinsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+
+    // --- Family C: record/generic-instance call argument domain qualification (`task_activation_surface`) ---
+    expect_complete(
+        "data Task<T> { id: u64; } domain<T> Task<T>::Live<T>; boundary trait Lifecycle { machine finish<T>(task: Task<T> in Live<T>) -> u64 reaches none; } machine settle<T>(task: Task<T> in Live<T>) -> u64 reaches Lifecycle invokes Lifecycle { Lifecycle::finish::<T>(task) } machine main() {}",
+        @mutable workspace
+    );
+    expect_type_refusal(
+        "data Task<T> { id: u64; } domain<T> Task<T>::Live<T>; boundary trait Lifecycle { machine finish<T>(task: Task<T> in Live<T>) -> u64 reaches none; } machine settle<T>(task: Task<T>) -> u64 reaches Lifecycle invokes Lifecycle { Lifecycle::finish::<T>(task) } machine main() {}",
+        |typed_table|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
+        @mutable workspace
+    );
+
+    // --- Family B: structural domain `IssuedBy`/`IssuedByAny` establishment-route authorization on `as + Domain` ---
+    expect_complete(
+        "data Token { value: u64; } domain Token::Issued access IssuedBy<callable(Issuer::issue)>; trait OtherIssuer { machine issue(value: u64) -> Token in Issued; } trait Issuer { machine issue(value: u64) -> Token in Issued; } Factory satisfies Issuer { machine issue(value: u64) -> Token in Issued { Token { value: value } as + Issued } } machine issue<const I: Issuer>(value: u64) -> Token in Issued { Issuer::issue::<I>(value) } machine main() -> u64 { let t: Token in Issued = issue::<Factory>(17u64); t.value }",
+        @mutable workspace
+    );
+    expect_lower_refusal(
+        "data Token { value: u64; } domain Token::Issued access IssuedBy<callable(OtherIssuer::issue)>; trait OtherIssuer { machine issue(value: u64) -> Token in Issued; } trait Issuer { machine issue(value: u64) -> Token in Issued; } Factory satisfies Issuer { machine issue(value: u64) -> Token in Issued { Token { value: value } as + Issued } } machine issue<const I: Issuer>(value: u64) -> Token in Issued { Issuer::issue::<I>(value) } machine main() -> u64 { let t: Token in Issued = issue::<Factory>(17u64); t.value }",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        @mutable workspace
+    );
+    expect_complete(
+        "data Token { value: u64; } domain Token::Issued access IssuedBy<callable(mint)>; machine mint(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine main() -> u64 { let t: Token in Issued = mint(9u64); t.value }",
+        @mutable workspace
+    );
+    expect_lower_refusal(
+        "data Token { value: u64; } domain Token::Issued access IssuedBy<callable(mint)>; machine mint(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine forge(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine main() -> u64 { let t: Token in Issued = forge(9u64); t.value }",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        @mutable workspace
+    );
+    expect_complete(
+        "data Token { value: u64; } domain Token::Issued access IssuedByAny<2, [callable(mint_a), callable(mint_b)]>; machine mint_a(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine mint_b(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine main() -> u64 { let t: Token in Issued = mint_b(9u64); t.value }",
+        @mutable workspace
+    );
+    expect_lower_refusal(
+        "data Token { value: u64; } domain Token::Issued access IssuedByAny<2, [callable(mint_a), callable(mint_b)]>; machine mint_a(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine mint_b(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine forge(v: u64) -> Token in Issued { Token { value: v } as + Issued } machine main() -> u64 { let t: Token in Issued = forge(9u64); t.value }",
+        |lowered_ir|::LOWER_REFUSAL_INVALID_POLICY,
+        @mutable workspace
+    );
+
+    // --- Family E: runtime read of `[erased]` parameter fails closed; erased forwarding passes ---
+    expect_complete(
+        "data Proof { tag: i32; table: [i32; 2]; } machine relay(witness [erased]: Proof, count: i32, table [erased]: [i32; 2]) -> i32 { count } machine keep(count: i32, witness [erased]: Proof) -> i32 { relay(witness, count, [7, 8]) } machine main() -> i32 { keep(70, Proof { tag: 1, table: [7, 8] }) }",
+        @mutable workspace
+    );
+    expect_lower_refusal(
+        "data Proof { tag: i32; table: [i32; 2]; } machine relay(witness [erased]: Proof, count: i32, table [erased]: [i32; 2]) -> i32 { witness.tag } machine keep(count: i32, witness [erased]: Proof) -> i32 { relay(witness, count, [7, 8]) } machine main() -> i32 { keep(70, Proof { tag: 1, table: [7, 8] }) }",
+        |lowered_ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+        @mutable workspace
+    );
+    expect_lower_refusal(
+        "machine leak(witness [erased]: i32, count: i32) -> i32 { witness } machine main() -> i32 { leak(1, 70) }",
+        |lowered_ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+        @mutable workspace
+    );
+    expect_lower_refusal(
+        "machine sink(value: i32) -> i32 { value } machine relay(witness [erased]: i32) -> i32 { sink(witness) } machine main() -> i32 { relay(5) }",
+        |lowered_ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+        @mutable workspace
+    );
+
+    // --- Family D: left-to-right call argument use-after-move (`descriptor_replacement_order`) ---
+    expect_complete(
+        "data Cell { value: i64; } data Views<'storage> { first: @'storage Cell; second: @'storage Cell; } data Bundle<'storage> { entries: [Views<'storage>; 1]; } machine replace<'storage>(bundle: Bundle<'storage>, intermediate: @'storage Cell, incoming: @'storage Cell) -> i64 { bundle.entries[0].first.value } machine main() -> i64 { let old: Cell = Cell { value: 17 }; let intermediate: Cell = Cell { value: 31 }; let fresh: Cell = Cell { value: 41 }; let sibling: Cell = Cell { value: 19 }; let bundle: Bundle = Bundle { entries: [Views { first: @old, second: @sibling }] }; let selected: Bundle = bundle; replace(selected, @intermediate, @fresh) }",
+        @mutable workspace
+    );
+    expect_check_refusal(
+        "data Cell { value: i64; } data Views<'storage> { first: @'storage Cell; second: @'storage Cell; } data Bundle<'storage> { entries: [Views<'storage>; 1]; } machine replace<'storage>(bundle: Bundle<'storage>, intermediate: @'storage Cell, incoming: @'storage Cell) -> i64 { bundle.entries[0].first.value } machine main() -> i64 { let old: Cell = Cell { value: 17 }; let intermediate: Cell = Cell { value: 31 }; let sibling: Cell = Cell { value: 19 }; let bundle: Bundle = Bundle { entries: [Views { first: @old, second: @sibling }] }; let selected: Bundle = bundle; replace(selected, @intermediate, selected.entries[0].first) }",
+        |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        @mutable workspace
+    );
+
+    // --- Family F1: unselected conformance stronger `requires` (`unselected_stronger_contract`) ---
+    expect_complete(
+        "boundary trait ValuePlan { machine plan(width: u64) -> u64 reaches none; } GoodPlan satisfies ValuePlan { machine plan(width: u64) -> u64 { width } } UnselectedGood satisfies ValuePlan { machine plan(width: u64) -> u64 { 0u64 } } machine main() {}",
+        @mutable workspace
+    );
+    expect_prepare_refusal(
+        "boundary trait ValuePlan { machine plan(width: u64) -> u64 reaches none; } GoodPlan satisfies ValuePlan { machine plan(width: u64) -> u64 { width } } UnselectedBad satisfies ValuePlan { machine plan(width: u64) -> u64 requires width == 4 { 0u64 } } machine main() {}",
+        |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH,
+        @mutable workspace
+    );
+    expect_prepare_refusal(
+        "UnselectedBad satisfies ValuePlan { machine plan(width: u64) -> u64 requires width == 4 { 0u64 } } boundary trait ValuePlan { machine plan(width: u64) -> u64 reaches none; } machine main() {}",
+        |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH,
+        @mutable workspace
+    );
+
+    // --- Family A: reflection callback `requires` type-condition validation ---
+    expect_complete(
+        "data FieldInfo {} data RecordFieldInspector<Context> = machine<Kind>(context: @mutable Context, field: @FieldInfo); machine inspect_record_fields<T, const Visitor: RecordFieldInspector<Context>, Context>(context: @mutable Context) {} data Subject { first: u64; second: bool8; proof [erased]: u64; } machine describe<Kind>(counts: @mutable u64, field: @FieldInfo) requires Kind == u64 || Kind == bool8 {} machine main() { mutable c: u64 = 0u64; inspect_record_fields::<Subject, describe>(@mutable c); }",
+        @mutable workspace
+    );
+    expect_prepare_refusal(
+        "data FieldInfo {} data RecordFieldInspector<Context> = machine<Kind>(context: @mutable Context, field: @FieldInfo); machine inspect_record_fields<T, const Visitor: RecordFieldInspector<Context>, Context>(context: @mutable Context) {} data Subject { first: u64; second: bool8; proof [erased]: u64; } machine describe<Kind>(counts: @mutable u64, field: @FieldInfo) requires Kind == u64 {} machine main() { mutable c: u64 = 0u64; inspect_record_fields::<Subject, describe>(@mutable c); }",
+        |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH,
+        @mutable workspace
+    );
+    expect_prepare_refusal(
+        "data FieldInfo {} data RuntimeFieldVisitor<Context> = machine<Kind>(context: @mutable Context, field: @FieldInfo, value: @Kind); machine visit_runtime_fields<T, const Visitor: RuntimeFieldVisitor<Context>, Context>(value: @T, context: @mutable Context) {} data Mix { a: u8; b: u16; c: u32; d: u64; e: bool8; } machine observe<Kind>(context: @mutable u64, field: @FieldInfo, value: @Kind) requires Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool8 {} machine main() { let s: Mix = Mix { a: 1u8, b: 2u16, c: 3u32, d: 4u64, e: true }; mutable c: u64 = 0u64; visit_runtime_fields::<Mix, observe>(@s, @mutable c); }",
+        |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH,
+        @mutable workspace
+    );
+    expect_complete(
+        "data FieldInfo {} data RuntimeFieldVisitor<Context> = machine<Kind>(context: @mutable Context, field: @FieldInfo, value: @Kind); machine visit_runtime_fields<T, const Visitor: RuntimeFieldVisitor<Context>, Context>(value: @T, context: @mutable Context) {} data WithErased { a: u64; hidden [erased]: u8; } machine observe<Kind>(context: @mutable u64, field: @FieldInfo, value: @Kind) requires Kind == u64 {} machine main() { let s: WithErased = WithErased { a: 1u64, hidden: 2u8 }; mutable c: u64 = 0u64; visit_runtime_fields::<WithErased, observe>(@s, @mutable c); }",
+        @mutable workspace
+    );
+    expect_prepare_refusal(
+        "data FieldInfo {} data RuntimeFieldVisitorMut<Context> = machine<Kind>(context: @mutable Context, field: @FieldInfo, value: @mutable Kind); machine visit_runtime_fields_mut<T, const Visitor: RuntimeFieldVisitorMut<Context>, Context>(value: @mutable T, context: @mutable Context) {} data Subject { first: u64; second: u64; } machine increment<Kind>(count: @mutable u64, info: @FieldInfo, value: @mutable Kind) requires Kind == u32 {} machine main() { mutable s: Subject = Subject { first: 1u64, second: 2u64 }; mutable c: u64 = 0u64; visit_runtime_fields_mut::<Subject, increment>(@mutable s, @mutable c); }",
+        |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH,
+        @mutable workspace
+    );
+
+    |pipeline|::stage06_workspace_release(move workspace);
+}

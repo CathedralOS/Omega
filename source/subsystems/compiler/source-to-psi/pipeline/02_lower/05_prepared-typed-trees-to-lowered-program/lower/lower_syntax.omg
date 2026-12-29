@@ -151,6 +151,7 @@ data LowerWorkItem [copy] {
     aggregate: AggregateCursor;
     remaining: u32;
     initializer: u32;
+    erased_context: bool8;
     kind: u8;
     handle: |relocation|::PageHandle;
     aux_handle: |relocation|::PageHandle;
@@ -171,6 +172,7 @@ data WorkFinalGuardsStorage {
 data LowerWorkStack [linear] {
     final_guards: |dynamic_buffer|::DynamicBuffer<|order|::Obligation>;
     initializer: u32;
+    erased_context: bool8;
     declared_result: u32;
     machine_result: u32;
     inline_items: [LowerWorkItem; WORKLIST_INLINE_CAP];
@@ -244,6 +246,7 @@ machine take_work_stack(
                 stack: LowerWorkStack {
                     final_guards: move buf,
                     initializer: 0u32,
+                    erased_context: false,
                     declared_result: 0u32,
                     machine_result: 0u32,
                     inline_items: zero_value::<[LowerWorkItem; WORKLIST_INLINE_CAP]>(),
@@ -263,6 +266,7 @@ machine take_work_stack(
                         stack: LowerWorkStack {
                             final_guards: move buffer,
                             initializer: 0u32,
+                            erased_context: false,
                             declared_result: 0u32,
                             machine_result: 0u32,
                             inline_items: zero_value::<[LowerWorkItem; WORKLIST_INLINE_CAP]>(),
@@ -283,6 +287,7 @@ machine return_work_stack(
 {
     let {
         initializer as _,
+        erased_context as _,
         declared_result as _,
         machine_result as _,
         final_guards,
@@ -459,6 +464,7 @@ public data ExprValueMap [linear] {
     assembly_target: u8;
     service_reaches: |relocation|::PageHandleSpan;
     owner_spec: u32;
+    owner_machine_sym: u32;
     substitutions: |instance_types|::Substitution;
     fact_result: u32;
     epoch: u32;
@@ -593,6 +599,7 @@ public machine expr_value_map_create(
                                                 assembly_target: |lowered_program|::ASM_WIRE_TARGET_ANY,
                                                 service_reaches: |relocation|::PageHandleSpan { .. },
                                                 owner_spec: 0u32,
+                                                owner_machine_sym: 0u32,
                                                 substitutions: move substitutions,
                                                 fact_result: |lowered_program|::VALUE_NONE,
                                                 epoch: 0u32,
@@ -635,6 +642,7 @@ public machine expr_value_map_release(
         assembly_target as _,
         service_reaches as _,
         owner_spec as _,
+        owner_machine_sym as _,
         substitutions,
         fact_result as _,
         epoch as _,
@@ -1387,6 +1395,7 @@ machine push_work_ext(
         stack,
         LowerWorkItem {
             initializer: stack.initializer,
+            erased_context: stack.erased_context,
             kind: kind,
             handle: handle,
             aux_handle: aux_handle,
@@ -1452,6 +1461,7 @@ machine push_span(
                 stack,
                 LowerWorkItem {
                     initializer: stack.initializer,
+                    erased_context: stack.erased_context,
                     kind: kind,
                     handle: span.start,
                     remaining: span.count,
@@ -1492,6 +1502,7 @@ machine current_work(
                 kind: kind,
                 handle: handle,
                 initializer: cursor.initializer,
+                erased_context: cursor.erased_context,
                 local_id: cursor.local_id,
                 ..
             }
@@ -5318,9 +5329,28 @@ machine specialized_result(
     outcome
 }
 
+machine symbol_is_erased_binding(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol_id: u32
+) -> bool8 {
+    let slot: u64 = (symbol_id as u64) -| 1u64;
+    let outcome: bool8 = match symbol_id == 0u32 || slot >= (resolved.symbol_count as u64) || slot >= resolved.symbol_kind.length || slot >= resolved.erased_field.length {
+        true -> false,
+        false -> {
+            let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, slot);
+            (kind == |resolved_syntax_side_table|::KIND_PARAMETER || kind == |resolved_syntax_side_table|::KIND_LOCAL) && |resolved_syntax_side_table|::erased_field_get(
+                resolved,
+                slot
+            )
+        }
+    };
+    outcome
+}
+
 machine finish_lower_expr(
     initializer: u32,
     suspension_position: bool8,
+    erased_context: bool8,
     source: @|spelling_pool|::StringPool,
     decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -5663,15 +5693,28 @@ machine finish_lower_expr(
                                             let local_id: u32 = |lowered_program|::find_local_by_sym(program, local_start, cur_local_count, symbol_id);
                                             match local_id != |lowered_program|::LOCAL_NONE {
                                                 true ->
-                                                    |lowered_program|::append_inst(
-                                                        program,
-                                                        block_id,
-                                                        |lowered_program|::OP_LOAD_LOCAL,
-                                                        expression_type,
-                                                        local_id,
-                                                        0u32,
-                                                        0u64
-                                                    ),
+                                                    match !erased_context && symbol_is_erased_binding(resolved, symbol_id) {
+                                                        true -> {
+                                                            |lowered_program|::record_refusal(
+                                                                program,
+                                                                |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                                                                span_start,
+                                                                span_end,
+                                                                symbol_id
+                                                            );
+                                                            |lowered_program|::VALUE_NONE
+                                                        },
+                                                        false ->
+                                                            |lowered_program|::append_inst(
+                                                                program,
+                                                                block_id,
+                                                                |lowered_program|::OP_LOAD_LOCAL,
+                                                                expression_type,
+                                                                local_id,
+                                                                0u32,
+                                                                0u64
+                                                            )
+                                                    },
                                                 false -> {
                                                     // Direct calls expand only their arguments. A machine name
                                                     // reaching this path is itself a value, including across files.
@@ -6075,22 +6118,50 @@ machine finish_lower_expr(
                                         true -> expression.semantic_domain.arguments.count,
                                         false -> 0
                                     };
-                                    |casts|::emit(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        program,
-                                        block_id,
-                                        expression_type,
-                                        instance,
-                                        source_value,
-                                        domain_symbol,
-                                        expression.semantic_domain.arguments,
-                                        arity,
-                                        span_start,
-                                        span_end
-                                    )
+                                    let enclosing_sym: u32 = match val_map.owner_machine_sym != 0u32 {
+                                        true -> val_map.owner_machine_sym,
+                                        false ->
+                                            match val_map.owner_spec > 0u32 && (val_map.owner_spec as u64) <= prepared.specs.template_sym.length {
+                                                true -> |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, (val_map.owner_spec - 1u32) as u64),
+                                                false -> 0u32
+                                            }
+                                    };
+                                    match is_domain_add && domain_symbol != 0u32 && !|membership_policy_checks|::domain_addition_allowed(
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            domain_symbol,
+                                            expression.value,
+                                            enclosing_sym
+                                        ) {
+                                        true -> {
+                                            |lowered_program|::record_refusal(
+                                                program,
+                                                |lowered_program|::LOWER_REFUSAL_INVALID_POLICY,
+                                                span_start,
+                                                span_end,
+                                                domain_symbol
+                                            );
+                                            |lowered_program|::VALUE_NONE
+                                        },
+                                        false ->
+                                            |casts|::emit(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                program,
+                                                block_id,
+                                                expression_type,
+                                                instance,
+                                                source_value,
+                                                domain_symbol,
+                                                expression.semantic_domain.arguments,
+                                                arity,
+                                                span_start,
+                                                span_end
+                                            )
+                                    }
                                 },
                                 |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
                                     let value: |exprs|::TableMemberExpression = |exprs|::expr_member_expressions_get(@tables.expressions, member_slot as u64);
@@ -7936,6 +8007,7 @@ machine expand_local(
                             // Only the initializer subtree belongs to this binding.
                             // The store and pending siblings keep the enclosing owner.
                             stack.initializer = carrier_local_slot;
+                            stack.erased_context = stack.erased_context || local.relevance == |semantics|::RELEVANCE_ERASED;
                             push_work(stack, WORK_SUSPENSION_ROOT, local.initial_value, 0u32, program);
                         }
                     };
@@ -7943,6 +8015,265 @@ machine expand_local(
             };
         }
     };
+}
+
+machine callee_symbol_for_erased_params(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    closed_t: |prepared_syntax_side_table|::CallTarget,
+    call_slot: u64,
+    callee: |relocation|::PageHandle
+) -> u32 {
+    let from_target: u32 = match closed_t {
+        |prepared_syntax_side_table|::CallTarget::Machine { spec } ->
+            match spec > 0u32 && (spec as u64) <= prepared.specs.template_sym.length {
+                true -> |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, (spec - 1u32) as u64),
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+            },
+        |prepared_syntax_side_table|::CallTarget::BoundaryContract { symbol,.. } -> symbol,
+        _ -> |resolved_syntax_side_table|::SYMBOL_NONE
+    };
+    let outcome: u32 = match from_target != |resolved_syntax_side_table|::SYMBOL_NONE {
+        true -> from_target,
+        false -> {
+            let direct: u32 = match call_slot < resolved.expr_syms.length {
+                true -> |resolved_syntax_side_table|::expr_syms_get(resolved, call_slot),
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+            };
+            match direct != |resolved_syntax_side_table|::SYMBOL_NONE {
+                true -> direct,
+                false -> {
+                    let cslot: u64 = (callee.arena_index as u64) -| 1u64;
+                    match callee.arena_index > 0u32 && cslot < resolved.expr_syms.length {
+                        true -> |resolved_syntax_side_table|::expr_syms_get(resolved, cslot),
+                        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine owner_has_erased_child(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    owner: u32,
+    child_kind: u8
+) -> bool8 {
+    let first: u32 = match owner != |resolved_syntax_side_table|::SYMBOL_NONE {
+        true -> |resolved_syntax_side_table|::next_child_symbol(resolved, owner, |resolved_syntax_side_table|::SYMBOL_NONE),
+        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+    };
+    scan(resolved, owner, child_kind, first, resolved.symbol_count as u64)
+
+    machine scan(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        owner: u32,
+        child_kind: u8,
+        child: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let cid: u64 = child as u64;
+        let outcome: bool8 = match remaining == 0u64 || cid == 0u64 || cid >(resolved.symbol_count as u64) || cid > resolved.symbol_kind.length {
+            true -> false,
+            false -> {
+                let is_match: bool8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, cid - 1u64) == child_kind && (cid - 1u64) < resolved.erased_field.length
+                    && |resolved_syntax_side_table|::erased_field_get(resolved, cid - 1u64);
+                match is_match {
+                    true -> true,
+                    false -> scan(resolved, owner, child_kind, |resolved_syntax_side_table|::next_child_symbol(resolved, owner, child), remaining - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine nth_param_is_erased(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    owner: u32,
+    target_offset: u64
+) -> bool8 {
+    let first: u32 = |resolved_syntax_side_table|::next_child_symbol(resolved, owner, |resolved_syntax_side_table|::SYMBOL_NONE);
+    scan(resolved, owner, first, target_offset, 0u64, resolved.symbol_count as u64)
+
+    machine scan(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        owner: u32,
+        child: u32,
+        target_offset: u64,
+        seen: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let cid: u64 = child as u64;
+        let outcome: bool8 = match remaining == 0u64 || cid == 0u64 || cid >(resolved.symbol_count as u64) || cid > resolved.symbol_kind.length {
+            true -> false,
+            false -> {
+                let is_param: bool8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, cid - 1u64) == |resolved_syntax_side_table|::KIND_PARAMETER;
+                match is_param && seen == target_offset {
+                    true -> (cid - 1u64) < resolved.erased_field.length && |resolved_syntax_side_table|::erased_field_get(resolved, cid - 1u64),
+                    false -> {
+                        let next_seen: u64 = match is_param {
+                            true -> seen +| 1u64,
+                            false -> seen
+                        };
+                        scan(
+                            resolved,
+                            owner,
+                            |resolved_syntax_side_table|::next_child_symbol(resolved, owner, child),
+                            target_offset,
+                            next_seen,
+                            remaining - 1u64
+                        )
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine push_call_arguments_with_erased_context(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    closed_t: |prepared_syntax_side_table|::CallTarget,
+    call_slot: u64,
+    callee: |relocation|::PageHandle,
+    arguments: |relocation|::PageHandleSpan,
+    stack: @mutable LowerWorkStack,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    let callee_sym: u32 = callee_symbol_for_erased_params(resolved, prepared, closed_t, call_slot, callee);
+    let has_erased: bool8 = !stack.erased_context && arguments.count > 0u32 && arguments.start.arena_index > 0u32 && owner_has_erased_child(
+        resolved,
+        callee_sym,
+        |resolved_syntax_side_table|::KIND_PARAMETER
+    );
+    match !has_erased {
+        true -> push_span(stack, SPAN_EXPRESSIONS, arguments, tables.expressions.expression_handles.length, program),
+        false -> {
+            let base: u64 = (arguments.start.arena_index - 1u32) as u64;
+            let count: u64 = arguments.count as u64;
+            match base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base {
+                true -> push_rev(tables, resolved, callee_sym, base, count, stack, program),
+                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
+            };
+        }
+    };
+
+    machine push_rev(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        callee_sym: u32,
+        base: u64,
+        remaining: u64,
+        stack: @mutable LowerWorkStack,
+        program: @mutable |lowered_program|::LoweredProgram
+    )
+        requires base <= tables.expressions.expression_handles.length && remaining <= tables.expressions.expression_handles.length - base
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                let arg_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, base + offset);
+                let saved: bool8 = stack.erased_context;
+                stack.erased_context = saved || nth_param_is_erased(resolved, callee_sym, offset);
+                push_work(stack, WORK_EXPR_EXPAND, arg_handle, 0u32, program);
+                stack.erased_context = saved;
+                push_rev(tables, resolved, callee_sym, base, offset, stack, program)
+            }
+        };
+    }
+}
+
+machine push_struct_fields_with_erased_context(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    expr_slot: u64,
+    fields: |relocation|::PageHandleSpan,
+    stack: @mutable LowerWorkStack,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    let owner: u32 = match expr_slot < resolved.expr_syms.length {
+        true -> |resolved_syntax_side_table|::expr_syms_get(resolved, expr_slot),
+        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+    };
+    let has_erased: bool8 = !stack.erased_context && fields.count > 0u32 && fields.start.arena_index > 0u32 && owner_has_erased_child(
+        resolved,
+        owner,
+        |resolved_syntax_side_table|::KIND_FIELD
+    );
+    match !has_erased {
+        true -> push_span(stack, SPAN_FIELDS, fields, tables.expressions.fields.length, program),
+        false -> {
+            let base: u64 = (fields.start.arena_index - 1u32) as u64;
+            let count: u64 = fields.count as u64;
+            match base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base {
+                true -> push_fields_rev(source, tables, resolved, owner, base, count, stack, program),
+                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
+            };
+        }
+    };
+
+    machine field_name_is_erased(
+        source: @|spelling_pool|::StringPool,
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        owner: u32,
+        ident: |identifiers|::Identifier
+    ) -> bool8 {
+        let outcome: bool8 = match ident.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED {
+            false -> false,
+            true -> {
+                let bytes: @[u8] = |spelling_pool|::spelling(source, ident.source_span.span.start as u64, ident.source_span.span.end as u64);
+                let name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, bytes);
+                let fsym: u32 = match name_id != 0u32 {
+                    true -> |resolved_syntax_side_table|::find_child_by_name_and_kind(resolved, owner, name_id, |resolved_syntax_side_table|::KIND_FIELD),
+                    false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                };
+                fsym != |resolved_syntax_side_table|::SYMBOL_NONE && ((fsym - 1u32) as u64) < resolved.erased_field.length && |resolved_syntax_side_table|::erased_field_get(
+                    resolved,
+                    (fsym - 1u32) as u64
+                )
+            }
+        };
+        outcome
+    }
+
+    machine push_fields_rev(
+        source: @|spelling_pool|::StringPool,
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        owner: u32,
+        base: u64,
+        remaining: u64,
+        stack: @mutable LowerWorkStack,
+        program: @mutable |lowered_program|::LoweredProgram
+    )
+        requires base <= tables.expressions.fields.length && remaining <= tables.expressions.fields.length - base
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                let fentry: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, base + offset);
+                let saved: bool8 = stack.erased_context;
+                stack.erased_context = saved || field_name_is_erased(source, tables, resolved, owner, fentry.name);
+                push_work(stack, WORK_EXPR_EXPAND, fentry.value, 0u32, program);
+                stack.erased_context = saved;
+                push_fields_rev(source, tables, resolved, owner, base, offset, stack, program)
+            }
+        };
+    }
 }
 
 machine drain_lower_worklist(
@@ -7974,6 +8305,7 @@ machine drain_lower_worklist(
             stack.len = top_index;
             let work: LowerWorkItem = next_work(tables, stack, top_index);
             stack.initializer = work.initializer;
+            stack.erased_context = work.erased_context;
             let next_block_id: u32 = match {
                 work.kind == WORK_EXPR_EXPAND || work.kind == WORK_SUSPENSION_ROOT || work.kind == WORK_MATCH_ROW -> {
                     match work.handle.arena_index > 0u32 {
@@ -8162,11 +8494,15 @@ machine drain_lower_worklist(
                                                                         val_map.owner_spec,
                                                                         slot
                                                                     );
-                                                                    push_span(
-                                                                        stack,
-                                                                        SPAN_EXPRESSIONS,
+                                                                    push_call_arguments_with_erased_context(
+                                                                        tables,
+                                                                        resolved,
+                                                                        prepared,
+                                                                        closed_t,
+                                                                        slot,
+                                                                        callee,
                                                                         arguments,
-                                                                        tables.expressions.expression_handles.length,
+                                                                        stack,
                                                                         program
                                                                     );
                                                                     match closed_t {
@@ -8234,11 +8570,13 @@ machine drain_lower_worklist(
                                                         |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } ->
                                                             match (lit_slot as u64) < tables.expressions.struct_literals.length {
                                                                 true ->
-                                                                    push_span(
-                                                                        stack,
-                                                                        SPAN_FIELDS,
+                                                                    push_struct_fields_with_erased_context(
+                                                                        source,
+                                                                        tables,
+                                                                        resolved,
+                                                                        slot,
                                                                         |exprs|::expr_struct_literals_get(@tables.expressions, lit_slot as u64).fields,
-                                                                        tables.expressions.fields.length,
+                                                                        stack,
                                                                         program
                                                                     ),
                                                                 false -> {}
@@ -8345,6 +8683,7 @@ machine drain_lower_worklist(
                     finish_lower_expr(
                         work.initializer,
                         work.kind == WORK_SUSPENSION_FINISH,
+                        work.erased_context,
                         source,
                         decoded,
                         tables,
@@ -10122,7 +10461,9 @@ machine lower_instance(
 
                     // Reuse caller-owned work stack instead of probing 45 KiB per instance.
                     val_map.service_reaches = declaration.service_reaches;
+                    val_map.owner_machine_sym = machine_sym;
                     work_stack.initializer = |lowered_program|::LOCAL_NONE;
+                    work_stack.erased_context = false;
                     work_stack.len = 0u64;
                     work_stack.declared_result = result;
                     work_stack.machine_result = return_type;

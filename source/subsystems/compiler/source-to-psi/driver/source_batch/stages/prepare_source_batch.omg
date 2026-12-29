@@ -305,7 +305,10 @@ machine prepare_roots(
                         |resolved_syntax_side_table|::body_deferred(resolved, sym) -> {},
                         index > 4294967295u64 ->
                             |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, sym),
-                        declarations -> |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, typed, declaration, sym, index as u32, prepared),
+                        declarations -> {
+                            |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, typed, declaration, sym, index as u32, prepared);
+                            |stage04_prepare|::record_machine_requires_policy(@roots.tables, resolved, @roots.clauses, declaration, sym, prepared);
+                        },
                         !take_body(resolved, sym, phase, prepared) -> {},
                         _ -> {
                             let first: u32 = prepared.open_count;
@@ -347,12 +350,13 @@ machine prepare_roots(
                         false -> {}
                     }
                 },
-                |parser|::Root::Domain { declaration } ->
+                |parser|::Root::Domain { declaration } -> {
+                    let dom_sym: u32 = lookup(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_DOMAIN, prepared);
                     match declarations {
-                        true -> {},
+                        true -> |stage04_prepare|::record_domain_access_issuers(@roots.tables, resolved, typed, dom_sym, prepared),
                         false ->
                             |stage04_prepare|::prepare_predicates(
-                                lookup(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_DOMAIN, prepared),
+                                dom_sym,
                                 @roots.tables,
                                 resolved,
                                 typed,
@@ -360,7 +364,8 @@ machine prepare_roots(
                                 declaration.index_arguments.count > 0,
                                 prepared
                             )
-                    },
+                    }
+                },
                 |parser|::Root::Trait { declaration } -> {
                     let owner: u32 = lookup(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_TRAIT, prepared);
                     match owner != |resolved_syntax_side_table|::SYMBOL_NONE && |prepared_syntax_side_table|::is_ok(prepared) {
@@ -476,7 +481,11 @@ machine prepare_roots(
                 let requirement: |machine_decl|::Machine = |machine_decl|::mach_items_get(@roots.signatures, slot);
                 match fourth_symbol_id == 0 || fourth_symbol_id > typed.boundary_owner.length {
                     true -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
-                    false ->
+                    false -> {
+                        match declares(phase) {
+                            true -> |stage04_prepare|::record_machine_requires_policy(@roots.tables, resolved, @roots.clauses, requirement, symbol, prepared),
+                            false -> {}
+                        };
                         match !boundary {
                             true -> prepare_non_boundary_requirement(roots, resolved, typed, requirement, symbol, slot as u32, owner, phase, prepared),
                             false ->
@@ -499,6 +508,7 @@ machine prepare_roots(
                                         }
                                 }
                         }
+                    }
                 };
                 prepare_requirements(roots, resolved, typed, signatures, owner, boundary, phase, offset + 1u32, prepared)
             }
@@ -572,6 +582,14 @@ machine prepare_roots(
                                             member_decl,
                                             member_symbol,
                                             slot as u32,
+                                            prepared
+                                        );
+                                        |stage04_prepare|::record_machine_requires_policy(
+                                            @roots.tables,
+                                            resolved,
+                                            @roots.clauses,
+                                            member_decl,
+                                            member_symbol,
                                             prepared
                                         );
                                     },

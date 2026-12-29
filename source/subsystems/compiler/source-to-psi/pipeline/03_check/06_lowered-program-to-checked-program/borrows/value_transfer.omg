@@ -368,7 +368,21 @@ machine transfer_value(
                                             |check_workspace|::set_state_restorable_field(states, resident, 0u64);
                                             match position == 0 {
                                                 true -> retire_loaded_root(program, root, block_local, inst_id as u64, workspace),
-                                                false -> {}
+                                                false ->
+                                                    match operation == |lowered_program|::OP_LOAD_LOCAL {
+                                                        true ->
+                                                            check_later_argument_use_after_move(
+                                                                program,
+                                                                slot,
+                                                                inst_id,
+                                                                block_idx,
+                                                                root,
+                                                                machine_idx,
+                                                                workspace,
+                                                                verdict
+                                                            ),
+                                                        false -> {}
+                                                    }
                                             };
                                         },
                                         true -> {
@@ -440,6 +454,77 @@ machine transfer_value(
             }
         }
     };
+
+    // Left-to-right argument evaluation consumes an owned affine local when its
+    // argument is evaluated (`slot`), before subsequent arguments (`slot+1..inst_id-1`)
+    // in the same block execute. Fail closed if a later argument reads or borrows
+    // `root` prior to any intervening whole-local re-establishment.
+    machine check_later_argument_use_after_move(
+        program: @|lowered_program|::LoweredProgram,
+        move_slot: u64,
+        call_inst_id: u32,
+        block_id: u32,
+        root: u32,
+        machine_id: u32,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    ) {
+        let block_slot: u64 = (block_id as u64) -| 1u64;
+        let call_slot: u64 = (call_inst_id as u64) -| 1u64;
+        match block_id != 0u32 && block_slot < program.blocks.length && call_inst_id > 0u32 && call_slot <= program.insts.length {
+            false -> {},
+            true -> {
+                let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_slot);
+                let blk_start: u64 = blk.inst_start as u64;
+                let blk_end: u64 = blk_start +| (blk.inst_count as u64);
+                match move_slot >= blk_start && move_slot < call_slot && call_slot <= blk_end && call_slot <= program.insts.length {
+                    true -> {
+                        let start_slot: u64 = move_slot + 1u64;
+                        match start_slot < call_slot {
+                            true -> scan_later_args(program, start_slot, call_slot, root, machine_id, block_id, call_inst_id, workspace, verdict),
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+            }
+        };
+    }
+
+    machine scan_later_args(
+        program: @|lowered_program|::LoweredProgram,
+        cursor: u64,
+        limit: u64,
+        root: u32,
+        machine_id: u32,
+        block_id: u32,
+        call_inst_id: u32,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires cursor <= limit && limit <= program.insts.length
+        terminates by limit - cursor
+    {
+        match cursor < limit && |cverdict|::is_ok(verdict) {
+            false -> {},
+            true -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+                let reestablished: bool8 = row.op == |lowered_program|::OP_STORE_LOCAL && row.arg_a == root && row.imm_u64 == 0u64;
+                let reads_root: bool8 = (row.op == |lowered_program|::OP_LOAD_LOCAL && row.arg_a == root) || ((row.op == |lowered_program|::OP_BORROW
+                    || row.op == |lowered_program|::OP_BORROW_AT || row.op == |lowered_program|::OP_FIELD_READ || row.op == |lowered_program|::OP_FIELD_WRITE
+                    || row.op == |lowered_program|::OP_INDEX_READ || row.op == |lowered_program|::OP_INDEX_WRITE || row.op == |lowered_program|::OP_STORAGE_ADDRESS
+                    || row.op == |lowered_program|::OP_STORAGE_ALIGNMENT) && cursor < |lowered_program|::MAX_LOWERED_INSTS && |check_workspace|::val_origin_local_at(
+                    workspace,
+                    cursor
+                ) == root);
+                match {
+                    reestablished -> {},
+                    reads_root -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_id, block_id, call_inst_id, root),
+                    _ -> scan_later_args(program, cursor + 1u64, limit, root, machine_id, block_id, call_inst_id, workspace, verdict)
+                }
+            }
+        };
+    }
 
     machine record_move(
         slot: u64,

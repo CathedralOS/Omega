@@ -9,6 +9,7 @@ use types/type_declarations.omg;
 use types/values/value_destinations.omg as destinations;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {stage03_constructor_applications}/call_selection.omg as call_select;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/storage/relocation.omg;
@@ -1429,7 +1430,7 @@ machine check_call_arguments(
                         expected_type,
                         argument_type
                     )) && accepts_generic_call_argument(resolved, @typed.pool, infer, expected_type, argument_type, 8u64) {
-                    true -> {},
+                    true -> check_record_argument_domain(tables, resolved, callee, offset, expected_type, argument_type, argument, typed),
                     false ->
                         |destinations|::reject_destination(
                             @tables.expressions,
@@ -1443,6 +1444,170 @@ machine check_call_arguments(
                 check_arguments(tables, resolved, callee, infer, arguments, argument_base, parameter_base, offset + 1u64, count, typed)
             },
             false -> {}
+        };
+    }
+
+    machine first_child_for_parent(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        parent: u32
+    ) -> u32 {
+        let parent_id: u64 = parent as u64;
+        let outcome: u32 = match parent_id == 0u64 || parent_id > resolved.parent_child_first.length {
+            true -> 0u32,
+            false -> {
+                let word: u64 = |resolved_syntax_side_table|::parent_child_first_get(resolved, parent_id - 1u64);
+                match (word >> 32u64) == (resolved.symbol_epoch as u64) {
+                    true -> (word & 4294967295u64) as u32,
+                    false -> 0u32
+                }
+            }
+        };
+        outcome
+    }
+
+    machine nth_parameter_symbol(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        child: u32,
+        target_offset: u64,
+        seen: u64,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let child_id: u64 = child as u64;
+        let outcome: u32 = match remaining == 0u64 || child_id == 0u64 || child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length
+                || child_id > resolved.parent_child_next.length {
+            true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+            false -> {
+                let is_param: bool8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64) == |resolved_syntax_side_table|::KIND_PARAMETER;
+                match is_param && seen == target_offset {
+                    true -> child,
+                    false -> {
+                        let next_seen: u64 = match is_param {
+                            true -> seen +| 1u64,
+                            false -> seen
+                        };
+                        nth_parameter_symbol(
+                            resolved,
+                            |resolved_syntax_side_table|::parent_child_next_get(resolved, child_id - 1u64),
+                            target_offset,
+                            next_seen,
+                            remaining - 1u64
+                        )
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    // Determine whether an expression definitively lacks a record domain (`known && domain == 0`)
+    // or carries a specific domain (`known && domain != 0`). Returns `known = false` for open
+    // generic carriers, unpropagated pattern bindings, or compound expressions whose domain is
+    // resolved later during lowering.
+    machine argument_record_domain(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        expr: |relocation|::PageHandle,
+        depth: u64
+    ) -> u64
+        terminates by depth
+    {
+        // Encoded as: 0 => unknown; (1 << 32) | domain => known (domain == 0 means explicitly unqualified).
+        let slot: u64 = (expr.arena_index as u64) -| 1u64;
+        let outcome: u64 = match depth == 0u64 || expr.arena_index == 0u32 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length {
+            true -> 0u64,
+            false ->
+                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                    |exprs|::ExpressionNode::Name { .. } -> {
+                        let sym: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
+                        let sym_slot: u64 = (sym as u64) -| 1u64;
+                        match sym != 0u32 && sym_slot < resolved.symbol_kind.length && sym_slot < typed.binding_domains.length {
+                            false -> 0u64,
+                            true -> {
+                                let sym_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, sym_slot);
+                                let domain: u32 = |typed_syntax_side_table|::binding_domains_get(typed, sym_slot);
+                                let declared_ty: u32 = |type_declarations|::get_sym_type(typed, sym);
+                                let peeled_decl: u32 = |typed_syntax_side_table|::reference_carrier(@typed.pool, declared_ty);
+                                let decl_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, peeled_decl);
+                                let concrete_record: bool8 = decl_kind == |typed_syntax_side_table|::TY_KIND_DATA || decl_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE;
+                                match {
+                                    domain != 0u32 -> (1u64 << 32u64) | (domain as u64),
+                                    sym_kind == |resolved_syntax_side_table|::KIND_PARAMETER && concrete_record -> (1u64 << 32u64),
+                                    _ -> 0u64
+                                }
+                            }
+                        }
+                    },
+                    |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
+                        let cast_row: |exprs|::TableCastExpression = |exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64);
+                        match {
+                            |semantics|::cast_form_has_entry(cast_row.form) && cast_row.form.entry.kind == |semantics|::CAST_ENTRY_ADD && slot < typed.membership_domains.length ->
+                                (1u64 << 32u64) | (|typed_syntax_side_table|::membership_domains_get(typed, slot) as u64),
+                            |semantics|::cast_form_has_entry(cast_row.form) && cast_row.form.entry.kind == |semantics|::CAST_ENTRY_REMOVE -> (1u64 << 32u64),
+                            _ -> 0u64
+                        }
+                    },
+                    |exprs|::ExpressionNode::Borrow { expression } -> argument_record_domain(tables, resolved, typed, expression.target, depth - 1u64),
+                    |exprs|::ExpressionNode::Unary { expression } if expression.operator == |exprs|::UnaryOperator::Dereference ->
+                        argument_record_domain(tables, resolved, typed, expression.operand, depth - 1u64),
+                    |exprs|::ExpressionNode::StructLiteral { .. } -> (1u64 << 32u64),
+                    _ -> 0u64
+                }
+        };
+        outcome
+    }
+
+    machine check_record_argument_domain(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        callee: u32,
+        offset: u64,
+        expected_type: u32,
+        argument_type: u32,
+        argument: |relocation|::PageHandle,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    ) {
+        let peeled: u32 = |typed_syntax_side_table|::reference_carrier(@typed.pool, expected_type);
+        let peeled_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, peeled);
+        let is_record: bool8 = peeled_kind == |typed_syntax_side_table|::TY_KIND_DATA || peeled_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE;
+        match is_record && callee != |resolved_syntax_side_table|::SYMBOL_NONE && |typed_syntax_side_table|::is_ok(typed) {
+            false -> {},
+            true -> {
+                let param_sym: u32 = nth_parameter_symbol(resolved, first_child_for_parent(resolved, callee), offset, 0u64, resolved.symbol_count as u64);
+                let param_slot: u64 = (param_sym as u64) -| 1u64;
+                let expected_domain: u32 = match param_sym != |resolved_syntax_side_table|::SYMBOL_NONE && param_slot < typed.binding_domains.length {
+                    true -> |typed_syntax_side_table|::binding_domains_get(typed, param_slot),
+                    false -> 0u32
+                };
+                match expected_domain != 0u32 {
+                    false -> {},
+                    true -> {
+                        let supplied_encoded: u64 = argument_record_domain(tables, resolved, typed, argument, 4u64);
+                        let supplied_known: bool8 = (supplied_encoded >> 32u64) != 0u64;
+                        let supplied_domain: u32 = (supplied_encoded & 4294967295u64) as u32;
+                        match supplied_known && supplied_domain == 0u32 {
+                            true -> {
+                                |typed_syntax_side_table|::record_refusal(
+                                    typed,
+                                    |typed_syntax_side_table|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
+                                    |queries|::expr_span_start(tables, argument),
+                                    |queries|::expr_span_end(tables, argument),
+                                    expected_type,
+                                    argument_type
+                                );
+                                typed.refusal.evidence = |typed_syntax_side_table|::TypeEvidence::BindingDomain {
+                                    expected: expected_domain,
+                                    supplied: 0u32,
+                                    assigned: false
+                                };
+                            },
+                            false -> {}
+                        };
+                    }
+                };
+            }
         };
     }
 }
