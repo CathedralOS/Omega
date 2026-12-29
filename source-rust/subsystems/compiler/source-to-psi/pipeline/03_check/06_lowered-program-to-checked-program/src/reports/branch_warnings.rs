@@ -151,19 +151,21 @@ impl<'machine> Analysis<'machine> {
         index: usize,
         block: BlockId,
         knowledge: Option<&mut KnowledgeIndex>,
+        parent_witness: Option<&ConcreteWitness>,
         activity: &mut ProofSearchActivity,
-    ) -> Option<&[KnowledgeId]> {
+    ) -> (Option<&[KnowledgeId]>, Option<ConcreteWitness>) {
         let PointRefutation {
             point,
             rows: cached,
             full_checked,
         } = &mut self.points[index];
+        let mut new_witness = None;
         if cached.is_none() {
             #[cfg(test)]
             {
                 self.searches += 1;
             }
-            let (rows, is_full) = refutation_entry(
+            let (rows, is_full, witness) = refutation_entry(
                 self.context,
                 self.graph,
                 self.tables,
@@ -171,12 +173,17 @@ impl<'machine> Analysis<'machine> {
                 block,
                 *point,
                 knowledge,
+                parent_witness,
                 activity,
             );
             *cached = Some(rows);
             *full_checked = is_full;
+            new_witness = witness;
         }
-        cached.as_ref()?.as_deref()
+        (
+            cached.as_ref().and_then(|rows| rows.as_deref()),
+            new_witness,
+        )
     }
 
     fn refuted_before(
@@ -264,9 +271,25 @@ impl<'machine> Analysis<'machine> {
         } else {
             KnowledgeIndex::checkout_from(&mut activity.scratch, self.graph, self.tables).ok()
         };
-        let mut impossible = Vec::new();
+        let mut witness_cache =
+            (branches.len() >= 2).then(|| WitnessCache::new(self.graph.block_count()));
+        // Probe authored arms in dominator preorder so parent blocks cache
+        // validated concrete witnesses before their dominated children run,
+        // then restore original branch order before returning.
+        let mut ordered_indices: Vec<usize> = (0..branches.len()).collect();
+        if ordered_indices.len() > 1 {
+            let graph = self.graph;
+            ordered_indices.sort_unstable_by_key(|&branch_index| {
+                let preorder = graph
+                    .dominance_of(branches[branch_index].block)
+                    .map_or(usize::MAX, |dom| dom.traversal_start());
+                (preorder, branch_index)
+            });
+        }
+        let mut impossible: Vec<(usize, ImpossibleArm)> = Vec::new();
         let tables = self.tables;
-        for branch in branches {
+        for original_index in ordered_indices {
+            let branch = &branches[original_index];
             let Some(before) = self.query(branch.decided_in, true) else {
                 continue;
             };
@@ -282,8 +305,15 @@ impl<'machine> Analysis<'machine> {
                 Some(index) => Some(index),
                 None => owned_index.as_mut(),
             };
-            let Some(rows) = self.refuted_entry(entry, branch.block, knowledge_ref, activity)
-            else {
+            let parent_witness = witness_cache
+                .as_ref()
+                .and_then(|cache| cache.lookup_dominating(self.graph, branch.decided_in));
+            let (refuted_rows, found_witness) =
+                self.refuted_entry(entry, branch.block, knowledge_ref, parent_witness, activity);
+            if let (Some(cache), Some(witness)) = (witness_cache.as_mut(), found_witness) {
+                cache.record(branch.block, branch.decided_in, witness);
+            }
+            let Some(rows) = refuted_rows else {
                 continue;
             };
             let premises: std::sync::Arc<[_]> = rows
@@ -316,16 +346,22 @@ impl<'machine> Analysis<'machine> {
                 .refuted_before(before, knowledge_ref, activity)
                 .is_none()
             {
-                impossible.push(ImpossibleArm {
-                    block: branch.block,
-                    premises,
-                });
+                impossible.push((
+                    original_index,
+                    ImpossibleArm {
+                        block: branch.block,
+                        premises,
+                    },
+                ));
             }
         }
         if let Some(index) = owned_index {
             activity.scratch.return_knowledge(index);
         }
-        impossible
+        if impossible.len() > 1 {
+            impossible.sort_unstable_by_key(|(original_index, _)| *original_index);
+        }
+        impossible.into_iter().map(|(_, arm)| arm).collect()
     }
 }
 
@@ -334,6 +370,7 @@ impl<'machine> Analysis<'machine> {
 /// searching unrelated dominating facts that were already present before the
 /// branch: if an unrelated component were already contradictory, `refuted_before`
 /// would suppress the warning anyway.
+#[allow(clippy::too_many_arguments)]
 fn refutation_entry(
     context: &PropositionContext,
     graph: &Graph,
@@ -342,10 +379,11 @@ fn refutation_entry(
     block: BlockId,
     point: ProgramPoint,
     knowledge: Option<&mut KnowledgeIndex>,
+    parent_witness: Option<&ConcreteWitness>,
     activity: &mut ProofSearchActivity,
-) -> (Option<Vec<KnowledgeId>>, bool) {
+) -> (Option<Vec<KnowledgeId>>, bool, Option<ConcreteWitness>) {
     let Some(probe) = ObligationId::new(1) else {
-        return (None, false);
+        return (None, false, None);
     };
     if let Some(index) = knowledge {
         let narrowed = index.narrowed_borrowed_for_block_entry(
@@ -356,28 +394,30 @@ fn refutation_entry(
             block,
         );
         match narrowed {
-            Ok(Some((known, seed_positions))) => (
-                refutation_from_borrowed_hypotheses(
+            Ok(Some((known, seed_positions))) => {
+                let (rows, witness) = refutation_from_borrowed_hypotheses(
                     context,
                     tables,
                     machine,
                     probe,
                     known,
                     &seed_positions,
+                    parent_witness,
                     activity,
-                ),
-                false,
-            ),
-            Ok(None) => (None, false),
-            Err(_) => (None, false),
+                );
+                (rows, false, witness)
+            }
+            Ok(None) => (None, false, None),
+            Err(_) => (None, false, None),
         }
     } else {
         let Some(known) = hypotheses(graph, tables, machine, probe, point).ok() else {
-            return (None, true);
+            return (None, true, None);
         };
         (
             refutation_from_hypotheses(context, tables, probe, known, activity),
             true,
+            None,
         )
     }
 }
@@ -396,7 +436,17 @@ fn refutation_full(
         let known = index
             .full_borrowed(graph, tables, machine, Construct::Obligation(probe), point)
             .ok()?;
-        refutation_from_borrowed_hypotheses(context, tables, machine, probe, known, &[], activity)
+        refutation_from_borrowed_hypotheses(
+            context,
+            tables,
+            machine,
+            probe,
+            known,
+            &[],
+            None,
+            activity,
+        )
+        .0
     } else {
         let known = hypotheses(graph, tables, machine, probe, point).ok()?;
         refutation_from_hypotheses(context, tables, probe, known, activity)
@@ -970,16 +1020,106 @@ enum ConcreteValue {
     Unsigned(u128),
 }
 
+/// Owned concrete valuation cached per reachable block for dominator-order
+/// witness inheritance. Every inherited candidate is still strictly re-verified
+/// through `verify_all` before suppressing a refutation search.
+struct ConcreteWitness {
+    values: Vec<(semantic_vocabulary::ValueId, ConcreteValue)>,
+    cases: Vec<(
+        semantic_vocabulary::StructuralCaseSubject,
+        semantic_vocabulary::StructuralCaseId,
+    )>,
+    opaques: Vec<(ScalarTerm, ConcreteValue)>,
+}
+
+struct WitnessCache {
+    witnesses: Vec<ConcreteWitness>,
+    block_witness: Vec<u32>,
+}
+
+impl WitnessCache {
+    fn new(block_count: usize) -> Self {
+        Self {
+            witnesses: Vec::new(),
+            block_witness: vec![u32::MAX; block_count],
+        }
+    }
+
+    fn lookup_dominating(&self, graph: &Graph, start_block: BlockId) -> Option<&ConcreteWitness> {
+        let mut cursor = Some(start_block);
+        for _ in 0..16 {
+            let block = cursor?;
+            let slot = usize::try_from(block.get() - 1).ok()?;
+            let entry = self.block_witness.get(slot).copied().unwrap_or(u32::MAX);
+            if entry != u32::MAX {
+                return self.witnesses.get(entry as usize);
+            }
+            cursor = graph.immediate_dominator(block).ok().flatten();
+        }
+        None
+    }
+
+    fn record(&mut self, block: BlockId, decided_in: BlockId, witness: ConcreteWitness) {
+        let Ok(witness_index) = u32::try_from(self.witnesses.len()) else {
+            return;
+        };
+        self.witnesses.push(witness);
+        if let Ok(slot) = usize::try_from(block.get() - 1)
+            && let Some(cell) = self.block_witness.get_mut(slot)
+        {
+            *cell = witness_index;
+        }
+        // `decided_in` dominates `block`, so any concrete witness satisfying
+        // `block`'s assumptions also satisfies `decided_in`'s assumptions in
+        // this component and can seed sibling arms and dominated descendants.
+        if let Ok(parent_slot) = usize::try_from(decided_in.get() - 1)
+            && let Some(parent_cell) = self.block_witness.get_mut(parent_slot)
+            && *parent_cell == u32::MAX
+        {
+            *parent_cell = witness_index;
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum OpaqueAtom<'a> {
+    Scalar(&'a ScalarTerm),
+    ClauseApp {
+        identity: &'a semantic_vocabulary::ClauseIdentity,
+        node_index: usize,
+    },
+}
+
 #[derive(Clone, Copy)]
 struct ModelVar<'a> {
     id: Option<semantic_vocabulary::ValueId>,
-    opaque: Option<&'a ScalarTerm>,
+    opaque: Option<OpaqueAtom<'a>>,
     scalar_type: semantic_vocabulary::ScalarType,
     assigned: Option<ConcreteValue>,
     min_signed: i128,
     max_signed: i128,
     min_unsigned: u128,
     max_unsigned: u128,
+}
+
+impl ModelVar<'_> {
+    #[inline]
+    fn same_state(&self, other: &Self) -> bool {
+        self.assigned == other.assigned
+            && self.min_signed == other.min_signed
+            && self.max_signed == other.max_signed
+            && self.min_unsigned == other.min_unsigned
+            && self.max_unsigned == other.max_unsigned
+    }
+}
+
+fn supported_scalar_type(scalar_type: semantic_vocabulary::ScalarType) -> bool {
+    match scalar_type {
+        semantic_vocabulary::ScalarType::BooleanBits(_) => true,
+        semantic_vocabulary::ScalarType::Integer(int_type) => int_type.bits().is_some(),
+        semantic_vocabulary::ScalarType::IeeeFloat(_)
+        | semantic_vocabulary::ScalarType::Callable(_) => false,
+    }
 }
 
 fn fixed_int_bounds(
@@ -1017,11 +1157,93 @@ fn find_opaque_var(vars: &[ModelVar<'_>], term: &ScalarTerm) -> Option<usize> {
         if var.id.is_some() {
             break;
         }
-        if var.opaque == Some(term) {
+        if matches!(var.opaque, Some(OpaqueAtom::Scalar(existing)) if existing == term) {
             return Some(idx);
         }
     }
     None
+}
+
+fn find_clause_app_var(
+    vars: &[ModelVar<'_>],
+    identity: &semantic_vocabulary::ClauseIdentity,
+    node_index: usize,
+) -> Option<usize> {
+    for (idx, var) in vars.iter().enumerate() {
+        if var.id.is_some() {
+            break;
+        }
+        if matches!(
+            var.opaque,
+            Some(OpaqueAtom::ClauseApp {
+                identity: existing,
+                node_index: existing_node,
+            }) if std::ptr::eq(existing, identity) && existing_node == node_index
+        ) {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+fn find_clause_atom_var(
+    vars: &[ModelVar<'_>],
+    identity: &semantic_vocabulary::ClauseIdentity,
+    node_index: usize,
+) -> Option<usize> {
+    let clause_value = identity.values.get(node_index)?;
+    match &clause_value.operand {
+        semantic_vocabulary::ClauseOperand::Scalar(term) => find_atom_var(vars, term),
+        semantic_vocabulary::ClauseOperand::Application { .. } => {
+            find_clause_app_var(vars, identity, node_index)
+        }
+        semantic_vocabulary::ClauseOperand::Input(_)
+        | semantic_vocabulary::ClauseOperand::ProjectedInput(_)
+        | semantic_vocabulary::ClauseOperand::Formal(_)
+        | semantic_vocabulary::ClauseOperand::MathematicalApplication { .. }
+        | semantic_vocabulary::ClauseOperand::FloatMeaning(_)
+        | semantic_vocabulary::ClauseOperand::Construction { .. }
+        | semantic_vocabulary::ClauseOperand::CaseTest { .. } => None,
+    }
+}
+
+fn clause_literal_value(
+    identity: &semantic_vocabulary::ClauseIdentity,
+    node_index: usize,
+) -> Option<ConcreteValue> {
+    let clause_value = identity.values.get(node_index)?;
+    match &clause_value.operand {
+        semantic_vocabulary::ClauseOperand::Scalar(term) => literal_value(term),
+        semantic_vocabulary::ClauseOperand::Input(_)
+        | semantic_vocabulary::ClauseOperand::ProjectedInput(_)
+        | semantic_vocabulary::ClauseOperand::Formal(_)
+        | semantic_vocabulary::ClauseOperand::Application { .. }
+        | semantic_vocabulary::ClauseOperand::MathematicalApplication { .. }
+        | semantic_vocabulary::ClauseOperand::FloatMeaning(_)
+        | semantic_vocabulary::ClauseOperand::Construction { .. }
+        | semantic_vocabulary::ClauseOperand::CaseTest { .. } => None,
+    }
+}
+
+fn eval_clause_value(
+    identity: &semantic_vocabulary::ClauseIdentity,
+    node_index: usize,
+    vars: &[ModelVar<'_>],
+) -> Option<ConcreteValue> {
+    let clause_value = identity.values.get(node_index)?;
+    match &clause_value.operand {
+        semantic_vocabulary::ClauseOperand::Scalar(term) => eval_scalar_term(term, vars),
+        semantic_vocabulary::ClauseOperand::Application { .. } => {
+            vars[find_clause_app_var(vars, identity, node_index)?].assigned
+        }
+        semantic_vocabulary::ClauseOperand::Input(_)
+        | semantic_vocabulary::ClauseOperand::ProjectedInput(_)
+        | semantic_vocabulary::ClauseOperand::Formal(_)
+        | semantic_vocabulary::ClauseOperand::MathematicalApplication { .. }
+        | semantic_vocabulary::ClauseOperand::FloatMeaning(_)
+        | semantic_vocabulary::ClauseOperand::Construction { .. }
+        | semantic_vocabulary::ClauseOperand::CaseTest { .. } => None,
+    }
 }
 
 fn is_static_structural_read(path: &[semantic_vocabulary::ScalarReadProjection]) -> bool {
@@ -1084,7 +1306,7 @@ fn collect_prop_value_ids<'a>(
         semantic_vocabulary::ValueId,
         semantic_vocabulary::ScalarType,
     )>,
-    opaque_out: &mut Vec<(&'a ScalarTerm, semantic_vocabulary::ScalarType)>,
+    opaque_out: &mut Vec<(OpaqueAtom<'a>, semantic_vocabulary::ScalarType)>,
     cases_out: &mut Vec<(
         &'a semantic_vocabulary::StructuralCaseSubject,
         semantic_vocabulary::StructuralCaseId,
@@ -1127,10 +1349,108 @@ fn collect_prop_value_ids<'a>(
                     prop_stack.push(premise);
                     prop_stack.push(conclusion);
                 }
+                Proposition::DeclarationIdentity(identity) => {
+                    if identity.is_float_meaning() || identity.values.len() > 64 {
+                        return false;
+                    }
+                    let left_index = identity.left as usize;
+                    let right_index = identity.right as usize;
+                    let (Some(left_value), Some(right_value)) = (
+                        identity.values.get(left_index),
+                        identity.values.get(right_index),
+                    ) else {
+                        return false;
+                    };
+                    let (
+                        semantic_vocabulary::ClauseCarrier::Scalar(left_type),
+                        semantic_vocabulary::ClauseCarrier::Scalar(right_type),
+                    ) = (left_value.carrier, right_value.carrier)
+                    else {
+                        return false;
+                    };
+                    if !supported_scalar_type(left_type) || !supported_scalar_type(right_type) {
+                        return false;
+                    }
+                    let mut visited = [false; 64];
+                    let mut node_stack = vec![left_index, right_index];
+                    while let Some(node_index) = node_stack.pop() {
+                        if visited[node_index] {
+                            continue;
+                        }
+                        visited[node_index] = true;
+                        let clause_value = &identity.values[node_index];
+                        match &clause_value.operand {
+                            semantic_vocabulary::ClauseOperand::Scalar(term) => {
+                                let semantic_vocabulary::ClauseCarrier::Scalar(term_type) =
+                                    clause_value.carrier
+                                else {
+                                    return false;
+                                };
+                                if !supported_scalar_type(term_type) {
+                                    return false;
+                                }
+                                scalar_stack.push(term);
+                            }
+                            semantic_vocabulary::ClauseOperand::Input(_) => {
+                                if !matches!(
+                                    clause_value.carrier,
+                                    semantic_vocabulary::ClauseCarrier::Structural(_)
+                                ) {
+                                    return false;
+                                }
+                            }
+                            semantic_vocabulary::ClauseOperand::ProjectedInput(projected) => {
+                                if !matches!(
+                                    clause_value.carrier,
+                                    semantic_vocabulary::ClauseCarrier::Structural(_)
+                                ) {
+                                    return false;
+                                }
+                                for index_term in projected.indices() {
+                                    scalar_stack.push(index_term);
+                                }
+                            }
+                            semantic_vocabulary::ClauseOperand::Application {
+                                arguments, ..
+                            } => {
+                                let semantic_vocabulary::ClauseCarrier::Scalar(app_type) =
+                                    clause_value.carrier
+                                else {
+                                    return false;
+                                };
+                                if !supported_scalar_type(app_type) {
+                                    return false;
+                                }
+                                opaque_out.push((
+                                    OpaqueAtom::ClauseApp {
+                                        identity,
+                                        node_index,
+                                    },
+                                    app_type,
+                                ));
+                                for &arg_raw in arguments {
+                                    let arg_index = arg_raw as usize;
+                                    if arg_index >= node_index {
+                                        return false;
+                                    }
+                                    node_stack.push(arg_index);
+                                }
+                            }
+                            semantic_vocabulary::ClauseOperand::Formal(_)
+                            | semantic_vocabulary::ClauseOperand::MathematicalApplication {
+                                ..
+                            }
+                            | semantic_vocabulary::ClauseOperand::FloatMeaning(_)
+                            | semantic_vocabulary::ClauseOperand::Construction { .. }
+                            | semantic_vocabulary::ClauseOperand::CaseTest { .. } => {
+                                return false;
+                            }
+                        }
+                    }
+                }
                 Proposition::Falsehood
                 | Proposition::Atom(_)
                 | Proposition::CpuSupports(_)
-                | Proposition::DeclarationIdentity(_)
                 | Proposition::ScalarIeeeFloatComparison { .. }
                 | Proposition::IeeeFloatComparison { .. }
                 | Proposition::FloatIntegerConversion(_)
@@ -1193,12 +1513,12 @@ fn collect_prop_value_ids<'a>(
                 }
                 ScalarTerm::Application { scalar_type, .. } => match *scalar_type {
                     semantic_vocabulary::ScalarType::BooleanBits(_) => {
-                        opaque_out.push((term, *scalar_type));
+                        opaque_out.push((OpaqueAtom::Scalar(term), *scalar_type));
                     }
                     semantic_vocabulary::ScalarType::Integer(int_type)
                         if int_type.bits().is_some() =>
                     {
-                        opaque_out.push((term, *scalar_type));
+                        opaque_out.push((OpaqueAtom::Scalar(term), *scalar_type));
                     }
                     semantic_vocabulary::ScalarType::Integer(_)
                     | semantic_vocabulary::ScalarType::IeeeFloat(_)
@@ -1211,22 +1531,28 @@ fn collect_prop_value_ids<'a>(
                     if scalar_type.bits().is_none() {
                         return false;
                     }
-                    opaque_out.push((term, semantic_vocabulary::ScalarType::Integer(*scalar_type)));
+                    opaque_out.push((
+                        OpaqueAtom::Scalar(term),
+                        semantic_vocabulary::ScalarType::Integer(*scalar_type),
+                    ));
                 }
                 ScalarTerm::BooleanField { .. } => {
-                    opaque_out.push((term, semantic_vocabulary::ScalarType::Boolean));
+                    opaque_out.push((
+                        OpaqueAtom::Scalar(term),
+                        semantic_vocabulary::ScalarType::Boolean,
+                    ));
                 }
                 ScalarTerm::StructuralRead {
                     path, scalar_type, ..
                 } => {
                     match *scalar_type {
                         semantic_vocabulary::ScalarType::BooleanBits(_) => {
-                            opaque_out.push((term, *scalar_type));
+                            opaque_out.push((OpaqueAtom::Scalar(term), *scalar_type));
                         }
                         semantic_vocabulary::ScalarType::Integer(int_type)
                             if int_type.bits().is_some() =>
                         {
-                            opaque_out.push((term, *scalar_type));
+                            opaque_out.push((OpaqueAtom::Scalar(term), *scalar_type));
                         }
                         semantic_vocabulary::ScalarType::Integer(_)
                         | semantic_vocabulary::ScalarType::IeeeFloat(_)
@@ -1289,12 +1615,12 @@ fn collect_prop_value_ids<'a>(
                 } => {
                     match *scalar_type {
                         semantic_vocabulary::ScalarType::BooleanBits(_) => {
-                            opaque_out.push((term, *scalar_type));
+                            opaque_out.push((OpaqueAtom::Scalar(term), *scalar_type));
                         }
                         semantic_vocabulary::ScalarType::Integer(int_type)
                             if int_type.bits().is_some() =>
                         {
-                            opaque_out.push((term, *scalar_type));
+                            opaque_out.push((OpaqueAtom::Scalar(term), *scalar_type));
                         }
                         semantic_vocabulary::ScalarType::Integer(_)
                         | semantic_vocabulary::ScalarType::IeeeFloat(_)
@@ -1307,7 +1633,10 @@ fn collect_prop_value_ids<'a>(
                     }
                 }
                 ScalarTerm::ByteSequencePredicate { .. } => {
-                    opaque_out.push((term, semantic_vocabulary::ScalarType::Boolean));
+                    opaque_out.push((
+                        OpaqueAtom::Scalar(term),
+                        semantic_vocabulary::ScalarType::Boolean,
+                    ));
                 }
                 ScalarTerm::IeeeFloatLiteral(_)
                 | ScalarTerm::IeeeFloatField { .. }
@@ -1979,11 +2308,10 @@ fn eval_math_term(
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct CaseVar<'a> {
     subject: &'a semantic_vocabulary::StructuralCaseSubject,
     assigned: Option<semantic_vocabulary::StructuralCaseId>,
-    observed_cases: Vec<semantic_vocabulary::StructuralCaseId>,
 }
 
 fn eval_proposition(
@@ -2000,6 +2328,11 @@ fn eval_proposition(
             .and_then(|entry| entry.assigned.map(|active| active == *case)),
         Proposition::Equal(left, right) => {
             Some(eval_scalar_term(left, vars)? == eval_scalar_term(right, vars)?)
+        }
+        Proposition::DeclarationIdentity(identity) => {
+            let left_val = eval_clause_value(identity, identity.left as usize, vars)?;
+            let right_val = eval_clause_value(identity, identity.right as usize, vars)?;
+            Some(left_val == right_val)
         }
         Proposition::LessThan(left, right) => {
             match (
@@ -2060,7 +2393,6 @@ fn eval_proposition(
         }
         Proposition::Atom(_)
         | Proposition::CpuSupports(_)
-        | Proposition::DeclarationIdentity(_)
         | Proposition::ScalarIeeeFloatComparison { .. }
         | Proposition::IeeeFloatComparison { .. }
         | Proposition::FloatIntegerConversion(_)
@@ -2073,6 +2405,75 @@ fn eval_proposition(
         | Proposition::Universal { .. }
         | Proposition::PortWritten { .. }
         | Proposition::ModelSpecificWritten { .. } => None,
+    }
+}
+
+/// Three-valued partial evaluator used only during MRV search and unit
+/// propagation when some variables are still unassigned. Final witness
+/// acceptance always uses strict `eval_proposition` inside `verify_all`.
+fn eval_proposition_partial(
+    prop: &Proposition,
+    vars: &[ModelVar<'_>],
+    cases: &[CaseVar<'_>],
+) -> Option<bool> {
+    match prop {
+        Proposition::Conjunction(parts) => {
+            let mut all_true = true;
+            for part in parts {
+                match eval_proposition_partial(part, vars, cases) {
+                    Some(false) => return Some(false),
+                    Some(true) => {}
+                    None => all_true = false,
+                }
+            }
+            all_true.then_some(true)
+        }
+        Proposition::Disjunction(parts) => {
+            let mut all_false = true;
+            for part in parts {
+                match eval_proposition_partial(part, vars, cases) {
+                    Some(true) => return Some(true),
+                    Some(false) => {}
+                    None => all_false = false,
+                }
+            }
+            all_false.then_some(false)
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => match eval_proposition_partial(premise, vars, cases) {
+            Some(false) => Some(true),
+            Some(true) => eval_proposition_partial(conclusion, vars, cases),
+            None => match eval_proposition_partial(conclusion, vars, cases) {
+                Some(true) => Some(true),
+                Some(false) | None => None,
+            },
+        },
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Equal(..)
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => eval_proposition(prop, vars, cases),
     }
 }
 
@@ -2354,43 +2755,175 @@ fn record_equality_constraint(
 /// atom into its declared type domain and makes EVERY assumption and EVERY
 /// axiom evaluate strictly to `Some(true)`. Any unsupported proposition,
 /// overflow, or unknown value fails closed (`false`) so the full prover runs.
+#[cfg(test)]
 pub(crate) fn has_concrete_scalar_model(
     tables: &MachineTables,
     assumptions: &[&Proposition],
     axioms: &[&Proposition],
 ) -> bool {
-    let fail_collect = || false;
+    find_concrete_scalar_model(tables, assumptions, axioms, &[], None).is_some()
+}
+
+/// Explicit undo trail for MRV bounded backtracking over disjunctions without
+/// per-node heap clones.
+struct ModelTrail<'a> {
+    var_changes: Vec<(usize, ModelVar<'a>)>,
+    case_changes: Vec<(usize, Option<semantic_vocabulary::StructuralCaseId>)>,
+    def_changes: Vec<usize>,
+    disj_changes: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+struct TrailCheckpoint {
+    var_len: usize,
+    case_len: usize,
+    def_len: usize,
+    disj_len: usize,
+    rel_len: usize,
+    conj_len: usize,
+    impl_len: usize,
+}
+
+impl<'a> ModelTrail<'a> {
+    fn new() -> Self {
+        Self {
+            var_changes: Vec::new(),
+            case_changes: Vec::new(),
+            def_changes: Vec::new(),
+            disj_changes: Vec::new(),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.var_changes.clear();
+        self.case_changes.clear();
+        self.def_changes.clear();
+        self.disj_changes.clear();
+    }
+
+    #[inline]
+    fn checkpoint(
+        &self,
+        relations: &[VarRelation],
+        conjuncts: &[&Proposition],
+        implications: &[(&Proposition, &Proposition)],
+    ) -> TrailCheckpoint {
+        TrailCheckpoint {
+            var_len: self.var_changes.len(),
+            case_len: self.case_changes.len(),
+            def_len: self.def_changes.len(),
+            disj_len: self.disj_changes.len(),
+            rel_len: relations.len(),
+            conj_len: conjuncts.len(),
+            impl_len: implications.len(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn undo(
+        &mut self,
+        checkpoint: TrailCheckpoint,
+        vars: &mut [ModelVar<'a>],
+        cases: &mut [CaseVar<'a>],
+        is_defined: &mut [bool],
+        disj_resolved: &mut [bool],
+        relations: &mut Vec<VarRelation>,
+        conjuncts: &mut Vec<&Proposition>,
+        implications: &mut Vec<(&Proposition, &Proposition)>,
+    ) {
+        while self.var_changes.len() > checkpoint.var_len {
+            let (var_index, previous_var) = self.var_changes.pop().expect("var trail entry");
+            vars[var_index] = previous_var;
+        }
+        while self.case_changes.len() > checkpoint.case_len {
+            let (case_index, previous_case) = self.case_changes.pop().expect("case trail entry");
+            cases[case_index].assigned = previous_case;
+        }
+        while self.def_changes.len() > checkpoint.def_len {
+            let def_index = self.def_changes.pop().expect("def trail entry");
+            is_defined[def_index] = false;
+        }
+        while self.disj_changes.len() > checkpoint.disj_len {
+            let disj_index = self.disj_changes.pop().expect("disj trail entry");
+            disj_resolved[disj_index] = false;
+        }
+        relations.truncate(checkpoint.rel_len);
+        conjuncts.truncate(checkpoint.conj_len);
+        implications.truncate(checkpoint.impl_len);
+    }
+
+    fn commit_diff(
+        &mut self,
+        vars: &mut [ModelVar<'a>],
+        probe_vars: &[ModelVar<'a>],
+        cases: &mut [CaseVar<'a>],
+        probe_cases: &[CaseVar<'a>],
+        is_defined: &mut [bool],
+        probe_defined: &[bool],
+    ) {
+        for (var_index, (current, updated)) in vars.iter_mut().zip(probe_vars.iter()).enumerate() {
+            if !current.same_state(updated) {
+                self.var_changes.push((var_index, *current));
+                *current = *updated;
+            }
+        }
+        for (case_index, (current, updated)) in cases.iter_mut().zip(probe_cases.iter()).enumerate()
+        {
+            if current.assigned != updated.assigned {
+                self.case_changes.push((case_index, current.assigned));
+                current.assigned = updated.assigned;
+            }
+        }
+        for (def_index, (current, &updated)) in
+            is_defined.iter_mut().zip(probe_defined.iter()).enumerate()
+        {
+            if !*current && updated {
+                self.def_changes.push(def_index);
+                *current = true;
+            }
+        }
+    }
+}
+
+fn find_concrete_scalar_model(
+    tables: &MachineTables,
+    assumptions: &[&Proposition],
+    axioms: &[&Proposition],
+    seed_positions: &[usize],
+    parent_witness: Option<&ConcreteWitness>,
+) -> Option<ConcreteWitness> {
     let mut raw_vars: Vec<(
         semantic_vocabulary::ValueId,
         semantic_vocabulary::ScalarType,
     )> = Vec::new();
-    let mut raw_opaque: Vec<(&ScalarTerm, semantic_vocabulary::ScalarType)> = Vec::new();
+    let mut raw_opaque: Vec<(OpaqueAtom<'_>, semantic_vocabulary::ScalarType)> = Vec::new();
     let mut raw_cases: Vec<(
         &semantic_vocabulary::StructuralCaseSubject,
         semantic_vocabulary::StructuralCaseId,
     )> = Vec::new();
     for &prop in assumptions {
         if !collect_prop_value_ids(prop, &mut raw_vars, &mut raw_opaque, &mut raw_cases) {
-            return fail_collect();
+            return None;
         }
     }
     for &prop in axioms {
         if !collect_prop_value_ids(prop, &mut raw_vars, &mut raw_opaque, &mut raw_cases) {
-            return fail_collect();
+            return None;
         }
     }
     let mut case_vars: Vec<CaseVar<'_>> = Vec::new();
+    let mut case_observed: Vec<Vec<semantic_vocabulary::StructuralCaseId>> = Vec::new();
     for (subject, case) in raw_cases {
-        if let Some(existing) = case_vars.iter_mut().find(|entry| entry.subject == subject) {
-            if !existing.observed_cases.contains(&case) {
-                existing.observed_cases.push(case);
+        if let Some(case_index) = case_vars.iter().position(|entry| entry.subject == subject) {
+            if !case_observed[case_index].contains(&case) {
+                case_observed[case_index].push(case);
             }
         } else {
             case_vars.push(CaseVar {
                 subject,
                 assigned: None,
-                observed_cases: vec![case],
             });
+            case_observed.push(vec![case]);
         }
     }
     let scalar_types_match = |left: semantic_vocabulary::ScalarType,
@@ -2401,7 +2934,7 @@ pub(crate) fn has_concrete_scalar_model(
     };
     fn make_var<'a>(
         id: Option<semantic_vocabulary::ValueId>,
-        opaque: Option<&'a ScalarTerm>,
+        opaque: Option<OpaqueAtom<'a>>,
         prop_type: semantic_vocabulary::ScalarType,
     ) -> Option<ModelVar<'a>> {
         let (min_signed, max_signed, min_unsigned, max_unsigned) = match prop_type {
@@ -2430,16 +2963,21 @@ pub(crate) fn has_concrete_scalar_model(
     }
     let mut vars: Vec<ModelVar<'_>> = Vec::with_capacity(raw_vars.len() + raw_opaque.len());
     // Place opaque terms first (`id: None`) so `vars` stays sorted by `var.id` (`None < Some(_)`).
-    for (term, prop_type) in raw_opaque {
-        if let Some(existing_idx) = find_opaque_var(&vars, term) {
+    for (atom, prop_type) in raw_opaque {
+        let existing_idx = match atom {
+            OpaqueAtom::Scalar(term) => find_opaque_var(&vars, term),
+            OpaqueAtom::ClauseApp {
+                identity,
+                node_index,
+            } => find_clause_app_var(&vars, identity, node_index),
+        };
+        if let Some(existing_idx) = existing_idx {
             if !scalar_types_match(vars[existing_idx].scalar_type, prop_type) {
-                return fail_collect();
+                return None;
             }
             continue;
         }
-        let Some(var) = make_var(None, Some(term), prop_type) else {
-            return fail_collect();
-        };
+        let var = make_var(None, Some(atom), prop_type)?;
         vars.push(var);
     }
     raw_vars.sort_unstable_by_key(|(id, _)| *id);
@@ -2448,26 +2986,105 @@ pub(crate) fn has_concrete_scalar_model(
             && last.id == Some(id)
         {
             if !scalar_types_match(last.scalar_type, prop_type) {
-                return fail_collect();
+                return None;
             }
             continue;
         }
         if let Some(row) = tables.values.get(id)
             && !scalar_types_match(row.scalar_type, prop_type)
         {
-            return fail_collect();
+            return None;
         }
-        let Some(var) = make_var(Some(id), None, prop_type) else {
-            return fail_collect();
-        };
+        let var = make_var(Some(id), None, prop_type)?;
         vars.push(var);
     }
     if vars.len() + case_vars.len() > 512 {
-        return fail_collect();
+        return None;
     }
+    let extract_witness = |candidate: &[ModelVar<'_>], cases: &[CaseVar<'_>]| -> ConcreteWitness {
+        let opaque_end = candidate.partition_point(|var| var.id.is_none());
+        let values: Vec<_> = candidate[opaque_end..]
+            .iter()
+            .filter_map(|var| Some((var.id?, var.assigned?)))
+            .collect();
+        let captured_cases: Vec<_> = cases
+            .iter()
+            .filter_map(|entry| Some((entry.subject.clone(), entry.assigned?)))
+            .collect();
+        let opaques: Vec<_> = if opaque_end <= 32 {
+            candidate[..opaque_end]
+                .iter()
+                .filter_map(|var| match (var.opaque, var.assigned) {
+                    (Some(OpaqueAtom::Scalar(term)), Some(val)) => Some((term.clone(), val)),
+                    (Some(OpaqueAtom::ClauseApp { .. }) | None, _) | (_, None) => None,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        ConcreteWitness {
+            values,
+            cases: captured_cases,
+            opaques,
+        }
+    };
     // Pin direct literal equalities, tighten interval bounds, and record relational constraints.
     let mut is_defined = vec![false; vars.len()];
     let mut relations: Vec<VarRelation> = Vec::new();
+    // Equate syntactically identical `ClauseApp` nodes up front so duplicate pure
+    // calls automatically share a concrete result on the first seed.
+    {
+        let opaque_end = vars.partition_point(|var| var.id.is_none());
+        for left_index in 0..opaque_end {
+            let Some(OpaqueAtom::ClauseApp {
+                identity: left_identity,
+                node_index: left_node,
+            }) = vars[left_index].opaque
+            else {
+                continue;
+            };
+            let semantic_vocabulary::ClauseOperand::Application {
+                declaration: left_decl,
+                arguments: left_args,
+            } = &left_identity.values[left_node].operand
+            else {
+                continue;
+            };
+            for (right_index, right_var) in vars
+                .iter()
+                .enumerate()
+                .take(opaque_end)
+                .skip(left_index + 1)
+            {
+                let Some(OpaqueAtom::ClauseApp {
+                    identity: right_identity,
+                    node_index: right_node,
+                }) = right_var.opaque
+                else {
+                    continue;
+                };
+                let semantic_vocabulary::ClauseOperand::Application {
+                    declaration: right_decl,
+                    arguments: right_args,
+                } = &right_identity.values[right_node].operand
+                else {
+                    continue;
+                };
+                if left_decl == right_decl
+                    && left_args.len() == right_args.len()
+                    && left_args.iter().zip(right_args.iter()).all(|(&la, &ra)| {
+                        left_identity.values[la as usize].operand
+                            == right_identity.values[ra as usize].operand
+                    })
+                {
+                    relations.push(VarRelation::Equal {
+                        left: left_index,
+                        right: right_index,
+                    });
+                }
+            }
+        }
+    }
     let mut flat_conjuncts: Vec<&Proposition> =
         Vec::with_capacity(assumptions.len() + axioms.len());
     let mut prop_stack: Vec<&Proposition> = assumptions
@@ -2484,7 +3101,7 @@ pub(crate) fn has_concrete_scalar_model(
             flat_conjuncts.push(prop);
         }
     }
-    let mut disjunctions: Vec<&[Proposition]> = Vec::new();
+    let mut disjunctions: Vec<Vec<&Proposition>> = Vec::new();
     let mut implications: Vec<(&Proposition, &Proposition)> = Vec::new();
     let apply_prop_constraints = |prop: &Proposition,
                                   vars: &mut [ModelVar<'_>],
@@ -2502,6 +3119,42 @@ pub(crate) fn has_concrete_scalar_model(
                     } else {
                         entry.assigned = Some(*case);
                     }
+                }
+            }
+            Proposition::DeclarationIdentity(identity) => {
+                let left_index = identity.left as usize;
+                let right_index = identity.right as usize;
+                let left_var = find_clause_atom_var(vars, identity, left_index);
+                let right_var = find_clause_atom_var(vars, identity, right_index);
+                let left_lit = clause_literal_value(identity, left_index);
+                let right_lit = clause_literal_value(identity, right_index);
+                if let (Some(l_idx), Some(lit)) = (left_var, right_lit) {
+                    if let Some(existing) = vars[l_idx].assigned {
+                        if existing != lit {
+                            return false;
+                        }
+                    } else {
+                        vars[l_idx].assigned = Some(lit);
+                    }
+                } else if let (Some(r_idx), Some(lit)) = (right_var, left_lit) {
+                    if let Some(existing) = vars[r_idx].assigned {
+                        if existing != lit {
+                            return false;
+                        }
+                    } else {
+                        vars[r_idx].assigned = Some(lit);
+                    }
+                } else if let (Some(l_idx), Some(r_idx)) = (left_var, right_var) {
+                    if l_idx != r_idx {
+                        relations.push(VarRelation::Equal {
+                            left: l_idx,
+                            right: r_idx,
+                        });
+                    }
+                } else if let Some(l_idx) = left_var {
+                    is_defined[l_idx] = true;
+                } else if let Some(r_idx) = right_var {
+                    is_defined[r_idx] = true;
                 }
             }
             Proposition::Equal(lhs, rhs) => {
@@ -3037,7 +3690,6 @@ pub(crate) fn has_concrete_scalar_model(
             | Proposition::FloatIntegerConversion(_)
             | Proposition::IeeeFloatIntegerExact { .. }
             | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
             | Proposition::IsMere(_)
             | Proposition::Squash(_)
             | Proposition::Boxed(_)
@@ -3049,9 +3701,24 @@ pub(crate) fn has_concrete_scalar_model(
     };
     for &prop in &flat_conjuncts {
         if let Proposition::Disjunction(branches) = prop {
-            if !branches.is_empty() {
-                disjunctions.push(branches.as_slice());
+            if branches.is_empty() {
+                return None;
             }
+            let mut flat_arms: Vec<&Proposition> = Vec::with_capacity(branches.len());
+            let mut arm_stack: Vec<&Proposition> = branches.iter().rev().collect();
+            while let Some(arm) = arm_stack.pop() {
+                if let Proposition::Disjunction(nested) = arm {
+                    for part in nested.iter().rev() {
+                        arm_stack.push(part);
+                    }
+                } else {
+                    flat_arms.push(arm);
+                }
+            }
+            if flat_arms.is_empty() {
+                return None;
+            }
+            disjunctions.push(flat_arms);
             continue;
         }
         if let Proposition::Implication {
@@ -3069,7 +3736,7 @@ pub(crate) fn has_concrete_scalar_model(
             &mut relations,
             &mut is_defined,
         ) {
-            return false;
+            return None;
         }
     }
     // Extract implied relational constraints from pinned boolean definitions
@@ -3181,7 +3848,7 @@ pub(crate) fn has_concrete_scalar_model(
         true
     };
     if !extract_boolean_constraints(&flat_conjuncts, &mut vars, &mut relations) {
-        return false;
+        return None;
     }
     let propagate_bounds = |vars: &mut [ModelVar<'_>], relations: &[VarRelation]| -> bool {
         for _ in 0..8 {
@@ -3596,7 +4263,7 @@ pub(crate) fn has_concrete_scalar_model(
         true
     };
     if !propagate_bounds(&mut vars, &relations) {
-        return false;
+        return None;
     }
     let cast_concrete = |val: ConcreteValue,
                          target_type: semantic_vocabulary::ScalarType|
@@ -3714,21 +4381,65 @@ pub(crate) fn has_concrete_scalar_model(
                 }
             }
             for &prop in conjuncts {
-                let Proposition::Equal(lhs, rhs) = prop else {
-                    continue;
-                };
-                if let Some(idx) = find_atom_var(candidate, lhs)
-                    && candidate[idx].assigned.is_none()
-                    && let Some(val) = eval_scalar_term(rhs, candidate)
-                {
-                    candidate[idx].assigned = Some(val);
-                    changed = true;
-                } else if let Some(idx) = find_atom_var(candidate, rhs)
-                    && candidate[idx].assigned.is_none()
-                    && let Some(val) = eval_scalar_term(lhs, candidate)
-                {
-                    candidate[idx].assigned = Some(val);
-                    changed = true;
+                match prop {
+                    Proposition::Equal(lhs, rhs) => {
+                        if let Some(idx) = find_atom_var(candidate, lhs)
+                            && candidate[idx].assigned.is_none()
+                            && let Some(val) = eval_scalar_term(rhs, candidate)
+                        {
+                            candidate[idx].assigned = Some(val);
+                            changed = true;
+                        } else if let Some(idx) = find_atom_var(candidate, rhs)
+                            && candidate[idx].assigned.is_none()
+                            && let Some(val) = eval_scalar_term(lhs, candidate)
+                        {
+                            candidate[idx].assigned = Some(val);
+                            changed = true;
+                        }
+                    }
+                    Proposition::DeclarationIdentity(identity) => {
+                        let left_index = identity.left as usize;
+                        let right_index = identity.right as usize;
+                        if let Some(idx) = find_clause_atom_var(candidate, identity, left_index)
+                            && candidate[idx].assigned.is_none()
+                            && let Some(val) = eval_clause_value(identity, right_index, candidate)
+                        {
+                            candidate[idx].assigned = Some(val);
+                            changed = true;
+                        } else if let Some(idx) =
+                            find_clause_atom_var(candidate, identity, right_index)
+                            && candidate[idx].assigned.is_none()
+                            && let Some(val) = eval_clause_value(identity, left_index, candidate)
+                        {
+                            candidate[idx].assigned = Some(val);
+                            changed = true;
+                        }
+                    }
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Conjunction(_)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::IsMere(_)
+                    | Proposition::Squash(_)
+                    | Proposition::Boxed(_)
+                    | Proposition::Universal { .. }
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. } => {}
                 }
             }
             if !changed {
@@ -4036,16 +4747,21 @@ pub(crate) fn has_concrete_scalar_model(
             return false;
         }
         let opaque_end = candidate.partition_point(|var| var.id.is_none());
-        let has_dynamic_read = candidate[..opaque_end].iter().any(|var| {
-            matches!(
-                var.opaque,
-                Some(ScalarTerm::StructuralRead { path, .. }) if !is_static_structural_read(path)
-            )
+        let needs_congruence_check = candidate[..opaque_end].iter().any(|var| match var.opaque {
+            Some(OpaqueAtom::ClauseApp { .. }) => true,
+            Some(OpaqueAtom::Scalar(ScalarTerm::DeclarationApplication { .. })) => true,
+            Some(OpaqueAtom::Scalar(ScalarTerm::StructuralRead { path, .. })) => {
+                !is_static_structural_read(path)
+            }
+            Some(OpaqueAtom::Scalar(_)) | None => false,
         });
-        if !has_dynamic_read {
+        if !needs_congruence_check {
             return true;
         }
-        use semantic_vocabulary::{CanonicalStructuralPathSegment, ScalarReadProjection};
+        use semantic_vocabulary::{
+            CanonicalStructuralPathSegment, ClauseDeclaration, ClauseIdentity, ClauseOperand,
+            ScalarReadProjection,
+        };
         let step_matches = |left: &ScalarReadProjection, right: &ScalarReadProjection| -> bool {
             match (left, right) {
                 (ScalarReadProjection::Referent, ScalarReadProjection::Referent)
@@ -4093,70 +4809,276 @@ pub(crate) fn has_concrete_scalar_model(
                 ) => false,
             }
         };
-        for i in 0..opaque_end {
-            if let Some(ScalarTerm::DeclarationApplication {
-                declaration: decl_i,
-                arguments: args_i,
-                ..
-            }) = candidate[i].opaque
-            {
-                for j in (i + 1)..opaque_end {
-                    if let Some(ScalarTerm::DeclarationApplication {
-                        declaration: decl_j,
-                        arguments: args_j,
-                        ..
-                    }) = candidate[j].opaque
-                        && decl_i == decl_j
-                        && args_i.len() == args_j.len()
-                        && args_i.iter().zip(args_j.iter()).all(|(a, b)| {
+        enum AppHandle<'a> {
+            ScalarDecl {
+                declaration: ClauseDeclaration,
+                arguments: &'a [ScalarTerm],
+            },
+            Clause {
+                declaration: ClauseDeclaration,
+                identity: &'a ClauseIdentity,
+                arguments: &'a [u32],
+            },
+        }
+        fn app_handle<'a>(opaque: Option<OpaqueAtom<'a>>) -> Option<AppHandle<'a>> {
+            match opaque? {
+                OpaqueAtom::Scalar(ScalarTerm::DeclarationApplication {
+                    declaration,
+                    arguments,
+                    ..
+                }) => Some(AppHandle::ScalarDecl {
+                    declaration: *declaration,
+                    arguments: arguments.as_slice(),
+                }),
+                OpaqueAtom::ClauseApp {
+                    identity,
+                    node_index,
+                } => match &identity.values.get(node_index)?.operand {
+                    ClauseOperand::Application {
+                        declaration,
+                        arguments,
+                    } => Some(AppHandle::Clause {
+                        declaration: *declaration,
+                        identity,
+                        arguments: arguments.as_slice(),
+                    }),
+                    ClauseOperand::Scalar(_)
+                    | ClauseOperand::Input(_)
+                    | ClauseOperand::ProjectedInput(_)
+                    | ClauseOperand::Formal(_)
+                    | ClauseOperand::MathematicalApplication { .. }
+                    | ClauseOperand::FloatMeaning(_)
+                    | ClauseOperand::Construction { .. }
+                    | ClauseOperand::CaseTest { .. } => None,
+                },
+                OpaqueAtom::Scalar(_) => None,
+            }
+        }
+        enum ArgView<'a> {
+            Scalar(&'a ScalarTerm),
+            ClauseNode(&'a ClauseIdentity, usize),
+        }
+        let arg_matches = |left: ArgView<'_>, right: ArgView<'_>| -> bool {
+            match (left, right) {
+                (ArgView::Scalar(left_term), ArgView::Scalar(right_term)) => match (
+                    eval_scalar_term(left_term, candidate),
+                    eval_scalar_term(right_term, candidate),
+                ) {
+                    (Some(va), Some(vb)) => va == vb,
+                    (Some(_), None) | (None, Some(_)) | (None, None) => true,
+                },
+                (ArgView::Scalar(scalar_term), ArgView::ClauseNode(identity, node_index))
+                | (ArgView::ClauseNode(identity, node_index), ArgView::Scalar(scalar_term)) => {
+                    let Some(clause_op) = identity.values.get(node_index).map(|row| &row.operand)
+                    else {
+                        return true;
+                    };
+                    match clause_op {
+                        ClauseOperand::Scalar(_) | ClauseOperand::Application { .. } => {
                             match (
-                                eval_scalar_term(a, candidate),
-                                eval_scalar_term(b, candidate),
+                                eval_scalar_term(scalar_term, candidate),
+                                eval_clause_value(identity, node_index, candidate),
                             ) {
                                 (Some(va), Some(vb)) => va == vb,
                                 (Some(_), None) | (None, Some(_)) | (None, None) => true,
                             }
-                        })
-                        && candidate[i].assigned != candidate[j].assigned
+                        }
+                        ClauseOperand::Input(_) | ClauseOperand::ProjectedInput(_) => false,
+                        ClauseOperand::Formal(_)
+                        | ClauseOperand::MathematicalApplication { .. }
+                        | ClauseOperand::FloatMeaning(_)
+                        | ClauseOperand::Construction { .. }
+                        | ClauseOperand::CaseTest { .. } => true,
+                    }
+                }
+                (
+                    ArgView::ClauseNode(left_id, left_node),
+                    ArgView::ClauseNode(right_id, right_node),
+                ) => {
+                    let (Some(left_op), Some(right_op)) = (
+                        left_id.values.get(left_node).map(|row| &row.operand),
+                        right_id.values.get(right_node).map(|row| &row.operand),
+                    ) else {
+                        return true;
+                    };
+                    match (left_op, right_op) {
+                        (
+                            ClauseOperand::Scalar(_) | ClauseOperand::Application { .. },
+                            ClauseOperand::Scalar(_) | ClauseOperand::Application { .. },
+                        ) => match (
+                            eval_clause_value(left_id, left_node, candidate),
+                            eval_clause_value(right_id, right_node, candidate),
+                        ) {
+                            (Some(va), Some(vb)) => va == vb,
+                            (Some(_), None) | (None, Some(_)) | (None, None) => true,
+                        },
+                        (ClauseOperand::Input(left_subj), ClauseOperand::Input(right_subj)) => {
+                            left_subj == right_subj
+                        }
+                        (
+                            ClauseOperand::ProjectedInput(left_proj),
+                            ClauseOperand::ProjectedInput(right_proj),
+                        ) => {
+                            left_proj.root == right_proj.root
+                                && left_proj.path.len() == right_proj.path.len()
+                                && left_proj
+                                    .path
+                                    .iter()
+                                    .zip(right_proj.path.iter())
+                                    .all(|(a, b)| step_matches(a, b))
+                        }
+                        (
+                            ClauseOperand::Input(subject),
+                            ClauseOperand::ProjectedInput(projected),
+                        )
+                        | (
+                            ClauseOperand::ProjectedInput(projected),
+                            ClauseOperand::Input(subject),
+                        ) => {
+                            subject.root() == projected.root
+                                && subject.path().len() == projected.path.len()
+                                && subject.path().iter().zip(projected.path.iter()).all(
+                                    |(segment, proj_step)| {
+                                        step_matches(
+                                            &ScalarReadProjection::Static(*segment),
+                                            proj_step,
+                                        )
+                                    },
+                                )
+                        }
+                        (
+                            ClauseOperand::Scalar(_) | ClauseOperand::Application { .. },
+                            ClauseOperand::Input(_) | ClauseOperand::ProjectedInput(_),
+                        )
+                        | (
+                            ClauseOperand::Input(_) | ClauseOperand::ProjectedInput(_),
+                            ClauseOperand::Scalar(_) | ClauseOperand::Application { .. },
+                        ) => false,
+                        (
+                            ClauseOperand::Formal(_)
+                            | ClauseOperand::MathematicalApplication { .. }
+                            | ClauseOperand::FloatMeaning(_)
+                            | ClauseOperand::Construction { .. }
+                            | ClauseOperand::CaseTest { .. },
+                            ClauseOperand::Scalar(_)
+                            | ClauseOperand::Application { .. }
+                            | ClauseOperand::Input(_)
+                            | ClauseOperand::ProjectedInput(_)
+                            | ClauseOperand::Formal(_)
+                            | ClauseOperand::MathematicalApplication { .. }
+                            | ClauseOperand::FloatMeaning(_)
+                            | ClauseOperand::Construction { .. }
+                            | ClauseOperand::CaseTest { .. },
+                        )
+                        | (
+                            ClauseOperand::Scalar(_)
+                            | ClauseOperand::Application { .. }
+                            | ClauseOperand::Input(_)
+                            | ClauseOperand::ProjectedInput(_),
+                            ClauseOperand::Formal(_)
+                            | ClauseOperand::MathematicalApplication { .. }
+                            | ClauseOperand::FloatMeaning(_)
+                            | ClauseOperand::Construction { .. }
+                            | ClauseOperand::CaseTest { .. },
+                        ) => true,
+                    }
+                }
+            }
+        };
+        let apps_congruent = |left: &AppHandle<'_>, right: &AppHandle<'_>| -> bool {
+            let (left_decl, left_len) = match left {
+                AppHandle::ScalarDecl {
+                    declaration,
+                    arguments,
+                } => (*declaration, arguments.len()),
+                AppHandle::Clause {
+                    declaration,
+                    arguments,
+                    ..
+                } => (*declaration, arguments.len()),
+            };
+            let (right_decl, right_len) = match right {
+                AppHandle::ScalarDecl {
+                    declaration,
+                    arguments,
+                } => (*declaration, arguments.len()),
+                AppHandle::Clause {
+                    declaration,
+                    arguments,
+                    ..
+                } => (*declaration, arguments.len()),
+            };
+            if left_decl != right_decl || left_len != right_len {
+                return false;
+            }
+            for arg_pos in 0..left_len {
+                let left_arg = match left {
+                    AppHandle::ScalarDecl { arguments, .. } => ArgView::Scalar(&arguments[arg_pos]),
+                    AppHandle::Clause {
+                        identity,
+                        arguments,
+                        ..
+                    } => ArgView::ClauseNode(identity, arguments[arg_pos] as usize),
+                };
+                let right_arg = match right {
+                    AppHandle::ScalarDecl { arguments, .. } => ArgView::Scalar(&arguments[arg_pos]),
+                    AppHandle::Clause {
+                        identity,
+                        arguments,
+                        ..
+                    } => ArgView::ClauseNode(identity, arguments[arg_pos] as usize),
+                };
+                if !arg_matches(left_arg, right_arg) {
+                    return false;
+                }
+            }
+            true
+        };
+        for left_index in 0..opaque_end {
+            if let Some(left_app) = app_handle(candidate[left_index].opaque) {
+                for right_index in (left_index + 1)..opaque_end {
+                    if let Some(right_app) = app_handle(candidate[right_index].opaque)
+                        && apps_congruent(&left_app, &right_app)
+                        && candidate[left_index].assigned != candidate[right_index].assigned
                     {
                         return false;
                     }
                 }
                 continue;
             }
-            let Some(ScalarTerm::StructuralRead {
+            let Some(OpaqueAtom::Scalar(ScalarTerm::StructuralRead {
                 root: root_i,
                 path: path_i,
                 ..
-            }) = candidate[i].opaque
+            })) = candidate[left_index].opaque
             else {
                 continue;
             };
-            for j in 0..opaque_end {
-                if i == j {
+            for right_index in 0..opaque_end {
+                if left_index == right_index {
                     continue;
                 }
-                if let Some(ScalarTerm::StructuralRead {
+                if let Some(OpaqueAtom::Scalar(ScalarTerm::StructuralRead {
                     root: root_j,
                     path: path_j,
                     ..
-                }) = candidate[j].opaque
+                })) = candidate[right_index].opaque
                 {
-                    if j > i
+                    if right_index > left_index
                         && root_i == root_j
                         && path_i.len() == path_j.len()
                         && path_i
                             .iter()
                             .zip(path_j.iter())
                             .all(|(a, b)| step_matches(a, b))
-                        && candidate[i].assigned != candidate[j].assigned
+                        && candidate[left_index].assigned != candidate[right_index].assigned
                     {
                         return false;
                     }
-                } else if let Some(
+                } else if let Some(OpaqueAtom::Scalar(
                     ScalarTerm::BooleanField { root: root_j, .. }
                     | ScalarTerm::IntegerField { root: root_j, .. },
-                ) = candidate[j].opaque
+                )) = candidate[right_index].opaque
                     && root_i == root_j
                     && !is_static_structural_read(path_i)
                 {
@@ -4209,17 +5131,259 @@ pub(crate) fn has_concrete_scalar_model(
     };
     let base_vars = vars;
     let base_cases = case_vars;
-    // Keep seeds 0..8 pure (no implication mutation) and try implication-guided
-    // seeds 8..10 only if all 8 pure seeds fail.
-    let max_seeds: u8 = if implications.is_empty() { 8 } else { 10 };
     let mut assign_order: Vec<usize> = Vec::with_capacity(base_vars.len());
     let mut in_degree: Vec<usize> = Vec::with_capacity(base_vars.len());
     let mut eq_queue: Vec<usize> = Vec::new();
     let mut candidate: Vec<ModelVar<'_>> = Vec::with_capacity(base_vars.len());
     let mut candidate_cases: Vec<CaseVar<'_>> = Vec::with_capacity(base_cases.len());
+
+    // Dominator-order witness inheritance fast path: test the cached parent
+    // block's concrete witness directly (and with a 1-variable flip of an
+    // unconstrained newly introduced branch condition or violated boolean
+    // literal) through strict `verify_all` before running full model search.
+    if let Some(parent) = parent_witness {
+        candidate.clone_from(&base_vars);
+        candidate_cases.clone_from(&base_cases);
+        let value_admitted = |var: &ModelVar<'_>, value: ConcreteValue| -> bool {
+            match (value, var.scalar_type) {
+                (ConcreteValue::Bool(_), semantic_vocabulary::ScalarType::BooleanBits(_)) => true,
+                (
+                    ConcreteValue::Signed(signed_val),
+                    semantic_vocabulary::ScalarType::Integer(int_ty),
+                ) => {
+                    matches!(int_ty.sign(), semantic_vocabulary::IntegerSign::Signed)
+                        && signed_val >= var.min_signed
+                        && signed_val <= var.max_signed
+                }
+                (
+                    ConcreteValue::Unsigned(unsigned_val),
+                    semantic_vocabulary::ScalarType::Integer(int_ty),
+                ) => {
+                    matches!(int_ty.sign(), semantic_vocabulary::IntegerSign::Unsigned)
+                        && unsigned_val >= var.min_unsigned
+                        && unsigned_val <= var.max_unsigned
+                }
+                (
+                    ConcreteValue::Bool(_),
+                    semantic_vocabulary::ScalarType::Integer(_)
+                    | semantic_vocabulary::ScalarType::IeeeFloat(_)
+                    | semantic_vocabulary::ScalarType::Callable(_),
+                )
+                | (
+                    ConcreteValue::Signed(_) | ConcreteValue::Unsigned(_),
+                    semantic_vocabulary::ScalarType::BooleanBits(_)
+                    | semantic_vocabulary::ScalarType::IeeeFloat(_)
+                    | semantic_vocabulary::ScalarType::Callable(_),
+                ) => false,
+            }
+        };
+        for var in &mut candidate {
+            if var.assigned.is_some() {
+                continue;
+            }
+            if let Some(value_id) = var.id {
+                if let Ok(found_index) = parent
+                    .values
+                    .binary_search_by_key(&value_id, |(saved_id, _)| *saved_id)
+                {
+                    let saved_val = parent.values[found_index].1;
+                    if value_admitted(var, saved_val) {
+                        var.assigned = Some(saved_val);
+                    }
+                }
+            } else if let Some(OpaqueAtom::Scalar(term)) = var.opaque
+                && let Some((_, saved_val)) = parent
+                    .opaques
+                    .iter()
+                    .find(|(saved_term, _)| saved_term == term)
+                && value_admitted(var, *saved_val)
+            {
+                var.assigned = Some(*saved_val);
+            }
+        }
+        for entry in &mut candidate_cases {
+            if entry.assigned.is_none()
+                && let Some((_, saved_case)) = parent
+                    .cases
+                    .iter()
+                    .find(|(saved_subject, _)| saved_subject == entry.subject)
+            {
+                entry.assigned = Some(*saved_case);
+            }
+        }
+        for (case_index, entry) in candidate_cases.iter_mut().enumerate() {
+            if entry.assigned.is_none() && !case_observed[case_index].is_empty() {
+                entry.assigned = Some(case_observed[case_index][0]);
+            }
+        }
+        // Recompute any variable defined solely by an equality axiom whose
+        // inputs may have changed at this child arm, then propagate definitions
+        // and fill any newly introduced variables.
+        for (var_index, var) in candidate.iter_mut().enumerate() {
+            if is_defined[var_index] && base_vars[var_index].assigned.is_none() {
+                var.assigned = None;
+            }
+        }
+        propagate_definitions(&mut candidate, &flat_conjuncts, &relations);
+        for var_index in 0..candidate.len() {
+            if candidate[var_index].assigned.is_none() {
+                let _ = assign_neighbor_aware(&mut candidate, &relations, var_index, 0);
+            }
+        }
+        propagate_definitions(&mut candidate, &flat_conjuncts, &relations);
+        if verify_all(&candidate, &candidate_cases) {
+            return Some(extract_witness(&candidate, &candidate_cases));
+        }
+        // Try a single-variable boolean flip on an unconstrained variable from
+        // the newly introduced seed branch condition or the first violated
+        // assumption/disjunction (e.g. turning off a sibling fallthrough flag).
+        let mut flip_candidates: [Option<usize>; 4] = [None; 4];
+        let mut flip_count = 0usize;
+        let mut push_flip = |var_index: usize| {
+            if base_vars[var_index].assigned.is_none()
+                && !is_defined[var_index]
+                && matches!(
+                    candidate[var_index].scalar_type,
+                    semantic_vocabulary::ScalarType::BooleanBits(_)
+                )
+                && flip_count < flip_candidates.len()
+                && !flip_candidates[..flip_count].contains(&Some(var_index))
+            {
+                flip_candidates[flip_count] = Some(var_index);
+                flip_count += 1;
+            }
+        };
+        for &seed_index in seed_positions {
+            if let Some(&seed_prop) = assumptions.get(seed_index) {
+                let mut stack = vec![seed_prop];
+                while let Some(item) = stack.pop() {
+                    match item {
+                        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+                            stack.extend(parts);
+                        }
+                        Proposition::Equal(lhs, rhs) => {
+                            if let Some(idx) = find_atom_var(&candidate, lhs) {
+                                push_flip(idx);
+                            }
+                            if let Some(idx) = find_atom_var(&candidate, rhs) {
+                                push_flip(idx);
+                            }
+                        }
+                        Proposition::Truth
+                        | Proposition::Falsehood
+                        | Proposition::Atom(_)
+                        | Proposition::CpuSupports(_)
+                        | Proposition::LessThan(..)
+                        | Proposition::LessOrEqual(..)
+                        | Proposition::IntegerMathEqual(..)
+                        | Proposition::IntegerMathLessThan(..)
+                        | Proposition::IntegerMathLessOrEqual(..)
+                        | Proposition::IeeeFloatComparison { .. }
+                        | Proposition::ScalarIeeeFloatComparison { .. }
+                        | Proposition::StructuralCaseMembership { .. }
+                        | Proposition::Implication { .. }
+                        | Proposition::ContentConservation(_)
+                        | Proposition::FloatIntegerConversion(_)
+                        | Proposition::IeeeFloatIntegerExact { .. }
+                        | Proposition::IntegerIeeeFloatExact { .. }
+                        | Proposition::DeclarationIdentity(_)
+                        | Proposition::IsMere(_)
+                        | Proposition::Squash(_)
+                        | Proposition::Boxed(_)
+                        | Proposition::Universal { .. }
+                        | Proposition::PortWritten { .. }
+                        | Proposition::ModelSpecificWritten { .. } => {}
+                    }
+                }
+            }
+        }
+        for &prop in assumptions {
+            if eval_proposition(prop, &candidate, &candidate_cases) == Some(true) {
+                continue;
+            }
+            let mut stack = vec![prop];
+            while let Some(item) = stack.pop() {
+                match item {
+                    Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+                        stack.extend(parts);
+                    }
+                    Proposition::Equal(lhs, rhs) => {
+                        if let Some(idx) = find_atom_var(&candidate, lhs) {
+                            push_flip(idx);
+                        }
+                        if let Some(idx) = find_atom_var(&candidate, rhs) {
+                            push_flip(idx);
+                        }
+                    }
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Implication { .. }
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(_)
+                    | Proposition::IsMere(_)
+                    | Proposition::Squash(_)
+                    | Proposition::Boxed(_)
+                    | Proposition::Universal { .. }
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. } => {}
+                }
+            }
+            break;
+        }
+        let saved_candidate = candidate.clone();
+        for flip_var in flip_candidates[..flip_count].iter().flatten().copied() {
+            if let Some(ConcreteValue::Bool(current_bool)) = saved_candidate[flip_var].assigned {
+                candidate.clone_from(&saved_candidate);
+                candidate[flip_var].assigned = Some(ConcreteValue::Bool(!current_bool));
+                // Clear equal opaque/ClauseApp mirrors and defined vars so they
+                // recompute consistently with the flipped variable.
+                for (var_index, var) in candidate.iter_mut().enumerate() {
+                    if var_index != flip_var
+                        && (is_defined[var_index]
+                            || matches!(var.opaque, Some(OpaqueAtom::ClauseApp { .. })))
+                        && base_vars[var_index].assigned.is_none()
+                    {
+                        var.assigned = None;
+                    }
+                }
+                propagate_definitions(&mut candidate, &flat_conjuncts, &relations);
+                for var_index in 0..candidate.len() {
+                    if candidate[var_index].assigned.is_none() {
+                        let _ = assign_neighbor_aware(&mut candidate, &relations, var_index, 0);
+                    }
+                }
+                if verify_all(&candidate, &candidate_cases) {
+                    return Some(extract_witness(&candidate, &candidate_cases));
+                }
+            }
+        }
+    }
+
+    // Keep seeds 0..8 pure (no implication mutation) and try implication-guided
+    // seeds 8..10 only if all 8 pure seeds fail.
+    let max_seeds: u8 = if implications.is_empty() { 8 } else { 10 };
     let mut seed_relations: Vec<VarRelation> = Vec::new();
     let mut seed_conjuncts: Vec<&Proposition> = Vec::new();
     let mut seed_defined: Vec<bool> = Vec::new();
+    let mut seed_implications: Vec<(&Proposition, &Proposition)> = Vec::new();
+    let mut trail = ModelTrail::new();
+    let mut disj_resolved: Vec<bool> = vec![false; disjunctions.len()];
+    let mut probe_vars: Vec<ModelVar<'_>> = Vec::with_capacity(base_vars.len());
+    let mut probe_cases: Vec<CaseVar<'_>> = Vec::with_capacity(base_cases.len());
+    let mut probe_defined: Vec<bool> = Vec::with_capacity(base_vars.len());
     let mut has_base_order = false;
     if disjunctions.is_empty() {
         build_assign_order(
@@ -4244,54 +5408,450 @@ pub(crate) fn has_concrete_scalar_model(
             seed_relations.clone_from(&relations);
             seed_conjuncts.clone_from(&flat_conjuncts);
             seed_defined.clone_from(&is_defined);
+            seed_implications.clone_from(&implications);
             let mut branch_ok = true;
-            for (disj_idx, branches) in disjunctions.iter().enumerate() {
-                // Try starting from `(seed + disj_idx) % branches.len()` and pick the
-                // first disjunct compatible with constraints accumulated so far.
-                let start = (seed as usize).wrapping_add(disj_idx) % branches.len();
-                let mut picked = false;
-                for offset in 0..branches.len() {
-                    let branch = &branches[(start + offset) % branches.len()];
-                    let mut try_vars = candidate.clone();
-                    let mut try_cases = candidate_cases.clone();
-                    let mut try_rels = seed_relations.clone();
-                    let mut try_def = seed_defined.clone();
-                    let mut extra: Vec<&Proposition> = Vec::new();
-                    let mut stack = vec![branch];
-                    let mut ok = true;
+            if !disjunctions.is_empty() {
+                trail.clear();
+                disj_resolved.fill(false);
+                // MRV / unit-first bounded backtracking over `disjunctions` with
+                // explicit undo trail and immediate unit-implication & case propagation.
+                #[allow(clippy::too_many_arguments)]
+                fn apply_arm_into_probe<'a>(
+                    arm: &'a Proposition,
+                    vars: &[ModelVar<'a>],
+                    cases: &[CaseVar<'a>],
+                    is_defined: &[bool],
+                    probe_vars: &mut [ModelVar<'a>],
+                    probe_cases: &mut [CaseVar<'a>],
+                    probe_defined: &mut [bool],
+                    relations: &mut Vec<VarRelation>,
+                    conjuncts: &mut Vec<&'a Proposition>,
+                    implications: &mut Vec<(&'a Proposition, &'a Proposition)>,
+                    apply_prop: &impl Fn(
+                        &Proposition,
+                        &mut [ModelVar<'_>],
+                        &mut [CaseVar<'_>],
+                        &mut Vec<VarRelation>,
+                        &mut [bool],
+                    ) -> bool,
+                    extract_bools: &impl Fn(
+                        &[&Proposition],
+                        &mut [ModelVar<'_>],
+                        &mut Vec<VarRelation>,
+                    ) -> bool,
+                    propagate: &impl Fn(&mut [ModelVar<'_>], &[VarRelation]) -> bool,
+                ) -> bool {
+                    probe_vars.clone_from_slice(vars);
+                    probe_cases.clone_from_slice(cases);
+                    probe_defined.clone_from_slice(is_defined);
+                    let mut stack = vec![arm];
                     while let Some(item) = stack.pop() {
-                        if let Proposition::Conjunction(parts) = item {
-                            for part in parts {
-                                stack.push(part);
+                        match item {
+                            Proposition::Conjunction(parts) => {
+                                for part in parts {
+                                    stack.push(part);
+                                }
                             }
-                        } else {
-                            if !apply_prop_constraints(
-                                item,
-                                &mut try_vars,
-                                &mut try_cases,
-                                &mut try_rels,
-                                &mut try_def,
-                            ) {
-                                ok = false;
-                                break;
+                            Proposition::Implication {
+                                premise,
+                                conclusion,
+                            } => {
+                                implications.push((premise.as_ref(), conclusion.as_ref()));
+                                conjuncts.push(item);
                             }
-                            extra.push(item);
+                            Proposition::Truth
+                            | Proposition::Falsehood
+                            | Proposition::Atom(_)
+                            | Proposition::CpuSupports(_)
+                            | Proposition::Equal(..)
+                            | Proposition::LessThan(..)
+                            | Proposition::LessOrEqual(..)
+                            | Proposition::IntegerMathEqual(..)
+                            | Proposition::IntegerMathLessThan(..)
+                            | Proposition::IntegerMathLessOrEqual(..)
+                            | Proposition::IeeeFloatComparison { .. }
+                            | Proposition::ScalarIeeeFloatComparison { .. }
+                            | Proposition::StructuralCaseMembership { .. }
+                            | Proposition::Disjunction(_)
+                            | Proposition::ContentConservation(_)
+                            | Proposition::FloatIntegerConversion(_)
+                            | Proposition::IeeeFloatIntegerExact { .. }
+                            | Proposition::IntegerIeeeFloatExact { .. }
+                            | Proposition::DeclarationIdentity(_)
+                            | Proposition::IsMere(_)
+                            | Proposition::Squash(_)
+                            | Proposition::Boxed(_)
+                            | Proposition::Universal { .. }
+                            | Proposition::PortWritten { .. }
+                            | Proposition::ModelSpecificWritten { .. } => {
+                                if !apply_prop(
+                                    item,
+                                    probe_vars,
+                                    probe_cases,
+                                    relations,
+                                    probe_defined,
+                                ) {
+                                    return false;
+                                }
+                                conjuncts.push(item);
+                            }
                         }
                     }
-                    if ok && propagate_bounds(&mut try_vars, &try_rels) {
-                        candidate = try_vars;
-                        candidate_cases = try_cases;
-                        seed_relations = try_rels;
-                        seed_defined = try_def;
-                        seed_conjuncts.extend(extra);
-                        picked = true;
-                        break;
+                    if !extract_bools(conjuncts, probe_vars, relations)
+                        || !propagate(probe_vars, relations)
+                    {
+                        return false;
                     }
+                    // Immediate unit-implication & StructuralCaseMembership propagation.
+                    if !implications.is_empty() {
+                        for _ in 0..4 {
+                            let mut fired = false;
+                            let impl_count = implications.len();
+                            for &(premise, conclusion) in implications.iter().take(impl_count) {
+                                if eval_proposition_partial(premise, probe_vars, probe_cases)
+                                    == Some(true)
+                                {
+                                    if eval_proposition_partial(conclusion, probe_vars, probe_cases)
+                                        == Some(true)
+                                    {
+                                        continue;
+                                    }
+                                    if eval_proposition_partial(conclusion, probe_vars, probe_cases)
+                                        == Some(false)
+                                    {
+                                        return false;
+                                    }
+                                    let mut concl_stack = vec![conclusion];
+                                    while let Some(item) = concl_stack.pop() {
+                                        if let Proposition::Conjunction(parts) = item {
+                                            for part in parts {
+                                                concl_stack.push(part);
+                                            }
+                                        } else if !apply_prop(
+                                            item,
+                                            probe_vars,
+                                            probe_cases,
+                                            relations,
+                                            probe_defined,
+                                        ) {
+                                            return false;
+                                        }
+                                    }
+                                    fired = true;
+                                } else if eval_proposition_partial(
+                                    conclusion,
+                                    probe_vars,
+                                    probe_cases,
+                                ) == Some(false)
+                                    && let Proposition::Equal(lhs, rhs) = premise
+                                {
+                                    let negated =
+                                        if let (Some(var_idx), Some(ConcreteValue::Bool(flag))) =
+                                            (find_atom_var(probe_vars, lhs), literal_value(rhs))
+                                        {
+                                            Some((var_idx, ConcreteValue::Bool(!flag)))
+                                        } else if let (
+                                            Some(var_idx),
+                                            Some(ConcreteValue::Bool(flag)),
+                                        ) =
+                                            (find_atom_var(probe_vars, rhs), literal_value(lhs))
+                                        {
+                                            Some((var_idx, ConcreteValue::Bool(!flag)))
+                                        } else {
+                                            None
+                                        };
+                                    if let Some((var_idx, expected)) = negated {
+                                        if let Some(existing) = probe_vars[var_idx].assigned {
+                                            if existing != expected {
+                                                return false;
+                                            }
+                                        } else {
+                                            probe_vars[var_idx].assigned = Some(expected);
+                                            fired = true;
+                                        }
+                                    }
+                                }
+                            }
+                            if !fired {
+                                break;
+                            }
+                            if !extract_bools(conjuncts, probe_vars, relations)
+                                || !propagate(probe_vars, relations)
+                            {
+                                return false;
+                            }
+                        }
+                    }
+                    true
                 }
-                if !picked {
-                    branch_ok = false;
-                    break;
+
+                #[allow(clippy::too_many_arguments)]
+                fn solve_disjunctions_mrv<'a>(
+                    disjunctions: &[Vec<&'a Proposition>],
+                    seed: u8,
+                    budget: &mut usize,
+                    vars: &mut [ModelVar<'a>],
+                    cases: &mut [CaseVar<'a>],
+                    is_defined: &mut [bool],
+                    disj_resolved: &mut [bool],
+                    relations: &mut Vec<VarRelation>,
+                    conjuncts: &mut Vec<&'a Proposition>,
+                    implications: &mut Vec<(&'a Proposition, &'a Proposition)>,
+                    trail: &mut ModelTrail<'a>,
+                    probe_vars: &mut [ModelVar<'a>],
+                    probe_cases: &mut [CaseVar<'a>],
+                    probe_defined: &mut [bool],
+                    apply_prop: &impl Fn(
+                        &Proposition,
+                        &mut [ModelVar<'_>],
+                        &mut [CaseVar<'_>],
+                        &mut Vec<VarRelation>,
+                        &mut [bool],
+                    ) -> bool,
+                    extract_bools: &impl Fn(
+                        &[&Proposition],
+                        &mut [ModelVar<'_>],
+                        &mut Vec<VarRelation>,
+                    ) -> bool,
+                    propagate: &impl Fn(&mut [ModelVar<'_>], &[VarRelation]) -> bool,
+                ) -> bool {
+                    let node_checkpoint = trail.checkpoint(relations, conjuncts, implications);
+                    // Unit-propagation & MRV selection loop.
+                    let chosen_disj = loop {
+                        let mut unit_choice: Option<(usize, usize)> = None;
+                        let mut best_disj: Option<(usize, usize)> = None;
+                        for disj_index in 0..disjunctions.len() {
+                            if disj_resolved[disj_index] {
+                                continue;
+                            }
+                            let arms = &disjunctions[disj_index];
+                            let mut already_satisfied = false;
+                            let mut compat_count = 0usize;
+                            let mut only_arm = 0usize;
+                            for (arm_index, &arm) in arms.iter().enumerate() {
+                                match eval_proposition_partial(arm, vars, cases) {
+                                    Some(true) => {
+                                        already_satisfied = true;
+                                        break;
+                                    }
+                                    Some(false) => continue,
+                                    None => {}
+                                }
+                                let saved_rel = relations.len();
+                                let saved_conj = conjuncts.len();
+                                let saved_impl = implications.len();
+                                let ok = apply_arm_into_probe(
+                                    arm,
+                                    vars,
+                                    cases,
+                                    is_defined,
+                                    probe_vars,
+                                    probe_cases,
+                                    probe_defined,
+                                    relations,
+                                    conjuncts,
+                                    implications,
+                                    apply_prop,
+                                    extract_bools,
+                                    propagate,
+                                );
+                                relations.truncate(saved_rel);
+                                conjuncts.truncate(saved_conj);
+                                implications.truncate(saved_impl);
+                                if ok {
+                                    compat_count += 1;
+                                    only_arm = arm_index;
+                                    if let Some((_, best_count)) = best_disj
+                                        && compat_count >= best_count
+                                    {
+                                        break;
+                                    }
+                                }
+                            }
+                            if already_satisfied {
+                                disj_resolved[disj_index] = true;
+                                trail.disj_changes.push(disj_index);
+                                continue;
+                            }
+                            if compat_count == 0 {
+                                trail.undo(
+                                    node_checkpoint,
+                                    vars,
+                                    cases,
+                                    is_defined,
+                                    disj_resolved,
+                                    relations,
+                                    conjuncts,
+                                    implications,
+                                );
+                                return false;
+                            }
+                            if compat_count == 1 {
+                                unit_choice = Some((disj_index, only_arm));
+                                break;
+                            }
+                            if !matches!(best_disj, Some((_, best_count)) if compat_count >= best_count)
+                            {
+                                best_disj = Some((disj_index, compat_count));
+                            }
+                        }
+                        if let Some((unit_disj, unit_arm)) = unit_choice {
+                            let arm = disjunctions[unit_disj][unit_arm];
+                            let ok = apply_arm_into_probe(
+                                arm,
+                                vars,
+                                cases,
+                                is_defined,
+                                probe_vars,
+                                probe_cases,
+                                probe_defined,
+                                relations,
+                                conjuncts,
+                                implications,
+                                apply_prop,
+                                extract_bools,
+                                propagate,
+                            );
+                            if !ok {
+                                trail.undo(
+                                    node_checkpoint,
+                                    vars,
+                                    cases,
+                                    is_defined,
+                                    disj_resolved,
+                                    relations,
+                                    conjuncts,
+                                    implications,
+                                );
+                                return false;
+                            }
+                            trail.commit_diff(
+                                vars,
+                                probe_vars,
+                                cases,
+                                probe_cases,
+                                is_defined,
+                                probe_defined,
+                            );
+                            disj_resolved[unit_disj] = true;
+                            trail.disj_changes.push(unit_disj);
+                            continue;
+                        }
+                        break best_disj.map(|(disj_index, _)| disj_index);
+                    };
+                    let Some(branch_disj) = chosen_disj else {
+                        return true;
+                    };
+                    let arms = &disjunctions[branch_disj];
+                    let start = (seed as usize).wrapping_add(branch_disj) % arms.len();
+                    for offset in 0..arms.len() {
+                        if *budget == 0 {
+                            break;
+                        }
+                        let arm = arms[(start + offset) % arms.len()];
+                        if eval_proposition_partial(arm, vars, cases) == Some(false) {
+                            continue;
+                        }
+                        *budget -= 1;
+                        let branch_checkpoint =
+                            trail.checkpoint(relations, conjuncts, implications);
+                        let ok = apply_arm_into_probe(
+                            arm,
+                            vars,
+                            cases,
+                            is_defined,
+                            probe_vars,
+                            probe_cases,
+                            probe_defined,
+                            relations,
+                            conjuncts,
+                            implications,
+                            apply_prop,
+                            extract_bools,
+                            propagate,
+                        );
+                        if ok {
+                            trail.commit_diff(
+                                vars,
+                                probe_vars,
+                                cases,
+                                probe_cases,
+                                is_defined,
+                                probe_defined,
+                            );
+                            disj_resolved[branch_disj] = true;
+                            trail.disj_changes.push(branch_disj);
+                            if solve_disjunctions_mrv(
+                                disjunctions,
+                                seed,
+                                budget,
+                                vars,
+                                cases,
+                                is_defined,
+                                disj_resolved,
+                                relations,
+                                conjuncts,
+                                implications,
+                                trail,
+                                probe_vars,
+                                probe_cases,
+                                probe_defined,
+                                apply_prop,
+                                extract_bools,
+                                propagate,
+                            ) {
+                                return true;
+                            }
+                        }
+                        trail.undo(
+                            branch_checkpoint,
+                            vars,
+                            cases,
+                            is_defined,
+                            disj_resolved,
+                            relations,
+                            conjuncts,
+                            implications,
+                        );
+                    }
+                    trail.undo(
+                        node_checkpoint,
+                        vars,
+                        cases,
+                        is_defined,
+                        disj_resolved,
+                        relations,
+                        conjuncts,
+                        implications,
+                    );
+                    false
                 }
+
+                probe_vars.clear();
+                probe_vars.extend_from_slice(&candidate);
+                probe_cases.clear();
+                probe_cases.extend_from_slice(&candidate_cases);
+                probe_defined.resize(seed_defined.len(), false);
+                let mut backtrack_budget: usize = if seed == 0 { 64 } else { 32 };
+                branch_ok = solve_disjunctions_mrv(
+                    &disjunctions,
+                    seed,
+                    &mut backtrack_budget,
+                    &mut candidate,
+                    &mut candidate_cases,
+                    &mut seed_defined,
+                    &mut disj_resolved,
+                    &mut seed_relations,
+                    &mut seed_conjuncts,
+                    &mut seed_implications,
+                    &mut trail,
+                    &mut probe_vars,
+                    &mut probe_cases,
+                    &mut probe_defined,
+                    &apply_prop_constraints,
+                    &extract_boolean_constraints,
+                    &propagate_bounds,
+                );
             }
             if !branch_ok {
                 continue;
@@ -4402,10 +5962,10 @@ pub(crate) fn has_concrete_scalar_model(
             }
             (&seed_conjuncts, &seed_relations, &seed_defined)
         };
-        for entry in &mut candidate_cases {
-            if entry.assigned.is_none() && !entry.observed_cases.is_empty() {
-                let pick = (seed as usize) % entry.observed_cases.len();
-                entry.assigned = Some(entry.observed_cases[pick]);
+        for (case_index, entry) in candidate_cases.iter_mut().enumerate() {
+            if entry.assigned.is_none() && !case_observed[case_index].is_empty() {
+                let pick = (seed as usize) % case_observed[case_index].len();
+                entry.assigned = Some(case_observed[case_index][pick]);
             }
         }
         propagate_definitions(&mut candidate, active_conjuncts, active_relations);
@@ -4635,7 +6195,7 @@ pub(crate) fn has_concrete_scalar_model(
             }
         }
         if assigned_ok && verify_all(&candidate, &candidate_cases) {
-            return true;
+            return Some(extract_witness(&candidate, &candidate_cases));
         }
         if assigned_ok && (seed == 0 || seed == 3 || seed == 6) {
             let mut repaired = false;
@@ -5063,13 +6623,14 @@ pub(crate) fn has_concrete_scalar_model(
                 }
             }
             if repaired {
-                return true;
+                return Some(extract_witness(&candidate, &candidate_cases));
             }
         }
     }
-    false
+    None
 }
 
+#[allow(clippy::too_many_arguments)]
 fn refutation_from_borrowed_hypotheses(
     context: &PropositionContext,
     tables: &MachineTables,
@@ -5077,8 +6638,9 @@ fn refutation_from_borrowed_hypotheses(
     probe: ObligationId,
     known: crate::discharge::BorrowedHypotheses<'_>,
     seed_positions: &[usize],
+    parent_witness: Option<&ConcreteWitness>,
     activity: &mut ProofSearchActivity,
-) -> Option<Vec<KnowledgeId>> {
+) -> (Option<Vec<KnowledgeId>>, Option<ConcreteWitness>) {
     if !seed_positions.is_empty()
         && is_trivially_satisfiable_branch(
             tables,
@@ -5088,10 +6650,16 @@ fn refutation_from_borrowed_hypotheses(
             seed_positions,
         )
     {
-        return None;
+        return (None, None);
     }
-    if has_concrete_scalar_model(tables, &known.assumptions, &known.axioms) {
-        return None;
+    if let Some(witness) = find_concrete_scalar_model(
+        tables,
+        &known.assumptions,
+        &known.axioms,
+        seed_positions,
+        parent_witness,
+    ) {
+        return (None, Some(witness));
     }
     let proof_res = {
         let mut prover = prove::Prover::new_borrowed(
@@ -5105,20 +6673,25 @@ fn refutation_from_borrowed_hypotheses(
         prover.recycle_scratch();
         res
     };
-    let proof = proof_res.ok()?;
+    let Ok(proof) = proof_res else {
+        return (None, None);
+    };
     let owned_assumptions: Vec<Proposition> = known
         .assumptions
         .iter()
         .map(|prop| (*prop).clone())
         .collect();
     let owned_axioms: Vec<Proposition> = known.axioms.iter().map(|prop| (*prop).clone()).collect();
-    verify_refutation(
-        context,
-        probe,
-        &owned_assumptions,
-        &owned_axioms,
-        known.assumption_rows,
-        proof,
+    (
+        verify_refutation(
+            context,
+            probe,
+            &owned_assumptions,
+            &owned_axioms,
+            known.assumption_rows,
+            proof,
+        ),
+        None,
     )
 }
 
@@ -5293,5 +6866,276 @@ mod model_checker_tests {
             },
         );
         assert!(!has_concrete_scalar_model(&tables, &[&impossible], &[]));
+    }
+
+    #[test]
+    fn declaration_identity_congruence_accepts_reachable_and_rejects_contradiction_or_non_scalar() {
+        use semantic_vocabulary::{
+            ClauseCarrier, ClauseDeclaration, ClauseIdentity, ClauseOperand, ClauseValue, PlaceId,
+            ScalarType, StructuralCaseSubject, StructuralTypeId,
+        };
+
+        let tables = MachineTables::default();
+        let decl = ClauseDeclaration::selected("byte_buffer", "bytes_equal", "bytes_equal");
+        let slice_type = StructuralTypeId::new(1).unwrap();
+        let flag_subject = StructuralCaseSubject::new(PlaceId::new(1).unwrap(), Vec::new());
+        let lit_a = StructuralCaseSubject::new(PlaceId::new(2).unwrap(), Vec::new());
+        let lit_b = StructuralCaseSubject::new(PlaceId::new(3).unwrap(), Vec::new());
+        let res_1 = ValueId::new(1).unwrap();
+        let res_2 = ValueId::new(2).unwrap();
+
+        let make_call_identity =
+            |right_lit: &StructuralCaseSubject, result_value: ValueId| -> Proposition {
+                Proposition::DeclarationIdentity(ClauseIdentity {
+                    values: vec![
+                        ClauseValue {
+                            carrier: ClauseCarrier::Structural(slice_type),
+                            operand: ClauseOperand::Input(flag_subject.clone()),
+                        },
+                        ClauseValue {
+                            carrier: ClauseCarrier::Structural(slice_type),
+                            operand: ClauseOperand::Input(right_lit.clone()),
+                        },
+                        ClauseValue {
+                            carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                            operand: ClauseOperand::Application {
+                                declaration: decl,
+                                arguments: vec![0, 1],
+                            },
+                        },
+                        ClauseValue {
+                            carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                            operand: ClauseOperand::Scalar(ScalarTerm::value(
+                                result_value,
+                                ScalarType::Boolean,
+                            )),
+                        },
+                    ],
+                    left: 2,
+                    right: 3,
+                })
+            };
+
+        // Positive: distinct calls `bytes_equal(flag, lit_a) == res_1` (false)
+        // and `bytes_equal(flag, lit_b) == res_2` (true) are jointly satisfiable.
+        let call_a = make_call_identity(&lit_a, res_1);
+        let call_b = make_call_identity(&lit_b, res_2);
+        let res_1_false = Proposition::Equal(
+            ScalarTerm::value(res_1, ScalarType::Boolean),
+            ScalarTerm::Boolean(false),
+        );
+        let res_2_true = Proposition::Equal(
+            ScalarTerm::value(res_2, ScalarType::Boolean),
+            ScalarTerm::Boolean(true),
+        );
+        assert!(has_concrete_scalar_model(
+            &tables,
+            &[&call_a, &call_b, &res_1_false, &res_2_true],
+            &[]
+        ));
+
+        // Negative: identical calls `bytes_equal(flag, lit_a) == res_1` and
+        // `bytes_equal(flag, lit_a) == res_2` cannot yield `res_1 == false` and
+        // `res_2 == true` because of congruence.
+        let call_a_dup = make_call_identity(&lit_a, res_2);
+        assert!(
+            !has_concrete_scalar_model(
+                &tables,
+                &[&call_a, &call_a_dup, &res_1_false, &res_2_true],
+                &[]
+            ),
+            "conflicting results for congruent DeclarationIdentity calls must be rejected"
+        );
+
+        // Negative (fail closed): structural non-scalar DeclarationIdentity must
+        // return false so the full prover runs.
+        let structural_eq = Proposition::DeclarationIdentity(ClauseIdentity {
+            values: vec![
+                ClauseValue {
+                    carrier: ClauseCarrier::Structural(slice_type),
+                    operand: ClauseOperand::Input(lit_a),
+                },
+                ClauseValue {
+                    carrier: ClauseCarrier::Structural(slice_type),
+                    operand: ClauseOperand::Input(lit_b),
+                },
+            ],
+            left: 0,
+            right: 1,
+        });
+        assert!(
+            !has_concrete_scalar_model(&tables, &[&structural_eq], &[]),
+            "non-scalar structural DeclarationIdentity must fail closed"
+        );
+    }
+
+    #[test]
+    fn mrv_disjunction_solver_and_witness_inheritance_handle_cascading_arms_and_reject_impossible()
+    {
+        use super::find_concrete_scalar_model;
+        use semantic_vocabulary::{PlaceId, ScalarType, StructuralCaseId, StructuralCaseSubject};
+
+        let tables = MachineTables::default();
+        let mode_subject = StructuralCaseSubject::new(PlaceId::new(1).unwrap(), Vec::new());
+        let case_status = StructuralCaseId::new(1).unwrap();
+        let case_bench = StructuralCaseId::new(2).unwrap();
+        let case_qualify = StructuralCaseId::new(3).unwrap();
+        let is_status = ValueId::new(1).unwrap();
+        let is_bench = ValueId::new(2).unwrap();
+        let is_qualify = ValueId::new(3).unwrap();
+        let eq_flag = |raw: u64| ValueId::new(raw).unwrap();
+
+        let bool_eq = |value: ValueId, flag: bool| {
+            Proposition::Equal(
+                ScalarTerm::value(value, ScalarType::Boolean),
+                ScalarTerm::Boolean(flag),
+            )
+        };
+        let mode_is = |case: StructuralCaseId| Proposition::StructuralCaseMembership {
+            subject: mode_subject.clone(),
+            case,
+        };
+
+        // Three interdependent sum-type match invariants (`is_status`, `is_bench`,
+        // `is_qualify`) in an order that causes blind greedy forward picking to
+        // fail when `is_qualify == true` is pinned.
+        let inv_status = Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![mode_is(case_status), bool_eq(is_status, true)]),
+            Proposition::Conjunction(vec![mode_is(case_bench), bool_eq(is_status, false)]),
+            Proposition::Conjunction(vec![mode_is(case_qualify), bool_eq(is_status, false)]),
+        ]);
+        let inv_bench = Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![mode_is(case_status), bool_eq(is_bench, false)]),
+            Proposition::Conjunction(vec![mode_is(case_bench), bool_eq(is_bench, true)]),
+            Proposition::Conjunction(vec![mode_is(case_qualify), bool_eq(is_bench, false)]),
+        ]);
+        let inv_qualify = Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![mode_is(case_status), bool_eq(is_qualify, false)]),
+            Proposition::Conjunction(vec![mode_is(case_bench), bool_eq(is_qualify, false)]),
+            Proposition::Conjunction(vec![mode_is(case_qualify), bool_eq(is_qualify, true)]),
+        ]);
+
+        // Add 12 cascading fallthrough disjunctions plus arm 13 (`is_qualify && eq_13`).
+        let mut owned_props: Vec<Proposition> = vec![inv_status, inv_bench, inv_qualify];
+        for flag_raw in 10..16u64 {
+            owned_props.push(Proposition::Disjunction(vec![
+                bool_eq(is_status, false),
+                bool_eq(eq_flag(flag_raw), false),
+            ]));
+        }
+        for flag_raw in 16..22u64 {
+            owned_props.push(Proposition::Disjunction(vec![
+                bool_eq(is_bench, false),
+                bool_eq(eq_flag(flag_raw), false),
+            ]));
+        }
+        owned_props.push(bool_eq(is_qualify, true));
+        owned_props.push(bool_eq(eq_flag(30), true));
+        let arm_13_refs: Vec<&Proposition> = owned_props.iter().collect();
+
+        // Positive: MRV unit propagation solves `inv_qualify -> mode=Qualify ->
+        // is_status=false, is_bench=false` and produces a concrete witness.
+        let witness_13 =
+            find_concrete_scalar_model(&tables, &arm_13_refs, &[], &[arm_13_refs.len() - 1], None)
+                .expect("reachable cascading arm must produce a validated witness");
+
+        // Positive (dominator witness inheritance): child arm 14 adds fallthrough
+        // `is_qualify == false || eq_30 == false` and new seed `eq_31 == true`,
+        // inheriting `witness_13` with a 1-variable flip of `eq_30`.
+        let mut child_props = owned_props.clone();
+        child_props.pop(); // remove `eq_30 == true`
+        child_props.push(Proposition::Disjunction(vec![
+            bool_eq(is_qualify, false),
+            bool_eq(eq_flag(30), false),
+        ]));
+        child_props.push(bool_eq(eq_flag(31), true));
+        let child_refs: Vec<&Proposition> = child_props.iter().collect();
+        assert!(
+            find_concrete_scalar_model(
+                &tables,
+                &child_refs,
+                &[],
+                &[child_refs.len() - 1],
+                Some(&witness_13),
+            )
+            .is_some(),
+            "child arm must inherit parent witness and pass verify_all"
+        );
+
+        // Negative: genuinely contradictory arm (`is_status == true && is_qualify == true`)
+        // MUST be rejected even when given a parent witness.
+        let mut impossible_props = owned_props;
+        impossible_props.push(bool_eq(is_status, true));
+        let impossible_refs: Vec<&Proposition> = impossible_props.iter().collect();
+        assert!(
+            find_concrete_scalar_model(
+                &tables,
+                &impossible_refs,
+                &[],
+                &[impossible_refs.len() - 1],
+                Some(&witness_13),
+            )
+            .is_none(),
+            "contradictory cascading disjunction must return None even with parent witness"
+        );
+    }
+
+    #[test]
+    fn unreachable_cascading_branch_still_emits_warning_through_analysis() {
+        let mut input = crate::test_pipeline::lower_entry_with_core(
+            r#"
+data Mode [copy] {
+    case Status;
+    case Bench;
+    case Qualify;
+}
+
+machine entry(mode: Mode) -> u64
+    requires !(mode in Mode::Qualify)
+{
+    let is_status: bool8 = match mode {
+        Mode::Status -> true,
+        Mode::Bench -> false,
+        Mode::Qualify -> false
+    };
+    let is_qualify: bool8 = match mode {
+        Mode::Status -> false,
+        Mode::Bench -> false,
+        Mode::Qualify -> true
+    };
+    transition {
+        is_qualify -> 99u64,
+        is_status -> 1u64,
+        _ -> 2u64
+    }
+}
+"#,
+        );
+        let checked =
+            crate::discharge(&mut input, &mut crate::ProofSearchActivity::default()).unwrap();
+        let machine = input
+            .module
+            .machines
+            .iter()
+            .max_by_key(|body| body.blocks.len())
+            .expect("entry machine");
+        let tables = input.tables.machines.get(machine.id).expect("tables");
+        let sources = input.sources.get(machine.id).expect("sources");
+        let warnings = checked
+            .machines
+            .get(machine.id)
+            .expect("checked machine")
+            .branch_warnings
+            .materialize(
+                machine,
+                tables,
+                &sources.branches,
+                &mut crate::ProofSearchActivity::default(),
+            );
+        assert_eq!(
+            warnings.len(),
+            1,
+            "exactly the ruled-out `is_qualify` arm must emit an unreachable-branch warning (and reachable sibling arms must not)"
+        );
     }
 }

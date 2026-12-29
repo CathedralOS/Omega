@@ -69,6 +69,7 @@ impl SharedKnowledgeIndex {
         let mut always_kept = Vec::new();
         let mut row_inputs = Vec::with_capacity(row_count);
         let mut distinct_values = Vec::new();
+        let mut distinct_cases = Vec::new();
         let mut row_def_raw: Vec<Option<ValueId>> = Vec::with_capacity(row_count);
         let mut row_seeds_constraint: Vec<bool> = Vec::with_capacity(row_count);
         let mut has_incomplete_rows = false;
@@ -77,8 +78,8 @@ impl SharedKnowledgeIndex {
             let row_idx = u32::try_from(row_pos).unwrap_or(u32::MAX);
             let inputs = tables
                 .propositions
-                .value_inputs(knowledge_row.proposition)
-                .filter(|(values, _)| {
+                .dependency_inputs(knowledge_row.proposition)
+                .filter(|(values, _, _)| {
                     !values.iter().any(|value| {
                         tables
                             .values
@@ -101,7 +102,8 @@ impl SharedKnowledgeIndex {
                 .map_or(0, |row| {
                     row.prop_hash.load(std::sync::atomic::Ordering::Relaxed)
                 });
-            let row_values = inputs.map_or(&[][..], |(values, _)| values);
+            let row_values = inputs.map_or(&[][..], |(values, _, _)| values);
+            let row_cases_slice = inputs.map_or(&[][..], |(_, cases, _)| cases);
             let (is_axiom, defined) = definition(tables, knowledge_row, row_values);
             let (location, sort_start, sort_pos) = match knowledge_row.available_from {
                 ProgramPoint::BlockEntry(_) | ProgramPoint::AfterOperation(_) => {
@@ -132,16 +134,17 @@ impl SharedKnowledgeIndex {
                     (RowLocation::Cleanup, 0, 0)
                 }
             };
-            // Borrow the arena's input slice and store the dominance key once
-            // per row. A join predicate can mention many values.
+            // Borrow the arena's input slices and store the dominance key once
+            // per row. A join predicate can mention many values and sum cases.
             distinct_values.extend_from_slice(row_values);
-            row_inputs.push((row_values, sort_start, sort_pos));
-            let is_incomplete = if let Some((values, raw_complete)) = inputs {
+            distinct_cases.extend_from_slice(row_cases_slice);
+            row_inputs.push((row_values, row_cases_slice, sort_start, sort_pos));
+            let is_incomplete = if let Some((values, cases, raw_complete)) = inputs {
                 let complete = raw_complete && !has_symbolic_app;
                 if !complete {
                     has_incomplete_rows = true;
                 }
-                if !complete || values.is_empty() {
+                if !complete || (values.is_empty() && cases.is_empty()) {
                     always_kept.push(row_idx);
                     row_def_raw.push(None);
                     row_seeds_constraint.push(false);
@@ -174,6 +177,7 @@ impl SharedKnowledgeIndex {
                 available_from: knowledge_row.available_from,
                 location,
                 val_range: (0, 0),
+                case_range: (0, 0),
                 flags,
                 prop_hash: std::sync::atomic::AtomicU64::new(cached_hash),
             };
@@ -300,13 +304,49 @@ impl SharedKnowledgeIndex {
         };
 
         let val_count = distinct_values.len();
-        // Resolve each mention once. Incomplete rows keep their value
+        let case_input_count = distinct_cases.len();
+        if distinct_cases.len() > 1 {
+            if !distinct_cases.is_sorted() {
+                distinct_cases.sort_unstable();
+            }
+            distinct_cases.dedup();
+        }
+        let max_case_slot = distinct_cases
+            .last()
+            .and_then(|subject_row| usize::try_from(*subject_row).ok())
+            .unwrap_or(0);
+        let case_dense =
+            if !distinct_cases.is_empty() && max_case_slot <= distinct_cases.len() * 4 + 64 {
+                let mut map = vec![u32::MAX; max_case_slot + 1];
+                for (dense, &subject_row) in distinct_cases.iter().enumerate() {
+                    map[subject_row as usize] = dense as u32;
+                }
+                map
+            } else {
+                Vec::new()
+            };
+        let lookup_case = |subject_row: u32| -> Option<u32> {
+            if !case_dense.is_empty() {
+                let mapped = *case_dense.get(subject_row as usize)?;
+                (mapped != u32::MAX).then_some(mapped)
+            } else {
+                distinct_cases
+                    .binary_search(&subject_row)
+                    .ok()
+                    .map(|found_index| found_index as u32)
+            }
+        };
+        let case_count = distinct_cases.len();
+
+        // Resolve each mention once. Incomplete rows keep their value and case
         // ranges for narrowing, but never become direct adjacency entries.
         let mut row_vals = Vec::with_capacity(input_count);
         let mut write_pos = vec![0u32; val_count];
-        for (row, &(inputs, _, _)) in rows.iter_mut().zip(&row_inputs) {
-            let start = row_vals.len() as u32;
-            for &value in inputs {
+        let mut row_cases = Vec::with_capacity(case_input_count);
+        let mut case_write_pos = vec![0u32; case_count];
+        for (row, &(val_inputs, case_inputs, _, _)) in rows.iter_mut().zip(&row_inputs) {
+            let val_start = row_vals.len() as u32;
+            for &value in val_inputs {
                 if let Some(dense) = lookup_val(value) {
                     row_vals.push(dense);
                     if !row.is_incomplete() {
@@ -314,7 +354,17 @@ impl SharedKnowledgeIndex {
                     }
                 }
             }
-            row.val_range = (start, row_vals.len() as u32);
+            row.val_range = (val_start, row_vals.len() as u32);
+            let case_start = row_cases.len() as u32;
+            for &subject_row in case_inputs {
+                if let Some(dense_case) = lookup_case(subject_row) {
+                    row_cases.push(dense_case);
+                    if !row.is_incomplete() {
+                        case_write_pos[dense_case as usize] += 1;
+                    }
+                }
+            }
+            row.case_range = (case_start, row_cases.len() as u32);
         }
         let mut values = Vec::with_capacity(val_count);
         let mut offset = 0u32;
@@ -336,28 +386,68 @@ impl SharedKnowledgeIndex {
             };
             offset as usize
         ];
-        for (row_pos, (row, (_, traversal_start, position))) in
+        let mut case_subjects = Vec::with_capacity(case_count);
+        let mut case_offset = 0u32;
+        for (&subject_row, position) in distinct_cases.iter().zip(&mut case_write_pos) {
+            let count = std::mem::replace(position, case_offset);
+            let range = (case_offset, case_offset + count);
+            case_subjects.push(IndexedCaseSubject {
+                subject_row,
+                direct_rows: range,
+            });
+            case_offset += count;
+        }
+        let mut case_rows = vec![
+            ValueRowRef {
+                traversal_start: 0,
+                position: 0,
+                row_idx: 0,
+            };
+            case_offset as usize
+        ];
+        for (row_pos, (row, (_, _, traversal_start, position))) in
             rows.iter().zip(row_inputs).enumerate()
         {
             if row.is_incomplete() {
                 continue;
             }
-            let (start, end) = row.val_range;
             let entry = ValueRowRef {
                 traversal_start,
                 position,
                 row_idx: u32::try_from(row_pos).unwrap_or(u32::MAX),
             };
+            let (start, end) = row.val_range;
             for &dense in &row_vals[start as usize..end as usize] {
                 let slot = &mut write_pos[dense as usize];
                 val_rows[*slot as usize] = entry;
                 *slot += 1;
             }
+            let (case_start, case_end) = row.case_range;
+            for &dense_case in &row_cases[case_start as usize..case_end as usize] {
+                let slot = &mut case_write_pos[dense_case as usize];
+                case_rows[*slot as usize] = entry;
+                *slot += 1;
+            }
         }
         drop(write_pos);
+        drop(case_write_pos);
+        drop(distinct_cases);
         for entry in &values {
             let (start, end) = entry.direct_rows;
             let slice = &mut val_rows[start as usize..end as usize];
+            if slice.len() > 1
+                && !slice.is_sorted_by_key(|entry| {
+                    (entry.traversal_start, entry.position, entry.row_idx)
+                })
+            {
+                slice.sort_unstable_by_key(|entry| {
+                    (entry.traversal_start, entry.position, entry.row_idx)
+                });
+            }
+        }
+        for entry in &case_subjects {
+            let (start, end) = entry.direct_rows;
+            let slice = &mut case_rows[start as usize..end as usize];
             if slice.len() > 1
                 && !slice.is_sorted_by_key(|entry| {
                     (entry.traversal_start, entry.position, entry.row_idx)
@@ -479,6 +569,10 @@ impl SharedKnowledgeIndex {
             cone_val_rows,
             has_cone_rows,
             row_vals,
+            case_subjects,
+            case_dense,
+            case_rows,
+            row_cases,
             always_kept,
             extra_rows: Vec::new(),
             has_incomplete_rows,
@@ -534,6 +628,12 @@ impl SharedKnowledgeIndex {
         &self.row_vals[start as usize..end as usize]
     }
 
+    #[inline]
+    pub(super) fn row_cases(&self, row_index: u32) -> &[u32] {
+        let (start, end) = self.rows[row_index as usize].case_range;
+        &self.row_cases[start as usize..end as usize]
+    }
+
     pub(super) fn lookup_val(&self, value: ValueId) -> Option<u32> {
         if !self.val_dense.is_empty() {
             let slot = usize::try_from(value.get() - 1).ok()?;
@@ -542,6 +642,18 @@ impl SharedKnowledgeIndex {
         } else {
             self.values
                 .binary_search_by_key(&value, |entry| entry.id)
+                .ok()
+                .map(|found_index| found_index as u32)
+        }
+    }
+
+    pub(super) fn lookup_case(&self, subject_row: u32) -> Option<u32> {
+        if !self.case_dense.is_empty() {
+            let mapped = *self.case_dense.get(subject_row as usize)?;
+            (mapped != u32::MAX).then_some(mapped)
+        } else {
+            self.case_subjects
+                .binary_search_by_key(&subject_row, |entry| entry.subject_row)
                 .ok()
                 .map(|found_index| found_index as u32)
         }

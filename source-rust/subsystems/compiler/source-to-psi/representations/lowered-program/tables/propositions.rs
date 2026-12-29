@@ -6,8 +6,9 @@
 // contract/join phases append after the same prefix with stable `PropId`s and
 // zero body cloning.
 //
-// Each interned node also records its sorted, deduplicated `ValueId`
-// dependencies in the parallel `inputs` column (`SharedColumn<((Span, bool), terminal_psi::PropositionFeatures)>`)
+// Each interned node also records its sorted, deduplicated `ValueId` and
+// `StructuralCaseSubject` dependencies in the parallel `inputs` column
+// (`SharedColumn<((Span, Span, bool), terminal_psi::PropositionFeatures)>`)
 // bottom-up on first insertion. Compound propositions reuse or merge their
 // children's slices instead of re-walking deep trees on every query. The methods
 // `intern_ref`, `lookup_existing` and `get` recurse inline up to `INLINE_RECURSION_DEPTH` (32)
@@ -158,13 +159,15 @@ impl Default for MachinePropositions {
 #[derive(Debug, Clone, Default, Hash)]
 struct PropositionColumns {
     rows: Rows<Node>,
-    // Dense per-node value dependencies computed bottom-up once when a node is
-    // first interned, so compound propositions reuse their children's slices.
-    // The bool tracks whether `visit_value_ids` saw every operand (false for
-    // opaque forms like `Atom` or `StructuralCaseMembership`).
-    inputs: SharedColumn<((Span, bool), terminal_psi::PropositionFeatures)>, // Parallel to `rows`; pushed whenever `rows.intern` allocates a new ID.
+    // Dense per-node value and case-subject dependencies computed bottom-up
+    // once when a node is first interned, so compound propositions reuse their
+    // children's slices. The bool tracks whether dependency tracking saw every
+    // operand (false for opaque forms like `Atom`, `CpuSupports`,
+    // `IeeeFloatComparison`, `ContentConservation`, or structural reads).
+    inputs: SharedColumn<((Span, Span, bool), terminal_psi::PropositionFeatures)>, // Parallel to `rows`; pushed whenever `rows.intern` allocates a new ID.
     input_values: Slices<ValueId>, // Sorted, deduplicated `ValueId` slices addressed by `inputs`.
-    members: Slices<PropId>,       // Child lists for `Node::Conjunction` and `Node::Disjunction`.
+    input_case_subjects: Slices<u32>, // Sorted, deduplicated `subjects` row IDs addressed by `inputs`.
+    members: Slices<PropId>, // Child lists for `Node::Conjunction` and `Node::Disjunction`.
     terms: Terms,
     math: Mathematics,
     identities: Identities,
@@ -189,6 +192,7 @@ impl MachinePropositions {
         columns.rows.share_body();
         columns.inputs.share_body();
         columns.input_values.share_body();
+        columns.input_case_subjects.share_body();
         columns.members.share_body();
         columns.terms.share_body();
         columns.math.share_body();
@@ -207,7 +211,12 @@ impl MachinePropositions {
 
     pub fn intern_ref(&mut self, value: &Proposition) -> PropId {
         let columns = Arc::make_mut(&mut self.columns);
-        columns.intern_bounded(value, INLINE_RECURSION_DEPTH, &mut Vec::new())
+        columns.intern_bounded(
+            value,
+            INLINE_RECURSION_DEPTH,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
     }
 }
 
@@ -250,10 +259,11 @@ impl PropositionColumns {
     fn combine_child_inputs(
         &mut self,
         parts: &[PropId],
-        scratch: &mut Vec<ValueId>,
-    ) -> (Span, bool) {
+        value_scratch: &mut Vec<ValueId>,
+        case_scratch: &mut Vec<u32>,
+    ) -> (Span, Span, bool) {
         if parts.is_empty() {
-            return (Span::EMPTY, true);
+            return (Span::EMPTY, Span::EMPTY, true);
         }
         if let [only] = parts {
             return self
@@ -263,43 +273,69 @@ impl PropositionColumns {
                 .0;
         }
         let mut complete = true;
-        let mut single_span: Option<Span> = None;
-        let mut needs_merge = false;
+        let mut single_value_span: Option<Span> = None;
+        let mut needs_value_merge = false;
+        let mut single_case_span: Option<Span> = None;
+        let mut needs_case_merge = false;
         for &child in parts {
-            let (span, child_complete) = self
+            let (value_span, case_span, child_complete) = self
                 .inputs
                 .get(child.0)
                 .expect("child proposition interned before parent")
                 .0;
             complete &= child_complete;
-            if span.is_empty() {
-                continue;
+            if !value_span.is_empty() {
+                match single_value_span {
+                    None => single_value_span = Some(value_span),
+                    Some(existing) if existing == value_span => {}
+                    Some(_) => needs_value_merge = true,
+                }
             }
-            match single_span {
-                None => single_span = Some(span),
-                Some(existing) if existing == span => {}
-                Some(_) => needs_merge = true,
+            if !case_span.is_empty() {
+                match single_case_span {
+                    None => single_case_span = Some(case_span),
+                    Some(existing) if existing == case_span => {}
+                    Some(_) => needs_case_merge = true,
+                }
             }
         }
-        let span = if !needs_merge {
-            single_span.unwrap_or(Span::EMPTY)
+        let value_span = if !needs_value_merge {
+            single_value_span.unwrap_or(Span::EMPTY)
         } else {
-            scratch.clear();
+            value_scratch.clear();
             for &child in parts {
-                let (span, _) = self
+                let (span, _, _) = self
                     .inputs
                     .get(child.0)
                     .expect("child proposition interned before parent")
                     .0;
                 if !span.is_empty() {
-                    scratch.extend_from_slice(self.input_values.get(span));
+                    value_scratch.extend_from_slice(self.input_values.get(span));
                 }
             }
-            scratch.sort_unstable();
-            scratch.dedup();
-            self.input_values.intern(scratch)
+            value_scratch.sort_unstable();
+            value_scratch.dedup();
+            self.input_values.intern(value_scratch)
         };
-        (span, complete)
+        let case_span = if !needs_case_merge {
+            single_case_span.unwrap_or(Span::EMPTY)
+        } else {
+            case_scratch.clear();
+            for &child in parts {
+                let (_, span, _) = self
+                    .inputs
+                    .get(child.0)
+                    .expect("child proposition interned before parent")
+                    .0;
+                if !span.is_empty() {
+                    case_scratch.extend_from_slice(self.input_case_subjects.get(span));
+                }
+            }
+            case_scratch.sort_unstable();
+            case_scratch.dedup();
+            self.input_case_subjects.intern(case_scratch)
+        };
+        (value_span, case_span, complete)
     }
 
     fn record_interned_node(
@@ -307,7 +343,8 @@ impl PropositionColumns {
         term: &Proposition,
         parts: &[PropId],
         node: Node,
-        scratch: &mut Vec<ValueId>,
+        value_scratch: &mut Vec<ValueId>,
+        case_scratch: &mut Vec<u32>,
     ) -> PropId {
         use Proposition as P;
         let raw = self.rows.intern(node);
@@ -319,13 +356,21 @@ impl PropositionColumns {
                 | P::IsMere(_)
                 | P::Squash(_)
                 | P::Boxed(_)
-                | P::Universal { .. } => self.combine_child_inputs(parts, scratch),
-                P::Truth | P::Falsehood => (Span::EMPTY, true),
+                | P::Universal { .. } => {
+                    self.combine_child_inputs(parts, value_scratch, case_scratch)
+                }
+                P::Truth | P::Falsehood => (Span::EMPTY, Span::EMPTY, true),
+                P::StructuralCaseMembership { .. } => {
+                    let Node::Case(subject_row, _) = node else {
+                        unreachable!("structural case membership interns to Node::Case");
+                    };
+                    let case_span = self.input_case_subjects.intern(&[subject_row]);
+                    (Span::EMPTY, case_span, true)
+                }
                 P::Atom(_)
                 | P::CpuSupports(_)
                 | P::IeeeFloatComparison { .. }
-                | P::StructuralCaseMembership { .. }
-                | P::ContentConservation(_) => (Span::EMPTY, false),
+                | P::ContentConservation(_) => (Span::EMPTY, Span::EMPTY, false),
                 P::Equal(..)
                 | P::LessThan(..)
                 | P::LessOrEqual(..)
@@ -340,27 +385,27 @@ impl PropositionColumns {
                 | P::PortWritten { .. }
                 | P::ModelSpecificWritten { .. } => {
                     // Most atomic propositions reference at most 4 values; collect
-                    // them on the stack and only spill to `scratch` for wider terms.
+                    // them on the stack and only spill to `value_scratch` for wider terms.
                     let mut inline_value_ids = [ValueId::new(1).unwrap(); 4];
                     let mut inline_value_count = 0usize;
                     let mut using_spill_buffer = false;
                     let complete = term.visit_value_ids(|value_id| {
                         if using_spill_buffer {
-                            scratch.push(value_id);
+                            value_scratch.push(value_id);
                         } else if inline_value_count < inline_value_ids.len() {
                             inline_value_ids[inline_value_count] = value_id;
                             inline_value_count += 1;
                         } else {
-                            scratch.clear();
-                            scratch.extend_from_slice(&inline_value_ids);
-                            scratch.push(value_id);
+                            value_scratch.clear();
+                            value_scratch.extend_from_slice(&inline_value_ids);
+                            value_scratch.push(value_id);
                             using_spill_buffer = true;
                         }
                     });
-                    let span = if using_spill_buffer {
-                        scratch.sort_unstable();
-                        scratch.dedup();
-                        self.input_values.intern(scratch)
+                    let value_span = if using_spill_buffer {
+                        value_scratch.sort_unstable();
+                        value_scratch.dedup();
+                        self.input_values.intern(value_scratch)
                     } else {
                         let inline_values = &mut inline_value_ids[..inline_value_count];
                         if inline_values.len() > 1 {
@@ -380,7 +425,28 @@ impl PropositionColumns {
                             self.input_values.intern(inline_values)
                         }
                     };
-                    (span, complete)
+                    let case_span = if let P::DeclarationIdentity(identity) = term {
+                        case_scratch.clear();
+                        for clause_value in &identity.values {
+                            if let semantic_vocabulary::ClauseOperand::Input(subject) =
+                                &clause_value.operand
+                            {
+                                case_scratch.push(self.subjects.intern_ref(subject));
+                            }
+                        }
+                        if case_scratch.is_empty() {
+                            Span::EMPTY
+                        } else {
+                            if case_scratch.len() > 1 {
+                                case_scratch.sort_unstable();
+                                case_scratch.dedup();
+                            }
+                            self.input_case_subjects.intern(case_scratch)
+                        }
+                    } else {
+                        Span::EMPTY
+                    };
+                    (value_span, case_span, complete)
                 }
             };
             let features = terminal_psi::PropositionFeatures::summarize(
@@ -616,11 +682,12 @@ impl PropositionColumns {
         &mut self,
         term: &Proposition,
         depth: u8,
-        scratch: &mut Vec<ValueId>,
+        value_scratch: &mut Vec<ValueId>,
+        case_scratch: &mut Vec<u32>,
     ) -> PropId {
         use Proposition as P;
         if depth == 0 {
-            return self.intern_iterative(term, scratch);
+            return self.intern_iterative(term, value_scratch, case_scratch);
         }
         let next = depth - 1;
         match term {
@@ -629,7 +696,7 @@ impl PropositionColumns {
                 if parts.len() <= 4 {
                     let mut inline = [PropId(0); 4];
                     for (slot, part) in inline.iter_mut().zip(parts) {
-                        *slot = self.intern_bounded(part, next, scratch);
+                        *slot = self.intern_bounded(part, next, value_scratch, case_scratch);
                     }
                     let slice = &inline[..parts.len()];
                     let span = self.members.intern(slice);
@@ -638,11 +705,11 @@ impl PropositionColumns {
                     } else {
                         Node::Disjunction(span)
                     };
-                    self.record_interned_node(term, slice, node, scratch)
+                    self.record_interned_node(term, slice, node, value_scratch, case_scratch)
                 } else {
                     let mut ids = Vec::with_capacity(parts.len());
                     for part in parts {
-                        ids.push(self.intern_bounded(part, next, scratch));
+                        ids.push(self.intern_bounded(part, next, value_scratch, case_scratch));
                     }
                     let span = self.members.intern(&ids);
                     let node = if is_conj {
@@ -650,42 +717,68 @@ impl PropositionColumns {
                     } else {
                         Node::Disjunction(span)
                     };
-                    self.record_interned_node(term, &ids, node, scratch)
+                    self.record_interned_node(term, &ids, node, value_scratch, case_scratch)
                 }
             }
             P::Implication {
                 premise,
                 conclusion,
             } => {
-                let premise_id = self.intern_bounded(premise, next, scratch);
-                let conclusion_id = self.intern_bounded(conclusion, next, scratch);
+                let premise_id = self.intern_bounded(premise, next, value_scratch, case_scratch);
+                let conclusion_id =
+                    self.intern_bounded(conclusion, next, value_scratch, case_scratch);
                 self.record_interned_node(
                     term,
                     &[premise_id, conclusion_id],
                     Node::Implication(premise_id, conclusion_id),
-                    scratch,
+                    value_scratch,
+                    case_scratch,
                 )
             }
             P::IsMere(body) => {
-                let body_id = self.intern_bounded(body, next, scratch);
-                self.record_interned_node(term, &[body_id], Node::IsMere(body_id), scratch)
+                let body_id = self.intern_bounded(body, next, value_scratch, case_scratch);
+                self.record_interned_node(
+                    term,
+                    &[body_id],
+                    Node::IsMere(body_id),
+                    value_scratch,
+                    case_scratch,
+                )
             }
             P::Squash(body) => {
-                let body_id = self.intern_bounded(body, next, scratch);
-                self.record_interned_node(term, &[body_id], Node::Squash(body_id), scratch)
+                let body_id = self.intern_bounded(body, next, value_scratch, case_scratch);
+                self.record_interned_node(
+                    term,
+                    &[body_id],
+                    Node::Squash(body_id),
+                    value_scratch,
+                    case_scratch,
+                )
             }
             P::Boxed(body) => {
-                let body_id = self.intern_bounded(body, next, scratch);
-                self.record_interned_node(term, &[body_id], Node::Boxed(body_id), scratch)
+                let body_id = self.intern_bounded(body, next, value_scratch, case_scratch);
+                self.record_interned_node(
+                    term,
+                    &[body_id],
+                    Node::Boxed(body_id),
+                    value_scratch,
+                    case_scratch,
+                )
             }
             P::Universal {
                 carrier,
                 binder,
                 body,
             } => {
-                let body_id = self.intern_bounded(body, next, scratch);
+                let body_id = self.intern_bounded(body, next, value_scratch, case_scratch);
                 let row = self.universals.intern((*carrier, *binder, body_id));
-                self.record_interned_node(term, &[body_id], Node::Universal(row), scratch)
+                self.record_interned_node(
+                    term,
+                    &[body_id],
+                    Node::Universal(row),
+                    value_scratch,
+                    case_scratch,
+                )
             }
             P::Truth
             | P::Falsehood
@@ -708,13 +801,18 @@ impl PropositionColumns {
             | P::PortWritten { .. }
             | P::ModelSpecificWritten { .. } => {
                 let node = self.intern_atomic_node(term);
-                self.record_interned_node(term, &[], node, scratch)
+                self.record_interned_node(term, &[], node, value_scratch, case_scratch)
             }
         }
     }
 
     #[cold]
-    fn intern_iterative(&mut self, value: &Proposition, scratch: &mut Vec<ValueId>) -> PropId {
+    fn intern_iterative(
+        &mut self,
+        value: &Proposition,
+        value_scratch: &mut Vec<ValueId>,
+        case_scratch: &mut Vec<u32>,
+    ) -> PropId {
         use Proposition as P;
         postorder(value, Self::append_children, |term, output, count| {
             let start = output.len() - count;
@@ -750,7 +848,7 @@ impl PropositionColumns {
                 | P::PortWritten { .. }
                 | P::ModelSpecificWritten { .. } => self.intern_atomic_node(term),
             };
-            let id = self.record_interned_node(term, parts, node, scratch);
+            let id = self.record_interned_node(term, parts, node, value_scratch, case_scratch);
             output.truncate(start);
             id
         })
@@ -1070,8 +1168,25 @@ impl MachinePropositions {
     }
 
     pub fn value_inputs(&self, id: PropId) -> Option<(&[ValueId], bool)> {
-        let ((span, complete), _) = self.columns.inputs.get(id.0)?;
-        Some((self.columns.input_values.get(span), complete))
+        let ((value_span, _, complete), _) = self.columns.inputs.get(id.0)?;
+        Some((self.columns.input_values.get(value_span), complete))
+    }
+
+    /// Returns the sorted, deduplicated `(ValueId, CaseSubjectRow)` dependencies
+    /// and dependency completeness flag for an interned proposition.
+    /// `StructuralCaseMembership` is tracked via its `subjects` row ID and marks
+    /// `complete = true` so sum-type matches remain partitioned during narrowing.
+    pub fn dependency_inputs(&self, id: PropId) -> Option<(&[ValueId], &[u32], bool)> {
+        let ((value_span, case_span, complete), _) = self.columns.inputs.get(id.0)?;
+        Some((
+            self.columns.input_values.get(value_span),
+            self.columns.input_case_subjects.get(case_span),
+            complete,
+        ))
+    }
+
+    pub fn lookup_case_subject(&self, subject: &StructuralCaseSubject) -> Option<u32> {
+        self.columns.subjects.find(subject)
     }
 
     pub fn get(&self, id: PropId) -> Option<Proposition> {
@@ -1350,9 +1465,17 @@ mod tests {
             IntegerMathTerm::embed(fourth_scalar.clone()).expect("embed v4"),
         );
         let atom = Proposition::Atom(PropositionId::new(7).expect("prop id"));
+        let case_subject_a =
+            StructuralCaseSubject::new(PlaceId::new(1).expect("place id"), Vec::new());
+        let case_subject_b =
+            StructuralCaseSubject::new(PlaceId::new(2).expect("place id"), Vec::new());
         let case_prop = Proposition::StructuralCaseMembership {
-            subject: StructuralCaseSubject::new(PlaceId::new(1).expect("place id"), Vec::new()),
+            subject: case_subject_a.clone(),
             case: StructuralCaseId::new(2).expect("case id"),
+        };
+        let case_prop_b = Proposition::StructuralCaseMembership {
+            subject: case_subject_b.clone(),
+            case: StructuralCaseId::new(3).expect("case id"),
         };
         let port = Proposition::PortWritten {
             port: first_scalar.clone(),
@@ -1401,6 +1524,10 @@ mod tests {
                 premise: Box::new(case_prop.clone()),
                 conclusion: Box::new(first_equals_second.clone()),
             },
+            Proposition::Disjunction(vec![
+                Proposition::Conjunction(vec![case_prop.clone(), first_equals_second.clone()]),
+                Proposition::Conjunction(vec![case_prop_b.clone(), second_less_than_third.clone()]),
+            ]),
             Proposition::IsMere(Box::new(first_equals_second.clone())),
             Proposition::Squash(Box::new(Proposition::Conjunction(vec![
                 second_less_than_third.clone(),
@@ -1414,18 +1541,96 @@ mod tests {
             },
         ];
 
+        fn expected_case_subjects(proposition: &Proposition) -> Vec<StructuralCaseSubject> {
+            let mut subjects = Vec::new();
+            let mut pending = vec![proposition];
+            while let Some(current) = pending.pop() {
+                match current {
+                    Proposition::StructuralCaseMembership { subject, .. } => {
+                        subjects.push(subject.clone());
+                    }
+                    Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+                        pending.extend(parts);
+                    }
+                    Proposition::Implication {
+                        premise,
+                        conclusion,
+                    } => {
+                        pending.push(premise);
+                        pending.push(conclusion);
+                    }
+                    Proposition::IsMere(inner)
+                    | Proposition::Squash(inner)
+                    | Proposition::Boxed(inner)
+                    | Proposition::Universal { body: inner, .. } => pending.push(inner),
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::Equal(..)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(_)
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. } => {}
+                }
+            }
+            subjects
+        }
+
         for prop in &samples {
             let id = table.intern_ref(prop);
             assert_eq!(table.lookup_existing(prop), Some(id));
-            let (actual, actual_complete) = table.value_inputs(id).expect("inputs recorded");
-            let (expected, expected_complete) = expected_inputs(prop);
-            assert_eq!(actual, expected.as_slice(), "values mismatch for {prop:?}");
+            let (actual_values, actual_cases, actual_complete) =
+                table.dependency_inputs(id).expect("inputs recorded");
+            let (value_only, value_complete) = table.value_inputs(id).expect("value inputs");
+            assert_eq!(actual_values, value_only);
+            assert_eq!(actual_complete, value_complete);
+            let (expected_values, visit_complete) = expected_inputs(prop);
+            let mut expected_case_rows: Vec<u32> = expected_case_subjects(prop)
+                .iter()
+                .map(|subject| {
+                    table
+                        .lookup_case_subject(subject)
+                        .expect("interned case subject")
+                })
+                .collect();
+            expected_case_rows.sort_unstable();
+            expected_case_rows.dedup();
+            // `StructuralCaseMembership` is tracked completely via `input_case_subjects`,
+            // while opaque `Atom` forms remain incomplete.
+            let expected_complete = visit_complete || !expected_case_rows.is_empty();
+            assert_eq!(
+                actual_values,
+                expected_values.as_slice(),
+                "values mismatch for {prop:?}"
+            );
+            assert_eq!(
+                actual_cases,
+                expected_case_rows.as_slice(),
+                "case subjects mismatch for {prop:?}"
+            );
             assert_eq!(
                 actual_complete, expected_complete,
                 "completeness mismatch for {prop:?}"
             );
             assert_eq!(table.get(id).as_ref(), Some(prop));
         }
+        assert!(table.lookup_case_subject(&case_subject_a).is_some());
+        assert!(table.lookup_case_subject(&case_subject_b).is_some());
+        assert_ne!(
+            table.lookup_case_subject(&case_subject_a),
+            table.lookup_case_subject(&case_subject_b)
+        );
     }
 
     #[test]
