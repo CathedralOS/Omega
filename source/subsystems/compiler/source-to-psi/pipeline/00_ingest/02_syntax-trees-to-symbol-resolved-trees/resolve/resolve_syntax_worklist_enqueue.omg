@@ -719,20 +719,18 @@ public machine process_dispatch_arm(
 
 // Check every member against the same structural carrier. Only a single
 // closed constraint can supply a symbol for the whole type occurrence.
-machine resolve_structural_domain(
+public machine resolve_structural_domain(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     base: |relocation|::PageHandle,
     constraint: |types|::DomainConstraint,
-    leaf: u32,
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) -> u32 {
     let first: u64 = constraint.name.path.start.arena_index as u64;
     let outcome: u32 = match {
-        leaf == 0 || constraint.arguments.count != 0 || first == 0 || first > tables.type_references.used || first > tables.type_references.names.length ->
+        constraint.name.path.count != 1 || constraint.arguments.count != 0 || first == 0 || first > tables.type_references.used || first > tables.type_references.names.length ->
             |primitives|::SYMBOL_NONE,
-        |declarations|::is_byte_slice(source, tables, base, resolved) ->
-            |declarations|::byte_view_domain(resolved, resolved.active_module, leaf, resolved.domain_count, |primitives|::SYMBOL_NONE),
+        |declarations|::is_byte_slice(source, tables, base, resolved) -> |declarations|::byte_cast_domain(source, tables, constraint.name, resolved),
         _ -> {
             let name_id: u32 = |declarations|::array_domain_name(
                 source,
@@ -742,9 +740,25 @@ machine resolve_structural_domain(
                 false,
                 resolved
             );
-            match name_id == |primitives|::SYMBOL_NONE {
-                true -> |primitives|::SYMBOL_NONE,
-                false -> |resolved_syntax_side_table|::find_direct_child_in_namespace(resolved, resolved.active_module, name_id, |primitives|::NS_DOMAIN)
+            let qualifier: |identifiers|::Identifier = constraint.name.qualifier;
+            match {
+                name_id == |primitives|::SYMBOL_NONE -> |primitives|::SYMBOL_NONE,
+                qualifier.kind == |identifiers|::IDENT_KIND_MISSING ->
+                    |resolved_syntax_side_table|::find_direct_child_in_namespace(resolved, resolved.active_module, name_id, |primitives|::NS_DOMAIN),
+                !resolved.has_file_selection -> |primitives|::SYMBOL_NONE,
+                _ -> {
+                    let alias: u32 = |declarations|::identifier_name(source, @tables.type_references.generated_names, qualifier, false, resolved);
+                    let file: |resolved_syntax_side_table|::FileAlias = |declarations|::imported_scope(
+                        resolved,
+                        qualifier.source_span.source_id as u64,
+                        alias,
+                        0
+                    );
+                    match alias != 0 && file.scope != 0 {
+                        true -> |declarations|::visible_symbol(resolved, file, name_id, |primitives|::NS_DOMAIN),
+                        false -> |primitives|::SYMBOL_NONE
+                    }
+                }
             }
         }
     };
@@ -802,7 +816,7 @@ public machine enqueue_domain_constraints(
                 // existing lookup and refusal sites.
                 let leaf: u32 = |declarations|::simple_static_name(source, tables, constraint.name, resolved);
                 let attached: u32 = match {
-                    structural -> resolve_structural_domain(source, tables, base_type, constraint, leaf, resolved),
+                    structural -> resolve_structural_domain(source, tables, base_type, constraint, resolved),
                     leaf != 0 -> |declarations|::attached_domain(resolved, leaf, owner, resolved.domain_count),
                     _ -> |declarations|::attached_scoped_domain(source, tables, constraint.name, owner, resolved)
                 };
