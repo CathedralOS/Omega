@@ -100,3 +100,33 @@ public machine engine_collect_direct_origin_roots(
 {
     |edisp|::collect_direct_origin_roots(origins, local_formations, out_roots)
 }
+
+public machine engine_pruned_edge_table_header_new(
+) -> |edisp|::PrunedEdgeTableHeader
+    reaches none
+{
+    |edisp|::pruned_edge_table_header_new()
+}
+
+public machine engine_pruned_edge_table_get_slice(
+    header: @|edisp|::PrunedEdgeTableHeader,
+    entries: @[|edisp|::PrunedEdgeRow],
+    slots: @[u32],
+    key: |edisp|::PrunedEdgeKey
+) -> |edisp|::LookupResult
+    reaches none
+{
+    |edisp|::pruned_edge_table_get_slice(header, entries, slots, key)
+}
+
+public machine engine_pruned_edge_table_insert_or_replace_slice(
+    header: @mutable |edisp|::PrunedEdgeTableHeader,
+    entries: @mutable [|edisp|::PrunedEdgeRow],
+    slots: @mutable [u32],
+    key: |edisp|::PrunedEdgeKey,
+    state_tag: u64
+) -> bool8
+    reaches none
+{
+    |edisp|::pruned_edge_table_insert_or_replace_slice(header, entries, slots, key, state_tag)
+}

@@ -450,12 +450,14 @@ public machine test_flat_requested_machine_frame_stack()
     assert_true(drained.frame_depth == 0u64 && drained.machine_count == 0u64);
 }
 
-machine fill_pruned_edge_table_loop(
-    table: @mutable |edisp|::PrunedEdgeTable,
+machine fill_pruned_edge_slice_loop(
+    header: @mutable |edisp|::PrunedEdgeTableHeader,
+    entries: @mutable [|edisp|::PrunedEdgeRow],
+    slots: @mutable [u32],
     step: u64,
     limit: u64
 )
-    requires step <= limit && limit <= 64u64
+    requires step <= limit && limit <= 1000u64
     terminates by limit - step
     crashes? Trap
 {
@@ -467,8 +469,8 @@ machine fill_pruned_edge_table_loop(
                 operation_index: step,
                 successor_ordinal: step % 3u64
             };
-            assert_true(|edisp|::pruned_edge_table_insert_or_replace(table, key, step * 10u64));
-            fill_pruned_edge_table_loop(table, step + 1u64, limit)
+            assert_true(|entry|::engine_pruned_edge_table_insert_or_replace_slice(header, entries, slots, key, step * 10u64));
+            fill_pruned_edge_slice_loop(header, entries, slots, step + 1u64, limit)
         }
     };
 }
@@ -477,31 +479,55 @@ public machine test_pruned_edge_table_promotes_past_inline_threshold()
     satisfies DescriptorDataflowEngineTests::run
     crashes? Trap
 {
-    mutable table: |edisp|::PrunedEdgeTable = |edisp|::pruned_edge_table_new();
-    fill_pruned_edge_table_loop(@mutable table, 0u64, 16u64);
-    assert_true(!table.promoted && table.entry_count == 16u64);
-    fill_pruned_edge_table_loop(@mutable table, 16u64, 32u64);
-    assert_true(table.promoted && table.entry_count == 32u64);
+    // Unbounded slice-backed table scaling past legacy 64-entry cap (80 entries)
+    // with pre-dirtied prime-191 u32 slot table cleared on promotion.
+    mutable header: |edisp|::PrunedEdgeTableHeader = |entry|::engine_pruned_edge_table_header_new();
+    mutable entries: [|edisp|::PrunedEdgeRow; 80] = zero_value::<[|edisp|::PrunedEdgeRow; 80]>();
+    mutable slots: [u32; 191] = zero_value::<[u32; 191]>();
+    slots[0u64] = 999u32;
+    slots[190u64] = 999u32;
+
+    fill_pruned_edge_slice_loop(@mutable header, @mutable entries[..], @mutable slots[..], 0u64, 16u64);
+    assert_true(!header.promoted && header.entry_count == 16u64);
+    fill_pruned_edge_slice_loop(@mutable header, @mutable entries[..], @mutable slots[..], 16u64, 80u64);
+    assert_true(header.promoted && header.entry_count == 80u64);
+
     let target: |edisp|::PrunedEdgeKey = |edisp|::PrunedEdgeKey {
         block_id: 6u64,
         operation_index: 5u64,
         successor_ordinal: 2u64
     };
-    let before: |edisp|::LookupResult = |edisp|::pruned_edge_table_get(@table, target);
+    let before: |edisp|::LookupResult = |entry|::engine_pruned_edge_table_get_slice(@header, @entries[..], @slots[..], target);
     assert_true(before.found && before.value == 50u64);
-    assert_true(|edisp|::pruned_edge_table_insert_or_replace(@mutable table, target, 777u64));
-    assert_true(table.entry_count == 32u64);
-    let after: |edisp|::LookupResult = |edisp|::pruned_edge_table_get(@table, target);
+    assert_true(|entry|::engine_pruned_edge_table_insert_or_replace_slice(@mutable header, @mutable entries[..], @mutable slots[..], target, 777u64));
+    assert_true(header.entry_count == 80u64);
+    let after: |edisp|::LookupResult = |entry|::engine_pruned_edge_table_get_slice(@header, @entries[..], @slots[..], target);
     assert_true(after.found && after.value == 777u64);
-    let absent: |edisp|::LookupResult = |edisp|::pruned_edge_table_get(
-        @table,
-        |edisp|::PrunedEdgeKey {
-            block_id: 999u64,
-            operation_index: 0u64,
-            successor_ordinal: 0u64
-        }
-    );
+
+    let high_key: |edisp|::PrunedEdgeKey = |edisp|::PrunedEdgeKey {
+        block_id: 80u64,
+        operation_index: 79u64,
+        successor_ordinal: 79u64 % 3u64
+    };
+    let high_hit: |edisp|::LookupResult = |entry|::engine_pruned_edge_table_get_slice(@header, @entries[..], @slots[..], high_key);
+    assert_true(high_hit.found && high_hit.value == 790u64);
+
+    let absent_key: |edisp|::PrunedEdgeKey = |edisp|::PrunedEdgeKey {
+        block_id: 999u64,
+        operation_index: 0u64,
+        successor_ordinal: 0u64
+    };
+    let absent: |edisp|::LookupResult = |entry|::engine_pruned_edge_table_get_slice(@header, @entries[..], @slots[..], absent_key);
     assert_true(!absent.found);
+
+    // Fail-closed negative twins: full entry slice, corrupted header, and empty promoted slot slice.
+    assert_true(!|entry|::engine_pruned_edge_table_insert_or_replace_slice(@mutable header, @mutable entries[..], @mutable slots[..], absent_key, 123u64));
+    mutable bad_header: |edisp|::PrunedEdgeTableHeader = |edisp|::PrunedEdgeTableHeader { entry_count: 81u64, promoted: true };
+    assert_true(!|entry|::engine_pruned_edge_table_get_slice(@bad_header, @entries[..], @slots[..], target).found);
+    assert_true(!|entry|::engine_pruned_edge_table_insert_or_replace_slice(@mutable bad_header, @mutable entries[..], @mutable slots[..], target, 888u64));
+    mutable empty_slots: [u32; 0] = [];
+    assert_true(!|entry|::engine_pruned_edge_table_get_slice(@header, @entries[..], @empty_slots[..], target).found);
+    assert_true(!|entry|::engine_pruned_edge_table_insert_or_replace_slice(@mutable header, @mutable entries[..], @mutable empty_slots[..], target, 888u64));
 }
 
 public machine test_wired_all_engine_entrypoints()
