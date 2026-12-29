@@ -47,7 +47,7 @@ use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_artifact_codec}/publication/machines/encoding/extended_operation_encoding.omg;
 use {psi_artifact_codec}/publication/machines/encoding/packed_and_descriptor_encoding.omg as packed_desc;
-use {psi_wire_call_operations}/call_operations.omg as call_ops;
+use {psi_artifact_codec}/publication/machines/encoding/register_access_encoding.omg as call_ops;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
 use {psi_wire_block_wire}/block_wire.omg as bwire;

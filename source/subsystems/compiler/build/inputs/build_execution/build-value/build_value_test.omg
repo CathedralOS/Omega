@@ -112,7 +112,7 @@ public machine test_full_x86_feature_row_keeps_bmi_policies_independent()
     satisfies BuildValueTests::run
     crashes? Trap
 {
-    mutable settings: [|cpu_features|::DecodedCpuFeatureSetting; 21];
+    mutable settings: [|cpu_features|::DecodedCpuFeatureSetting; |x86_features|::X86_FEATURE_COUNT];
     fill_settings(@mutable settings[..], 0);
     require_true(|cpu_features|::initial_cpu_feature_slot_count(|target_profile|::PROFILE_LINUX_X64) == settings.length);
     let row: |cpu_features|::ExtractedCpuFeatureRow = |cpu_features|::extract_cpu_feature_row(
