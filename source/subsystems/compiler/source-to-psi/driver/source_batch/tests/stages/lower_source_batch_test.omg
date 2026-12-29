@@ -7390,3 +7390,161 @@ public machine test_inherited_boundary_and_ordinary_parent_provider_binding_twin
         };
     }
 }
+
+public trait MultiFileStaticFieldsTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_multi_file_typed_page_preserves_static_fields_and_dependent_value_calls()
+    satisfies MultiFileStaticFieldsTests::run
+    crashes? Trap
+{
+    // Positive twin 1: multi-file mixed type+value dependent call where helper.omg has more
+    // static arguments (3) than main.omg (2) â€” reproduces virtual_memory.omg:358 finish_grant.
+    check_admitted_case(
+        "use helper.omg; public machine dummy<First, Second>(input: u64) -> u64 { input } public machine main() -> u64 { let value: u64 = dummy::<u64, u64>(1u64); |helper|::run_helper(|helper|::Req { base: 0u64 as address, length: value }) }",
+        "public data Tag {} public data Req [copy] { base: address; length: u64; } machine finish_grant<Fill, base: address, length: u64>(input: u64) -> u64 { input } public machine run_helper(req: Req) -> u64 { let { base, length } = req; finish_grant::<Tag, base, length>(1u64) }",
+        3u64,
+        false
+    );
+
+    // Positive twin 2: multi-file EvidenceProjection static argument (`req.length`) preserves its
+    // non-zero `typed.static_fields` entry across TypedPage save, clear, and reload in Stages 04-05.
+    check_admitted_case(
+        "use helper.omg; public machine dummy<First, Second>(input: u64) -> u64 { input } public machine main() -> u64 { let value: u64 = dummy::<u64, u64>(1u64); |helper|::project_helper(|helper|::Req { base: 0u64 as address, length: value }) }",
+        "public data Req [copy] { base: address; length: u64; } machine measure_req<length: u64>(input: u64) -> u64 { input } public machine project_helper(req: Req) -> u64 { measure_req::<req.length>(1u64) }",
+        1u64,
+        true
+    );
+
+    // Fail-closed negative twin: mismatched projected field type (`req.base: address` for `length: u64`)
+    // is refused during multi-file preparation.
+    check_refused_projection_case(
+        "use helper.omg; public machine dummy<First, Second>(input: u64) -> u64 { input } public machine main() -> u64 { let value: u64 = dummy::<u64, u64>(1u64); |helper|::bad_project_helper(|helper|::Req { base: 0u64 as address, length: value }) }",
+        "public data Req [copy] { base: address; length: u64; } machine measure_req<length: u64>(input: u64) -> u64 { input } public machine bad_project_helper(req: Req) -> u64 { measure_req::<req.base>(1u64) }"
+    );
+
+    machine check_admitted_case(
+        entry: @[u8],
+        helper: @[u8],
+        expected_helper_statics: u64,
+        require_nonzero_field: bool8
+    )
+        crashes? Trap
+    {
+        mutable pool: [u8; 2048];
+        mutable cursor: u64 = 0u64;
+        mutable files: [|custody|::SourceFile; 2];
+        let user: u8 = |custody|::SOURCE_ORIGIN_USER;
+        files[0] = append_batch_file(@mutable pool[..], @mutable cursor, 0u64, "app", "app/main.omg", entry, user);
+        files[1] = append_batch_file(@mutable pool[..], @mutable cursor, 1u64, "app", "app/helper.omg", helper, user);
+        let bytes: @[u8] = @pool[..];
+        match prepared_pair_create() {
+            PreparedPairCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
+                mutable pair: PreparedPair = move pair_init;
+                prepare_files(bytes, entry, @files[..], @mutable pair);
+                check_helper_static_fields(@pair.output, expected_helper_statics, require_nonzero_field);
+                mutable program: |lowered_program|::LoweredProgram = test_program();
+                check(lower_files(bytes, entry, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+                mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                    |verdict|::VerdictCreateOutcome::Failed -> {
+                        crash Trap;
+                    },
+                    |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+                };
+                |checking|::check_lowered_program(@program, @mutable checked);
+                check(|checking|::is_admitted(@checked));
+                |lowered_program|::lowered_program_release(move program);
+                prepared_pair_release(move pair);
+                |verdict|::verdict_release(move checked);
+            }
+        };
+    }
+
+    machine check_helper_static_fields(
+        output: @|type_batch|::TypedBatch,
+        expected_helper_statics: u64,
+        require_nonzero_field: bool8
+    )
+        crashes? Trap
+    {
+        let helper_page: |type_batch|::TypedPage = |type_batch|::page_at(output, 1u64);
+        check(helper_page.valid && helper_page.static_fields.length == expected_helper_statics);
+        match require_nonzero_field {
+            true -> check(helper_page.static_fields.length > 0u64 && helper_page.static_fields[0u64] != 0u32),
+            false -> {}
+        };
+    }
+
+    machine run_refused_projection(
+        bytes: @[u8],
+        entry: @[u8],
+        files: @[|custody|::SourceFile],
+        pair: @mutable PreparedPair
+    ) -> bool8
+        crashes? Trap
+    {
+        let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+        check(|batch|::parse_selected(files, bytes, @all, 5u32, @mutable pair.pages) in |batch|::BatchResult::Complete);
+        check(|packed|::read(|packed|::view(@pair.pages), 0u64, @mutable pair.entry_page));
+        check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pair.pages), @mutable pair.bindings[..], @mutable pair.symbols) in |resolve_batch|::ModuleResult::Complete);
+        let typed_result: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
+            entry,
+            @pair.entry_page.roots,
+            @pair.bindings[0],
+            bytes,
+            |packed|::tail(|packed|::view(@pair.pages)),
+            @pair.bindings[1..],
+            @mutable pair.symbols,
+            @mutable pair.typed,
+            @mutable pair.output
+        );
+        let refused: bool8 = match typed_result {
+            |type_batch|::ModuleResult::Refused { .. } -> true,
+            |type_batch|::ModuleResult::Complete ->
+                |prepare|::prepare_with_entry(
+                    @pair.entry_page.roots,
+                    @pair.bindings[0],
+                    |packed|::tail(|packed|::view(@pair.pages)),
+                    @pair.bindings[1..],
+                    @pair.output,
+                    @mutable pair.symbols,
+                    @mutable pair.typed,
+                    @mutable pair.prepared,
+                    @mutable pair.facts
+                ) in |prepare|::ModuleResult::Refused,
+            _ -> false
+        };
+        refused
+    }
+
+    machine check_refused_projection_case(
+        entry: @[u8],
+        helper: @[u8]
+    )
+        crashes? Trap
+    {
+        mutable pool: [u8; 2048];
+        mutable cursor: u64 = 0u64;
+        mutable files: [|custody|::SourceFile; 2];
+        let user: u8 = |custody|::SOURCE_ORIGIN_USER;
+        files[0] = append_batch_file(@mutable pool[..], @mutable cursor, 0u64, "app", "app/main.omg", entry, user);
+        files[1] = append_batch_file(@mutable pool[..], @mutable cursor, 1u64, "app", "app/helper.omg", helper, user);
+        let bytes: @[u8] = @pool[..];
+        match prepared_pair_create() {
+            PreparedPairCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
+                mutable pair: PreparedPair = move pair_init;
+                let refused: bool8 = run_refused_projection(bytes, entry, @files[..], @mutable pair);
+                prepared_pair_release(move pair);
+                check(refused);
+            }
+        };
+    }
+}
