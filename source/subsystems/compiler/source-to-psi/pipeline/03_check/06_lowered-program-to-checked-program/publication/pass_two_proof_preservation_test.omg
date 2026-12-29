@@ -755,7 +755,19 @@ public machine test_dead_pure_scalar_fold_with_crash_terminator_twins()
     mutable rep_scratch: [u32; 4];
     mutable fold_scratch: [u32; 4];
 
-    // 1. Positive: genuinely unused dead wrapping add folded to 0u64 in a Crash machine -> RECHECK_NONE!
+    // An unknown site may protect any operation or value. A call requirement
+    // anchors its own operation even when no dead value escapes through it.
+    let unknown: [|pres|::ObligationRefRow; 1] = [|pres|::ObligationRefRow { site_kind: 255u8, operation_id: 9u32,.. }];
+    let call: [|pres|::ObligationRefRow; 1] = [|pres|::ObligationRefRow { site_kind: |pres|::OBLIGATION_SITE_CALL_REQUIREMENT, operation_id: 20u32,.. }];
+    let folded: [u32; 1] = [20u32];
+    let flags: |pres|::DeadValueReferenceFlags = clean_meta().dead_ref_flags;
+    expect_true(|pres|::is_obligation_operation(@unknown[..], 20u32));
+    expect_true(!|pres|::replaced_values_completely_unused(flags, @values[..], @unknown[..], @edge_empty[..], 0u64, @folded[..], 1u64));
+    expect_true(|pres|::is_obligation_operation(@call[..], 20u32) && !|pres|::is_obligation_operation(@call[..], 21u32));
+    expect_true(|pres|::replaced_values_completely_unused(flags, @values[..], @call[..], @edge_empty[..], 0u64, @folded[..], 1u64));
+    expect_true(!|pres|::is_known_pure_expr_kind(255u8) && !|pres|::is_known_pure_expr_kind(|pres|::PURE_EXPR_NONE));
+
+    // The unused wrapping add can fold without a second check.
     let res_ok: |pres|::DetailedChange = |pres|::classify_changes_detailed(
         clean_meta(),
         @values[..],

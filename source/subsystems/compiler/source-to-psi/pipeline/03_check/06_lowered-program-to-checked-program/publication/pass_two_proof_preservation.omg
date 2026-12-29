@@ -569,6 +569,30 @@ public machine match_inverted_conditional(
     outcome
 }
 
+data ProofSite [copy] {
+    case Operation;
+    case CallRequirement;
+    case Membership;
+    case Other;
+    case Unknown;
+}
+
+// A call requirement anchors an invocation during operand substitution.
+// Only direct operation sites and membership values participate in the
+// separate dead-value check.
+machine proof_site(
+    kind: u8
+) -> ProofSite {
+    transition {
+        kind == OBLIGATION_SITE_AFTER_OPERATION || kind == OBLIGATION_SITE_OPERATION_SAFETY || kind == OBLIGATION_SITE_ASSEMBLY_CONTRACT || kind == OBLIGATION_SITE_CRASH_COVERAGE || kind == OBLIGATION_SITE_DATA_DOMAIN ->
+            ProofSite::Operation,
+        kind == OBLIGATION_SITE_CALL_REQUIREMENT -> ProofSite::CallRequirement,
+        kind == OBLIGATION_SITE_EXECUTABLE_MEMBERSHIP -> ProofSite::Membership,
+        kind == OBLIGATION_SITE_OTHER -> ProofSite::Other,
+        _ -> ProofSite::Unknown
+    }
+}
+
 public machine is_obligation_operation(
     obligations: @[ObligationRefRow],
     operation_id: u32
@@ -587,19 +611,14 @@ public machine is_obligation_operation(
             true -> false,
             false -> {
                 let row: ObligationRefRow = obligations[cursor];
-                let skips_op_attachment: bool8 = match {
-                    row.site_kind == OBLIGATION_SITE_AFTER_OPERATION -> false,
-                    row.site_kind == OBLIGATION_SITE_OPERATION_SAFETY -> false,
-                    row.site_kind == OBLIGATION_SITE_ASSEMBLY_CONTRACT -> false,
-                    row.site_kind == OBLIGATION_SITE_CRASH_COVERAGE -> false,
-                    row.site_kind == OBLIGATION_SITE_DATA_DOMAIN -> false,
-                    row.site_kind == OBLIGATION_SITE_CALL_REQUIREMENT -> false,
-                    row.site_kind == OBLIGATION_SITE_EXECUTABLE_MEMBERSHIP -> true,
-                    row.site_kind == OBLIGATION_SITE_OTHER -> true,
-                    _ -> false
+                let attached: bool8 = match proof_site(row.site_kind) {
+                    ProofSite::Operation -> row.operation_id == operation_id,
+                    ProofSite::CallRequirement -> row.operation_id == operation_id,
+                    ProofSite::Membership -> false,
+                    ProofSite::Other -> false,
+                    ProofSite::Unknown -> true
                 };
-                let attaches_to_op: bool8 = !skips_op_attachment;
-                match attaches_to_op && row.operation_id == operation_id {
+                match attached {
                     true -> true,
                     false -> scan_obligations(obligations, operation_id, cursor + 1u64)
                 }
@@ -609,34 +628,37 @@ public machine is_obligation_operation(
     }
 }
 
+data ExpressionShape [copy] {
+    case Unsupported;
+    case BooleanLiteral;
+    case IntegerLiteral;
+    case Unary;
+    case TaggedUnary;
+    case Commutative;
+    case Ordered;
+}
+
+machine expression_shape(
+    kind: u8
+) -> ExpressionShape {
+    transition {
+        kind == PURE_EXPR_BOOLEAN_CONSTANT -> ExpressionShape::BooleanLiteral,
+        kind == PURE_EXPR_INTEGER_CONSTANT -> ExpressionShape::IntegerLiteral,
+        kind == PURE_EXPR_BOOLEAN_NOT || kind == PURE_EXPR_INTEGER_BITWISE_NOT || kind == PURE_EXPR_INTEGER_WIDEN || kind == PURE_EXPR_SCALAR_REPRESENTATION_VIEW ->
+            ExpressionShape::Unary,
+        kind == PURE_EXPR_INTEGER_BIT_OP -> ExpressionShape::TaggedUnary,
+        kind == PURE_EXPR_BOOLEAN_EQUAL || kind == PURE_EXPR_INTEGER_EQUAL || kind == PURE_EXPR_INTEGER_BITWISE_AND || kind == PURE_EXPR_INTEGER_BITWISE_OR || kind == PURE_EXPR_INTEGER_BITWISE_XOR || kind == PURE_EXPR_WRAPPING_INTEGER_ADD || kind == PURE_EXPR_WRAPPING_INTEGER_MULTIPLY || kind == PURE_EXPR_SATURATING_INTEGER_ADD || kind == PURE_EXPR_SATURATING_INTEGER_MULTIPLY ->
+            ExpressionShape::Commutative,
+        kind == PURE_EXPR_INTEGER_LESS_THAN || kind == PURE_EXPR_INTEGER_LESS_OR_EQUAL || kind == PURE_EXPR_WRAPPING_INTEGER_SUBTRACT || kind == PURE_EXPR_WRAPPING_INTEGER_SHIFT_LEFT || kind == PURE_EXPR_WRAPPING_INTEGER_SHIFT_RIGHT || kind == PURE_EXPR_SATURATING_INTEGER_SUBTRACT ->
+            ExpressionShape::Ordered,
+        _ -> ExpressionShape::Unsupported
+    }
+}
+
 public machine is_known_pure_expr_kind(
     expr_kind: u8
 ) -> bool8 {
-    transition {
-        expr_kind == PURE_EXPR_BOOLEAN_CONSTANT -> true,
-        expr_kind == PURE_EXPR_INTEGER_CONSTANT -> true,
-        expr_kind == PURE_EXPR_BOOLEAN_NOT -> true,
-        expr_kind == PURE_EXPR_BOOLEAN_EQUAL -> true,
-        expr_kind == PURE_EXPR_INTEGER_EQUAL -> true,
-        expr_kind == PURE_EXPR_INTEGER_LESS_THAN -> true,
-        expr_kind == PURE_EXPR_INTEGER_LESS_OR_EQUAL -> true,
-        expr_kind == PURE_EXPR_INTEGER_BITWISE_NOT -> true,
-        expr_kind == PURE_EXPR_INTEGER_BIT_OP -> true,
-        expr_kind == PURE_EXPR_INTEGER_BITWISE_AND -> true,
-        expr_kind == PURE_EXPR_INTEGER_BITWISE_OR -> true,
-        expr_kind == PURE_EXPR_INTEGER_BITWISE_XOR -> true,
-        expr_kind == PURE_EXPR_INTEGER_WIDEN -> true,
-        expr_kind == PURE_EXPR_SCALAR_REPRESENTATION_VIEW -> true,
-        expr_kind == PURE_EXPR_WRAPPING_INTEGER_ADD -> true,
-        expr_kind == PURE_EXPR_WRAPPING_INTEGER_SUBTRACT -> true,
-        expr_kind == PURE_EXPR_WRAPPING_INTEGER_MULTIPLY -> true,
-        expr_kind == PURE_EXPR_WRAPPING_INTEGER_SHIFT_LEFT -> true,
-        expr_kind == PURE_EXPR_WRAPPING_INTEGER_SHIFT_RIGHT -> true,
-        expr_kind == PURE_EXPR_SATURATING_INTEGER_ADD -> true,
-        expr_kind == PURE_EXPR_SATURATING_INTEGER_SUBTRACT -> true,
-        expr_kind == PURE_EXPR_SATURATING_INTEGER_MULTIPLY -> true,
-        _ -> false
-    }
+    !(expression_shape(expr_kind) in ExpressionShape::Unsupported)
 }
 
 public machine collect_pure_operand_substitutions(
@@ -842,25 +864,14 @@ public machine replaced_values_completely_unused(
             true -> true,
             false -> {
                 let row: ObligationRefRow = obligations[cursor];
-                let folded_ok: bool8 = match {
-                    row.site_kind == OBLIGATION_SITE_AFTER_OPERATION -> !contains_u32(folded_operations, folded_count, row.operation_id, 0u64),
-                    row.site_kind == OBLIGATION_SITE_OPERATION_SAFETY -> !contains_u32(folded_operations, folded_count, row.operation_id, 0u64),
-                    row.site_kind == OBLIGATION_SITE_ASSEMBLY_CONTRACT -> !contains_u32(folded_operations, folded_count, row.operation_id, 0u64),
-                    row.site_kind == OBLIGATION_SITE_CRASH_COVERAGE -> !contains_u32(folded_operations, folded_count, row.operation_id, 0u64),
-                    row.site_kind == OBLIGATION_SITE_DATA_DOMAIN -> !contains_u32(folded_operations, folded_count, row.operation_id, 0u64),
-                    row.site_kind == OBLIGATION_SITE_CALL_REQUIREMENT -> true,
-                    row.site_kind == OBLIGATION_SITE_EXECUTABLE_MEMBERSHIP -> true,
-                    row.site_kind == OBLIGATION_SITE_OTHER -> true,
-                    _ -> false
+                let referenced: bool8 = match proof_site(row.site_kind) {
+                    ProofSite::Operation -> contains_u32(folded_operations, folded_count, row.operation_id, 0u64),
+                    ProofSite::Membership -> contains_u32(replaced_values, replaced_count, row.scalar_value, 0u64),
+                    ProofSite::CallRequirement -> false,
+                    ProofSite::Other -> false,
+                    ProofSite::Unknown -> true
                 };
-                let bad_folded: bool8 = !folded_ok;
-                let bad_scalar: bool8 = row.site_kind == OBLIGATION_SITE_EXECUTABLE_MEMBERSHIP && contains_u32(
-                    replaced_values,
-                    replaced_count,
-                    row.scalar_value,
-                    0u64
-                );
-                match bad_folded || bad_scalar {
+                match referenced {
                     true -> false,
                     false -> no_obligation_refs(obligations, replaced_values, replaced_count, folded_operations, folded_count, cursor + 1u64)
                 }
@@ -1053,45 +1064,6 @@ data EqCopyChoice [copy] {
     old_value: u32;
     new_value: u32;
     next_depth: u64;
-}
-
-const PURE_EXPR_ARITY_INVALID: u8 = 255u8;
-const PURE_EXPR_ARITY_BOOL_CONST: u8 = 1u8;
-const PURE_EXPR_ARITY_INT_CONST: u8 = 2u8;
-const PURE_EXPR_ARITY_UNARY: u8 = 3u8;
-const PURE_EXPR_ARITY_UNARY_SUB_OP: u8 = 4u8;
-const PURE_EXPR_ARITY_COMMUTATIVE_BINARY: u8 = 5u8;
-const PURE_EXPR_ARITY_ORDERED_BINARY: u8 = 6u8;
-
-// Exhaustive classification of all 22 `PureExprKey` variants (zero fail-open wildcards).
-machine pure_expr_arity_kind(
-    expr_kind: u8
-) -> u8 {
-    transition {
-        expr_kind == PURE_EXPR_BOOLEAN_CONSTANT -> PURE_EXPR_ARITY_BOOL_CONST,
-        expr_kind == PURE_EXPR_INTEGER_CONSTANT -> PURE_EXPR_ARITY_INT_CONST,
-        expr_kind == PURE_EXPR_BOOLEAN_NOT -> PURE_EXPR_ARITY_UNARY,
-        expr_kind == PURE_EXPR_INTEGER_BITWISE_NOT -> PURE_EXPR_ARITY_UNARY,
-        expr_kind == PURE_EXPR_INTEGER_WIDEN -> PURE_EXPR_ARITY_UNARY,
-        expr_kind == PURE_EXPR_SCALAR_REPRESENTATION_VIEW -> PURE_EXPR_ARITY_UNARY,
-        expr_kind == PURE_EXPR_INTEGER_BIT_OP -> PURE_EXPR_ARITY_UNARY_SUB_OP,
-        expr_kind == PURE_EXPR_BOOLEAN_EQUAL -> PURE_EXPR_ARITY_COMMUTATIVE_BINARY,
-        expr_kind == PURE_EXPR_INTEGER_EQUAL -> PURE_EXPR_ARITY_COMMUTATIVE_BINARY,
-        expr_kind == PURE_EXPR_INTEGER_BITWISE_AND -> PURE_EXPR_ARITY_COMMUTATIVE_BINARY,
-        expr_kind == PURE_EXPR_INTEGER_BITWISE_OR -> PURE_EXPR_ARITY_COMMUTATIVE_BINARY,
-        expr_kind == PURE_EXPR_INTEGER_BITWISE_XOR -> PURE_EXPR_ARITY_COMMUTATIVE_BINARY,
-        expr_kind == PURE_EXPR_WRAPPING_INTEGER_ADD -> PURE_EXPR_ARITY_COMMUTATIVE_BINARY,
-        expr_kind == PURE_EXPR_WRAPPING_INTEGER_MULTIPLY -> PURE_EXPR_ARITY_COMMUTATIVE_BINARY,
-        expr_kind == PURE_EXPR_SATURATING_INTEGER_ADD -> PURE_EXPR_ARITY_COMMUTATIVE_BINARY,
-        expr_kind == PURE_EXPR_SATURATING_INTEGER_MULTIPLY -> PURE_EXPR_ARITY_COMMUTATIVE_BINARY,
-        expr_kind == PURE_EXPR_INTEGER_LESS_THAN -> PURE_EXPR_ARITY_ORDERED_BINARY,
-        expr_kind == PURE_EXPR_INTEGER_LESS_OR_EQUAL -> PURE_EXPR_ARITY_ORDERED_BINARY,
-        expr_kind == PURE_EXPR_WRAPPING_INTEGER_SUBTRACT -> PURE_EXPR_ARITY_ORDERED_BINARY,
-        expr_kind == PURE_EXPR_WRAPPING_INTEGER_SHIFT_LEFT -> PURE_EXPR_ARITY_ORDERED_BINARY,
-        expr_kind == PURE_EXPR_WRAPPING_INTEGER_SHIFT_RIGHT -> PURE_EXPR_ARITY_ORDERED_BINARY,
-        expr_kind == PURE_EXPR_SATURATING_INTEGER_SUBTRACT -> PURE_EXPR_ARITY_ORDERED_BINARY,
-        _ -> PURE_EXPR_ARITY_INVALID
-    }
 }
 
 data CopyIdentityCandidate [copy] {
@@ -1352,21 +1324,23 @@ public machine values_provably_equal(
                             false -> {
                                 let old_row: ScalarValueRow = values[old_slot];
                                 let new_row: ScalarValueRow = values[new_slot];
+                                let old_shape: ExpressionShape = expression_shape(old_row.pure_expr_kind);
                                 match {
                                     !scalar_types_identical(old_row, new_row) ->
                                         backtrack(values, boolean_unwraps, tasks, comm_choices, comm_top, copy_choices, copy_top, fuel - 1u64),
                                     boolean_unwrap_chain(boolean_unwraps, old_id, new_id) == CHAIN_SAME_POLARITY ->
                                         run_eq(values, boolean_unwraps, tasks, base_top, comm_choices, comm_top, copy_choices, copy_top, fuel - 1u64),
-                                    old_row.def_is_param || !is_known_pure_expr_kind(old_row.pure_expr_kind) ->
+                                    old_row.def_is_param || old_shape in ExpressionShape::Unsupported ->
                                         backtrack(values, boolean_unwraps, tasks, comm_choices, comm_top, copy_choices, copy_top, fuel - 1u64),
                                     _ -> {
                                         let next_depth: u64 = current.depth - 1u64;
                                         let copy_cand: CopyIdentityCandidate = copy_identity_sources(values, old_row);
-                                        let arity: u8 = match !new_row.def_is_param && old_row.pure_expr_kind == new_row.pure_expr_kind {
-                                            true -> pure_expr_arity_kind(old_row.pure_expr_kind),
-                                            false -> PURE_EXPR_ARITY_INVALID
+                                        let same_kind: bool8 = !new_row.def_is_param && old_row.pure_expr_kind == new_row.pure_expr_kind;
+                                        let pair_shape: ExpressionShape = match same_kind {
+                                            true -> old_shape,
+                                            false -> ExpressionShape::Unsupported
                                         };
-                                        let next_copy_top: u64 = match arity != PURE_EXPR_ARITY_INVALID && copy_cand.has_first && copy_top < copy_choices.length {
+                                        let next_copy_top: u64 = match same_kind && copy_cand.has_first && copy_top < copy_choices.length {
                                             true -> {
                                                 copy_choices[copy_top] = EqCopyChoice {
                                                     saved_top: base_top,
@@ -1379,8 +1353,10 @@ public machine values_provably_equal(
                                             false -> copy_top
                                         };
                                         match {
-                                            arity == PURE_EXPR_ARITY_BOOL_CONST ->
-                                                match old_row.bool_literal == new_row.bool_literal {
+                                            pair_shape in ExpressionShape::BooleanLiteral || pair_shape in ExpressionShape::IntegerLiteral ->
+                                                match (old_shape in ExpressionShape::BooleanLiteral && old_row.bool_literal == new_row.bool_literal)
+                                                        || (old_shape in ExpressionShape::IntegerLiteral && old_row.int_literal_negative == new_row.int_literal_negative
+                                                        && old_row.int_literal_bits == new_row.int_literal_bits) {
                                                     true ->
                                                         run_eq(
                                                             values,
@@ -1405,33 +1381,7 @@ public machine values_provably_equal(
                                                             fuel - 1u64
                                                         )
                                                 },
-                                            arity == PURE_EXPR_ARITY_INT_CONST ->
-                                                match old_row.int_literal_negative == new_row.int_literal_negative && old_row.int_literal_bits == new_row.int_literal_bits {
-                                                    true ->
-                                                        run_eq(
-                                                            values,
-                                                            boolean_unwraps,
-                                                            tasks,
-                                                            base_top,
-                                                            comm_choices,
-                                                            comm_top,
-                                                            copy_choices,
-                                                            next_copy_top,
-                                                            fuel - 1u64
-                                                        ),
-                                                    false ->
-                                                        backtrack(
-                                                            values,
-                                                            boolean_unwraps,
-                                                            tasks,
-                                                            comm_choices,
-                                                            comm_top,
-                                                            copy_choices,
-                                                            next_copy_top,
-                                                            fuel - 1u64
-                                                        )
-                                                },
-                                            arity == PURE_EXPR_ARITY_UNARY && base_top < tasks.length -> {
+                                            (pair_shape in ExpressionShape::Unary || (pair_shape in ExpressionShape::TaggedUnary && old_row.sub_op_tag == new_row.sub_op_tag)) && base_top < tasks.length -> {
                                                 tasks[base_top] = EqPairTask {
                                                     old_value: old_row.operand_left,
                                                     new_value: new_row.operand_left,
@@ -1449,25 +1399,7 @@ public machine values_provably_equal(
                                                     fuel - 1u64
                                                 )
                                             },
-                                            arity == PURE_EXPR_ARITY_UNARY_SUB_OP && old_row.sub_op_tag == new_row.sub_op_tag && base_top < tasks.length -> {
-                                                tasks[base_top] = EqPairTask {
-                                                    old_value: old_row.operand_left,
-                                                    new_value: new_row.operand_left,
-                                                    depth: next_depth
-                                                };
-                                                run_eq(
-                                                    values,
-                                                    boolean_unwraps,
-                                                    tasks,
-                                                    base_top + 1u64,
-                                                    comm_choices,
-                                                    comm_top,
-                                                    copy_choices,
-                                                    next_copy_top,
-                                                    fuel - 1u64
-                                                )
-                                            },
-                                            arity == PURE_EXPR_ARITY_COMMUTATIVE_BINARY && base_top < tasks.length && base_top + 1u64 < tasks.length && comm_top < comm_choices.length -> {
+                                            pair_shape in ExpressionShape::Commutative && base_top < tasks.length && base_top + 1u64 < tasks.length && comm_top < comm_choices.length -> {
                                                 comm_choices[comm_top] = EqCommutativeChoice {
                                                     saved_top: base_top,
                                                     old_left: old_row.operand_left,
@@ -1498,7 +1430,7 @@ public machine values_provably_equal(
                                                     fuel - 1u64
                                                 )
                                             },
-                                            arity == PURE_EXPR_ARITY_ORDERED_BINARY && base_top < tasks.length && base_top + 1u64 < tasks.length -> {
+                                            pair_shape in ExpressionShape::Ordered && base_top < tasks.length && base_top + 1u64 < tasks.length -> {
                                                 tasks[base_top] = EqPairTask {
                                                     old_value: old_row.operand_left,
                                                     new_value: new_row.operand_left,
