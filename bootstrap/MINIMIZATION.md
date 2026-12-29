@@ -56,12 +56,16 @@ inputs, hosts and results in the [tested routes](../wiki/development/bootstrap/R
 
 Use **bootstrap compiler** for the compiler that first builds the Omega compiler,
 and **Omega compiler** for the product. Historical C/D labels and artifact paths
-may remain in old records; they are not the public names. A bootstrap compiler
-need not implement every Omega facility or duplicate the product compiler's
-static proof checkers. Supported runtime facilities preserve their specified
-execution semantics; unsupported runtime constructs fail explicitly. File/hash
-allowlists, source-specific recognizers and manufactured output do not count as
-compilation.
+may remain in old records; they are not the public names. Under the ratified
+3-pass Lean Pass-1 fixed-point contract ([CONTRACT.md](CONTRACT.md)), neither
+`Omega-in-Epsilon` (Pass 0) nor the disposable Pass-1 `alpha_main.omg` driver
+needs to run `PSIART` wire codecs, the full Psi interpreter, Stage 06 proof
+search, PCC, or `{hardware}/**` SIMD `asm`; full static verification and
+self-reproduction (`pass-2 == pass-3`) happen at native speed in Pass 2 and
+Pass 3 on unmodified `source/application/build.omg`. Supported runtime
+facilities preserve their specified execution semantics; unsupported runtime
+constructs fail explicitly. File/hash allowlists, source-specific recognizers
+and manufactured output do not count as compilation.
 
 ## Retention test
 
