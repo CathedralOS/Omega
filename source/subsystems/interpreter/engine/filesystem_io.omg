@@ -1,12 +1,143 @@
 // Filesystem operands live in the interpreter's existing boundary scratch.
 // The host selects exactly one filesystem for the lifetime of a guest.
+// Also provides cross-OS Darwin (`libSystem.B.dylib`) and Windows
+// (`kernel32.dll` / `ntdll.dll`) private filesystem execution with strict
+// UTF-16LE decoding, path confinement, Darwin stat/dirent/errno parity, and
+// Win32 error-code mapping.
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use {interpreter_host_filesystem}/private_filesystem.omg;
+use {interpreter_host_filesystem}/posix/private_posix.omg;
+use {interpreter_host_filesystem}/windows/windows_contracts.omg as win_contracts;
 use boundaries.omg as bounds;
 use engine.omg;
+use engine/descriptor_io.omg;
 use memory/storage.omg;
 use instructions/values.omg as scalar_values;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
+
+public const FS_PLATFORM_LINUX: u8 = 0u8;
+public const FS_PLATFORM_DARWIN: u8 = 1u8;
+public const FS_PLATFORM_WINDOWS: u8 = 2u8;
+
+const PLATFORM_MARKER_DARWIN_ID: u64 = 18446744073709551614u64;
+const PLATFORM_MARKER_WINDOWS_ID: u64 = 18446744073709551615u64;
+// Disjoint from HOST_ADAPTER_KIND_NONE (0), HOST_ADAPTER_KIND_NUMERIC (240),
+// and HOST_ADAPTER_KIND_C_NUMERIC (241) in memory/storage.omg.
+const PLATFORM_MARKER_DARWIN_KIND: u8 = 242u8;
+const PLATFORM_MARKER_WINDOWS_KIND: u8 = 243u8;
+
+// Win32 error codes mapped from private filesystem Linux errnos.
+public const WIN32_ERROR_SUCCESS: u32 = 0u32;
+public const WIN32_ERROR_FILE_NOT_FOUND: u32 = 2u32;
+public const WIN32_ERROR_PATH_NOT_FOUND: u32 = 3u32;
+public const WIN32_ERROR_TOO_MANY_OPEN_FILES: u32 = 4u32;
+public const WIN32_ERROR_ACCESS_DENIED: u32 = 5u32;
+public const WIN32_ERROR_INVALID_HANDLE: u32 = 6u32;
+public const WIN32_ERROR_NO_MORE_FILES: u32 = 18u32;
+public const WIN32_ERROR_GEN_FAILURE: u32 = 31u32;
+public const WIN32_ERROR_SHARING_VIOLATION: u32 = 32u32;
+public const WIN32_ERROR_FILE_EXISTS: u32 = 80u32;
+public const WIN32_ERROR_INVALID_PARAMETER: u32 = 87u32;
+public const WIN32_ERROR_DISK_FULL: u32 = 112u32;
+public const WIN32_ERROR_INVALID_NAME: u32 = 123u32;
+public const WIN32_ERROR_DIR_NOT_EMPTY: u32 = 145u32;
+public const WIN32_ERROR_ALREADY_EXISTS: u32 = 183u32;
+public const WIN32_ERROR_FILENAME_EXCED_RANGE: u32 = 206u32;
+public const WIN32_ERROR_DIRECTORY: u32 = 267u32;
+public const WIN32_ERROR_CANT_RESOLVE_FILENAME: u32 = 1921u32;
+
+// Win32 file attributes and creation dispositions.
+const WIN_FILE_ATTRIBUTE_READONLY: u32 = 1u32;
+const WIN_FILE_ATTRIBUTE_DIRECTORY: u32 = 16u32;
+const WIN_FILE_ATTRIBUTE_NORMAL: u32 = 128u32;
+const WIN_INVALID_FILE_ATTRIBUTES: u32 = 4294967295u32;
+
+const WIN_GENERIC_READ: u64 = 2147483648u64;
+const WIN_GENERIC_WRITE: u64 = 1073741824u64;
+const WIN_GENERIC_ALL: u64 = 268435456u64;
+const WIN_FILE_READ_DATA: u64 = 1u64;
+const WIN_FILE_WRITE_DATA: u64 = 2u64;
+const WIN_FILE_APPEND_DATA: u64 = 4u64;
+
+const WIN_CREATE_NEW: u64 = 1u64;
+const WIN_TRUNCATE_EXISTING: u64 = 5u64;
+
+const WIN_MOVEFILE_REPLACE_EXISTING: u64 = 1u64;
+
+public machine set_platform(
+    vm: @mutable |storage|::InterpreterState,
+    platform: u8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let has_darwin: bool8 = |storage|::find_host_boundary_slot(vm, PLATFORM_MARKER_DARWIN_ID).found;
+    let has_windows: bool8 = |storage|::find_host_boundary_slot(vm, PLATFORM_MARKER_WINDOWS_ID).found;
+    let outcome: bool8 = match platform {
+        1u8 ->
+            match {
+                has_windows -> false,
+                has_darwin -> true,
+                _ -> |storage|::install_host_boundary_slot(vm, PLATFORM_MARKER_DARWIN_ID, PLATFORM_MARKER_DARWIN_KIND, false)
+            },
+        2u8 ->
+            match {
+                has_darwin -> false,
+                has_windows -> true,
+                _ -> |storage|::install_host_boundary_slot(vm, PLATFORM_MARKER_WINDOWS_ID, PLATFORM_MARKER_WINDOWS_KIND, false)
+            },
+        0u8 -> !has_darwin && !has_windows,
+        _ -> false
+    };
+    outcome
+}
+
+public machine get_platform(
+    vm: @|storage|::InterpreterState
+) -> u8
+    reaches none
+{
+    let has_windows: bool8 = |storage|::find_host_boundary_slot(vm, PLATFORM_MARKER_WINDOWS_ID).found;
+    let has_darwin: bool8 = |storage|::find_host_boundary_slot(vm, PLATFORM_MARKER_DARWIN_ID).found;
+    transition {
+        has_windows -> FS_PLATFORM_WINDOWS,
+        has_darwin -> FS_PLATFORM_DARWIN,
+        _ -> FS_PLATFORM_LINUX
+    }
+}
+
+public machine get_posix_errno(
+    vm: @|storage|::InterpreterState
+) -> i32
+    reaches none
+{
+    let root: u64 = vm.posix_errno_root;
+    let outcome: i32 = match root == 0u64 {
+        true -> 0i32,
+        false -> {
+            let found: |storage|::ScalarLookupResult = |storage|::cell_get(vm, root, |storage|::empty_path());
+            match found.found && found.val.tag == |scalar_values|::VAL_INT && found.val.lo <= 2147483647u64 {
+                true -> found.val.lo as i32,
+                false -> 0i32
+            }
+        }
+    };
+    outcome
+}
+
+machine scalar_at(
+    interpreter: @|storage|::InterpreterState,
+    index: u64
+) -> |scalar_values|::ScalarVal
+    reaches none
+{
+    let items: @[|scalar_values|::ScalarVal] = |storage|::opt_as_slice::<|scalar_values|::ScalarVal>(@interpreter.tmp_scalars);
+    transition index < items.length {
+        true -> items[index],
+        false -> |scalar_values|::u64_val(0u64)
+    }
+}
 
 machine scalar_lo(
     interpreter: @|storage|::InterpreterState,
@@ -156,6 +287,39 @@ public machine store_fs_result(
     outcome
 }
 
+machine store_fs_u32_result(
+    vm: @mutable |storage|::InterpreterState,
+    has_sres: bool8,
+    sres_id: u64,
+    sres_ty: |places|::ScalarTypeWire,
+    value: u32
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |engine|::OpOutcome = match !has_sres {
+        true -> |engine|::cont_op(),
+        false -> {
+            let encoded: |scalar_values|::ScalarVal = |scalar_values|::ScalarVal {
+                tag: |scalar_values|::VAL_INT,
+                sign: |places|::INT_WIRE_UNSIGNED,
+                width_bits: 32u16,
+                lo: value as u64,
+                hi: 0u64,
+                qualifications: 0u64
+            };
+            match sres_ty.tag == |places|::SCALAR_INTEGER && sres_ty.sub_tag == |places|::INT_WIRE_UNSIGNED && sres_ty.width_bits == 32u16 && |storage|::frame_set_scalar(
+                    vm,
+                    sres_id,
+                    encoded
+                ) {
+                true -> |engine|::cont_op(),
+                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 110u8 })
+            }
+        }
+    };
+    outcome
+}
+
 // The host never receives a native handle from a guest. Writes use
 // out_buf. Reads fill the same scratch and commit only the
 // returned prefix into the borrowed destination.
@@ -187,13 +351,21 @@ public machine begin(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    vm.posix_errno_root = 0;
-    let outcome: bool8 = match vm.filesystem in |storage|::FilesystemMode::Mapped {
-        false -> true,
+    let outcome: bool8 = match vm.filesystem in |storage|::FilesystemMode::Disabled {
         true -> {
-            let root: u64 = |storage|::fresh_root_id(vm);
-            vm.posix_errno_root = root;
-            set_errno(vm, 0)
+            vm.posix_errno_root = 0u64;
+            true
+        },
+        false -> {
+            let root: u64 = match vm.posix_errno_root != 0u64 {
+                true -> vm.posix_errno_root,
+                false -> {
+                    let fresh: u64 = |storage|::fresh_root_id(vm);
+                    vm.posix_errno_root = fresh;
+                    fresh
+                }
+            };
+            root != 0u64 && set_errno(vm, 0u64)
         }
     };
     outcome
@@ -211,6 +383,23 @@ machine set_errno(
     root != 0 && code <= 2147483647 && |storage|::cell_set(interpreter, root, |storage|::empty_path(), value)
 }
 
+machine set_errno_ensured(
+    interpreter: @mutable |storage|::InterpreterState,
+    code: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ready: bool8 = match interpreter.posix_errno_root != 0u64 {
+        true -> true,
+        false -> {
+            let fresh: u64 = |storage|::fresh_root_id(interpreter);
+            interpreter.posix_errno_root = fresh;
+            fresh != 0u64
+        }
+    };
+    ready && set_errno(interpreter, code)
+}
+
 public machine borrow_errno(
     vm: @mutable |storage|::InterpreterState,
     id: u64,
@@ -223,7 +412,7 @@ public machine borrow_errno(
     place.access = |tags|::ACCESS_SHARED_BORROW;
     place.type_id = target;
     place.root_id = vm.posix_errno_root;
-    vm.filesystem in |storage|::FilesystemMode::Mapped && target != 0 && place.root_id != 0 && |storage|::frame_set_place(vm, id, place)
+    !(vm.filesystem in |storage|::FilesystemMode::Disabled) && target != 0 && place.root_id != 0 && |storage|::frame_set_place(vm, id, place)
 }
 
 // A fixed array carries its extent on the declaration. A byte slice
@@ -503,4 +692,2710 @@ machine commit_bytes(
         }
     };
     outcome
+}
+
+// ============================================================================
+// Cross-OS helpers: path confinement, UTF-16LE decoding, Win32 error mapping,
+// and byte buffer transfer across Arena / Home / ElemView places.
+// ============================================================================
+
+public data DecodedWinPath [copy] {
+    ok: bool8;
+    length: u64;
+    win32_error: u32;
+}
+
+public machine linux_errno_to_win32(
+    linux_errno: i64
+) -> u32
+    reaches none
+{
+    let positive: i64 = match linux_errno < 0i64 {
+        true ->
+            match linux_errno == -9223372036854775808i64 {
+                true -> |private_filesystem|::EINVAL,
+                false -> 0i64 - linux_errno
+            },
+        false -> linux_errno
+    };
+    transition positive {
+        0i64 -> WIN32_ERROR_SUCCESS,
+        1i64 -> WIN32_ERROR_ACCESS_DENIED,
+        2i64 -> WIN32_ERROR_FILE_NOT_FOUND,
+        9i64 -> WIN32_ERROR_INVALID_HANDLE,
+        11i64 -> WIN32_ERROR_SHARING_VIOLATION,
+        13i64 -> WIN32_ERROR_ACCESS_DENIED,
+        16i64 -> WIN32_ERROR_SHARING_VIOLATION,
+        17i64 -> WIN32_ERROR_ALREADY_EXISTS,
+        20i64 -> WIN32_ERROR_DIRECTORY,
+        21i64 -> WIN32_ERROR_ACCESS_DENIED,
+        22i64 -> WIN32_ERROR_INVALID_PARAMETER,
+        24i64 -> WIN32_ERROR_TOO_MANY_OPEN_FILES,
+        28i64 -> WIN32_ERROR_DISK_FULL,
+        36i64 -> WIN32_ERROR_FILENAME_EXCED_RANGE,
+        39i64 -> WIN32_ERROR_DIR_NOT_EMPTY,
+        40i64 -> WIN32_ERROR_CANT_RESOLVE_FILENAME,
+        _ -> WIN32_ERROR_GEN_FAILURE
+    }
+}
+
+// Reject any path containing `..` components that escape above root depth.
+public machine path_stays_confined(
+    path: @[u8]
+) -> bool8
+    reaches none
+{
+    scan(path, 0u64, 0u64)
+
+    machine scan(
+        bytes: @[u8],
+        index: u64,
+        depth: u64
+    ) -> bool8
+        requires index <= bytes.length && depth <= index
+        reaches none
+        terminates by bytes.length - index
+    {
+        let outcome: bool8 = match index >= bytes.length {
+            true -> true,
+            false ->
+                match bytes[index] == 47u8 {
+                    true -> scan(bytes, index + 1u64, depth),
+                    false -> {
+                        let next_slash: u64 = find_slash(bytes, index + 1u64);
+                        let seg_len: u64 = next_slash - index;
+                        let is_dot: bool8 = seg_len == 1u64 && bytes[index] == 46u8;
+                        let is_dotdot: bool8 = seg_len == 2u64 && bytes[index] == 46u8 && bytes[index + 1u64] == 46u8;
+                        match {
+                            is_dot -> scan(bytes, next_slash, depth),
+                            is_dotdot && depth == 0u64 -> false,
+                            is_dotdot -> scan(bytes, next_slash, depth - 1u64),
+                            _ -> scan(bytes, next_slash, depth + 1u64)
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine find_slash(
+        bytes: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= bytes.length
+        reaches none
+        terminates by bytes.length - cursor
+        ensures result >= cursor && result <= bytes.length
+    {
+        transition {
+            cursor >= bytes.length || bytes[cursor] == 47u8 -> cursor,
+            _ -> find_slash(bytes, cursor + 1u64)
+        }
+    }
+}
+
+// Strict fail-closed UTF-16LE path decoder and Windows path normalizer:
+// - Rejects odd byte length, unterminated buffers, embedded NUL followed by
+//   non-NUL code units, unpaired high/low UTF-16 surrogates, and control chars.
+// - Rejects UNC (`\\server\...`) and device (`\\.\...`) paths.
+// - Strips optional `\\?\` prefix and optional `<drive>:\` prefix, converts
+//   `\` to `/`, prepends `/`, and refuses `..` traversal escaping root.
+public machine decode_windows_utf16le_path(
+    raw_bytes: @[u8],
+    out_utf8: @mutable [u8]
+) -> DecodedWinPath
+    reaches none
+    ensures result.length <= out_utf8.length
+{
+    let invalid_name: DecodedWinPath = DecodedWinPath {
+        ok: false,
+        length: 0u64,
+        win32_error: WIN32_ERROR_INVALID_NAME
+    };
+    let access_denied: DecodedWinPath = DecodedWinPath {
+        ok: false,
+        length: 0u64,
+        win32_error: WIN32_ERROR_ACCESS_DENIED
+    };
+    let outcome: DecodedWinPath = match {
+        raw_bytes.length < 2u64 || (raw_bytes.length & 1u64) != 0u64 -> invalid_name,
+        _ -> {
+            let nul_byte_off: u64 = find_first_nul_byte_off(raw_bytes, raw_bytes.length, 0u64);
+            match {
+                nul_byte_off >= raw_bytes.length -> invalid_name, // missing NUL terminator
+                raw_bytes.length - nul_byte_off < 2u64 -> invalid_name,
+                !rest_are_nul_bytes(raw_bytes, raw_bytes.length, nul_byte_off + 2u64) -> invalid_name, // embedded NUL
+                nul_byte_off < 2u64 -> invalid_name,
+                _ -> decode_bytes_prefixed(raw_bytes, nul_byte_off, out_utf8, invalid_name, access_denied)
+            }
+        }
+    };
+    outcome
+
+    machine read_u16_le_at(
+        bytes: @[u8],
+        byte_offset: u64
+    ) -> u16
+        requires bytes.length >= 2u64 && byte_offset <= bytes.length - 2u64
+        reaches none
+    {
+        (bytes[byte_offset] as u16) | ((bytes[byte_offset + 1u64] as u16) << 8u16)
+    }
+
+    machine find_first_nul_byte_off(
+        bytes: @[u8],
+        byte_len: u64,
+        cursor: u64
+    ) -> u64
+        requires byte_len <= bytes.length && cursor <= byte_len
+        reaches none
+        terminates by byte_len - cursor
+        ensures result <= byte_len
+    {
+        let outcome: u64 = match byte_len - cursor < 2u64 || bytes.length < 2u64 || cursor > bytes.length - 2u64 {
+            true -> byte_len,
+            false ->
+                match read_u16_le_at(bytes, cursor) == 0u16 {
+                    true -> cursor,
+                    false -> find_first_nul_byte_off(bytes, byte_len, cursor + 2u64)
+                }
+        };
+        outcome
+    }
+
+    machine rest_are_nul_bytes(
+        bytes: @[u8],
+        byte_len: u64,
+        cursor: u64
+    ) -> bool8
+        requires byte_len <= bytes.length && cursor <= byte_len
+        reaches none
+        terminates by byte_len - cursor
+    {
+        let outcome: bool8 = match byte_len - cursor < 2u64 || bytes.length < 2u64 || cursor > bytes.length - 2u64 {
+            true -> true,
+            false ->
+                match read_u16_le_at(bytes, cursor) == 0u16 {
+                    true -> rest_are_nul_bytes(bytes, byte_len, cursor + 2u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+
+    machine is_ascii_letter(
+        unit: u16
+    ) -> bool8
+        reaches none
+    {
+        (unit >= 65u16 && unit <= 90u16) || (unit >= 97u16 && unit <= 122u16)
+    }
+
+    machine is_sep(
+        unit: u16
+    ) -> bool8
+        reaches none
+    {
+        unit == 92u16 || unit == 47u16
+    }
+
+    machine decode_bytes_prefixed(
+        bytes: @[u8],
+        byte_len: u64,
+        out_buf: @mutable [u8],
+        invalid_name: DecodedWinPath,
+        access_denied: DecodedWinPath
+    ) -> DecodedWinPath
+        requires byte_len <= bytes.length && byte_len >= 2u64 && invalid_name.length == 0u64 && access_denied.length == 0u64
+        reaches none
+        ensures result.length <= out_buf.length
+    {
+        let u0: u16 = read_u16_le_at(bytes, 0u64);
+        let is_double_sep: bool8 = byte_len >= 4u64 && is_sep(u0) && is_sep(read_u16_le_at(bytes, 2u64));
+        let is_extended: bool8 = byte_len >= 8u64 && is_double_sep && read_u16_le_at(bytes, 4u64) == 63u16 && is_sep(read_u16_le_at(bytes, 6u64));
+        let is_unc_or_device: bool8 = is_double_sep && !is_extended;
+        let start_after_ext: u64 = match is_extended && byte_len >= 8u64 {
+            true -> 8u64,
+            false -> 0u64
+        };
+        let outcome: DecodedWinPath = match is_unc_or_device {
+            true -> access_denied,
+            false -> {
+                let has_drive: bool8 = byte_len - start_after_ext >= 4u64 && is_ascii_letter(read_u16_le_at(bytes, start_after_ext)) && read_u16_le_at(
+                    bytes,
+                    start_after_ext + 2u64
+                ) == 58u16;
+                let drive_relative_bad: bool8 = has_drive && byte_len - start_after_ext >= 6u64 && !is_sep(read_u16_le_at(bytes, start_after_ext + 4u64));
+                let body_start: u64 = match has_drive && byte_len - start_after_ext >= 4u64 {
+                    true -> start_after_ext + 4u64,
+                    false -> start_after_ext
+                };
+                match {
+                    drive_relative_bad -> invalid_name,
+                    out_buf.length == 0u64 -> DecodedWinPath {
+                            ok: false,
+                            length: 0u64,
+                            win32_error: WIN32_ERROR_FILENAME_EXCED_RANGE
+                        },
+                    _ -> {
+                        let needs_leading_slash: bool8 = byte_len - body_start < 2u64 || !is_sep(read_u16_le_at(bytes, body_start));
+                        let initial_pos: u64 = match needs_leading_slash {
+                            true -> {
+                                out_buf[0u64] = 47u8;
+                                1u64
+                            },
+                            false -> 0u64
+                        };
+                        let encoded: DecodedWinPath = encode_utf16_loop(bytes, byte_len, body_start, out_buf, initial_pos);
+                        match !encoded.ok {
+                            true -> encoded,
+                            false ->
+                                match encoded.length <= out_buf.length && path_stays_confined(@out_buf[..encoded.length]) {
+                                    true -> encoded,
+                                    false -> access_denied
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine encode_utf16_loop(
+        bytes: @[u8],
+        byte_len: u64,
+        cursor: u64,
+        out_buf: @mutable [u8],
+        out_pos: u64
+    ) -> DecodedWinPath
+        requires byte_len <= bytes.length && cursor <= byte_len && out_pos <= out_buf.length
+        reaches none
+        terminates by byte_len - cursor
+        ensures result.length <= out_buf.length
+    {
+        let invalid_name: DecodedWinPath = DecodedWinPath {
+            ok: false,
+            length: 0u64,
+            win32_error: WIN32_ERROR_INVALID_NAME
+        };
+        let too_long: DecodedWinPath = DecodedWinPath {
+            ok: false,
+            length: 0u64,
+            win32_error: WIN32_ERROR_FILENAME_EXCED_RANGE
+        };
+        let outcome: DecodedWinPath = match byte_len - cursor < 2u64 || bytes.length < 2u64 || cursor > bytes.length - 2u64 {
+            true -> DecodedWinPath { ok: true, length: out_pos, win32_error: WIN32_ERROR_SUCCESS },
+            false -> {
+                let unit: u16 = read_u16_le_at(bytes, cursor);
+                match {
+                    unit < 32u16 -> invalid_name, // control character
+                    unit >= 56320u16 && unit <= 57343u16 -> invalid_name, // lone low surrogate 0xDC00..0xDFFF
+                    unit >= 55296u16 && unit <= 56319u16 -> {
+                        // High surrogate 0xD800..0xDBFF must be paired with low surrogate 0xDC00..0xDFFF
+                        match byte_len - cursor < 4u64 || bytes.length < 4u64 || cursor > bytes.length - 4u64 {
+                            true -> invalid_name,
+                            false -> {
+                                let low: u16 = read_u16_le_at(bytes, cursor + 2u64);
+                                match low < 56320u16 || low > 57343u16 {
+                                    true -> invalid_name,
+                                    false -> {
+                                        let scalar: u32 = 65536u32 + (((unit - 55296u16) as u32) << 10u32) + ((low - 56320u16) as u32);
+                                        match out_buf.length < 4u64 || out_pos > out_buf.length - 4u64 {
+                                            true -> too_long,
+                                            false -> {
+                                                out_buf[out_pos] = (240u32 | ((scalar >> 18u32) & 7u32)) as u8;
+                                                out_buf[out_pos + 1u64] = (128u32 | ((scalar >> 12u32) & 63u32)) as u8;
+                                                out_buf[out_pos + 2u64] = (128u32 | ((scalar >> 6u32) & 63u32)) as u8;
+                                                out_buf[out_pos + 3u64] = (128u32 | (scalar & 63u32)) as u8;
+                                                encode_utf16_loop(bytes, byte_len, cursor + 4u64, out_buf, out_pos + 4u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    unit < 128u16 ->
+                        match out_buf.length < 1u64 || out_pos > out_buf.length - 1u64 {
+                            true -> too_long,
+                            false -> {
+                                let ch: u8 = match unit == 92u16 {
+                                    true -> 47u8, // normalize '\' -> '/'
+                                    false -> unit as u8
+                                };
+                                out_buf[out_pos] = ch;
+                                encode_utf16_loop(bytes, byte_len, cursor + 2u64, out_buf, out_pos + 1u64)
+                            }
+                        },
+                    unit < 2048u16 ->
+                        match out_buf.length < 2u64 || out_pos > out_buf.length - 2u64 {
+                            true -> too_long,
+                            false -> {
+                                out_buf[out_pos] = (192u16 | ((unit >> 6u16) & 31u16)) as u8;
+                                out_buf[out_pos + 1u64] = (128u16 | (unit & 63u16)) as u8;
+                                encode_utf16_loop(bytes, byte_len, cursor + 2u64, out_buf, out_pos + 2u64)
+                            }
+                        },
+                    _ ->
+                        match out_buf.length < 3u64 || out_pos > out_buf.length - 3u64 {
+                            true -> too_long,
+                            false -> {
+                                out_buf[out_pos] = (224u16 | ((unit >> 12u16) & 15u16)) as u8;
+                                out_buf[out_pos + 1u64] = (128u16 | ((unit >> 6u16) & 63u16)) as u8;
+                                out_buf[out_pos + 2u64] = (128u16 | (unit & 63u16)) as u8;
+                                encode_utf16_loop(bytes, byte_len, cursor + 2u64, out_buf, out_pos + 3u64)
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// ============================================================================
+// Shared byte/scalar buffer transfer helpers for PrivateFilesystem execution
+// ============================================================================
+
+machine write_slice_to_place(
+    vm: @mutable |storage|::InterpreterState,
+    destination: |storage|::PlaceBinding,
+    destination_id: u64,
+    bytes: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let writable: bool8 = destination.access != |tags|::ACCESS_SHARED_BORROW && destination.kind != |storage|::PLACE_BYTES_SEMANTIC && destination.kind != |storage|::PLACE_EMPTY;
+    let capacity: u64 = place_capacity(destination);
+    let outcome: bool8 = match {
+        !writable || bytes.length > capacity -> false,
+        bytes.length == 0u64 -> true,
+        destination.kind == |storage|::PLACE_BYTES_ARENA -> {
+            let staged: bool8 = |storage|::opt_ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, bytes.length) && copy_into_out_buf(
+                @mutable vm.out_buf,
+                bytes
+            );
+            match staged {
+                false -> false,
+                true -> {
+                    let written: |storage|::StdinReadResult = |storage|::write_out_buf_to_place(vm, destination, bytes.length);
+                    written.ok && destination_id != 0u64 && |storage|::frame_set_place(vm, destination_id, written.updated_binding)
+                }
+            }
+        },
+        destination.kind == |storage|::PLACE_HOME || destination.kind == |storage|::PLACE_ELEM_VIEW -> write_cells_loop(vm, destination, bytes, 0u64),
+        _ -> false
+    };
+    outcome
+
+    machine copy_into_out_buf(
+        out_buf: @mutable |storage|::OptionalBuffer<u8>,
+        src: @[u8]
+    ) -> bool8
+        reaches none
+    {
+        let outcome: bool8 = match @mutable out_buf.inner {
+            |storage|::OptionalBufferInner::Empty -> src.length == 0u64,
+            |storage|::OptionalBufferInner::Live { buffer } -> {
+                let dst: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffer);
+                src.length <= dst.length && |dynamic_buffer|::copy_bytes_range(src, dst, 0u64, 0u64, src.length)
+            }
+        };
+        outcome
+    }
+
+    machine write_cells_loop(
+        interpreter: @mutable |storage|::InterpreterState,
+        dest: |storage|::PlaceBinding,
+        src: @[u8],
+        index: u64
+    ) -> bool8
+        requires index <= src.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by src.length - index
+    {
+        let outcome: bool8 = match index == src.length {
+            true -> true,
+            false ->
+                match |storage|::write_place_byte_at(interpreter, dest, index, src[index]) {
+                    false -> false,
+                    true -> write_cells_loop(interpreter, dest, src, index + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+machine read_place_to_buf(
+    semantic: @[u8],
+    vm: @mutable |storage|::InterpreterState,
+    place: |storage|::PlaceBinding,
+    out_buf: @mutable [u8]
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let staged: bool8 = |storage|::stage_place_bytes_to_out(semantic, vm, place, false);
+    let len: u64 = vm.out_len;
+    let outcome: u64 = match staged && len <= out_buf.length {
+        false -> 18446744073709551615u64,
+        true -> {
+            let src: @[u8] = |storage|::opt_slice_prefix::<u8>(@vm.out_buf, len);
+            match len <= src.length && |dynamic_buffer|::copy_bytes_range(src, out_buf, 0u64, 0u64, len) {
+                true -> len,
+                false -> 18446744073709551615u64
+            }
+        }
+    };
+    outcome
+}
+
+// Validate a POSIX C-string path slice copied from a guest place:
+// - If NUL is present, all bytes after NUL must also be NUL (rejects embedded NUL
+//   like `/a\0bc` while permitting zero-padded fixed `[u8; 4096]` buffers).
+// - Must stay confined within root (no `..` escape).
+data PosixPathCheck [copy] {
+    ok: bool8;
+    length: u64;
+    linux_errno: i64;
+}
+
+machine negate_errno(
+    code: i64
+) -> i64
+    reaches none
+{
+    transition code >= 0i64 && code <= 4096i64 {
+        true -> 0i64 - code,
+        false -> -22i64
+    }
+}
+
+machine win_handle_fd(
+    handle: i64
+) -> i32
+    reaches none
+{
+    transition handle >= 3i64 && handle <= 2147483647i64 && handle != |descriptor_io|::WIN_HANDLE_STDIN && handle != |descriptor_io|::WIN_HANDLE_STDOUT
+            && handle != |descriptor_io|::WIN_HANDLE_STDERR {
+        true -> handle as i32,
+        false -> -1i32
+    }
+}
+
+machine extract_posix_path(
+    raw: @[u8]
+) -> PosixPathCheck
+    reaches none
+    ensures result.length <= raw.length && result.linux_errno >= 0i64 && result.linux_errno <= 4096i64
+{
+    let nul_index: u64 = find_nul(raw, 0u64);
+    let outcome: PosixPathCheck = match {
+        nul_index < raw.length && !tail_zero(raw, nul_index + 1u64) -> PosixPathCheck {
+                ok: false,
+                length: 0u64,
+                linux_errno: |private_filesystem|::EINVAL
+            },
+        nul_index == 0u64 -> PosixPathCheck {
+                ok: false,
+                length: 0u64,
+                linux_errno: |private_filesystem|::ENOENT
+            },
+        !path_stays_confined(@raw[..nul_index]) -> PosixPathCheck {
+                ok: false,
+                length: 0u64,
+                linux_errno: |private_filesystem|::EACCES
+            },
+        _ -> PosixPathCheck { ok: true, length: nul_index, linux_errno: 0i64 }
+    };
+    outcome
+
+    machine find_nul(
+        bytes: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= bytes.length
+        reaches none
+        terminates by bytes.length - cursor
+        ensures result <= bytes.length
+    {
+        transition {
+            cursor >= bytes.length || bytes[cursor] == 0u8 -> cursor,
+            _ -> find_nul(bytes, cursor + 1u64)
+        }
+    }
+
+    machine tail_zero(
+        bytes: @[u8],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= bytes.length
+        reaches none
+        terminates by bytes.length - cursor
+    {
+        let outcome: bool8 = match cursor >= bytes.length {
+            true -> true,
+            false ->
+                match bytes[cursor] == 0u8 {
+                    true -> tail_zero(bytes, cursor + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+}
+
+machine validate_u32_cell_slot(
+    vm: @|storage|::InterpreterState,
+    slot_place: |storage|::PlaceBinding
+) -> bool8
+    reaches none
+{
+    let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, slot_place.root_id, slot_place.path);
+    slot_place.kind == |storage|::PLACE_HOME && slot_place.root_id != 0u64 && slot_place.access == |tags|::ACCESS_MUTABLE_BORROW && cell.found
+        && cell.val.tag == |scalar_values|::VAL_INT && cell.val.sign == |places|::INT_WIRE_UNSIGNED && cell.val.width_bits == 32u16 && cell.val.qualifications == 0u64
+}
+
+machine write_u32_cell_slot(
+    vm: @mutable |storage|::InterpreterState,
+    slot_place: |storage|::PlaceBinding,
+    value: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let encoded: |scalar_values|::ScalarVal = |scalar_values|::ScalarVal {
+        tag: |scalar_values|::VAL_INT,
+        sign: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 32u16,
+        lo: value as u64,
+        hi: 0u64,
+        qualifications: 0u64
+    };
+    |storage|::cell_set(vm, slot_place.root_id, slot_place.path, encoded)
+}
+
+machine validate_i64_cell_slot(
+    vm: @|storage|::InterpreterState,
+    slot_place: |storage|::PlaceBinding
+) -> bool8
+    reaches none
+{
+    let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, slot_place.root_id, slot_place.path);
+    slot_place.kind == |storage|::PLACE_HOME && slot_place.root_id != 0u64 && slot_place.access == |tags|::ACCESS_MUTABLE_BORROW && cell.found
+        && cell.val.tag == |scalar_values|::VAL_INT && cell.val.sign == |places|::INT_WIRE_SIGNED && cell.val.width_bits == 64u16 && cell.val.qualifications == 0u64
+}
+
+machine write_i64_cell_slot(
+    vm: @mutable |storage|::InterpreterState,
+    slot_place: |storage|::PlaceBinding,
+    value: i64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let encoded: |scalar_values|::ScalarVal = |scalar_values|::i64_val(i64_to_u64_bits(value), value < 0i64);
+    |storage|::cell_set(vm, slot_place.root_id, slot_place.path, encoded)
+}
+
+machine put_u16_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u16
+)
+    requires buf.length >= 2u64 && offset <= buf.length - 2u64
+    reaches none
+{
+    buf[offset] = (value & 255u16) as u8;
+    buf[offset + 1u64] = ((value >> 8u16) & 255u16) as u8;
+}
+
+machine put_u32_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u32
+)
+    requires buf.length >= 4u64 && offset <= buf.length - 4u64
+    reaches none
+{
+    buf[offset] = (value & 255u32) as u8;
+    buf[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+    buf[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+    buf[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
+}
+
+machine put_u64_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u64
+)
+    requires buf.length >= 8u64 && offset <= buf.length - 8u64
+    reaches none
+{
+    put_u32_le(buf, offset, (value & 4294967295u64) as u32);
+    put_u32_le(buf, offset + 4u64, ((value >> 32u64) & 4294967295u64) as u32);
+}
+
+machine get_u32_le(
+    buf: @[u8],
+    offset: u64
+) -> u32
+    requires buf.length >= 4u64 && offset <= buf.length - 4u64
+    reaches none
+{
+    (buf[offset] as u32) | ((buf[offset + 1u64] as u32) << 8u32) | ((buf[offset + 2u64] as u32) << 16u32) | ((buf[offset + 3u64] as u32) << 24u32)
+}
+
+machine get_u64_le(
+    buf: @[u8],
+    offset: u64
+) -> u64
+    requires buf.length >= 8u64 && offset <= buf.length - 8u64
+    reaches none
+{
+    (get_u32_le(buf, offset) as u64) | ((get_u32_le(buf, offset + 4u64) as u64) << 32u64)
+}
+
+// ============================================================================
+// Darwin (`libSystem.B.dylib`) PrivateFilesystem execution engine
+// ============================================================================
+
+machine finish_darwin_status(
+    vm: @mutable |storage|::InterpreterState,
+    pending: |storage|::PendingFilesystem,
+    linux_status: i64
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let translated: |private_posix|::PrivatePosixDarwinResult = |private_posix|::translate_private_darwin_result(linux_status);
+    let errno_ok: bool8 = match translated.updated_errno {
+        true ->
+            match translated.darwin_errno >= 0i64 {
+                true -> set_errno_ensured(vm, translated.darwin_errno as u64),
+                false -> false
+            },
+        false -> true
+    };
+    let outcome: |engine|::OpOutcome = match errno_ok {
+        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 118u8 }),
+        true -> store_fs_result(vm, pending.has_sres, pending.sres_id, pending.sres_ty, translated.returned_status)
+    };
+    outcome
+}
+
+public machine exec_pending_darwin_private_fs(
+    semantic: @[u8],
+    vm: @mutable |storage|::InterpreterState,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let pending: |storage|::PendingFilesystem = vm.pending_file;
+    vm.pending_file.host_kind = 0u8;
+    let outcome: |engine|::OpOutcome = match !|storage|::has_private_fs(vm) {
+        true -> |engine|::yield_op(|engine|::RunEvent::SynchronizationRefused),
+        false ->
+            match pending.host_kind {
+                10u8 -> darwin_exec_open(semantic, vm, filesystem, pending),
+                11u8 -> darwin_exec_scalar_only(vm, filesystem, pending),
+                12u8 -> darwin_exec_scalar_only(vm, filesystem, pending),
+                13u8 -> darwin_exec_scalar_only(vm, filesystem, pending),
+                14u8 -> darwin_exec_read(vm, filesystem, pending, false),
+                15u8 -> darwin_exec_read(vm, filesystem, pending, true),
+                16u8 -> darwin_exec_write(semantic, vm, filesystem, pending, false),
+                17u8 -> darwin_exec_write(semantic, vm, filesystem, pending, true),
+                18u8 -> darwin_exec_mkdir_or_rmdir(semantic, vm, filesystem, pending),
+                19u8 -> darwin_exec_unlink(semantic, vm, filesystem, pending),
+                20u8 -> darwin_exec_two_path(semantic, vm, filesystem, pending),
+                21u8 -> darwin_exec_two_path(semantic, vm, filesystem, pending),
+                22u8 -> darwin_exec_two_path(semantic, vm, filesystem, pending),
+                23u8 -> darwin_exec_readlink(semantic, vm, filesystem, pending),
+                24u8 -> darwin_exec_fstat_or_lstat(semantic, vm, filesystem, pending),
+                25u8 -> darwin_exec_stat_or_fstatat(semantic, vm, filesystem, pending),
+                26u8 -> darwin_exec_scalar_only(vm, filesystem, pending),
+                27u8 -> darwin_exec_chmod(semantic, vm, filesystem, pending),
+                28u8 -> darwin_exec_fchown_or_lchown(semantic, vm, filesystem, pending),
+                29u8 -> darwin_exec_chown(semantic, vm, filesystem, pending, true),
+                30u8 -> darwin_exec_scalar_only(vm, filesystem, pending),
+                31u8 -> darwin_exec_scalar_only(vm, filesystem, pending),
+                32u8 -> darwin_exec_scalar_only(vm, filesystem, pending),
+                33u8 -> darwin_exec_flock_or_futimens(semantic, vm, filesystem, pending),
+                34u8 -> darwin_exec_getdirentries64(vm, filesystem, pending),
+                35u8 -> darwin_exec_realpath(semantic, vm, filesystem, pending),
+                _ -> |engine|::yield_op(|engine|::RunEvent::Unavailable)
+            }
+    };
+    outcome
+
+    machine darwin_exec_open(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable raw_path: [u8; 4096];
+        let raw_len: u64 = match pending.structural_count == 1u64 {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable raw_path[..]),
+            false -> 4097u64
+        };
+        let outcome: |engine|::OpOutcome = match raw_len > 4096u64 {
+            true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 }),
+            false -> {
+                let checked: PosixPathCheck = extract_posix_path(@raw_path[..raw_len]);
+                match !checked.ok || checked.length > 4096u64 {
+                    true -> finish_darwin_status(vm, pending, negate_errno(checked.linux_errno)),
+                    false -> {
+                        let s0: |scalar_values|::ScalarVal = scalar_at(vm, 0u64);
+                        let s1: |scalar_values|::ScalarVal = scalar_at(vm, 1u64);
+                        let is_creat: bool8 = pending.scalar_count == 1u64 && s0.width_bits == 16u16 && s0.sign == |places|::INT_WIRE_UNSIGNED;
+                        let is_open_2: bool8 = pending.scalar_count == 1u64 && s0.width_bits == 32u16;
+                        let is_open_mode: bool8 = pending.scalar_count == 2u64 && s1.width_bits == 16u16 && s1.sign == |places|::INT_WIRE_UNSIGNED;
+                        let is_openat: bool8 = pending.scalar_count == 2u64 && s1.width_bits == 32u16;
+                        // Refuse O_CREAT (0x200) without mode on 2-arg open / openat.
+                        let creat_without_mode: bool8 = (is_open_2 && ((scalar_i32(vm, 0u64) & 512i32) != 0i32)) || (is_openat && ((scalar_i32(vm, 1u64) & 512i32) != 0i32));
+                        match {
+                            creat_without_mode -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 }),
+                            is_creat -> {
+                                let args: |private_posix|::PrivatePosixOpenArgs = |private_posix|::translate_darwin_open_call(
+                                    false,
+                                    true,
+                                    (scalar_lo(vm, 0u64) & 65535u64) as i64,
+                                    0i64
+                                );
+                                let status: i64 = |private_filesystem|::openat(
+                                    filesystem,
+                                    |private_posix|::LINUX_AT_FDCWD,
+                                    @raw_path[..checked.length],
+                                    args.linux_flags,
+                                    args.mode
+                                );
+                                finish_darwin_status(vm, pending, status)
+                            },
+                            is_open_2 -> {
+                                let args: |private_posix|::PrivatePosixOpenArgs = |private_posix|::translate_darwin_open_call(
+                                    false,
+                                    false,
+                                    scalar_i32(vm, 0u64) as i64,
+                                    0i64
+                                );
+                                let status: i64 = |private_filesystem|::openat(
+                                    filesystem,
+                                    |private_posix|::LINUX_AT_FDCWD,
+                                    @raw_path[..checked.length],
+                                    args.linux_flags,
+                                    args.mode
+                                );
+                                finish_darwin_status(vm, pending, status)
+                            },
+                            is_open_mode -> {
+                                let args: |private_posix|::PrivatePosixOpenArgs = |private_posix|::translate_darwin_open_call(
+                                    true,
+                                    false,
+                                    scalar_i32(vm, 0u64) as i64,
+                                    (scalar_lo(vm, 1u64) & 65535u64) as i64
+                                );
+                                let status: i64 = |private_filesystem|::openat(
+                                    filesystem,
+                                    |private_posix|::LINUX_AT_FDCWD,
+                                    @raw_path[..checked.length],
+                                    args.linux_flags,
+                                    args.mode
+                                );
+                                finish_darwin_status(vm, pending, status)
+                            },
+                            is_openat -> {
+                                let at_fd: i32 = |private_posix|::translate_darwin_at_fd(scalar_i32(vm, 0u64));
+                                let linux_flags: i64 = |private_posix|::translate_darwin_open_flags(scalar_i32(vm, 1u64));
+                                let status: i64 = |private_filesystem|::openat(filesystem, at_fd, @raw_path[..checked.length], linux_flags, 0i64);
+                                finish_darwin_status(vm, pending, status)
+                            },
+                            _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 })
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine darwin_exec_scalar_only(
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let fd: i32 = scalar_i32(vm, 0u64);
+        let outcome: |engine|::OpOutcome = match {
+            pending.scalar_count < 1u64 || pending.structural_count != 0u64 -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 }),
+            pending.host_kind == |bounds|::HOST_BOUNDARY_FS_CLOSE -> finish_darwin_status(vm, pending, |private_filesystem|::close(filesystem, fd)),
+            pending.host_kind == |bounds|::HOST_BOUNDARY_FS_DUP -> finish_darwin_status(vm, pending, |private_filesystem|::dup(filesystem, fd)),
+            pending.host_kind == |bounds|::HOST_BOUNDARY_FS_LSEEK && pending.scalar_count == 3u64 ->
+                finish_darwin_status(vm, pending, |private_filesystem|::lseek(filesystem, fd, scalar_i64(vm, 1u64), scalar_i32(vm, 2u64) as i64)),
+            pending.host_kind == |bounds|::HOST_BOUNDARY_FS_FCHMOD && pending.scalar_count == 2u64 ->
+                finish_darwin_status(vm, pending, |private_filesystem|::fchmod(filesystem, fd, (scalar_lo(vm, 1u64) & 65535u64) as i64)),
+            pending.host_kind == |bounds|::HOST_BOUNDARY_FS_FTRUNCATE && pending.scalar_count == 2u64 ->
+                finish_darwin_status(vm, pending, |private_filesystem|::ftruncate(filesystem, fd, scalar_i64(vm, 1u64))),
+            pending.host_kind == |bounds|::HOST_BOUNDARY_FS_FSYNC -> finish_darwin_status(vm, pending, |private_filesystem|::fsync(filesystem, fd)),
+            pending.host_kind == |bounds|::HOST_BOUNDARY_FS_FDATASYNC -> finish_darwin_status(vm, pending, |private_filesystem|::fdatasync(filesystem, fd)),
+            _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 })
+        };
+        outcome
+    }
+
+    machine darwin_exec_read(
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem,
+        is_pread: bool8
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let out_place: |storage|::PlaceBinding = place_at(vm, 0u64);
+        let out_id: u64 = place_id_at(vm, 0u64);
+        let capacity: u64 = place_capacity(out_place);
+        let expected_scalars: u64 = match is_pread {
+            true -> 2u64,
+            false -> 1u64
+        };
+        let writable: bool8 = out_place.access != |tags|::ACCESS_SHARED_BORROW && out_place.kind != |storage|::PLACE_BYTES_SEMANTIC && out_place.kind != |storage|::PLACE_EMPTY;
+        let outcome: |engine|::OpOutcome = match {
+            pending.scalar_count != expected_scalars || pending.structural_count != 1u64 || !writable ->
+                |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
+            _ ->
+                match |dynamic_buffer|::allocate::<u8>(capacity) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> finish_darwin_status(vm, pending, 0i64 - |private_filesystem|::ENOSPC),
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as init_buf } -> {
+                        mutable read_buf: |dynamic_buffer|::DynamicBuffer<u8> = move init_buf;
+                        let ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable read_buf, capacity);
+                        let fd: i32 = scalar_i32(vm, 0u64);
+                        let offset: i64 = scalar_i64(vm, 1u64);
+                        let status: i64 = match ready {
+                            false -> 0i64 - |private_filesystem|::ENOSPC,
+                            true -> {
+                                let dst: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable read_buf);
+                                match is_pread {
+                                    true -> |private_filesystem|::pread64(filesystem, fd, @mutable dst[..capacity], offset),
+                                    false -> |private_filesystem|::read(filesystem, fd, @mutable dst[..capacity])
+                                }
+                            }
+                        };
+                        let write_ok: bool8 = match status > 0i64 {
+                            false -> true,
+                            true -> {
+                                let count: u64 = status as u64;
+                                let src: @[u8] = |dynamic_buffer|::as_slice::<u8>(@read_buf);
+                                count <= src.length && write_slice_to_place(vm, out_place, out_id, @src[..count])
+                            }
+                        };
+                        |dynamic_buffer|::release::<u8>(move read_buf);
+                        match write_ok {
+                            false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
+                            true -> finish_darwin_status(vm, pending, status)
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine darwin_exec_write(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem,
+        is_pwrite: bool8
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let expected_scalars: u64 = match is_pwrite {
+            true -> 2u64,
+            false -> 1u64
+        };
+        let outcome: |engine|::OpOutcome = match {
+            pending.scalar_count != expected_scalars || pending.structural_count != 1u64 -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 116u8 }),
+            !|storage|::stage_place_bytes_to_out(semantic, vm, place_at(vm, 0u64), false) -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 116u8 }),
+            _ -> {
+                let fd: i32 = scalar_i32(vm, 0u64);
+                let offset: i64 = scalar_i64(vm, 1u64);
+                let data_len: u64 = vm.out_len;
+                let data: @[u8] = |storage|::opt_slice_prefix::<u8>(@vm.out_buf, data_len);
+                let status: i64 = match is_pwrite {
+                    true -> |private_filesystem|::pwrite64(filesystem, fd, data, offset),
+                    false -> |private_filesystem|::write(filesystem, fd, data)
+                };
+                finish_darwin_status(vm, pending, status)
+            }
+        };
+        outcome
+    }
+
+    machine darwin_exec_mkdir_or_rmdir(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable raw_path: [u8; 4096];
+        let raw_len: u64 = match pending.structural_count == 1u64 {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable raw_path[..]),
+            false -> 4097u64
+        };
+        let outcome: |engine|::OpOutcome = match raw_len > 4096u64 {
+            true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 }),
+            false -> {
+                let checked: PosixPathCheck = extract_posix_path(@raw_path[..raw_len]);
+                match !checked.ok || checked.length > 4096u64 {
+                    true -> finish_darwin_status(vm, pending, negate_errno(checked.linux_errno)),
+                    false ->
+                        match pending.scalar_count {
+                            1u64 ->
+                                finish_darwin_status(
+                                    vm,
+                                    pending,
+                                    |private_filesystem|::mkdirat(
+                                        filesystem,
+                                        |private_posix|::LINUX_AT_FDCWD,
+                                        @raw_path[..checked.length],
+                                        (scalar_lo(vm, 0u64) & 65535u64) as i64
+                                    )
+                                ),
+                            0u64 ->
+                                finish_darwin_status(
+                                    vm,
+                                    pending,
+                                    |private_filesystem|::unlinkat(
+                                        filesystem,
+                                        |private_posix|::LINUX_AT_FDCWD,
+                                        @raw_path[..checked.length],
+                                        |private_posix|::LINUX_AT_REMOVEDIR
+                                    )
+                                ),
+                            _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 })
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine darwin_exec_unlink(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable raw_path: [u8; 4096];
+        let raw_len: u64 = match pending.structural_count == 1u64 {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable raw_path[..]),
+            false -> 4097u64
+        };
+        let outcome: |engine|::OpOutcome = match raw_len > 4096u64 {
+            true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 }),
+            false -> {
+                let checked: PosixPathCheck = extract_posix_path(@raw_path[..raw_len]);
+                match !checked.ok || checked.length > 4096u64 {
+                    true -> finish_darwin_status(vm, pending, negate_errno(checked.linux_errno)),
+                    false ->
+                        match pending.scalar_count {
+                            0u64 ->
+                                finish_darwin_status(
+                                    vm,
+                                    pending,
+                                    |private_filesystem|::unlinkat(filesystem, |private_posix|::LINUX_AT_FDCWD, @raw_path[..checked.length], 0i64)
+                                ),
+                            2u64 -> {
+                                let at_fd: i32 = |private_posix|::translate_darwin_at_fd(scalar_i32(vm, 0u64));
+                                let linux_flags: i64 = |private_posix|::translate_darwin_at_flags(scalar_i32(vm, 1u64));
+                                finish_darwin_status(vm, pending, |private_filesystem|::unlinkat(filesystem, at_fd, @raw_path[..checked.length], linux_flags))
+                            },
+                            _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 })
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine darwin_exec_two_path(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable first_raw: [u8; 4096];
+        mutable second_raw: [u8; 4096];
+        let len0: u64 = match pending.structural_count == 2u64 && pending.scalar_count == 0u64 {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable first_raw[..]),
+            false -> 4097u64
+        };
+        let len1: u64 = match len0 <= 4096u64 {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 1u64), @mutable second_raw[..]),
+            false -> 4097u64
+        };
+        let outcome: |engine|::OpOutcome = match len0 > 4096u64 || len1 > 4096u64 {
+            true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 114u8 }),
+            false -> {
+                let c0: PosixPathCheck = extract_posix_path(@first_raw[..len0]);
+                let c1: PosixPathCheck = extract_posix_path(@second_raw[..len1]);
+                match {
+                    !c0.ok || c0.length > 4096u64 -> finish_darwin_status(vm, pending, negate_errno(c0.linux_errno)),
+                    !c1.ok || c1.length > 4096u64 -> finish_darwin_status(vm, pending, negate_errno(c1.linux_errno)),
+                    pending.host_kind == |bounds|::HOST_BOUNDARY_FS_RENAMEAT ->
+                        finish_darwin_status(
+                            vm,
+                            pending,
+                            |private_filesystem|::renameat(
+                                filesystem,
+                                |private_posix|::LINUX_AT_FDCWD,
+                                @first_raw[..c0.length],
+                                |private_posix|::LINUX_AT_FDCWD,
+                                @second_raw[..c1.length]
+                            )
+                        ),
+                    pending.host_kind == |bounds|::HOST_BOUNDARY_FS_LINKAT ->
+                        finish_darwin_status(
+                            vm,
+                            pending,
+                            |private_filesystem|::linkat(
+                                filesystem,
+                                |private_posix|::LINUX_AT_FDCWD,
+                                @first_raw[..c0.length],
+                                |private_posix|::LINUX_AT_FDCWD,
+                                @second_raw[..c1.length],
+                                0i64
+                            )
+                        ),
+                    pending.host_kind == |bounds|::HOST_BOUNDARY_FS_SYMLINKAT ->
+                        finish_darwin_status(
+                            vm,
+                            pending,
+                            |private_filesystem|::symlinkat(filesystem, @first_raw[..c0.length], |private_posix|::LINUX_AT_FDCWD, @second_raw[..c1.length])
+                        ),
+                    _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 114u8 })
+                }
+            }
+        };
+        outcome
+    }
+
+    machine darwin_exec_readlink(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @|private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable raw_path: [u8; 4096];
+        let out_place: |storage|::PlaceBinding = place_at(vm, 1u64);
+        let out_id: u64 = place_id_at(vm, 1u64);
+        let capacity: u64 = place_capacity(out_place);
+        let raw_len: u64 = match pending.scalar_count == 0u64 && pending.structural_count == 2u64 {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable raw_path[..]),
+            false -> 4097u64
+        };
+        let outcome: |engine|::OpOutcome = match raw_len > 4096u64 || out_place.access == |tags|::ACCESS_SHARED_BORROW {
+            true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 }),
+            false -> {
+                let checked: PosixPathCheck = extract_posix_path(@raw_path[..raw_len]);
+                match !checked.ok || checked.length > 4096u64 {
+                    true -> finish_darwin_status(vm, pending, negate_errno(checked.linux_errno)),
+                    false -> {
+                        mutable target_buf: [u8; 4096];
+                        let cap: u64 = match capacity <= 4096u64 {
+                            true -> capacity,
+                            false -> 4096u64
+                        };
+                        let status: i64 = |private_filesystem|::readlinkat(
+                            filesystem,
+                            |private_posix|::LINUX_AT_FDCWD,
+                            @raw_path[..checked.length],
+                            @mutable target_buf[..cap]
+                        );
+                        let write_ok: bool8 = match status > 0i64 {
+                            false -> true,
+                            true -> (status as u64) <= cap && write_slice_to_place(vm, out_place, out_id, @target_buf[..status as u64])
+                        };
+                        match write_ok {
+                            false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 }),
+                            true -> finish_darwin_status(vm, pending, status)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine darwin_exec_fstat_or_lstat(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @|private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable stat_buf: [u8; 144];
+        let outcome: |engine|::OpOutcome = match {
+            pending.scalar_count == 1u64 && pending.structural_count == 1u64 -> {
+                let out_place: |storage|::PlaceBinding = bytes_at(vm, 0u64);
+                let out_id: u64 = place_id_at(vm, 0u64);
+                match place_capacity(out_place) < 144u64 || out_place.access == |tags|::ACCESS_SHARED_BORROW {
+                    true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
+                    false -> {
+                        let status: i64 = |private_filesystem|::fstat(filesystem, scalar_i32(vm, 0u64), @mutable stat_buf[..]);
+                        match status == 0i64 {
+                            false -> finish_darwin_status(vm, pending, status),
+                            true ->
+                                match write_slice_to_place(vm, out_place, out_id, @stat_buf[..]) {
+                                    false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
+                                    true -> finish_darwin_status(vm, pending, 0i64)
+                                }
+                        }
+                    }
+                }
+            },
+            pending.scalar_count == 0u64 && pending.structural_count == 2u64 -> {
+                // _lstat64(path, out_stat[144]) -> i32 (AT_SYMLINK_NOFOLLOW)
+                let out_place: |storage|::PlaceBinding = bytes_at(vm, 1u64);
+                let out_id: u64 = place_id_at(vm, 1u64);
+                mutable raw_path: [u8; 4096];
+                let raw_len: u64 = read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable raw_path[..]);
+                match raw_len > 4096u64 || place_capacity(out_place) < 144u64 || out_place.access == |tags|::ACCESS_SHARED_BORROW {
+                    true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 }),
+                    false -> {
+                        let checked: PosixPathCheck = extract_posix_path(@raw_path[..raw_len]);
+                        match !checked.ok || checked.length > 4096u64 {
+                            true -> finish_darwin_status(vm, pending, negate_errno(checked.linux_errno)),
+                            false -> {
+                                let status: i64 = |private_filesystem|::newfstatat(
+                                    filesystem,
+                                    |private_posix|::LINUX_AT_FDCWD,
+                                    @raw_path[..checked.length],
+                                    @mutable stat_buf[..],
+                                    |private_posix|::LINUX_AT_SYMLINK_NOFOLLOW
+                                );
+                                match status == 0i64 {
+                                    false -> finish_darwin_status(vm, pending, status),
+                                    true ->
+                                        match write_slice_to_place(vm, out_place, out_id, @stat_buf[..]) {
+                                            false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 }),
+                                            true -> finish_darwin_status(vm, pending, 0i64)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 })
+        };
+        outcome
+    }
+
+    machine darwin_exec_stat_or_fstatat(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @|private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let out_place: |storage|::PlaceBinding = bytes_at(vm, 1u64);
+        let out_id: u64 = place_id_at(vm, 1u64);
+        mutable raw_path: [u8; 4096];
+        let raw_len: u64 = match pending.structural_count == 2u64 && (pending.scalar_count == 0u64 || pending.scalar_count == 2u64) {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable raw_path[..]),
+            false -> 4097u64
+        };
+        let outcome: |engine|::OpOutcome = match raw_len > 4096u64 || place_capacity(out_place) < 144u64 || out_place.access == |tags|::ACCESS_SHARED_BORROW {
+            true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 }),
+            false -> {
+                let checked: PosixPathCheck = extract_posix_path(@raw_path[..raw_len]);
+                match !checked.ok || checked.length > 4096u64 {
+                    true -> finish_darwin_status(vm, pending, negate_errno(checked.linux_errno)),
+                    false -> {
+                        let at_fd: i32 = match pending.scalar_count == 2u64 {
+                            true -> |private_posix|::translate_darwin_at_fd(scalar_i32(vm, 0u64)),
+                            false -> |private_posix|::LINUX_AT_FDCWD
+                        };
+                        let flags: i64 = match pending.scalar_count == 2u64 {
+                            true -> |private_posix|::translate_darwin_at_flags(scalar_i32(vm, 1u64)),
+                            false -> 0i64
+                        };
+                        mutable stat_buf: [u8; 144];
+                        let status: i64 = |private_filesystem|::newfstatat(filesystem, at_fd, @raw_path[..checked.length], @mutable stat_buf[..], flags);
+                        match status == 0i64 {
+                            false -> finish_darwin_status(vm, pending, status),
+                            true ->
+                                match write_slice_to_place(vm, out_place, out_id, @stat_buf[..]) {
+                                    false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 }),
+                                    true -> finish_darwin_status(vm, pending, 0i64)
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine darwin_exec_chmod(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable raw_path: [u8; 4096];
+        let raw_len: u64 = match pending.scalar_count == 1u64 && pending.structural_count == 1u64 {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable raw_path[..]),
+            false -> 4097u64
+        };
+        let outcome: |engine|::OpOutcome = match raw_len > 4096u64 {
+            true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 }),
+            false -> {
+                let checked: PosixPathCheck = extract_posix_path(@raw_path[..raw_len]);
+                match !checked.ok || checked.length > 4096u64 {
+                    true -> finish_darwin_status(vm, pending, negate_errno(checked.linux_errno)),
+                    false ->
+                        finish_darwin_status(
+                            vm,
+                            pending,
+                            |private_filesystem|::fchmodat(
+                                filesystem,
+                                |private_posix|::LINUX_AT_FDCWD,
+                                @raw_path[..checked.length],
+                                (scalar_lo(vm, 0u64) & 65535u64) as i64
+                            )
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine darwin_exec_fchown_or_lchown(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |engine|::OpOutcome = match pending.structural_count == 0u64 && pending.scalar_count == 3u64 {
+            true ->
+                finish_darwin_status(
+                    vm,
+                    pending,
+                    |private_filesystem|::fchown(
+                        filesystem,
+                        scalar_i32(vm, 0u64),
+                        (scalar_lo(vm, 1u64) & 4294967295u64) as i64,
+                        (scalar_lo(vm, 2u64) & 4294967295u64) as i64
+                    )
+                ),
+            false -> darwin_exec_chown(semantic, vm, filesystem, pending, false)
+        };
+        outcome
+    }
+
+    machine darwin_exec_chown(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem,
+        follow: bool8
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable raw_path: [u8; 4096];
+        let raw_len: u64 = match pending.scalar_count == 2u64 && pending.structural_count == 1u64 {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable raw_path[..]),
+            false -> 4097u64
+        };
+        let outcome: |engine|::OpOutcome = match raw_len > 4096u64 {
+            true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 }),
+            false -> {
+                let checked: PosixPathCheck = extract_posix_path(@raw_path[..raw_len]);
+                match !checked.ok || checked.length > 4096u64 {
+                    true -> finish_darwin_status(vm, pending, negate_errno(checked.linux_errno)),
+                    false ->
+                        finish_darwin_status(
+                            vm,
+                            pending,
+                            |private_filesystem|::fchownat(
+                                filesystem,
+                                |private_posix|::LINUX_AT_FDCWD,
+                                @raw_path[..checked.length],
+                                (scalar_lo(vm, 0u64) & 4294967295u64) as i64,
+                                (scalar_lo(vm, 1u64) & 4294967295u64) as i64,
+                                |private_posix|::translate_darwin_chown_flags(follow)
+                            )
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine darwin_exec_flock_or_futimens(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |engine|::OpOutcome = match {
+            pending.structural_count == 0u64 && pending.scalar_count == 2u64 ->
+                finish_darwin_status(vm, pending, |private_filesystem|::flock(filesystem, scalar_i32(vm, 0u64), scalar_i32(vm, 1u64) as i64)),
+            pending.structural_count == 1u64 && pending.scalar_count == 1u64 -> {
+                mutable times_buf: [u8; 32];
+                let len: u64 = read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable times_buf[..]);
+                match len != 32u64 {
+                    true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 }),
+                    false -> finish_darwin_status(vm, pending, |private_filesystem|::futimens(filesystem, scalar_i32(vm, 0u64), @times_buf[..]))
+                }
+            },
+            _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 })
+        };
+        outcome
+    }
+
+    machine darwin_exec_getdirentries64(
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let out_place: |storage|::PlaceBinding = place_at(vm, 0u64);
+        let out_id: u64 = place_id_at(vm, 0u64);
+        let pos_place: |storage|::PlaceBinding = place_at(vm, 1u64);
+        let capacity: u64 = place_capacity(out_place);
+        let writable: bool8 = out_place.access != |tags|::ACCESS_SHARED_BORROW && out_place.kind != |storage|::PLACE_BYTES_SEMANTIC && out_place.kind != |storage|::PLACE_EMPTY;
+        let outcome: |engine|::OpOutcome = match {
+            pending.scalar_count != 1u64 || pending.structural_count != 2u64 || !writable || !validate_i64_cell_slot(vm, pos_place) ->
+                |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
+            _ ->
+                match |dynamic_buffer|::allocate::<u8>(capacity) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> finish_darwin_status(vm, pending, 0i64 - |private_filesystem|::ENOSPC),
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as init_buf } -> {
+                        mutable dir_buf: |dynamic_buffer|::DynamicBuffer<u8> = move init_buf;
+                        let ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable dir_buf, capacity);
+                        let fd: i32 = scalar_i32(vm, 0u64);
+                        let dir_res: |private_filesystem|::DirentriesOutcome = match ready {
+                            false ->
+                                |private_filesystem|::DirentriesOutcome {
+                                    errno: 0i64 - |private_filesystem|::ENOSPC,
+                                    bytes_written: 0u64,
+                                    next_position: 0i64
+                                },
+                            true -> {
+                                let dst: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable dir_buf);
+                                |private_filesystem|::getdirentries64(filesystem, fd, @mutable dst[..capacity])
+                            }
+                        };
+                        let outcome_inner: |engine|::OpOutcome = match dir_res.errno < 0i64 {
+                            true -> finish_darwin_status(vm, pending, dir_res.errno),
+                            false -> {
+                                let src: @[u8] = |dynamic_buffer|::as_slice::<u8>(@dir_buf);
+                                let wrote_ok: bool8 = dir_res.bytes_written <= src.length && dir_res.bytes_written <= 2147483647u64 && write_slice_to_place(
+                                    vm,
+                                    out_place,
+                                    out_id,
+                                    @src[..dir_res.bytes_written]
+                                ) && write_i64_cell_slot(vm, pos_place, dir_res.next_position);
+                                match wrote_ok && dir_res.bytes_written <= 2147483647u64 {
+                                    false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
+                                    true -> finish_darwin_status(vm, pending, dir_res.bytes_written as i64)
+                                }
+                            }
+                        };
+                        |dynamic_buffer|::release::<u8>(move dir_buf);
+                        outcome_inner
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine darwin_exec_realpath(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @|private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable raw_path: [u8; 4096];
+        let out_place: |storage|::PlaceBinding = bytes_at(vm, 1u64);
+        let out_id: u64 = place_id_at(vm, 1u64);
+        let out_cap: u64 = place_capacity(out_place);
+        let raw_len: u64 = match pending.scalar_count == 0u64 && pending.structural_count == 2u64 {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable raw_path[..]),
+            false -> 4097u64
+        };
+        let outcome: |engine|::OpOutcome = match raw_len > 4096u64 || out_place.access == |tags|::ACCESS_SHARED_BORROW {
+            true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 }),
+            false -> {
+                let checked: PosixPathCheck = extract_posix_path(@raw_path[..raw_len]);
+                match !checked.ok || checked.length > 4096u64 {
+                    true -> {
+                        let evaluated: |private_posix|::PrivatePosixRealpathResult = |private_posix|::evaluate_private_realpath_result(
+                            true,
+                            false,
+                            0u64,
+                            out_cap,
+                            checked.linux_errno
+                        );
+                        let err_ok: bool8 = match evaluated.errno_value >= 0i64 {
+                            true -> set_errno_ensured(vm, evaluated.errno_value as u64),
+                            false -> false
+                        };
+                        match err_ok && (!pending.has_sres || |storage|::frame_set_scalar(vm, pending.sres_id, |scalar_values|::u64_val(0u64))) {
+                            true -> |engine|::cont_op(),
+                            false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 })
+                        }
+                    },
+                    false -> {
+                        mutable resolved_buf: [u8; 4096];
+                        let rp: |private_filesystem|::RealpathOutcome = |private_filesystem|::realpath(
+                            filesystem,
+                            @raw_path[..checked.length],
+                            @mutable resolved_buf[..]
+                        );
+                        let succeeded: bool8 = rp.errno == 0i64;
+                        let evaluated: |private_posix|::PrivatePosixRealpathResult = |private_posix|::evaluate_private_realpath_result(
+                            true,
+                            succeeded,
+                            rp.length,
+                            out_cap,
+                            rp.errno
+                        );
+                        match evaluated.returned_pointer_flag == 0u64 {
+                            true -> {
+                                let err_ok: bool8 = match evaluated.errno_value >= 0i64 {
+                                    true -> set_errno_ensured(vm, evaluated.errno_value as u64),
+                                    false -> false
+                                };
+                                match err_ok && (!pending.has_sres || |storage|::frame_set_scalar(vm, pending.sres_id, |scalar_values|::u64_val(0u64))) {
+                                    true -> |engine|::cont_op(),
+                                    false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 })
+                                }
+                            },
+                            false -> {
+                                let total_len: u64 = evaluated.staged_byte_count;
+                                match total_len <= 4096u64 && total_len > 0u64 {
+                                    false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 }),
+                                    true -> {
+                                        resolved_buf[total_len - 1u64] = 0u8;
+                                        match write_slice_to_place(vm, out_place, out_id, @resolved_buf[..total_len]) && (!pending.has_sres || |storage|::frame_set_scalar(
+                                                vm,
+                                                pending.sres_id,
+                                                |scalar_values|::u64_val(1u64)
+                                            )) {
+                                            true -> |engine|::cont_op(),
+                                            false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// ============================================================================
+// Windows (`kernel32.dll` / `ntdll.dll`) PrivateFilesystem execution engine
+// ============================================================================
+
+machine finish_win32_bool(
+    vm: @mutable |storage|::InterpreterState,
+    pending: |storage|::PendingFilesystem,
+    ok: bool8,
+    err_code: u32
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let err_ok: bool8 = match ok {
+        true -> |descriptor_io|::set_win32_last_error(vm, WIN32_ERROR_SUCCESS),
+        false -> |descriptor_io|::set_win32_last_error(vm, err_code)
+    };
+    let ret: i64 = match ok {
+        true -> 1i64,
+        false -> 0i64
+    };
+    let outcome: |engine|::OpOutcome = match err_ok {
+        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 118u8 }),
+        true -> store_fs_result(vm, pending.has_sres, pending.sres_id, pending.sres_ty, ret)
+    };
+    outcome
+}
+
+machine finish_win32_handle(
+    vm: @mutable |storage|::InterpreterState,
+    pending: |storage|::PendingFilesystem,
+    handle: i64,
+    err_code: u32
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let err_ok: bool8 = match handle >= 0i64 {
+        true -> |descriptor_io|::set_win32_last_error(vm, WIN32_ERROR_SUCCESS),
+        false -> |descriptor_io|::set_win32_last_error(vm, err_code)
+    };
+    let outcome: |engine|::OpOutcome = match err_ok {
+        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 118u8 }),
+        true -> store_fs_result(vm, pending.has_sres, pending.sres_id, pending.sres_ty, handle)
+    };
+    outcome
+}
+
+machine stat_mode_from_private(
+    abi: u8,
+    stat_bytes: @[u8]
+) -> u32
+    requires stat_bytes.length >= 128u64
+    reaches none
+{
+    transition abi {
+        1u8 -> get_u32_le(stat_bytes, 16u64),
+        2u8 -> (stat_bytes[4u64] as u32) | ((stat_bytes[5u64] as u32) << 8u32),
+        _ -> get_u32_le(stat_bytes, 24u64)
+    }
+}
+
+machine stat_size_from_private(
+    abi: u8,
+    stat_bytes: @[u8]
+) -> u64
+    requires stat_bytes.length >= 144u64
+    reaches none
+{
+    transition abi {
+        2u8 -> get_u64_le(stat_bytes, 96u64),
+        _ -> get_u64_le(stat_bytes, 48u64)
+    }
+}
+
+machine stat_inode_from_private(
+    stat_bytes: @[u8]
+) -> u64
+    requires stat_bytes.length >= 16u64
+    reaches none
+{
+    get_u64_le(stat_bytes, 8u64)
+}
+
+machine win32_attributes_from_mode(
+    mode: u32
+) -> u32
+    reaches none
+{
+    let is_dir: bool8 = (mode & 61440u32) == |private_filesystem|::S_IFDIR;
+    let is_readonly: bool8 = (mode & 128u32) == 0u32;
+    let base: u32 = match is_dir {
+        true -> WIN_FILE_ATTRIBUTE_DIRECTORY,
+        false -> WIN_FILE_ATTRIBUTE_NORMAL
+    };
+    let outcome: u32 = match is_readonly {
+        true ->
+            match is_dir {
+                true -> WIN_FILE_ATTRIBUTE_DIRECTORY | WIN_FILE_ATTRIBUTE_READONLY,
+                false -> WIN_FILE_ATTRIBUTE_READONLY
+            },
+        false -> base
+    };
+    outcome
+}
+
+public machine exec_pending_windows_private_fs(
+    semantic: @[u8],
+    vm: @mutable |storage|::InterpreterState,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let pending: |storage|::PendingFilesystem = vm.pending_file;
+    vm.pending_file.host_kind = 0u8;
+    let outcome: |engine|::OpOutcome = match !|storage|::has_private_fs(vm) {
+        true -> |engine|::yield_op(|engine|::RunEvent::SynchronizationRefused),
+        false ->
+            match pending.host_kind {
+                10u8 -> win_exec_create_file(semantic, vm, filesystem, pending),
+                11u8 -> win_exec_close_handle(vm, filesystem, pending),
+                12u8 -> win_exec_dup_or_process(vm, filesystem, pending),
+                13u8 -> win_exec_set_file_pointer(vm, filesystem, pending),
+                14u8 -> win_exec_read_file(semantic, vm, filesystem, pending),
+                16u8 -> win_exec_write_file(semantic, vm, filesystem, pending),
+                17u8 -> win_exec_error_helper(vm, pending),
+                18u8 -> win_exec_create_directory(semantic, vm, filesystem, pending),
+                19u8 -> win_exec_delete_file(semantic, vm, filesystem, pending),
+                20u8 -> win_exec_move_file(semantic, vm, filesystem, pending),
+                21u8 -> win_exec_hard_link(semantic, vm, filesystem, pending),
+                22u8 -> win_exec_remove_directory(semantic, vm, filesystem, pending),
+                24u8 -> win_exec_handle_metadata(vm, filesystem, pending),
+                25u8 -> win_exec_path_attributes(semantic, vm, filesystem, pending),
+                26u8 -> win_exec_set_file_info(semantic, vm, filesystem, pending),
+                27u8 -> win_exec_set_file_attributes(semantic, vm, filesystem, pending),
+                30u8 -> win_exec_find_first(semantic, vm, filesystem, pending),
+                31u8 -> win_exec_flush(vm, filesystem, pending),
+                32u8 -> win_exec_find_next(vm, filesystem, pending),
+                33u8 -> win_exec_find_close(vm, filesystem, pending),
+                _ -> |engine|::yield_op(|engine|::RunEvent::Unavailable)
+            }
+    };
+    outcome
+
+    machine is_stdio_sentinel_handle(
+        handle: i64
+    ) -> bool8
+        reaches none
+    {
+        handle == |descriptor_io|::WIN_HANDLE_STDIN || handle == |descriptor_io|::WIN_HANDLE_STDOUT || handle == |descriptor_io|::WIN_HANDLE_STDERR
+    }
+
+    machine win_exec_create_file(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let security: u64 = scalar_lo(vm, 2u64);
+        let disposition: u64 = scalar_lo(vm, 3u64);
+        let flags_attrs: u64 = scalar_lo(vm, 4u64);
+        let template_handle: u64 = scalar_lo(vm, 5u64);
+        let desired_access: u64 = scalar_lo(vm, 0u64);
+        let outcome: |engine|::OpOutcome = match {
+            pending.scalar_count != 6u64 || pending.structural_count != 1u64 -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 }),
+            security != 0u64 || template_handle != 0u64 || (flags_attrs & |win_contracts|::WIN_OVERLAPPED_FLAG) != 0u64 ->
+                |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 }),
+            disposition < WIN_CREATE_NEW || disposition > WIN_TRUNCATE_EXISTING -> finish_win32_handle(vm, pending, -1i64, WIN32_ERROR_INVALID_PARAMETER),
+            _ -> {
+                mutable wide_buf: [u8; 8192];
+                let raw_len: u64 = read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable wide_buf[..]);
+                match raw_len > 8192u64 {
+                    true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 }),
+                    false -> {
+                        mutable utf8_path: [u8; 4096];
+                        let decoded: DecodedWinPath = decode_windows_utf16le_path(@wide_buf[..raw_len], @mutable utf8_path[..]);
+                        match !decoded.ok || decoded.length > 4096u64 {
+                            true -> finish_win32_handle(vm, pending, -1i64, decoded.win32_error),
+                            false -> {
+                                let wants_read: bool8 = (desired_access & (WIN_GENERIC_READ | WIN_GENERIC_ALL | WIN_FILE_READ_DATA)) != 0u64;
+                                let wants_write: bool8 = (desired_access & (WIN_GENERIC_WRITE | WIN_GENERIC_ALL | WIN_FILE_WRITE_DATA | WIN_FILE_APPEND_DATA)) != 0u64;
+                                let acc_mode: i64 = match {
+                                    wants_read && wants_write -> |private_filesystem|::O_RDWR,
+                                    wants_write -> |private_filesystem|::O_WRONLY,
+                                    _ -> |private_filesystem|::O_RDONLY
+                                };
+                                let disp_flags: i64 = match disposition {
+                                    1u64 -> |private_filesystem|::O_CREAT | |private_filesystem|::O_EXCL,
+                                    2u64 -> |private_filesystem|::O_CREAT | |private_filesystem|::O_TRUNC,
+                                    4u64 -> |private_filesystem|::O_CREAT,
+                                    5u64 -> |private_filesystem|::O_TRUNC,
+                                    _ -> 0i64
+                                };
+                                let append_flag: i64 = match (desired_access & WIN_FILE_APPEND_DATA) != 0u64 && (desired_access & WIN_FILE_WRITE_DATA) == 0u64 {
+                                    true -> |private_filesystem|::O_APPEND,
+                                    false -> 0i64
+                                };
+                                let open_flags: i64 = acc_mode | disp_flags | append_flag;
+                                let mode: i64 = match (flags_attrs & (WIN_FILE_ATTRIBUTE_READONLY as u64)) != 0u64 {
+                                    true -> 292i64, // 0o444
+                                    false -> 420i64 // 0o644
+                                };
+                                let fd_res: i64 = |private_filesystem|::openat(
+                                    filesystem,
+                                    |private_filesystem|::LINUX_AT_FDCWD,
+                                    @utf8_path[..decoded.length],
+                                    open_flags,
+                                    mode
+                                );
+                                match fd_res < 0i64 {
+                                    true -> {
+                                        let win_err: u32 = match fd_res == (0i64 - |private_filesystem|::EEXIST) && disposition == WIN_CREATE_NEW {
+                                            true -> WIN32_ERROR_FILE_EXISTS,
+                                            false -> linux_errno_to_win32(fd_res)
+                                        };
+                                        finish_win32_handle(vm, pending, -1i64, win_err)
+                                    },
+                                    false -> finish_win32_handle(vm, pending, fd_res, WIN32_ERROR_SUCCESS)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine win_exec_close_handle(
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let handle: i64 = scalar_i64(vm, 0u64);
+        let fd: i32 = win_handle_fd(handle);
+        let outcome: |engine|::OpOutcome = match {
+            pending.scalar_count != 1u64 || pending.structural_count != 0u64 -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 }),
+            fd < 0i32 -> finish_win32_bool(vm, pending, false, WIN32_ERROR_INVALID_HANDLE),
+            _ -> {
+                let status: i64 = |private_filesystem|::close(filesystem, fd);
+                finish_win32_bool(vm, pending, status == 0i64, linux_errno_to_win32(status))
+            }
+        };
+        outcome
+    }
+
+    machine win_exec_dup_or_process(
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |engine|::OpOutcome = match {
+            pending.scalar_count == 0u64 && pending.structural_count == 0u64 -> store_fs_result(vm, pending.has_sres, pending.sres_id, pending.sres_ty, -1i64),
+            pending.scalar_count == 6u64 && pending.structural_count == 1u64 -> {
+                let out_slot: |storage|::PlaceBinding = place_at(vm, 0u64);
+                let src_proc: i64 = scalar_i64(vm, 0u64);
+                let src_handle: i64 = scalar_i64(vm, 1u64);
+                let dst_proc: i64 = scalar_i64(vm, 2u64);
+                let access: u64 = scalar_lo(vm, 3u64);
+                let inherit: i64 = scalar_i64(vm, 4u64);
+                let options: u64 = scalar_lo(vm, 5u64);
+                let src_fd: i32 = win_handle_fd(src_handle);
+                match {
+                    !validate_i64_cell_slot(vm, out_slot) || src_proc != -1i64 || dst_proc != -1i64 || access != 0u64 || inherit != 0i64 || options != 2u64 ->
+                        |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 }),
+                    src_fd < 0i32 -> finish_win32_bool(vm, pending, false, WIN32_ERROR_INVALID_HANDLE),
+                    _ -> {
+                        let dup_res: i64 = |private_filesystem|::dup(filesystem, src_fd);
+                        match dup_res < 0i64 {
+                            true -> finish_win32_bool(vm, pending, false, linux_errno_to_win32(dup_res)),
+                            false ->
+                                match write_i64_cell_slot(vm, out_slot, dup_res) {
+                                    false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 }),
+                                    true -> finish_win32_bool(vm, pending, true, WIN32_ERROR_SUCCESS)
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 })
+        };
+        outcome
+    }
+
+    machine win_exec_set_file_pointer(
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let handle: i64 = scalar_i64(vm, 0u64);
+        let fd: i32 = win_handle_fd(handle);
+        let distance: i64 = scalar_i64(vm, 1u64);
+        let move_method: u64 = scalar_lo(vm, 2u64);
+        let out_pos: |storage|::PlaceBinding = place_at(vm, 0u64);
+        let outcome: |engine|::OpOutcome = match {
+            pending.scalar_count != 3u64 || pending.structural_count != 1u64 || move_method > 2u64 || !validate_i64_cell_slot(vm, out_pos) ->
+                |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 }),
+            fd < 0i32 -> finish_win32_bool(vm, pending, false, WIN32_ERROR_INVALID_HANDLE),
+            _ -> {
+                let pos: i64 = |private_filesystem|::lseek(filesystem, fd, distance, move_method as i64);
+                match pos < 0i64 {
+                    true -> finish_win32_bool(vm, pending, false, linux_errno_to_win32(pos)),
+                    false ->
+                        match write_i64_cell_slot(vm, out_pos, pos) {
+                            false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 }),
+                            true -> finish_win32_bool(vm, pending, true, WIN32_ERROR_SUCCESS)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine win_exec_read_file(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let handle: i64 = scalar_i64(vm, 0u64);
+        let fd: i32 = win_handle_fd(handle);
+        let overlapped: u64 = scalar_lo(vm, 1u64);
+        let buf_place: |storage|::PlaceBinding = place_at(vm, 0u64);
+        let buf_id: u64 = place_id_at(vm, 0u64);
+        let count_place: |storage|::PlaceBinding = place_at(vm, 1u64);
+        let max_len: u64 = place_capacity(buf_place);
+        let writable: bool8 = buf_place.access != |tags|::ACCESS_SHARED_BORROW && buf_place.kind != |storage|::PLACE_BYTES_SEMANTIC && buf_place.kind != |storage|::PLACE_EMPTY;
+        let outcome: |engine|::OpOutcome = match {
+            pending.scalar_count != 2u64 || pending.structural_count != 2u64 || overlapped != 0u64 ->
+                |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
+            is_stdio_sentinel_handle(handle) ->
+                |descriptor_io|::execute_windows_stdio_transfer(semantic, vm, true, pending.has_sres, pending.sres_id, pending.sres_ty),
+            !validate_u32_cell_slot(vm, count_place) || !writable || max_len > 4294967295u64 ->
+                |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
+            fd < 0i32 ->
+                match write_u32_cell_slot(vm, count_place, 0u32) {
+                    false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
+                    true -> finish_win32_bool(vm, pending, false, WIN32_ERROR_INVALID_HANDLE)
+                },
+            _ ->
+                match |dynamic_buffer|::allocate::<u8>(max_len) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> finish_win32_bool(vm, pending, false, WIN32_ERROR_DISK_FULL),
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as init_buf } -> {
+                        mutable read_buf: |dynamic_buffer|::DynamicBuffer<u8> = move init_buf;
+                        let ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable read_buf, max_len);
+                        let status: i64 = match ready {
+                            false -> 0i64 - |private_filesystem|::ENOSPC,
+                            true -> {
+                                let dst: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable read_buf);
+                                |private_filesystem|::read(filesystem, fd, @mutable dst[..max_len])
+                            }
+                        };
+                        let outcome_inner: |engine|::OpOutcome = match status < 0i64 {
+                            true ->
+                                match write_u32_cell_slot(vm, count_place, 0u32) {
+                                    false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
+                                    true -> finish_win32_bool(vm, pending, false, linux_errno_to_win32(status))
+                                },
+                            false -> {
+                                let moved: u64 = status as u64;
+                                let src: @[u8] = |dynamic_buffer|::as_slice::<u8>(@read_buf);
+                                match moved <= src.length && moved <= 4294967295u64 && write_slice_to_place(vm, buf_place, buf_id, @src[..moved])
+                                        && write_u32_cell_slot(vm, count_place, moved as u32) {
+                                    false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
+                                    true -> finish_win32_bool(vm, pending, true, WIN32_ERROR_SUCCESS)
+                                }
+                            }
+                        };
+                        |dynamic_buffer|::release::<u8>(move read_buf);
+                        outcome_inner
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine win_exec_write_file(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let handle: i64 = scalar_i64(vm, 0u64);
+        let fd: i32 = win_handle_fd(handle);
+        let overlapped: u64 = scalar_lo(vm, 1u64);
+        let buf_place: |storage|::PlaceBinding = place_at(vm, 0u64);
+        let count_place: |storage|::PlaceBinding = place_at(vm, 1u64);
+        let outcome: |engine|::OpOutcome = match {
+            pending.scalar_count != 2u64 || pending.structural_count != 2u64 || overlapped != 0u64 ->
+                |engine|::yield_op(|engine|::RunEvent::Malformed { code: 116u8 }),
+            is_stdio_sentinel_handle(handle) ->
+                |descriptor_io|::execute_windows_stdio_transfer(semantic, vm, false, pending.has_sres, pending.sres_id, pending.sres_ty),
+            !validate_u32_cell_slot(vm, count_place) -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 116u8 }),
+            fd < 0i32 ->
+                match write_u32_cell_slot(vm, count_place, 0u32) {
+                    false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 116u8 }),
+                    true -> finish_win32_bool(vm, pending, false, WIN32_ERROR_INVALID_HANDLE)
+                },
+            !|storage|::stage_place_bytes_to_out(semantic, vm, buf_place, false) -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 116u8 }),
+            vm.out_len > 4294967295u64 -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 116u8 }),
+            _ -> {
+                let data: @[u8] = |storage|::opt_slice_prefix::<u8>(@vm.out_buf, vm.out_len);
+                let status: i64 = |private_filesystem|::write(filesystem, fd, data);
+                match status < 0i64 {
+                    true ->
+                        match write_u32_cell_slot(vm, count_place, 0u32) {
+                            false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 116u8 }),
+                            true -> finish_win32_bool(vm, pending, false, linux_errno_to_win32(status))
+                        },
+                    false ->
+                        match (status as u64) <= 4294967295u64 && write_u32_cell_slot(vm, count_place, status as u32) {
+                            false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 116u8 }),
+                            true -> finish_win32_bool(vm, pending, true, WIN32_ERROR_SUCCESS)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine win_exec_error_helper(
+        vm: @mutable |storage|::InterpreterState,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |engine|::OpOutcome = match {
+            pending.scalar_count == 1u64 && pending.structural_count == 0u64 && !pending.has_sres ->
+                match |descriptor_io|::set_win32_last_error(vm, (scalar_lo(vm, 0u64) & 4294967295u64) as u32) {
+                    true -> |engine|::cont_op(),
+                    false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 })
+                },
+            pending.scalar_count == 1u64 && pending.structural_count == 0u64 && pending.has_sres -> {
+                let nt_status: u32 = (scalar_lo(vm, 0u64) & 4294967295u64) as u32;
+                let dos: u32 = match nt_status {
+                    0u32 -> WIN32_ERROR_SUCCESS,
+                    3221225506u32 -> WIN32_ERROR_ACCESS_DENIED,
+                    3221225480u32 -> WIN32_ERROR_INVALID_HANDLE,
+                    3221225524u32 -> WIN32_ERROR_FILE_NOT_FOUND,
+                    3221225530u32 -> WIN32_ERROR_PATH_NOT_FOUND,
+                    3221225525u32 -> WIN32_ERROR_ALREADY_EXISTS,
+                    3221225485u32 -> WIN32_ERROR_INVALID_PARAMETER,
+                    3221225729u32 -> WIN32_ERROR_DIR_NOT_EMPTY,
+                    2147483654u32 -> WIN32_ERROR_NO_MORE_FILES,
+                    _ -> WIN32_ERROR_GEN_FAILURE
+                };
+                store_fs_u32_result(vm, pending.has_sres, pending.sres_id, pending.sres_ty, dos)
+            },
+            _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 })
+        };
+        outcome
+    }
+
+    machine win_exec_create_directory(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable wide_buf: [u8; 8192];
+        let raw_len: u64 = match pending.scalar_count == 1u64 && pending.structural_count == 1u64 && scalar_lo(vm, 0u64) == 0u64 {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable wide_buf[..]),
+            false -> 8193u64
+        };
+        let outcome: |engine|::OpOutcome = match raw_len > 8192u64 {
+            true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 }),
+            false -> {
+                mutable utf8_path: [u8; 4096];
+                let decoded: DecodedWinPath = decode_windows_utf16le_path(@wide_buf[..raw_len], @mutable utf8_path[..]);
+                match !decoded.ok || decoded.length > 4096u64 {
+                    true -> finish_win32_bool(vm, pending, false, decoded.win32_error),
+                    false -> {
+                        let status: i64 = |private_filesystem|::mkdirat(
+                            filesystem,
+                            |private_filesystem|::LINUX_AT_FDCWD,
+                            @utf8_path[..decoded.length],
+                            493i64 // 0o755
+                        );
+                        let win_err: u32 = match status == (0i64 - |private_filesystem|::ENOENT) {
+                            true -> WIN32_ERROR_PATH_NOT_FOUND,
+                            false -> linux_errno_to_win32(status)
+                        };
+                        finish_win32_bool(vm, pending, status == 0i64, win_err)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine win_exec_delete_file(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable wide_buf: [u8; 8192];
+        let raw_len: u64 = match pending.scalar_count == 0u64 && pending.structural_count == 1u64 {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable wide_buf[..]),
+            false -> 8193u64
+        };
+        let outcome: |engine|::OpOutcome = match raw_len > 8192u64 {
+            true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 }),
+            false -> {
+                mutable utf8_path: [u8; 4096];
+                let decoded: DecodedWinPath = decode_windows_utf16le_path(@wide_buf[..raw_len], @mutable utf8_path[..]);
+                match !decoded.ok || decoded.length > 4096u64 {
+                    true -> finish_win32_bool(vm, pending, false, decoded.win32_error),
+                    false -> {
+                        let status: i64 = |private_filesystem|::unlinkat(filesystem, |private_filesystem|::LINUX_AT_FDCWD, @utf8_path[..decoded.length], 0i64);
+                        finish_win32_bool(vm, pending, status == 0i64, linux_errno_to_win32(status))
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine win_exec_remove_directory(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable wide_buf: [u8; 8192];
+        let raw_len: u64 = match pending.scalar_count == 0u64 && pending.structural_count == 1u64 {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable wide_buf[..]),
+            false -> 8193u64
+        };
+        let outcome: |engine|::OpOutcome = match raw_len > 8192u64 {
+            true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 }),
+            false -> {
+                mutable utf8_path: [u8; 4096];
+                let decoded: DecodedWinPath = decode_windows_utf16le_path(@wide_buf[..raw_len], @mutable utf8_path[..]);
+                match !decoded.ok || decoded.length > 4096u64 {
+                    true -> finish_win32_bool(vm, pending, false, decoded.win32_error),
+                    false -> {
+                        let status: i64 = |private_filesystem|::unlinkat(
+                            filesystem,
+                            |private_filesystem|::LINUX_AT_FDCWD,
+                            @utf8_path[..decoded.length],
+                            |private_filesystem|::AT_REMOVEDIR
+                        );
+                        finish_win32_bool(vm, pending, status == 0i64, linux_errno_to_win32(status))
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine win_exec_move_file(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let flags: u64 = scalar_lo(vm, 0u64);
+        mutable wide0: [u8; 8192];
+        mutable wide1: [u8; 8192];
+        let len0: u64 = match pending.scalar_count == 1u64 && pending.structural_count == 2u64 && (flags & |win_contracts|::WIN_MOVEFILE_ALLOWED_MASK) == flags {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable wide0[..]),
+            false -> 8193u64
+        };
+        let len1: u64 = match len0 <= 8192u64 {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 1u64), @mutable wide1[..]),
+            false -> 8193u64
+        };
+        let outcome: |engine|::OpOutcome = match len0 > 8192u64 || len1 > 8192u64 {
+            true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 114u8 }),
+            false -> {
+                mutable utf8_0: [u8; 4096];
+                mutable utf8_1: [u8; 4096];
+                let d0: DecodedWinPath = decode_windows_utf16le_path(@wide0[..len0], @mutable utf8_0[..]);
+                let d1: DecodedWinPath = decode_windows_utf16le_path(@wide1[..len1], @mutable utf8_1[..]);
+                match {
+                    !d0.ok || d0.length > 4096u64 -> finish_win32_bool(vm, pending, false, d0.win32_error),
+                    !d1.ok || d1.length > 4096u64 -> finish_win32_bool(vm, pending, false, d1.win32_error),
+                    _ -> {
+                        let replace_existing: bool8 = (flags & WIN_MOVEFILE_REPLACE_EXISTING) != 0u64;
+                        mutable probe_stat: [u8; 144];
+                        let dest_exists: bool8 = !replace_existing && |private_filesystem|::newfstatat(
+                            filesystem,
+                            |private_filesystem|::LINUX_AT_FDCWD,
+                            @utf8_1[..d1.length],
+                            @mutable probe_stat[..],
+                            |private_filesystem|::AT_SYMLINK_NOFOLLOW
+                        ) == 0i64;
+                        match dest_exists {
+                            true -> finish_win32_bool(vm, pending, false, WIN32_ERROR_ALREADY_EXISTS),
+                            false -> {
+                                let status: i64 = |private_filesystem|::renameat(
+                                    filesystem,
+                                    |private_filesystem|::LINUX_AT_FDCWD,
+                                    @utf8_0[..d0.length],
+                                    |private_filesystem|::LINUX_AT_FDCWD,
+                                    @utf8_1[..d1.length]
+                                );
+                                finish_win32_bool(vm, pending, status == 0i64, linux_errno_to_win32(status))
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine win_exec_hard_link(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable wide0: [u8; 8192];
+        mutable wide1: [u8; 8192];
+        let len0: u64 = match pending.scalar_count == 1u64 && pending.structural_count == 2u64 && scalar_lo(vm, 0u64) == 0u64 {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable wide0[..]),
+            false -> 8193u64
+        };
+        let len1: u64 = match len0 <= 8192u64 {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 1u64), @mutable wide1[..]),
+            false -> 8193u64
+        };
+        let outcome: |engine|::OpOutcome = match len0 > 8192u64 || len1 > 8192u64 {
+            true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 114u8 }),
+            false -> {
+                mutable utf8_0: [u8; 4096];
+                mutable utf8_1: [u8; 4096];
+                let d0: DecodedWinPath = decode_windows_utf16le_path(@wide0[..len0], @mutable utf8_0[..]);
+                let d1: DecodedWinPath = decode_windows_utf16le_path(@wide1[..len1], @mutable utf8_1[..]);
+                match {
+                    !d0.ok || d0.length > 4096u64 -> finish_win32_bool(vm, pending, false, d0.win32_error),
+                    !d1.ok || d1.length > 4096u64 -> finish_win32_bool(vm, pending, false, d1.win32_error),
+                    _ -> {
+                        // CreateHardLinkW(lpFileName [new], lpExistingFileName [old], lpSecurityAttributes)
+                        let status: i64 = |private_filesystem|::linkat(
+                            filesystem,
+                            |private_filesystem|::LINUX_AT_FDCWD,
+                            @utf8_1[..d1.length],
+                            |private_filesystem|::LINUX_AT_FDCWD,
+                            @utf8_0[..d0.length],
+                            0i64
+                        );
+                        finish_win32_bool(vm, pending, status == 0i64, linux_errno_to_win32(status))
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine win_exec_path_attributes(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @|private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable wide_buf: [u8; 8192];
+        let is_ex: bool8 = pending.scalar_count == 1u64 && pending.structural_count == 2u64;
+        let is_plain: bool8 = pending.scalar_count == 0u64 && pending.structural_count == 1u64;
+        let raw_len: u64 = match is_ex || is_plain {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable wide_buf[..]),
+            false -> 8193u64
+        };
+        let outcome: |engine|::OpOutcome = match {
+            raw_len > 8192u64 -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 }),
+            is_ex && scalar_lo(vm, 0u64) != 0u64 -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 }),
+            is_ex && (place_capacity(bytes_at(vm, 1u64)) < 36u64 || bytes_at(vm, 1u64).access == |tags|::ACCESS_SHARED_BORROW) ->
+                |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 }),
+            _ -> {
+                mutable utf8_path: [u8; 4096];
+                let decoded: DecodedWinPath = decode_windows_utf16le_path(@wide_buf[..raw_len], @mutable utf8_path[..]);
+                match !decoded.ok || decoded.length > 4096u64 {
+                    true ->
+                        match is_ex {
+                            true -> finish_win32_bool(vm, pending, false, decoded.win32_error),
+                            false ->
+                                match |descriptor_io|::set_win32_last_error(vm, decoded.win32_error) {
+                                    true -> store_fs_u32_result(vm, pending.has_sres, pending.sres_id, pending.sres_ty, WIN_INVALID_FILE_ATTRIBUTES),
+                                    false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 })
+                                }
+                        },
+                    false -> {
+                        mutable stat_buf: [u8; 144];
+                        let status: i64 = |private_filesystem|::newfstatat(
+                            filesystem,
+                            |private_filesystem|::LINUX_AT_FDCWD,
+                            @utf8_path[..decoded.length],
+                            @mutable stat_buf[..],
+                            0i64
+                        );
+                        match status < 0i64 {
+                            true -> {
+                                let err: u32 = linux_errno_to_win32(status);
+                                match is_ex {
+                                    true -> finish_win32_bool(vm, pending, false, err),
+                                    false ->
+                                        match |descriptor_io|::set_win32_last_error(vm, err) {
+                                            true -> store_fs_u32_result(vm, pending.has_sres, pending.sres_id, pending.sres_ty, WIN_INVALID_FILE_ATTRIBUTES),
+                                            false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 })
+                                        }
+                                }
+                            },
+                            false -> {
+                                let mode: u32 = stat_mode_from_private(filesystem.abi, @stat_buf[..]);
+                                let attrs: u32 = win32_attributes_from_mode(mode);
+                                let size: u64 = stat_size_from_private(filesystem.abi, @stat_buf[..]);
+                                match !is_ex {
+                                    true ->
+                                        match |descriptor_io|::set_win32_last_error(vm, WIN32_ERROR_SUCCESS) {
+                                            true -> store_fs_u32_result(vm, pending.has_sres, pending.sres_id, pending.sres_ty, attrs),
+                                            false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 })
+                                        },
+                                    false -> {
+                                        // 36-byte WIN32_FILE_ATTRIBUTE_DATA:
+                                        // [0..4] dwFileAttributes, [4..28] creation/access/write FILETIME,
+                                        // [28..32] nFileSizeHigh, [32..36] nFileSizeLow.
+                                        mutable attr_data: [u8; 36];
+                                        put_u32_le(@mutable attr_data[..], 0u64, attrs);
+                                        put_u32_le(@mutable attr_data[..], 28u64, ((size >> 32u64) & 4294967295u64) as u32);
+                                        put_u32_le(@mutable attr_data[..], 32u64, (size & 4294967295u64) as u32);
+                                        let out_place: |storage|::PlaceBinding = bytes_at(vm, 1u64);
+                                        let out_id: u64 = place_id_at(vm, 1u64);
+                                        match write_slice_to_place(vm, out_place, out_id, @attr_data[..]) {
+                                            false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 }),
+                                            true -> finish_win32_bool(vm, pending, true, WIN32_ERROR_SUCCESS)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine win_exec_handle_metadata(
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @|private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let handle: i64 = scalar_i64(vm, 0u64);
+        let fd: i32 = win_handle_fd(handle);
+        let outcome: |engine|::OpOutcome = match {
+            pending.scalar_count == 1u64 && pending.structural_count == 0u64 -> {
+                // GetFileType(handle) -> u32 (1 = FILE_TYPE_DISK, 0 = FILE_TYPE_UNKNOWN)
+                mutable stat_buf: [u8; 144];
+                let ok: bool8 = fd >= 0i32 && |private_filesystem|::fstat(filesystem, fd, @mutable stat_buf[..]) == 0i64;
+                let file_type: u32 = match ok {
+                    true -> 1u32,
+                    false -> 0u32
+                };
+                let err_ok: bool8 = match ok {
+                    true -> |descriptor_io|::set_win32_last_error(vm, WIN32_ERROR_SUCCESS),
+                    false -> |descriptor_io|::set_win32_last_error(vm, WIN32_ERROR_INVALID_HANDLE)
+                };
+                match err_ok {
+                    false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
+                    true -> store_fs_u32_result(vm, pending.has_sres, pending.sres_id, pending.sres_ty, file_type)
+                }
+            },
+            pending.scalar_count == 3u64 && pending.structural_count == 1u64 -> {
+                // GetFileInformationByHandleEx(handle, info_class, out_buf, size) -> i32
+                let info_class: u32 = (scalar_lo(vm, 1u64) & 4294967295u64) as u32;
+                let req_size: u64 = scalar_lo(vm, 2u64) & 4294967295u64;
+                let out_place: |storage|::PlaceBinding = bytes_at(vm, 0u64);
+                let out_id: u64 = place_id_at(vm, 0u64);
+                let need_size: u64 = match info_class {
+                    0u32 -> 40u64,
+                    1u32 -> 24u64,
+                    9u32 -> 8u64,
+                    18u32 -> 24u64,
+                    _ -> 0u64
+                };
+                match {
+                    need_size == 0u64 || req_size != need_size || place_capacity(out_place) < need_size || out_place.access == |tags|::ACCESS_SHARED_BORROW ->
+                        |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
+                    fd < 0i32 -> finish_win32_bool(vm, pending, false, WIN32_ERROR_INVALID_HANDLE),
+                    _ -> {
+                        mutable stat_buf: [u8; 144];
+                        let status: i64 = |private_filesystem|::fstat(filesystem, fd, @mutable stat_buf[..]);
+                        match status < 0i64 {
+                            true -> finish_win32_bool(vm, pending, false, linux_errno_to_win32(status)),
+                            false -> {
+                                let mode: u32 = stat_mode_from_private(filesystem.abi, @stat_buf[..]);
+                                let attrs: u32 = win32_attributes_from_mode(mode);
+                                let size: u64 = stat_size_from_private(filesystem.abi, @stat_buf[..]);
+                                let inode: u64 = stat_inode_from_private(@stat_buf[..]);
+                                let is_dir: u8 = match (mode & 61440u32) == |private_filesystem|::S_IFDIR {
+                                    true -> 1u8,
+                                    false -> 0u8
+                                };
+                                mutable info_buf: [u8; 40];
+                                match info_class {
+                                    0u32 -> {
+                                        put_u32_le(@mutable info_buf[..], 32u64, attrs);
+                                    },
+                                    1u32 -> {
+                                        put_u64_le(@mutable info_buf[..], 0u64, size);
+                                        put_u64_le(@mutable info_buf[..], 8u64, size);
+                                        put_u32_le(@mutable info_buf[..], 16u64, 1u32);
+                                        info_buf[21u64] = is_dir;
+                                    },
+                                    9u32 -> {
+                                        put_u32_le(@mutable info_buf[..], 0u64, attrs);
+                                    },
+                                    _ -> {
+                                        put_u64_le(@mutable info_buf[..], 8u64, inode);
+                                    }
+                                };
+                                match write_slice_to_place(vm, out_place, out_id, @info_buf[..need_size]) {
+                                    false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
+                                    true -> finish_win32_bool(vm, pending, true, WIN32_ERROR_SUCCESS)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 })
+        };
+        outcome
+    }
+
+    machine win_exec_set_file_info(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let handle: i64 = scalar_i64(vm, 0u64);
+        let fd: i32 = win_handle_fd(handle);
+        let info_class: u32 = (scalar_lo(vm, 1u64) & 4294967295u64) as u32;
+        let req_size: u64 = scalar_lo(vm, 2u64) & 4294967295u64;
+        mutable payload: [u8; 40];
+        let outcome: |engine|::OpOutcome = match {
+            pending.scalar_count != 3u64 || pending.structural_count != 1u64 -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 }),
+            fd < 0i32 -> finish_win32_bool(vm, pending, false, WIN32_ERROR_INVALID_HANDLE),
+            info_class == 6u32 && req_size == 8u64 -> {
+                let len: u64 = read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable payload[..8u64]);
+                match len != 8u64 {
+                    true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 }),
+                    false -> {
+                        let new_len: i64 = u64_as_i64_bits(get_u64_le(@payload[..], 0u64));
+                        let status: i64 = |private_filesystem|::ftruncate(filesystem, fd, new_len);
+                        finish_win32_bool(vm, pending, status == 0i64, linux_errno_to_win32(status))
+                    }
+                }
+            },
+            info_class == 0u32 && req_size == 40u64 -> {
+                let len: u64 = read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable payload[..40u64]);
+                match len != 40u64 {
+                    true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 }),
+                    false -> {
+                        let attrs: u32 = get_u32_le(@payload[..], 32u64);
+                        let mode: i64 = match (attrs & WIN_FILE_ATTRIBUTE_READONLY) != 0u32 {
+                            true -> 292i64,
+                            false -> 420i64
+                        };
+                        let status: i64 = |private_filesystem|::fchmod(filesystem, fd, mode);
+                        finish_win32_bool(vm, pending, status == 0i64, linux_errno_to_win32(status))
+                    }
+                }
+            },
+            _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 })
+        };
+        outcome
+    }
+
+    machine win_exec_set_file_attributes(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let attrs: u32 = (scalar_lo(vm, 0u64) & 4294967295u64) as u32;
+        mutable wide_buf: [u8; 8192];
+        let raw_len: u64 = match pending.scalar_count == 1u64 && pending.structural_count == 1u64 {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable wide_buf[..]),
+            false -> 8193u64
+        };
+        let outcome: |engine|::OpOutcome = match raw_len > 8192u64 {
+            true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 }),
+            false -> {
+                mutable utf8_path: [u8; 4096];
+                let decoded: DecodedWinPath = decode_windows_utf16le_path(@wide_buf[..raw_len], @mutable utf8_path[..]);
+                match !decoded.ok || decoded.length > 4096u64 {
+                    true -> finish_win32_bool(vm, pending, false, decoded.win32_error),
+                    false -> {
+                        let mode: i64 = match (attrs & WIN_FILE_ATTRIBUTE_READONLY) != 0u32 {
+                            true -> 292i64,
+                            false -> 420i64
+                        };
+                        let status: i64 = |private_filesystem|::fchmodat(filesystem, |private_filesystem|::LINUX_AT_FDCWD, @utf8_path[..decoded.length], mode);
+                        finish_win32_bool(vm, pending, status == 0i64, linux_errno_to_win32(status))
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine strip_find_wildcard_dir(
+        utf8_path: @[u8]
+    ) -> u64
+        reaches none
+        ensures result <= utf8_path.length
+    {
+        // Strip trailing `/*` or `/*.*` to locate the directory to enumerate.
+        let len: u64 = utf8_path.length;
+        let outcome: u64 = match {
+            len >= 4u64 && utf8_path[len - 4u64] == 47u8 && utf8_path[len - 3u64] == 42u8 && utf8_path[len - 2u64] == 46u8 && utf8_path[len - 1u64] == 42u8 ->
+                match len == 4u64 {
+                    true -> 1u64,
+                    false -> len - 4u64
+                },
+            len >= 2u64 && utf8_path[len - 2u64] == 47u8 && utf8_path[len - 1u64] == 42u8 ->
+                match len == 2u64 {
+                    true -> 1u64,
+                    false -> len - 2u64
+                },
+            _ -> len
+        };
+        outcome
+    }
+
+    // Read ONE directory entry from `dir_fd` using `getdents64`, rewind the
+    // directory offset to `d_off` of that entry so subsequent `FindNextFileW`
+    // calls visit every entry in order, and populate a 592-byte WIN32_FIND_DATAW.
+    machine read_one_win32_find_entry(
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        dir_fd: i32,
+        find_data: @mutable [u8]
+    ) -> i64
+        requires find_data.length >= 592u64
+        reaches none
+    {
+        mutable raw_dents: [u8; 320];
+        let nread: i64 = |private_filesystem|::getdents64(filesystem, dir_fd, @mutable raw_dents[..]);
+        let outcome: i64 = match {
+            nread <= 0i64 -> nread,
+            (nread as u64) < 20u64 || (nread as u64) > 320u64 -> 0i64 - |private_filesystem|::EINVAL,
+            _ -> {
+                let next_off: i64 = u64_as_i64_bits(get_u64_le(@raw_dents[..], 8u64));
+                let d_type: u8 = raw_dents[18u64];
+                _ = |private_filesystem|::lseek(filesystem, dir_fd, next_off, |private_filesystem|::SEEK_SET);
+                let attrs: u32 = match d_type == 4u8 {
+                    true -> WIN_FILE_ATTRIBUTE_DIRECTORY,
+                    false -> WIN_FILE_ATTRIBUTE_NORMAL
+                };
+                put_u32_le(find_data, 0u64, attrs);
+                let name_end: u64 = find_dent_nul(@raw_dents[..nread as u64], 19u64);
+                encode_ascii_name_to_utf16le(@raw_dents[19u64..name_end], find_data, 44u64, 0u64);
+                1i64
+            }
+        };
+        outcome
+
+        machine find_dent_nul(
+            bytes: @[u8],
+            cursor: u64
+        ) -> u64
+            requires cursor <= bytes.length
+            reaches none
+            terminates by bytes.length - cursor
+            ensures result >= cursor && result <= bytes.length
+        {
+            transition {
+                cursor >= bytes.length || bytes[cursor] == 0u8 -> cursor,
+                _ -> find_dent_nul(bytes, cursor + 1u64)
+            }
+        }
+
+        machine encode_ascii_name_to_utf16le(
+            name: @[u8],
+            dest: @mutable [u8],
+            base_offset: u64,
+            index: u64
+        )
+            requires index <= name.length && index <= 259u64 && dest.length >= 592u64 && base_offset == 44u64
+            reaches none
+            terminates by name.length - index
+        {
+            match index >= name.length || index >= 259u64 {
+                true -> {
+                    put_u16_le(dest, base_offset + index * 2u64, 0u16);
+                },
+                false -> {
+                    put_u16_le(dest, base_offset + index * 2u64, name[index] as u16);
+                    encode_ascii_name_to_utf16le(name, dest, base_offset, index + 1u64)
+                }
+            };
+        }
+    }
+
+    machine win_exec_find_first(
+        semantic: @[u8],
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let out_place: |storage|::PlaceBinding = bytes_at(vm, 1u64);
+        let out_id: u64 = place_id_at(vm, 1u64);
+        mutable wide_buf: [u8; 8192];
+        let raw_len: u64 = match pending.scalar_count == 0u64 && pending.structural_count == 2u64 {
+            true -> read_place_to_buf(semantic, vm, place_at(vm, 0u64), @mutable wide_buf[..]),
+            false -> 8193u64
+        };
+        let outcome: |engine|::OpOutcome = match raw_len > 8192u64 || place_capacity(out_place) < 592u64 || out_place.access == |tags|::ACCESS_SHARED_BORROW {
+            true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 }),
+            false -> {
+                mutable utf8_path: [u8; 4096];
+                let decoded: DecodedWinPath = decode_windows_utf16le_path(@wide_buf[..raw_len], @mutable utf8_path[..]);
+                match !decoded.ok || decoded.length > 4096u64 {
+                    true -> finish_win32_handle(vm, pending, -1i64, decoded.win32_error),
+                    false -> {
+                        let dir_len: u64 = strip_find_wildcard_dir(@utf8_path[..decoded.length]);
+                        let dir_flag: i64 = match filesystem.abi == |private_filesystem|::ABI_LINUX_ARM64 {
+                            true -> |private_filesystem|::O_DIRECTORY_ARM64,
+                            false -> |private_filesystem|::O_DIRECTORY_X64
+                        };
+                        let dir_fd: i64 = |private_filesystem|::openat(
+                            filesystem,
+                            |private_filesystem|::LINUX_AT_FDCWD,
+                            @utf8_path[..dir_len],
+                            |private_filesystem|::O_RDONLY | dir_flag,
+                            0i64
+                        );
+                        match dir_fd < 0i64 || dir_fd > 2147483647i64 {
+                            true -> finish_win32_handle(vm, pending, -1i64, linux_errno_to_win32(dir_fd)),
+                            false -> {
+                                mutable find_data: [u8; 592];
+                                let entry_res: i64 = read_one_win32_find_entry(filesystem, dir_fd as i32, @mutable find_data[..]);
+                                match {
+                                    entry_res <= 0i64 -> {
+                                        _ = |private_filesystem|::close(filesystem, dir_fd as i32);
+                                        let err: u32 = match entry_res == 0i64 {
+                                            true -> WIN32_ERROR_FILE_NOT_FOUND,
+                                            false -> linux_errno_to_win32(entry_res)
+                                        };
+                                        finish_win32_handle(vm, pending, -1i64, err)
+                                    },
+                                    !write_slice_to_place(vm, out_place, out_id, @find_data[..]) -> {
+                                        _ = |private_filesystem|::close(filesystem, dir_fd as i32);
+                                        |engine|::yield_op(|engine|::RunEvent::Malformed { code: 113u8 })
+                                    },
+                                    _ -> finish_win32_handle(vm, pending, dir_fd, WIN32_ERROR_SUCCESS)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine win_exec_find_next(
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let handle: i64 = scalar_i64(vm, 0u64);
+        let fd: i32 = win_handle_fd(handle);
+        let out_place: |storage|::PlaceBinding = bytes_at(vm, 0u64);
+        let out_id: u64 = place_id_at(vm, 0u64);
+        let outcome: |engine|::OpOutcome = match {
+            pending.scalar_count != 1u64 || pending.structural_count != 1u64 || place_capacity(out_place) < 592u64 || out_place.access == |tags|::ACCESS_SHARED_BORROW ->
+                |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
+            fd < 0i32 -> finish_win32_bool(vm, pending, false, WIN32_ERROR_INVALID_HANDLE),
+            _ -> {
+                mutable find_data: [u8; 592];
+                let entry_res: i64 = read_one_win32_find_entry(filesystem, fd, @mutable find_data[..]);
+                match {
+                    entry_res == 0i64 -> finish_win32_bool(vm, pending, false, WIN32_ERROR_NO_MORE_FILES),
+                    entry_res < 0i64 -> finish_win32_bool(vm, pending, false, linux_errno_to_win32(entry_res)),
+                    !write_slice_to_place(vm, out_place, out_id, @find_data[..]) -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
+                    _ -> finish_win32_bool(vm, pending, true, WIN32_ERROR_SUCCESS)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine win_exec_find_close(
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let handle: i64 = scalar_i64(vm, 0u64);
+        let fd: i32 = win_handle_fd(handle);
+        let outcome: |engine|::OpOutcome = match {
+            pending.scalar_count == 1u64 && pending.structural_count == 0u64 ->
+                match fd < 0i32 {
+                    true -> finish_win32_bool(vm, pending, false, WIN32_ERROR_INVALID_HANDLE),
+                    false -> {
+                        let status: i64 = |private_filesystem|::close(filesystem, fd);
+                        finish_win32_bool(vm, pending, status == 0i64, linux_errno_to_win32(status))
+                    }
+                },
+            _ -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 })
+        };
+        outcome
+    }
+
+    machine win_exec_flush(
+        vm: @mutable |storage|::InterpreterState,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        pending: |storage|::PendingFilesystem
+    ) -> |engine|::OpOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let handle: i64 = scalar_i64(vm, 0u64);
+        let fd: i32 = win_handle_fd(handle);
+        let outcome: |engine|::OpOutcome = match {
+            pending.scalar_count != 1u64 || pending.structural_count != 0u64 -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 }),
+            fd < 0i32 -> finish_win32_bool(vm, pending, false, WIN32_ERROR_INVALID_HANDLE),
+            _ -> {
+                let status: i64 = |private_filesystem|::fsync(filesystem, fd);
+                finish_win32_bool(vm, pending, status == 0i64, linux_errno_to_win32(status))
+            }
+        };
+        outcome
+    }
+}
+
+// Unified cross-OS private filesystem dispatch based on the VM's bound target
+// platform (`FS_PLATFORM_DARWIN` or `FS_PLATFORM_WINDOWS`). Fails closed when
+// no private filesystem is active or on an unrecognized platform tag.
+public machine exec_pending_cross_os_private_fs(
+    semantic: @[u8],
+    vm: @mutable |storage|::InterpreterState,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let platform: u8 = get_platform(vm);
+    transition platform {
+        1u8 -> exec_pending_darwin_private_fs(semantic, vm, filesystem),
+        2u8 -> exec_pending_windows_private_fs(semantic, vm, filesystem),
+        _ -> |engine|::yield_op(|engine|::RunEvent::Unavailable)
+    }
 }

@@ -23,8 +23,10 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg;
 use {wire}/hashes/digest_encoder.omg as digest;
+use {omega}/language/core/collections/byte_observation.omg;
 use engine/indexing.omg;
 use engine/clock.omg as host_clock;
+use engine/filesystem_io.omg;
 use memory/storage.omg;
 
 public data Binding [copy] {
@@ -35,6 +37,65 @@ public data Binding [copy] {
     case ClockRead;
     case Input;
     case Output;
+    case WindowsStdHandle;
+    case WindowsLastError;
+    case WindowsReadFile;
+    case WindowsWriteFile;
+    case WindowsCrtInput;
+    case WindowsCrtOutput;
+    case WindowsCrtSetMode;
+}
+
+machine span_bytes(
+    bytes: @[u8],
+    span: |native|::Span
+) -> @[u8] {
+    transition span.start < span.end && span.end <= bytes.length {
+        true -> @bytes[span.start..span.end],
+        false -> @bytes[..0u64]
+    }
+}
+
+machine bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool8 {
+    transition left_bytes.length == right_bytes.length {
+        false -> false,
+        true -> scan(left_bytes, right_bytes, 0u64)
+    }
+
+    machine scan(
+        first_slice: @[u8],
+        second_slice: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires first_slice.length == second_slice.length && byte_index <= first_slice.length
+        terminates by first_slice.length - byte_index
+    {
+        let outcome: bool8 = match byte_index == first_slice.length {
+            true -> true,
+            false ->
+                match {
+                    first_slice.length - byte_index >= 8u64 ->
+                        match |byte_observation|::load_u64_le(first_slice, byte_index) == |byte_observation|::load_u64_le(second_slice, byte_index) {
+                            true -> scan(first_slice, second_slice, byte_index + 8u64),
+                            false -> false
+                        },
+                    first_slice.length - byte_index >= 4u64 ->
+                        match |byte_observation|::load_u32_le(first_slice, byte_index) == |byte_observation|::load_u32_le(second_slice, byte_index) {
+                            true -> scan(first_slice, second_slice, byte_index + 4u64),
+                            false -> false
+                        },
+                    _ ->
+                        match first_slice[byte_index] == second_slice[byte_index] {
+                            true -> scan(first_slice, second_slice, byte_index + 1u64),
+                            false -> false
+                        }
+                }
+        };
+        outcome
+    }
 }
 
 public machine bind(
@@ -89,6 +150,189 @@ public machine bind(
     outcome
 }
 
+// Recognize and strictly validate canonical `kernel32.dll` Windows stdio
+// imports (`GetStdHandle`, `GetLastError`, `ReadFile`, `WriteFile`).
+// Returns `Binding::Missing` when the import is not one of those 4 exports,
+// and `Binding::Refused` whenever a recognized export violates its exact ABI.
+machine bind_windows_stdio(
+    bytes: @[u8],
+    types: @[|structural|::StructuralRow],
+    row: @|calling|::BoundaryMachineRow,
+    target: u8,
+    storage: @[u8],
+    raw: |native|::Locator
+) -> Binding {
+    let is_windows: bool8 = target == |products|::PROFILE_WINDOWS_X64 || target == |products|::PROFILE_WINDOWS_ARM64;
+    let outcome: Binding = match is_windows {
+        false -> Binding::Missing,
+        true ->
+            match raw {
+                |native|::Locator::PeByName { library, symbol } -> {
+                    let kernel32: [u8; 12] = "kernel32.dll";
+                    let lib_bytes: @[u8] = span_bytes(storage, library);
+                    let sym_bytes: @[u8] = span_bytes(storage, symbol);
+                    let s_std_handle: [u8; 12] = "GetStdHandle";
+                    let s_last_error: [u8; 12] = "GetLastError";
+                    let s_read_file: [u8; 8] = "ReadFile";
+                    let s_write_file: [u8; 9] = "WriteFile";
+                    match !bytes_equal(lib_bytes, @kernel32[..]) {
+                        true -> Binding::Missing,
+                        false ->
+                            match {
+                                bytes_equal(sym_bytes, @s_std_handle[..]) -> validate_win_get_std_handle(bytes, row),
+                                bytes_equal(sym_bytes, @s_last_error[..]) -> validate_win_get_last_error(bytes, row),
+                                bytes_equal(sym_bytes, @s_read_file[..]) -> validate_win_transfer(bytes, types, row, true),
+                                bytes_equal(sym_bytes, @s_write_file[..]) -> validate_win_transfer(bytes, types, row, false),
+                                _ -> Binding::Missing
+                            }
+                    }
+                },
+                _ -> Binding::Missing
+            }
+    };
+    outcome
+
+    machine validate_win_get_std_handle(
+        bytes: @[u8],
+        row: @|calling|::BoundaryMachineRow
+    ) -> Binding {
+        mutable order: |wire|::WireReader = |wire|::WireReader { offset: row.parameter_order_start };
+        mutable scalars: |wire|::WireReader = |wire|::WireReader { offset: row.scalar_parameters_start };
+        mutable output: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
+        let order_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable order, bytes, 1u64);
+        let p0_kind: |wire|::ReadU8Result = |wire|::read_u8(@mutable order, bytes);
+        let scalar_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable scalars, bytes, 2u64);
+        let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable output, bytes);
+        let ok: bool8 = row.result_lifetime_count == 0u64 && row.parameter_count == 1u64 && row.scalar_parameter_count == 1u64 && row.structural_parameter_count == 0u64
+            && row.result_tag == |tags|::CALL_RESULT_SCALAR && order_count.status == |codec|::CODEC_OK && order_count.value == 1u64 && p0_kind.status == |codec|::CODEC_OK
+            && p0_kind.value == 0u8 && scalar_count.status == |codec|::CODEC_OK && scalar_count.value == 1u64 && tag.status == |codec|::CODEC_OK
+            && tag.value == |tags|::CALL_RESULT_SCALAR && integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_SIGNED, 32u16)
+            && integer(|places|::decode_scalar_type_wire(@mutable output, bytes), |places|::INT_WIRE_SIGNED, 64u16);
+        transition ok {
+            true -> Binding::WindowsStdHandle,
+            false -> Binding::Refused
+        }
+    }
+
+    machine validate_win_get_last_error(
+        bytes: @[u8],
+        row: @|calling|::BoundaryMachineRow
+    ) -> Binding {
+        mutable output: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
+        let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable output, bytes);
+        let ok: bool8 = row.result_lifetime_count == 0u64 && row.parameter_count == 0u64 && row.scalar_parameter_count == 0u64 && row.structural_parameter_count == 0u64
+            && row.result_tag == |tags|::CALL_RESULT_SCALAR && tag.status == |codec|::CODEC_OK && tag.value == |tags|::CALL_RESULT_SCALAR && integer(
+            |places|::decode_scalar_type_wire(@mutable output, bytes),
+            |places|::INT_WIRE_UNSIGNED,
+            32u16
+        );
+        transition ok {
+            true -> Binding::WindowsLastError,
+            false -> Binding::Refused
+        }
+    }
+
+    machine validate_win_transfer(
+        bytes: @[u8],
+        types: @[|structural|::StructuralRow],
+        row: @|calling|::BoundaryMachineRow,
+        is_read: bool8
+    ) -> Binding {
+        mutable order: |wire|::WireReader = |wire|::WireReader { offset: row.parameter_order_start };
+        mutable scalars: |wire|::WireReader = |wire|::WireReader { offset: row.scalar_parameters_start };
+        mutable structurals: |wire|::WireReader = |wire|::WireReader { offset: row.structural_parameters_start };
+        mutable output: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
+        let order_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable order, bytes, 1u64);
+        let scalar_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable scalars, bytes, 2u64);
+        let struct_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable structurals, bytes, 1u64);
+        let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable output, bytes);
+        let header_ok: bool8 = row.result_lifetime_count == 0u64 && row.parameter_count == 4u64 && row.scalar_parameter_count == 2u64 && row.structural_parameter_count == 2u64
+            && row.result_tag == |tags|::CALL_RESULT_SCALAR && order_count.status == |codec|::CODEC_OK && order_count.value == 4u64 && scalar_count.status == |codec|::CODEC_OK
+            && scalar_count.value == 2u64 && struct_count.status == |codec|::CODEC_OK && struct_count.value == 2u64 && tag.status == |codec|::CODEC_OK
+            && tag.value == |tags|::CALL_RESULT_SCALAR;
+        let outcome: Binding = match !header_ok {
+            true -> Binding::Refused,
+            false -> {
+                let ord0: |wire|::ReadU8Result = |wire|::read_u8(@mutable order, bytes);
+                let ord1: |wire|::ReadU8Result = |wire|::read_u8(@mutable order, bytes);
+                let ord2: |wire|::ReadU8Result = |wire|::read_u8(@mutable order, bytes);
+                let ord3: |wire|::ReadU8Result = |wire|::read_u8(@mutable order, bytes);
+                let order_ok: bool8 = ord0.status == |codec|::CODEC_OK && ord0.value == 0u8 && ord1.status == |codec|::CODEC_OK && ord1.value == 1u8
+                    && ord2.status == |codec|::CODEC_OK && ord2.value == 1u8 && ord3.status == |codec|::CODEC_OK && ord3.value == 0u8;
+                let scalars_ok: bool8 = integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_SIGNED, 64u16)
+                    && integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_UNSIGNED, 64u16) && integer(
+                    |places|::decode_scalar_type_wire(@mutable output, bytes),
+                    |places|::INT_WIRE_SIGNED,
+                    32u16
+                );
+                let buf_formal: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable structurals, bytes, 0u64, true);
+                let count_formal: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable structurals, bytes, 1u64, true);
+                let buf_ok: bool8 = byte_view(bytes, types, buf_formal, is_read);
+                let count_ok: bool8 = borrowed_u32(bytes, types, count_formal);
+                match order_ok && scalars_ok && buf_ok && count_ok {
+                    false -> Binding::Refused,
+                    true ->
+                        match is_read {
+                            true -> Binding::WindowsReadFile,
+                            false -> Binding::WindowsWriteFile
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine borrowed_u32(
+        bytes: @[u8],
+        types: @[|structural|::StructuralRow],
+        formal: |contracts|::StructuralParameter
+    ) -> bool8 {
+        let found: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(types, formal.storage, 0u64);
+        let outcome: bool8 = match {
+            formal.status != |codec|::CODEC_OK || formal.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
+            formal.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || formal.qualified -> false,
+            !found.found || found.index >= types.length -> false,
+            types[found.index].header.shape.shape_tag != |structural_type_wire|::TAG_PRIMITIVE_SCALAR -> false,
+            types[found.index].header.shape.declares_requires || types[found.index].header.owns_linear_claim -> false,
+            _ -> {
+                mutable reader: |wire|::WireReader = |wire|::WireReader { offset: types[found.index].header.shape.offset };
+                integer(|places|::decode_scalar_type_wire(@mutable reader, bytes), |places|::INT_WIRE_UNSIGNED, 32u16)
+            }
+        };
+        outcome
+    }
+}
+
+machine validate_windows_crt_setmode(
+    bytes: @[u8],
+    row: @|calling|::BoundaryMachineRow
+) -> Binding {
+    mutable order: |wire|::WireReader = |wire|::WireReader { offset: row.parameter_order_start };
+    mutable scalars: |wire|::WireReader = |wire|::WireReader { offset: row.scalar_parameters_start };
+    mutable output: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
+    let order_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable order, bytes, 1u64);
+    let scalar_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable scalars, bytes, 2u64);
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable output, bytes);
+    let ord0: |wire|::ReadU8Result = |wire|::read_u8(@mutable order, bytes);
+    let ord1: |wire|::ReadU8Result = |wire|::read_u8(@mutable order, bytes);
+    let ok: bool8 = row.result_lifetime_count == 0u64 && row.parameter_count == 2u64 && row.scalar_parameter_count == 2u64 && row.structural_parameter_count == 0u64
+        && row.result_tag == |tags|::CALL_RESULT_SCALAR && order_count.status == |codec|::CODEC_OK && order_count.value == 2u64 && ord0.status == |codec|::CODEC_OK
+        && ord0.value == 0u8 && ord1.status == |codec|::CODEC_OK && ord1.value == 0u8 && scalar_count.status == |codec|::CODEC_OK && scalar_count.value == 2u64
+        && tag.status == |codec|::CODEC_OK && tag.value == |tags|::CALL_RESULT_SCALAR && integer(
+        |places|::decode_scalar_type_wire(@mutable scalars, bytes),
+        |places|::INT_WIRE_SIGNED,
+        32u16
+    ) && integer(|places|::decode_scalar_type_wire(@mutable scalars, bytes), |places|::INT_WIRE_SIGNED, 32u16) && integer(
+        |places|::decode_scalar_type_wire(@mutable output, bytes),
+        |places|::INT_WIRE_SIGNED,
+        32u16
+    );
+    transition ok {
+        true -> Binding::WindowsCrtSetMode,
+        false -> Binding::Refused
+    }
+}
+
 // Saved programs resolve the callable and service against the approved
 // installation. Source publication already assigned each concrete boundary
 // its own ID. Both must satisfy the very same physical ABI.
@@ -126,12 +370,31 @@ machine from_plan(
                     }
                 },
                 |plans|::Resolution::Import { locator,.. } -> {
-                    mutable encoder: |digest|::DomainDigestEncoder;
-                    let kind: u8 = |file|::libc(semantic, types, row, target, storage, raw);
-                    match {
-                        kind != 0 -> Binding::Filesystem { kind: kind },
-                        row.result_lifetime_count != 0 -> Binding::Refused,
-                        _ -> validate(semantic, types, row, |abi|::descriptor_import_by_digest(@mutable encoder, target, locator.identity_digest), false)
+                    let win_stdio: Binding = bind_windows_stdio(semantic, types, row, target, storage, raw);
+                    match !(win_stdio in Binding::Missing) {
+                        true -> win_stdio,
+                        false -> {
+                            let fs_bound: |file|::FilesystemBinding = |file|::bind_import(semantic, types, row, target, storage, raw);
+                            match {
+                                fs_bound.matched -> Binding::Filesystem { kind: fs_bound.host_kind },
+                                fs_bound.refused -> Binding::Refused,
+                                row.result_lifetime_count != 0 -> Binding::Refused,
+                                _ -> {
+                                    mutable encoder: |digest|::DomainDigestEncoder;
+                                    match |abi|::descriptor_mode_import_by_digest(@mutable encoder, target, locator.identity_digest) {
+                                        true -> validate_windows_crt_setmode(semantic, row),
+                                        false ->
+                                            validate(
+                                                semantic,
+                                                types,
+                                                row,
+                                                |abi|::descriptor_import_by_digest(@mutable encoder, target, locator.identity_digest),
+                                                false
+                                            )
+                                    }
+                                }
+                            }
+                        }
                     }
                 },
                 _ -> Binding::Refused
@@ -317,11 +580,21 @@ machine validate(
     mapped_files: bool8
 ) -> Binding {
     let input: bool8 = matched.operation == |abi|::DESC_OP_READ;
+    let is_windows_crt: bool8 = matched.abi == |abi|::DESC_ABI_WINDOWS_CRT;
     let outcome: Binding = match {
         !matched.some || (!input && matched.operation != |abi|::DESC_OP_WRITE) -> Binding::Refused,
-        matched.abi == |abi|::DESC_ABI_WINDOWS_CRT -> Binding::Refused,
         row.parameter_count != 3 || row.scalar_parameter_count != 2 || row.structural_parameter_count != 1 -> Binding::Refused,
-        !ordered(bytes, row.parameter_order_start, 1) || !scalar_signature(bytes, row) -> Binding::Refused,
+        !ordered(bytes, row.parameter_order_start, 1) -> Binding::Refused,
+        is_windows_crt ->
+            match scalar_signature_crt(bytes, row) && borrowed_scalar(bytes, row.structural_parameters_start, types, input) {
+                false -> Binding::Refused,
+                true ->
+                    match input {
+                        true -> Binding::WindowsCrtInput,
+                        false -> Binding::WindowsCrtOutput
+                    }
+            },
+        !scalar_signature(bytes, row) -> Binding::Refused,
         borrowed_scalar(bytes, row.structural_parameters_start, types, input) ->
             match input {
                 true -> Binding::Input,
@@ -525,6 +798,24 @@ machine scalar_signature(
     outcome
 }
 
+machine scalar_signature_crt(
+    bytes: @[u8],
+    row: @|calling|::BoundaryMachineRow
+) -> bool8 {
+    mutable parameters: |wire|::WireReader = |wire|::WireReader { offset: row.scalar_parameters_start };
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable parameters, bytes, 2);
+    mutable result: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable result, bytes);
+    let outcome: bool8 = match {
+        count.status != |codec|::CODEC_OK || count.value != 2 || tag.status != |codec|::CODEC_OK || tag.value != row.result_tag -> false,
+        !integer(|places|::decode_scalar_type_wire(@mutable parameters, bytes), |places|::INT_WIRE_SIGNED, 32) -> false,
+        !integer(|places|::decode_scalar_type_wire(@mutable parameters, bytes), |places|::INT_WIRE_UNSIGNED, 32) -> false,
+        tag.value == |tags|::CALL_RESULT_UNIT -> true,
+        _ -> tag.value == |tags|::CALL_RESULT_SCALAR && integer(|places|::decode_scalar_type_wire(@mutable result, bytes), |places|::INT_WIRE_SIGNED, 32)
+    };
+    outcome
+}
+
 machine borrowed_scalar(
     bytes: @[u8],
     start: u64,
@@ -552,6 +843,16 @@ machine borrowed_scalar(
     outcome
 }
 
+machine filesystem_platform_for_target(
+    target: u8
+) -> u8 {
+    transition {
+        target == |products|::PROFILE_MACOS_ARM64 || target == |products|::PROFILE_MACOS_X64 -> |filesystem_io|::FS_PLATFORM_DARWIN,
+        target == |products|::PROFILE_WINDOWS_X64 || target == |products|::PROFILE_WINDOWS_ARM64 -> |filesystem_io|::FS_PLATFORM_WINDOWS,
+        _ -> |filesystem_io|::FS_PLATFORM_LINUX
+    }
+}
+
 machine install(
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot],
@@ -564,6 +865,7 @@ machine install(
 ) -> bool8 {
     let rows: @[|calling|::BoundaryMachineRow] = |storage|::catalog_boundary_machines(buffers);
     let types: @[|structural|::StructuralRow] = |storage|::catalog_structural_types(buffers);
+    let profile_tag: u8 = |products|::profile_from_target_name(target);
     transition {
         supplies.length == 0 -> true,
         counts.boundary_machine_count > rows.length || counts.structural_type_count > types.length -> false,
@@ -574,6 +876,7 @@ machine install(
                 @types[..counts.structural_type_count],
                 @rows[..counts.boundary_machine_count],
                 target,
+                profile_tag,
                 storage,
                 supplies,
                 interpreter,
@@ -588,6 +891,7 @@ machine install_rows(
     types: @[|structural|::StructuralRow],
     rows: @[|calling|::BoundaryMachineRow],
     target: @[u8],
+    profile_tag: u8,
     storage: @[u8],
     supplies: @[|native|::Binding],
     interpreter: @mutable |storage|::InterpreterState,
@@ -602,12 +906,13 @@ machine install_rows(
             let admitted: bool8 = install_slot(
                 interpreter,
                 rows[index].boundary_id,
+                profile_tag,
                 bind(semantic, names, types, @rows[index], target, storage, supplies),
                 false
             );
             match admitted {
                 false -> false,
-                true -> install_rows(semantic, names, types, rows, target, storage, supplies, interpreter, index + 1)
+                true -> install_rows(semantic, names, types, rows, target, profile_tag, storage, supplies, interpreter, index + 1)
             }
         }
     };
@@ -617,18 +922,53 @@ machine install_rows(
 machine install_slot(
     interpreter: @mutable |storage|::InterpreterState,
     id: u64,
+    target_profile: u8,
     binding: Binding,
     files_only: bool8
 ) -> bool8 {
+    let fs_platform: u8 = filesystem_platform_for_target(target_profile);
     let outcome: bool8 = match binding {
         Binding::Missing -> true,
         Binding::Refused -> false,
-        Binding::Filesystem { kind } ->
-            interpreter.filesystem in |storage|::FilesystemMode::Mapped && |storage|::install_host_boundary_slot(interpreter, id, kind, true),
+        Binding::Filesystem { kind } -> {
+            let fs_enabled: bool8 = !(interpreter.filesystem in |storage|::FilesystemMode::Disabled);
+            let platform_ready: bool8 = match fs_platform == |filesystem_io|::FS_PLATFORM_LINUX {
+                true -> true,
+                false -> |filesystem_io|::set_platform(interpreter, fs_platform)
+            };
+            fs_enabled && platform_ready && |storage|::install_host_boundary_slot(interpreter, id, kind, true)
+        },
         Binding::ClockRead -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_CLOCK_READ, true),
         Binding::Timer -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_TIMER_WAIT, true),
         Binding::Input -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_READ_FD, true),
-        Binding::Output -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD, true)
+        Binding::Output -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD, true),
+        Binding::WindowsStdHandle -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD, true),
+        Binding::WindowsLastError -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_READ_FD, true),
+        Binding::WindowsReadFile ->
+            match interpreter.filesystem in |storage|::FilesystemMode::Disabled {
+                true -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_READ_FD, true),
+                false ->
+                    |filesystem_io|::set_platform(interpreter, |filesystem_io|::FS_PLATFORM_WINDOWS) && |storage|::install_host_boundary_slot(
+                        interpreter,
+                        id,
+                        |bounds|::HOST_BOUNDARY_FS_READ,
+                        true
+                    )
+            },
+        Binding::WindowsWriteFile ->
+            match interpreter.filesystem in |storage|::FilesystemMode::Disabled {
+                true -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD, true),
+                false ->
+                    |filesystem_io|::set_platform(interpreter, |filesystem_io|::FS_PLATFORM_WINDOWS) && |storage|::install_host_boundary_slot(
+                        interpreter,
+                        id,
+                        |bounds|::HOST_BOUNDARY_FS_WRITE,
+                        true
+                    )
+            },
+        Binding::WindowsCrtInput -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_READ_FD, true),
+        Binding::WindowsCrtOutput -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD, true),
+        Binding::WindowsCrtSetMode -> files_only || |storage|::install_host_boundary_slot(interpreter, id, |bounds|::HOST_BOUNDARY_POSIX_WRITE_SLICE_FD, true)
     };
     outcome
 }
@@ -690,7 +1030,8 @@ machine published_rows(
             let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(rows, id);
             match {
                 id <= previous || !found.found || found.index >= rows.length -> false,
-                !install_slot(interpreter, id, bind_published(semantic, types, @rows[found.index], target, product, storage, source), files_only) -> false,
+                !install_slot(interpreter, id, target, bind_published(semantic, types, @rows[found.index], target, product, storage, source), files_only) ->
+                    false,
                 _ -> published_rows(semantic, types, rows, target, product, storage, published, files_only, interpreter, id, index + 1)
             }
         }
@@ -716,22 +1057,14 @@ machine bind_published(
                 source.parameter_count as u64 != row.parameter_count -> Binding::Refused,
                 _ -> {
                     let binding: Binding = from_plan(semantic, types, row, target, storage, locator, |plans|::normalize(0, target, storage, locator));
-                    let paths: bool8 = match binding {
-                        Binding::Filesystem { kind } -> kind == |bounds|::HOST_BOUNDARY_FS_REALPATH,
-                        _ -> false
-                    };
-                    let second: u8 = match binding {
-                        Binding::Timer -> 1u8,
-                        Binding::Filesystem { .. } ->
-                            match paths || row.parameter_count != 2 {
-                                true -> 2u8,
-                                false -> 3u8
-                            },
-                        _ -> 2u8
-                    };
-                    match published_kinds(@source.parameter_kinds[..], row.parameter_count, paths, second, 0) {
-                        true -> binding,
-                        false -> Binding::Refused
+                    match binding {
+                        Binding::Missing -> Binding::Missing,
+                        Binding::Refused -> Binding::Refused,
+                        _ ->
+                            match published_kinds_from_row(semantic, types, row, @source.parameter_kinds[..]) {
+                                true -> binding,
+                                false -> Binding::Refused
+                            }
                     }
                 }
             }
@@ -739,22 +1072,80 @@ machine bind_published(
     outcome
 }
 
-machine published_kinds(
-    kinds: @[u8],
-    count: u64,
-    paths: bool8,
-    second: u8,
-    index: u64
-) -> bool8
-    requires index <= count
-    terminates by count - index
-{
+// Verify each published parameter_kind slot (`1` = scalar, `2` = borrowed
+// storage/array/scalar-ref/record, `3` = borrowed byte view) directly against
+// the boundary row's canonical parameter_order and structural_parameters.
+machine published_kinds_from_row(
+    bytes: @[u8],
+    types: @[|structural|::StructuralRow],
+    row: @|calling|::BoundaryMachineRow,
+    kinds: @[u8]
+) -> bool8 {
+    let total: u64 = row.parameter_count;
     let outcome: bool8 = match {
-        index == count -> true,
-        index >= kinds.length -> false,
-        index == 1 && kinds[index] != second -> false,
-        index != 1 && kinds[index] != (match paths { true -> 2u8, false -> 1u8 }) -> false,
-        _ -> published_kinds(kinds, count, paths, second, index + 1)
+        total == 0u64 -> true,
+        total > kinds.length -> false,
+        _ -> {
+            mutable order: |wire|::WireReader = |wire|::WireReader { offset: row.parameter_order_start };
+            mutable structurals: |wire|::WireReader = |wire|::WireReader { offset: row.structural_parameters_start };
+            let order_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable order, bytes, 1u64);
+            let struct_count_ok: bool8 = match row.structural_parameter_count == 0u64 {
+                true -> true,
+                false -> {
+                    let struct_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable structurals, bytes, 1u64);
+                    struct_count.status == |codec|::CODEC_OK && struct_count.value == row.structural_parameter_count
+                }
+            };
+            match {
+                order_count.status != |codec|::CODEC_OK || order_count.value != total -> false,
+                !struct_count_ok -> false,
+                _ -> check_loop(bytes, types, @mutable order, @mutable structurals, kinds, total, 0u64, 0u64, row.structural_parameter_count)
+            }
+        }
     };
     outcome
+
+    machine check_loop(
+        bytes: @[u8],
+        types: @[|structural|::StructuralRow],
+        order: @mutable |wire|::WireReader,
+        structurals: @mutable |wire|::WireReader,
+        kinds: @[u8],
+        total: u64,
+        index: u64,
+        structural_seen: u64,
+        structural_total: u64
+    ) -> bool8
+        requires index <= total && total <= kinds.length
+        terminates by total - index
+    {
+        let outcome: bool8 = match index == total {
+            true -> structural_seen == structural_total,
+            false -> {
+                let tag: |wire|::ReadU8Result = |wire|::read_u8(order, bytes);
+                match {
+                    tag.status != |codec|::CODEC_OK -> false,
+                    tag.value == 0u8 ->
+                        match kinds[index] == 1u8 {
+                            false -> false,
+                            true -> check_loop(bytes, types, order, structurals, kinds, total, index + 1u64, structural_seen, structural_total)
+                        },
+                    tag.value == 1u8 && structural_seen < structural_total -> {
+                        let formal: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(structurals, bytes, structural_seen, true);
+                        let found: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(types, formal.storage, 0u64);
+                        let expected_kind: u8 = match found.found && found.index < types.length && types[found.index].header.shape.shape_tag == |structural_type_wire|::TAG_BYTE_SEQUENCE {
+                            true -> 3u8,
+                            false -> 2u8
+                        };
+                        match formal.status == |codec|::CODEC_OK && kinds[index] == expected_kind {
+                            false -> false,
+                            true -> check_loop(bytes, types, order, structurals, kinds, total, index + 1u64, structural_seen + 1u64, structural_total)
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        };
+        outcome
+    }
 }

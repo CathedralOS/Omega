@@ -1,21 +1,67 @@
-// Decode borrowed byte arrays once for both syscall and libc admissions.
-// Only reviewed ELF locators reach the POSIX import selector.
+// Decode borrowed byte arrays, byte views, scalar references, and integer
+// records once for Linux syscalls, POSIX/Darwin libSystem imports, and Windows
+// kernel32/ntdll filesystem imports. Only reviewed foreign locators reach the
+// target-specific filesystem import selectors; unknown or mismatched ABIs fail
+// closed.
 use {interpreter_host_filesystem}/model.omg as fs;
 use {interpreter_host_filesystem}/posix/imports.omg as posix;
+use {interpreter_host_filesystem}/windows/windows_contracts.omg as win_contracts;
 use {compiler_foundation}/native_bindings.omg as native;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as profile;
+use {omega}/language/core/collections/byte_observation.omg;
 use engine/indexing.omg;
 use engine/paths_and_views.omg as paths;
 use boundaries.omg as bounds;
 use memory/storage.omg;
+
+public data FilesystemBinding [copy] {
+    matched: bool8;
+    refused: bool8;
+    host_kind: u8;
+    platform: u8;
+}
+
+machine no_binding(
+) -> FilesystemBinding {
+    FilesystemBinding {
+        matched: false,
+        refused: false,
+        host_kind: 0u8,
+        platform: |fs|::TARGET_OTHER
+    }
+}
+
+machine refused_binding(
+    platform: u8
+) -> FilesystemBinding {
+    FilesystemBinding {
+        matched: false,
+        refused: true,
+        host_kind: 0u8,
+        platform: platform
+    }
+}
+
+machine matched_binding(
+    host_kind: u8,
+    platform: u8
+) -> FilesystemBinding {
+    FilesystemBinding {
+        matched: true,
+        refused: false,
+        host_kind: host_kind,
+        platform: platform
+    }
+}
 
 machine field(
     bytes: @[u8],
@@ -23,7 +69,49 @@ machine field(
 ) -> @[u8] {
     transition span.start < span.end && span.end <= bytes.length {
         true -> @bytes[span.start..span.end],
-        false -> @bytes[..0]
+        false -> @bytes[..0u64]
+    }
+}
+
+machine bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool8 {
+    transition left_bytes.length == right_bytes.length {
+        false -> false,
+        true -> compare_loop(left_bytes, right_bytes, 0u64)
+    }
+
+    machine compare_loop(
+        first_slice: @[u8],
+        second_slice: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires first_slice.length == second_slice.length && byte_index <= first_slice.length
+        terminates by first_slice.length - byte_index
+    {
+        let outcome: bool8 = match byte_index == first_slice.length {
+            true -> true,
+            false ->
+                match {
+                    first_slice.length - byte_index >= 8u64 ->
+                        match |byte_observation|::load_u64_le(first_slice, byte_index) == |byte_observation|::load_u64_le(second_slice, byte_index) {
+                            true -> compare_loop(first_slice, second_slice, byte_index + 8u64),
+                            false -> false
+                        },
+                    first_slice.length - byte_index >= 4u64 ->
+                        match |byte_observation|::load_u32_le(first_slice, byte_index) == |byte_observation|::load_u32_le(second_slice, byte_index) {
+                            true -> compare_loop(first_slice, second_slice, byte_index + 4u64),
+                            false -> false
+                        },
+                    _ ->
+                        match first_slice[byte_index] == second_slice[byte_index] {
+                            true -> compare_loop(first_slice, second_slice, byte_index + 1u64),
+                            false -> false
+                        }
+                }
+        };
+        outcome
     }
 }
 
@@ -37,33 +125,23 @@ public machine linux_platform(
     }
 }
 
-machine select(
-    target: u8,
-    storage: @[u8],
-    source: |native|::Locator
-) -> |posix|::Selection {
-    let platform: u8 = linux_platform(target);
-    let outcome: |posix|::Selection = match source {
-        |native|::Locator::ElfVersioned { object, symbol, version } ->
-            |posix|::select(
-                |fs|::new_filesystem_context_policy(|fs|::DELEGATION_MAPPED, false),
-                platform,
-                platform,
-                field(storage, object),
-                field(storage, symbol),
-                field(storage, version)
-            ),
-        _ -> |posix|::Selection { .. }
-    };
-    outcome
+public machine target_platform(
+    target: u8
+) -> u8 {
+    transition {
+        target == |profile|::PROFILE_LINUX_X64 -> |fs|::TARGET_LINUX_X64,
+        target == |profile|::PROFILE_LINUX_ARM64 -> |fs|::TARGET_LINUX_ARM64,
+        target == |profile|::PROFILE_MACOS_ARM64 -> |fs|::TARGET_MACOS_ARM64,
+        target == |profile|::PROFILE_MACOS_X64 -> |fs|::TARGET_MACOS_X64,
+        target == |profile|::PROFILE_WINDOWS_X64 -> |fs|::TARGET_WINDOWS_X64,
+        target == |profile|::PROFILE_WINDOWS_ARM64 -> |fs|::TARGET_WINDOWS_ARM64,
+        _ -> |fs|::TARGET_OTHER
+    }
 }
 
-machine integer(
-    bytes: @[u8],
-    offset: u64
+machine integer_from_decoded(
+    decoded: |places|::ReadScalarTypeResult
 ) -> |fs|::ScalarParameterInfo {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
-    let decoded: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
     let valid: bool8 = decoded.status == |codec|::CODEC_OK && decoded.value.tag == |places|::SCALAR_INTEGER && (decoded.value.sub_tag == |places|::INT_WIRE_SIGNED
         || decoded.value.sub_tag == |places|::INT_WIRE_UNSIGNED);
     |fs|::ScalarParameterInfo {
@@ -77,13 +155,32 @@ machine integer(
     }
 }
 
-public machine array(
+machine integer(
+    bytes: @[u8],
+    offset: u64
+) -> |fs|::ScalarParameterInfo {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
+    integer_from_decoded(|places|::decode_scalar_type_wire(@mutable reader, bytes))
+}
+
+machine formal_access_tag(
+    access: u8
+) -> u8 {
+    transition {
+        access == |tags|::ACCESS_MUTABLE_BORROW -> |fs|::ACCESS_MUTABLE_BORROW,
+        access == |tags|::ACCESS_SHARED_BORROW -> |fs|::ACCESS_SHARED_BORROW,
+        _ -> |fs|::ACCESS_OWNED
+    }
+}
+
+machine fixed_array_info(
     bytes: @[u8],
     types: @[|structural|::StructuralRow],
-    formal: |contracts|::StructuralParameter
+    formal: |contracts|::StructuralParameter,
+    expected_bits: u16
 ) -> |fs|::StructuralParameterInfo {
     let invalid: |fs|::StructuralParameterInfo = |fs|::StructuralParameterInfo { .. };
-    let found: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(types, formal.storage, 0);
+    let found: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(types, formal.storage, 0u64);
     let outcome: |fs|::StructuralParameterInfo = match {
         formal.status != |codec|::CODEC_OK || formal.qualified || formal.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> invalid,
         formal.access != |tags|::ACCESS_MUTABLE_BORROW && formal.access != |tags|::ACCESS_SHARED_BORROW -> invalid,
@@ -94,31 +191,1045 @@ public machine array(
             let element: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let extent: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
             let size: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, bytes);
-            let cell: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(types, element.value, 0);
+            let cell: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(types, element.value, 0u64);
             match {
                 row.header.shape.declares_requires || row.header.owns_linear_claim -> invalid,
                 row.header.shape.shape_tag != |structural_type_wire|::TAG_FIXED_ARRAY || element.status != |codec|::CODEC_OK -> invalid,
                 extent.status != |codec|::CODEC_OK || extent.value != |structural_type_wire|::EXTENT_LITERAL -> invalid,
-                size.status != |codec|::CODEC_OK || size.value == 0 || reader.offset != row.payload_end -> invalid,
+                size.status != |codec|::CODEC_OK || size.value == 0u64 || reader.offset != row.payload_end -> invalid,
                 !cell.found || cell.index >= types.length || types[cell.index].header.shape.shape_tag != |structural_type_wire|::TAG_PRIMITIVE_SCALAR -> invalid,
                 _ -> {
                     let scalar: |fs|::ScalarParameterInfo = integer(bytes, types[cell.index].header.shape.offset);
                     |fs|::StructuralParameterInfo {
                         shape: |fs|::STRUCTURAL_SHAPE_FIXED_ARRAY,
-                        access: match formal.access == |tags|::ACCESS_MUTABLE_BORROW {
-                            true -> |fs|::ACCESS_MUTABLE_BORROW,
-                            false -> |fs|::ACCESS_SHARED_BORROW
-                        },
+                        access: formal_access_tag(formal.access),
                         element_sign: scalar.sign,
                         element_bits: scalar.bits,
                         element_count: size.value,
                         has_literal_length: true,
-                        layout_matches: scalar.is_integer && scalar.sign == |fs|::SIGN_UNSIGNED && scalar.bits == 8,
+                        layout_matches: scalar.is_integer && scalar.sign == |fs|::SIGN_UNSIGNED && scalar.bits == expected_bits,
                         ..
                     }
                 }
             }
         }
+    };
+    outcome
+}
+
+public machine array(
+    bytes: @[u8],
+    types: @[|structural|::StructuralRow],
+    formal: |contracts|::StructuralParameter
+) -> |fs|::StructuralParameterInfo {
+    fixed_array_info(bytes, types, formal, 8u16)
+}
+
+public machine wide_array(
+    bytes: @[u8],
+    types: @[|structural|::StructuralRow],
+    formal: |contracts|::StructuralParameter
+) -> |fs|::StructuralParameterInfo {
+    fixed_array_info(bytes, types, formal, 16u16)
+}
+
+machine byte_view_structural(
+    bytes: @[u8],
+    types: @[|structural|::StructuralRow],
+    formal: |contracts|::StructuralParameter
+) -> |fs|::StructuralParameterInfo {
+    let invalid: |fs|::StructuralParameterInfo = |fs|::StructuralParameterInfo { .. };
+    let found: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(types, formal.storage, 0u64);
+    let outcome: |fs|::StructuralParameterInfo = match {
+        formal.status != |codec|::CODEC_OK || formal.qualified || formal.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> invalid,
+        formal.access != |tags|::ACCESS_MUTABLE_BORROW && formal.access != |tags|::ACCESS_SHARED_BORROW -> invalid,
+        !found.found || found.index >= types.length -> invalid,
+        _ -> {
+            let row: |structural|::StructuralRow = types[found.index];
+            let view: |sfield|::DecodeCarrier = |sfield|::decode_byte_sequence_carrier(bytes, row.header.shape.offset);
+            match {
+                row.header.shape.declares_requires || row.header.owns_linear_claim -> invalid,
+                row.header.shape.shape_tag != |structural_type_wire|::TAG_BYTE_SEQUENCE -> invalid,
+                view.code != |sfield|::OK || view.offset != row.payload_end || view.value.tag != |sfield|::TAG_CARRIER_BORROWED_VIEW -> invalid,
+                _ -> {
+                    let has_ceiling: bool8 = view.value.access == |sfield|::TAG_ACCESS_SHARED_BORROW || view.value.access == |sfield|::TAG_ACCESS_MUTABLE_BORROW;
+                    let ceiling: u8 = match view.value.access == |sfield|::TAG_ACCESS_MUTABLE_BORROW {
+                        true -> |fs|::ACCESS_MUTABLE_BORROW,
+                        false -> |fs|::ACCESS_SHARED_BORROW
+                    };
+                    match view.value.access != |sfield|::TAG_ACCESS_NONE && !has_ceiling {
+                        true -> invalid,
+                        false ->
+                            |fs|::StructuralParameterInfo {
+                                shape: |fs|::STRUCTURAL_SHAPE_BYTE_VIEW,
+                                access: formal_access_tag(formal.access),
+                                has_view_ceiling: has_ceiling,
+                                view_ceiling: ceiling,
+                                layout_matches: true,
+                                ..
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine integer_reference_structural(
+    bytes: @[u8],
+    types: @[|structural|::StructuralRow],
+    formal: |contracts|::StructuralParameter
+) -> |fs|::StructuralParameterInfo {
+    let invalid: |fs|::StructuralParameterInfo = |fs|::StructuralParameterInfo { .. };
+    let found: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(types, formal.storage, 0u64);
+    let outcome: |fs|::StructuralParameterInfo = match {
+        formal.status != |codec|::CODEC_OK || formal.qualified || formal.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> invalid,
+        formal.access != |tags|::ACCESS_MUTABLE_BORROW && formal.access != |tags|::ACCESS_SHARED_BORROW -> invalid,
+        !found.found || found.index >= types.length -> invalid,
+        _ -> {
+            let row: |structural|::StructuralRow = types[found.index];
+            match {
+                row.header.shape.declares_requires || row.header.owns_linear_claim -> invalid,
+                row.header.shape.shape_tag != |structural_type_wire|::TAG_PRIMITIVE_SCALAR -> invalid,
+                _ -> {
+                    let scalar: |fs|::ScalarParameterInfo = integer(bytes, row.header.shape.offset);
+                    |fs|::StructuralParameterInfo {
+                        shape: |fs|::STRUCTURAL_SHAPE_INTEGER_REF,
+                        access: formal_access_tag(formal.access),
+                        element_sign: scalar.sign,
+                        element_bits: scalar.bits,
+                        layout_matches: scalar.is_integer,
+                        ..
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine is_record_shape(
+    shape_tag: u8
+) -> bool8 {
+    shape_tag == |structural_type_wire|::TAG_RECORD_PACKED || shape_tag == |structural_type_wire|::TAG_RECORD_AUTHORED || shape_tag == |structural_type_wire|::TAG_RECORD_TARGET_LAYOUT
+}
+
+// Decode any structural parameter shape accepted by POSIX/Darwin or Windows
+// filesystem contracts (fixed u8/u16 arrays, borrowed byte views, integer
+// references, timespec[2] record arrays, or plain integer records).
+machine structural_info(
+    bytes: @[u8],
+    types: @[|structural|::StructuralRow],
+    formal: |contracts|::StructuralParameter
+) -> |fs|::StructuralParameterInfo {
+    let invalid: |fs|::StructuralParameterInfo = |fs|::StructuralParameterInfo { .. };
+    let found: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(types, formal.storage, 0u64);
+    let outcome: |fs|::StructuralParameterInfo = match {
+        formal.status != |codec|::CODEC_OK || formal.qualified || formal.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> invalid,
+        formal.access != |tags|::ACCESS_MUTABLE_BORROW && formal.access != |tags|::ACCESS_SHARED_BORROW -> invalid,
+        !found.found || found.index >= types.length -> invalid,
+        _ -> {
+            let row: |structural|::StructuralRow = types[found.index];
+            let shape_tag: u8 = row.header.shape.shape_tag;
+            match {
+                row.header.shape.declares_requires || row.header.owns_linear_claim -> invalid,
+                shape_tag == |structural_type_wire|::TAG_BYTE_SEQUENCE -> byte_view_structural(bytes, types, formal),
+                shape_tag == |structural_type_wire|::TAG_PRIMITIVE_SCALAR -> integer_reference_structural(bytes, types, formal),
+                shape_tag == |structural_type_wire|::TAG_FIXED_ARRAY -> {
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+                    let element: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    let extent: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+                    let size: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, bytes);
+                    let cell: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(types, element.value, 0u64);
+                    match {
+                        element.status != |codec|::CODEC_OK || extent.status != |codec|::CODEC_OK || extent.value != |structural_type_wire|::EXTENT_LITERAL ->
+                            invalid,
+                        size.status != |codec|::CODEC_OK || size.value == 0u64 || reader.offset != row.payload_end -> invalid,
+                        !cell.found || cell.index >= types.length -> invalid,
+                        types[cell.index].header.shape.shape_tag == |structural_type_wire|::TAG_PRIMITIVE_SCALAR -> {
+                            let scalar: |fs|::ScalarParameterInfo = integer(bytes, types[cell.index].header.shape.offset);
+                            |fs|::StructuralParameterInfo {
+                                shape: |fs|::STRUCTURAL_SHAPE_FIXED_ARRAY,
+                                access: formal_access_tag(formal.access),
+                                element_sign: scalar.sign,
+                                element_bits: scalar.bits,
+                                element_count: size.value,
+                                has_literal_length: true,
+                                layout_matches: scalar.is_integer && scalar.sign == |fs|::SIGN_UNSIGNED && (scalar.bits == 8u16 || scalar.bits == 16u16
+                                    || scalar.bits == 32u16),
+                                ..
+                            }
+                        },
+                        is_record_shape(types[cell.index].header.shape.shape_tag) && size.value == 2u64 ->
+                            |fs|::StructuralParameterInfo {
+                                shape: |fs|::STRUCTURAL_SHAPE_SIGNED_RECORD_ARRAY,
+                                access: formal_access_tag(formal.access),
+                                element_sign: |fs|::SIGN_SIGNED,
+                                element_bits: 64u16,
+                                element_count: 2u64,
+                                has_literal_length: true,
+                                record_words: 2u64,
+                                record_alignment: 8u16,
+                                layout_matches: true,
+                                ..
+                            },
+                        _ -> invalid
+                    }
+                },
+                is_record_shape(shape_tag) ->
+                    |fs|::StructuralParameterInfo {
+                        shape: |fs|::STRUCTURAL_SHAPE_INTEGER_RECORD,
+                        access: formal_access_tag(formal.access),
+                        layout_matches: true,
+                        ..
+                    },
+                _ -> invalid
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_scalars_loop(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    output: @mutable [|fs|::ScalarParameterInfo],
+    count: u64,
+    index: u64
+) -> bool8
+    requires count <= output.length && index <= count
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
+        true -> true,
+        false -> {
+            let decoded: |fs|::ScalarParameterInfo = integer_from_decoded(|places|::decode_scalar_type_wire(reader, bytes));
+            match decoded.is_integer {
+                false -> false,
+                true -> {
+                    output[index] = decoded;
+                    decode_scalars_loop(bytes, reader, output, count, index + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_structurals_loop(
+    bytes: @[u8],
+    types: @[|structural|::StructuralRow],
+    reader: @mutable |wire|::WireReader,
+    output: @mutable [|fs|::StructuralParameterInfo],
+    count: u64,
+    index: u64
+) -> bool8
+    requires count <= output.length && index <= count
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
+        true -> true,
+        false -> {
+            let formal: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(reader, bytes, index, true);
+            match formal.status != |codec|::CODEC_OK {
+                true -> false,
+                false -> {
+                    output[index] = structural_info(bytes, types, formal);
+                    decode_structurals_loop(bytes, types, reader, output, count, index + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine darwin_host_kind_for_call(
+    call_kind: u8
+) -> u8 {
+    transition {
+        call_kind == |fs|::LIBC_CALL_OPEN || call_kind == |fs|::LIBC_CALL_OPEN_MODE || call_kind == |fs|::LIBC_CALL_CREAT || call_kind == |fs|::LIBC_CALL_OPENAT ->
+            |bounds|::HOST_BOUNDARY_FS_OPENAT,
+        call_kind == |fs|::LIBC_CALL_CLOSE -> |bounds|::HOST_BOUNDARY_FS_CLOSE,
+        call_kind == |fs|::LIBC_CALL_DUP -> |bounds|::HOST_BOUNDARY_FS_DUP,
+        call_kind == |fs|::LIBC_CALL_LSEEK -> |bounds|::HOST_BOUNDARY_FS_LSEEK,
+        call_kind == |fs|::LIBC_CALL_PREAD -> |bounds|::HOST_BOUNDARY_FS_PREAD64,
+        call_kind == |fs|::LIBC_CALL_PWRITE -> |bounds|::HOST_BOUNDARY_FS_PWRITE64,
+        call_kind == |fs|::LIBC_CALL_MKDIR || call_kind == |fs|::LIBC_CALL_RMDIR -> |bounds|::HOST_BOUNDARY_FS_MKDIRAT,
+        call_kind == |fs|::LIBC_CALL_UNLINK || call_kind == |fs|::LIBC_CALL_UNLINKAT -> |bounds|::HOST_BOUNDARY_FS_UNLINKAT,
+        call_kind == |fs|::LIBC_CALL_RENAME -> |bounds|::HOST_BOUNDARY_FS_RENAMEAT,
+        call_kind == |fs|::LIBC_CALL_LINK -> |bounds|::HOST_BOUNDARY_FS_LINKAT,
+        call_kind == |fs|::LIBC_CALL_SYMLINK -> |bounds|::HOST_BOUNDARY_FS_SYMLINKAT,
+        call_kind == |fs|::LIBC_CALL_READLINK -> |bounds|::HOST_BOUNDARY_FS_READLINKAT,
+        call_kind == |fs|::LIBC_CALL_FSTAT -> |bounds|::HOST_BOUNDARY_FS_FSTAT,
+        call_kind == |fs|::LIBC_CALL_FSTATAT -> |bounds|::HOST_BOUNDARY_FS_NEWFSTATAT,
+        call_kind == |fs|::LIBC_CALL_FCHMOD -> |bounds|::HOST_BOUNDARY_FS_FCHMOD,
+        call_kind == |fs|::LIBC_CALL_CHMOD -> |bounds|::HOST_BOUNDARY_FS_FCHMODAT,
+        call_kind == |fs|::LIBC_CALL_FCHOWN || call_kind == |fs|::LIBC_CALL_LCHOWN -> |bounds|::HOST_BOUNDARY_FS_FCHOWN,
+        call_kind == |fs|::LIBC_CALL_CHOWN -> |bounds|::HOST_BOUNDARY_FS_FCHOWNAT,
+        call_kind == |fs|::LIBC_CALL_FTRUNCATE -> |bounds|::HOST_BOUNDARY_FS_FTRUNCATE,
+        call_kind == |fs|::LIBC_CALL_FSYNC -> |bounds|::HOST_BOUNDARY_FS_FSYNC,
+        call_kind == |fs|::LIBC_CALL_FDATASYNC -> |bounds|::HOST_BOUNDARY_FS_FDATASYNC,
+        call_kind == |fs|::LIBC_CALL_FLOCK || call_kind == |fs|::LIBC_CALL_FUTIMENS -> |bounds|::HOST_BOUNDARY_FS_FLOCK,
+        call_kind == |fs|::LIBC_CALL_GETDIRENTRIES64 -> |bounds|::HOST_BOUNDARY_FS_GETDENTS64,
+        call_kind == |fs|::LIBC_CALL_REALPATH -> |bounds|::HOST_BOUNDARY_FS_REALPATH,
+        call_kind == |fs|::LIBC_CALL_ERRNO -> |bounds|::HOST_BOUNDARY_FS_ERRNO,
+        _ -> |bounds|::HOST_BOUNDARY_NONE
+    }
+}
+
+machine admit_posix_selected(
+    bytes: @[u8],
+    types: @[|structural|::StructuralRow],
+    row: @|calling|::BoundaryMachineRow,
+    selected: |posix|::Selection
+) -> FilesystemBinding {
+    let platform: u8 = selected.target;
+    let outcome: FilesystemBinding = match {
+        selected.route == |fs|::NO_ROUTE || selected.call_kind == |fs|::LIBC_CALL_NONE -> no_binding(),
+        selected.call_kind == |fs|::LIBC_CALL_ERRNO -> {
+            let id: u64 = |paths|::shared_referent(types, row.result_structural_type);
+            let cell: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(types, id, 0u64);
+            match {
+                row.parameter_count != 0u64 || row.scalar_parameter_count != 0u64 || row.structural_parameter_count != 0u64 -> refused_binding(platform),
+                row.result_tag != |tags|::CALL_RESULT_STRUCTURAL || row.result_lifetime_count != 1u64 -> refused_binding(platform),
+                id == 0u64 || !cell.found || cell.index >= types.length -> refused_binding(platform),
+                types[cell.index].header.shape.shape_tag != |structural_type_wire|::TAG_PRIMITIVE_SCALAR -> refused_binding(platform),
+                _ -> {
+                    let order: [u8; 0] = [];
+                    let scalars: [|fs|::ScalarParameterInfo; 0] = [];
+                    let inputs: [|fs|::StructuralParameterInfo; 0] = [];
+                    let result: |posix|::ResultType = |posix|::ResultType {
+                        access: |fs|::ACCESS_SHARED_BORROW,
+                        integer: integer(bytes, types[cell.index].header.shape.offset)
+                    };
+                    let call: |fs|::LibcFilesystemCallState = |posix|::admit(selected, @order[..], @scalars[..], @inputs[..], result, |fs|::NAMESPACE_STATUS_OK);
+                    match call.admit_status == |fs|::LIBC_ADMIT_OK {
+                        true -> matched_binding(|bounds|::HOST_BOUNDARY_FS_ERRNO, platform),
+                        false -> refused_binding(platform)
+                    }
+                }
+            }
+        },
+        row.result_lifetime_count != 0u64 || row.result_tag != |tags|::CALL_RESULT_SCALAR -> refused_binding(platform),
+        row.parameter_count > 6u64 || row.scalar_parameter_count > 4u64 || row.structural_parameter_count > 3u64 -> refused_binding(platform),
+        row.scalar_parameter_count + row.structural_parameter_count != row.parameter_count -> refused_binding(platform),
+        _ -> {
+            mutable order: |wire|::WireReader = |wire|::WireReader { offset: row.parameter_order_start };
+            mutable scalar_reader: |wire|::WireReader = |wire|::WireReader { offset: row.scalar_parameters_start };
+            mutable struct_reader: |wire|::WireReader = |wire|::WireReader { offset: row.structural_parameters_start };
+            mutable output: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
+            let order_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable order, bytes, 1u64);
+            let scalar_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable scalar_reader, bytes, 2u64);
+            let struct_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable struct_reader, bytes, 1u64);
+            let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable output, bytes);
+            match {
+                order_count.status != |codec|::CODEC_OK || order_count.value != row.parameter_count -> refused_binding(platform),
+                order.offset > bytes.length || order_count.value > bytes.length - order.offset -> refused_binding(platform),
+                scalar_count.status != |codec|::CODEC_OK || scalar_count.value != row.scalar_parameter_count -> refused_binding(platform),
+                struct_count.status != |codec|::CODEC_OK || struct_count.value != row.structural_parameter_count -> refused_binding(platform),
+                tag.status != |codec|::CODEC_OK || tag.value != row.result_tag -> refused_binding(platform),
+                _ -> {
+                    mutable scalars_buf: [|fs|::ScalarParameterInfo; 4];
+                    mutable struct_buf: [|fs|::StructuralParameterInfo; 3];
+                    let decoded_ok: bool8 = decode_scalars_loop(bytes, @mutable scalar_reader, @mutable scalars_buf[..], scalar_count.value, 0u64)
+                        && decode_structurals_loop(bytes, types, @mutable struct_reader, @mutable struct_buf[..], struct_count.value, 0u64);
+                    match !decoded_ok {
+                        true -> refused_binding(platform),
+                        false -> {
+                            let result: |posix|::ResultType = |posix|::ResultType {
+                                access: |fs|::ACCESS_OWNED,
+                                integer: integer(bytes, output.offset)
+                            };
+                            let call: |fs|::LibcFilesystemCallState = |posix|::admit(
+                                selected,
+                                @bytes[order.offset..order.offset + order_count.value],
+                                @scalars_buf[..scalar_count.value],
+                                @struct_buf[..struct_count.value],
+                                result,
+                                |fs|::NAMESPACE_STATUS_OK
+                            );
+                            let host_kind: u8 = darwin_host_kind_for_call(selected.call_kind);
+                            match call.admit_status == |fs|::LIBC_ADMIT_OK && host_kind != 0u8 {
+                                true -> matched_binding(host_kind, platform),
+                                false -> refused_binding(platform)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Darwin extra stat64 / lstat64 / fstat64 and 2-arg byte-view _read / _write
+// contracts not enumerated inside posix/imports.omg.
+machine bind_darwin_extra(
+    bytes: @[u8],
+    types: @[|structural|::StructuralRow],
+    row: @|calling|::BoundaryMachineRow,
+    platform: u8,
+    symbol: @[u8]
+) -> FilesystemBinding {
+    let s_stat64: [u8; 7] = "_stat64";
+    let s_lstat64: [u8; 8] = "_lstat64";
+    let s_fstat64: [u8; 8] = "_fstat64";
+    let s_read: [u8; 5] = "_read";
+    let s_write: [u8; 6] = "_write";
+    let is_stat64: bool8 = bytes_equal(symbol, @s_stat64[..]);
+    let is_lstat64: bool8 = bytes_equal(symbol, @s_lstat64[..]);
+    let is_fstat64: bool8 = bytes_equal(symbol, @s_fstat64[..]);
+    let is_read_bv: bool8 = bytes_equal(symbol, @s_read[..]) && row.parameter_count == 2u64;
+    let is_write_bv: bool8 = bytes_equal(symbol, @s_write[..]) && row.parameter_count == 2u64;
+    let outcome: FilesystemBinding = match {
+        !is_stat64 && !is_lstat64 && !is_fstat64 && !is_read_bv && !is_write_bv -> no_binding(),
+        row.result_lifetime_count != 0u64 || row.result_tag != |tags|::CALL_RESULT_SCALAR -> refused_binding(platform),
+        is_fstat64 -> {
+            let synthetic: |posix|::Selection = |posix|::Selection {
+                route: |fs|::MAPPED_DARWIN,
+                target: platform,
+                call_kind: |fs|::LIBC_CALL_FSTAT,
+                namespace_status: |fs|::NAMESPACE_STATUS_OK
+            };
+            admit_posix_selected(bytes, types, row, synthetic)
+        },
+        is_stat64 || is_lstat64 -> {
+            let path_formal: |fs|::FormalParameter = |fs|::FormalParameter {
+                kind: |fs|::FORMAL_KIND_UNSIGNED_ARRAY,
+                bits: 8u16,
+                count_or_minimum: 4096u64,
+                access: |fs|::ACCESS_SHARED_BORROW,
+                ..
+            };
+            let stat_formal: |fs|::FormalParameter = |fs|::FormalParameter {
+                kind: |fs|::FORMAL_KIND_UNSIGNED_ARRAY,
+                bits: 8u16,
+                count_or_minimum: 144u64,
+                access: |fs|::ACCESS_MUTABLE_BORROW,
+                ..
+            };
+            let result_formal: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_SIGNED, bits: 32u16, .. };
+            let formals: [|fs|::FormalParameter; 2] = [path_formal, stat_formal];
+            let host_kind: u8 = match is_lstat64 {
+                true -> |bounds|::HOST_BOUNDARY_FS_FSTAT,
+                false -> |bounds|::HOST_BOUNDARY_FS_NEWFSTATAT
+            };
+            validate_formal_signature(bytes, types, row, platform, host_kind, @formals[..], true, result_formal)
+        },
+        _ -> {
+            let fd_formal: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_SIGNED, bits: 32u16, .. };
+            let view_formal: |fs|::FormalParameter = |fs|::FormalParameter {
+                kind: |fs|::FORMAL_KIND_BYTE_VIEW,
+                access: match is_read_bv {
+                    true -> |fs|::ACCESS_MUTABLE_BORROW,
+                    false -> |fs|::ACCESS_SHARED_BORROW
+                },
+                ..
+            };
+            let result_formal: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_SIGNED, bits: 64u16, .. };
+            let formals: [|fs|::FormalParameter; 2] = [fd_formal, view_formal];
+            let host_kind: u8 = match is_read_bv {
+                true -> |bounds|::HOST_BOUNDARY_FS_READ,
+                false -> |bounds|::HOST_BOUNDARY_FS_WRITE
+            };
+            validate_formal_signature(bytes, types, row, platform, host_kind, @formals[..], true, result_formal)
+        }
+    };
+    outcome
+}
+
+machine validate_formal_signature(
+    bytes: @[u8],
+    types: @[|structural|::StructuralRow],
+    row: @|calling|::BoundaryMachineRow,
+    platform: u8,
+    host_kind: u8,
+    formals: @[|fs|::FormalParameter],
+    has_scalar_result: bool8,
+    expected_result: |fs|::FormalParameter
+) -> FilesystemBinding {
+    let outcome: FilesystemBinding = match {
+        row.result_lifetime_count != 0u64 -> refused_binding(platform),
+        has_scalar_result && row.result_tag != |tags|::CALL_RESULT_SCALAR -> refused_binding(platform),
+        !has_scalar_result && row.result_tag != |tags|::CALL_RESULT_UNIT -> refused_binding(platform),
+        row.parameter_count != formals.length || row.parameter_count > 12u64 -> refused_binding(platform),
+        row.scalar_parameter_count > 10u64 || row.structural_parameter_count > 4u64 -> refused_binding(platform),
+        row.scalar_parameter_count + row.structural_parameter_count != row.parameter_count -> refused_binding(platform),
+        _ -> {
+            mutable order: |wire|::WireReader = |wire|::WireReader { offset: row.parameter_order_start };
+            mutable scalar_reader: |wire|::WireReader = |wire|::WireReader { offset: row.scalar_parameters_start };
+            mutable struct_reader: |wire|::WireReader = |wire|::WireReader { offset: row.structural_parameters_start };
+            mutable output: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
+            let order_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable order, bytes, 1u64);
+            let scalar_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable scalar_reader, bytes, 2u64);
+            let struct_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable struct_reader, bytes, 1u64);
+            let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable output, bytes);
+            match {
+                order_count.status != |codec|::CODEC_OK || order_count.value != row.parameter_count -> refused_binding(platform),
+                order.offset > bytes.length || order_count.value > bytes.length - order.offset -> refused_binding(platform),
+                scalar_count.status != |codec|::CODEC_OK || scalar_count.value != row.scalar_parameter_count -> refused_binding(platform),
+                struct_count.status != |codec|::CODEC_OK || struct_count.value != row.structural_parameter_count -> refused_binding(platform),
+                tag.status != |codec|::CODEC_OK || tag.value != row.result_tag -> refused_binding(platform),
+                _ -> {
+                    mutable scalars_buf: [|fs|::ScalarParameterInfo; 10];
+                    mutable struct_buf: [|fs|::StructuralParameterInfo; 4];
+                    let decoded_ok: bool8 = decode_scalars_loop(bytes, @mutable scalar_reader, @mutable scalars_buf[..], scalar_count.value, 0u64)
+                        && decode_structurals_loop(bytes, types, @mutable struct_reader, @mutable struct_buf[..], struct_count.value, 0u64);
+                    let result_ok: bool8 = match has_scalar_result {
+                        false -> true,
+                        true -> |fs|::scalar_matches_formal(integer(bytes, output.offset), expected_result)
+                    };
+                    let plan: |fs|::ArgumentPlan = match decoded_ok && result_ok {
+                        false -> |fs|::ArgumentPlan { valid: false, .. },
+                        true ->
+                            |fs|::plan_arguments(
+                                @bytes[order.offset..order.offset + order_count.value],
+                                @scalars_buf[..scalar_count.value],
+                                @struct_buf[..struct_count.value],
+                                formals
+                            )
+                    };
+                    match plan.valid {
+                        true -> matched_binding(host_kind, platform),
+                        false -> refused_binding(platform)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Check if a Windows structural parameter is either a mutable integer record
+// or a mutable fixed byte array of at least `minimum_bytes`.
+machine is_windows_output_struct_or_bytes(
+    info: |fs|::StructuralParameterInfo,
+    minimum_bytes: u64
+) -> bool8 {
+    let record_ok: bool8 = info.shape == |fs|::STRUCTURAL_SHAPE_INTEGER_RECORD && info.access == |fs|::ACCESS_MUTABLE_BORROW && info.layout_matches;
+    let array_ok: bool8 = info.shape == |fs|::STRUCTURAL_SHAPE_FIXED_ARRAY && info.access == |fs|::ACCESS_MUTABLE_BORROW && info.element_sign == |fs|::SIGN_UNSIGNED
+        && info.element_bits == 8u16 && info.has_literal_length && info.element_count >= minimum_bytes && info.layout_matches;
+    record_ok || array_ok
+}
+
+machine bind_windows_import(
+    bytes: @[u8],
+    types: @[|structural|::StructuralRow],
+    row: @|calling|::BoundaryMachineRow,
+    platform: u8,
+    library: @[u8],
+    symbol: @[u8]
+) -> FilesystemBinding {
+    let kernel32: [u8; 12] = "kernel32.dll";
+    let ntdll: [u8; 9] = "ntdll.dll";
+    let is_kernel32: bool8 = bytes_equal(library, @kernel32[..]);
+    let is_ntdll: bool8 = bytes_equal(library, @ntdll[..]);
+    let wide_path: |fs|::FormalParameter = |fs|::FormalParameter {
+        kind: |fs|::FORMAL_KIND_UNSIGNED_WINDOW,
+        bits: 16u16,
+        count_or_minimum: 1u64,
+        access: |fs|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    let wide_out: |fs|::FormalParameter = |fs|::FormalParameter {
+        kind: |fs|::FORMAL_KIND_UNSIGNED_WINDOW,
+        bits: 16u16,
+        count_or_minimum: 1u64,
+        access: |fs|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    let byte_out_window: |fs|::FormalParameter = |fs|::FormalParameter {
+        kind: |fs|::FORMAL_KIND_UNSIGNED_WINDOW,
+        bits: 8u16,
+        count_or_minimum: 1u64,
+        access: |fs|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    let s32: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_SIGNED, bits: 32u16, .. };
+    let u32_t: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_UNSIGNED, bits: 32u16, .. };
+    let s64: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_SIGNED, bits: 64u16, .. };
+    let u64_t: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_UNSIGNED, bits: 64u16, .. };
+    let u8_t: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_UNSIGNED, bits: 8u16, .. };
+    let mut_i64_ref: |fs|::FormalParameter = |fs|::FormalParameter {
+        kind: |fs|::FORMAL_KIND_INTEGER_REFERENCE,
+        sign: |fs|::SIGN_SIGNED,
+        bits: 64u16,
+        access: |fs|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    let mut_u32_ref: |fs|::FormalParameter = |fs|::FormalParameter {
+        kind: |fs|::FORMAL_KIND_INTEGER_REFERENCE,
+        sign: |fs|::SIGN_UNSIGNED,
+        bits: 32u16,
+        access: |fs|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    let mut_u64_ref: |fs|::FormalParameter = |fs|::FormalParameter {
+        kind: |fs|::FORMAL_KIND_INTEGER_REFERENCE,
+        sign: |fs|::SIGN_UNSIGNED,
+        bits: 64u16,
+        access: |fs|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    let mut_rec: |fs|::FormalParameter = |fs|::FormalParameter {
+        kind: |fs|::FORMAL_KIND_INTEGER_RECORD,
+        access: |fs|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    let shared_rec: |fs|::FormalParameter = |fs|::FormalParameter {
+        kind: |fs|::FORMAL_KIND_INTEGER_RECORD,
+        access: |fs|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    let s_attr_ex: [u8; 20] = "GetFileAttributesExW";
+    let s_attr_w: [u8; 18] = "GetFileAttributesW";
+    let s_find_first: [u8; 14] = "FindFirstFileW";
+    let s_find_next: [u8; 13] = "FindNextFileW";
+    let s_find_close: [u8; 9] = "FindClose";
+    let outcome: FilesystemBinding = match {
+        !is_kernel32 && !is_ntdll -> no_binding(),
+        is_kernel32 && bytes_equal(symbol, @s_attr_ex[..]) -> bind_windows_attr_ex(bytes, types, row, platform),
+        is_kernel32 && bytes_equal(symbol, @s_attr_w[..]) -> {
+            let formals: [|fs|::FormalParameter; 1] = [wide_path];
+            validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_NEWFSTATAT, @formals[..], true, u32_t)
+        },
+        is_kernel32 && bytes_equal(symbol, @s_find_first[..]) -> bind_windows_find_first(bytes, types, row, platform),
+        is_kernel32 && bytes_equal(symbol, @s_find_next[..]) -> bind_windows_find_next(bytes, types, row, platform),
+        is_kernel32 && bytes_equal(symbol, @s_find_close[..]) -> {
+            let formals: [|fs|::FormalParameter; 1] = [s64];
+            validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_FLOCK, @formals[..], true, s32)
+        },
+        _ -> {
+            // Probe contract table; payload_bytes = 40 selects GetFileInformationByHandleEx /
+            // SetFileInformationByHandle and 8208 selects NtQueryDirectoryFile.
+            let probed: |win_contracts|::WindowsContractMatch = |win_contracts|::select_windows_filesystem_contract(library, symbol, 40u32, true);
+            let sym: u8 = probed.symbol_id;
+            match sym {
+                0u8 -> no_binding(),
+                1u8 -> {
+                    // CreateFileW
+                    let formals: [|fs|::FormalParameter; 7] = [wide_path, u32_t, u32_t, u64_t, u32_t, u32_t, u64_t];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_OPENAT, @formals[..], true, s64)
+                },
+                2u8 -> {
+                    // ReOpenFile
+                    let formals: [|fs|::FormalParameter; 4] = [s64, u32_t, u32_t, u32_t];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_DUP, @formals[..], true, s64)
+                },
+                3u8 -> {
+                    // NtQueryObject
+                    let formals: [|fs|::FormalParameter; 5] = [s64, u32_t, mut_rec, u32_t, mut_u32_ref];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_FCHOWN, @formals[..], true, s32)
+                },
+                4u8 -> {
+                    // CloseHandle (accepts signed or unsigned 64-bit HANDLE)
+                    let signed_formals: [|fs|::FormalParameter; 1] = [s64];
+                    let signed_try: FilesystemBinding = validate_formal_signature(
+                        bytes,
+                        types,
+                        row,
+                        platform,
+                        |bounds|::HOST_BOUNDARY_FS_CLOSE,
+                        @signed_formals[..],
+                        true,
+                        s32
+                    );
+                    match signed_try.matched {
+                        true -> signed_try,
+                        false -> {
+                            let unsigned_formals: [|fs|::FormalParameter; 1] = [u64_t];
+                            validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_CLOSE, @unsigned_formals[..], true, s32)
+                        }
+                    }
+                },
+                5u8 -> {
+                    // DuplicateHandle
+                    let formals: [|fs|::FormalParameter; 7] = [s64, s64, s64, mut_i64_ref, u32_t, s32, u32_t];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_DUP, @formals[..], true, s32)
+                },
+                7u8 -> {
+                    // NtQueryInformationFile
+                    let formals: [|fs|::FormalParameter; 5] = [s64, mut_rec, mut_u32_ref, u32_t, u32_t];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_FCHOWN, @formals[..], true, s32)
+                },
+                8u8 -> {
+                    // SetFileTime
+                    let ft_in: |fs|::FormalParameter = |fs|::FormalParameter {
+                        kind: |fs|::FORMAL_KIND_UNSIGNED_ARRAY,
+                        bits: 32u16,
+                        count_or_minimum: 2u64,
+                        access: |fs|::ACCESS_SHARED_BORROW,
+                        ..
+                    };
+                    let formals: [|fs|::FormalParameter; 4] = [s64, u64_t, ft_in, ft_in];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_FCHMOD, @formals[..], true, s32)
+                },
+                9u8 -> {
+                    // GetFileTime
+                    let formals: [|fs|::FormalParameter; 4] = [s64, u64_t, mut_u64_ref, mut_u64_ref];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_FSTAT, @formals[..], true, s32)
+                },
+                10u8 -> {
+                    // DeleteFileW
+                    let formals: [|fs|::FormalParameter; 1] = [wide_path];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_UNLINKAT, @formals[..], true, s32)
+                },
+                11u8 -> refused_binding(platform), // CreatePipe is forbidden in confined mapped execution
+                12u8 -> {
+                    // GetFileType
+                    let formals: [|fs|::FormalParameter; 1] = [s64];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_FSTAT, @formals[..], true, u32_t)
+                },
+                13u8 -> {
+                    // GetFileInformationByHandleEx
+                    let formals: [|fs|::FormalParameter; 4] = [s64, u32_t, mut_rec, u32_t];
+                    let rec_try: FilesystemBinding = validate_formal_signature(
+                        bytes,
+                        types,
+                        row,
+                        platform,
+                        |bounds|::HOST_BOUNDARY_FS_FSTAT,
+                        @formals[..],
+                        true,
+                        s32
+                    );
+                    match rec_try.matched {
+                        true -> rec_try,
+                        false -> {
+                            let buf_formals: [|fs|::FormalParameter; 4] = [s64, u32_t, byte_out_window, u32_t];
+                            validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_FSTAT, @buf_formals[..], true, s32)
+                        }
+                    }
+                },
+                15u8 -> {
+                    // SetFileInformationByHandle
+                    let formals: [|fs|::FormalParameter; 4] = [s64, u32_t, shared_rec, u32_t];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_FCHMOD, @formals[..], true, s32)
+                },
+                16u8 -> {
+                    // SetFilePointerEx
+                    let formals: [|fs|::FormalParameter; 4] = [s64, s64, mut_i64_ref, u32_t];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_LSEEK, @formals[..], true, s32)
+                },
+                17u8 -> {
+                    // CreateDirectoryW
+                    let formals: [|fs|::FormalParameter; 2] = [wide_path, u64_t];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_MKDIRAT, @formals[..], true, s32)
+                },
+                18u8 -> {
+                    // RemoveDirectoryW
+                    let formals: [|fs|::FormalParameter; 1] = [wide_path];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_SYMLINKAT, @formals[..], true, s32)
+                },
+                19u8 -> {
+                    // FlushFileBuffers
+                    let formals: [|fs|::FormalParameter; 1] = [s64];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_FSYNC, @formals[..], true, s32)
+                },
+                20u8 -> {
+                    // GetFinalPathNameByHandleW
+                    let formals: [|fs|::FormalParameter; 4] = [s64, wide_out, u32_t, u32_t];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_READLINKAT, @formals[..], true, u32_t)
+                },
+                21u8 -> {
+                    // SetFileAttributesW
+                    let formals: [|fs|::FormalParameter; 2] = [wide_path, u32_t];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_FCHMODAT, @formals[..], true, s32)
+                },
+                22u8 -> {
+                    // MoveFileExW
+                    let formals: [|fs|::FormalParameter; 3] = [wide_path, wide_path, u32_t];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_RENAMEAT, @formals[..], true, s32)
+                },
+                23u8 -> {
+                    // NtQueryDirectoryFile
+                    let formals: [|fs|::FormalParameter; 11] = [
+                        s64,
+                        u64_t,
+                        u64_t,
+                        u64_t,
+                        mut_rec,
+                        mut_rec,
+                        u32_t,
+                        u32_t,
+                        u8_t,
+                        u64_t,
+                        u8_t
+                    ];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_GETDENTS64, @formals[..], true, s32)
+                },
+                24u8 -> {
+                    // NtOpenFile
+                    let formals: [|fs|::FormalParameter; 6] = [mut_i64_ref, u32_t, shared_rec, mut_rec, u32_t, u32_t];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_FCHOWNAT, @formals[..], true, s32)
+                },
+                26u8 -> {
+                    // SetLastError
+                    let formals: [|fs|::FormalParameter; 1] = [u32_t];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_PWRITE64, @formals[..], false, u32_t)
+                },
+                27u8 -> {
+                    // GetCurrentProcess
+                    let formals: [|fs|::FormalParameter; 0] = [];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_DUP, @formals[..], true, s64)
+                },
+                28u8 -> {
+                    // RtlNtStatusToDosError
+                    let formals: [|fs|::FormalParameter; 1] = [s32];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_PWRITE64, @formals[..], true, u32_t)
+                },
+                29u8 -> {
+                    // CreateHardLinkW
+                    let formals: [|fs|::FormalParameter; 3] = [wide_path, wide_path, u64_t];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_LINKAT, @formals[..], true, s32)
+                },
+                30u8 -> {
+                    // WideCharToMultiByte
+                    let formals: [|fs|::FormalParameter; 8] = [
+                        u32_t,
+                        u32_t,
+                        wide_path,
+                        s32,
+                        byte_out_window,
+                        s32,
+                        u64_t,
+                        u64_t
+                    ];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_PREAD64, @formals[..], true, s32)
+                },
+                31u8 -> {
+                    // LockFileEx
+                    let formals: [|fs|::FormalParameter; 6] = [s64, u32_t, u32_t, u32_t, u32_t, mut_rec];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_FLOCK, @formals[..], true, s32)
+                },
+                32u8 -> {
+                    // UnlockFile
+                    let formals: [|fs|::FormalParameter; 5] = [s64, u32_t, u32_t, u32_t, u32_t];
+                    validate_formal_signature(bytes, types, row, platform, |bounds|::HOST_BOUNDARY_FS_FLOCK, @formals[..], true, s32)
+                },
+                // ReadFile (14), WriteFile (6), and GetLastError (25) are owned by
+                // descriptor_bindings so WindowsStdio works with FilesystemMode::Disabled
+                // and transparently bridges to WindowsFilesystem when enabled.
+                6u8 -> no_binding(),
+                14u8 -> no_binding(),
+                25u8 -> no_binding(),
+                _ -> refused_binding(platform)
+            }
+        }
+    };
+    outcome
+
+    machine bind_windows_attr_ex(
+        bytes: @[u8],
+        types: @[|structural|::StructuralRow],
+        row: @|calling|::BoundaryMachineRow,
+        platform: u8
+    ) -> FilesystemBinding {
+        let local_wide_path: |fs|::FormalParameter = |fs|::FormalParameter {
+            kind: |fs|::FORMAL_KIND_UNSIGNED_WINDOW,
+            bits: 16u16,
+            count_or_minimum: 1u64,
+            access: |fs|::ACCESS_SHARED_BORROW,
+            ..
+        };
+        let local_s32: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_SIGNED, bits: 32u16, .. };
+        let local_u32: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_UNSIGNED, bits: 32u16, .. };
+        let outcome: FilesystemBinding = match {
+            row.result_lifetime_count != 0u64 || row.result_tag != |tags|::CALL_RESULT_SCALAR -> refused_binding(platform),
+            row.parameter_count != 3u64 || row.scalar_parameter_count != 1u64 || row.structural_parameter_count != 2u64 -> refused_binding(platform),
+            _ -> {
+                mutable order: |wire|::WireReader = |wire|::WireReader { offset: row.parameter_order_start };
+                mutable scalar_reader: |wire|::WireReader = |wire|::WireReader { offset: row.scalar_parameters_start };
+                mutable struct_reader: |wire|::WireReader = |wire|::WireReader { offset: row.structural_parameters_start };
+                mutable output: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
+                let order_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable order, bytes, 1u64);
+                let scalar_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable scalar_reader, bytes, 2u64);
+                let struct_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable struct_reader, bytes, 1u64);
+                let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable output, bytes);
+                let ord0: |wire|::ReadU8Result = |wire|::read_u8(@mutable order, bytes);
+                let ord1: |wire|::ReadU8Result = |wire|::read_u8(@mutable order, bytes);
+                let ord2: |wire|::ReadU8Result = |wire|::read_u8(@mutable order, bytes);
+                match {
+                    order_count.status != |codec|::CODEC_OK || order_count.value != 3u64 -> refused_binding(platform),
+                    scalar_count.status != |codec|::CODEC_OK || scalar_count.value != 1u64 || struct_count.status != |codec|::CODEC_OK || struct_count.value != 2u64 ->
+                        refused_binding(platform),
+                    tag.status != |codec|::CODEC_OK || tag.value != |tags|::CALL_RESULT_SCALAR -> refused_binding(platform),
+                    ord0.status != |codec|::CODEC_OK || ord0.value != 1u8 || ord1.status != |codec|::CODEC_OK || ord1.value != 0u8 || ord2.status != |codec|::CODEC_OK || ord2.value != 1u8 ->
+                        refused_binding(platform),
+                    _ -> {
+                        let level: |fs|::ScalarParameterInfo = integer_from_decoded(|places|::decode_scalar_type_wire(@mutable scalar_reader, bytes));
+                        let ret: |fs|::ScalarParameterInfo = integer(bytes, output.offset);
+                        let p0: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable struct_reader, bytes, 0u64, true);
+                        let p1: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable struct_reader, bytes, 1u64, true);
+                        let path_ok: bool8 = |fs|::structural_matches_formal(wide_array(bytes, types, p0), local_wide_path);
+                        let out_ok: bool8 = is_windows_output_struct_or_bytes(structural_info(bytes, types, p1), 36u64);
+                        let level_ok: bool8 = |fs|::scalar_matches_formal(level, local_u32) || |fs|::scalar_matches_formal(level, local_s32);
+                        match path_ok && out_ok && level_ok && |fs|::scalar_matches_formal(ret, local_s32) {
+                            true -> matched_binding(|bounds|::HOST_BOUNDARY_FS_NEWFSTATAT, platform),
+                            false -> refused_binding(platform)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine bind_windows_find_first(
+        bytes: @[u8],
+        types: @[|structural|::StructuralRow],
+        row: @|calling|::BoundaryMachineRow,
+        platform: u8
+    ) -> FilesystemBinding {
+        let local_wide_path: |fs|::FormalParameter = |fs|::FormalParameter {
+            kind: |fs|::FORMAL_KIND_UNSIGNED_WINDOW,
+            bits: 16u16,
+            count_or_minimum: 1u64,
+            access: |fs|::ACCESS_SHARED_BORROW,
+            ..
+        };
+        let local_s64: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_SIGNED, bits: 64u16, .. };
+        let outcome: FilesystemBinding = match {
+            row.result_lifetime_count != 0u64 || row.result_tag != |tags|::CALL_RESULT_SCALAR -> refused_binding(platform),
+            row.parameter_count != 2u64 || row.scalar_parameter_count != 0u64 || row.structural_parameter_count != 2u64 -> refused_binding(platform),
+            _ -> {
+                mutable order: |wire|::WireReader = |wire|::WireReader { offset: row.parameter_order_start };
+                mutable struct_reader: |wire|::WireReader = |wire|::WireReader { offset: row.structural_parameters_start };
+                mutable output: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
+                let order_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable order, bytes, 1u64);
+                let struct_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable struct_reader, bytes, 1u64);
+                let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable output, bytes);
+                let ord0: |wire|::ReadU8Result = |wire|::read_u8(@mutable order, bytes);
+                let ord1: |wire|::ReadU8Result = |wire|::read_u8(@mutable order, bytes);
+                match {
+                    order_count.status != |codec|::CODEC_OK || order_count.value != 2u64 -> refused_binding(platform),
+                    struct_count.status != |codec|::CODEC_OK || struct_count.value != 2u64 || tag.status != |codec|::CODEC_OK || tag.value != |tags|::CALL_RESULT_SCALAR ->
+                        refused_binding(platform),
+                    ord0.status != |codec|::CODEC_OK || ord0.value != 1u8 || ord1.status != |codec|::CODEC_OK || ord1.value != 1u8 -> refused_binding(platform),
+                    _ -> {
+                        let ret: |fs|::ScalarParameterInfo = integer(bytes, output.offset);
+                        let p0: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable struct_reader, bytes, 0u64, true);
+                        let p1: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable struct_reader, bytes, 1u64, true);
+                        let path_ok: bool8 = |fs|::structural_matches_formal(wide_array(bytes, types, p0), local_wide_path);
+                        let out_ok: bool8 = is_windows_output_struct_or_bytes(structural_info(bytes, types, p1), 592u64);
+                        match path_ok && out_ok && |fs|::scalar_matches_formal(ret, local_s64) {
+                            true -> matched_binding(|bounds|::HOST_BOUNDARY_FS_FTRUNCATE, platform),
+                            false -> refused_binding(platform)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine bind_windows_find_next(
+        bytes: @[u8],
+        types: @[|structural|::StructuralRow],
+        row: @|calling|::BoundaryMachineRow,
+        platform: u8
+    ) -> FilesystemBinding {
+        let local_s32: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_SIGNED, bits: 32u16, .. };
+        let local_s64: |fs|::FormalParameter = |fs|::FormalParameter { kind: |fs|::FORMAL_KIND_SIGNED, bits: 64u16, .. };
+        let outcome: FilesystemBinding = match {
+            row.result_lifetime_count != 0u64 || row.result_tag != |tags|::CALL_RESULT_SCALAR -> refused_binding(platform),
+            row.parameter_count != 2u64 || row.scalar_parameter_count != 1u64 || row.structural_parameter_count != 1u64 -> refused_binding(platform),
+            _ -> {
+                mutable order: |wire|::WireReader = |wire|::WireReader { offset: row.parameter_order_start };
+                mutable scalar_reader: |wire|::WireReader = |wire|::WireReader { offset: row.scalar_parameters_start };
+                mutable struct_reader: |wire|::WireReader = |wire|::WireReader { offset: row.structural_parameters_start };
+                mutable output: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
+                let order_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable order, bytes, 1u64);
+                let scalar_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable scalar_reader, bytes, 2u64);
+                let struct_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable struct_reader, bytes, 1u64);
+                let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable output, bytes);
+                let ord0: |wire|::ReadU8Result = |wire|::read_u8(@mutable order, bytes);
+                let ord1: |wire|::ReadU8Result = |wire|::read_u8(@mutable order, bytes);
+                match {
+                    order_count.status != |codec|::CODEC_OK || order_count.value != 2u64 -> refused_binding(platform),
+                    scalar_count.status != |codec|::CODEC_OK || scalar_count.value != 1u64 || struct_count.status != |codec|::CODEC_OK || struct_count.value != 1u64 ->
+                        refused_binding(platform),
+                    tag.status != |codec|::CODEC_OK || tag.value != |tags|::CALL_RESULT_SCALAR -> refused_binding(platform),
+                    ord0.status != |codec|::CODEC_OK || ord0.value != 0u8 || ord1.status != |codec|::CODEC_OK || ord1.value != 1u8 -> refused_binding(platform),
+                    _ -> {
+                        let handle: |fs|::ScalarParameterInfo = integer_from_decoded(|places|::decode_scalar_type_wire(@mutable scalar_reader, bytes));
+                        let ret: |fs|::ScalarParameterInfo = integer(bytes, output.offset);
+                        let p0: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable struct_reader, bytes, 0u64, true);
+                        let out_ok: bool8 = is_windows_output_struct_or_bytes(structural_info(bytes, types, p0), 592u64);
+                        match |fs|::scalar_matches_formal(handle, local_s64) && out_ok && |fs|::scalar_matches_formal(ret, local_s32) {
+                            true -> matched_binding(|bounds|::HOST_BOUNDARY_FS_FDATASYNC, platform),
+                            false -> refused_binding(platform)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine bind_import(
+    bytes: @[u8],
+    types: @[|structural|::StructuralRow],
+    row: @|calling|::BoundaryMachineRow,
+    target: u8,
+    storage: @[u8],
+    locator: |native|::Locator
+) -> FilesystemBinding {
+    let platform: u8 = target_platform(target);
+    let outcome: FilesystemBinding = match locator {
+        |native|::Locator::ElfVersioned { object, symbol, version } ->
+            match platform == |fs|::TARGET_LINUX_X64 || platform == |fs|::TARGET_LINUX_ARM64 {
+                false -> no_binding(),
+                true -> {
+                    let selected: |posix|::Selection = |posix|::select(
+                        |fs|::new_filesystem_context_policy(|fs|::DELEGATION_MAPPED, false),
+                        platform,
+                        platform,
+                        field(storage, object),
+                        field(storage, symbol),
+                        field(storage, version)
+                    );
+                    admit_posix_selected(bytes, types, row, selected)
+                }
+            },
+        |native|::Locator::MachODylibSymbol { install_name, symbol } ->
+            match platform == |fs|::TARGET_MACOS_ARM64 || platform == |fs|::TARGET_MACOS_X64 {
+                false -> no_binding(),
+                true -> {
+                    let lib: @[u8] = field(storage, install_name);
+                    let sym: @[u8] = field(storage, symbol);
+                    let selected: |posix|::Selection = |posix|::select(
+                        |fs|::new_filesystem_context_policy(|fs|::DELEGATION_MAPPED, false),
+                        platform,
+                        platform,
+                        lib,
+                        sym,
+                        ""
+                    );
+                    match selected.route != |fs|::NO_ROUTE && selected.call_kind != |fs|::LIBC_CALL_NONE {
+                        true -> admit_posix_selected(bytes, types, row, selected),
+                        false -> {
+                            let libsystem: [u8; 26] = "/usr/lib/libSystem.B.dylib";
+                            match bytes_equal(lib, @libsystem[..]) {
+                                true -> bind_darwin_extra(bytes, types, row, platform, sym),
+                                false -> no_binding()
+                            }
+                        }
+                    }
+                }
+            },
+        |native|::Locator::PeByName { library, symbol } ->
+            match platform == |fs|::TARGET_WINDOWS_X64 || platform == |fs|::TARGET_WINDOWS_ARM64 {
+                false -> no_binding(),
+                true -> bind_windows_import(bytes, types, row, platform, field(storage, library), field(storage, symbol))
+            },
+        |native|::Locator::PeByOrdinal { .. } -> no_binding(),
+        |native|::Locator::WasmImport { .. } -> no_binding(),
+        |native|::Locator::Syscall { .. } -> no_binding(),
+        |native|::Locator::FunctionField { .. } -> no_binding(),
+        |native|::Locator::Invalid -> no_binding()
     };
     outcome
 }
@@ -131,68 +1242,9 @@ public machine libc(
     storage: @[u8],
     locator: |native|::Locator
 ) -> u8 {
-    let selected: |posix|::Selection = select(target, storage, locator);
-    let scalars: [|fs|::ScalarParameterInfo; 0] = [];
-    let outcome: u8 = match {
-        selected.route != |fs|::CONFINED || row.scalar_parameter_count != 0 -> 0,
-        selected.call_kind == |fs|::LIBC_CALL_ERRNO -> {
-            let id: u64 = |paths|::shared_referent(types, row.result_structural_type);
-            let cell: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(types, id, 0);
-            match {
-                row.parameter_count != 0 || row.structural_parameter_count != 0 -> 0,
-                row.result_tag != |tags|::CALL_RESULT_STRUCTURAL || row.result_lifetime_count != 1 -> 0,
-                id == 0 || !cell.found || cell.index >= types.length -> 0,
-                types[cell.index].header.shape.shape_tag != |structural_type_wire|::TAG_PRIMITIVE_SCALAR -> 0,
-                _ -> {
-                    let order: [u8; 0] = [];
-                    let inputs: [|fs|::StructuralParameterInfo; 0] = [];
-                    let result: |posix|::ResultType = |posix|::ResultType {
-                        access: |fs|::ACCESS_SHARED_BORROW,
-                        integer: integer(bytes, types[cell.index].header.shape.offset)
-                    };
-                    let call: |fs|::LibcFilesystemCallState = |posix|::admit(selected, @order[..], @scalars[..], @inputs[..], result, |fs|::NAMESPACE_STATUS_OK);
-                    match call.admit_status == |fs|::LIBC_ADMIT_OK {
-                        true -> |bounds|::HOST_BOUNDARY_FS_ERRNO,
-                        false -> 0
-                    }
-                }
-            }
-        },
-        selected.call_kind != |fs|::LIBC_CALL_REALPATH || row.result_lifetime_count != 0 -> 0,
-        row.parameter_count != 2 || row.structural_parameter_count != 2 || row.result_tag != |tags|::CALL_RESULT_SCALAR -> 0,
-        _ -> {
-            mutable order: |wire|::WireReader = |wire|::WireReader { offset: row.parameter_order_start };
-            mutable parameters: |wire|::WireReader = |wire|::WireReader { offset: row.structural_parameters_start };
-            mutable output: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
-            let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable order, bytes, 1);
-            let size: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable parameters, bytes, 1);
-            let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable output, bytes);
-            match {
-                count.status != |codec|::CODEC_OK || count.value != 2 || order.offset > bytes.length || 2 > bytes.length - order.offset -> 0,
-                size.status != |codec|::CODEC_OK || size.value != 2 || tag.status != |codec|::CODEC_OK || tag.value != row.result_tag -> 0,
-                _ -> {
-                    let path: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable parameters, bytes, 0, true);
-                    let destination: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable parameters, bytes, 1, true);
-                    let inputs: [|fs|::StructuralParameterInfo; 2] = [array(bytes, types, path), array(bytes, types, destination)];
-                    let result: |posix|::ResultType = |posix|::ResultType {
-                        access: |fs|::ACCESS_OWNED,
-                        integer: integer(bytes, output.offset)
-                    };
-                    let call: |fs|::LibcFilesystemCallState = |posix|::admit(
-                        selected,
-                        @bytes[order.offset..order.offset + 2],
-                        @scalars[..],
-                        @inputs[..],
-                        result,
-                        |fs|::NAMESPACE_STATUS_OK
-                    );
-                    match call.admit_status == |fs|::LIBC_ADMIT_OK {
-                        true -> |bounds|::HOST_BOUNDARY_FS_REALPATH,
-                        false -> 0
-                    }
-                }
-            }
-        }
-    };
-    outcome
+    let bound: FilesystemBinding = bind_import(bytes, types, row, target, storage, locator);
+    transition bound.matched {
+        true -> bound.host_kind,
+        false -> 0u8
+    }
 }
