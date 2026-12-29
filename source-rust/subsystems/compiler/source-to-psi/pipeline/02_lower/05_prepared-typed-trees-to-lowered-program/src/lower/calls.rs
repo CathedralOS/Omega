@@ -116,7 +116,14 @@ pub(crate) fn publish_write_frames(
     // Propagate that ceiling through selections before committing any header.
     let mut static_edges: Vec<(MachineId, MachineId)> = Vec::new();
     let mut opaque = Vec::new();
-    for machine in &module.machines {
+    for (slot, machine) in module.machines.iter().enumerate() {
+        if retained_analyses
+            .as_ref()
+            .and_then(|bundle| bundle.tiles().get(slot))
+            .is_some_and(|row| !row.has_static_reach_binding())
+        {
+            continue;
+        }
         for block in &machine.blocks {
             for operation in &block.operations {
                 if operation.static_reach_binding.is_some()

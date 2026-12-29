@@ -281,23 +281,15 @@ pub(crate) fn install(
                 break;
             }
             let evict_between_waves = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
-            let use_slot_evictor =
-                !evict_between_waves && target_slots.len() > crate::ANALYSIS_WAVE;
-            let waves = if !evict_between_waves && !use_slot_evictor {
-                vec![target_slots.clone()]
+            let waves = if evict_between_waves {
+                walks.waves(&target_slots, crate::ANALYSIS_WAVE)
             } else {
-                terminal_semantics::borrowed_storage::bottom_up_slot_waves(
-                    module,
-                    &target_slots,
-                    crate::ANALYSIS_WAVE,
-                )
+                vec![target_slots]
             };
-            let mut slot_evictor = use_slot_evictor
-                .then(|| crate::lower::machine_order::SlotEvictor::new(module, &target_slots));
             let mut planned_all = Vec::new();
-            for wave_slots in waves {
+            for wave_slots in &waves {
                 let planned = walks.plan_reference_wave(
-                    &wave_slots,
+                    wave_slots,
                     parallel,
                     |index, candidates, history| {
                         let machine = &module.machines[index];
@@ -322,8 +314,9 @@ pub(crate) fn install(
                     Err(error) => {
                         // Candidate errors precede planning refusals. Preserve
                         // the lowest machine ID even across dependency waves.
-                        let earlier: Vec<_> = target_slots
+                        let earlier: Vec<_> = waves
                             .iter()
+                            .flatten()
                             .map(|&slot| module.machines[slot].id)
                             .filter(|&id| id < error.machine)
                             .collect();
@@ -337,13 +330,6 @@ pub(crate) fn install(
                 }
                 if evict_between_waves {
                     walks.evict_storage_wave();
-                } else if let Some(evictor) = slot_evictor.as_mut() {
-                    let mut reusable = walks.into_reusable();
-                    if let Some(reusable_inner) = reusable.as_mut() {
-                        evictor.finish_wave(&wave_slots, reusable_inner);
-                    }
-                    walks =
-                        ModuleWalks::from_reusable_split(module, nominal_calls, reusable, &[], &[]);
                 }
             }
             if planned_all.len() > 1 && !planned_all.is_sorted_by_key(|(index, _)| *index) {
@@ -624,11 +610,6 @@ pub(crate) fn install(
     if all_summary_dirty.len() > 1 {
         all_summary_dirty.sort_unstable();
         all_summary_dirty.dedup();
-    }
-    // The storage prepass reads detached summaries before the next rebind.
-    if let Some(bundle) = carried.as_mut() {
-        bundle.invalidate_tiles(&all_local_dirty);
-        bundle.invalidate_tiles(&all_summary_dirty);
     }
     Ok((carried, all_local_dirty, all_summary_dirty))
 }

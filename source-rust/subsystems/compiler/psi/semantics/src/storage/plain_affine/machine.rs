@@ -300,12 +300,22 @@ impl<'s> MachineAffine<'s> {
             return self.general_machine_plan(with_claims);
         };
         let plan = self.general_machine_plan(with_claims)?;
-        if summary.store_blocks == 0
+        if !summary.has_boundary()
+            && !summary.has_dynamic_call()
             && plan.cleanup.is_empty()
             && plan.borrowed_header_ends.is_empty()
             && !with_claims
-            && self.module.interfaces.provider_selections.is_empty()
             && let Some(Ok(rows)) = self.graph.get()
+            && let Some(analyses) = self.analyses
+            && rows.view().machine_ids().all(|id| {
+                analyses
+                    .machine_slots()
+                    .slot(id)
+                    .and_then(|slot| analyses.tile_summary(slot))
+                    .is_some_and(|row| {
+                        !row.has_boundary() && !row.has_dynamic_call() && !row.unresolved_call
+                    })
+            })
         {
             // Only successfully published summaries can be reused. Failed
             // queries remain for write-frame publication to diagnose.

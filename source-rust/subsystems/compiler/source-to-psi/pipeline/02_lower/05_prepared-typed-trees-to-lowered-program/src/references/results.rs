@@ -56,7 +56,7 @@ fn shared_analysis<'a>(
     analysis
 }
 
-fn graph_unavailable(module: &TerminalModule, error: DescriptorGraphError) -> Refusal {
+pub(crate) fn graph_unavailable(module: &TerminalModule, error: DescriptorGraphError) -> Refusal {
     use terminal_semantics::plain_affine::{self, Site, UnavailableReason};
 
     if let Some(operation) = error.operation(module)
@@ -121,6 +121,7 @@ pub(crate) fn publish(
     elaboration: &mut crate::Elaboration,
     selections: &[crate::Selected],
     finished_slots: &[bool],
+    carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     seeded_semantics: &[(usize, terminal_semantics::BorrowedStorageMachineSemantics)],
     parallel: bool,
 ) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
@@ -129,6 +130,7 @@ pub(crate) fn publish(
             elaboration,
             selections,
             finished_slots,
+            carried,
             seeded_semantics,
             parallel,
         )?;
@@ -139,7 +141,7 @@ pub(crate) fn publish(
             Some((reusable, mutated_slots)) => {
                 ModuleAnalyses::from_reusable(module, reusable, &mutated_slots)
             }
-            None => ModuleAnalyses::new(module),
+            None => ModuleAnalyses::new_for_storage(module, parallel),
         }
         .map_err(|error| graph_unavailable(module, error))?
         .with_nominal_calls(&elaboration.nominal_calls);
@@ -170,12 +172,12 @@ pub(crate) fn publish(
                 {
                     return true;
                 }
-                if machine.blocks.iter().any(|block| {
-                    block
-                        .structural_parameters
-                        .iter()
-                        .any(|parameter| reference_access(parameter.access).is_some())
-                }) {
+                if analyses
+                    .tiles()
+                    .get(slot)
+                    .expect("storage tile")
+                    .has_reference_parameters
+                {
                     return true;
                 }
                 elaboration
@@ -193,22 +195,19 @@ pub(crate) fn publish(
             })
             .collect();
         let evict_between_waves = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
-        let use_slot_evictor = !evict_between_waves && active_slots.len() > crate::ANALYSIS_WAVE;
-        let waves = if !evict_between_waves && !use_slot_evictor {
+        let waves = if !evict_between_waves {
             if active_slots.is_empty() {
                 Vec::new()
             } else {
                 vec![active_slots.clone()]
             }
         } else {
-            terminal_semantics::borrowed_storage::bottom_up_slot_waves(
+            analyses.tiles().bottom_up_slot_waves_from_tiles(
                 module,
                 &active_slots,
                 crate::ANALYSIS_WAVE,
             )
         };
-        let mut slot_evictor = use_slot_evictor
-            .then(|| crate::lower::machine_order::SlotEvictor::new(module, &active_slots));
         let can_share_wave_graph = elaboration.nominal_calls.is_empty()
             && scoped.values().all(|positions| positions.is_empty())
             && dynamic_roots.is_empty();
@@ -320,13 +319,6 @@ pub(crate) fn publish(
                 keep_earlier(&mut parent_error, error);
             }
             drop(shared_graph);
-            if let Some(evictor) = slot_evictor.as_mut() {
-                let mut reusable = analyses.into_reusable();
-                evictor.finish_wave(&wave_slots, &mut reusable);
-                analyses = ModuleAnalyses::from_reusable(module, reusable, &[])
-                    .map_err(|error| graph_unavailable(module, error))?
-                    .with_nominal_calls(&elaboration.nominal_calls);
-            }
         }
         if let Some(error) = retained_error.or(successor_error).or(parent_error) {
             return Err(error);
@@ -466,11 +458,17 @@ fn retained_callers(
     parallel: bool,
 ) -> (Vec<bool>, Vec<MachineId>) {
     let module = analyses.module();
+    let may_store = analyses.callee_may_store();
     let caller_flags = map_ordered(parallel, 0..module.machines.len(), |slot| {
-        !finished_slots.get(slot).copied().unwrap_or(false)
-            && module.machines[slot]
-                .operations()
-                .any(|operation| call_may_retain(analyses, operation))
+        if finished_slots.get(slot).copied().unwrap_or(false) {
+            return false;
+        }
+        let summary = analyses.tiles().get(slot).expect("storage tile");
+        summary.retains_result
+            || analyses.tiles().borrowing_callees(slot).any(|callee| {
+                may_store[callee as usize]
+                    && !analyses.callee_has_no_stored_effects(module.machines[callee as usize].id)
+            })
     });
     let mut worklist: Vec<usize> = caller_flags
         .iter()
@@ -483,19 +481,18 @@ fn retained_callers(
     let mut visited = caller_flags.clone();
     let mut has_dynamic_call = false;
     while let Some(slot) = worklist.pop() {
-        let body = &module.machines[slot];
-        if body
-            .operations()
-            .any(|operation| operation.kind.callable_invocation().is_some())
+        if analyses
+            .tiles()
+            .get(slot)
+            .expect("storage tile")
+            .has_dynamic_call()
         {
             has_dynamic_call = true;
             break;
         }
-        for call in body.module_invocations() {
-            if let Some(callee_slot) = module.machine_position(call.inputs.callee)
-                && !visited[callee_slot]
-                && !module.machines[callee_slot].blocks.is_empty()
-            {
+        for &target in analyses.tiles().callees(slot) {
+            let callee_slot = target as usize;
+            if !visited[callee_slot] && !module.machines[callee_slot].blocks.is_empty() {
                 visited[callee_slot] = true;
                 worklist.push(callee_slot);
             }
@@ -505,7 +502,6 @@ fn retained_callers(
         return (caller_flags, Vec::new());
     }
     let types = analyses.type_index();
-    let may_store = analyses.callee_may_store();
     let select_body = |slot: usize| {
         if !has_dynamic_call && !visited[slot] {
             return None;
@@ -1085,6 +1081,7 @@ fn publish_results(
     elaboration: &mut crate::Elaboration,
     selections: &[crate::Selected],
     finished_slots: &[bool],
+    carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     seeded_semantics: &[(usize, terminal_semantics::BorrowedStorageMachineSemantics)],
     parallel: bool,
 ) -> Checked<Option<(terminal_semantics::ReusableModuleAnalyses, Vec<usize>)>> {
@@ -1096,6 +1093,12 @@ fn publish_results(
         sources,
         ..
     } = elaboration;
+    let mut analyses = match carried {
+        Some(bundle) => ModuleAnalyses::from_reusable_immutable(module, bundle),
+        None => ModuleAnalyses::new_for_storage(module, parallel),
+    }
+    .map_err(|error| graph_unavailable(module, error))?
+    .with_nominal_calls(nominal_calls);
     let selected: Vec<_> = module
         .machines
         .iter()
@@ -1106,20 +1109,16 @@ fn publish_results(
             if machine.blocks.is_empty() || finished_slots.get(slot).copied().unwrap_or(false) {
                 return None;
             }
-            machine
-                .result
-                .structural()
-                .filter(|result| {
-                    terminal_psi::structural_type_contains_concrete_reference_by(
-                        |id| module.structural_type(id),
-                        result.structural_type,
-                    )
-                })
-                .map(|_| machine.id)
+            analyses
+                .tiles()
+                .get(slot)
+                .expect("storage tile")
+                .result_ref_work()
+                .then_some(machine.id)
         })
         .collect();
     if selected.is_empty() {
-        return Ok(None);
+        return Ok(Some((analyses.into_reusable(), Vec::new())));
     }
     let unavailable =
         |machine: MachineId, reason| refuse(machine, Construct::Machine, Unserved::Call(reason));
@@ -1154,9 +1153,7 @@ fn publish_results(
         }
         calls
     };
-    let mut analyses = ModuleAnalyses::new(module)
-        .map_err(|error| graph_unavailable(module, error))?
-        .with_nominal_calls(nominal_calls);
+
     if !seeded_semantics.is_empty() {
         analyses.seed_borrowed_storage_semantics(seeded_semantics);
     }
@@ -1332,23 +1329,20 @@ fn publish_results(
         .filter_map(|&id| module.machine_position(id))
         .collect();
     let full_evict = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
-    let use_slot_evictor = !full_evict && selected_slots.len() > crate::ANALYSIS_WAVE;
-    let waves = if !full_evict && !use_slot_evictor {
+    let waves = if !full_evict {
         if selected_slots.is_empty() {
             Vec::new()
         } else {
             vec![selected_slots.clone()]
         }
     } else {
-        terminal_semantics::borrowed_storage::bottom_up_slot_waves(
+        analyses.tiles().bottom_up_slot_waves_from_tiles(
             module,
             &selected_slots,
             crate::ANALYSIS_WAVE,
         )
     };
-    let mut slot_evictor = use_slot_evictor
-        .then(|| crate::lower::machine_order::SlotEvictor::new(module, &selected_slots));
-    let mut results = Vec::with_capacity(selected.len());
+    let mut results = Vec::new();
     for wave_slots in waves {
         let wave_ids: Vec<MachineId> = wave_slots
             .iter()
@@ -1368,12 +1362,6 @@ fn publish_results(
         results.extend(wave_out);
         if full_evict {
             analyses.evict_storage_wave();
-        } else if let Some(evictor) = slot_evictor.as_mut() {
-            let mut reusable = analyses.into_reusable();
-            evictor.finish_wave(&wave_slots, &mut reusable);
-            analyses = ModuleAnalyses::from_reusable(module, reusable, &[])
-                .map_err(|error| graph_unavailable(module, error))?
-                .with_nominal_calls(nominal_calls);
         }
     }
     let published = results

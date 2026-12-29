@@ -1067,3 +1067,41 @@ impl<'a> DefaultRequirements<'a> {
         backings
     }
 }
+
+impl crate::descriptor_lifetimes::StructuralTypeIndex<'_> {
+    pub(crate) fn defaults_through_references(&self) -> Box<[bool]> {
+        use terminal_psi::{StructuralFieldType, StructuralTypeShape};
+        let types = self.types();
+        let Ok(inline) = self.type_defaults() else {
+            return vec![true; types.len()].into_boxed_slice();
+        };
+        let mut reaches = inline.to_vec();
+        let mut edges = Vec::new();
+        for (parent, declaration) in types.iter().enumerate() {
+            let mut connect = |child| {
+                if let Some(slot) = self.unique_position(child) {
+                    edges.push((slot as u32, parent as u32))
+                } else {
+                    reaches[parent] = true;
+                }
+            };
+            if let StructuralTypeShape::Reference {
+                referent: child, ..
+            }
+            | StructuralTypeShape::FixedArray { element: child, .. }
+            | StructuralTypeShape::ElementView { element: child, .. } = declaration.shape
+            {
+                connect(child);
+            }
+            for (_, field) in declaration.shape.fields_with_case() {
+                if let StructuralFieldType::Structural(child) = field.field_type {
+                    connect(child);
+                }
+            }
+        }
+        if crate::dependents::mark_dependents(&edges, &mut reaches).is_err() {
+            reaches.fill(true);
+        }
+        reaches.into_boxed_slice()
+    }
+}

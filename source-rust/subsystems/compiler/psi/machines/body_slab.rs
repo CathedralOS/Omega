@@ -3,7 +3,7 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 use super::{
     AssemblyExitConstraint, Block, Operation, OperationKind, OperationResult,
-    StructuralOperationResult, TerminalMachine, Terminator,
+    StructuralOperationResult, Terminator,
 };
 use crate::{
     ClaimTransfer, CompletionReceipt, CrashRouteBucket, ErasedProofFormal,
@@ -351,11 +351,57 @@ impl MachineBodySlab {
         &self.blocks
     }
     pub fn from_blocks(blocks: &[Block]) -> Self {
-        let mut slab = Self {
-            blocks: Vec::with_capacity(blocks.len()),
-            ops: Vec::with_capacity(blocks.iter().map(|block| block.operations.len()).sum()),
-            ..Self::default()
-        };
+        let mut slab = Self::default();
+        slab.pack_from_blocks(blocks);
+        slab
+    }
+    pub fn clear(&mut self) {
+        self.ops.clear();
+        self.blocks.clear();
+        self.wide_scalar_types.clear();
+        self.wide_ids.clear();
+        self.structural_results.clear();
+        self.op_quals.clear();
+        self.cold_op_meta.clear();
+        self.i128_consts.clear();
+        self.path_segments.clear();
+        self.canonical_paths.clear();
+        self.call_payloads.clear();
+        self.value_ids.clear();
+        self.structural_args.clear();
+        self.scalar_terms.clear();
+        self.proof_terms.clear();
+        self.claim_transfers.clear();
+        self.crash_buckets.clear();
+        self.obligations.clear();
+        self.evidence.clear();
+        self.receipts.clear();
+        self.rare_ops.clear();
+        self.block_scalar_params.clear();
+        self.block_struct_params.clear();
+        self.block_erased_formals.clear();
+        self.erased_scalars.clear();
+        self.erased_proofs.clear();
+        self.block_asm_exits.clear();
+        self.oversized_blocks.clear();
+        self.term_payloads.clear();
+        self.cleanup.clear();
+        self.claims.clear();
+        self.cases.clear();
+        self.returned_claims.clear();
+        self.guards.clear();
+        self.scalar_fields.clear();
+        self.record_fields.clear();
+        self.derivations.clear();
+        self.bytes.clear();
+        self.domains.clear();
+    }
+    pub fn pack_from_blocks(&mut self, blocks: &[Block]) {
+        self.clear();
+        self.blocks.reserve(blocks.len());
+        self.ops
+            .reserve(blocks.iter().map(|block| block.operations.len()).sum());
+        let slab = self;
         for block in blocks {
             let start = offset(slab.ops.len());
             for operation in &block.operations {
@@ -374,7 +420,6 @@ impl MachineBodySlab {
                 &block.terminator,
             );
         }
-        slab
     }
     /// Consume decoded operations one at a time. On error the caller discards the unfinished slab.
     pub fn try_from_rows<Error>(
@@ -513,10 +558,5 @@ impl BodyBuilder {
         }
         self.0.finish_block(start, fields, terminator);
         Ok(())
-    }
-}
-impl TerminalMachine {
-    pub fn build_body_slab(&self) -> MachineBodySlab {
-        MachineBodySlab::from_blocks(&self.blocks)
     }
 }

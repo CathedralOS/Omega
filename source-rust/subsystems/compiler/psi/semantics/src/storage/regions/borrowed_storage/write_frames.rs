@@ -88,12 +88,23 @@ pub fn bottom_up_slot_waves(
 }
 
 impl crate::module_analyses::ModuleSummaryTable {
-    pub(crate) fn dependency_waves(
+    pub(crate) fn recursive_slots(offsets: &[u32], edges: &[u32]) -> Vec<bool> {
+        let mut recursive = vec![false; offsets.len() - 1];
+        recursive_call_order(
+            &vec![false; recursive.len()],
+            offsets,
+            edges,
+            Some(&mut recursive),
+        );
+        recursive
+    }
+    pub fn bottom_up_slot_waves_from_tiles(
+        &self,
         module: &terminal_psi::TerminalModule,
-        recursive: &mut [bool],
+        slots: &[usize],
+        max_wave: usize,
     ) -> Vec<Vec<usize>> {
-        let slots: Vec<_> = (0..module.machines.len()).collect();
-        slot_waves(module, &slots, 256, Some(recursive))
+        slot_waves(module, slots, max_wave, self.get(0).map(|_| self))
     }
 }
 
@@ -101,10 +112,10 @@ fn slot_waves(
     module: &terminal_psi::TerminalModule,
     slots: &[usize],
     max_wave: usize,
-    mut recursive: Option<&mut [bool]>,
+    tiles: Option<&crate::module_analyses::ModuleSummaryTable>,
 ) -> Vec<Vec<usize>> {
     let max_wave = max_wave.max(1);
-    if recursive.is_none() && slots.len() <= max_wave {
+    if slots.len() <= max_wave {
         return if slots.is_empty() {
             Vec::new()
         } else {
@@ -112,11 +123,12 @@ fn slot_waves(
         };
     }
     let machine_count = module.machines.len();
-    let dense_ids = module
-        .machines
-        .iter()
-        .enumerate()
-        .all(|(slot, machine)| machine.id.get() as usize == slot + 1);
+    let dense_ids = tiles.is_none()
+        && module
+            .machines
+            .iter()
+            .enumerate()
+            .all(|(slot, machine)| machine.id.get() as usize == slot + 1);
     let mut in_subset = vec![u32::MAX; machine_count];
     for (local_idx, &slot) in slots.iter().enumerate() {
         if slot < machine_count {
@@ -133,22 +145,28 @@ fn slot_waves(
             continue;
         };
         seen_callees.clear();
-        let mut record_callee = |callee_id: MachineId| {
-            let callee_slot = if dense_ids {
-                usize::try_from(callee_id.get() - 1).ok()
-            } else {
-                module.machine_position(callee_id)
-            };
-            let Some(callee_slot) = callee_slot.filter(|&index| index < machine_count) else {
-                return;
-            };
+        let mut record = |callee_slot: usize| {
             let local_callee = in_subset[callee_slot];
             if local_callee != u32::MAX && local_callee as usize != local_caller {
                 seen_callees.push(local_callee);
             }
         };
-        for call in machine.module_invocations() {
-            record_callee(call.inputs.callee);
+        if let Some(tiles) = tiles {
+            for &callee in tiles.callees(slot) {
+                record(callee as usize);
+            }
+        } else {
+            for call in machine.module_invocations() {
+                let id = call.inputs.callee;
+                let target = if dense_ids {
+                    usize::try_from(id.get() - 1).ok()
+                } else {
+                    module.machine_position(id)
+                };
+                if let Some(target) = target.filter(|&target| target < machine_count) {
+                    record(target);
+                }
+            }
         }
         if seen_callees.len() > 1 {
             seen_callees.sort_unstable();
@@ -187,25 +205,17 @@ fn slot_waves(
             // Every remaining caller reaches a cycle. A low slot number alone
             // does not make it safe to start there: it could force the entire
             // remaining call chain into the first wave.
-            ready = recursive_call_order(
-                &scheduled,
-                &rev_offsets,
-                &rev_edges,
-                recursive.as_deref_mut(),
-            );
+            ready = recursive_call_order(&scheduled, &rev_offsets, &rev_edges, None);
         }
         next_ready.clear();
-        let first_wave = waves.len();
+
         for &local_index in &ready {
             if scheduled[local_index] {
                 continue;
             }
             scheduled[local_index] = true;
             scheduled_count += 1;
-            if waves.is_empty()
-                || (recursive.is_some() && waves.len() == first_wave)
-                || waves[waves.len() - 1].len() >= max_wave
-            {
+            if waves.is_empty() || waves[waves.len() - 1].len() >= max_wave {
                 waves.push(Vec::with_capacity(
                     max_wave.min(local_count - scheduled_count + 1),
                 ));
@@ -347,7 +357,7 @@ fn derive_write_frames(
             for (slot, machine) in module.machines.iter().enumerate() {
                 if analyses
                     .tile_summary(slot)
-                    .is_some_and(|summary| !summary.has_boundary)
+                    .is_some_and(|summary| !summary.has_boundary())
                 {
                     continue;
                 }
@@ -384,14 +394,20 @@ fn derive_write_frames(
     } else {
         WRITE_FRAME_WAVE_MACHINES
     };
-    let waves = bottom_up_slot_waves(module, &included_slots, wave_width);
+    let waves =
+        analyses
+            .tiles()
+            .bottom_up_slot_waves_from_tiles(module, &included_slots, wave_width);
     let mut affected_summaries = (checked_provider_count > 0)
         .then(|| crate::descriptors::dataflow::ModuleSummaries::for_replaced_rows(module));
     let mut override_cache = (checked_provider_count > 0)
         .then(|| crate::module_analyses::WriteFrameOverrideCache::new(module.machines.len()));
     // Preserve input rows until their own wave. Other rows are temporary
     // even when reached through a callback or an excluded machine.
-    let mut warm = (module.machines.len() > WRITE_FRAME_WAVE_MACHINES)
+    // Stage 05 owns the tiled rows through frame publication. Independent
+    // inference borrows its input rows and must release temporary callees.
+    let keep_storage_rows = keep_warm_module && analyses.tiles().get(0).is_some();
+    let mut warm = (!keep_storage_rows && module.machines.len() > WRITE_FRAME_WAVE_MACHINES)
         .then(|| analyses.warm_borrowed_storage_slots());
     for wave_slots in waves {
         let rows = if checked_provider_count == 0 {

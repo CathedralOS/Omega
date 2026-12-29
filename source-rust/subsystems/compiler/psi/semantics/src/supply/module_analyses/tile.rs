@@ -1,10 +1,10 @@
 //! Local facts over a single immutable version of each machine. The slab is
-//! worker-local and is dropped before publishing the summary. Masks use
+//! recycled by each worker. Only compact facts and call edges survive. Masks use
 //! physical block offsets, never block IDs.
 use super::{
     ModuleAnalyses, ReusableModuleAnalyses, StructuralTypeIndex, TerminalMachine, TerminalModule,
 };
-use terminal_psi::machines::body_slab::{OpRow, OpTag, ResultFields, TermTag};
+use terminal_psi::machines::body_slab::{MachineBodySlab, OpRow, OpTag, ResultFields, TermTag};
 
 #[repr(align(64))]
 pub struct MachineTileScratch {
@@ -44,18 +44,23 @@ pub struct MachineSummary {
     pub scalar_blocks: u64,
     pub invocation_blocks: u64,
     pub store_blocks: u64,
-    pub has_boundary: bool,
-    pub has_native_address: bool,
-    pub has_borrowed_storage: bool,
-    pub has_end_work: bool,
-    pub has_terminal_call: bool,
-    pub(crate) initial_live_valid: bool,
+    flags: u16,
+    pub has_reference_parameters: bool,
+    pub unresolved_call: bool,
+    pub retains_result: bool,
+    recursive: bool,
+    local_masks: u8,
     initial_live_words: [u64; 3],
 }
 
 #[derive(Default)]
 pub struct ModuleSummaryTable {
     rows: Box<[Option<MachineSummary>]>,
+    callee_offsets: Box<[u32]>,
+    callee_slots: Box<[u32]>,
+    borrowed_arguments: Box<[bool]>,
+    claim_types: Option<Box<[bool]>>,
+    type_reaches_defaults_through_refs: std::sync::OnceLock<Box<[bool]>>,
 }
 
 const _: () = {
@@ -64,6 +69,81 @@ const _: () = {
 };
 
 impl MachineSummary {
+    const DEFAULT_WORK: u16 = 1 << 15;
+    pub fn default_work(&self) -> bool {
+        self.flags & Self::DEFAULT_WORK != 0
+            || self.has_representation_view()
+            || self.has_establish_zeroed()
+    }
+
+    const BOUNDARY: u16 = 1 << 0;
+    pub fn has_boundary(&self) -> bool {
+        self.flags & Self::BOUNDARY != 0
+    }
+    const NATIVE_ADDRESS: u16 = 1 << 1;
+    pub fn has_native_address(&self) -> bool {
+        self.flags & Self::NATIVE_ADDRESS != 0
+    }
+    const BORROWED_STORAGE: u16 = 1 << 2;
+    pub fn has_borrowed_storage(&self) -> bool {
+        self.flags & Self::BORROWED_STORAGE != 0
+    }
+    const END_WORK: u16 = 1 << 3;
+    pub fn has_end_work(&self) -> bool {
+        self.flags & Self::END_WORK != 0
+    }
+    const TERMINAL_CALL: u16 = 1 << 4;
+    pub fn has_terminal_call(&self) -> bool {
+        self.flags & Self::TERMINAL_CALL != 0
+    }
+    const DYNAMIC_CALL: u16 = 1 << 5;
+    pub fn has_dynamic_call(&self) -> bool {
+        self.flags & Self::DYNAMIC_CALL != 0
+    }
+    const ESTABLISH_ZEROED: u16 = 1 << 6;
+    pub fn has_establish_zeroed(&self) -> bool {
+        self.flags & Self::ESTABLISH_ZEROED != 0
+    }
+    const REPRESENTATION_VIEW: u16 = 1 << 7;
+    pub fn has_representation_view(&self) -> bool {
+        self.flags & Self::REPRESENTATION_VIEW != 0
+    }
+    const STATIC_REACH_BINDING: u16 = 1 << 8;
+    pub fn has_static_reach_binding(&self) -> bool {
+        self.flags & Self::STATIC_REACH_BINDING != 0
+    }
+    const CLAIMS_WORK: u16 = 1 << 9;
+    pub fn claims_work(&self) -> bool {
+        self.flags & Self::CLAIMS_WORK != 0
+    }
+    const SUM_OR_DISPLACED: u16 = 1 << 10;
+    pub fn sum_or_displaced(&self) -> bool {
+        self.flags & Self::SUM_OR_DISPLACED != 0
+    }
+    const RESULT_REF_WORK: u16 = 1 << 11;
+    pub fn result_ref_work(&self) -> bool {
+        self.flags & Self::RESULT_REF_WORK != 0
+    }
+    const SCALAR_PREMISES_NEEDED: u16 = 1 << 12;
+    pub fn scalar_premises_needed(&self) -> bool {
+        self.flags & Self::SCALAR_PREMISES_NEEDED != 0
+    }
+    const INITIAL_LIVE_VALID: u16 = 1 << 13;
+    pub fn initial_live_valid(&self) -> bool {
+        self.flags & Self::INITIAL_LIVE_VALID != 0
+    }
+    const BLOCK_MASKS_VALID: u16 = 1 << 14;
+    pub fn block_masks_valid(&self) -> bool {
+        self.flags & Self::BLOCK_MASKS_VALID != 0
+    }
+
+    fn mark_recursive(&mut self, recursive: bool) {
+        self.recursive = recursive;
+        self.flags &= !(Self::INITIAL_LIVE_VALID | Self::BLOCK_MASKS_VALID);
+        if !recursive {
+            self.flags |= u16::from(self.local_masks) << 13;
+        }
+    }
     // Never split a block across two words. A larger matrix is solved
     // in worker scratch at the point of use.
     pub(crate) fn initial_live(&self, slot: usize, places: usize) -> u64 {
@@ -78,43 +158,185 @@ impl ModuleSummaryTable {
         self.rows.get(slot)?.as_ref()
     }
 
-    pub(super) fn invalidate(&mut self, slot: usize) {
-        if let Some(row) = self.rows.get_mut(slot) {
-            *row = None;
-        }
+    pub fn callees(&self, slot: usize) -> &[u32] {
+        &self.callee_slots
+            [self.callee_offsets[slot] as usize..self.callee_offsets[slot + 1] as usize]
     }
-
+    pub fn borrowing_callees(&self, slot: usize) -> impl Iterator<Item = u32> + '_ {
+        let start = self.callee_offsets[slot] as usize;
+        self.callees(slot)
+            .iter()
+            .enumerate()
+            .filter_map(move |(position, &callee)| {
+                self.borrowed_arguments[start + position].then_some(callee)
+            })
+    }
+    fn needs_claims(&self, ty: semantic_vocabulary::StructuralTypeId) -> bool {
+        self.claim_types
+            .as_deref()
+            .and_then(|flags| flags.get((ty.get() - 1) as usize))
+            .copied()
+            != Some(false)
+    }
     fn build(module: &TerminalModule, types: &StructuralTypeIndex<'_>, parallel: bool) -> Self {
-        let mut recursive = vec![false; module.machines.len()];
-        let waves = Self::dependency_waves(module, &mut recursive);
-        let mut rows = vec![None; module.machines.len()].into_boxed_slice();
-        for wave in waves {
-            let scan = |scratch: &mut MachineTileScratch, slot: usize| {
-                let summary = if recursive[slot] {
-                    None
+        let mut table = Self {
+            rows: vec![None; module.machines.len()].into_boxed_slice(),
+            claim_types: type_needs_claims(&module.types.structural_types)
+                .map(Vec::into_boxed_slice),
+            ..Self::default()
+        };
+        let slots: Vec<_> = (0..module.machines.len()).collect();
+        table.refresh_slots(module, types, &slots, parallel);
+        table
+    }
+    pub fn refresh_slots(
+        &mut self,
+        module: &TerminalModule,
+        types: &StructuralTypeIndex<'_>,
+        slots: &[usize],
+        parallel: bool,
+    ) {
+        if slots.is_empty() || self.rows.is_empty() {
+            return;
+        }
+        let mut slots = slots.to_vec();
+        slots.sort_unstable();
+        slots.dedup();
+        let mut stable: Vec<_> = module
+            .access
+            .access_view_plans
+            .iter()
+            .flat_map(|plan| {
+                plan.fields
+                    .iter()
+                    .flat_map(|field| field.operations.iter().map(|operation| operation.boundary))
+            })
+            .collect();
+        stable.sort_unstable();
+        let defaults = self
+            .type_reaches_defaults_through_refs
+            .get_or_init(|| types.defaults_through_references());
+        let scan = |(scratch, slab): &mut (MachineTileScratch, MachineBodySlab), slot: usize| {
+            let machine = &module.machines[slot];
+            slab.pack_from_blocks(&machine.blocks);
+            let mut callees = Vec::new();
+            let mut callee_claims = false;
+            let mut unresolved = false;
+            let mut record = |id, borrowed| {
+                if let Some(target) = module.machine_position(id) {
+                    let contract = &module.machines[target].contract;
+                    callee_claims |= !contract.entry_claims.is_empty()
+                        || contract
+                            .structural_parameters
+                            .iter()
+                            .any(|parameter| self.needs_claims(parameter.structural_type))
+                        || contract
+                            .result
+                            .structural()
+                            .is_some_and(|result| self.needs_claims(result.structural_type));
+                    callees.push((u32::try_from(target).expect("machine slot"), borrowed))
                 } else {
-                    scratch.scan(&module.machines[slot], types)
-                };
-                (slot, summary)
-            };
-            if parallel {
-                for (slot, summary) in
-                    crate::ordered_work::map_in_order(wave, MachineTileScratch::default, scan)
-                {
-                    rows[slot] = summary;
+                    unresolved = true;
                 }
-            } else {
-                let mut scratch = MachineTileScratch::default();
-                for slot in wave {
-                    rows[slot] = scan(&mut scratch, slot).1;
+            };
+            let mut summary = scratch.scan(
+                machine,
+                slab,
+                ScanTypes {
+                    types,
+                    table: self,
+                    defaults,
+                    stable: &stable,
+                },
+                &mut record,
+            );
+            summary.local_masks = ((summary.flags
+                & (MachineSummary::INITIAL_LIVE_VALID | MachineSummary::BLOCK_MASKS_VALID))
+                >> 13) as u8;
+            summary.unresolved_call = unresolved;
+            if callee_claims || unresolved {
+                summary.flags |= MachineSummary::CLAIMS_WORK;
+            }
+            callees.sort_unstable();
+            callees.dedup_by(|next, previous| {
+                if next.0 != previous.0 {
+                    return false;
+                }
+                previous.1 |= next.1;
+                true
+            });
+            (slot, summary, callees)
+        };
+        let updates = if parallel {
+            crate::ordered_work::map_in_order(slots, Default::default, scan)
+        } else {
+            let mut worker = Default::default();
+            slots
+                .into_iter()
+                .map(|slot| scan(&mut worker, slot))
+                .collect()
+        };
+        // Most edits only install receipts, reference ends or local cleanups.
+        // Reuse the complete adjacency when those edits preserve direct calls.
+        if !self.callee_offsets.is_empty()
+            && updates.iter().all(|(slot, _, edges)| {
+                self.callees(*slot)
+                    .iter()
+                    .copied()
+                    .eq(edges.iter().map(|edge| edge.0))
+            })
+        {
+            for (slot, mut summary, edges) in updates {
+                summary.mark_recursive(self.rows[slot].expect("previous tile").recursive);
+                self.rows[slot] = Some(summary);
+                let start = self.callee_offsets[slot] as usize;
+                for (position, (_, borrowed)) in edges.into_iter().enumerate() {
+                    self.borrowed_arguments[start + position] = borrowed;
                 }
             }
+            return;
         }
-        Self { rows }
+        let mut offsets = Vec::with_capacity(self.rows.len() + 1);
+        let mut edges = Vec::with_capacity(self.callee_slots.len());
+        let mut borrowed = Vec::with_capacity(self.borrowed_arguments.len());
+        offsets.push(0);
+        let mut updates = updates.into_iter().peekable();
+        for slot in 0..self.rows.len() {
+            if updates.peek().is_some_and(|update| update.0 == slot) {
+                let (_, summary, callees) = updates.next().expect("dirty row");
+                self.rows[slot] = Some(summary);
+                for (target, borrows) in callees {
+                    edges.push(target);
+                    borrowed.push(borrows);
+                }
+            } else {
+                edges.extend_from_slice(self.callees(slot));
+                borrowed.extend_from_slice(
+                    &self.borrowed_arguments[self.callee_offsets[slot] as usize
+                        ..self.callee_offsets[slot + 1] as usize],
+                );
+            }
+            offsets.push(u32::try_from(edges.len()).expect("module call edge count"));
+        }
+        self.borrowed_arguments = borrowed.into_boxed_slice();
+        self.callee_offsets = offsets.into_boxed_slice();
+        self.callee_slots = edges.into_boxed_slice();
+        let recursive = Self::recursive_slots(&self.callee_offsets, &self.callee_slots);
+        for (slot, cycle) in recursive.into_iter().enumerate() {
+            let recursive = cycle || self.callees(slot).contains(&(slot as u32));
+            self.rows[slot]
+                .as_mut()
+                .expect("scanned machine")
+                .mark_recursive(recursive);
+        }
     }
 }
 
 impl ModuleAnalyses<'_> {
+    pub fn tiles(&self) -> &ModuleSummaryTable {
+        &self.tiles
+    }
+
     pub fn prepare_tiles(&mut self, parallel: bool) {
         self.tiles = ModuleSummaryTable::build(self.module(), self.types(), parallel);
     }
@@ -125,167 +347,296 @@ impl ModuleAnalyses<'_> {
 }
 
 impl ReusableModuleAnalyses {
-    pub fn invalidate_tiles(&mut self, slots: &[usize]) {
-        for &slot in slots {
-            self.tiles.invalidate(slot);
-        }
-    }
-
     pub fn tiles(&self) -> &ModuleSummaryTable {
         &self.tiles
     }
 }
 
+struct ScanTypes<'scan> {
+    types: &'scan StructuralTypeIndex<'scan>,
+    table: &'scan ModuleSummaryTable,
+    defaults: &'scan [bool],
+    stable: &'scan [semantic_vocabulary::BoundaryMachineId],
+}
 impl MachineTileScratch {
     fn scan(
         &mut self,
         machine: &TerminalMachine,
-        types: &StructuralTypeIndex<'_>,
-    ) -> Option<MachineSummary> {
+        slab: &MachineBodySlab,
+        inputs: ScanTypes<'_>,
+        record: &mut impl FnMut(semantic_vocabulary::MachineId, bool),
+    ) -> MachineSummary {
+        let ScanTypes {
+            types,
+            table,
+            defaults,
+            stable,
+        } = inputs;
+        use semantic_vocabulary::ScalarType;
+        use terminal_psi::StructuralAccess;
         let places = machine.structural_places.len();
-        let blocks = machine.blocks.len();
-        if places > 64 || blocks > 64 {
-            return None;
-        }
-        self.place_count = places as u8;
-        self.block_count = blocks as u8;
-        self.has_dynamic_call = false;
+        let blocks = slab.blocks().len();
+        let small = places <= 64 && blocks <= 64;
+        *self = Self::default();
+        self.place_count = places.min(64) as u8;
+        self.block_count = blocks.min(64) as u8;
         let mut summary = MachineSummary::default();
-        for parameter in machine
+        let reaches = |id| {
+            types
+                .unique_position(id)
+                .and_then(|slot| defaults.get(slot))
+                .copied()
+                != Some(false)
+        };
+        let mut default_work = false;
+        let claims = |id| table.needs_claims(id);
+        self.has_claims_walk = !machine.contract.entry_claims.is_empty()
+            || !machine.block_entry_claims.is_empty()
+            || !machine.content_entry_claims.is_empty()
+            || !machine.loan_completions.is_empty();
+        let mut declared = 0usize;
+        if let Some(result) = machine.result.structural() {
+            default_work |= reaches(result.structural_type)
+                || !result.qualifications.is_empty()
+                || !result.projected_qualifications.is_empty();
+            self.has_claims_walk |= claims(result.structural_type);
+            if types.contains_reference(result.structural_type) {
+                summary.flags |= MachineSummary::RESULT_REF_WORK;
+            }
+        }
+        let mut parameter = |parameter: &terminal_psi::StructuralParameterDeclaration| {
+            declared += 1;
+            self.has_sum_or_disp |= types.contains_sum_case(parameter.structural_type);
+            default_work |= reaches(parameter.structural_type)
+                || !parameter.qualifications.is_empty()
+                || !parameter.projected_qualifications.is_empty();
+            self.has_claims_walk |= claims(parameter.structural_type);
+            if types.has_borrowed_storage(parameter.structural_type) {
+                summary.flags |= MachineSummary::BORROWED_STORAGE;
+                if parameter.access == StructuralAccess::Owned {
+                    summary.flags |= MachineSummary::END_WORK;
+                }
+            }
+        };
+        machine
             .structural_parameters
             .iter()
-            .chain(machine.block_structural_parameters())
-        {
-            if types.has_borrowed_storage(parameter.structural_type) {
-                summary.has_borrowed_storage = true;
-                summary.has_end_work |= parameter.access == terminal_psi::StructuralAccess::Owned;
+            .for_each(&mut parameter);
+        for slot in 0..blocks {
+            for declaration in slab.block_fields(slot).structural_parameters {
+                summary.has_reference_parameters |= declaration.access != StructuralAccess::Owned;
+                parameter(declaration);
             }
         }
-        let slab = machine.build_body_slab();
-        // When borrowed headers are present, captured roots require the
-        // predecessor analysis. Leave those transfers to the affine walk.
-        let inline = places != 0
-            && blocks <= summary.initial_live_words.len() * (64 / places)
+        let bool_result = machine.result.structural().is_some()
             && machine
-                .block_structural_parameters()
-                .all(|parameter| parameter.access == terminal_psi::StructuralAccess::Owned);
+                .parameters
+                .iter()
+                .any(|param| param.scalar_type == ScalarType::Boolean);
+        let mut premises = machine
+            .parameters
+            .iter()
+            .any(|param| matches!(param.scalar_type, ScalarType::Callable(_)));
+        let mut inline = small
+            && places != 0
+            && blocks <= summary.initial_live_words.len() * (64 / places)
+            && !summary.has_reference_parameters;
         let bit = |place: semantic_vocabulary::PlaceId| {
-            let slot = usize::try_from(place.get() - 1).ok()?;
-            (slot < places).then(|| 1u64 << slot)
+            let index = place.get() - 1;
+            (index < places as u64).then(|| 1u64 << index)
         };
+        if small {
+            summary.flags |= MachineSummary::BLOCK_MASKS_VALID;
+        }
         for (slot, block) in slab.blocks().iter().enumerate() {
-            let mask = 1u64 << slot;
-            summary.has_terminal_call |= block.term.tag == TermTag::InvokeNoNormal as u8;
-            let mut scalar = true;
-            let source = &machine.blocks[slot];
+            let mask = if small { 1u64 << slot } else { u64::MAX };
+            let fields = slab.block_fields(slot);
+            let term = block.term.term_tag().expect("packed terminator");
+            premises |= (bool_result && term == TermTag::Conditional)
+                || fields
+                    .parameters
+                    .iter()
+                    .any(|param| matches!(param.scalar_type, ScalarType::Callable(_)));
+            if let Some(callee) = block.term.direct_callee(slab) {
+                record(callee, false);
+                summary.flags |= MachineSummary::TERMINAL_CALL;
+            }
+            if block.term.has_static_reach_binding(slab) {
+                summary.flags |= MachineSummary::STATIC_REACH_BINDING;
+            }
+            self.has_claims_walk |= block
+                .term
+                .visit_cleanup_callees(slab, |callee| record(callee, false));
             self.place_written = 0;
             self.place_borrowed = 0;
-            self.place_consumed = 0;
+            inline &= fields.id.get() == slot as u64 + 1;
             if inline {
-                if source.id.get() != slot as u64 + 1 {
-                    return None;
-                }
-                for parameter in &source.structural_parameters {
-                    self.place_written |= bit(parameter.place)?;
+                for declaration in fields.structural_parameters {
+                    if let Some(mask) = bit(declaration.place) {
+                        self.place_written |= mask;
+                    } else {
+                        inline = false;
+                    }
                 }
             }
-            for (position, row) in slab.block_ops(slot).iter().enumerate() {
+            let mut scalar = true;
+            for row in slab.block_ops(slot) {
+                let tag = row.op_tag().expect("packed operation");
+                if row.has_static_reach_binding(slab) {
+                    summary.flags |= MachineSummary::STATIC_REACH_BINDING;
+                }
+                if row.result_kind == 1
+                    && matches!(row.header(slab).result,ResultFields::Scalar(value) if matches!(value.scalar_type,ScalarType::Callable(_)))
+                {
+                    premises = true;
+                }
                 if scalar_step(row) {
                     continue;
                 }
                 scalar = false;
-                if row.tag == OpTag::CallMachine as u8 {
-                    self.has_dynamic_call = true;
-                    return None;
+                if row.has_representation_view(slab) {
+                    summary.flags |= MachineSummary::REPRESENTATION_VIEW;
                 }
-                if row.tag == OpTag::BoundaryCall as u8 {
-                    summary.has_boundary = true;
+                if tag == OpTag::EstablishZeroedStructural {
+                    summary.flags |= MachineSummary::ESTABLISH_ZEROED;
                 }
-                if [
-                    OpTag::Call,
-                    OpTag::CallUnit,
-                    OpTag::CallStructuralScalar,
-                    OpTag::CallStructural,
-                    OpTag::CallStructuralWithScalarArguments,
-                    OpTag::BoundaryCall,
-                ]
-                .iter()
-                .any(|tag| row.tag == *tag as u8)
-                {
-                    summary.invocation_blocks |= mask;
-                    summary.has_end_work = true;
+                if matches!(
+                    tag,
+                    OpTag::EstablishActivationClaim
+                        | OpTag::EstablishElementView
+                        | OpTag::EstablishMutableElementView
+                ) {
+                    default_work = true;
                 }
-                if row.tag == OpTag::StoreStructuralField as u8 {
+                if tag == OpTag::BorrowAt {
+                    summary.flags |= MachineSummary::NATIVE_ADDRESS;
+                }
+                if tag == OpTag::StoreStructuralField {
                     summary.store_blocks |= mask;
+                    self.has_sum_or_disp = true;
                 }
-                summary.has_native_address |= row.tag == OpTag::BorrowAt as u8;
+                self.has_dynamic_call |= tag == OpTag::CallMachine;
+                let direct = row.direct_callee(slab);
+                let borrows = row
+                    .call_arguments(slab)
+                    .iter()
+                    .any(|argument| argument.access != StructuralAccess::Owned);
+                if let Some(callee) = direct {
+                    record(callee, borrows);
+                }
+                if borrows
+                    && row
+                        .structural_result(slab)
+                        .is_some_and(|result| types.has_borrowed_storage(result.structural_type))
+                {
+                    summary.retains_result = true;
+                }
+                if let Some(boundary) = row.boundary_callee(slab) {
+                    self.has_claims_walk |= stable.binary_search(&boundary).is_ok();
+                    summary.flags |= MachineSummary::BOUNDARY;
+                }
+                if direct.is_some() || matches!(tag, OpTag::BoundaryCall | OpTag::CallMachine) {
+                    summary.invocation_blocks |= mask;
+                    summary.flags |= MachineSummary::END_WORK;
+                    self.has_claims_walk |= row.has_call_claims(slab) || tag == OpTag::CallMachine;
+                }
+                self.has_claims_walk |= matches!(
+                    tag,
+                    OpTag::ReleaseActivationClaim
+                        | OpTag::EstablishActivationClaim
+                        | OpTag::SplitActivationClaim
+                        | OpTag::MergeActivationClaim
+                        | OpTag::DecomposeStructuralValue
+                        | OpTag::TransformContent
+                );
                 if inline {
-                    // Slab payload columns are private. Borrow the original
-                    // payload only for structural operands, never decode it.
-                    let mut valid = true;
-                    source.operations[position]
-                        .kind
-                        .visit_storage_uses_with_arguments(
-                            |_| true,
-                            |usage, access| {
-                                if let Some(root) = crate::storage::storage_use_root(usage) {
-                                    if let Some(mask) = bit(root) {
-                                        let observed = mask & !self.place_written;
-                                        if matches!(
-                                            access,
-                                            Some(access_vocabulary::AccessOperation::Take)
-                                        ) {
-                                            self.place_consumed |= observed;
-                                        } else {
-                                            self.place_borrowed |= observed;
-                                        }
-                                    } else {
-                                        valid = false;
-                                    }
-                                }
-                            },
-                        );
-                    if !valid {
-                        return None;
-                    }
+                    row.visit_storage_root_uses(slab, |root| {
+                        if let Some(mask) = bit(root) {
+                            self.place_borrowed |= mask & !self.place_written;
+                        } else {
+                            inline = false;
+                        }
+                    });
                 }
-                if row.result_kind == 2 {
-                    let ResultFields::Structural(result) = row.header(&slab).result else {
-                        return None;
-                    };
+                if let Some(result) = row.structural_result(slab) {
+                    declared += 1;
+                    self.has_sum_or_disp |= types.contains_sum_case(result.structural_type);
+                    default_work |= reaches(result.structural_type)
+                        || !result.qualifications.is_empty()
+                        || !result.projected_qualifications.is_empty()
+                        || (matches!(
+                            tag,
+                            OpTag::StructuralLeafCopy
+                                | OpTag::CallStructural
+                                | OpTag::CallStructuralWithScalarArguments
+                                | OpTag::CallMachine
+                                | OpTag::BoundaryCall
+                                | OpTag::CallUnit
+                                | OpTag::CallStructuralScalar
+                                | OpTag::Call
+                        ) && types.has_borrowed_storage(result.structural_type));
+                    self.has_claims_walk |=
+                        !result.claims.is_empty() || claims(result.structural_type);
                     if inline {
-                        self.place_written |= bit(result.place)?;
+                        if let Some(mask) = bit(result.place) {
+                            self.place_written |= mask;
+                        } else {
+                            inline = false;
+                        }
                     }
                     if types.has_borrowed_storage(result.structural_type) {
-                        summary.has_end_work = true;
-                        summary.has_borrowed_storage = true;
+                        summary.flags |=
+                            MachineSummary::BORROWED_STORAGE | MachineSummary::END_WORK;
                     }
                 }
             }
             if inline {
-                for projection in source.terminator.execution_storage_uses() {
-                    self.place_borrowed |= bit(projection.root)? & !self.place_written;
-                }
-                self.place_live_in[slot] = self.place_borrowed | self.place_consumed;
-                self.place_live_out[slot] = 0;
-                // Reuse the packed output as the kill matrix until convergence.
+                block.term.visit_execution_storage_roots(slab, |root| {
+                    if let Some(mask) = bit(root) {
+                        self.place_borrowed |= mask & !self.place_written;
+                    } else {
+                        inline = false;
+                    }
+                });
+                self.place_live_in[slot] = self.place_borrowed;
                 let stride = 64 / places;
                 summary.initial_live_words[slot / stride] |=
                     self.place_written << ((slot % stride) * places);
             }
-            if scalar {
+            if scalar && small {
                 summary.scalar_blocks |= mask;
             }
         }
-        if inline {
-            self.finish_initial_live(machine, &mut summary)?;
+        if declared != places {
+            default_work = true;
+            self.has_claims_walk = true;
+            self.has_sum_or_disp = true;
         }
-        Some(summary)
+        if default_work {
+            summary.flags |= MachineSummary::DEFAULT_WORK;
+        }
+        if self.has_dynamic_call {
+            summary.flags |= MachineSummary::DYNAMIC_CALL;
+            inline = false;
+            summary.flags &= !MachineSummary::BLOCK_MASKS_VALID;
+        }
+        if self.has_claims_walk {
+            summary.flags |= MachineSummary::CLAIMS_WORK;
+        }
+        if self.has_sum_or_disp {
+            summary.flags |= MachineSummary::SUM_OR_DISPLACED;
+        }
+        if premises {
+            summary.flags |= MachineSummary::SCALAR_PREMISES_NEEDED;
+        }
+        if inline && self.finish_initial_live(slab, &mut summary).is_some() {
+            summary.flags |= MachineSummary::INITIAL_LIVE_VALID;
+        }
+        summary
     }
-
     fn finish_initial_live(
         &mut self,
-        machine: &TerminalMachine,
+        slab: &MachineBodySlab,
         summary: &mut MachineSummary,
     ) -> Option<()> {
         let places = usize::from(self.place_count);
@@ -294,13 +645,18 @@ impl MachineTileScratch {
         // back edge only once per block and definitions stop propagation.
         loop {
             let mut changed = false;
-            for (slot, block) in machine.blocks.iter().enumerate().rev() {
-                for target in block.terminator.successor_target_iter() {
-                    let target = usize::try_from(target.get() - 1).ok()?;
-                    if target >= blocks {
-                        return None;
+            for (slot, block) in slab.blocks().iter().enumerate().rev() {
+                let mut valid = true;
+                block.term.visit_successor_targets(slab, |target| {
+                    let index = target.get() - 1;
+                    if index < blocks as u64 {
+                        self.place_live_out[slot] |= self.place_live_in[index as usize];
+                    } else {
+                        valid = false;
                     }
-                    self.place_live_out[slot] |= self.place_live_in[target];
+                });
+                if !valid {
+                    return None;
                 }
                 let added = self.place_live_out[slot]
                     & !summary.initial_live(slot, places)
@@ -318,7 +674,7 @@ impl MachineTileScratch {
             summary.initial_live_words[slot / stride] |=
                 self.place_live_in[slot] << ((slot % stride) * places);
         }
-        summary.initial_live_valid = true;
+
         Some(())
     }
 }
@@ -365,4 +721,72 @@ fn scalar_step(row: &OpRow) -> bool {
         ]
         .iter()
         .any(|tag| row.tag == *tag as u8)
+}
+
+use terminal_psi::{StructuralFieldType, StructuralTypeShape};
+/// Compute, for each densely-indexed structural type, whether it or any
+/// reachable child/referent/element type can carry a linear claim or is an
+/// unmonomorphized type parameter. Returns `None` when structural types are
+/// not densely indexed so callers fall back conservatively.
+fn type_needs_claims(types: &[terminal_psi::StructuralTypeDeclaration]) -> Option<Vec<bool>> {
+    if types
+        .iter()
+        .enumerate()
+        .any(|(slot, decl)| decl.id.get() as usize != slot + 1)
+    {
+        return None;
+    }
+    let mut needs: Vec<bool> = types
+        .iter()
+        .map(|decl| {
+            decl.owns_linear_claim || matches!(decl.shape, StructuralTypeShape::TypeParameter)
+        })
+        .collect();
+    if !needs.iter().any(|&flag| flag) {
+        return Some(needs);
+    }
+    let type_count = types.len();
+    let mut reverse_edges: Vec<(u32, u32)> = Vec::new();
+    for (parent_slot, decl) in types.iter().enumerate() {
+        if needs[parent_slot] {
+            continue;
+        }
+        let mut hit_missing_child = false;
+        let edge_start = reverse_edges.len();
+        for (_, field) in decl.shape.fields_with_case() {
+            if !field.relevance.is_erased()
+                && let StructuralFieldType::Structural(child) = field.field_type
+            {
+                let child_slot = (child.get() as usize).wrapping_sub(1);
+                if child_slot < type_count {
+                    reverse_edges.push((child_slot as u32, parent_slot as u32));
+                } else {
+                    hit_missing_child = true;
+                    break;
+                }
+            }
+        }
+        if !hit_missing_child {
+            let direct_child = match decl.shape {
+                StructuralTypeShape::FixedArray { element, .. }
+                | StructuralTypeShape::ElementView { element, .. } => Some(element),
+                StructuralTypeShape::Reference { referent, .. } => Some(referent),
+                _ => None,
+            };
+            if let Some(child) = direct_child {
+                let child_slot = (child.get() as usize).wrapping_sub(1);
+                if child_slot < type_count {
+                    reverse_edges.push((child_slot as u32, parent_slot as u32));
+                } else {
+                    hit_missing_child = true;
+                }
+            }
+        }
+        if hit_missing_child {
+            reverse_edges.truncate(edge_start);
+            needs[parent_slot] = true;
+        }
+    }
+    crate::dependents::mark_dependents(&reverse_edges, &mut needs).ok()?;
+    Some(needs)
 }
