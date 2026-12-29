@@ -6,22 +6,169 @@ public trait CallableEnvelopesTests {
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
-        true -> ok(),
-        _ -> fail()
+    transition (condition) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
+}
 
-    machine ok() {
+machine make_path_step(
+    kind: u32,
+    id_or_name: u64,
+    step_index: u64
+) -> |callable_envelopes|::PathStep {
+    |callable_envelopes|::PathStep { kind: kind, id_or_name: id_or_name, index: step_index }
+}
+
+machine make_projected_invocation(
+    parameter: u32,
+    path_start: u64,
+    path_len: u64
+) -> |callable_envelopes|::TerminalCallableInvocation {
+    |callable_envelopes|::TerminalCallableInvocation::ProjectedParameter {
+        parameter: parameter,
+        path_start: path_start,
+        path_len: path_len
     }
+}
 
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+machine make_termination_premise(
+    parameter: u32,
+    domain: u64,
+    path_start: u64,
+    path_len: u64
+) -> |callable_envelopes|::TerminalCallableTerminationPremise {
+    |callable_envelopes|::TerminalCallableTerminationPremise {
+        parameter: parameter,
+        domain: domain,
+        path_start: path_start,
+        path_len: path_len
+    }
+}
+
+machine make_structural_membership(
+    root: u64,
+    domain: u64,
+    path_start: u64,
+    path_len: u64
+) -> |callable_envelopes|::RuntimeDomainMembership {
+    |callable_envelopes|::RuntimeDomainMembership::Structural {
+        root: root,
+        domain: domain,
+        path_start: path_start,
+        path_len: path_len
+    }
+}
+
+machine make_fixed_array_type(
+    type_id: u64,
+    child_type: u64,
+    array_length: u64
+) -> |callable_envelopes|::StructuralTypeDecl {
+    |callable_envelopes|::StructuralTypeDecl {
+        id: type_id,
+        shape: |callable_envelopes|::SHAPE_FIXED_ARRAY,
+        child_type: child_type,
+        array_length: array_length,
+        ..
+    }
+}
+
+machine make_wrapper_type(
+    type_id: u64,
+    shape: u32,
+    child_type: u64
+) -> |callable_envelopes|::StructuralTypeDecl {
+    |callable_envelopes|::StructuralTypeDecl { id: type_id, shape: shape, child_type: child_type, .. }
+}
+
+machine make_record_type(
+    type_id: u64,
+    fields_start: u64,
+    fields_len: u64
+) -> |callable_envelopes|::StructuralTypeDecl {
+    |callable_envelopes|::StructuralTypeDecl {
+        id: type_id,
+        shape: |callable_envelopes|::SHAPE_RECORD,
+        fields_start: fields_start,
+        fields_len: fields_len,
+        ..
+    }
+}
+
+machine make_callable_scalar_type(
+    type_id: u64,
+    callable_contract: u64
+) -> |callable_envelopes|::StructuralTypeDecl {
+    |callable_envelopes|::StructuralTypeDecl {
+        id: type_id,
+        shape: |callable_envelopes|::SHAPE_PRIMITIVE_SCALAR,
+        scalar_kind: |callable_envelopes|::SCALAR_CALLABLE,
+        callable_contract: callable_contract,
+        ..
+    }
+}
+
+machine make_callable_field(
+    field_id: u64,
+    identity: u32,
+    erased: bool8,
+    callable_contract: u64
+) -> |callable_envelopes|::StructuralFieldDecl {
+    |callable_envelopes|::StructuralFieldDecl {
+        id: field_id,
+        identity: identity,
+        erased: erased,
+        field_kind: |callable_envelopes|::FIELD_SCALAR,
+        structural_target: 0u64,
+        scalar_kind: |callable_envelopes|::SCALAR_CALLABLE,
+        callable_contract: callable_contract
+    }
+}
+
+const PROGRESS_INVALID_PATH: u8 = 1u8;
+const PROGRESS_SCALAR_SUBJECT: u8 = 2u8;
+const PROGRESS_MISSING_FORMAL: u8 = 3u8;
+const PROGRESS_MISSING_POSITION: u8 = 4u8;
+const PROGRESS_PROJECTED_FIELD: u8 = 5u8;
+const PROGRESS_INVALID_DOMAIN: u8 = 6u8;
+const PROGRESS_OUTPUT_FULL: u8 = 7u8;
+const PROGRESS_WRITTEN: u8 = 8u8;
+
+machine contract_progress_premises_tag(
+    outcome: |callable_envelopes|::ContractProgressPremises
+) -> u8 {
+    transition (outcome) {
+        |callable_envelopes|::ContractProgressPremises::InvalidPath -> PROGRESS_INVALID_PATH,
+        |callable_envelopes|::ContractProgressPremises::ScalarSubject -> PROGRESS_SCALAR_SUBJECT,
+        |callable_envelopes|::ContractProgressPremises::MissingFormal -> PROGRESS_MISSING_FORMAL,
+        |callable_envelopes|::ContractProgressPremises::MissingPosition -> PROGRESS_MISSING_POSITION,
+        |callable_envelopes|::ContractProgressPremises::ProjectedField -> PROGRESS_PROJECTED_FIELD,
+        |callable_envelopes|::ContractProgressPremises::InvalidDomain -> PROGRESS_INVALID_DOMAIN,
+        |callable_envelopes|::ContractProgressPremises::OutputFull -> PROGRESS_OUTPUT_FULL,
+        |callable_envelopes|::ContractProgressPremises::Written { count } -> PROGRESS_WRITTEN
+    }
+}
+
+machine wrote_premises(
+    outcome: |callable_envelopes|::ContractProgressPremises,
+    expected: u64
+) -> bool8 {
+    transition (outcome) {
+        |callable_envelopes|::ContractProgressPremises::InvalidPath -> false,
+        |callable_envelopes|::ContractProgressPremises::ScalarSubject -> false,
+        |callable_envelopes|::ContractProgressPremises::MissingFormal -> false,
+        |callable_envelopes|::ContractProgressPremises::MissingPosition -> false,
+        |callable_envelopes|::ContractProgressPremises::ProjectedField -> false,
+        |callable_envelopes|::ContractProgressPremises::InvalidDomain -> false,
+        |callable_envelopes|::ContractProgressPremises::OutputFull -> false,
+        |callable_envelopes|::ContractProgressPremises::Written { count } -> count == expected
     }
 }
 
@@ -33,141 +180,44 @@ public machine test_projected_and_named_invocation_paths()
         |callable_envelopes|::StructuralTypeDecl {
             id: 1u64,
             shape: |callable_envelopes|::SHAPE_SUM,
-            fields_start: 0u64,
-            fields_len: 0u64,
-            cases_start: 0u64,
             cases_len: 1u64,
-            child_type: 0u64,
-            array_length: 0u64,
-            scalar_kind: |callable_envelopes|::SCALAR_PLAIN,
-            callable_contract: 0u64
+            ..
         },
-        |callable_envelopes|::StructuralTypeDecl {
-            id: 2u64,
-            shape: |callable_envelopes|::SHAPE_FIXED_ARRAY,
-            fields_start: 0u64,
-            fields_len: 0u64,
-            cases_start: 0u64,
-            cases_len: 0u64,
-            child_type: 3u64,
-            array_length: 3u64,
-            scalar_kind: |callable_envelopes|::SCALAR_PLAIN,
-            callable_contract: 0u64
-        },
-        |callable_envelopes|::StructuralTypeDecl {
-            id: 3u64,
-            shape: |callable_envelopes|::SHAPE_REFERENCE,
-            fields_start: 0u64,
-            fields_len: 0u64,
-            cases_start: 0u64,
-            cases_len: 0u64,
-            child_type: 4u64,
-            array_length: 0u64,
-            scalar_kind: |callable_envelopes|::SCALAR_PLAIN,
-            callable_contract: 0u64
-        },
-        |callable_envelopes|::StructuralTypeDecl {
-            id: 4u64,
-            shape: |callable_envelopes|::SHAPE_ELEMENT_VIEW,
-            fields_start: 0u64,
-            fields_len: 0u64,
-            cases_start: 0u64,
-            cases_len: 0u64,
-            child_type: 5u64,
-            array_length: 0u64,
-            scalar_kind: |callable_envelopes|::SCALAR_PLAIN,
-            callable_contract: 0u64
-        },
-        |callable_envelopes|::StructuralTypeDecl {
-            id: 5u64,
-            shape: |callable_envelopes|::SHAPE_RECORD,
-            fields_start: 1u64,
-            fields_len: 2u64,
-            cases_start: 0u64,
-            cases_len: 0u64,
-            child_type: 0u64,
-            array_length: 0u64,
-            scalar_kind: |callable_envelopes|::SCALAR_PLAIN,
-            callable_contract: 0u64
-        }
+        make_fixed_array_type(2u64, 3u64, 3u64),
+        make_wrapper_type(3u64, |callable_envelopes|::SHAPE_REFERENCE, 4u64),
+        make_wrapper_type(4u64, |callable_envelopes|::SHAPE_ELEMENT_VIEW, 5u64),
+        make_record_type(5u64, 1u64, 2u64)
     ];
-
     let cases: [|callable_envelopes|::StructuralCaseDecl; 1] = [|callable_envelopes|::StructuralCaseDecl { id: 10u64, identity: 100u32, fields_start: 0u64, fields_len: 1u64 }];
-
     let fields: [|callable_envelopes|::StructuralFieldDecl; 3] = [
         |callable_envelopes|::StructuralFieldDecl {
             id: 20u64,
             identity: 200u32,
-            erased: false,
             field_kind: |callable_envelopes|::FIELD_STRUCTURAL,
             structural_target: 2u64,
-            scalar_kind: |callable_envelopes|::SCALAR_PLAIN,
-            callable_contract: 0u64
+            ..
         },
-        |callable_envelopes|::StructuralFieldDecl {
-            id: 21u64,
-            identity: 201u32,
-            erased: false,
-            field_kind: |callable_envelopes|::FIELD_SCALAR,
-            structural_target: 0u64,
-            scalar_kind: |callable_envelopes|::SCALAR_CALLABLE,
-            callable_contract: 4294967303u64
-        },
-        |callable_envelopes|::StructuralFieldDecl {
-            id: 22u64,
-            identity: 202u32,
-            erased: true,
-            field_kind: |callable_envelopes|::FIELD_SCALAR,
-            structural_target: 0u64,
-            scalar_kind: |callable_envelopes|::SCALAR_CALLABLE,
-            callable_contract: 88u64
-        }
+        make_callable_field(21u64, 201u32, false, 4294967303u64),
+        make_callable_field(22u64, 202u32, true, 88u64)
     ];
 
     mutable path: [|callable_envelopes|::PathStep; 6] = [
-        |callable_envelopes|::PathStep {
-            kind: |callable_envelopes|::STEP_CASE,
-            id_or_name: 100u64,
-            index: 0u64
-        },
-        |callable_envelopes|::PathStep {
-            kind: |callable_envelopes|::STEP_FIELD,
-            id_or_name: 200u64,
-            index: 0u64
-        },
-        |callable_envelopes|::PathStep {
-            kind: |callable_envelopes|::STEP_FIXED_INDEX,
-            id_or_name: 0u64,
-            index: 2u64
-        },
-        |callable_envelopes|::PathStep {
-            kind: |callable_envelopes|::STEP_REFERENT,
-            id_or_name: 0u64,
-            index: 0u64
-        },
-        |callable_envelopes|::PathStep {
-            kind: |callable_envelopes|::STEP_ELEMENT,
-            id_or_name: 0u64,
-            index: 0u64
-        },
-        |callable_envelopes|::PathStep {
-            kind: |callable_envelopes|::STEP_FIELD,
-            id_or_name: 201u64,
-            index: 0u64
-        }
+        make_path_step(|callable_envelopes|::STEP_CASE, 100u64, 0u64),
+        make_path_step(|callable_envelopes|::STEP_FIELD, 200u64, 0u64),
+        make_path_step(|callable_envelopes|::STEP_FIXED_INDEX, 0u64, 2u64),
+        make_path_step(|callable_envelopes|::STEP_REFERENT, 0u64, 0u64),
+        make_path_step(|callable_envelopes|::STEP_ELEMENT, 0u64, 0u64),
+        make_path_step(|callable_envelopes|::STEP_FIELD, 201u64, 0u64)
     ];
-
     mutable resolved: [|callable_envelopes|::PathStep; 6] = zero_value::<[|callable_envelopes|::PathStep; 6]>();
-    mutable named_out: [|callable_envelopes|::PathStep; 6] = zero_value::<[|callable_envelopes|::PathStep; 6]>();
+    mutable named_steps: [|callable_envelopes|::PathStep; 6] = zero_value::<[|callable_envelopes|::PathStep; 6]>();
 
     let dense: bool8 = |callable_envelopes|::types_are_dense(@types[..]);
     require_true(dense);
 
     let contract: u64 = |callable_envelopes|::projected_callable(@types[..], dense, @fields[..], @cases[..], 1u64, @path[..], 0u64, 6u64, @mutable resolved[..]);
     require_true(contract == 4294967303u64);
-    require_true(resolved[0].id_or_name == 10u64);
-    require_true(resolved[1].id_or_name == 20u64);
-    require_true(resolved[5].id_or_name == 21u64);
+    require_true(resolved[0].id_or_name == 10u64 && resolved[1].id_or_name == 20u64 && resolved[5].id_or_name == 21u64);
 
     // Round-trip back to named steps.
     let named: |callable_envelopes|::NamedPathHeader = |callable_envelopes|::named_invocation_path(
@@ -178,57 +228,25 @@ public machine test_projected_and_named_invocation_paths()
         1u64,
         @resolved[..],
         path.length,
-        @mutable named_out[..]
+        @mutable named_steps[..]
     );
-    require_true(named.found);
-    require_true(named.len == 6u64);
-    require_true(named_out[0].id_or_name == 100u64);
-    require_true(named_out[1].id_or_name == 200u64);
-    require_true(named_out[2].index == 2u64);
-    require_true(named_out[5].id_or_name == 201u64);
+    require_true(named.found && named.len == 6u64);
+    require_true(named_steps[0].id_or_name == 100u64 && named_steps[1].id_or_name == 200u64 && named_steps[2].index == 2u64 && named_steps[5].id_or_name == 201u64);
 
     // Out-of-bounds FixedIndex is refused.
-    path[2] = |callable_envelopes|::PathStep {
-        kind: |callable_envelopes|::STEP_FIXED_INDEX,
-        id_or_name: 0u64,
-        index: 3u64
-    };
-    let out_of_bounds: u64 = |callable_envelopes|::projected_callable(
-        @types[..],
-        dense,
-        @fields[..],
-        @cases[..],
-        1u64,
-        @path[..],
-        0u64,
-        6u64,
-        @mutable resolved[..]
-    );
-    require_true(out_of_bounds == 0u64);
+    path[2] = make_path_step(|callable_envelopes|::STEP_FIXED_INDEX, 0u64, 3u64);
+    require_true(|callable_envelopes|::projected_callable(@types[..], dense, @fields[..], @cases[..], 1u64, @path[..], 0u64, 6u64, @mutable resolved[..]) == 0u64);
 
     // Erased callable field is refused.
-    path[2] = |callable_envelopes|::PathStep {
-        kind: |callable_envelopes|::STEP_FIXED_INDEX,
-        id_or_name: 0u64,
-        index: 1u64
-    };
-    path[5] = |callable_envelopes|::PathStep {
-        kind: |callable_envelopes|::STEP_FIELD,
-        id_or_name: 202u64,
-        index: 0u64
-    };
-    let erased: u64 = |callable_envelopes|::projected_callable(@types[..], dense, @fields[..], @cases[..], 1u64, @path[..], 0u64, 6u64, @mutable resolved[..]);
-    require_true(erased == 0u64);
+    path[2] = make_path_step(|callable_envelopes|::STEP_FIXED_INDEX, 0u64, 1u64);
+    path[5] = make_path_step(|callable_envelopes|::STEP_FIELD, 202u64, 0u64);
+    require_true(|callable_envelopes|::projected_callable(@types[..], dense, @fields[..], @cases[..], 1u64, @path[..], 0u64, 6u64, @mutable resolved[..]) == 0u64);
 
     // Duplicate structural type ID disables dense path and is refused by unique lookup.
-    path[5] = |callable_envelopes|::PathStep {
-        kind: |callable_envelopes|::STEP_FIELD,
-        id_or_name: 201u64,
-        index: 0u64
-    };
+    path[5] = make_path_step(|callable_envelopes|::STEP_FIELD, 201u64, 0u64);
     let duplicate_types: [|callable_envelopes|::StructuralTypeDecl; 6] = [types[0], types[1], types[2], types[3], types[4], types[4]];
     require_true(!|callable_envelopes|::types_are_dense(@duplicate_types[..]));
-    let duplicate_contract: u64 = |callable_envelopes|::projected_callable(
+    require_true(|callable_envelopes|::projected_callable(
         @duplicate_types[..],
         false,
         @fields[..],
@@ -238,30 +256,23 @@ public machine test_projected_and_named_invocation_paths()
         0u64,
         6u64,
         @mutable resolved[..]
-    );
-    require_true(duplicate_contract == 0u64);
+    ) == 0u64);
 }
 
 machine array_chain(
     types: @mutable [|callable_envelopes|::StructuralTypeDecl],
     path: @mutable [|callable_envelopes|::PathStep],
-    index: u64
+    entry_index: u64
 )
-    requires index <= path.length && path.length < types.length
-    terminates by path.length - index
+    requires entry_index <= path.length && path.length < types.length
+    terminates by path.length - entry_index
 {
-    match index < path.length {
+    match entry_index < path.length {
         false -> {},
         true -> {
-            types[index] = |callable_envelopes|::StructuralTypeDecl {
-                id: index + 1u64,
-                shape: |callable_envelopes|::SHAPE_FIXED_ARRAY,
-                child_type: index + 2u64,
-                array_length: 1u64,
-                ..
-            };
-            path[index] = |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_FIXED_INDEX, .. };
-            array_chain(types, path, index + 1u64)
+            types[entry_index] = make_fixed_array_type(entry_index + 1u64, entry_index + 2u64, 1u64);
+            path[entry_index] = make_path_step(|callable_envelopes|::STEP_FIXED_INDEX, 0u64, 0u64);
+            array_chain(types, path, entry_index + 1u64)
         }
     };
 }
@@ -305,21 +316,12 @@ public machine test_validation_and_descriptor_projection_agree_on_long_paths()
     mutable types: [|callable_envelopes|::StructuralTypeDecl; 34] = zero_value::<[|callable_envelopes|::StructuralTypeDecl; 34]>();
     mutable paths: [|callable_envelopes|::PathStep; 34] = zero_value::<[|callable_envelopes|::PathStep; 34]>();
     array_chain(@mutable types[..], @mutable paths[1u64..], 0u64);
-    types[33] = |callable_envelopes|::StructuralTypeDecl {
-        id: 34u64,
-        shape: |callable_envelopes|::SHAPE_PRIMITIVE_SCALAR,
-        scalar_kind: |callable_envelopes|::SCALAR_CALLABLE,
-        callable_contract: 4294967303u64,
-        ..
-    };
-    paths[33] = |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_ELEMENT, .. };
+    types[33] = make_callable_scalar_type(34u64, 4294967303u64);
+    paths[33] = make_path_step(|callable_envelopes|::STEP_ELEMENT, 0u64, 0u64);
+
     let parameter: |callable_envelopes|::TerminalCallableInvocation = |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 0u32 };
     let service: |callable_envelopes|::TerminalCallableInvocation = |callable_envelopes|::TerminalCallableInvocation::Service { service: 1u64 };
-    let projected: |callable_envelopes|::TerminalCallableInvocation = |callable_envelopes|::TerminalCallableInvocation::ProjectedParameter {
-        parameter: 0u32,
-        path_start: 1u64,
-        path_len: 33u64
-    };
+    let projected: |callable_envelopes|::TerminalCallableInvocation = make_projected_invocation(0u32, 1u64, 33u64);
     let invocations: [|callable_envelopes|::TerminalCallableInvocation; 3] = [parameter, service, projected];
     let reversed: [|callable_envelopes|::TerminalCallableInvocation; 3] = [service, parameter, projected];
     require_true(validate_array_invocations(@types[..], @invocations[..], @paths[..]) == |callable_envelopes|::ENV_OK);
@@ -335,26 +337,22 @@ public machine test_validation_and_descriptor_projection_agree_on_long_paths()
     types[33].callable_contract = 0u64;
     require_true(validate_array_invocations(@types[..], @invocations[..], @paths[..]) == |callable_envelopes|::ENV_ERR_PROJECTED_NOT_CALLABLE);
     types[33].callable_contract = 4294967303u64;
-    paths[33] = |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_FIXED_INDEX, index: 1u64, .. };
+    paths[33] = make_path_step(|callable_envelopes|::STEP_FIXED_INDEX, 0u64, 1u64);
     require_true(validate_array_invocations(@types[..], @invocations[..], @paths[..]) == |callable_envelopes|::ENV_ERR_PROJECTED_NOT_CALLABLE);
     require_true(|callable_envelopes|::projected_callable(@types[..], true, @fields[..], @cases[..], 1u64, @paths[..], 1u64, 33u64, @mutable resolved[..]) == 0u64);
 
     // Rust orders FixedIndex before Case. Ordering is checked before projection.
-    paths[0] = |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_CASE, id_or_name: 1u64, .. };
-    let variant: |callable_envelopes|::TerminalCallableInvocation = |callable_envelopes|::TerminalCallableInvocation::ProjectedParameter {
-        parameter: 0u32,
-        path_start: 0u64,
-        path_len: 1u64
-    };
+    paths[0] = make_path_step(|callable_envelopes|::STEP_CASE, 1u64, 0u64);
+    let variant: |callable_envelopes|::TerminalCallableInvocation = make_projected_invocation(0u32, 0u64, 1u64);
     let wrong_order: [|callable_envelopes|::TerminalCallableInvocation; 2] = [variant, projected];
     require_true(validate_array_invocations(@types[..], @wrong_order[..], @paths[..]) == |callable_envelopes|::ENV_ERR_AUTHORITY_ORDER);
 
     // A fixed index carries no name. Unused bits must not hide a duplicate.
-    paths[0] = |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_FIXED_INDEX, .. };
+    paths[0] = make_path_step(|callable_envelopes|::STEP_FIXED_INDEX, 0u64, 0u64);
     paths[1].id_or_name = 2u64;
     let duplicate: [|callable_envelopes|::TerminalCallableInvocation; 2] = [
-        |callable_envelopes|::TerminalCallableInvocation::ProjectedParameter { parameter: 0u32, path_start: 0u64, path_len: 1u64 },
-        |callable_envelopes|::TerminalCallableInvocation::ProjectedParameter { parameter: 0u32, path_start: 1u64, path_len: 1u64 }
+        make_projected_invocation(0u32, 0u64, 1u64),
+        make_projected_invocation(0u32, 1u64, 1u64)
     ];
     require_true(validate_array_invocations(@types[..], @duplicate[..], @paths[..]) == |callable_envelopes|::ENV_ERR_AUTHORITY_ORDER);
 }
@@ -365,26 +363,9 @@ machine validate_mixed_formals(
     premises: @[|callable_envelopes|::TerminalCallableTerminationPremise]
 ) -> u32 {
     let types: [|callable_envelopes|::StructuralTypeDecl; 3] = [
-        |callable_envelopes|::StructuralTypeDecl {
-            id: 1u64,
-            shape: |callable_envelopes|::SHAPE_FIXED_ARRAY,
-            child_type: 2u64,
-            array_length: 1u64,
-            ..
-        },
-        |callable_envelopes|::StructuralTypeDecl {
-            id: 2u64,
-            shape: |callable_envelopes|::SHAPE_PRIMITIVE_SCALAR,
-            scalar_kind: |callable_envelopes|::SCALAR_CALLABLE,
-            callable_contract: 1u64,
-            ..
-        },
-        |callable_envelopes|::StructuralTypeDecl {
-            id: 3u64,
-            shape: |callable_envelopes|::SHAPE_REFERENCE,
-            child_type: 1u64,
-            ..
-        }
+        make_fixed_array_type(1u64, 2u64, 1u64),
+        make_callable_scalar_type(2u64, 1u64),
+        make_wrapper_type(3u64, |callable_envelopes|::SHAPE_REFERENCE, 1u64)
     ];
     let fields: [|callable_envelopes|::StructuralFieldDecl; 0] = [];
     let cases: [|callable_envelopes|::StructuralCaseDecl; 0] = [];
@@ -401,9 +382,9 @@ machine validate_mixed_formals(
     ];
     let structures: [u64; 2] = [1u64, 3u64];
     let paths: [|callable_envelopes|::PathStep; 3] = [
-        |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_REFERENT, .. },
-        |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_FIXED_INDEX, .. },
-        |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_ELEMENT, .. }
+        make_path_step(|callable_envelopes|::STEP_REFERENT, 0u64, 0u64),
+        make_path_step(|callable_envelopes|::STEP_FIXED_INDEX, 0u64, 0u64),
+        make_path_step(|callable_envelopes|::STEP_ELEMENT, 0u64, 0u64)
     ];
     |callable_envelopes|::validate_envelope(
         @types[..],
@@ -441,30 +422,15 @@ public machine test_mixed_formal_positions()
         |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 2u32 },
         |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 3u32 },
         |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 5u32 },
-        |callable_envelopes|::TerminalCallableInvocation::ProjectedParameter { parameter: 1u32, path_start: 1u64, path_len: 1u64 },
-        |callable_envelopes|::TerminalCallableInvocation::ProjectedParameter { parameter: 1u32, path_start: 2u64, path_len: 1u64 },
-        |callable_envelopes|::TerminalCallableInvocation::ProjectedParameter { parameter: 3u32, path_start: 0u64, path_len: 2u64 }
+        make_projected_invocation(1u32, 1u64, 1u64),
+        make_projected_invocation(1u32, 2u64, 1u64),
+        make_projected_invocation(3u32, 0u64, 2u64)
     ];
     // Premises may refer to positions in any order, including repeated roots.
     mutable premises: [|callable_envelopes|::TerminalCallableTerminationPremise; 3] = [
-        |callable_envelopes|::TerminalCallableTerminationPremise {
-            parameter: 3u32,
-            domain: 1u64,
-            path_start: 0u64,
-            path_len: 1u64
-        },
-        |callable_envelopes|::TerminalCallableTerminationPremise {
-            parameter: 1u32,
-            domain: 2u64,
-            path_start: 1u64,
-            path_len: 1u64
-        },
-        |callable_envelopes|::TerminalCallableTerminationPremise {
-            parameter: 1u32,
-            domain: 1u64,
-            path_start: 0u64,
-            path_len: 0u64
-        }
+        make_termination_premise(3u32, 1u64, 0u64, 1u64),
+        make_termination_premise(1u32, 2u64, 1u64, 1u64),
+        make_termination_premise(1u32, 1u64, 0u64, 0u64)
     ];
     require_true(validate_mixed_formals(@order[..6u64], @invocations[..], @premises[..]) == |callable_envelopes|::ENV_OK);
     require_true(validate_mixed_formals(@order[..5u64], @invocations[..], @premises[..]) == |callable_envelopes|::ENV_ERR_FORMAL_NAMESPACE);
@@ -474,21 +440,11 @@ public machine test_mixed_formal_positions()
     invocations[3] = |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 3u32 };
     require_true(validate_mixed_formals(@order[..6u64], @invocations[..], @premises[..]) == |callable_envelopes|::ENV_ERR_AUTHORITY_ORDER);
     invocations[3] = |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 5u32 };
-    invocations[6] = |callable_envelopes|::TerminalCallableInvocation::ProjectedParameter { parameter: 2u32, path_start: 0u64, path_len: 2u64 };
+    invocations[6] = make_projected_invocation(2u32, 0u64, 2u64);
     require_true(validate_mixed_formals(@order[..6u64], @invocations[..], @premises[..]) == |callable_envelopes|::ENV_ERR_PROJECTED_NOT_STRUCTURAL);
-    invocations[6] = |callable_envelopes|::TerminalCallableInvocation::ProjectedParameter { parameter: 3u32, path_start: 0u64, path_len: 2u64 };
+    invocations[6] = make_projected_invocation(3u32, 0u64, 2u64);
     premises[2].parameter = 2u32;
     require_true(validate_mixed_formals(@order[..6u64], @invocations[..], @premises[..]) == |callable_envelopes|::ENV_ERR_PREMISE_NOT_STRUCTURAL);
-}
-
-machine wrote_premises(
-    result: |callable_envelopes|::ContractProgressPremises,
-    expected: u64
-) -> bool8 {
-    transition result {
-        |callable_envelopes|::ContractProgressPremises::Written { count } -> count == expected,
-        _ -> false
-    }
 }
 
 public machine test_contract_progress_premises()
@@ -503,54 +459,42 @@ public machine test_contract_progress_premises()
         |callable_envelopes|::PARAM_STRUCTURAL
     ];
     let places: [u64; 2] = [7u64, high];
-    let referent: |callable_envelopes|::PathStep = |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_REFERENT, .. };
-    let indexed: |callable_envelopes|::PathStep = |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_FIXED_INDEX, index: high, .. };
+    let referent: |callable_envelopes|::PathStep = make_path_step(|callable_envelopes|::STEP_REFERENT, 0u64, 0u64);
+    let indexed: |callable_envelopes|::PathStep = make_path_step(|callable_envelopes|::STEP_FIXED_INDEX, 0u64, high);
     let paths: [|callable_envelopes|::PathStep; 6] = [
         referent,
         indexed,
         referent,
         indexed,
         referent,
-        |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_FIXED_INDEX, index: 7u64, .. }
+        make_path_step(|callable_envelopes|::STEP_FIXED_INDEX, 0u64, 7u64)
     ];
-    let duplicate: |callable_envelopes|::RuntimeDomainMembership = |callable_envelopes|::RuntimeDomainMembership::Structural {
-        root: high,
-        domain: high,
-        path_start: 2u64,
-        path_len: 2u64
-    };
+    let duplicate: |callable_envelopes|::RuntimeDomainMembership = make_structural_membership(high, high, 2u64, 2u64);
     let memberships: [|callable_envelopes|::RuntimeDomainMembership; 7] = [
-        |callable_envelopes|::RuntimeDomainMembership::Structural { root: high, domain: high, path_start: 0u64, path_len: 2u64 },
-        |callable_envelopes|::RuntimeDomainMembership::Structural { root: 7u64, domain: 7u64, path_start: 6u64, path_len: 0u64 },
+        make_structural_membership(high, high, 0u64, 2u64),
+        make_structural_membership(7u64, 7u64, 6u64, 0u64),
         duplicate,
-        |callable_envelopes|::RuntimeDomainMembership::Structural { root: 7u64, domain: high, path_start: 0u64, path_len: 2u64 },
-        |callable_envelopes|::RuntimeDomainMembership::Structural { root: high, domain: 7u64, path_start: 0u64, path_len: 2u64 },
-        |callable_envelopes|::RuntimeDomainMembership::Structural { root: high, domain: high, path_start: 4u64, path_len: 2u64 },
+        make_structural_membership(7u64, high, 0u64, 2u64),
+        make_structural_membership(high, 7u64, 0u64, 2u64),
+        make_structural_membership(high, high, 4u64, 2u64),
         duplicate
     ];
     mutable output: [|callable_envelopes|::TerminalCallableTerminationPremise; 5] = zero_value::<[|callable_envelopes|::TerminalCallableTerminationPremise; 5]>();
-    let written: |callable_envelopes|::ContractProgressPremises = |callable_envelopes|::contract_progress_premises(
-        @order[..],
-        @places[..],
-        @memberships[..],
-        @paths[..],
-        @mutable output[..]
-    );
-    require_true(wrote_premises(written, 5u64));
+
+    require_true(wrote_premises(
+        |callable_envelopes|::contract_progress_premises(@order[..], @places[..], @memberships[..], @paths[..], @mutable output[..]),
+        5u64
+    ));
     require_true(output[0].parameter == 3u32 && output[0].domain == high && output[0].path_start == 0u64 && output[0].path_len == 2u64);
     require_true(output[1].parameter == 1u32 && output[1].domain == 7u64 && output[1].path_len == 0u64);
     require_true(output[2].parameter == 1u32 && output[2].domain == high && output[2].path_start == 0u64);
     require_true(output[3].parameter == 3u32 && output[3].domain == 7u64 && output[3].path_start == 0u64);
     require_true(output[4].parameter == 3u32 && output[4].domain == high && output[4].path_start == 4u64);
 
-    let empty: |callable_envelopes|::ContractProgressPremises = |callable_envelopes|::contract_progress_premises(
-        @order[..],
-        @places[..],
-        @memberships[..0u64],
-        @paths[..],
-        @mutable output[..0u64]
-    );
-    require_true(wrote_premises(empty, 0u64));
+    require_true(wrote_premises(
+        |callable_envelopes|::contract_progress_premises(@order[..], @places[..], @memberships[..0u64], @paths[..], @mutable output[..0u64]),
+        0u64
+    ));
     let full: |callable_envelopes|::ContractProgressPremises = |callable_envelopes|::contract_progress_premises(
         @order[..],
         @places[..],
@@ -558,12 +502,7 @@ public machine test_contract_progress_premises()
         @paths[..],
         @mutable output[..4u64]
     );
-    require_true(
-        match full {
-            |callable_envelopes|::ContractProgressPremises::OutputFull -> true,
-            _ -> false
-        }
-    );
+    require_true(contract_progress_premises_tag(full) == PROGRESS_OUTPUT_FULL);
     let lost: |callable_envelopes|::ContractProgressPremises = |callable_envelopes|::contract_progress_premises(
         @order[..2u64],
         @places[..],
@@ -571,12 +510,7 @@ public machine test_contract_progress_premises()
         @paths[..],
         @mutable output[..]
     );
-    require_true(
-        match lost {
-            |callable_envelopes|::ContractProgressPremises::MissingPosition -> true,
-            _ -> false
-        }
-    );
+    require_true(contract_progress_premises_tag(lost) == PROGRESS_MISSING_POSITION);
 }
 
 machine convert_one(
@@ -595,87 +529,18 @@ public machine test_invalid_contract_progress_subjects()
     crashes? Trap
 {
     let steps: [|callable_envelopes|::PathStep; 2] = [
-        |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_FIELD, id_or_name: 7u64, .. },
-        |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_CASE, id_or_name: 7u64, .. }
+        make_path_step(|callable_envelopes|::STEP_FIELD, 7u64, 0u64),
+        make_path_step(|callable_envelopes|::STEP_CASE, 7u64, 0u64)
     ];
-    let row: |callable_envelopes|::RuntimeDomainMembership = |callable_envelopes|::RuntimeDomainMembership::Structural {
-        root: 7u64,
-        domain: 1u64,
-        path_start: 0u64,
-        path_len: 1u64
-    };
-    let missing: |callable_envelopes|::RuntimeDomainMembership = |callable_envelopes|::RuntimeDomainMembership::Structural {
-        root: 8u64,
-        domain: 1u64,
-        path_start: 0u64,
-        path_len: 0u64
-    };
-    let invalid_root: |callable_envelopes|::RuntimeDomainMembership = |callable_envelopes|::RuntimeDomainMembership::Structural {
-        root: 0u64,
-        domain: 1u64,
-        path_start: 0u64,
-        path_len: 0u64
-    };
-    let overflow: |callable_envelopes|::RuntimeDomainMembership = |callable_envelopes|::RuntimeDomainMembership::Structural {
-        root: 7u64,
-        domain: 1u64,
-        path_start: 18446744073709551615u64,
-        path_len: 1u64
-    };
-    let invalid_domain: |callable_envelopes|::RuntimeDomainMembership = |callable_envelopes|::RuntimeDomainMembership::Structural {
-        root: 7u64,
-        domain: 0u64,
-        path_start: 0u64,
-        path_len: 0u64
-    };
-    require_true(
-        match convert_one(|callable_envelopes|::RuntimeDomainMembership::Scalar, @steps[..]) {
-            |callable_envelopes|::ContractProgressPremises::ScalarSubject -> true,
-            _ -> false
-        }
-    );
-    require_true(
-        match convert_one(missing, @steps[..]) {
-            |callable_envelopes|::ContractProgressPremises::MissingFormal -> true,
-            _ -> false
-        }
-    );
-    require_true(
-        match convert_one(invalid_root, @steps[..]) {
-            |callable_envelopes|::ContractProgressPremises::MissingFormal -> true,
-            _ -> false
-        }
-    );
-    require_true(
-        match convert_one(overflow, @steps[..]) {
-            |callable_envelopes|::ContractProgressPremises::InvalidPath -> true,
-            _ -> false
-        }
-    );
-    require_true(
-        match convert_one(invalid_domain, @steps[..]) {
-            |callable_envelopes|::ContractProgressPremises::InvalidDomain -> true,
-            _ -> false
-        }
-    );
-    require_true(
-        match convert_one(row, @steps[..0u64]) {
-            |callable_envelopes|::ContractProgressPremises::InvalidPath -> true,
-            _ -> false
-        }
-    );
-    require_true(
-        match convert_one(row, @steps[..1u64]) {
-            |callable_envelopes|::ContractProgressPremises::ProjectedField -> true,
-            _ -> false
-        }
-    );
-    require_true(
-        match convert_one(row, @steps[1u64..]) {
-            |callable_envelopes|::ContractProgressPremises::ProjectedField -> true,
-            _ -> false
-        }
-    );
+    let projected_row: |callable_envelopes|::RuntimeDomainMembership = make_structural_membership(7u64, 1u64, 0u64, 1u64);
+    require_true(contract_progress_premises_tag(convert_one(|callable_envelopes|::RuntimeDomainMembership::Scalar, @steps[..])) == PROGRESS_SCALAR_SUBJECT);
+    require_true(contract_progress_premises_tag(convert_one(make_structural_membership(8u64, 1u64, 0u64, 0u64), @steps[..])) == PROGRESS_MISSING_FORMAL);
+    require_true(contract_progress_premises_tag(convert_one(make_structural_membership(0u64, 1u64, 0u64, 0u64), @steps[..])) == PROGRESS_MISSING_FORMAL);
+    require_true(contract_progress_premises_tag(convert_one(make_structural_membership(7u64, 1u64, 18446744073709551615u64, 1u64), @steps[..])) == PROGRESS_INVALID_PATH);
+    require_true(contract_progress_premises_tag(convert_one(make_structural_membership(7u64, 0u64, 0u64, 0u64), @steps[..])) == PROGRESS_INVALID_DOMAIN);
+    require_true(contract_progress_premises_tag(convert_one(projected_row, @steps[..0u64])) == PROGRESS_INVALID_PATH);
+    require_true(contract_progress_premises_tag(convert_one(projected_row, @steps[..1u64])) == PROGRESS_PROJECTED_FIELD);
+    require_true(contract_progress_premises_tag(convert_one(projected_row, @steps[1u64..])) == PROGRESS_PROJECTED_FIELD);
 }
 
 machine validate_premise(
@@ -692,7 +557,7 @@ machine validate_premise(
     let empty: [u32; 0] = [];
     let services: [u64; 0] = [];
     let invocations: [|callable_envelopes|::TerminalCallableInvocation; 0] = [];
-    let premises: [|callable_envelopes|::TerminalCallableTerminationPremise; 1] = [|callable_envelopes|::TerminalCallableTerminationPremise { parameter: 0u32, domain: 1u64, path_start: start, path_len: length }];
+    let premises: [|callable_envelopes|::TerminalCallableTerminationPremise; 1] = [make_termination_premise(0u32, 1u64, start, length)];
     let names: [|callable_envelopes|::PathStep; 0] = [];
     |callable_envelopes|::validate_envelope(
         types,
@@ -724,15 +589,9 @@ public machine test_callable_premise_carriers()
         cases_len: 1u64,
         ..
     };
-    let array: |callable_envelopes|::StructuralTypeDecl = |callable_envelopes|::StructuralTypeDecl {
-        id: 2u64,
-        shape: |callable_envelopes|::SHAPE_FIXED_ARRAY,
-        child_type: 3u64,
-        array_length: 4u64,
-        ..
-    };
+    let array_type: |callable_envelopes|::StructuralTypeDecl = make_fixed_array_type(2u64, 3u64, 4u64);
     let leaf: |callable_envelopes|::StructuralTypeDecl = |callable_envelopes|::StructuralTypeDecl { id: 3u64, shape: |callable_envelopes|::SHAPE_OTHER, .. };
-    mutable types: [|callable_envelopes|::StructuralTypeDecl; 4] = [owner, array, leaf, leaf];
+    mutable types: [|callable_envelopes|::StructuralTypeDecl; 4] = [owner, array_type, leaf, leaf];
     let member: |callable_envelopes|::StructuralFieldDecl = |callable_envelopes|::StructuralFieldDecl {
         id: 20u64,
         identity: 200u32,
@@ -743,17 +602,9 @@ public machine test_callable_premise_carriers()
     mutable fields: [|callable_envelopes|::StructuralFieldDecl; 3] = [member, member, member];
     mutable cases: [|callable_envelopes|::StructuralCaseDecl; 1] = [|callable_envelopes|::StructuralCaseDecl { id: case_id, identity: 100u32, fields_start: 1u64, fields_len: 1u64 }];
     mutable path: [|callable_envelopes|::PathStep; 3] = [
-        |callable_envelopes|::PathStep {
-            kind: |callable_envelopes|::STEP_CASE,
-            id_or_name: case_id,
-            ..
-        },
-        |callable_envelopes|::PathStep {
-            kind: |callable_envelopes|::STEP_FIELD,
-            id_or_name: 200u64,
-            ..
-        },
-        |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_ELEMENT, .. }
+        make_path_step(|callable_envelopes|::STEP_CASE, case_id, 0u64),
+        make_path_step(|callable_envelopes|::STEP_FIELD, 200u64, 0u64),
+        make_path_step(|callable_envelopes|::STEP_ELEMENT, 0u64, 0u64)
     ];
     let mismatch: u32 = |callable_envelopes|::ENV_ERR_PREMISE_CARRIER;
     require_true(validate_premise(@types[..3u64], @fields[..], @cases[..], @path[..], 0u64, 3u64) == |callable_envelopes|::ENV_OK);
@@ -765,7 +616,7 @@ public machine test_callable_premise_carriers()
     path[1].id_or_name = 20u64;
     require_true(validate_premise(@types[..3u64], @fields[..], @cases[..], @path[..], 0u64, 3u64) == mismatch);
     path[1].id_or_name = 200u64;
-    path[2] = |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_FIXED_INDEX, index: 3u64, .. };
+    path[2] = make_path_step(|callable_envelopes|::STEP_FIXED_INDEX, 0u64, 3u64);
     require_true(validate_premise(@types[..3u64], @fields[..], @cases[..], @path[..], 1u64, 2u64) == |callable_envelopes|::ENV_OK);
     path[2].index = 4u64;
     require_true(validate_premise(@types[..3u64], @fields[..], @cases[..], @path[..], 1u64, 2u64) == mismatch);
@@ -773,9 +624,9 @@ public machine test_callable_premise_carriers()
     require_true(validate_premise(@types[..3u64], @fields[..], @cases[..], @path[..], 1u64, 2u64) == |callable_envelopes|::ENV_OK);
 
     types[0] = leaf;
-    types[1] = array;
+    types[1] = array_type;
     types[2] = owner;
-    path[2] = |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_ELEMENT, .. };
+    path[2] = make_path_step(|callable_envelopes|::STEP_ELEMENT, 0u64, 0u64);
     require_true(validate_premise(@types[..3u64], @fields[..], @cases[..], @path[..], 0u64, 3u64) == |callable_envelopes|::ENV_OK);
     require_true(validate_premise(@types[..], @fields[..], @cases[..], @path[..], 0u64, 3u64) == mismatch);
     fields[1].erased = true;
@@ -842,23 +693,21 @@ public machine test_service_membership()
     require_true(validate_services(@invalid[..], @reach[..1u64], 0u64) == |callable_envelopes|::ENV_ERR_UNKNOWN_SERVICE)
 }
 
-machine refine_services(
-    required: @[u64],
-    selected: @[u64],
-    required_service: u64,
-    selected_service: u64
+machine refine_services_and_invocations(
+    required_services: @[u64],
+    selected_services: @[u64],
+    required_invocations: @[|callable_envelopes|::TerminalCallableInvocation],
+    selected_invocations: @[|callable_envelopes|::TerminalCallableInvocation]
 ) -> u32 {
-    let required_invocations: [|callable_envelopes|::TerminalCallableInvocation; 1] = [|callable_envelopes|::TerminalCallableInvocation::Service { service: required_service }];
-    let selected_invocations: [|callable_envelopes|::TerminalCallableInvocation; 1] = [|callable_envelopes|::TerminalCallableInvocation::Service { service: selected_service }];
     let paths: [|callable_envelopes|::PathStep; 0] = [];
     let premises: [|callable_envelopes|::TerminalCallableTerminationPremise; 0] = [];
     let flags: |callable_envelopes|::EnvelopeFlags = |callable_envelopes|::EnvelopeFlags { .. };
     |callable_envelopes|::callable_envelope_refines(
-        required,
-        selected,
-        @required_invocations[..],
+        required_services,
+        selected_services,
+        required_invocations,
         @paths[..],
-        @selected_invocations[..],
+        selected_invocations,
         @paths[..],
         flags,
         flags,
@@ -867,6 +716,17 @@ machine refine_services(
         @premises[..],
         @paths[..]
     )
+}
+
+machine refine_services(
+    required: @[u64],
+    selected: @[u64],
+    required_service: u64,
+    selected_service: u64
+) -> u32 {
+    let required_invocations: [|callable_envelopes|::TerminalCallableInvocation; 1] = [|callable_envelopes|::TerminalCallableInvocation::Service { service: required_service }];
+    let selected_invocations: [|callable_envelopes|::TerminalCallableInvocation; 1] = [|callable_envelopes|::TerminalCallableInvocation::Service { service: selected_service }];
+    refine_services_and_invocations(required, selected, @required_invocations[..], @selected_invocations[..])
 }
 
 public machine test_full_width_service_ids()
@@ -883,7 +743,7 @@ public machine test_full_width_service_ids()
         |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 7u32 },
         |callable_envelopes|::TerminalCallableInvocation::Service { service: high },
         |callable_envelopes|::TerminalCallableInvocation::Service { service: last },
-        |callable_envelopes|::TerminalCallableInvocation::ProjectedParameter { parameter: 7u32, path_start: 0u64, path_len: 1u64 }
+        make_projected_invocation(7u32, 0u64, 1u64)
     ];
     let aliased: [u64; 2] = [low, last];
     require_true(|callable_envelopes|::published_services_match(@invocations[..], @reach[1u64..]));
@@ -916,182 +776,130 @@ public machine test_full_width_service_ids()
     require_true(refine_services(@invalid[..], @invalid[..], high, high) == |callable_envelopes|::REFINE_ERR_SERVICE_CEILING);
 }
 
+data EnvelopeRefinementFixture {
+    required_reach: [u64; 2];
+    invocation_pool: [|callable_envelopes|::PathStep; 2];
+    premise_pool: [|callable_envelopes|::PathStep; 1];
+    premises: [|callable_envelopes|::TerminalCallableTerminationPremise; 1];
+    required_flags: |callable_envelopes|::EnvelopeFlags;
+}
+
 public machine test_validate_envelope_and_refinement()
     satisfies CallableEnvelopesTests::run
     crashes? Trap
 {
-    let types: [|callable_envelopes|::StructuralTypeDecl; 2] = [
-        |callable_envelopes|::StructuralTypeDecl {
-            id: 1u64,
-            shape: |callable_envelopes|::SHAPE_REFERENCE,
-            fields_start: 0u64,
-            fields_len: 0u64,
-            cases_start: 0u64,
-            cases_len: 0u64,
-            child_type: 2u64,
-            array_length: 0u64,
-            scalar_kind: |callable_envelopes|::SCALAR_PLAIN,
-            callable_contract: 0u64
-        },
-        |callable_envelopes|::StructuralTypeDecl {
-            id: 2u64,
-            shape: |callable_envelopes|::SHAPE_RECORD,
-            fields_start: 0u64,
-            fields_len: 1u64,
-            cases_start: 0u64,
-            cases_len: 0u64,
-            child_type: 0u64,
-            array_length: 0u64,
-            scalar_kind: |callable_envelopes|::SCALAR_PLAIN,
-            callable_contract: 0u64
-        }
-    ];
-    let fields: [|callable_envelopes|::StructuralFieldDecl; 1] = [|callable_envelopes|::StructuralFieldDecl { id: 10u64, identity: 50u32, erased: false, field_kind: |callable_envelopes|::FIELD_SCALAR, structural_target: 0u64, scalar_kind: |callable_envelopes|::SCALAR_CALLABLE, callable_contract: 9u64 }];
-    let cases: [|callable_envelopes|::StructuralCaseDecl; 0] = [];
-    let domains: [|callable_envelopes|::StructuralDomainDecl; 1] = [|callable_envelopes|::StructuralDomainDecl { id: 4u64, carrier: 2u64 }];
-    let services: [u64; 2] = [10u64, 20u64];
-
-    let order: [u32; 3] = [
-        |callable_envelopes|::PARAM_SCALAR,
-        |callable_envelopes|::PARAM_SCALAR,
-        |callable_envelopes|::PARAM_STRUCTURAL
-    ];
-    let scalar_kinds: [u32; 2] = [
-        |callable_envelopes|::SCALAR_PLAIN,
-        |callable_envelopes|::SCALAR_CALLABLE
-    ];
-    let struct_types: [u64; 1] = [1u64];
-
-    let inv_pool: [|callable_envelopes|::PathStep; 2] = [
-        |callable_envelopes|::PathStep {
-            kind: |callable_envelopes|::STEP_REFERENT,
-            id_or_name: 0u64,
-            index: 0u64
-        },
-        |callable_envelopes|::PathStep {
-            kind: |callable_envelopes|::STEP_FIELD,
-            id_or_name: 50u64,
-            index: 0u64
-        }
-    ];
-    let prem_pool: [|callable_envelopes|::PathStep; 1] = [|callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_REFERENT, id_or_name: 0u64, index: 0u64 }];
-    let required_reach: [u64; 2] = [10u64, 20u64];
-    mutable invs: [|callable_envelopes|::TerminalCallableInvocation; 3] = [
+    let fixture: EnvelopeRefinementFixture = EnvelopeRefinementFixture {
+        required_reach: [10u64, 20u64],
+        invocation_pool: [
+            make_path_step(|callable_envelopes|::STEP_REFERENT, 0u64, 0u64),
+            make_path_step(|callable_envelopes|::STEP_FIELD, 50u64, 0u64)
+        ],
+        premise_pool: [make_path_step(|callable_envelopes|::STEP_REFERENT, 0u64, 0u64)],
+        premises: [make_termination_premise(2u32, 4u64, 0u64, 1u64)],
+        required_flags: |callable_envelopes|::EnvelopeFlags { suspends: true, blocks: false, terminates: true }
+    };
+    mutable invocations: [|callable_envelopes|::TerminalCallableInvocation; 3] = [
         |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 1u32 },
         |callable_envelopes|::TerminalCallableInvocation::Service { service: 10u64 },
-        |callable_envelopes|::TerminalCallableInvocation::ProjectedParameter { parameter: 2u32, path_start: 0u64, path_len: 2u64 }
+        make_projected_invocation(2u32, 0u64, 2u64)
     ];
-    let prems: [|callable_envelopes|::TerminalCallableTerminationPremise; 1] = [|callable_envelopes|::TerminalCallableTerminationPremise { parameter: 2u32, domain: 4u64, path_start: 0u64, path_len: 1u64 }];
-    let required_flags: |callable_envelopes|::EnvelopeFlags = |callable_envelopes|::EnvelopeFlags { suspends: true, blocks: false, terminates: true };
 
-    require_true(|callable_envelopes|::validate_envelope(
-        @types[..],
-        @fields[..],
-        @cases[..],
-        @domains[..],
-        @services[..],
-        @order[..],
-        @scalar_kinds[..],
-        @struct_types[..],
-        @required_reach[..],
-        @invs[..],
-        required_flags,
-        @prems[..],
-        @inv_pool[..],
-        @prem_pool[..]
+    require_true(validate_current(@fixture, @invocations[..]) == |callable_envelopes|::ENV_OK);
+
+    // Non-callable scalar formal at position 0 and out-of-range formal position are refused.
+    invocations[0] = |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 0u32 };
+    require_true(validate_current(@fixture, @invocations[..]) == |callable_envelopes|::ENV_ERR_NON_CALLABLE_SCALAR);
+    invocations[0] = |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 3u32 };
+    require_true(validate_current(@fixture, @invocations[..]) == |callable_envelopes|::ENV_ERR_FORMAL_ESCAPE);
+
+    // Restore valid invocations[0] and test refinement.
+    invocations[0] = |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 1u32 };
+    let selected_reach: [u64; 1] = [10u64];
+    let selected_invocations: [|callable_envelopes|::TerminalCallableInvocation; 1] = [invocations[0]];
+    require_true(refine_flags(
+        @fixture,
+        @invocations[..],
+        @selected_reach[..],
+        @selected_invocations[..],
+        |callable_envelopes|::EnvelopeFlags { suspends: false, blocks: false, terminates: true }
     ) == |callable_envelopes|::ENV_OK);
-
-    // Non-callable scalar formal at position 0 is refused.
-    invs[0] = |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 0u32 };
-    require_true(|callable_envelopes|::validate_envelope(
-        @types[..],
-        @fields[..],
-        @cases[..],
-        @domains[..],
-        @services[..],
-        @order[..],
-        @scalar_kinds[..],
-        @struct_types[..],
-        @required_reach[..],
-        @invs[..],
-        required_flags,
-        @prems[..],
-        @inv_pool[..],
-        @prem_pool[..]
-    ) == |callable_envelopes|::ENV_ERR_NON_CALLABLE_SCALAR);
-
-    // Out-of-range formal position is refused.
-    invs[0] = |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 3u32 };
-    require_true(|callable_envelopes|::validate_envelope(
-        @types[..],
-        @fields[..],
-        @cases[..],
-        @domains[..],
-        @services[..],
-        @order[..],
-        @scalar_kinds[..],
-        @struct_types[..],
-        @required_reach[..],
-        @invs[..],
-        required_flags,
-        @prems[..],
-        @inv_pool[..],
-        @prem_pool[..]
-    ) == |callable_envelopes|::ENV_ERR_FORMAL_ESCAPE);
-
-    // Restore valid invs[0] and test refinement.
-    invs[0] = |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 1u32 };
-    let sel_reach: [u64; 1] = [10u64];
-    let sel_invs: [|callable_envelopes|::TerminalCallableInvocation; 1] = [invs[0]];
-    let sel_flags: |callable_envelopes|::EnvelopeFlags = |callable_envelopes|::EnvelopeFlags { suspends: false, blocks: false, terminates: true };
-    require_true(|callable_envelopes|::callable_envelope_refines(
-        @required_reach[..],
-        @sel_reach[..],
-        @invs[..],
-        @inv_pool[..],
-        @sel_invs[..],
-        @inv_pool[..],
-        required_flags,
-        sel_flags,
-        @prems[..],
-        @prem_pool[..],
-        @prems[..],
-        @prem_pool[..]
-    ) == |callable_envelopes|::ENV_OK);
-
-    // Selected blocking when required forbids blocking is refused.
-    let bad_blocks: |callable_envelopes|::EnvelopeFlags = |callable_envelopes|::EnvelopeFlags { suspends: false, blocks: true, terminates: true };
-    require_true(|callable_envelopes|::callable_envelope_refines(
-        @required_reach[..],
-        @sel_reach[..],
-        @invs[..],
-        @inv_pool[..],
-        @sel_invs[..],
-        @inv_pool[..],
-        required_flags,
-        bad_blocks,
-        @prems[..],
-        @prem_pool[..],
-        @prems[..],
-        @prem_pool[..]
+    require_true(refine_flags(
+        @fixture,
+        @invocations[..],
+        @selected_reach[..],
+        @selected_invocations[..],
+        |callable_envelopes|::EnvelopeFlags { suspends: false, blocks: true, terminates: true }
     ) == |callable_envelopes|::REFINE_ERR_BLOCKS);
-
-    // Selected without termination guarantee when required terminates is refused.
-    let bad_term: |callable_envelopes|::EnvelopeFlags = |callable_envelopes|::EnvelopeFlags { suspends: false, blocks: false, terminates: false };
-    require_true(|callable_envelopes|::callable_envelope_refines(
-        @required_reach[..],
-        @sel_reach[..],
-        @invs[..],
-        @inv_pool[..],
-        @sel_invs[..],
-        @inv_pool[..],
-        required_flags,
-        bad_term,
-        @prems[..],
-        @prem_pool[..],
-        @prems[..],
-        @prem_pool[..]
+    require_true(refine_flags(
+        @fixture,
+        @invocations[..],
+        @selected_reach[..],
+        @selected_invocations[..],
+        |callable_envelopes|::EnvelopeFlags { suspends: false, blocks: false, terminates: false }
     ) == |callable_envelopes|::REFINE_ERR_TERMINATION);
+
+    machine validate_current(
+        current_fixture: @EnvelopeRefinementFixture,
+        current_invocations: @[|callable_envelopes|::TerminalCallableInvocation]
+    ) -> u32 {
+        let types: [|callable_envelopes|::StructuralTypeDecl; 2] = [
+            make_wrapper_type(1u64, |callable_envelopes|::SHAPE_REFERENCE, 2u64),
+            make_record_type(2u64, 0u64, 1u64)
+        ];
+        let fields: [|callable_envelopes|::StructuralFieldDecl; 1] = [make_callable_field(10u64, 50u32, false, 9u64)];
+        let cases: [|callable_envelopes|::StructuralCaseDecl; 0] = [];
+        let domains: [|callable_envelopes|::StructuralDomainDecl; 1] = [|callable_envelopes|::StructuralDomainDecl { id: 4u64, carrier: 2u64 }];
+        let services: [u64; 2] = [10u64, 20u64];
+        let order: [u32; 3] = [
+            |callable_envelopes|::PARAM_SCALAR,
+            |callable_envelopes|::PARAM_SCALAR,
+            |callable_envelopes|::PARAM_STRUCTURAL
+        ];
+        let scalar_kinds: [u32; 2] = [
+            |callable_envelopes|::SCALAR_PLAIN,
+            |callable_envelopes|::SCALAR_CALLABLE
+        ];
+        let struct_types: [u64; 1] = [1u64];
+        |callable_envelopes|::validate_envelope(
+            @types[..],
+            @fields[..],
+            @cases[..],
+            @domains[..],
+            @services[..],
+            @order[..],
+            @scalar_kinds[..],
+            @struct_types[..],
+            @current_fixture.required_reach[..],
+            current_invocations,
+            current_fixture.required_flags,
+            @current_fixture.premises[..],
+            @current_fixture.invocation_pool[..],
+            @current_fixture.premise_pool[..]
+        )
+    }
+
+    machine refine_flags(
+        current_fixture: @EnvelopeRefinementFixture,
+        required_invocations: @[|callable_envelopes|::TerminalCallableInvocation],
+        selected_services: @[u64],
+        selected_calls: @[|callable_envelopes|::TerminalCallableInvocation],
+        selected_flags: |callable_envelopes|::EnvelopeFlags
+    ) -> u32 {
+        |callable_envelopes|::callable_envelope_refines(
+            @current_fixture.required_reach[..],
+            selected_services,
+            required_invocations,
+            @current_fixture.invocation_pool[..],
+            selected_calls,
+            @current_fixture.invocation_pool[..],
+            current_fixture.required_flags,
+            selected_flags,
+            @current_fixture.premises[..],
+            @current_fixture.premise_pool[..],
+            @current_fixture.premises[..],
+            @current_fixture.premise_pool[..]
+        )
+    }
 }
 
 machine refine_paths(
@@ -1124,42 +932,31 @@ public machine test_refinement_requires_exact_invocation_paths()
     satisfies CallableEnvelopesTests::run
     crashes? Trap
 {
-    let referent: |callable_envelopes|::PathStep = |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_REFERENT, .. };
-    let indexed: |callable_envelopes|::PathStep = |callable_envelopes|::PathStep {
-        kind: |callable_envelopes|::STEP_FIXED_INDEX,
-        index: 4294967303u64,
-        ..
-    };
+    let referent: |callable_envelopes|::PathStep = make_path_step(|callable_envelopes|::STEP_REFERENT, 0u64, 0u64);
+    let indexed: |callable_envelopes|::PathStep = make_path_step(|callable_envelopes|::STEP_FIXED_INDEX, 0u64, 4294967303u64);
     let steps: [|callable_envelopes|::PathStep; 4] = [
         referent,
         indexed,
         referent,
-        |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_FIXED_INDEX, index: 7u64, .. }
+        make_path_step(|callable_envelopes|::STEP_FIXED_INDEX, 0u64, 7u64)
     ];
-    let projected: |callable_envelopes|::TerminalCallableInvocation = |callable_envelopes|::TerminalCallableInvocation::ProjectedParameter {
-        parameter: 0u32,
-        path_start: 0u64,
-        path_len: 2u64
-    };
+    let projected: |callable_envelopes|::TerminalCallableInvocation = make_projected_invocation(0u32, 0u64, 2u64);
     let required: [|callable_envelopes|::TerminalCallableInvocation; 2] = [
         projected,
         |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 1u32 }
     ];
-    let overflow: [|callable_envelopes|::TerminalCallableInvocation; 1] = [|callable_envelopes|::TerminalCallableInvocation::ProjectedParameter { parameter: 0u32, path_start: 18446744073709551615u64, path_len: 2u64 }];
+    let overflow: [|callable_envelopes|::TerminalCallableInvocation; 1] = [make_projected_invocation(0u32, 18446744073709551615u64, 2u64)];
     let empty: [|callable_envelopes|::TerminalCallableTerminationPremise; 0] = [];
     let failure: u32 = |callable_envelopes|::REFINE_ERR_INVOCATION_CEILING;
     require_true(refine_paths(@steps[..], @steps[..2u64], @required[..1u64], @required[..1u64], @empty[..], @empty[..]) == |callable_envelopes|::ENV_OK);
     require_true(refine_paths(@steps[..], @steps[2u64..], @required[..1u64], @required[..1u64], @empty[..], @empty[..]) == failure);
     require_true(refine_paths(@steps[..], @steps[..1u64], @required[..1u64], @required[..1u64], @empty[..], @empty[..]) == failure);
     require_true(refine_paths(@steps[..1u64], @steps[..], @required[..1u64], @required[..1u64], @empty[..], @empty[..]) == failure);
-    let unknown: [|callable_envelopes|::PathStep; 2] = [referent, |callable_envelopes|::PathStep { kind: 99u32,.. }];
+    let unknown: [|callable_envelopes|::PathStep; 2] = [referent, make_path_step(99u32, 0u64, 0u64)];
     require_true(refine_paths(@unknown[..], @unknown[..], @required[..1u64], @required[..1u64], @empty[..], @empty[..]) == failure);
 
     // Advance over the smaller index, then match the full-width index.
-    let sorted: [|callable_envelopes|::TerminalCallableInvocation; 2] = [
-        |callable_envelopes|::TerminalCallableInvocation::ProjectedParameter { parameter: 0u32, path_start: 2u64, path_len: 2u64 },
-        projected
-    ];
+    let sorted: [|callable_envelopes|::TerminalCallableInvocation; 2] = [make_projected_invocation(0u32, 2u64, 2u64), projected];
     require_true(refine_paths(@steps[..], @steps[..], @sorted[..], @required[..1u64], @empty[..], @empty[..]) == |callable_envelopes|::ENV_OK);
     // An unsorted ceiling uses the linear membership search.
     require_true(refine_paths(@steps[..], @steps[..], @required[..], @required[..1u64], @empty[..], @empty[..]) == |callable_envelopes|::ENV_OK);
@@ -1171,41 +968,21 @@ public machine test_refinement_requires_exact_progress_paths()
     crashes? Trap
 {
     let high: u64 = 4294967303u64;
-    let referent: |callable_envelopes|::PathStep = |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_REFERENT, .. };
-    let indexed: |callable_envelopes|::PathStep = |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_FIXED_INDEX, index: high, .. };
+    let referent: |callable_envelopes|::PathStep = make_path_step(|callable_envelopes|::STEP_REFERENT, 0u64, 0u64);
+    let indexed: |callable_envelopes|::PathStep = make_path_step(|callable_envelopes|::STEP_FIXED_INDEX, 0u64, high);
     let steps: [|callable_envelopes|::PathStep; 4] = [
         referent,
         indexed,
         referent,
-        |callable_envelopes|::PathStep { kind: |callable_envelopes|::STEP_FIXED_INDEX, index: 7u64, .. }
+        make_path_step(|callable_envelopes|::STEP_FIXED_INDEX, 0u64, 7u64)
     ];
     let empty: [|callable_envelopes|::TerminalCallableInvocation; 0] = [];
-    let required: [|callable_envelopes|::TerminalCallableTerminationPremise; 1] = [|callable_envelopes|::TerminalCallableTerminationPremise { parameter: 0u32, domain: high, path_start: 0u64, path_len: 2u64 }];
+    let required: [|callable_envelopes|::TerminalCallableTerminationPremise; 1] = [make_termination_premise(0u32, high, 0u64, 2u64)];
     let selected: [|callable_envelopes|::TerminalCallableTerminationPremise; 4] = [
-        |callable_envelopes|::TerminalCallableTerminationPremise {
-            parameter: 0u32,
-            domain: high,
-            path_start: 1u64,
-            path_len: 2u64
-        },
-        |callable_envelopes|::TerminalCallableTerminationPremise {
-            parameter: 0u32,
-            domain: 7u64,
-            path_start: 1u64,
-            path_len: 2u64
-        },
-        |callable_envelopes|::TerminalCallableTerminationPremise {
-            parameter: 0u32,
-            domain: high,
-            path_start: 1u64,
-            path_len: 1u64
-        },
-        |callable_envelopes|::TerminalCallableTerminationPremise {
-            parameter: 0u32,
-            domain: high,
-            path_start: 18446744073709551615u64,
-            path_len: 2u64
-        }
+        make_termination_premise(0u32, high, 1u64, 2u64),
+        make_termination_premise(0u32, 7u64, 1u64, 2u64),
+        make_termination_premise(0u32, high, 1u64, 1u64),
+        make_termination_premise(0u32, high, 18446744073709551615u64, 2u64)
     ];
     let pool: [|callable_envelopes|::PathStep; 3] = [referent, referent, indexed];
     let failure: u32 = |callable_envelopes|::REFINE_ERR_PREMISE;
@@ -1224,88 +1001,31 @@ public machine test_sorted_and_unsorted_subset_refinement()
     crashes? Trap
 {
     let required_services: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
-    let sel_services_ok: [u64; 3] = [10u64, 30u64, 50u64];
-    let sel_services_bad: [u64; 2] = [20u64, 35u64];
-    let sel_services_unsorted: [u64; 2] = [50u64, 20u64];
+    let selected_services_ok: [u64; 3] = [10u64, 30u64, 50u64];
+    let selected_services_bad: [u64; 2] = [20u64, 35u64];
+    let selected_services_unsorted: [u64; 2] = [50u64, 20u64];
 
-    let empty_pool: [|callable_envelopes|::PathStep; 0] = [];
-    let empty_prems: [|callable_envelopes|::TerminalCallableTerminationPremise; 0] = [];
     let required_invocations: [|callable_envelopes|::TerminalCallableInvocation; 4] = [
         |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 1u32 },
         |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 4u32 },
         |callable_envelopes|::TerminalCallableInvocation::Service { service: 10u64 },
         |callable_envelopes|::TerminalCallableInvocation::Service { service: 30u64 }
     ];
-    let sel_invs_ok: [|callable_envelopes|::TerminalCallableInvocation; 2] = [required_invocations[1], required_invocations[3]];
-    let sel_invs_bad: [|callable_envelopes|::TerminalCallableInvocation; 2] = [
+    let selected_invocations_ok: [|callable_envelopes|::TerminalCallableInvocation; 2] = [required_invocations[1], required_invocations[3]];
+    let selected_invocations_bad: [|callable_envelopes|::TerminalCallableInvocation; 2] = [
         |callable_envelopes|::TerminalCallableInvocation::Parameter { position: 2u32 },
         required_invocations[2]
     ];
-    let sel_invs_unsorted: [|callable_envelopes|::TerminalCallableInvocation; 2] = [required_invocations[2], required_invocations[1]];
-    let flags: |callable_envelopes|::EnvelopeFlags = |callable_envelopes|::EnvelopeFlags { suspends: false, blocks: false, terminates: false };
+    let selected_invocations_unsorted: [|callable_envelopes|::TerminalCallableInvocation; 2] = [required_invocations[2], required_invocations[1]];
 
-    // Sorted two-pointer fast path: valid subset passes.
-    require_true(|callable_envelopes|::callable_envelope_refines(
+    require_true(refine_services_and_invocations(@required_services[..], @selected_services_ok[..], @required_invocations[..], @selected_invocations_ok[..]) == |callable_envelopes|::ENV_OK);
+    require_true(refine_services_and_invocations(@required_services[..], @selected_services_bad[..], @required_invocations[..], @selected_invocations_ok[..]) == |callable_envelopes|::REFINE_ERR_SERVICE_CEILING);
+    require_true(refine_services_and_invocations(@required_services[..], @selected_services_ok[..], @required_invocations[..], @selected_invocations_bad[..]) == |callable_envelopes|::REFINE_ERR_INVOCATION_CEILING);
+    require_true(refine_services_and_invocations(
         @required_services[..],
-        @sel_services_ok[..],
+        @selected_services_unsorted[..],
         @required_invocations[..],
-        @empty_pool[..],
-        @sel_invs_ok[..],
-        @empty_pool[..],
-        flags,
-        flags,
-        @empty_prems[..],
-        @empty_pool[..],
-        @empty_prems[..],
-        @empty_pool[..]
-    ) == |callable_envelopes|::ENV_OK);
-
-    // Sorted two-pointer fast path: missing service rejected.
-    require_true(|callable_envelopes|::callable_envelope_refines(
-        @required_services[..],
-        @sel_services_bad[..],
-        @required_invocations[..],
-        @empty_pool[..],
-        @sel_invs_ok[..],
-        @empty_pool[..],
-        flags,
-        flags,
-        @empty_prems[..],
-        @empty_pool[..],
-        @empty_prems[..],
-        @empty_pool[..]
-    ) == |callable_envelopes|::REFINE_ERR_SERVICE_CEILING);
-
-    // Sorted two-pointer fast path: missing invocation rejected.
-    require_true(|callable_envelopes|::callable_envelope_refines(
-        @required_services[..],
-        @sel_services_ok[..],
-        @required_invocations[..],
-        @empty_pool[..],
-        @sel_invs_bad[..],
-        @empty_pool[..],
-        flags,
-        flags,
-        @empty_prems[..],
-        @empty_pool[..],
-        @empty_prems[..],
-        @empty_pool[..]
-    ) == |callable_envelopes|::REFINE_ERR_INVOCATION_CEILING);
-
-    // Unsorted fallback path preserves exact membership semantics.
-    require_true(|callable_envelopes|::callable_envelope_refines(
-        @required_services[..],
-        @sel_services_unsorted[..],
-        @required_invocations[..],
-        @empty_pool[..],
-        @sel_invs_unsorted[..],
-        @empty_pool[..],
-        flags,
-        flags,
-        @empty_prems[..],
-        @empty_pool[..],
-        @empty_prems[..],
-        @empty_pool[..]
+        @selected_invocations_unsorted[..]
     ) == |callable_envelopes|::ENV_OK);
 }
 
@@ -1313,24 +1033,22 @@ public machine test_verify_termination_premises_subjects()
     satisfies CallableEnvelopesTests::run
     crashes? Trap
 {
-    let domains: [|callable_envelopes|::StructuralDomainDecl; 2] = [
-        |callable_envelopes|::StructuralDomainDecl { id: 10u64, carrier: 1u64 },
-        |callable_envelopes|::StructuralDomainDecl { id: 20u64, carrier: 0u64 }
-    ];
-    let paths: [|callable_envelopes|::PathStep; 1] = [|callable_envelopes|::PathStep { kind: 0u32, id_or_name: 0u64, index: 0u64 }];
-    let ok_prems: [|callable_envelopes|::TerminalCallableTerminationPremise; 1] = [|callable_envelopes|::TerminalCallableTerminationPremise { parameter: 0u32, domain: 10u64, path_start: 0u64, path_len: 1u64 }];
-    require_true(|callable_envelopes|::verify_termination_premises_subjects(@ok_prems[..], @paths[..], 1u64, @domains[..]).status == |callable_envelopes|::TERM_PREMISE_OK);
-
-    let missing_dom: [|callable_envelopes|::TerminalCallableTerminationPremise; 1] = [|callable_envelopes|::TerminalCallableTerminationPremise { parameter: 0u32, domain: 0u64, path_start: 0u64, path_len: 0u64 }];
-    require_true(|callable_envelopes|::verify_termination_premises_subjects(@missing_dom[..], @paths[..], 1u64, @domains[..]).status == |callable_envelopes|::TERM_PREMISE_ERR_MISSING_DOMAIN);
-
+    require_true(verify_single_subject(make_termination_premise(0u32, 10u64, 0u64, 1u64)) == |callable_envelopes|::TERM_PREMISE_OK);
+    require_true(verify_single_subject(make_termination_premise(0u32, 0u64, 0u64, 0u64)) == |callable_envelopes|::TERM_PREMISE_ERR_MISSING_DOMAIN);
     // Domain 20 has zero carrier -> erased/ungrounded subject rejected!
-    let zero_carrier: [|callable_envelopes|::TerminalCallableTerminationPremise; 1] = [|callable_envelopes|::TerminalCallableTerminationPremise { parameter: 0u32, domain: 20u64, path_start: 0u64, path_len: 0u64 }];
-    require_true(|callable_envelopes|::verify_termination_premises_subjects(@zero_carrier[..], @paths[..], 1u64, @domains[..]).status == |callable_envelopes|::TERM_PREMISE_ERR_UNKNOWN_DOMAIN);
+    require_true(verify_single_subject(make_termination_premise(0u32, 20u64, 0u64, 0u64)) == |callable_envelopes|::TERM_PREMISE_ERR_UNKNOWN_DOMAIN);
+    require_true(verify_single_subject(make_termination_premise(2u32, 10u64, 0u64, 0u64)) == |callable_envelopes|::TERM_PREMISE_ERR_PARAMETER_OOB);
+    require_true(verify_single_subject(make_termination_premise(0u32, 10u64, 1u64, 1u64)) == |callable_envelopes|::TERM_PREMISE_ERR_PATH_OOB);
 
-    let bad_parameter: [|callable_envelopes|::TerminalCallableTerminationPremise; 1] = [|callable_envelopes|::TerminalCallableTerminationPremise { parameter: 2u32, domain: 10u64, path_start: 0u64, path_len: 0u64 }];
-    require_true(|callable_envelopes|::verify_termination_premises_subjects(@bad_parameter[..], @paths[..], 1u64, @domains[..]).status == |callable_envelopes|::TERM_PREMISE_ERR_PARAMETER_OOB);
-
-    let bad_path: [|callable_envelopes|::TerminalCallableTerminationPremise; 1] = [|callable_envelopes|::TerminalCallableTerminationPremise { parameter: 0u32, domain: 10u64, path_start: 1u64, path_len: 1u64 }];
-    require_true(|callable_envelopes|::verify_termination_premises_subjects(@bad_path[..], @paths[..], 1u64, @domains[..]).status == |callable_envelopes|::TERM_PREMISE_ERR_PATH_OOB);
+    machine verify_single_subject(
+        premise: |callable_envelopes|::TerminalCallableTerminationPremise
+    ) -> u8 {
+        let domains: [|callable_envelopes|::StructuralDomainDecl; 2] = [
+            |callable_envelopes|::StructuralDomainDecl { id: 10u64, carrier: 1u64 },
+            |callable_envelopes|::StructuralDomainDecl { id: 20u64, carrier: 0u64 }
+        ];
+        let paths: [|callable_envelopes|::PathStep; 1] = [make_path_step(0u32, 0u64, 0u64)];
+        let premises: [|callable_envelopes|::TerminalCallableTerminationPremise; 1] = [premise];
+        |callable_envelopes|::verify_termination_premises_subjects(@premises[..], @paths[..], 1u64, @domains[..]).status
+    }
 }
