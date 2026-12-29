@@ -191,17 +191,20 @@ impl BuildStageSource {
                 .get(id)
                 .is_some_and(|file| file.origin == SourceOrigin::Toolchain)
         };
+        let entry_file = files.get(source)?;
         if !files.source_is_selected(source)
             || !parsed.roots.iter().all(|id| files.source_is_selected(*id))
-            || files.get(source)?.origin != SourceOrigin::User
+            || entry_file.origin != SourceOrigin::User
             || syntax.trees.syntax_node_count() != 0
             || files.selected_files().any(|file| {
                 file.dependency_scope != source_provenance::DependencyScope::Build
                     || (file.source_id != source
-                        && (!matches!(
+                        && !(matches!(
                             file.origin,
                             SourceOrigin::Toolchain | SourceOrigin::ToolchainLibrary
-                        ) || file.package_identity.is_some()))
+                        ) && file.package_identity.is_none())
+                        && !(file.origin == SourceOrigin::User
+                            && file.package_identity == entry_file.package_identity))
             })
             || syntax.deferred.iter().any(|unit| {
                 !files.source_is_selected(unit.id)
@@ -233,19 +236,26 @@ impl BuildStageSource {
         }) {
             return None;
         }
-        let prefix = frontends.get_or_init_build_prelude(|| {
-            BuildPrelude::compile(parsed, imports.clone().cloned().collect(), timings)
-        })?;
-        if !imports.eq(&prefix.imports)
-            || !syntax
-                .deferred
-                .iter()
-                .filter(|unit| installed(unit.id))
-                .map(|unit| files.get(unit.id))
-                .eq(prefix.files.iter().map(Some))
-        {
-            return None;
-        }
+        let matches_prelude = |prefix: &BuildPrelude| {
+            imports.clone().eq(&prefix.imports)
+                && syntax
+                    .deferred
+                    .iter()
+                    .filter(|unit| installed(unit.id))
+                    .map(|unit| files.get(unit.id))
+                    .eq(prefix.files.iter().map(Some))
+        };
+        let prefix = match frontends.find_build_prelude(matches_prelude) {
+            Some(existing) => existing,
+            None => {
+                let compiled = Arc::new(BuildPrelude::compile(
+                    parsed,
+                    imports.clone().cloned().collect(),
+                    timings,
+                )?);
+                frontends.insert_build_prelude(matches_prelude, compiled)
+            }
+        };
         appended.trees = Arc::new(prefix.ast.clone());
         appended.set_primary_source(source);
         appended.materialize_all_deferred(timings).ok()?;
@@ -337,7 +347,7 @@ impl BuildStageSource {
             imports: std::mem::take(&mut self.parsed.imports),
             build_file_aliases,
             appended: Some(prepared),
-            appended_prefix: true,
+            appended_prefix: Some(prefix),
             frontend: Some(frontends.clone()),
         })
     }

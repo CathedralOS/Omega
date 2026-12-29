@@ -32,10 +32,11 @@ pub struct NativeBindingInputs<'a> {
 
 impl NativeBindingInputs<'_> {
     /// Attaches local and dependency native supplies over frozen `SyntaxTrees`,
-    /// `ResolvedSideTable`, and `SourceMap`.
-    pub(in super::super) fn resolve_from_side_tables(
+    /// `ResolvedSideTable`, and `SourceMap` using a pre-built receiving file index.
+    pub(in super::super) fn resolve_from_side_tables_with_index(
         &self,
         services: &mut BoundaryServices<'_>,
+        receiving_index: &crate::compile_product::retained_application::ReceivingFileIndex<'_>,
         local: Vec<SideTableNativeBindingSelection>,
     ) -> Result<Vec<SideTableNativeBuildSupply>, Vec<Diagnostic>> {
         let mut supplies = Vec::with_capacity(local.len());
@@ -49,11 +50,13 @@ impl NativeBindingInputs<'_> {
             },
         )?;
         for package in self.packages {
-            let selections = super::native_binding_declarations::collect_captured_from_side_tables(
-                services,
-                &package.declarations,
-                package.intents,
-            )?;
+            let selections =
+                super::native_binding_declarations::collect_captured_from_side_tables_with_index(
+                    services,
+                    receiving_index,
+                    &package.declarations,
+                    package.intents,
+                )?;
             attach_with(
                 &mut supplies,
                 selections,

@@ -54,16 +54,25 @@ type IndexedBoundaryMethod<'syntax> = (
     ),
 );
 
+type IndexedSpanMethod = (
+    (usize, usize, usize),
+    (
+        syntax_trees::item::ItemHandle,
+        syntax_trees::item::StateSignatureHandle,
+        SourceSpan,
+    ),
+);
+
 pub(in super::super) struct BoundaryServices<'syntax> {
     pub(in super::super) syntax: &'syntax SyntaxTrees,
     pub(in super::super) dense: &'syntax DenseSyntaxIndex,
     pub(in super::super) resolved: &'syntax ResolvedSideTable,
     pub(in super::super) files: &'syntax crate::source_inputs::SourceMap,
-    boundaries: std::sync::OnceLock<Vec<syntax_trees::item::ItemHandle>>,
     callback_conformances:
         std::sync::OnceLock<crate::compile_product::policy::declaration_lookup::RootNameIndex>,
     facts: Vec<Option<Arc<BoundaryServiceFact>>>,
     methods_index: Option<Vec<IndexedBoundaryMethod<'syntax>>>, // Lazily built sorted `(owner, method, source_id)` table for O(log N) `named()` lookup.
+    methods_by_span: Option<Box<[IndexedSpanMethod]>>, // Lazily built sorted `(source_id, start, end)` table for O(log N) captured requirement lookup.
 }
 
 impl<'syntax> BoundaryServices<'syntax> {
@@ -78,11 +87,80 @@ impl<'syntax> BoundaryServices<'syntax> {
             dense,
             resolved,
             files,
-            boundaries: std::sync::OnceLock::new(),
             callback_conformances: std::sync::OnceLock::new(),
             facts: Vec::new(),
             methods_index: None,
+            methods_by_span: None,
         }
+    }
+
+    fn ensure_methods_by_span(&mut self) {
+        if self.methods_by_span.is_some() {
+            return;
+        }
+        let syntax = self.syntax;
+        let mut entries = Vec::new();
+        for &handle in syntax.root_item_handles() {
+            let Item::Trait(definition) = syntax.root_item(handle) else {
+                continue;
+            };
+            let source = definition.name.source_span().source_id;
+            if !definition.is_boundary || !self.selected_product_source(None, source) {
+                continue;
+            }
+            for &signature in syntax.items.state_signatures(definition.machines) {
+                let method = syntax.items.state_signature(signature);
+                let span = method.name.source_span();
+                if span.source_id != source {
+                    continue;
+                }
+                entries.push((
+                    (source.0, span.span.start, span.span.end),
+                    (handle, signature, span),
+                ));
+            }
+        }
+        entries.sort_unstable_by_key(|&(key, _)| key);
+        self.methods_by_span = Some(entries.into_boxed_slice());
+    }
+
+    pub(in super::super) fn resolve_by_span(
+        &mut self,
+        source_id: SourceId,
+        span: source_text::Span,
+    ) -> Result<ResolvedRequirement, &'static str> {
+        self.ensure_methods_by_span();
+        let entries = self
+            .methods_by_span
+            .as_deref()
+            .expect("boundary span index initialized");
+        let target_key = (source_id.0, span.start, span.end);
+        let start = entries.partition_point(|&(key, _)| key < target_key);
+        let mut found = None;
+        for &(key, (handle, signature, method_span)) in &entries[start..] {
+            if key != target_key {
+                break;
+            }
+            let owner = self
+                .resolved
+                .item_symbol(self.dense, handle)
+                .ok_or("unresolved boundary trait")?;
+            let Item::Trait(definition) = self.syntax.root_item(handle) else {
+                return Err("missing boundary requirement");
+            };
+            if found
+                .replace((
+                    BoundaryRequirement { owner, signature },
+                    method_span,
+                    definition,
+                ))
+                .is_some()
+            {
+                return Err("ambiguous boundary requirement");
+            }
+        }
+        let (requirement, method_span, definition) = found.ok_or("missing boundary requirement")?;
+        self.finish_resolved_requirement(requirement, method_span, definition)
     }
 
     fn ensure_methods_index(&mut self) {
@@ -531,56 +609,6 @@ impl<'syntax> BoundaryServices<'syntax> {
             })
     }
 
-    fn resolve(
-        &mut self,
-        target: Option<SourceId>,
-        matches: impl Fn(&str, &str, SourceSpan) -> bool,
-    ) -> Result<ResolvedRequirement, &'static str> {
-        let syntax = self.syntax;
-        let mut found = None;
-        // Captured methods rejoin by exact source and span. Keep every
-        // candidate, including duplicates, for the ambiguity check below.
-        let boundaries = self.boundaries.get_or_init(|| {
-            syntax.root_item_handles().iter().copied().filter(|&handle| {
-                matches!(syntax.root_item(handle), Item::Trait(definition) if definition.is_boundary)
-            }).collect()
-        });
-        for &handle in boundaries {
-            let Item::Trait(definition) = syntax.root_item(handle) else {
-                continue;
-            };
-            let source = definition.name.source_span().source_id;
-            if !definition.is_boundary || !self.selected_product_source(target, source) {
-                continue;
-            }
-            for &signature in syntax.items.state_signatures(definition.machines) {
-                let method = syntax.items.state_signature(signature);
-                let span = method.name.source_span();
-                if span.source_id != source
-                    || !matches(
-                        definition.name.as_str(syntax),
-                        method.name.as_str(syntax),
-                        span,
-                    )
-                {
-                    continue;
-                }
-                let owner = self
-                    .resolved
-                    .item_symbol(self.dense, handle)
-                    .ok_or("unresolved boundary trait")?;
-                if found
-                    .replace((BoundaryRequirement { owner, signature }, span, definition))
-                    .is_some()
-                {
-                    return Err("ambiguous boundary requirement");
-                }
-            }
-        }
-        let (requirement, span, definition) = found.ok_or("missing boundary requirement")?;
-        self.finish_resolved_requirement(requirement, span, definition)
-    }
-
     fn finish_resolved_requirement(
         &mut self,
         requirement: BoundaryRequirement,
@@ -746,8 +774,20 @@ pub(in super::super) fn collect_native_bindings_from_side_tables(
 
 /// Rejoins captured dependency native binding intents over frozen `SyntaxTrees`,
 /// `ResolvedSideTable`, and `SourceMap`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(in super::super) fn collect_captured_from_side_tables(
     services: &mut BoundaryServices<'_>,
+    declarations: &[CapturedNativeDeclaration],
+    intents: &[CapturedNativeIntent],
+) -> Result<Vec<SideTableNativeBindingSelection>, Vec<Diagnostic>> {
+    let receiving_index =
+        crate::compile_product::retained_application::ReceivingFileIndex::new(services.files);
+    collect_captured_from_side_tables_with_index(services, &receiving_index, declarations, intents)
+}
+
+pub(in super::super) fn collect_captured_from_side_tables_with_index(
+    services: &mut BoundaryServices<'_>,
+    receiving_index: &crate::compile_product::retained_application::ReceivingFileIndex<'_>,
     declarations: &[CapturedNativeDeclaration],
     intents: &[CapturedNativeIntent],
 ) -> Result<Vec<SideTableNativeBindingSelection>, Vec<Diagnostic>> {
@@ -770,25 +810,22 @@ pub(in super::super) fn collect_captured_from_side_tables(
                 .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
             ]
         };
-        let mut instances = services.files.selected_files().filter(|file| {
-            file.dependency_scope == source_provenance::DependencyScope::Product
-                && file.continues_capture_of(captured.requirement.source())
-        });
-        let Some(instance) = instances.next() else {
-            continue;
-        };
-        if instances.next().is_some() || captured.requirement.kind() != symbols::SymbolKind::State {
+        let instance =
+            match receiving_index.find_product_continuation(captured.requirement.source()) {
+                Ok(Some(instance)) => instance,
+                Ok(None) => continue,
+                Err(()) => return Err(invalid("expected one admitted requirement source")),
+            };
+        if captured.requirement.kind() != symbols::SymbolKind::State {
             return Err(invalid("expected one admitted requirement source"));
         }
         let mut resolved = services
-            .resolve(Some(instance.source_id), |_, _, span| {
-                span.span == captured.requirement.span()
-            })
+            .resolve_by_span(instance.source_id, captured.requirement.span())
             .map_err(invalid)?;
         let identity = if let Some(application) = &captured.application {
-            let reanchored = crate::compile_product::retained_application::reanchor_retained_application_for_receiving_sources(
+            let reanchored = crate::compile_product::retained_application::reanchor_retained_application_with_index(
                 application,
-                services.files,
+                receiving_index,
                 &captured.source.requirement_path,
                 source_provenance::DependencyScope::Product,
             ).map_err(|diagnostic| vec![diagnostic])?;

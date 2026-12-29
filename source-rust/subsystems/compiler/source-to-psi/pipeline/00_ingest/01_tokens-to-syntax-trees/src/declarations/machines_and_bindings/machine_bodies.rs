@@ -21,6 +21,20 @@ pub(crate) fn parse_body<'tokens, 'source>(
             input.take_punctuation(PunctuationKind::Semicolon, ";")?,
         ));
     }
+    if input.skip_bodies()
+        && let Some(closing) = crate::token_input::delimiters::closing_brace(input)
+    {
+        let rest = input.restarted_from(closing + 1);
+        return Ok((
+            Some(MachineBody {
+                assembly_target_requirement: Default::default(),
+                assembly_verbatim: false,
+                statements: HandleSpan::empty(),
+                nested_machines: HandleSpan::empty(),
+            }),
+            rest,
+        ));
+    }
     let outer_call_depth = input.call_depth();
     input = input
         .take_punctuation(PunctuationKind::LeftBrace, "{")?

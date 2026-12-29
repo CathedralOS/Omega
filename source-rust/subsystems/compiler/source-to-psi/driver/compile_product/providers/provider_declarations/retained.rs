@@ -56,15 +56,16 @@ pub(crate) fn index_root_occurrences(
     occurrences
 }
 
-/// Rejoins retained dependency default provider selections using a pre-built
-/// sorted `occurrences` table so callers avoid re-scanning `root_item_handles`.
-pub(crate) fn rejoin_provider_defaults_with_occurrences(
+/// Rejoins retained dependency default provider selections using pre-built
+/// `occurrences` and `receiving_index` tables so callers avoid repeated scans.
+pub(in crate::driver::compile_product) fn rejoin_provider_defaults_with_index(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
     sources: &crate::source_inputs::SourceMap,
     retained: &[RetainedProviderSelection],
     occurrences: &[RootOccurrence],
+    receiving_index: &retained_application::ReceivingFileIndex<'_>,
 ) -> Result<Vec<SideTableProviderSelection>, Vec<Diagnostic>> {
     rejoin_in_scope_with_occurrences(
         syntax,
@@ -75,6 +76,7 @@ pub(crate) fn rejoin_provider_defaults_with_occurrences(
         source_provenance::DependencyScope::Product,
         false,
         Some(occurrences),
+        Some(receiving_index),
     )
 }
 
@@ -121,6 +123,7 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
         scope,
         defaults,
         None,
+        None,
     )
 }
 
@@ -134,6 +137,7 @@ fn rejoin_in_scope_with_occurrences(
     scope: source_provenance::DependencyScope,
     defaults: bool,
     shared_occurrences: Option<&[RootOccurrence]>,
+    shared_receiving_index: Option<&retained_application::ReceivingFileIndex<'_>>,
 ) -> Result<Vec<SideTableProviderSelection>, Vec<Diagnostic>> {
     if retained.is_empty() {
         return Ok(Vec::new());
@@ -146,6 +150,14 @@ fn rejoin_in_scope_with_occurrences(
         None => {
             owned_occurrences = index_root_occurrences(syntax, dense_index, resolved);
             &owned_occurrences
+        }
+    };
+    let owned_receiving_index;
+    let receiving_index = match shared_receiving_index {
+        Some(shared) => shared,
+        None => {
+            owned_receiving_index = retained_application::ReceivingFileIndex::new(sources);
+            &owned_receiving_index
         }
     };
     let scope_paths: Vec<&std::path::Path> = if defaults {
@@ -182,9 +194,9 @@ fn rejoin_in_scope_with_occurrences(
             } => {
                 let graph = if let Some(application) = application {
                     Some(std::sync::Arc::new(
-                        retained_application::reanchor_retained_application_for_receiving_sources(
+                        retained_application::reanchor_retained_application_with_index(
                             application,
-                            sources,
+                            receiving_index,
                             identity,
                             scope,
                         )
@@ -201,9 +213,9 @@ fn rejoin_in_scope_with_occurrences(
         };
         let provider_application_graph = if let Some(application) = &entry.provider_application {
             Some(std::sync::Arc::new(
-                retained_application::reanchor_retained_application_for_receiving_sources(
+                retained_application::reanchor_retained_application_with_index(
                     application,
-                    sources,
+                    receiving_index,
                     &entry.provider_identity,
                     scope,
                 )
@@ -220,9 +232,7 @@ fn rejoin_in_scope_with_occurrences(
                 crate::declaration_selection::product_operands::ProductStaticOperandGraph,
             >,
         >| {
-            let source =
-                retained_application::receiving_file(sources, declaration.source(), scope)?
-                    .source_id;
+            let source = receiving_index.find(declaration.source(), scope)?.source_id;
             if !sources.source_is_selected(source) || sources.get(source)?.dependency_scope != scope
             {
                 return None;

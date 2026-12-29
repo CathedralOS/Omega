@@ -244,6 +244,14 @@ impl SourceSyntax {
         &mut self,
         timings: &mut artifacts::compile_timings::CompileTimings,
     ) -> Result<Vec<(SourceId, Vec<syntax_trees::item::ItemHandle>)>, Vec<Diagnostic>> {
+        self.materialize_all_deferred_with_layout(super::Layout::ParallelLanes, timings)
+    }
+
+    fn materialize_all_deferred_with_layout(
+        &mut self,
+        layout: super::Layout,
+        timings: &mut artifacts::compile_timings::CompileTimings,
+    ) -> Result<Vec<(SourceId, Vec<syntax_trees::item::ItemHandle>)>, Vec<Diagnostic>> {
         if self.deferred.is_empty() {
             return Ok(Vec::new());
         }
@@ -260,7 +268,7 @@ impl SourceSyntax {
         }
         let mut parsed = super::SourceInput(loaded.into_iter().collect()).append_pages(
             Arc::make_mut(&mut self.trees),
-            super::Layout::ParallelLanes,
+            layout,
             timings,
         )?;
         let admitted: Vec<(SourceId, Vec<syntax_trees::item::ItemHandle>)> = parsed
@@ -299,10 +307,39 @@ impl SourceSyntax {
         source_items: &mut [(SourceId, SourceItems)],
         timings: &mut artifacts::compile_timings::CompileTimings,
     ) -> Result<(), Vec<Diagnostic>> {
+        self.materialize_deferred_with_layout(
+            files,
+            source_items,
+            super::Layout::ParallelLanes,
+            timings,
+        )
+    }
+
+    pub(crate) fn materialize_deferred_declarations_only(
+        &mut self,
+        files: &crate::source_inputs::SourceMap,
+        source_items: &mut [(SourceId, SourceItems)],
+        timings: &mut artifacts::compile_timings::CompileTimings,
+    ) -> Result<(), Vec<Diagnostic>> {
+        self.materialize_deferred_with_layout(
+            files,
+            source_items,
+            super::Layout::ParallelLanesDeclarationsOnly,
+            timings,
+        )
+    }
+
+    fn materialize_deferred_with_layout(
+        &mut self,
+        files: &crate::source_inputs::SourceMap,
+        source_items: &mut [(SourceId, SourceItems)],
+        layout: super::Layout,
+        timings: &mut artifacts::compile_timings::CompileTimings,
+    ) -> Result<(), Vec<Diagnostic>> {
         if self.deferred.is_empty() {
             return Ok(());
         }
-        let mut admitted = self.materialize_all_deferred(timings)?;
+        let mut admitted = self.materialize_all_deferred_with_layout(layout, timings)?;
         if admitted.len() <= 4 {
             for (source_id, handles) in admitted {
                 if let Some((_, items)) = source_items.iter_mut().find(|(id, _)| *id == source_id) {

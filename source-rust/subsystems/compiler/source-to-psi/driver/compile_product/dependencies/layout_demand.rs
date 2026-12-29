@@ -191,6 +191,7 @@ struct MachineAstSummary {
 /// Only machines reached by a root walk need a body summary.
 pub(in super::super) struct LayoutDemandShared<'syntax> {
     index: LayoutDemandIndex<'syntax>,
+    specs_count: usize,
     spec_call_offsets: Box<[usize]>,
     spec_call_targets: Box<[prepared_source::side_table::PreparedCallTarget]>,
     layout_storage_symbols_sorted: Box<[u32]>,
@@ -199,12 +200,13 @@ pub(in super::super) struct LayoutDemandShared<'syntax> {
 }
 
 impl<'syntax> LayoutDemandShared<'syntax> {
-    pub(in super::super) fn new(
-        typed: &'syntax TypedSyntaxProgram,
+    fn build_spec_call_csr(
         prepared: &PreparedSideTable,
-    ) -> Self {
+    ) -> (
+        Box<[usize]>,
+        Box<[prepared_source::side_table::PreparedCallTarget]>,
+    ) {
         use prepared_source::side_table::PreparedCallTarget;
-        let index = LayoutDemandIndex::new(typed, prepared);
         let spec_count = prepared.specs.len();
         let mut spec_call_offsets = vec![0usize; spec_count + 1];
         for entry in &prepared.closed_calls {
@@ -226,6 +228,19 @@ impl<'syntax> LayoutDemandShared<'syntax> {
                 spec_call_cursors[slot] = cursor + 1;
             }
         }
+        (
+            spec_call_offsets.into_boxed_slice(),
+            spec_call_targets.into_boxed_slice(),
+        )
+    }
+
+    pub(in super::super) fn new(
+        typed: &'syntax TypedSyntaxProgram,
+        prepared: &PreparedSideTable,
+    ) -> Self {
+        let index = LayoutDemandIndex::new(typed, prepared);
+        let specs_count = prepared.specs.len();
+        let (spec_call_offsets, spec_call_targets) = Self::build_spec_call_csr(prepared);
         let mut layout_storage_symbols_sorted: Vec<u32> = typed
             .resolved
             .layout_storage_symbols
@@ -253,12 +268,45 @@ impl<'syntax> LayoutDemandShared<'syntax> {
             .collect();
         Self {
             index,
-            spec_call_offsets: spec_call_offsets.into_boxed_slice(),
-            spec_call_targets: spec_call_targets.into_boxed_slice(),
+            specs_count,
+            spec_call_offsets,
+            spec_call_targets,
             layout_storage_symbols_sorted: layout_storage_symbols_sorted.into_boxed_slice(),
             base_reference_filter: base_reference_filter.into_boxed_slice(),
             machine_summaries,
         }
+    }
+
+    #[inline]
+    pub(in super::super) fn specs_count(&self) -> usize {
+        self.specs_count
+    }
+
+    /// Refresh specialization-dependent call and symbol indices after layout
+    /// settlement appends new specializations, preserving frozen declaration
+    /// indices and already-built per-machine AST summaries across targets.
+    pub(in super::super) fn update_prepared(&mut self, prepared: &PreparedSideTable) {
+        let new_specs_count = prepared.specs.len();
+        if new_specs_count == self.specs_count {
+            return;
+        }
+        let mut specializations: Vec<(u32, SpecId)> = prepared
+            .specs
+            .iter()
+            .enumerate()
+            .map(|(slot, spec)| (spec.declaration_symbol_id, SpecId::from_zero_based(slot)))
+            .collect();
+        specializations.sort_by_key(|&(symbol, _)| symbol);
+        for &(symbol, _) in &specializations {
+            if let Some(word) = self.base_reference_filter.get_mut(symbol as usize / 64) {
+                *word |= 1u64 << (symbol % 64);
+            }
+        }
+        self.index.specializations = specializations;
+        let (spec_call_offsets, spec_call_targets) = Self::build_spec_call_csr(prepared);
+        self.spec_call_offsets = spec_call_offsets;
+        self.spec_call_targets = spec_call_targets;
+        self.specs_count = new_specs_count;
     }
 }
 

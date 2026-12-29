@@ -57,6 +57,9 @@ pub(crate) struct Input<'tokens, 'source> {
     /// expression. Those are folded before any operand is typed, so
     /// a suffixed policy operator rejects there at its own token.
     constant_position: bool,
+    /// When set, already syntax-checked files skip `{ ... }` machine and
+    /// trait-default bodies while retaining all top-level declaration headers.
+    skip_bodies: bool,
 }
 
 impl<'tokens, 'source> Input<'tokens, 'source> {
@@ -110,7 +113,19 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             depth: 0,
             call_depth: 0,
             constant_position: false,
+            skip_bodies: false,
         }
+    }
+
+    #[inline(always)]
+    pub(crate) fn with_skip_bodies(mut self, skip: bool) -> Self {
+        self.skip_bodies = skip;
+        self
+    }
+
+    #[inline(always)]
+    pub(crate) fn skip_bodies(&self) -> bool {
+        self.skip_bodies
     }
 
     #[inline(always)]

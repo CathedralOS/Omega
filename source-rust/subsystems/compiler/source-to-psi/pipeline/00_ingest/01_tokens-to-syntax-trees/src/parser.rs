@@ -167,6 +167,29 @@ pub fn parse_structural_tokens(
     result
 }
 
+/// Parse top-level declarations of an already syntax-checked stream while
+/// skipping `{ ... }` machine and trait-default bodies.
+pub fn parse_structural_tokens_declarations_only(
+    syntax_trees: &mut SyntaxTrees,
+    source_id: SourceId,
+    shared_source: tokens::SlabStr,
+    tokens: &TokenStream<'_>,
+    structure: &TokenStructure,
+) -> Result<ParsedRootItems, ParseError> {
+    syntax_trees.reserve_for_source_bytes(tokens.source_text().len() / 8);
+    let file = FileContext::from_scratch(tokens.source_text(), take_thread_scratch());
+    let result = {
+        let input =
+            Input::with_shared_source(source_id, tokens, shared_source, structure, syntax_trees)
+                .with_skip_bodies(true);
+        let mut roots = ParsedRootItems::for_source_bytes(tokens.source_text().len() / 8);
+        parse_chunk_items(syntax_trees, input, &file, &mut roots)?;
+        Ok(roots)
+    };
+    return_thread_scratch(file.take_scratch());
+    result
+}
+
 fn parse_chunk_items<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     mut input: Input<'tokens, 'source>,

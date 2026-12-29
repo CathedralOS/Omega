@@ -184,8 +184,8 @@ impl PackageHandoffDeclarations {
             return Ok(fast_result);
         }
         let request =
-            crate::driver::side_table_pipeline::SideTablePipelineRequest::from_stage_source(
-                source, None, timings,
+            crate::driver::side_table_pipeline::SideTablePipelineRequest::from_stage_source_declarations_only(
+                source, timings,
             )?;
         let indexed =
             syntax_trees_to_symbol_resolved_trees::index_product_declarations(request.resolution);
@@ -255,14 +255,17 @@ impl PackageHandoffDeclarations {
             activation.kind(),
         )
         .map_err(invalid)?;
-        let lookup = |operand: &ProductDeclarationOperand| -> Result<(Option<SourceId>, String),Vec<Diagnostic>> {
+        let alias_index = super::super::ProductAliasIndex::new(files, resolved);
+        let lookup = |operand: &ProductDeclarationOperand| -> Result<(Option<SourceId>, String), Vec<Diagnostic>> {
             if !operand.path.starts_with('|') {
                 return Ok((None, operand.path.as_ref().to_owned()));
             }
             let owner = rejoin_author_id(operand.source_span.source_id)
                 .ok_or_else(|| invalid(format!("missing selection author for {}", operand.path)))?;
-            super::super::ProductNames { sources: files, resolved }
-                .resolve(owner, &operand.path).map(|(source, path)| (source, path.to_owned())).map_err(invalid)
+            alias_index
+                .resolve_selected(owner, &operand.path)
+                .map(|(source, path)| (source, path.to_owned()))
+                .map_err(invalid)
         };
         let author = |span: SourceSpan, occurrence: SourceSpan| {
             let file = rejoin_author_id(span.source_id)

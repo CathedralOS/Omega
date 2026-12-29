@@ -20,9 +20,10 @@ mod retained;
 pub(crate) use record::ScopeItemIndex;
 pub use record::{SideTableProviderSelection, SideTableProviderSelectionIdentity};
 pub use retained::rejoin_provider_defaults_from_side_tables;
+pub(in crate::driver::compile_product) use retained::rejoin_provider_defaults_with_index;
 pub(crate) use retained::{
     capture_provider_selection_from_side_tables, index_root_occurrences,
-    rejoin_in_scope_from_side_tables, rejoin_provider_defaults_with_occurrences,
+    rejoin_in_scope_from_side_tables,
 };
 
 use diagnostics::{Diagnostic, DriverRefusalKind};

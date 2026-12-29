@@ -178,23 +178,36 @@ fn seed_operand_files(
                 .map(|operand| (operand.source_span, operand.path.as_ref()))
         });
     let mut visited: Vec<(source_text::SourceId, &str)> = Vec::new();
+    let mut rejoined_by_id: Vec<Option<source_text::SourceId>> = Vec::new();
     for (span, path) in entry_operands.chain(declaration_operands) {
         let Some(alias) =
             semantic_vocabulary::SourceLocator::parse(path).and_then(|operand| operand.alias)
         else {
             continue;
         };
-        let source = storage
-            .sources
-            .file_at(span)
-            .and_then(|source| storage.sources.rejoined_source_id(source))
-            .ok_or_else(|| {
+        let Some(file) = storage.sources.file_at(span) else {
+            return Err(vec![
+                Diagnostic::error("product operand lost its authored Build source")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid)
+                    .with_source_span(span),
+            ]);
+        };
+        let source = if let Some(Some(existing)) = rejoined_by_id.get(span.source_id.0) {
+            *existing
+        } else {
+            let resolved = storage.sources.rejoined_source_id(file).ok_or_else(|| {
                 vec![
                     Diagnostic::error("product operand lost its authored Build source")
                         .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid)
                         .with_source_span(span),
                 ]
             })?;
+            if rejoined_by_id.len() <= span.source_id.0 {
+                rejoined_by_id.resize(span.source_id.0 + 1, None);
+            }
+            rejoined_by_id[span.source_id.0] = Some(resolved);
+            resolved
+        };
         if insert_visited_operand(&mut visited, source, alias) {
             let occurrence = source_text::SourceSpan::new(source, span.span);
             for file in crate::source::source_imports::product_file_sources(
