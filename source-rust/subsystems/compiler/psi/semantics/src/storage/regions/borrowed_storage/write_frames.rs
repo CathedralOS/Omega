@@ -32,8 +32,8 @@ impl std::fmt::Display for WriteFrameError {
 }
 
 const WRITE_FRAME_WAVE_MACHINES: usize = 512;
-const WRITE_FRAME_WARM_WAVE_MACHINES: usize = 512;
-const KEEP_WARM_WRITE_FRAME_MACHINES: usize = 512;
+const WRITE_FRAME_WARM_WAVE_MACHINES: usize = 2048;
+const KEEP_WARM_WRITE_FRAME_MACHINES: usize = 16_384;
 
 fn frame_analyses(
     module: &terminal_psi::TerminalModule,
@@ -343,12 +343,11 @@ fn derive_write_frames(
         .then(|| crate::descriptors::dataflow::ModuleSummaries::for_replaced_rows(module));
     let mut override_cache = (checked_provider_count > 0)
         .then(|| crate::module_analyses::WriteFrameOverrideCache::new(module.machines.len()));
-    let wave_count = waves.len();
     // Preserve input rows until their own wave. Other rows are temporary
     // even when reached through a callback or an excluded machine.
     let mut warm = (module.machines.len() > WRITE_FRAME_WAVE_MACHINES)
         .then(|| analyses.warm_borrowed_storage_slots());
-    for (wave_index, wave_slots) in waves.into_iter().enumerate() {
+    for wave_slots in waves {
         let rows = if checked_provider_count == 0 {
             let shared_rows =
                 analyses.borrowed_storage_write_frame_rows_for(&wave_slots, unreadable)?;
@@ -451,12 +450,6 @@ fn derive_write_frames(
             analyses.evict_borrowed_storage_slots(&members);
             if let Some(cache) = override_cache.as_mut() {
                 cache.evict_slots(&members);
-            }
-            if module.machines.len() >= 1024
-                && (!keep_warm_module && (wave_index + 1).is_multiple_of(2)
-                    || wave_index + 1 == wave_count)
-            {
-                worker_budget::purge_phase_memory();
             }
         }
     }

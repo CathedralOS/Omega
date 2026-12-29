@@ -1298,8 +1298,6 @@ pub struct ModuleAnalyses<'m> {
     tracks_native_addresses: bool,
     module: &'m TerminalModule,
     machine_slots: MachineSlots,
-    /// The module's machines sorted by identity, as row adaptation reads them.
-    roster: Arc<[&'m TerminalMachine]>,
     // Borrowed rows belong to this module. Rebinding a reusable bundle
     // must start with an empty index, even when machine IDs are unchanged.
     qualification_changes: OnceLock<crate::structural_qualifications::MachineChangesIndex>,
@@ -1396,6 +1394,32 @@ pub struct ReusableModuleAnalyses {
 }
 
 impl ReusableModuleAnalyses {
+    /// True when `module` matches the exact machine count, machine ID at every
+    /// slot, structural-type count, and structural-domain count recorded when
+    /// this reusable bundle was detached.
+    pub fn matches(&self, module: &TerminalModule) -> bool {
+        if module.machines.len() != self.machine_slots.by_id.len()
+            || module.types.structural_types.len() != self.zeroed_cases.has_cases.len()
+            || module.types.structural_domains.len() != self.structural_domains_len
+        {
+            return false;
+        }
+        if self.machine_slots.first_non_dense.is_none() {
+            module
+                .machines
+                .iter()
+                .enumerate()
+                .all(|(slot, machine)| machine.id.get() == slot as u64 + 1)
+        } else {
+            self.machine_slots.by_id.iter().all(|&(machine_id, slot)| {
+                module
+                    .machines
+                    .get(slot)
+                    .is_some_and(|machine| machine.id == machine_id)
+            })
+        }
+    }
+
     /// True when dynamic-call discovery already ran and confirmed zero dynamic
     /// calls across the module.
     pub fn has_no_dynamic_calls(&self) -> bool {
@@ -1766,12 +1790,6 @@ impl<'m> ModuleAnalyses<'m> {
     /// Refuses a module that declares one machine identity twice.
     pub fn new(module: &'m TerminalModule) -> Result<Self, DescriptorGraphError> {
         let machine_slots = MachineSlots::new(module)?;
-        let roster: Vec<_> = machine_slots
-            .by_id
-            .iter()
-            .map(|(_, slot)| &module.machines[*slot])
-            .collect();
-        let roster = Arc::from(roster);
         Ok(Self {
             nominal_calls: &[],
             tracks_native_addresses: crate::storage::native_borrows::tracks_native_addresses(
@@ -1779,7 +1797,6 @@ impl<'m> ModuleAnalyses<'m> {
             ),
             module,
             machine_slots,
-            roster,
             qualification_changes: OnceLock::new(),
             zeroed_cases: ZeroedCases::new(&module.types.structural_types),
             dynamic_slots: OnceLock::new(),
@@ -1957,7 +1974,6 @@ impl<'m> ModuleAnalyses<'m> {
     /// Retain the pre-receipt provider effects once, until the owning slot
     /// changes. This lets every adapted row go before the next wave.
     pub fn evict_storage_wave(&mut self) {
-        let mut evicted_rows = 0usize;
         for family in self.rows.iter_mut().filter_map(OnceLock::get_mut) {
             if family.slot_kind != DescriptorSlotKind::BorrowedStorage {
                 family.evict_rows();
@@ -1967,19 +1983,15 @@ impl<'m> ModuleAnalyses<'m> {
                 family.provider_checks = (0..family.by_slot.len()).map(|_| None).collect();
             }
             for (cell, checks) in family.by_slot.iter_mut().zip(&mut family.provider_checks) {
-                if let Some(Ok(row)) = cell.take() {
-                    evicted_rows += 1;
-                    if checks.is_none() {
-                        *checks = Some(provider_frame_checks(&row.machine).collect());
-                    }
+                if let Some(Ok(row)) = cell.take()
+                    && checks.is_none()
+                {
+                    *checks = Some(provider_frame_checks(&row.machine).collect());
                 }
             }
         }
         if let Some(summaries) = self.descriptor_summaries.get_mut() {
             summaries.evict_validated_graphs();
-        }
-        if evicted_rows >= 64 {
-            worker_budget::purge_phase_memory();
         }
     }
 
@@ -2049,6 +2061,66 @@ impl<'m> ModuleAnalyses<'m> {
         }
     }
 
+    /// Rebind detached caches to an unchanged `module` without invalidating
+    /// rows, rescanning `CallFences`, or eagerly rebuilding the sorted machine
+    /// `roster`. Preserves warm `BorrowedStorage` callee summaries and fails
+    /// closed to [`Self::new`] if the module's length or machine IDs mismatch.
+    pub fn from_reusable_immutable(
+        module: &'m TerminalModule,
+        carried: ReusableModuleAnalyses,
+    ) -> Result<Self, DescriptorGraphError> {
+        if !carried.matches(module) {
+            return Self::new(module);
+        }
+        let zeroed_cases =
+            ZeroedCases::from_reusable(&module.types.structural_types, carried.zeroed_cases);
+        let descriptor_summaries = OnceLock::new();
+        if let Some(reusable_summaries) = carried.descriptor_summaries
+            && let Some(family) =
+                carried.rows[kind_index(DescriptorSlotKind::BorrowedStorage)].get()
+        {
+            let _ = descriptor_summaries.set(ModuleSummaries::from_reusable_split(
+                module,
+                family.identity,
+                reusable_summaries,
+                &[],
+                &[],
+                |_| None,
+            ));
+        }
+        let fences = crate::plain_affine::CallFences::from_reusable(module, carried.fences, &[]);
+        Ok(Self {
+            tracks_native_addresses: carried.tracks_native_addresses,
+            module,
+            nominal_calls: &[],
+            machine_slots: carried.machine_slots,
+            qualification_changes: OnceLock::new(),
+            zeroed_cases,
+            dynamic_slots: carried.dynamic_slots,
+            clause_operations: carried.clause_operations,
+            rows: carried.rows,
+            descriptor_summaries,
+            fences,
+            type_permissions: carried.type_permissions,
+            claim_catalogue: carried.claim_catalogue,
+            callable_values: carried.callable_values,
+            package_sites: carried.package_sites,
+            assembly_disposals: carried.assembly_disposals,
+            layout_properties: carried.layout_properties,
+            callee_may_store: carried.callee_may_store,
+            has_access_storage_or_missing_child: carried.has_access_storage_or_missing_child,
+            access_carrier_types: carried.access_carrier_types,
+            claim_roster: carried.claim_roster,
+            unsafe_write_services: carried.unsafe_write_services,
+            domain_index: carried.domain_index,
+            boundary_providers: OnceLock::new(),
+            ingress_scalar_premises: carried.ingress_scalar_premises,
+            membership_headers: carried.membership_headers,
+            shared_dispositions: carried.shared_dispositions,
+            domain_allows_whole_restoration: carried.domain_allows_whole_restoration,
+        })
+    }
+
     /// Rebind detached caches to `module` after editing only `mutated_slots`
     /// (indices into `module.machines`). Unedited machines keep their adapted
     /// descriptor rows and unaffected borrowed-storage summaries; edited slots
@@ -2058,6 +2130,9 @@ impl<'m> ModuleAnalyses<'m> {
         carried: ReusableModuleAnalyses,
         mutated_slots: &[usize],
     ) -> Result<Self, DescriptorGraphError> {
+        if mutated_slots.is_empty() {
+            return Self::from_reusable_immutable(module, carried);
+        }
         Self::from_reusable_split(module, carried, &[], mutated_slots)
     }
 
@@ -2071,6 +2146,9 @@ impl<'m> ModuleAnalyses<'m> {
         local_only_slots: &[usize],
         summary_changed_slots: &[usize],
     ) -> Result<Self, DescriptorGraphError> {
+        if local_only_slots.is_empty() && summary_changed_slots.is_empty() {
+            return Self::from_reusable_immutable(module, carried);
+        }
         Self::from_reusable_impl(
             module,
             carried,
@@ -2089,6 +2167,9 @@ impl<'m> ModuleAnalyses<'m> {
         carried: ReusableModuleAnalyses,
         cleanup_only_slots: &[usize],
     ) -> Result<Self, DescriptorGraphError> {
+        if cleanup_only_slots.is_empty() {
+            return Self::from_reusable_immutable(module, carried);
+        }
         Self::from_reusable_impl(module, carried, cleanup_only_slots, &[], true)
     }
 
@@ -2099,10 +2180,7 @@ impl<'m> ModuleAnalyses<'m> {
         summary_changed_slots: &[usize],
         patch_cleanup_in_place: bool,
     ) -> Result<Self, DescriptorGraphError> {
-        if module.machines.len() != carried.machine_slots.by_id.len()
-            || module.types.structural_types.len() != carried.zeroed_cases.has_cases.len()
-            || module.types.structural_domains.len() != carried.structural_domains_len
-        {
+        if !carried.matches(module) {
             return Self::new(module);
         }
         let any_mutated = !local_only_slots.is_empty() || !summary_changed_slots.is_empty();
@@ -2148,13 +2226,6 @@ impl<'m> ModuleAnalyses<'m> {
                 },
             ));
         }
-        let roster: Vec<_> = carried
-            .machine_slots
-            .by_id
-            .iter()
-            .map(|(_, slot)| &module.machines[*slot])
-            .collect();
-        let roster = Arc::from(roster);
         let dynamic_slots = if !any_mutated {
             carried.dynamic_slots
         } else {
@@ -2180,7 +2251,6 @@ impl<'m> ModuleAnalyses<'m> {
             module,
             nominal_calls: &[],
             machine_slots: carried.machine_slots,
-            roster,
             qualification_changes: OnceLock::new(),
             zeroed_cases,
             dynamic_slots,
@@ -3037,6 +3107,29 @@ impl<'m> ModuleAnalyses<'m> {
         }
     }
 
+    /// Minimal sorted callee slice needed by `terminal_flow::adapt` when
+    /// `machine_slots` is supplied: `FlowAdapter` only reads `machines` for
+    /// `block.terminator.module_invocation()` targets, so bodies without
+    /// non-normal invocations allocate nothing.
+    fn terminal_invocation_callees(&self, machine: &TerminalMachine) -> Vec<&'m TerminalMachine> {
+        let mut callees = Vec::new();
+        for block in &machine.blocks {
+            if let Some(inputs) = block.terminator.module_invocation()
+                && inputs.required_contract.is_none()
+                && let Some(callee_slot) = self.machine_slots.slot(inputs.callee)
+            {
+                callees.push(&self.module.machines[callee_slot]);
+            }
+        }
+        if callees.len() > 1 {
+            if !callees.is_sorted_by_key(|callee| callee.id) {
+                callees.sort_unstable_by_key(|callee| callee.id);
+            }
+            callees.dedup_by_key(|callee| callee.id);
+        }
+        callees
+    }
+
     fn shared_row<'f>(
         &self,
         kind: DescriptorSlotKind,
@@ -3045,11 +3138,13 @@ impl<'m> ModuleAnalyses<'m> {
     ) -> &'f SharedRowResult {
         family.by_slot[slot].get_or_init(|| {
             let row = if family.write_frames_only {
+                let machine = &self.module.machines[slot];
+                let terminal_callees = self.terminal_invocation_callees(machine);
                 terminal_flow::adapt(
                     self.tracks_native_addresses,
                     self.module,
-                    &self.roster,
-                    &self.module.machines[slot],
+                    &terminal_callees,
+                    machine,
                     terminal_flow::RowPurpose::WriteFrame,
                     &[],
                     None,
@@ -3131,11 +3226,13 @@ impl<'m> ModuleAnalyses<'m> {
         slot: usize,
     ) -> &'c RowResult {
         cache.rows[slot].get_or_init(|| {
+            let machine = &self.module.machines[slot];
+            let terminal_callees = self.terminal_invocation_callees(machine);
             let machine = match terminal_flow::adapt(
                 self.tracks_native_addresses,
                 self.module,
-                &self.roster,
-                &self.module.machines[slot],
+                &terminal_callees,
+                machine,
                 terminal_flow::RowPurpose::WriteFrame,
                 &[],
                 None,
@@ -3466,11 +3563,13 @@ impl<'m> ModuleAnalyses<'m> {
         } else {
             terminal_flow::RowPurpose::Analysis(kind)
         };
+        let machine = &self.module.machines[slot];
+        let terminal_callees = self.terminal_invocation_callees(machine);
         terminal_flow::adapt(
             self.tracks_native_addresses,
             self.module,
-            &self.roster,
-            &self.module.machines[slot],
+            &terminal_callees,
+            machine,
             purpose,
             selected_calls,
             closure_rows,
@@ -3581,4 +3680,97 @@ pub(crate) fn purge_thread_local_scratch() {
     let _ = REACH_EPOCHS.try_with(|cell| {
         *cell.borrow_mut() = arena::EpochMarks::new(0);
     });
+}
+
+#[cfg(test)]
+mod immutable_reuse_tests {
+    use super::*;
+    use semantic_vocabulary::OperationId;
+    use terminal_psi::{Operation, OperationKind, OperationResult};
+
+    fn machine_id(number: u64) -> MachineId {
+        MachineId::new(number).expect("nonzero machine id")
+    }
+
+    fn unit_call(operation: u64, callee: u64) -> Operation {
+        Operation::unsuspended(
+            OperationId::new(operation).expect("nonzero operation id"),
+            OperationResult::Unit,
+            OperationKind::CallUnit {
+                callee: machine_id(callee),
+                arguments: Vec::new().into(),
+                erased_arguments: Vec::new().into(),
+                erased_proof_arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                claim_transfers: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                crash_continuations: Vec::new().into(),
+            },
+        )
+    }
+
+    fn two_machine_module() -> TerminalModule {
+        let mut module = TerminalModule::for_entry(machine_id(1));
+        module.machines = vec![
+            tests::machine(1, vec![unit_call(1, 2)]),
+            tests::machine(2, Vec::new()),
+        ];
+        module
+    }
+
+    fn with_callee_summary(module: &TerminalModule) -> ReusableModuleAnalyses {
+        let analyses = ModuleAnalyses::new(module).unwrap();
+        let rows = analyses
+            .descriptor_closure(DescriptorSlotKind::BorrowedStorage, [machine_id(1)])
+            .unwrap();
+        let mut flow = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &rows);
+        // Write frames and borrowed-storage summaries are cached separately.
+        flow.publish_summary(machine_id(2));
+        assert!(analyses.holds_summary(machine_id(2)));
+        analyses.into_reusable()
+    }
+
+    #[test]
+    fn from_reusable_immutable_preserves_summaries_and_fails_closed() {
+        let module = two_machine_module();
+        let reusable = with_callee_summary(&module);
+        assert!(reusable.matches(&module));
+        let rebound = ModuleAnalyses::from_reusable_immutable(&module, reusable).unwrap();
+        assert!(rebound.holds_summary(machine_id(2)));
+
+        // Empty-mutation `from_reusable` uses the same immutable fast path.
+        let rebound_again =
+            ModuleAnalyses::from_reusable(&module, rebound.into_reusable(), &[]).unwrap();
+        assert!(rebound_again.holds_summary(machine_id(2)));
+
+        // Negative twin 1: different machine count fails closed to a fresh bundle.
+        let mut grown = two_machine_module();
+        grown.machines.push(tests::machine(3, Vec::new()));
+        let reusable_for_grown = rebound_again.into_reusable();
+        assert!(!reusable_for_grown.matches(&grown));
+        let fresh_grown =
+            ModuleAnalyses::from_reusable_immutable(&grown, reusable_for_grown).unwrap();
+        assert_eq!(fresh_grown.machine_slots().len(), 3);
+        assert!(!fresh_grown.holds_summary(machine_id(2)));
+
+        // Negative twin 2: same length with a renamed machine ID fails closed.
+        let reusable_for_renamed = with_callee_summary(&module);
+        let mut renamed = two_machine_module();
+        renamed.machines[1].id = machine_id(99);
+        assert!(!reusable_for_renamed.matches(&renamed));
+        let fresh_renamed =
+            ModuleAnalyses::from_reusable_immutable(&renamed, reusable_for_renamed).unwrap();
+        assert!(fresh_renamed.machine(machine_id(99)).is_some());
+        assert!(!fresh_renamed.holds_summary(machine_id(2)));
+
+        // Negative twin 3: same length with duplicate machine IDs refuses the module.
+        let reusable_for_duplicate = with_callee_summary(&module);
+        let mut duplicate = two_machine_module();
+        duplicate.machines[1].id = machine_id(1);
+        assert!(!reusable_for_duplicate.matches(&duplicate));
+        assert!(matches!(
+            ModuleAnalyses::from_reusable_immutable(&duplicate, reusable_for_duplicate),
+            Err(DescriptorGraphError::MissingOrAmbiguousMachine(id)) if id == machine_id(1)
+        ));
+    }
 }

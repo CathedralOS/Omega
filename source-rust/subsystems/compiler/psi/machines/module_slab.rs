@@ -2294,13 +2294,26 @@ impl TerminalModule {
         self.rehome_declarations();
     }
 
-    pub fn pack_machine_columns_in_waves(&mut self, wave_size: usize) {
+    /// Pack machine columns in disjoint `wave_size` slices using the caller's
+    /// wave runner (for example parallel `par_chunks_mut` on `worker_budget`),
+    /// then trim the machine vector and re-home module declarations once.
+    pub fn pack_machine_columns_in_waves_with(
+        &mut self,
+        wave_size: usize,
+        run: impl FnOnce(&mut [crate::TerminalMachine], usize, fn(&mut [crate::TerminalMachine])),
+    ) {
         let chunk = wave_size.max(1);
-        for wave in self.machines.chunks_mut(chunk) {
-            Self::pack_machines_slice(wave);
-        }
+        run(&mut self.machines, chunk, Self::pack_machines_slice);
         trim_vec(&mut self.machines);
         self.rehome_declarations();
+    }
+
+    pub fn pack_machine_columns_in_waves(&mut self, wave_size: usize) {
+        self.pack_machine_columns_in_waves_with(wave_size, |machines, chunk, pack_slice| {
+            for wave in machines.chunks_mut(chunk) {
+                pack_slice(wave);
+            }
+        });
     }
 
     /// Re-packs only wave slices containing at least one detached `Building`
@@ -2407,5 +2420,76 @@ mod tests {
         assert_eq!(ranges[0].as_slice(), &[10, 11, 99]);
         assert_eq!(snapshot[0].as_slice(), &[10, 11]);
         assert_eq!(ranges[2].as_slice(), &[12]);
+    }
+
+    #[test]
+    fn pack_machine_columns_in_waves_with_matches_serial_packing() {
+        use semantic_vocabulary::{BlockId, ContractId, EdgeId, MachineId, OperationId};
+
+        let build_module = || {
+            let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+            for ordinal in 1u64..=5 {
+                let mut block = crate::Block::plain(
+                    BlockId::new(1).unwrap(),
+                    Vec::new(),
+                    crate::Terminator::ReturnUnit {
+                        edge: EdgeId::new(1).unwrap(),
+                        cleanup_actions: Vec::new().into(),
+                    },
+                );
+                if ordinal > 1 {
+                    block.operations.push(crate::Operation::unsuspended(
+                        OperationId::new(1).unwrap(),
+                        crate::OperationResult::Unit,
+                        crate::OperationKind::CallUnit {
+                            callee: MachineId::new(ordinal - 1).unwrap(),
+                            arguments: Vec::new().into(),
+                            erased_arguments: Vec::new().into(),
+                            erased_proof_arguments: Vec::new().into(),
+                            structural_arguments: Vec::new().into(),
+                            claim_transfers: Vec::new().into(),
+                            requirement_obligations: Vec::new().into(),
+                            crash_continuations: Vec::new().into(),
+                        },
+                    ));
+                }
+                module.machines.push(crate::TerminalMachine {
+                    assembly_target_requirement: crate::RegisterTargetApplicability::Any,
+                    assembly_verbatim: false,
+                    id: MachineId::new(ordinal).unwrap(),
+                    attachment: None,
+                    ranked_scc: None,
+                    structural_places: Default::default(),
+                    block_entry_claims: Default::default(),
+                    call_formations: Default::default(),
+                    loan_completions: Default::default(),
+                    content_identity_reshuffles: Default::default(),
+                    content_partition_compositions: Default::default(),
+                    entry: BlockId::new(1).unwrap(),
+                    blocks: vec![block].into(),
+                    contract: crate::MachineContract::empty(ContractId::new(ordinal).unwrap()),
+                });
+            }
+            module
+        };
+
+        let mut serial = build_module();
+        let mut custom = build_module();
+        let mut wave_sizes = Vec::new();
+        serial.pack_machine_columns_in_waves(2);
+        custom.pack_machine_columns_in_waves_with(2, |machines, chunk, pack_slice| {
+            for wave in machines.chunks_mut(chunk).rev() {
+                wave_sizes.push(wave.len());
+                pack_slice(wave);
+            }
+        });
+        assert_eq!(wave_sizes, vec![1, 2, 2]);
+        assert_eq!(serial, custom);
+        for machine in &custom.machines {
+            assert!(!machine.blocks.is_building_non_empty());
+            for block in &machine.blocks {
+                assert!(!block.operations.is_building_non_empty());
+            }
+        }
     }
 }

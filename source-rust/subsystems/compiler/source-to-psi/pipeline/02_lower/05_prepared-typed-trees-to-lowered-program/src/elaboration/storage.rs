@@ -139,9 +139,6 @@ fn finish_storage_inner(
             parallel,
         },
     )?;
-    if module.machines.len() >= 256 {
-        worker_budget::purge_phase_memory();
-    }
     // Publish header claim contracts and compute conservative claim-walk flags
     // before storage planning so `storage_plan` fuses `claims::Mode::Publish`,
     // unmatched-sum detection, and displaced-store detection into one walk.
@@ -774,9 +771,6 @@ fn finish_storage_inner(
         };
     }
     drop(settled);
-    if module.machines.len() >= 256 {
-        worker_budget::purge_phase_memory();
-    }
     let (carried, dirty) = publication::claims::publish(
         diagnostic,
         publication::claims::ClaimPublishInputs {
@@ -790,14 +784,6 @@ fn finish_storage_inner(
         Some(claim_type_flags),
         &claims_installed,
     )?;
-    // Pack immutable machine columns and checking tables BEFORE write-frame
-    // inference so `publish_write_frames` runs on the compact wave-packed module
-    // instead of overlapping with unpacked Stage 05 worker pages.
-    if module.machines.len() >= 256 {
-        module.pack_machine_columns_in_waves(crate::MACHINE_WAVE);
-        tables.pack_for_checking();
-        worker_budget::purge_phase_memory();
-    }
     // Reuse the module analyses for write-frame inference.
     let retained_analyses = lower::publish_write_frames(
         module,
@@ -830,9 +816,6 @@ fn finish_storage_inner(
         retained_analyses
     } else {
         drop(retained_analyses);
-        if module.machines.len() >= 256 {
-            worker_budget::purge_phase_memory();
-        }
         None
     };
     finish_tail(module)?;
