@@ -263,7 +263,7 @@ machine carrier_matches_domain(
     outcome
 }
 
-machine lookup_imported_scope(
+public machine lookup_imported_scope(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     source_id: u64,
     alias_name: u32

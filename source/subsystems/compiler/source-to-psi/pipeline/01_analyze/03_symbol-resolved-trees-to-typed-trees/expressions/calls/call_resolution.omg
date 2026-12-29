@@ -72,6 +72,7 @@ machine select_direct_call(
                                         tables,
                                         resolved,
                                         typed,
+                                        group,
                                         slot,
                                         callee,
                                         base,
@@ -169,6 +170,7 @@ machine select_direct_call(
                                     tables,
                                     resolved,
                                     typed,
+                                    group,
                                     slot,
                                     callee,
                                     base,
@@ -193,6 +195,7 @@ machine select_direct_call(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        group: u32,
         slot: u64,
         callee: u64,
         base: u64,
@@ -245,20 +248,112 @@ machine select_direct_call(
                     |call_select|::begin_selection()
                 )
         };
-        let outcome: u32 = match selected.status == |call_select|::OVERLOAD_STATUS_SELECTED && selected.selected_symbol != |resolved_syntax_side_table|::SYMBOL_NONE {
-            false -> {
-                |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, start, end, 0, 0);
-                |resolved_syntax_side_table|::SYMBOL_NONE
-            },
-            true -> {
+        let defer_to_ordinary_check: bool8 = selected.status == |call_select|::OVERLOAD_STATUS_NONE && group != |resolved_syntax_side_table|::SYMBOL_NONE
+            && !has_contextual_truth(@actuals[..count], 0u64) && !has_any_parameter_compatible(
+            tables,
+            resolved,
+            @typed.pool,
+            candidates,
+            @actuals[..count],
+            base,
+            0u64
+        );
+        let outcome: u32 = match {
+            selected.status == |call_select|::OVERLOAD_STATUS_SELECTED && selected.selected_symbol != |resolved_syntax_side_table|::SYMBOL_NONE -> {
                 let symbol: u32 = selected.selected_symbol;
                 let signature: u32 = |type_declarations|::get_sym_type(typed, symbol);
                 |typed_syntax_side_table|::call_targets_set(typed, slot, symbol);
                 |typed_syntax_side_table|::expr_types_set(typed, callee - 1, signature);
                 symbol
+            },
+            defer_to_ordinary_check -> {
+                let signature: u32 = |type_declarations|::get_sym_type(typed, group);
+                |typed_syntax_side_table|::call_targets_set(typed, slot, group);
+                |typed_syntax_side_table|::expr_types_set(typed, callee - 1, signature);
+                group
+            },
+            _ -> {
+                |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, start, end, 0, 0);
+                |resolved_syntax_side_table|::SYMBOL_NONE
             }
         };
         outcome
+
+        machine has_contextual_truth(
+            actuals: @[|call_select|::CallArgumentRow],
+            offset: u64
+        ) -> bool8
+            requires offset <= actuals.length
+            terminates by actuals.length - offset
+        {
+            let outcome: bool8 = match {
+                offset >= actuals.length -> false,
+                actuals[offset].is_contextual_truth -> true,
+                _ -> has_contextual_truth(actuals, offset + 1u64)
+            };
+            outcome
+        }
+
+        machine has_any_parameter_compatible(
+            tables: @|trees|::SyntaxTreeTables,
+            resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+            pool: @|typed_syntax_side_table|::TypePool,
+            candidates: @[|call_select|::OverloadCandidateRow],
+            actuals: @[|call_select|::CallArgumentRow],
+            argument_base: u64,
+            cursor: u64
+        ) -> bool8
+            requires cursor <= candidates.length
+                && argument_base <= tables.expressions.expression_handles.length
+                && actuals.length <= tables.expressions.expression_handles.length - argument_base
+                && (pool.args_count as u64) <= pool.args.length
+            terminates by candidates.length - cursor
+        {
+            let outcome: bool8 = match cursor >= candidates.length {
+                true -> false,
+                false -> {
+                    let row: |call_select|::OverloadCandidateRow = candidates[cursor];
+                    let first: u64 = row.formal_start as u64;
+                    let limit: u64 = first + (row.formal_count as u64);
+                    let row_compatible: bool8 = match (row.formal_count as u64) != actuals.length || row.has_invalid_owner || limit >(pool.args_count as u64) {
+                        true -> false,
+                        false ->
+                            check_parameters(
+                                tables,
+                                resolved,
+                                pool,
+                                actuals,
+                                @|typed_syntax_side_table|::pool_args_slice(pool)[first..limit],
+                                DirectCallQuery {
+                                    expected_domain: 0u32,
+                                    argument_base: argument_base,
+                                    structural: false
+                                },
+                                0u64,
+                                false
+                            ).compatible || check_parameters(
+                                tables,
+                                resolved,
+                                pool,
+                                actuals,
+                                @|typed_syntax_side_table|::pool_args_slice(pool)[first..limit],
+                                DirectCallQuery {
+                                    expected_domain: 0u32,
+                                    argument_base: argument_base,
+                                    structural: true
+                                },
+                                0u64,
+                                false
+                            ).compatible
+                    };
+                    match row_compatible {
+                        true -> true,
+                        false -> has_any_parameter_compatible(tables, resolved, pool, candidates, actuals, argument_base, cursor + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
     }
 
     machine collect(

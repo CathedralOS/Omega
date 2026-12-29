@@ -178,6 +178,7 @@ machine walk_type_params(
                                     |decl|::TypeParameterKind::SomeType -> |resolved_syntax_side_table|::PARAMETER_WITNESS,
                                     |decl|::TypeParameterKind::Const { .. } -> |resolved_syntax_side_table|::PARAMETER_VALUE,
                                     |decl|::TypeParameterKind::Value { .. } -> |resolved_syntax_side_table|::PARAMETER_VALUE,
+                                    |decl|::TypeParameterKind::Proposition { .. } -> |resolved_syntax_side_table|::PARAMETER_PROPOSITION,
                                     _ -> |resolved_syntax_side_table|::PARAMETER_TYPE
                                 }
                             );

@@ -1033,7 +1033,7 @@ machine local_array_domain(
     name.qualifier.kind == |identifiers|::IDENT_KIND_MISSING && name.path.count == 1 && |typed_syntax_side_table|::type_kind(pool, carrier) == |typed_syntax_side_table|::TY_KIND_ARRAY
 }
 
-machine resolve_cast_domain_symbol(
+public machine resolve_cast_domain_symbol(
     source: @|spelling_pool|::StringPool,
     page: @|types|::TypeReferenceTable,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -1060,35 +1060,61 @@ machine resolve_cast_domain_symbol(
                                 @resolved.names,
                                 |spelling_pool|::spelling(source, span.start as u64, span.end as u64)
                             );
-                            let local_slice: bool8 = name.qualifier.kind == |identifiers|::IDENT_KIND_MISSING && name.path.count == 1 && |typed_syntax_side_table|::type_kind(
-                                @typed.pool,
-                                |typed_syntax_side_table|::reference_carrier(@typed.pool, carrier_ty)
-                            ) == |typed_syntax_side_table|::TY_KIND_SLICE;
-                            let scope: u32 = match local_array_domain(name, @typed.pool, carrier_ty) || local_slice {
-                                true -> resolved.active_module,
-                                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                            let has_qualifier: bool8 = name.qualifier.kind != |identifiers|::IDENT_KIND_MISSING;
+                            let imported_file: |resolved_syntax_side_table|::FileAlias = match has_qualifier {
+                                false -> |resolved_syntax_side_table|::FileAlias { .. },
+                                true -> {
+                                    let qual_span: |relocation|::SyntaxSpan = name.qualifier.source_span.span;
+                                    match name.qualifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && qual_span.start < qual_span.end && qual_span.end <= source.length {
+                                        true -> {
+                                            let qualifier_id: u32 = |resolved_syntax_side_table|::lookup_name_id(
+                                                @resolved.names,
+                                                |spelling_pool|::spelling(source, qual_span.start as u64, qual_span.end as u64)
+                                            );
+                                            |record_casts|::lookup_imported_scope(resolved, name.qualifier.source_span.source_id as u64, qualifier_id)
+                                        },
+                                        false -> |resolved_syntax_side_table|::FileAlias { .. }
+                                    }
+                                }
                             };
-                            let found: u32 = select_domain(
-                                resolved,
-                                leaf_id,
-                                carrier_ty,
-                                scope,
-                                typed,
-                                resolved.domain_count,
-                                |resolved_syntax_side_table|::SYMBOL_NONE
-                            );
-                            match found == |resolved_syntax_side_table|::SYMBOL_NONE && local_slice {
-                                true ->
-                                    select_domain(
+                            match has_qualifier && imported_file.scope == |resolved_syntax_side_table|::SYMBOL_NONE {
+                                true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                false -> {
+                                    let local_slice: bool8 = !has_qualifier && name.path.count == 1 && |typed_syntax_side_table|::type_kind(
+                                        @typed.pool,
+                                        |typed_syntax_side_table|::reference_carrier(@typed.pool, carrier_ty)
+                                    ) == |typed_syntax_side_table|::TY_KIND_SLICE;
+                                    let scope: u32 = match {
+                                        has_qualifier -> imported_file.scope,
+                                        local_array_domain(name, @typed.pool, carrier_ty) || local_slice -> resolved.active_module,
+                                        _ -> |resolved_syntax_side_table|::SYMBOL_NONE
+                                    };
+                                    let require_public: bool8 = has_qualifier && !imported_file.same_instance;
+                                    let found: u32 = select_domain(
                                         resolved,
                                         leaf_id,
                                         carrier_ty,
-                                        |resolved_syntax_side_table|::SYMBOL_NONE,
+                                        scope,
+                                        require_public,
                                         typed,
                                         resolved.domain_count,
                                         |resolved_syntax_side_table|::SYMBOL_NONE
-                                    ),
-                                false -> found
+                                    );
+                                    match found == |resolved_syntax_side_table|::SYMBOL_NONE && local_slice {
+                                        true ->
+                                            select_domain(
+                                                resolved,
+                                                leaf_id,
+                                                carrier_ty,
+                                                |resolved_syntax_side_table|::SYMBOL_NONE,
+                                                false,
+                                                typed,
+                                                resolved.domain_count,
+                                                |resolved_syntax_side_table|::SYMBOL_NONE
+                                            ),
+                                        false -> found
+                                    }
+                                }
                             }
                         }
                     }
@@ -1103,6 +1129,7 @@ machine resolve_cast_domain_symbol(
         leaf: u32,
         carrier_ty: u32,
         scope: u32,
+        require_public: bool8,
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         remaining: u64,
         found: u32
@@ -1117,16 +1144,22 @@ machine resolve_cast_domain_symbol(
                 let item: |resolved_syntax_side_table|::MembershipDomain = domains[remaining - 1];
                 let symbol_id: u32 = item.symbol;
                 let domain_type: u32 = |type_declarations|::get_sym_type(typed, symbol_id);
+                let visibility_ok: bool8 = !require_public || (symbol_id > 0 && (symbol_id as u64) <= resolved.symbol_is_public.length && |resolved_syntax_side_table|::symbol_is_public_get(
+                    resolved,
+                    (symbol_id - 1) as u64
+                ));
                 let matches_symbol: bool8 = item.leaf_name == leaf && symbol_id > 0 && (symbol_id as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
                     && |resolved_syntax_side_table|::symbol_kind_get(resolved, (symbol_id - 1) as u64) == |resolved_syntax_side_table|::KIND_DOMAIN
-                    && (scope == |resolved_syntax_side_table|::SYMBOL_NONE || |resolved_syntax_side_table|::symbol_parent_get(resolved, (symbol_id - 1) as u64) == scope)
-                    && domain_carrier_matches(@typed.pool, domain_type, carrier_ty);
+                    && visibility_ok && (scope == |resolved_syntax_side_table|::SYMBOL_NONE || |resolved_syntax_side_table|::symbol_parent_get(
+                    resolved,
+                    (symbol_id - 1) as u64
+                ) == scope) && domain_carrier_matches(@typed.pool, domain_type, carrier_ty);
                 match matches_symbol {
-                    false -> select_domain(resolved, leaf, carrier_ty, scope, typed, remaining - 1, found),
+                    false -> select_domain(resolved, leaf, carrier_ty, scope, require_public, typed, remaining - 1, found),
                     true -> {
                         match found != |resolved_syntax_side_table|::SYMBOL_NONE {
                             true -> |resolved_syntax_side_table|::SYMBOL_NONE,
-                            false -> select_domain(resolved, leaf, carrier_ty, scope, typed, remaining - 1, symbol_id)
+                            false -> select_domain(resolved, leaf, carrier_ty, scope, require_public, typed, remaining - 1, symbol_id)
                         }
                     }
                 }

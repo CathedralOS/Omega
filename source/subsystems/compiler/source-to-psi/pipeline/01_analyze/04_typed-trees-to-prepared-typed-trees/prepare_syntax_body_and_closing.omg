@@ -1087,6 +1087,7 @@ machine close_machine(
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
         prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
         caller: u32,
+        target_symbol: u32,
         first: u32,
         cursor: u64,
         index: u64,
@@ -1115,7 +1116,28 @@ machine close_machine(
                             symbol: close_callback(resolved, prepared, cursor, caller, template, base as u64, count as u64),
                             ..
                         },
-                    |prepared_syntax_side_table|::OpenArgument::Symbol { symbol } -> close_type(resolved, @prepared.specs, cursor, caller, symbol),
+                    |prepared_syntax_side_table|::OpenArgument::Symbol { symbol } -> {
+                        let resolved_arg: ClosedArgument = close_type(resolved, @prepared.specs, cursor, caller, symbol);
+                        let sym_slot: u64 = (symbol as u64) -| 1u64;
+                        let is_runtime_binding: bool8 = symbol > 0u32 && sym_slot < |resolved_syntax_side_table|::MAX_SYMBOLS && sym_slot < (resolved.symbol_count as u64)
+                            && (|resolved_syntax_side_table|::symbol_kind_get(resolved, sym_slot) == |resolved_syntax_side_table|::KIND_LOCAL
+                            || |resolved_syntax_side_table|::symbol_kind_get(resolved, sym_slot) == |resolved_syntax_side_table|::KIND_PARAMETER
+                            || |resolved_syntax_side_table|::symbol_kind_get(resolved, sym_slot) == |resolved_syntax_side_table|::KIND_PATTERN_BINDING);
+                        match resolved_arg.symbol == |resolved_syntax_side_table|::SYMBOL_NONE && resolved_arg.structure == |typed_syntax_side_table|::TYPE_NONE
+                                && !resolved_arg.has_const && is_runtime_binding && |prepare_syntax_const_and_calls|::target_generic_param_is_value(
+                                resolved,
+                                target_symbol,
+                                index
+                            ) {
+                            true -> ClosedArgument {
+                                    symbol: symbol,
+                                    structure: 0u32,
+                                    has_const: false,
+                                    const_value: 0u64
+                                },
+                            false -> resolved_arg
+                        }
+                    },
                     |prepared_syntax_side_table|::OpenArgument::Constant { value } -> ClosedArgument { has_const: true, const_value: value, .. },
                     |prepared_syntax_side_table|::OpenArgument::Structure { type_id } -> ClosedArgument { structure: type_id, .. },
                     |prepared_syntax_side_table|::OpenArgument::Substitute { type_id } -> {
@@ -1137,7 +1159,7 @@ machine close_machine(
                         structures[index] = actual.structure;
                         has_consts[index] = actual.has_const;
                         const_vals[index] = actual.const_value;
-                        replace(resolved, typed, prepared, caller, first, cursor, index + 1, closed, structures, has_consts, const_vals)
+                        replace(resolved, typed, prepared, caller, target_symbol, first, cursor, index + 1, closed, structures, has_consts, const_vals)
                     }
                 }
             }
@@ -1241,6 +1263,7 @@ machine close_machine(
                     typed,
                     prepared,
                     caller,
+                    symbol,
                     first,
                     cursor,
                     0,

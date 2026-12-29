@@ -7,6 +7,7 @@ use lookup/declaration_lookup.omg as declarations;
 use {stage02_declared_types}/declared_types.omg as decl_types;
 use resolve_syntax.omg as resolver;
 use resolve/resolve_syntax_calls_and_demands.omg as calls;
+use resolve/resolve_syntax_worklist_enqueue.omg as enqueue;
 use resolve/resolve_syntax_table_primitives.omg as work_primitives;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {symbol_table}/boundary_primitives.omg as primitives;
@@ -9037,7 +9038,7 @@ public machine test_constructor_static_type_const_enum_arg_twins()
                                 @mutable resolved
                             );
                             require_ok(|resolver|::is_ok(@resolved) && owner_ok == acq_sym && stack.len == 1u64);
-                            let items_ok: @[|work_primitives|::WorkItem] = |dynamic_buffer|::as_slice::<|work_primitives|::WorkItem>(@stack.items);
+                            let items_ok: @[|work_primitives|::WorkItem] = |work_primitives|::work_stack_items_slice(@stack);
                             require_ok(items_ok.length > 0u64);
                             let queued_ok: |work_primitives|::WorkItem = items_ok[0u64];
                             require_ok(queued_ok.kind == |work_primitives|::WORK_STATIC_ARGUMENT);
@@ -9057,7 +9058,7 @@ public machine test_constructor_static_type_const_enum_arg_twins()
                                 @mutable resolved
                             );
                             require_ok(|resolver|::is_ok(@resolved) && owner_bad == plain_sym && stack.len == 1u64);
-                            let items_bad: @[|work_primitives|::WorkItem] = |dynamic_buffer|::as_slice::<|work_primitives|::WorkItem>(@stack.items);
+                            let items_bad: @[|work_primitives|::WorkItem] = |work_primitives|::work_stack_items_slice(@stack);
                             require_ok(items_bad.length > 0u64);
                             let queued_bad: |work_primitives|::WorkItem = items_bad[0u64];
                             require_ok(queued_bad.kind == |work_primitives|::WORK_STATIC_TYPE);
@@ -9071,6 +9072,351 @@ public machine test_constructor_static_type_const_enum_arg_twins()
                                 @mutable resolved
                             );
                             require_ok(resolved.refusal.kind == |resolved_syntax_side_table|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION);
+
+                            |work_primitives|::work_stack_release(move stack);
+                        }
+                    };
+
+                    |trees|::syntax_tree_tables_release(move tables);
+                }
+            };
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+}
+
+public machine test_b4_imported_domain_proposition_and_generic_overload_twins()
+    satisfies NestedGenericStateResolveTests::run
+    crashes? Trap
+{
+    // "buf Ascii Secret Wrap MereEq EqRel is_nan Missing"
+    //  0..3 4..9 10..16 17..21 22..28 29..34 35..41 42..49
+    let source: @[u8] = "buf Ascii Secret Wrap MereEq EqRel is_nan Missing";
+    let mut_res: |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome = |resolved_syntax_side_table|::resolved_syntax_side_table_create();
+    match move mut_res {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as r_init } -> {
+            mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move r_init;
+            |resolver|::init_side_table(@mutable resolved);
+            |resolved_syntax_side_table|::begin_page(@mutable resolved, 256u64, |resolved_syntax_side_table|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |resolved_syntax_side_table|::ensure_symbol_len(@mutable resolved, 256u64);
+
+            let buf_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "buf");
+            let ascii_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Ascii");
+            let secret_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Secret");
+            let wrap_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Wrap");
+            let mere_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "MereEq");
+            let eqrel_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "EqRel");
+            let isnan_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "is_nan");
+
+            let foreign_scope: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_MODULE,
+                |resolver|::ROOT_SYMBOL,
+                buf_name,
+                true,
+                0u32,
+                0u64,
+                3u64
+            );
+            let ascii_first: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DOMAIN,
+                foreign_scope,
+                ascii_name,
+                true,
+                1u32,
+                4u64,
+                9u64
+            );
+            let ascii_second: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DOMAIN,
+                foreign_scope,
+                ascii_name,
+                true,
+                2u32,
+                4u64,
+                9u64
+            );
+            let secret_domain: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DOMAIN,
+                foreign_scope,
+                secret_name,
+                false,
+                3u32,
+                10u64,
+                16u64
+            );
+            let wrap_domain: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DOMAIN,
+                foreign_scope,
+                wrap_name,
+                true,
+                4u32,
+                17u64,
+                21u64
+            );
+            let mere_trait: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_TRAIT,
+                foreign_scope,
+                mere_name,
+                true,
+                5u32,
+                22u64,
+                28u64
+            );
+            let prop_param: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+                mere_trait,
+                eqrel_name,
+                false,
+                0u32,
+                29u64,
+                34u64
+            );
+            let eqrel_math: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION,
+                |resolver|::ROOT_SYMBOL,
+                eqrel_name,
+                true,
+                6u32,
+                29u64,
+                34u64
+            );
+            let isnan_leader: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_MACHINE,
+                |resolver|::ROOT_SYMBOL,
+                isnan_name,
+                true,
+                7u32,
+                35u64,
+                41u64
+            );
+            let isnan_second: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_MACHINE,
+                |resolver|::ROOT_SYMBOL,
+                isnan_name,
+                true,
+                8u32,
+                35u64,
+                41u64
+            );
+            require_ok(foreign_scope != 0 && ascii_first != 0 && ascii_second != 0 && secret_domain != 0 && wrap_domain != 0 && mere_trait != 0
+                && prop_param != 0 && eqrel_math != 0 && isnan_leader != 0 && isnan_second != 0);
+
+            resolved.has_file_selection = true;
+            resolved.file_alias_count = 1u64;
+            |resolved_syntax_side_table|::file_aliases_set(
+                @mutable resolved,
+                0u64,
+                |resolved_syntax_side_table|::FileAlias {
+                    importer: 0u64,
+                    import_ordinal: 0u64,
+                    generation: 0u32,
+                    name: buf_name,
+                    scope: foreign_scope,
+                    same_instance: false
+                }
+            );
+
+            require_ok(|resolved_syntax_side_table|::domain_push(
+                @mutable resolved,
+                |resolved_syntax_side_table|::MembershipDomain {
+                    symbol: ascii_first,
+                    owner_name: 0u32,
+                    owner_scope: 0u32,
+                    leaf_name: ascii_name,
+                    generic: false,
+                    has_predicate: false,
+                    byte_slice: false
+                }
+            ));
+            require_ok(|resolved_syntax_side_table|::domain_push(
+                @mutable resolved,
+                |resolved_syntax_side_table|::MembershipDomain {
+                    symbol: ascii_second,
+                    owner_name: 0u32,
+                    owner_scope: 0u32,
+                    leaf_name: ascii_name,
+                    generic: false,
+                    has_predicate: false,
+                    byte_slice: true
+                }
+            ));
+            require_ok(|resolved_syntax_side_table|::domain_push(
+                @mutable resolved,
+                |resolved_syntax_side_table|::MembershipDomain {
+                    symbol: secret_domain,
+                    owner_name: 0u32,
+                    owner_scope: 0u32,
+                    leaf_name: secret_name,
+                    generic: false,
+                    has_predicate: false,
+                    byte_slice: true
+                }
+            ));
+
+            // Proposition binder on foreign trait MereEq.
+            |resolved_syntax_side_table|::parameter_role_set(
+                @mutable resolved,
+                (prop_param -| 1u32) as u64,
+                |resolved_syntax_side_table|::PARAMETER_PROPOSITION
+            );
+            |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (mere_trait -| 1u32) as u64, make_span(0u64, 1u64));
+            |resolved_syntax_side_table|::generic_binders_set(
+                @mutable resolved,
+                (mere_trait -| 1u32) as u64,
+                |resolved_syntax_side_table|::GenericBinders { plain_types: false, .. }
+            );
+
+            // Overloaded generic machine group is_nan: leader + second member.
+            |resolved_syntax_side_table|::machine_overloads_set(
+                @mutable resolved,
+                (isnan_leader -| 1u32) as u64,
+                |resolved_syntax_side_table|::MachineOverload { group: isnan_leader, .. }
+            );
+            |resolved_syntax_side_table|::machine_overloads_set(
+                @mutable resolved,
+                (isnan_second -| 1u32) as u64,
+                |resolved_syntax_side_table|::MachineOverload { group: isnan_leader, .. }
+            );
+
+            match |trees|::syntax_tree_tables_create() {
+                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                    crash Trap;
+                },
+                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as t_init } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move t_init;
+                    |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
+                    tables.text.sources[0].generation = 1u32;
+
+                    // Type ref names: [0]=Ascii, [1]=Secret, [2]=Wrap, [3]=Missing, [4]=EqRel, [5]=MereEq
+                    |types|::tref_names_set(@mutable tables.type_references, 0u64, make_ident(4u64, 9u64));
+                    |types|::tref_names_set(@mutable tables.type_references, 1u64, make_ident(10u64, 16u64));
+                    |types|::tref_names_set(@mutable tables.type_references, 2u64, make_ident(17u64, 21u64));
+                    |types|::tref_names_set(@mutable tables.type_references, 3u64, make_ident(42u64, 49u64));
+                    |types|::tref_names_set(@mutable tables.type_references, 4u64, make_ident(29u64, 34u64));
+                    |types|::tref_names_set(@mutable tables.type_references, 5u64, make_ident(22u64, 28u64));
+                    tables.type_references.used = 6u64;
+
+                    // Subtest A: imported_domain fallback + has_visible_imported_domain twins.
+                    let wrap_ref: |types|::StaticName = |types|::StaticName {
+                        qualifier: make_ident(0u64, 3u64),
+                        path: make_span(2u64, 1u64),
+                        ..
+                    };
+                    let ascii_ref: |types|::StaticName = |types|::StaticName {
+                        qualifier: make_ident(0u64, 3u64),
+                        path: make_span(0u64, 1u64),
+                        ..
+                    };
+                    let secret_ref: |types|::StaticName = |types|::StaticName {
+                        qualifier: make_ident(0u64, 3u64),
+                        path: make_span(1u64, 1u64),
+                        ..
+                    };
+                    let missing_ref: |types|::StaticName = |types|::StaticName {
+                        qualifier: make_ident(0u64, 3u64),
+                        path: make_span(3u64, 1u64),
+                        ..
+                    };
+                    require_ok(|declarations|::imported_domain(source, @tables, wrap_ref, @mutable resolved) == wrap_domain);
+                    require_ok(|declarations|::has_visible_imported_domain(source, @tables, ascii_ref, @mutable resolved));
+                    require_ok(!|declarations|::has_visible_imported_domain(source, @tables, secret_ref, @mutable resolved));
+                    require_ok(!|declarations|::has_visible_imported_domain(source, @tables, missing_ref, @mutable resolved));
+
+                    // Subtest B: bind_trait_reference routes non-local trait Proposition arg to WORK_CONST_ARG,
+                    // while plain_types=true keeps WORK_TYPE.
+                    |types|::tref_nodes_set(
+                        @mutable tables.type_references,
+                        0u64,
+                        |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(4u64, 1u64),.. } }
+                    );
+                    |types|::tref_arguments_set(@mutable tables.type_references, 0u64, |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 });
+                    tables.type_references.argument_count = 1u64;
+                    |types|::tref_nodes_set(
+                        @mutable tables.type_references,
+                        1u64,
+                        |types|::TypeReferenceNode::Generic {
+                            base_name: |types|::StaticName {
+                                qualifier: make_ident(0u64, 3u64),
+                                path: make_span(5u64, 1u64),
+                                ..
+                            },
+                            arguments: make_span(0u64, 1u64),
+                            ..
+                        }
+                    );
+                    tables.type_references.count = 2u64;
+
+                    // Subtest C: direct_call_group normalizes generic overload call to canonical group leader.
+                    |exprs|::expr_path_members_set(@mutable tables.expressions, 0u64, make_ident(35u64, 41u64));
+                    tables.expressions.path_count = 1u32;
+                    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::Name { members: make_span(0u64, 1u64), extra: 0u32 });
+                    tables.expressions.count = 1u64;
+                    let generic_call: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+                        callee: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+                        machine_arguments: make_span(0u64, 1u64),
+                        ..
+                    };
+                    let grouped: |calls|::Candidate = |calls|::direct_call_group(source, @tables, generic_call, |resolver|::ROOT_SYMBOL, @mutable resolved);
+                    require_ok(grouped.symbol == isnan_leader);
+
+                    match |work_primitives|::work_stack_create() {
+                        |work_primitives|::WorkStackCreateOutcome::Failed { .. } -> {
+                            |trees|::syntax_tree_tables_release(move tables);
+                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                            crash Trap;
+                        },
+                        |work_primitives|::WorkStackCreateOutcome::Ok { stack as s_init } -> {
+                            mutable stack: |work_primitives|::WorkStack = move s_init;
+                            let trait_handle: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 1u32 };
+                            let bound_ok: u32 = |enqueue|::bind_trait_reference(
+                                source,
+                                @tables,
+                                trait_handle,
+                                |enqueue|::TraitUse::Declaration,
+                                |relocation|::SyntaxSpan { start: 22u32, end: 28u32 },
+                                |resolver|::ROOT_SYMBOL,
+                                @mutable stack,
+                                @mutable resolved
+                            );
+                            require_ok(|resolver|::is_ok(@resolved) && bound_ok == mere_trait && stack.len == 1u64);
+                            let prop_items: @[|work_primitives|::WorkItem] = |work_primitives|::work_stack_items_slice(@stack);
+                            require_ok(prop_items.length > 0u64 && prop_items[0u64].kind == |work_primitives|::WORK_CONST_ARG);
+
+                            // Negative twin: plain_types=true enqueues WORK_TYPE instead of WORK_CONST_ARG.
+                            |work_primitives|::work_stack_clear(@mutable stack);
+                            |resolved_syntax_side_table|::generic_binders_set(
+                                @mutable resolved,
+                                (mere_trait -| 1u32) as u64,
+                                |resolved_syntax_side_table|::GenericBinders { plain_types: true, .. }
+                            );
+                            let bound_plain: u32 = |enqueue|::bind_trait_reference(
+                                source,
+                                @tables,
+                                trait_handle,
+                                |enqueue|::TraitUse::Declaration,
+                                |relocation|::SyntaxSpan { start: 22u32, end: 28u32 },
+                                |resolver|::ROOT_SYMBOL,
+                                @mutable stack,
+                                @mutable resolved
+                            );
+                            require_ok(|resolver|::is_ok(@resolved) && bound_plain == mere_trait && stack.len == 1u64);
+                            let plain_items: @[|work_primitives|::WorkItem] = |work_primitives|::work_stack_items_slice(@stack);
+                            require_ok(plain_items.length > 0u64 && plain_items[0u64].kind == |work_primitives|::WORK_TYPE);
 
                             |work_primitives|::work_stack_release(move stack);
                         }

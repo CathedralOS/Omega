@@ -1444,7 +1444,7 @@ machine target_generic_param_is_callable(
     outcome
 }
 
-machine target_generic_param_is_value(
+public machine target_generic_param_is_value(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     target_sym: u32,
     offset: u64
@@ -1698,11 +1698,17 @@ public machine extract_call_static_type_args(
                 // both a type-pool ID and a second literal in one operand.
                 let is_valid_constant_argument: bool8 = !typed_integer && (optional_constant_value.kind == |prepared_syntax_side_table|::CONST_UINT
                     || optional_constant_value.kind == |prepared_syntax_side_table|::CONST_BOOL);
+                let plain_conformance_name: bool8 = match static_argument {
+                    |exprs|::StaticMachineArgument::Name { application,.. } ->
+                        !|exprs|::has_application(application) && resolved_argument_symbol > 0u32 && (resolved_argument_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
+                            && |resolved_syntax_side_table|::symbol_kind_get(resolved, (resolved_argument_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_CONFORMANCE,
+                    _ -> false
+                };
                 let structured: u32 = match {
                     pending[offset].count != 0 || |prepared_syntax_side_table|::callback_spec(@prepared.specs, resolved_argument_symbol) != 0 ->
                         |typed_syntax_side_table|::TYPE_NONE,
                     typed_integer -> supplied,
-                    literal || is_valid_constant_argument || |static_args|::caller_binder(resolved, caller, resolved_argument_symbol) ->
+                    literal || is_valid_constant_argument || plain_conformance_name || |static_args|::caller_binder(resolved, caller, resolved_argument_symbol) ->
                         |typed_syntax_side_table|::TYPE_NONE,
                     static_argument in |exprs|::StaticMachineArgument::TypeReference || static_argument in |exprs|::StaticMachineArgument::Name ->
                         |static_args|::static_structure(resolved, typed, caller, supplied),
