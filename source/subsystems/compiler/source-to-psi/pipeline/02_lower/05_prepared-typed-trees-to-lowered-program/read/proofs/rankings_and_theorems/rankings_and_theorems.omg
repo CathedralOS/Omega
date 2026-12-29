@@ -165,3 +165,35 @@ public machine encode_carrier_key_hex(
 {
     |theorems|::encode_carrier_key_hex(key, out, prefix_len)
 }
+
+public machine classify_theorem_value_parameter(
+    input: |theorems|::TheoremValueParamInput
+) -> |theorems|::TheoremValueParamResult {
+    |theorems|::classify_theorem_value_parameter(input)
+}
+
+public machine bind_theorem_proof_supply_argument(
+    input: |theorems|::TheoremProofSupplyInput
+) -> |theorems|::TheoremProofSupplyResult {
+    |theorems|::bind_theorem_proof_supply_argument(input)
+}
+
+public machine lower_theorem_formal_application(
+    input: |theorems|::TheoremFormalCallInput
+) -> |theorems|::TheoremFormalCallResult {
+    |theorems|::lower_theorem_formal_application(input)
+}
+
+public machine validate_indexed_integer_clauses(
+    clauses: @[|theorems|::IndexedClauseItem],
+    scalars: @[|theorems|::IndexedScalarInput],
+    math_terms: @[|theorems|::IndexedMathTermNode]
+) -> u64 {
+    |theorems|::validate_indexed_integer_clauses(clauses, scalars, math_terms)
+}
+
+public machine classify_inductive_machine_lowering(
+    input: |theorems|::InductiveLoweringInput
+) -> u8 {
+    |theorems|::classify_inductive_machine_lowering(input)
+}

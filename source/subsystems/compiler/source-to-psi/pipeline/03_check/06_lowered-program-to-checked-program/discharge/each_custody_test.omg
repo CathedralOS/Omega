@@ -495,3 +495,371 @@ public machine test_deep_field_identity_and_exhaustion()
     assert_true(repeated.resolved && |each_custody|::key_eq(repeated.key, level5.key));
     assert_true(!|each_custody|::key_with_field(@mutable paths[..], level5.key, 42u64).resolved);
 }
+
+machine driver_base_op_input(
+    operation_tag: u8,
+    operation_id: u64
+) -> |each_custody|::CoreEachOpInput {
+    |each_custody|::CoreEachOpInput {
+        operation_tag: operation_tag,
+        operation_id: operation_id,
+        has_left_operand: false,
+        left_key: |each_custody|::key_root(0u64),
+        has_right_operand: false,
+        right_key: |each_custody|::key_root(0u64),
+        has_dest: false,
+        dest_place_id: 0u64,
+        has_rest_field: false,
+        rest_field_identity: 0u64,
+        has_index_arg: false,
+        index_is_integer: false,
+        index_term: |each_custody|::term_literal(0u64),
+        has_start_arg: false,
+        start_is_integer: false,
+        start_term: |each_custody|::term_literal(0u64),
+        has_end_arg: false,
+        end_is_integer: false,
+        end_term: |each_custody|::term_literal(0u64),
+        has_mid_arg: false,
+        mid_term: |each_custody|::term_literal(0u64),
+        has_second_end_arg: false,
+        second_end_term: |each_custody|::term_literal(0u64),
+        loan_id: 0u64
+    }
+}
+
+public machine test_non_empty_drop_simultaneous_swap_and_machine_driver_twins()
+    satisfies EachCustodyTests::run
+    crashes? Trap
+{
+    mutable fields: [|each_custody|::FieldLink; 16];
+    let zero_iv: |each_custody|::SparseInterval = |each_custody|::SparseInterval {
+        start: |each_custody|::term_literal(0u64),
+        end: |each_custody|::term_literal(0u64)
+    };
+    let empty_facts: [|each_custody|::TermRelationFact; 1] = [|each_custody|::TermRelationFact { left: |each_custody|::term_literal(0u64), right: |each_custody|::term_literal(0u64), relation: |each_custody|::TERM_REL_EQUAL }];
+    let empty_non_sparse: |each_custody|::NonSparseStepInput = |each_custody|::NonSparseStepInput {
+        kind: |each_custody|::NON_SPARSE_CLOBBER_DEST,
+        operation_id: 0u64,
+        enforce_linear_drop: false,
+        has_source: false,
+        source_key: |each_custody|::key_root(0u64),
+        has_dest: false,
+        dest_key: |each_custody|::key_root(0u64),
+        dest_place_id: 0u64
+    };
+    let empty_use: |each_custody|::StorageUseRow = |each_custody|::StorageUseRow {
+        operation_id: 0u64,
+        verdict_state: |each_custody|::USE_VERDICT_OK,
+        detail_code: 0u8
+    };
+
+    // 1. Simultaneous edge-binding swap (place 1 <-> place 2) preserves BOTH domains.
+    mutable swap_domains: [|each_custody|::SparseDomainEntry; 4] = [
+        |each_custody|::empty_domain_entry(),
+        |each_custody|::empty_domain_entry(),
+        |each_custody|::empty_domain_entry(),
+        |each_custody|::empty_domain_entry()
+    ];
+    mutable swap_staged: [|each_custody|::SparseDomainEntry; 4] = [
+        |each_custody|::empty_domain_entry(),
+        |each_custody|::empty_domain_entry(),
+        |each_custody|::empty_domain_entry(),
+        |each_custody|::empty_domain_entry()
+    ];
+    mutable swap_intervals: [|each_custody|::SparseInterval; 4] = [
+        |each_custody|::SparseInterval {
+            start: |each_custody|::term_literal(0u64),
+            end: |each_custody|::term_literal(2u64)
+        },
+        |each_custody|::SparseInterval {
+            start: |each_custody|::term_literal(2u64),
+            end: |each_custody|::term_literal(5u64)
+        },
+        zero_iv,
+        zero_iv
+    ];
+    mutable swap_aliases: [|each_custody|::ReferenceAliasEntry; 4] = [
+        |each_custody|::empty_alias_entry(),
+        |each_custody|::empty_alias_entry(),
+        |each_custody|::empty_alias_entry(),
+        |each_custody|::empty_alias_entry()
+    ];
+    let d1: u64 = |each_custody|::set_domain_slice(@mutable swap_domains[..], 0u64, |each_custody|::key_root(1u64), 0u64, 1u64);
+    assert_true(d1 == 1u64);
+    let d2: u64 = |each_custody|::set_domain_slice(@mutable swap_domains[..], d1, |each_custody|::key_root(2u64), 1u64, 1u64);
+    assert_true(d2 == 2u64);
+    let swap_bindings: [|each_custody|::EdgeBindingInput; 2] = [
+        |each_custody|::EdgeBindingInput {
+            access_mode: |each_custody|::ARG_ACCESS_OWNED,
+            parameter_place_id: 1u64,
+            source_resolved: true,
+            source_key: |each_custody|::key_root(2u64)
+        },
+        |each_custody|::EdgeBindingInput {
+            access_mode: |each_custody|::ARG_ACCESS_OWNED,
+            parameter_place_id: 2u64,
+            source_resolved: true,
+            source_key: |each_custody|::key_root(1u64)
+        }
+    ];
+    let swap_counts: |each_custody|::CustodyStateCounts = |each_custody|::CustodyStateCounts {
+        domain_count: d2,
+        interval_count: 2u64,
+        alias_count: 0u64,
+        loan_count: 0u64
+    };
+    let swapped: |each_custody|::CustodyCheckOutcome = |discharge|::discharge_apply_edge_bindings_simultaneous(
+        @mutable fields[..],
+        @swap_bindings[..],
+        @mutable swap_domains[..],
+        @mutable swap_aliases[..],
+        @mutable swap_staged[..],
+        swap_counts
+    );
+    assert_true(swapped.status == |each_custody|::CUSTODY_OK);
+    let slot_p1: u64 = |each_custody|::find_domain_slot(@swap_domains[..], swapped.counts.domain_count, |each_custody|::key_root(1u64));
+    let slot_p2: u64 = |each_custody|::find_domain_slot(@swap_domains[..], swapped.counts.domain_count, |each_custody|::key_root(2u64));
+    assert_true(slot_p1 < swapped.counts.domain_count && slot_p2 < swapped.counts.domain_count);
+    assert_true(swap_domains[slot_p1].interval_offset == 1u64 && swap_domains[slot_p2].interval_offset == 0u64);
+
+    // 2. Negative twin: dropping non-empty SparseEach at machine exit fails closed.
+    mutable no_loans: [|each_custody|::ActiveLoanEntry; 2] = [
+        |each_custody|::empty_loan_entry(),
+        |each_custody|::empty_loan_entry()
+    ];
+    let exit_non_empty: u8 = |discharge|::discharge_check_all_domains_retired_on_exit(
+        @fields[..],
+        @swap_domains[..],
+        swapped.counts.domain_count,
+        @swap_intervals[..],
+        @no_loans[..],
+        0u64,
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(exit_non_empty == |each_custody|::CUSTODY_REFUSE_NON_EMPTY_DROP);
+
+    // 3. Negative twin: overwriting a non-empty domain under `enforce_linear_drop` refuses.
+    let clobber_non_empty: |each_custody|::NonSparseStepInput = |each_custody|::NonSparseStepInput {
+        kind: |each_custody|::NON_SPARSE_CLOBBER_DEST,
+        operation_id: 40u64,
+        enforce_linear_drop: true,
+        has_source: false,
+        source_key: |each_custody|::key_root(0u64),
+        has_dest: true,
+        dest_key: |each_custody|::key_root(1u64),
+        dest_place_id: 1u64
+    };
+    let overwrite_res: |each_custody|::CustodyCheckOutcome = |each_custody|::step_non_sparse_operation(
+        @mutable fields[..],
+        clobber_non_empty,
+        @mutable swap_domains[..],
+        @swap_intervals[..],
+        @mutable swap_aliases[..],
+        @no_loans[..],
+        swapped.counts,
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(overwrite_res.status == |each_custody|::CUSTODY_REFUSE_NON_EMPTY_DROP);
+
+    // 4. Positive twin: full machine driver (from_range [0,5) -> split 2 -> from_one 2 -> merge -> into_range [0,5) -> exit).
+    mutable op_range: |each_custody|::CoreEachOpInput = driver_base_op_input(|each_custody|::CORE_EACH_SPARSE_FROM_RANGE, 101u64);
+    op_range.has_dest = true;
+    op_range.dest_place_id = 10u64;
+    op_range.has_start_arg = true;
+    op_range.start_is_integer = true;
+    op_range.start_term = |each_custody|::term_literal(0u64);
+    op_range.has_end_arg = true;
+    op_range.end_is_integer = true;
+    op_range.end_term = |each_custody|::term_literal(5u64);
+
+    mutable op_split: |each_custody|::CoreEachOpInput = driver_base_op_input(|each_custody|::CORE_EACH_SPARSE_SPLIT_ONE, 102u64);
+    op_split.has_left_operand = true;
+    op_split.left_key = |each_custody|::key_root(10u64);
+    op_split.has_index_arg = true;
+    op_split.index_is_integer = true;
+    op_split.index_term = |each_custody|::term_literal(2u64);
+    op_split.has_dest = true;
+    op_split.dest_place_id = 11u64;
+    op_split.has_rest_field = true;
+    op_split.rest_field_identity = 7u64;
+
+    mutable op_one: |each_custody|::CoreEachOpInput = driver_base_op_input(|each_custody|::CORE_EACH_SPARSE_FROM_ONE, 103u64);
+    op_one.has_dest = true;
+    op_one.dest_place_id = 12u64;
+    op_one.has_index_arg = true;
+    op_one.index_is_integer = true;
+    op_one.index_term = |each_custody|::term_literal(2u64);
+
+    let rest_key_res: |each_custody|::SparseKeyResolution = |each_custody|::key_with_field(@mutable fields[..], |each_custody|::key_root(11u64), 7u64);
+    assert_true(rest_key_res.resolved);
+
+    mutable op_merge: |each_custody|::CoreEachOpInput = driver_base_op_input(|each_custody|::CORE_EACH_SPARSE_MERGE, 104u64);
+    op_merge.has_left_operand = true;
+    op_merge.left_key = rest_key_res.key;
+    op_merge.has_right_operand = true;
+    op_merge.right_key = |each_custody|::key_root(12u64);
+    op_merge.has_dest = true;
+    op_merge.dest_place_id = 13u64;
+
+    mutable op_into: |each_custody|::CoreEachOpInput = driver_base_op_input(|each_custody|::CORE_EACH_SPARSE_INTO_RANGE, 105u64);
+    op_into.has_left_operand = true;
+    op_into.left_key = |each_custody|::key_root(13u64);
+    op_into.has_start_arg = true;
+    op_into.start_is_integer = true;
+    op_into.start_term = |each_custody|::term_literal(0u64);
+    op_into.has_end_arg = true;
+    op_into.end_is_integer = true;
+    op_into.end_term = |each_custody|::term_literal(5u64);
+
+    let pos_steps: [|each_custody|::MachineCustodyStep; 6] = [
+        |each_custody|::MachineCustodyStep {
+            step_kind: |each_custody|::CUSTODY_STEP_CORE_EACH,
+            operation_id: 101u64,
+            core_op: op_range,
+            non_sparse: empty_non_sparse,
+            loan_id: 0u64,
+            drop_key: |each_custody|::key_root(0u64)
+        },
+        |each_custody|::MachineCustodyStep {
+            step_kind: |each_custody|::CUSTODY_STEP_CORE_EACH,
+            operation_id: 102u64,
+            core_op: op_split,
+            non_sparse: empty_non_sparse,
+            loan_id: 0u64,
+            drop_key: |each_custody|::key_root(0u64)
+        },
+        |each_custody|::MachineCustodyStep {
+            step_kind: |each_custody|::CUSTODY_STEP_CORE_EACH,
+            operation_id: 103u64,
+            core_op: op_one,
+            non_sparse: empty_non_sparse,
+            loan_id: 0u64,
+            drop_key: |each_custody|::key_root(0u64)
+        },
+        |each_custody|::MachineCustodyStep {
+            step_kind: |each_custody|::CUSTODY_STEP_CORE_EACH,
+            operation_id: 104u64,
+            core_op: op_merge,
+            non_sparse: empty_non_sparse,
+            loan_id: 0u64,
+            drop_key: |each_custody|::key_root(0u64)
+        },
+        |each_custody|::MachineCustodyStep {
+            step_kind: |each_custody|::CUSTODY_STEP_CORE_EACH,
+            operation_id: 105u64,
+            core_op: op_into,
+            non_sparse: empty_non_sparse,
+            loan_id: 0u64,
+            drop_key: |each_custody|::key_root(0u64)
+        },
+        |each_custody|::MachineCustodyStep {
+            step_kind: |each_custody|::CUSTODY_STEP_MACHINE_EXIT,
+            operation_id: 106u64,
+            core_op: driver_base_op_input(0u8, 106u64),
+            non_sparse: empty_non_sparse,
+            loan_id: 0u64,
+            drop_key: |each_custody|::key_root(0u64)
+        }
+    ];
+    mutable drv_domains: [|each_custody|::SparseDomainEntry; 8] = [
+        |each_custody|::empty_domain_entry(),
+        |each_custody|::empty_domain_entry(),
+        |each_custody|::empty_domain_entry(),
+        |each_custody|::empty_domain_entry(),
+        |each_custody|::empty_domain_entry(),
+        |each_custody|::empty_domain_entry(),
+        |each_custody|::empty_domain_entry(),
+        |each_custody|::empty_domain_entry()
+    ];
+    mutable drv_intervals: [|each_custody|::SparseInterval; 16] = [
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv
+    ];
+    mutable drv_aliases: [|each_custody|::ReferenceAliasEntry; 4] = [
+        |each_custody|::empty_alias_entry(),
+        |each_custody|::empty_alias_entry(),
+        |each_custody|::empty_alias_entry(),
+        |each_custody|::empty_alias_entry()
+    ];
+    mutable drv_loans: [|each_custody|::ActiveLoanEntry; 4] = [
+        |each_custody|::empty_loan_entry(),
+        |each_custody|::empty_loan_entry(),
+        |each_custody|::empty_loan_entry(),
+        |each_custody|::empty_loan_entry()
+    ];
+    mutable drv_scratch: [|each_custody|::SparseInterval; 8] = [
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv,
+        zero_iv
+    ];
+    mutable drv_uses: [|each_custody|::StorageUseRow; 4] = [empty_use, empty_use, empty_use, empty_use];
+    let pos_res: |each_custody|::MachineCustodyResult = |discharge|::discharge_check_machine_each_custody(
+        @mutable fields[..],
+        @pos_steps[..],
+        @mutable drv_domains[..],
+        @mutable drv_intervals[..],
+        @mutable drv_aliases[..],
+        @mutable drv_loans[..],
+        @mutable drv_scratch[..],
+        @mutable drv_uses[..],
+        0u64,
+        |each_custody|::empty_counts(),
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(pos_res.status == |each_custody|::CUSTODY_OK && pos_res.use_count == 0u64);
+
+    // 5. Negative twin: machine driver creating [0,5) and exiting without retiring fails closed.
+    let neg_steps: [|each_custody|::MachineCustodyStep; 2] = [
+        |each_custody|::MachineCustodyStep {
+            step_kind: |each_custody|::CUSTODY_STEP_CORE_EACH,
+            operation_id: 201u64,
+            core_op: op_range,
+            non_sparse: empty_non_sparse,
+            loan_id: 0u64,
+            drop_key: |each_custody|::key_root(0u64)
+        },
+        |each_custody|::MachineCustodyStep {
+            step_kind: |each_custody|::CUSTODY_STEP_MACHINE_EXIT,
+            operation_id: 202u64,
+            core_op: driver_base_op_input(0u8, 202u64),
+            non_sparse: empty_non_sparse,
+            loan_id: 0u64,
+            drop_key: |each_custody|::key_root(0u64)
+        }
+    ];
+    let neg_res: |each_custody|::MachineCustodyResult = |discharge|::discharge_check_machine_each_custody(
+        @mutable fields[..],
+        @neg_steps[..],
+        @mutable drv_domains[..],
+        @mutable drv_intervals[..],
+        @mutable drv_aliases[..],
+        @mutable drv_loans[..],
+        @mutable drv_scratch[..],
+        @mutable drv_uses[..],
+        0u64,
+        |each_custody|::empty_counts(),
+        @empty_facts[0u64..0u64]
+    );
+    assert_true(neg_res.status == |each_custody|::CUSTODY_REFUSE_NON_EMPTY_DROP && neg_res.use_count == 1u64);
+    assert_true(drv_uses[0u64].operation_id == 202u64 && drv_uses[0u64].detail_code == |each_custody|::CUSTODY_REFUSE_NON_EMPTY_DROP);
+}

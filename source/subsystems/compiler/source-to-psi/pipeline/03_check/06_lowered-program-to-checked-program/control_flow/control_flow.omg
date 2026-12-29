@@ -173,3 +173,82 @@ public machine cf_verify_sync_retry_cycle(
 ) -> u8 {
     |sync_term|::verify_sync_retry_cycle(cycle, blocks, edges, scratch_in_deg, scratch_queue)
 }
+
+public machine cf_is_authentic_core_sync_identity(
+    identity_bytes: @[u8],
+    expected_owner_bytes: @[u8]
+) -> bool8 {
+    |sync_term|::is_authentic_core_sync_identity(identity_bytes, expected_owner_bytes)
+}
+
+public machine cf_compute_canonical_place_roots(
+    max_place_id: u64,
+    alias_edges: @[|sync_term|::SyncPlaceAliasEdge],
+    roots_out: @mutable [u64]
+) -> u8 {
+    |sync_term|::compute_canonical_place_roots(max_place_id, alias_edges, roots_out)
+}
+
+public machine cf_compute_atomic_observed_words(
+    max_value_id: u64,
+    atomic_loads: @[|sync_term|::SyncAtomicObserveRow],
+    scalar_arg_edges: @[|sync_term|::SyncScalarArgEdge],
+    place_roots: @[u64],
+    observed_out: @mutable [u64]
+) -> u8 {
+    |sync_term|::compute_atomic_observed_words(max_value_id, atomic_loads, scalar_arg_edges, place_roots, observed_out)
+}
+
+public machine cf_verify_sync_retry_cycles_full(
+    identity_bytes: @[u8],
+    expected_owner_bytes: @[u8],
+    termination_kind: u8,
+    entry_block_id: u64,
+    cycles: @[|sync_term|::SyncRetryCycleSpec],
+    cycle_blocks: @[u64],
+    cycle_edges: @[|sync_term|::SyncRetryCycleEdge],
+    structural_param_places: @[u64],
+    park_ops: @[|sync_term|::SyncParkedWaitOp],
+    park_helpers: @[|sync_term|::SyncParkHelperSummary],
+    case_edges: @[|sync_term|::SyncStructuralCaseEdge],
+    direct_cas_ops: @[|sync_term|::SyncDirectCasOp],
+    case_producers: @[|sync_term|::SyncCaseProducerRow],
+    pred_diamond_rows: @[|sync_term|::SyncPredCasDiamondRow],
+    place_roots: @[u64],
+    observed_words: @[u64],
+    cf_sources: @mutable [u64],
+    cf_targets: @mutable [u64],
+    csr_offsets: @mutable [u64],
+    csr_cursor: @mutable [u64],
+    csr_targets: @mutable [u64],
+    color: @mutable [u8],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u64]
+) -> |sync_term|::SyncVerifyOutcome {
+    |sync_term|::verify_sync_retry_cycles_full(
+        identity_bytes,
+        expected_owner_bytes,
+        termination_kind,
+        entry_block_id,
+        cycles,
+        cycle_blocks,
+        cycle_edges,
+        structural_param_places,
+        park_ops,
+        park_helpers,
+        case_edges,
+        direct_cas_ops,
+        case_producers,
+        pred_diamond_rows,
+        place_roots,
+        observed_words,
+        cf_sources,
+        cf_targets,
+        csr_offsets,
+        csr_cursor,
+        csr_targets,
+        color,
+        stack_node,
+        stack_edge
+    )
+}

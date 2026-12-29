@@ -13,6 +13,8 @@
 use citations.omg;
 use judgment.omg;
 use arena.omg;
+use proving.omg;
+use theorems.omg;
 
 public machine schedule_citations(
     citation_rows: @[|citations|::CitationSpec],
@@ -57,7 +59,8 @@ public machine direct_law_citation_target_allowed(
     target_is_public: bool8,
     has_existing_law_statement: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |citations|::direct_law_citation_target_allowed(is_boundary, void_or_discarded, same_carrier, target_is_public, has_existing_law_statement)
 }
 
@@ -67,7 +70,8 @@ public machine law_entry_citable_in_direct_call(
     operand_count: u64,
     is_internal_helper: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |citations|::law_entry_citable_in_direct_call(same_machine, formal_count, operand_count, is_internal_helper)
 }
 
@@ -76,6 +80,101 @@ public machine law_entry_matches_existing_statement(
     clause_index: u64,
     is_internal_helper: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |citations|::law_entry_matches_existing_statement(same_machine, clause_index, is_internal_helper)
+}
+
+public data ModuleLawsAndTheoremsResult [copy] {
+    ok: bool8;
+    law_result: |proving|::JudgeSignatureResult;
+    theorem_subject_status: u8;
+    citation_status: u8;
+    evidence_field_status: u8;
+    inductive_status: u8;
+}
+
+public machine judge_signature_laws(
+    signature_check: |proving|::SignatureCheckInput,
+    entries: @[|judgment|::SignatureEntrySpec],
+    declarations: @[|judgment|::DeclarationSpec],
+    law_outcomes: @[|judgment|::LawOutcomeInput],
+    case_sites: @[|judgment|::LawCaseSite],
+    carriers_out: @mutable [|judgment|::DataCarrierPrefix],
+    theorems_out: @mutable [u64],
+    unproved_out: @mutable [|judgment|::UnprovedLawRecord]
+) -> |proving|::JudgeSignatureResult {
+    |proving|::judge_signature_laws(signature_check, entries, declarations, law_outcomes, case_sites, carriers_out, theorems_out, unproved_out)
+}
+
+public machine validate_theorem_application_subjects(
+    subjects: @[|theorems|::TheoremSubjectCheckRow],
+    places: @[|theorems|::StructuralPlaceInfo],
+    values: @[|theorems|::ScalarValueInfo]
+) -> u8 {
+    |theorems|::validate_theorem_application_subjects(subjects, places, values)
+}
+
+public machine finalize_theorem_citations_two_pass(
+    citations: @[|theorems|::TheoremCitationRow],
+    finalized_actuals_out: @mutable [u64]
+) -> |theorems|::CitationFinalizeResult {
+    |theorems|::finalize_theorem_citations_two_pass(citations, finalized_actuals_out)
+}
+
+public machine check_evidence_field_citations(
+    citations: @[|theorems|::EvidenceFieldCitationRow]
+) -> u8 {
+    |theorems|::check_evidence_field_citations(citations)
+}
+
+public machine check_inductive_machine_contracts(
+    machines: @[|theorems|::InductiveMachineSpec],
+    calls: @[|theorems|::InductiveCallSite]
+) -> |theorems|::InductiveCheckResult {
+    |theorems|::check_inductive_machine_contracts(machines, calls)
+}
+
+public machine judge_module_laws_and_theorems(
+    signature_check: |proving|::SignatureCheckInput,
+    entries: @[|judgment|::SignatureEntrySpec],
+    declarations: @[|judgment|::DeclarationSpec],
+    law_outcomes: @[|judgment|::LawOutcomeInput],
+    case_sites: @[|judgment|::LawCaseSite],
+    carriers_out: @mutable [|judgment|::DataCarrierPrefix],
+    theorems_out: @mutable [u64],
+    unproved_out: @mutable [|judgment|::UnprovedLawRecord],
+    subjects: @[|theorems|::TheoremSubjectCheckRow],
+    places: @[|theorems|::StructuralPlaceInfo],
+    values: @[|theorems|::ScalarValueInfo],
+    citations: @[|theorems|::TheoremCitationRow],
+    finalized_actuals_out: @mutable [u64],
+    evidence_fields: @[|theorems|::EvidenceFieldCitationRow],
+    inductive_machines: @[|theorems|::InductiveMachineSpec],
+    inductive_calls: @[|theorems|::InductiveCallSite]
+) -> ModuleLawsAndTheoremsResult {
+    let law_res: |proving|::JudgeSignatureResult = judge_signature_laws(
+        signature_check,
+        entries,
+        declarations,
+        law_outcomes,
+        case_sites,
+        carriers_out,
+        theorems_out,
+        unproved_out
+    );
+    let subj_rc: u8 = validate_theorem_application_subjects(subjects, places, values);
+    let cit_res: |theorems|::CitationFinalizeResult = finalize_theorem_citations_two_pass(citations, finalized_actuals_out);
+    let ev_rc: u8 = check_evidence_field_citations(evidence_fields);
+    let ind_res: |theorems|::InductiveCheckResult = check_inductive_machine_contracts(inductive_machines, inductive_calls);
+    let all_ok: bool8 = law_res.ok && subj_rc == |theorems|::THM_CHECK_OK && cit_res.status == |theorems|::THM_CHECK_OK && ev_rc == |theorems|::THM_CHECK_OK
+        && ind_res.status == |theorems|::THM_CHECK_OK;
+    ModuleLawsAndTheoremsResult {
+        ok: all_ok,
+        law_result: law_res,
+        theorem_subject_status: subj_rc,
+        citation_status: cit_res.status,
+        evidence_field_status: ev_rc,
+        inductive_status: ind_res.status
+    }
 }
