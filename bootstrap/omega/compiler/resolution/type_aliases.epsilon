@@ -43,7 +43,8 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
         }
     }
     machine profile(index: i32, row: OmegaTypeAliasSyntax) {
-        transition (row.static_parameter_count == 0) && (row.asserts_multiplicity == 0) {
+        transition (row.asserts_multiplicity == 0) &&
+            ((row.static_parameter_count == 0) || (self.alias_lifetimes_only(row) == 1)) {
             true -> target(index, row, self.parser.type_references[row.target])
             _ -> storage_family(index, row, self.layout_family(source, index))
         }
@@ -59,6 +60,24 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
         transition true { true -> header(index + 1) }
     }
     machine target(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax) {
+        transition row.static_parameter_count > 0 {
+            true -> lifetime_target(index, row, ref)
+            _ -> plain_target(index, row, ref)
+        }
+    }
+    machine lifetime_target(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::NamedWithLifetimes -> lifetime_target_arity(index, row, ref)
+            _ -> unsupported(row.start)
+        }
+    }
+    machine lifetime_target_arity(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax) {
+        transition ref.payload3 == row.static_parameter_count {
+            true -> named(index, row, ref, 0)
+            _ -> unsupported(row.start)
+        }
+    }
+    machine plain_target(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax) {
         transition ref.kind {
             OmegaTypeReferenceKind::Named -> named(index, row, ref, 0)
             OmegaTypeReferenceKind::Applied -> application(index, row, self.record_application(source, ref, row.is_public))
@@ -223,18 +242,21 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
     }
     machine visible(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax, policy: i32, kind: OmegaDeclarationKind, selected: i32) {
         transition (row.is_public == 0) || (self.declaration_public(kind, selected) == 1) {
-            true -> selected_target(index, policy, kind, selected)
+            true -> selected_target(index, row, policy, kind, selected)
             _ -> rejected(ref.payload0)
         }
     }
-    machine selected_target(index: i32, policy: i32, kind: OmegaDeclarationKind, selected: i32) {
+    machine selected_target(index: i32, row: OmegaTypeAliasSyntax, policy: i32, kind: OmegaDeclarationKind, selected: i32) {
         transition kind {
-            OmegaDeclarationKind::Data -> nominal(index, policy, selected)
+            OmegaDeclarationKind::Data -> nominal(index, row, policy, selected)
             _ -> link(index, policy, selected)
         }
     }
-    machine nominal(index: i32, policy: i32, selected: i32) {
-        transition (policy == 0) && (self.parser.data_items[selected].static_parameter_count == 0) {
+    machine nominal(index: i32, row: OmegaTypeAliasSyntax, policy: i32, selected: i32) {
+        transition (policy == 0) &&
+            (((row.static_parameter_count == 0) && (self.parser.data_items[selected].static_parameter_count == 0)) ||
+             ((row.static_parameter_count > 0) && (self.data_is_lifetime_only(selected) == 1) &&
+              (self.data_lifetime_count(selected) == row.static_parameter_count))) {
             true -> bound(index, 1000000 + selected)
             _ -> unsupported(self.declaration_name(OmegaDeclarationKind::Alias, index).start)
         }
@@ -963,6 +985,25 @@ machine OmegaScalarCompiler::stored_field_type(@mutable self, source: @[u8], ind
         let owner: i32 = self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Data);
         transition (owner >= 0) && (self.demand.types[owner] == 1) && (self.parser.data_items[owner].static_parameter_count == 0) {
             true -> self.intern_record_application(owner, 0, selected)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::alias_lifetimes_only(@mutable self, row: OmegaTypeAliasSyntax) -> i32 {
+    transition row.static_parameter_count > 0 {
+        true -> step(0)
+        _ -> 0
+    }
+    machine step(offset: i32) {
+        transition offset < row.static_parameter_count {
+            true -> param(offset, self.parser.static_parameters[row.first_static_parameter + offset].kind)
+            _ -> 1
+        }
+    }
+    machine param(offset: i32, kind: OmegaStaticParameterKind) {
+        transition kind {
+            OmegaStaticParameterKind::Lifetime -> step(offset + 1)
             _ -> 0
         }
     }

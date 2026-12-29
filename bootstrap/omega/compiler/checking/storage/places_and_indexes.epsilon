@@ -312,8 +312,21 @@ machine OmegaScalarCompiler::check_place_syntax(
     machine record(row: OmegaExpressionSyntax, offset: i32, kind: i32) {
         transition (kind >= 1000000) && (kind < 1016384) {
             true -> member(row, offset, kind - 1000000, self.parser.members[row.payload0 + offset])
+            _ -> slice_field_member(row, offset, kind)
+        }
+    }
+    machine slice_field_member(row: OmegaExpressionSyntax, offset: i32, kind: i32) {
+        let name: OmegaRelativeSpan = self.parser.members[row.payload0 + offset];
+        transition (omega_slice_element(kind) > 0) && (offset + 1 == row.payload1) &&
+            (self.span_equals(source, name.start, name.end, "length") == 1) {
+            true -> slice_field_length()
             _ -> unsupported()
         }
+    }
+    machine slice_field_length() {
+        self.place_offsets[expression] = self.place_offsets[expression] + 8;
+        self.place_writable[expression] = 0;
+        transition true { true -> retain(64) }
     }
     machine member(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan) {
         let field: i32 = self.resolve_field(source, declaration, name.start, name.end);
