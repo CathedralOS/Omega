@@ -7,7 +7,7 @@
 
 use {omega}/language/core/numeric/integer.omg;
 
-const MAX_BLOCKS: u64 = 64u64;
+const BITMASK_WORD_BLOCKS: u64 = 64u64;
 
 public machine bit_u64(
     index: u64
@@ -30,7 +30,7 @@ public machine reach_from(
     count: u64,
     start_mask: u64
 ) -> u64
-    requires count <= MAX_BLOCKS && count <= adj_masks.length
+    requires count <= BITMASK_WORD_BLOCKS && count <= adj_masks.length
 {
     let valid_mask: u64 = match count == 64u64 {
         true -> 18446744073709551615u64,
@@ -46,7 +46,7 @@ public machine reach_from(
         frontier: u64,
         remaining: u64
     ) -> u64
-        requires count <= MAX_BLOCKS && count <= adj_masks.length && remaining <= count
+        requires count <= BITMASK_WORD_BLOCKS && count <= adj_masks.length && remaining <= count
         terminates by remaining
     {
         let outcome: u64 = match remaining > 0u64 {
@@ -80,7 +80,7 @@ public machine validate_control_graph(
     succ_masks: @[u64],
     count: u64
 ) -> u32
-    requires count <= MAX_BLOCKS && count <= sorted_block_ids.length && count <= succ_masks.length
+    requires count <= BITMASK_WORD_BLOCKS && count <= sorted_block_ids.length && count <= succ_masks.length
 {
     let duplicate: bool8 = match count < 2u64 {
         true -> false,
@@ -178,7 +178,7 @@ public machine validate_control_graph(
         count: u64,
         index: u64
     ) -> bool8
-        requires count <= MAX_BLOCKS && count <= succ_masks.length && index <= count
+        requires count <= BITMASK_WORD_BLOCKS && count <= succ_masks.length && index <= count
         terminates by count - index
     {
         let outcome: bool8 = match index < count {

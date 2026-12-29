@@ -63,20 +63,20 @@ public const EMIT_OK: u32 = |stage04_emit|::EMIT_OK;
 public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL;
 public const EMIT_REFUSAL_NATIVE_PCC: u32 = 411u32;
 
-const MAX_ADMITTED_SLICE_LEN: u64 = 4294967295u64;
+const ADMITTED_SLICE_U32_LIMIT: u64 = 4294967295u64;
 
 machine max_admitted_cap(
     minimum: u64,
     needed: u64
 ) -> u64
-    ensures result <= MAX_ADMITTED_SLICE_LEN
+    ensures result <= ADMITTED_SLICE_U32_LIMIT
 {
     let raw: u64 = match needed > minimum {
         true -> needed,
         false -> minimum
     };
-    transition raw > MAX_ADMITTED_SLICE_LEN {
-        true -> MAX_ADMITTED_SLICE_LEN,
+    transition raw > ADMITTED_SLICE_U32_LIMIT {
+        true -> ADMITTED_SLICE_U32_LIMIT,
         false -> raw
     }
 }
@@ -741,7 +741,7 @@ machine run_canonical_native_pipeline_with_checked_psi(
         };
         let stack_target: bool8 = |target_profile_mod|::profile_is_wasm(selected_profile);
         let outcome: CanonicalNativeResult = match {
-            admitted_functions.length > MAX_ADMITTED_SLICE_LEN || admitted_blocks.length > MAX_ADMITTED_SLICE_LEN || admitted_operations.length > MAX_ADMITTED_SLICE_LEN || admitted_bindings.length > MAX_ADMITTED_SLICE_LEN || admitted_arguments.length > MAX_ADMITTED_SLICE_LEN || admitted_evidence_index.length > MAX_ADMITTED_SLICE_LEN || admitted_evidence_rows.length > MAX_ADMITTED_SLICE_LEN || input.function_count > admitted_functions.length || input.block_count > admitted_blocks.length || input.operation_count > admitted_operations.length || input.bindings.count > admitted_bindings.length || input.arguments.count > admitted_arguments.length || input.operation_count > admitted_evidence_index.length || input.evidence_count > admitted_evidence_rows.length ->
+            admitted_functions.length > ADMITTED_SLICE_U32_LIMIT || admitted_blocks.length > ADMITTED_SLICE_U32_LIMIT || admitted_operations.length > ADMITTED_SLICE_U32_LIMIT || admitted_bindings.length > ADMITTED_SLICE_U32_LIMIT || admitted_arguments.length > ADMITTED_SLICE_U32_LIMIT || admitted_evidence_index.length > ADMITTED_SLICE_U32_LIMIT || admitted_evidence_rows.length > ADMITTED_SLICE_U32_LIMIT || input.function_count > admitted_functions.length || input.block_count > admitted_blocks.length || input.operation_count > admitted_operations.length || input.bindings.count > admitted_bindings.length || input.arguments.count > admitted_arguments.length || input.operation_count > admitted_evidence_index.length || input.evidence_count > admitted_evidence_rows.length ->
                 CanonicalNativeResult {
                     failed_stage: STAGE_ADMIT,
                     status_code: |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
@@ -863,7 +863,7 @@ machine run_non_riscv64_pipeline_alpha_or_err(
     let published: |publication|::PublishedEntry = |pcc_gate|::published_entry_from_input(input);
     let stack_target: bool8 = |target_profile_mod|::profile_is_wasm(selected_profile);
     let outcome: CanonicalNativeResult = match {
-        admitted_functions.length > MAX_ADMITTED_SLICE_LEN || admitted_blocks.length > MAX_ADMITTED_SLICE_LEN || admitted_operations.length > MAX_ADMITTED_SLICE_LEN || admitted_bindings.length > MAX_ADMITTED_SLICE_LEN || admitted_arguments.length > MAX_ADMITTED_SLICE_LEN || admitted_evidence_index.length > MAX_ADMITTED_SLICE_LEN || admitted_evidence_rows.length > MAX_ADMITTED_SLICE_LEN || input.function_count > admitted_functions.length || input.block_count > admitted_blocks.length || input.operation_count > admitted_operations.length || input.bindings.count > admitted_bindings.length || input.arguments.count > admitted_arguments.length || input.operation_count > admitted_evidence_index.length || input.evidence_count > admitted_evidence_rows.length ->
+        admitted_functions.length > ADMITTED_SLICE_U32_LIMIT || admitted_blocks.length > ADMITTED_SLICE_U32_LIMIT || admitted_operations.length > ADMITTED_SLICE_U32_LIMIT || admitted_bindings.length > ADMITTED_SLICE_U32_LIMIT || admitted_arguments.length > ADMITTED_SLICE_U32_LIMIT || admitted_evidence_index.length > ADMITTED_SLICE_U32_LIMIT || admitted_evidence_rows.length > ADMITTED_SLICE_U32_LIMIT || input.function_count > admitted_functions.length || input.block_count > admitted_blocks.length || input.operation_count > admitted_operations.length || input.bindings.count > admitted_bindings.length || input.arguments.count > admitted_arguments.length || input.operation_count > admitted_evidence_index.length || input.evidence_count > admitted_evidence_rows.length ->
             CanonicalNativeResult {
                 failed_stage: STAGE_ADMIT,
                 status_code: |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
@@ -3088,13 +3088,13 @@ machine run_hosted_stream_encode_phase(
     workspace: @mutable CanonicalNativeWorkspace,
     image_output: @mutable [u8]
 ) -> StreamPhaseOutcome
-    requires ad_fns.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_args.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
+    requires ad_fns.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_blks.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_ops.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_bindings.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_args.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_ev_idx.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_ev_rows.length <= ADMITTED_SLICE_U32_LIMIT
     reaches |virtual_memory|::OsPageMemory
 {
     let fn_count: u64 = input.function_count;
@@ -3223,13 +3223,13 @@ machine run_hosted_stream_encode_phase(
     ) -> StreamPhaseOutcome
         requires input.function_count <= sorted_ids.length
             && input.function_count <= sorted_indices.length
-            && ad_fns.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_args.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_fns.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_blks.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_ops.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_bindings.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_args.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_ev_idx.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_ev_rows.length <= ADMITTED_SLICE_U32_LIMIT
         reaches |virtual_memory|::OsPageMemory
     {
         let abi: u8 = abi_for_profile(selected_profile);
@@ -3297,13 +3297,13 @@ machine run_hosted_stream_encode_phase(
     ) -> StreamPhaseOutcome
         requires input.function_count <= sorted_ids.length
             && input.function_count <= sorted_indices.length
-            && ad_fns.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_args.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
+            && ad_fns.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_blks.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_ops.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_bindings.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_args.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_ev_idx.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_ev_rows.length <= ADMITTED_SLICE_U32_LIMIT
         reaches |virtual_memory|::OsPageMemory
     {
         let s_si_fn: @mutable [|selected_ir|::SelectedFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedFunctionEntry>(@mutable slabs.si_bufs.slab.tree.lo.lo.a);
@@ -3619,13 +3619,13 @@ machine run_hosted_streamed_pipeline(
     pcc_text_out: @mutable [u8],
     pcc_witness_out: @mutable [u8]
 ) -> CanonicalNativeResult
-    requires ad_fns.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_args.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
+    requires ad_fns.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_blks.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_ops.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_bindings.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_args.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_ev_idx.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_ev_rows.length <= ADMITTED_SLICE_U32_LIMIT
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: CanonicalNativeResult = match alloc_emit_link_bufs(input.function_count) {
@@ -3716,13 +3716,13 @@ machine run_alpha_canonical_pipeline(
     workspace: @mutable CanonicalNativeWorkspace,
     image_output: @mutable [u8]
 ) -> CanonicalNativeResult
-    requires ad_fns.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_args.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
-        && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
+    requires ad_fns.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_blks.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_ops.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_bindings.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_args.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_ev_idx.length <= ADMITTED_SLICE_U32_LIMIT
+        && ad_ev_rows.length <= ADMITTED_SLICE_U32_LIMIT
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: CanonicalNativeResult = match alloc_alpha_slabs() {
@@ -3773,13 +3773,13 @@ machine run_alpha_canonical_pipeline(
         workspace: @mutable CanonicalNativeWorkspace,
         image_output: @mutable [u8]
     ) -> CanonicalNativeResult
-        requires ad_fns.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_blks.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_ops.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_bindings.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_args.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_ev_idx.length <= MAX_ADMITTED_SLICE_LEN
-            && ad_ev_rows.length <= MAX_ADMITTED_SLICE_LEN
+        requires ad_fns.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_blks.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_ops.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_bindings.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_args.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_ev_idx.length <= ADMITTED_SLICE_U32_LIMIT
+            && ad_ev_rows.length <= ADMITTED_SLICE_U32_LIMIT
         reaches |virtual_memory|::OsPageMemory
     {
         let bt_fn: @mutable [|abstract_ir|::AbstractFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractFunctionEntry>(@mutable slabs.bt_bufs.slab.tree.lo.lo.a);
@@ -4069,7 +4069,6 @@ public machine bind_zeroed_record(
     count: u64
 ) -> bool8
     requires zext.length == |zeroed_record_fields|::LOCAL_ZERO_EXT_CAPACITY
-        && fields_buf.length == |zeroed_record_fields|::MAX_RECORD_FIELDS
         && homes_buf.length == |zeroed_record_fields|::LOCAL_HOMES_CAPACITY
         && arrays_buf.length == |zeroed_record_fields|::LOCAL_HOMES_CAPACITY
 {

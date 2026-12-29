@@ -3,9 +3,6 @@
 // has one direct slot. Zero remains the absent value.
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as body;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
-use {native_abstract_operations}/abstract_operation_program.omg;
-
-public const MAX_VALUE_TYPE_ROWS: u64 = |abstract_operation_program|::MAX_ABSTRACT_VREGS;
 
 public machine get(
     types: @[|body|::ScalarType],

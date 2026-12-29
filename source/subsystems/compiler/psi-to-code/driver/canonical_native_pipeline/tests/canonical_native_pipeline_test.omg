@@ -2074,7 +2074,7 @@ public machine test_canonical_native_pipeline_entrypoints(
     // 5. zeroed_record_fields: valid binding passes; zero register fails closed.
     mutable locals: |zeroed_record_fields|::LocalFields;
     mutable zext: [u8; |zeroed_record_fields|::LOCAL_ZERO_EXT_CAPACITY];
-    mutable fields_buffer: [|zeroed_record_fields|::FieldBytes; |zeroed_record_fields|::MAX_RECORD_FIELDS];
+    mutable fields_buffer: [|zeroed_record_fields|::FieldBytes; |zeroed_record_fields|::LOCAL_RECORD_FIELDS_CAPACITY];
     mutable homes_buffer: [|zeroed_record_fields|::RecordHome; |zeroed_record_fields|::LOCAL_HOMES_CAPACITY];
     mutable arrays_buffer: [|zeroed_record_fields|::ArrayHome; |zeroed_record_fields|::LOCAL_HOMES_CAPACITY];
     locals.layout.first[0u64] = 0u16;

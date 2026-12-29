@@ -1164,7 +1164,7 @@ public machine test_field_runtime_index_record_array_write_and_read(
     locals.layout.fields[10u64] = u64_type;
 
     mutable zext: [u8; |record_fields|::LOCAL_ZERO_EXT_CAPACITY];
-    mutable fields_buffer: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
+    mutable fields_buffer: [|record_fields|::FieldBytes; |record_fields|::LOCAL_RECORD_FIELDS_CAPACITY];
     mutable homes_buffer: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
     mutable arrays_buffer: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
     mutable empty_records: |record_inputs|::Table;
@@ -1657,7 +1657,7 @@ public machine test_move_fields_preserves_moved_record_field_bytes_twins(
     locals.layout.fields[3u64] = u64_type;
 
     mutable zext: [u8; |record_fields|::LOCAL_ZERO_EXT_CAPACITY];
-    mutable fields_buffer: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
+    mutable fields_buffer: [|record_fields|::FieldBytes; |record_fields|::LOCAL_RECORD_FIELDS_CAPACITY];
     mutable homes_buffer: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
     mutable arrays_buffer: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
     mutable empty_records: |record_inputs|::Table;
@@ -1740,7 +1740,7 @@ public machine test_zeroed_record_fields_float_twins(
     locals.layout.fields[1u64] = f64_type;
 
     mutable zext: [u8; |record_fields|::LOCAL_ZERO_EXT_CAPACITY];
-    mutable fields_buffer: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
+    mutable fields_buffer: [|record_fields|::FieldBytes; |record_fields|::LOCAL_RECORD_FIELDS_CAPACITY];
     mutable homes_buffer: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
     mutable arrays_buffer: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
     mutable empty_records: |record_inputs|::Table;
@@ -2710,7 +2710,7 @@ public machine test_wide_boolean_array_and_element_view_lowering_twins(
     locals.next_register = 10u64;
 
     mutable zext: [u8; |record_fields|::LOCAL_ZERO_EXT_CAPACITY];
-    mutable fields_buffer: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
+    mutable fields_buffer: [|record_fields|::FieldBytes; |record_fields|::LOCAL_RECORD_FIELDS_CAPACITY];
     mutable homes_buffer: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
     mutable arrays_buffer: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
     mutable empty_records: |record_inputs|::Table;
@@ -2960,7 +2960,7 @@ public machine test_large_field_offset_and_2d_record_array_lowering_twins(
     locals.layout.field_count = 8u64;
 
     mutable zext: [u8; |record_fields|::LOCAL_ZERO_EXT_CAPACITY];
-    mutable fields_buffer: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
+    mutable fields_buffer: [|record_fields|::FieldBytes; |record_fields|::LOCAL_RECORD_FIELDS_CAPACITY];
     mutable homes_buffer: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
     mutable arrays_buffer: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
     mutable empty_records: |record_inputs|::Table;
@@ -3121,4 +3121,87 @@ public machine test_large_field_offset_and_2d_record_array_lowering_twins(
         @bufs.input_program,
         @mutable bufs.ad_ops[..]
     ).ok);
+}
+
+public machine test_zeroed_record_fields_accepts_caller_sized_field_slices_twins(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let _unused: u64 = bufs.program.count;
+    let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
+    mutable locals: |record_fields|::LocalFields;
+    locals.layout.place_count = 2u64;
+    locals.layout.first[0u64] = 0u16;
+    locals.layout.first[1u64] = 2044u16;
+    locals.layout.field_count = 2048u64;
+    locals.layout.fields[0u64] = u64_type;
+    locals.layout.fields[1u64] = u8_type;
+    locals.layout.fields[2u64] = u64_type;
+    locals.layout.fields[3u64] = u8_type;
+    locals.layout.fields[2044u64] = u64_type;
+    locals.layout.fields[2045u64] = u8_type;
+    locals.layout.fields[2046u64] = u64_type;
+    locals.layout.fields[2047u64] = u8_type;
+
+    mutable zext: [u8; |record_fields|::LOCAL_ZERO_EXT_CAPACITY];
+    mutable homes_buffer: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable arrays_buffer: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+
+    // Negative twin: undersized 3-element fields_buf for a 4-field record fails closed.
+    mutable undersized_fields: [|record_fields|::FieldBytes; 3];
+    require_ok(!|record_fields|::bind_record(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable undersized_fields[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        1u64,
+        10u64,
+        4u64
+    ));
+    require_ok(homes_buffer[0u64].count == 0u64);
+
+    // Positive twin A: tight 4-element fields_buf (!= 2048) binds place 1 cleanly.
+    mutable tight_fields: [|record_fields|::FieldBytes; 4];
+    require_ok(|record_fields|::bind_record(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable tight_fields[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        1u64,
+        10u64,
+        4u64
+    ));
+    require_ok(homes_buffer[0u64].count == 4u64);
+    require_ok(tight_fields[0u64].byte_offset == 0u32 && tight_fields[0u64].byte_size == 8u32);
+    require_ok(tight_fields[1u64].byte_offset == 8u32 && tight_fields[1u64].byte_size == 1u32);
+    require_ok(tight_fields[2u64].byte_offset == 16u32 && tight_fields[2u64].byte_size == 8u32);
+    require_ok(tight_fields[3u64].byte_offset == 24u32 && tight_fields[3u64].byte_size == 1u32);
+
+    // Positive twin B: oversized caller-owned 2560-element dynamic fields_buf (> 2048) binds place 2 cleanly.
+    match |dynamic_buffer|::allocate_zeroed::<|record_fields|::FieldBytes>(2560u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> require_ok(false),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as wide_raw } -> {
+            mutable wide_fields: |dynamic_buffer|::DynamicBuffer<|record_fields|::FieldBytes> = move wide_raw;
+            let bound: bool8 = |record_fields|::bind_record(
+                @mutable locals,
+                @mutable zext[..],
+                |dynamic_buffer|::as_mut_slice::<|record_fields|::FieldBytes>(@mutable wide_fields),
+                @mutable homes_buffer[..],
+                @mutable arrays_buffer[..],
+                2u64,
+                20u64,
+                4u64
+            );
+            let wide_view: @[|record_fields|::FieldBytes] = |dynamic_buffer|::as_slice::<|record_fields|::FieldBytes>(@wide_fields);
+            let offsets_ok: bool8 = wide_view[2044u64].byte_offset == 0u32 && wide_view[2047u64].byte_offset == 24u32;
+            |dynamic_buffer|::release::<|record_fields|::FieldBytes>(move wide_fields);
+            require_ok(bound && offsets_ok && homes_buffer[1u64].count == 4u64);
+        }
+    };
 }

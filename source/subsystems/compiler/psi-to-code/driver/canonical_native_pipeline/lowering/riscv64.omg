@@ -45,7 +45,7 @@ const MAX_U64: u64 = 18446744073709551615u64;
 const I64_MIN_MAG: u64 = 9223372036854775808u64;
 const I64_MAX_U64: u64 = 9223372036854775807u64;
 const I64_MIN_VAL: i64 = -9223372036854775807i64 - 1i64;
-const MAX_CALL_PAIR_WORD_DELTA: u64 = 536870911u64;
+const RV64_CALL_PAIR_WORD_DELTA_LIMIT: u64 = 536870911u64;
 
 const FIXUP_JAL_BLOCK: u8 = 0u8;
 
@@ -5026,8 +5026,8 @@ machine apply_call_fixups(
     {
         let target_word: u64 = read_u64_page(@state.function_offsets, fix.target_fn_index);
         let diff_ok: bool8 = match target_word >= fix.word_index {
-            true -> target_word - fix.word_index <= MAX_CALL_PAIR_WORD_DELTA,
-            false -> fix.word_index - target_word <= MAX_CALL_PAIR_WORD_DELTA
+            true -> target_word - fix.word_index <= RV64_CALL_PAIR_WORD_DELTA_LIMIT,
+            false -> fix.word_index - target_word <= RV64_CALL_PAIR_WORD_DELTA_LIMIT
         };
         let byte_offset: i64 = match diff_ok {
             false -> 0i64,

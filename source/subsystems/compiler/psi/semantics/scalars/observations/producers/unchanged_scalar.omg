@@ -17,9 +17,9 @@ public data UnchangedIdentityResult [copy] {
     identity: u64;
 }
 
-public const MAX_UNBOUNDED_SCALAR_FRAMES: u64 = 65536u64;
-public const MAX_UNBOUNDED_SCALAR_EDGES: u64 = 1000000u64;
-public const MAX_UNBOUNDED_SCALAR_PUSHES: u64 = 1000000u64;
+public const SCALAR_DFS_U64_FRAME_BOUND: u64 = 536870911u64;
+public const SCALAR_DFS_U64_EDGE_BOUND: u64 = 536870911u64;
+public const SCALAR_DFS_U64_PUSH_BOUND: u64 = 4294967294u64;
 
 const SCALAR_MARK_UNVISITED: u8 = 0u8;
 const SCALAR_MARK_ACTIVE: u8 = 1u8;
@@ -113,11 +113,11 @@ machine step_scalar_dfs_incoming(
     requires rows_length <= rows.length
     requires rows_length <= visit_marks.length
     requires rows_length <= done_identities.length
-    requires top_index < stack_depth && stack_depth <= frames.length && stack_depth <= MAX_UNBOUNDED_SCALAR_FRAMES
-    requires remaining_edges <= MAX_UNBOUNDED_SCALAR_EDGES
-    requires remaining_pushes <= MAX_UNBOUNDED_SCALAR_PUSHES
+    requires top_index < stack_depth && stack_depth <= frames.length && stack_depth <= SCALAR_DFS_U64_FRAME_BOUND
+    requires remaining_edges <= SCALAR_DFS_U64_EDGE_BOUND
+    requires remaining_pushes <= SCALAR_DFS_U64_PUSH_BOUND
     ensures !result.ok
-        || (result.next_depth <= frames.length && result.next_depth <= MAX_UNBOUNDED_SCALAR_FRAMES && result.next_return_phase <= 1u64 && result.next_edges <= MAX_UNBOUNDED_SCALAR_EDGES && result.next_pushes <= MAX_UNBOUNDED_SCALAR_PUSHES)
+        || (result.next_depth <= frames.length && result.next_depth <= SCALAR_DFS_U64_FRAME_BOUND && result.next_return_phase <= 1u64 && result.next_edges <= SCALAR_DFS_U64_EDGE_BOUND && result.next_pushes <= SCALAR_DFS_U64_PUSH_BOUND)
 {
     let outcome: ScalarDfsStep = match top.next_idx < incoming_pool.length && remaining_edges > 0u64 {
         false -> scalar_dfs_step_fail(),
@@ -163,7 +163,7 @@ machine step_scalar_dfs_incoming(
                                         next_pushes: remaining_pushes
                                     }
                                 },
-                                child_row.kind == ORIGIN_INCOMING && child_row.incoming_len > 0u64 && stack_depth < frames.length && stack_depth < MAX_UNBOUNDED_SCALAR_FRAMES && remaining_pushes > 0u64 && child_row.incoming_start <= incoming_pool.length && child_row.incoming_len <= incoming_pool.length - child_row.incoming_start && child_row.incoming_len <= MAX_UNBOUNDED_SCALAR_EDGES - next_edges -> {
+                                child_row.kind == ORIGIN_INCOMING && child_row.incoming_len > 0u64 && stack_depth < frames.length && stack_depth < SCALAR_DFS_U64_FRAME_BOUND && remaining_pushes > 0u64 && child_row.incoming_start <= incoming_pool.length && child_row.incoming_len <= incoming_pool.length - child_row.incoming_start && child_row.incoming_len <= SCALAR_DFS_U64_EDGE_BOUND - next_edges -> {
                                     visit_marks[child_position] = SCALAR_MARK_ACTIVE;
                                     frames[stack_depth] = DfsFrame {
                                         value_id: next_value_id,
@@ -212,10 +212,10 @@ machine dfs_loop(
     requires rows_length <= rows.length
     requires rows_length <= visit_marks.length
     requires rows_length <= done_identities.length
-    requires stack_depth <= frames.length && stack_depth <= MAX_UNBOUNDED_SCALAR_FRAMES
+    requires stack_depth <= frames.length && stack_depth <= SCALAR_DFS_U64_FRAME_BOUND
     requires return_phase <= 1u64
-    requires remaining_edges <= MAX_UNBOUNDED_SCALAR_EDGES
-    requires remaining_pushes <= MAX_UNBOUNDED_SCALAR_PUSHES
+    requires remaining_edges <= SCALAR_DFS_U64_EDGE_BOUND
+    requires remaining_pushes <= SCALAR_DFS_U64_PUSH_BOUND
     terminates by 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase
 {
     let outcome: UnchangedIdentityResult = match stack_depth == 0u64 {
@@ -499,8 +499,7 @@ public machine unchanged_scalar_identity_with_scratch(
                             let root_start: u64 = root_row.incoming_start;
                             let root_length: u64 = root_row.incoming_len;
                             match root_row.kind == ORIGIN_INCOMING && root_length > 0u64 && root_start <= incoming_pool.length && root_length <= incoming_pool.length - root_start
-                                    && root_length <= MAX_UNBOUNDED_SCALAR_EDGES && frames.length > 0u64 && visit_marks.length >= rows_length
-                                    && done_identities.length >= rows_length {
+                                    && root_length <= SCALAR_DFS_U64_EDGE_BOUND && frames.length > 0u64 && visit_marks.length >= rows_length && done_identities.length >= rows_length {
                                 false -> UnchangedIdentityResult { found: false, identity: 0u64 },
                                 true -> {
                                     clear_scalar_visit_marks(visit_marks, 0u64, rows_length);
@@ -513,9 +512,9 @@ public machine unchanged_scalar_identity_with_scratch(
                                         has_first: false,
                                         first_id: 0u64
                                     };
-                                    let push_budget: u64 = match rows_length <= MAX_UNBOUNDED_SCALAR_PUSHES {
+                                    let push_budget: u64 = match rows_length <= SCALAR_DFS_U64_PUSH_BOUND {
                                         true -> rows_length,
-                                        false -> MAX_UNBOUNDED_SCALAR_PUSHES
+                                        false -> SCALAR_DFS_U64_PUSH_BOUND
                                     };
                                     dfs_loop(rows, rows_length, incoming_pool, frames, 1u64, visit_marks, done_identities, 0u64, 0u64, root_length, push_budget)
                                 }

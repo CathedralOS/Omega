@@ -224,7 +224,7 @@ public machine is_prefix_free_sorted(
     }
 }
 
-const MAX_WORD_INDEX: u64 = 0x03FF_FFFF_FFFF_FFFFu64;
+const BITSET_WORD_INDEX_U64_LIMIT: u64 = 0x03FF_FFFF_FFFF_FFFFu64;
 
 /// Declared and optionally region-scoped 64-position mask for `word_index`.
 public machine requested_word(
@@ -235,7 +235,7 @@ public machine requested_word(
 ) -> u64
     reaches none
 {
-    let outcome: u64 = match count == 0u64 || word_index > MAX_WORD_INDEX {
+    let outcome: u64 = match count == 0u64 || word_index > BITSET_WORD_INDEX_U64_LIMIT {
         true -> 0u64,
         false -> {
             let base: u64 = word_index * 64u64;
@@ -316,7 +316,7 @@ machine last_requested_position_words(
                                 true -> last_region_word,
                                 false -> max_word
                             };
-                            match start_word <= MAX_WORD_INDEX && start_word < region_words.length {
+                            match start_word <= BITSET_WORD_INDEX_U64_LIMIT && start_word < region_words.length {
                                 true -> scan_words_down(count, region_words, start_word),
                                 false -> 0u64
                             }
@@ -332,7 +332,7 @@ machine last_requested_position_words(
         region_words: @[u64],
         word_index: u64
     ) -> u64
-        requires count > 0u64 && word_index <= MAX_WORD_INDEX && word_index < region_words.length
+        requires count > 0u64 && word_index <= BITSET_WORD_INDEX_U64_LIMIT && word_index < region_words.length
         reaches none
         ensures result <= count
         terminates by word_index
@@ -473,7 +473,7 @@ public machine fixed_array_residuals_slices(
                         true -> region_words.length - 1u64,
                         false -> max_word
                     };
-                    match start_word <= MAX_WORD_INDEX {
+                    match start_word <= BITSET_WORD_INDEX_U64_LIMIT {
                         true -> emit_words_down(array_length, element_type, moved_words, has_regions, region_words, max_residuals, output, start_word, 0u64),
                         false -> ResidualResult { status: PART_ERR_INVALID, count: 0u64 }
                     }
@@ -494,7 +494,7 @@ public machine fixed_array_residuals_slices(
         word_index: u64,
         emitted: u64
     ) -> ResidualResult
-        requires array_length > 0u64 && word_index <= MAX_WORD_INDEX
+        requires array_length > 0u64 && word_index <= BITSET_WORD_INDEX_U64_LIMIT
         requires max_residuals <= output.length && emitted <= max_residuals
         reaches none
         terminates by word_index

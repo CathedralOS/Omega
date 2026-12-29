@@ -191,7 +191,7 @@ public const SIGN_UNSIGNED: u8 = 0u8;
 public const SIGN_SIGNED: u8 = 1u8;
 
 // Host-closed width limit from semantic_vocabulary::MAXIMUM_FIXED_INTEGER_WIDTH.
-const MAX_FIXED_CARRIER_BITS: u16 = 4096u16;
+const FIXED_CARRIER_BITS_SPEC_LIMIT: u16 = 4096u16;
 
 public data IntegerCarrierSpec [copy] {
     carrier: u8;
@@ -286,7 +286,7 @@ public machine check_integer_carrier_bound_words(
     let is_zero: bool8 = !lit_is_negative && words.length == 1u64 && words[0u64] == 0u64;
     let outcome: bool8 = match {
         spec.carrier == CARRIER_ADDRESS || spec.carrier == CARRIER_UNBOUNDED -> is_lower && spec.sign == SIGN_UNSIGNED && is_zero,
-        spec.carrier != CARRIER_FIXED || spec.bits == 0u16 || spec.bits > MAX_FIXED_CARRIER_BITS -> false,
+        spec.carrier != CARRIER_FIXED || spec.bits == 0u16 || spec.bits > FIXED_CARRIER_BITS_SPEC_LIMIT -> false,
         is_lower && spec.sign == SIGN_UNSIGNED -> is_zero,
         _ -> {
             let last_bit: u64 = (spec.bits - 1u16) as u64;

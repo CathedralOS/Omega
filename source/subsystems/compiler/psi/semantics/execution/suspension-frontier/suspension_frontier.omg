@@ -6,7 +6,7 @@
 // - `compute_live_in` (word-packed backward dataflow fixpoint)
 // - `compute_live_after_call` (live frontier across a parked suspending call)
 
-public const MAX_BLOCKS: u64 = 64u64;
+public const BITMASK_WORD_BLOCKS: u64 = 64u64;
 
 public const CALL_NONE: u32 = 0u32;
 public const CALL_CALLABLE: u32 = 1u32;
@@ -155,7 +155,7 @@ public machine compute_live_in(
     succ_masks: @[u64],
     live_in: @mutable [u64]
 )
-    requires num_blocks <= MAX_BLOCKS
+    requires num_blocks <= BITMASK_WORD_BLOCKS
         && num_blocks <= block_uses.length
         && num_blocks <= block_defs.length
         && num_blocks <= succ_masks.length
@@ -231,7 +231,7 @@ public machine compute_live_in(
         target_block: u64,
         pred_masks: @mutable [u64]
     )
-        requires num_blocks <= MAX_BLOCKS && num_blocks <= pred_masks.length && pred_block < num_blocks && target_block <= num_blocks
+        requires num_blocks <= BITMASK_WORD_BLOCKS && num_blocks <= pred_masks.length && pred_block < num_blocks && target_block <= num_blocks
         terminates by num_blocks - target_block
     {
         match target_block < num_blocks {
@@ -254,7 +254,7 @@ public machine compute_live_in(
         block_index: u64,
         pred_masks: @mutable [u64]
     )
-        requires num_blocks <= MAX_BLOCKS && num_blocks <= succ_masks.length && num_blocks <= pred_masks.length && block_index <= num_blocks
+        requires num_blocks <= BITMASK_WORD_BLOCKS && num_blocks <= succ_masks.length && num_blocks <= pred_masks.length && block_index <= num_blocks
         terminates by num_blocks - block_index
     {
         match block_index < num_blocks {
@@ -274,7 +274,7 @@ public machine compute_live_in(
         in_worklist: @mutable [bool8],
         worklist_len: u64
     ) -> u64
-        requires num_blocks <= MAX_BLOCKS
+        requires num_blocks <= BITMASK_WORD_BLOCKS
             && num_blocks <= succ_masks.length
             && num_blocks <= in_worklist.length
             && block_index <= num_blocks
@@ -307,7 +307,7 @@ public machine compute_live_in(
         in_worklist: @mutable [bool8],
         worklist_len: u64
     ) -> u64
-        requires num_blocks <= MAX_BLOCKS && num_blocks <= in_worklist.length && pred_index <= num_blocks && worklist_len <= worklist.length
+        requires num_blocks <= BITMASK_WORD_BLOCKS && num_blocks <= in_worklist.length && pred_index <= num_blocks && worklist_len <= worklist.length
         ensures result <= worklist.length
         terminates by num_blocks - pred_index
     {
@@ -335,20 +335,19 @@ public machine compute_live_in(
         state: u64,
         accumulator: u64
     ) -> u64
-        requires num_blocks <= MAX_BLOCKS && num_blocks <= live_in.length && state <= num_blocks
+        requires num_blocks <= BITMASK_WORD_BLOCKS && num_blocks <= live_in.length && state <= num_blocks
         terminates by num_blocks - state
     {
-        let outcome: u64 = match
-        state < num_blocks {
+        let outcome: u64 = match state < num_blocks {
             true -> {
                 let add: u64 = match (succ_mask & bit_u64(state)) != 0u64 {
                     true -> live_in[state],
                     _ -> 0u64
                 };
                 union_succs(num_blocks, succ_mask, live_in, state + 1u64, accumulator | add)
-            }, _ -> accumulator
-        }
-        ;
+            },
+            _ -> accumulator
+        };
         outcome
     }
 
@@ -364,7 +363,7 @@ public machine compute_live_in(
         remaining_steps: u64,
         live_in: @mutable [u64]
     )
-        requires num_blocks <= MAX_BLOCKS
+        requires num_blocks <= BITMASK_WORD_BLOCKS
             && num_blocks <= block_uses.length
             && num_blocks <= block_defs.length
             && num_blocks <= succ_masks.length
@@ -479,7 +478,7 @@ data EdgeCountResult [copy] {
 
 /// Unbounded flat-CSR backward dataflow fixpoint for `BlockLiveness::compute` over
 /// caller-owned successor CSR (`succ_starts`, `succ_counts`, `succ_targets`) and
-/// caller-owned predecessor/worklist scratch slices. Lifts the 64-block `MAX_BLOCKS`
+/// caller-owned predecessor/worklist scratch slices. Lifts the 64-block `BITMASK_WORD_BLOCKS`
 /// bitmask cap and fails closed (`false`) if any slice is undersized, any successor
 /// span is out of bounds, or any successor target is >= `num_blocks`.
 public machine compute_live_in_csr_with_scratch(
@@ -822,11 +821,10 @@ public machine compute_live_in_csr_with_scratch(
             false -> accumulator,
             true -> {
                 let state: u64 = succ_targets[start + offset];
-                let add: u64 = match
-                state < num_blocks {
-                    true -> live_in[state], _ -> 0u64
-                }
-                ;
+                let add: u64 = match state < num_blocks {
+                    true -> live_in[state],
+                    _ -> 0u64
+                };
                 union_succs_csr(num_blocks, succ_targets, start, count, live_in, offset + 1u64, accumulator | add)
             }
         };
