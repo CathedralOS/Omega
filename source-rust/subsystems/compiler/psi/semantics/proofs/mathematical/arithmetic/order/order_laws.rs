@@ -850,7 +850,150 @@ pub(super) fn emit_order_core_laws(
             (call int_odd_before_next_even, (var x), (var y), (var h)), (call int_even_before_odd, (var y)))
     }?;
 
+    let int_eq_sym_to_le = define_theorem! { arena, declarations,
+        let integer = (decl core.int);
+        [left: integer, right: integer, proof: (id integer, (var right), (var left))]
+        => (call core.int_le, (var left), (var right))
+        := (call int_eq_to_le, (var left), (var right),
+            (call core.int_eq_sym, (var right), (var left), (var proof)))
+    }?;
+
+    // Reverse substitution consumes replacement = original. Both-endpoint
+    // substitution composes the existing forward laws in left-to-right order.
+    let mut substitutions = |relation, subst_left, subst_right| {
+        let reverse_left = define_theorem! { arena, declarations,
+            let integer = (decl core.int);
+            [left: integer, replacement: integer, right: integer,
+             change: (id integer, (var replacement), (var left)),
+             proof: (call relation, (var left), (var right))]
+            => (call relation, (var replacement), (var right))
+            := (call subst_left, (var left), (var replacement), (var right),
+                (call core.int_eq_sym, (var replacement), (var left), (var change)), (var proof))
+        }?;
+        let reverse_right = define_theorem! { arena, declarations,
+            let integer = (decl core.int);
+            [left: integer, right: integer, replacement: integer,
+             change: (id integer, (var replacement), (var right)),
+             proof: (call relation, (var left), (var right))]
+            => (call relation, (var left), (var replacement))
+            := (call subst_right, (var left), (var right), (var replacement),
+                (call core.int_eq_sym, (var replacement), (var right), (var change)), (var proof))
+        }?;
+        let both = define_theorem! { arena, declarations,
+            let integer = (decl core.int);
+            [left: integer, right: integer, new_left: integer, new_right: integer,
+             first: (id integer, (var left), (var new_left)), second: (id integer, (var right), (var new_right)),
+             proof: (call relation, (var left), (var right))]
+            => (call relation, (var new_left), (var new_right))
+            := (call subst_right, (var new_left), (var right), (var new_right), (var second),
+                (call subst_left, (var left), (var new_left), (var right), (var first), (var proof)))
+        }?;
+        Some((reverse_left, reverse_right, both))
+    };
+    let (int_le_subst_left_rev, int_le_subst_right_rev, int_le_subst_both) =
+        substitutions(core.int_le, int_le_subst_left, int_le_subst_right)?;
+    let (int_lt_subst_left_rev, int_lt_subst_right_rev, int_lt_subst_both) =
+        substitutions(core.int_lt, int_lt_subst_left, int_lt_subst_right)?;
+
+    // smaller < larger implies low < high when low = base - larger and high = base - smaller.
+    let int_sub_antitone_eq = define_theorem! { arena, declarations,
+        let integer = (decl core.int);
+        [base: integer, smaller: integer, larger: integer, low: integer, high: integer,
+         low_eq: (id integer, (var low), (call core.int_sub, (var base), (var larger))),
+         high_eq: (id integer, (var high), (call core.int_sub, (var base), (var smaller))),
+         ordered: (call core.int_lt, (var smaller), (var larger))]
+        => (call core.int_lt, (var low), (var high))
+        := {
+            let lower = (call core.int_sub, (var base), (var larger));
+            let upper = (call core.int_sub, (var base), (var smaller));
+            (call int_lt_subst_right_rev, (var low), upper, (var high), (var high_eq),
+                (call int_lt_subst_left_rev, lower, (var low), upper, (var low_eq),
+                    (call int_sub_antitone, (var base), (var smaller), (var larger), (var ordered))))
+        }
+    }?;
+    let int_sub_order = define_theorem! { arena, declarations,
+        let integer = (decl core.int);
+        let zero = (decl core.int_zero);
+        [base: integer, delta: integer, difference: integer,
+         equation: (id integer, (var difference), (call core.int_sub, (var base), (var delta))),
+         positive: (call core.int_lt, zero, (var delta))]
+        => (call core.int_lt, (var difference), (var base))
+        := (call int_sub_antitone_eq, (var base), zero, (var delta), (var difference), (var base),
+            (var equation), (call core.int_eq_sym, (call core.int_sub, (var base), zero), (var base),
+                (call int_sub_zero, (var base))), (var positive))
+    }?;
+    let int_add_order = define_theorem! { arena, declarations,
+        let integer = (decl core.int);
+        [base: integer, delta: integer, sum: integer,
+         equation: (id integer, (var sum), (call core.int_add, (var base), (var delta))),
+         positive: (call core.int_lt, (decl core.int_zero), (var delta))]
+        => (call core.int_lt, (var base), (var sum))
+        := (call int_lt_subst_right_rev, (var base), (call core.int_add, (var base), (var delta)),
+            (var sum), (var equation),
+            (call int_add_monotone_both, (var base), (var base), (decl core.int_one), (var delta),
+                (call int_le_refl, (var base)), (var positive)))
+    }?;
+
+    let chains = core.numerals;
+    let byte_pos_start = u32::try_from(declarations.len()).ok()?;
+    for byte in 1..=255 {
+        let numeral = chains.byte_start + byte;
+        let builder = Builder::new(arena);
+        let goal = builder.app2(core.int_lt, builder.c0(core.int_zero), builder.c0(numeral));
+        let proof = if byte == 1 {
+            builder.c0(int_zero_lt_one)
+        } else {
+            let half = byte >> 1;
+            let step = if byte & 1 == 0 {
+                int_pos_double
+            } else {
+                int_pos_odd
+            };
+            builder.app2(
+                step,
+                builder.c0(chains.byte_start + half),
+                builder.c0(byte_pos_start + half - 1),
+            )
+        };
+        push_checked_definition(declarations, goal, proof)?;
+    }
+    let int_pos_append_byte_start = u32::try_from(declarations.len()).ok()?;
+    for byte in 0..=255 {
+        let append = chains.append_byte_start + byte;
+        define_theorem! { arena, declarations, |builder|
+            let zero = (decl core.int_zero);
+            [high: (decl core.int), positive: (call core.int_lt, zero, (var high))]
+            => (call core.int_lt, zero, (call append, (var high)))
+            := (expr {
+                let mut value = builder.var("high");
+                let mut proof = builder.var("positive");
+                for bit in (0..8).rev() {
+                    let (step, law) = if byte & (1 << bit) == 0 {
+                        (core.int_double, int_pos_double)
+                    } else {
+                        (core.int_odd, int_pos_odd)
+                    };
+                    proof = builder.app2(law, value, proof);
+                    value = builder.app1(step, value);
+                }
+                proof
+            })
+        }?;
+    }
+
     Some(IntegerOrderLaws {
+        int_eq_sym_to_le,
+        int_le_subst_left_rev,
+        int_le_subst_right_rev,
+        int_le_subst_both,
+        int_lt_subst_left_rev,
+        int_lt_subst_right_rev,
+        int_lt_subst_both,
+        int_sub_order,
+        int_add_order,
+        int_sub_antitone_eq,
+        byte_pos_start,
+        int_pos_append_byte_start,
         int_succ_pred,
         int_pred_succ,
         int_step_ind,

@@ -1701,3 +1701,358 @@ fn delta_signature_and_checked_env_verify_valid_tails_and_refuse_ill_typed_or_un
         error.error
     );
 }
+
+#[test]
+fn every_checked_tier_has_empty_assumption_closure() {
+    use IntegerTheoryTier::*;
+    for tier in [
+        Core,
+        Order,
+        Standard,
+        Div,
+        Bitwise,
+        DivBitwise,
+        IeeeArith,
+        IeeeDivSqrt,
+    ] {
+        let prefix = CheckedIntegerPrefix::get(tier);
+        assert!(prefix.assumption_free_closed);
+        let mut arena = TermArena::new();
+        arena.reset_to_static_frozen_prefix(prefix.frozen_prefix());
+        assert_eq!(arena.prefix_id(), prefix.frozen_prefix().prefix_id());
+        let roots = (0..u32::try_from(prefix.signature_len()).unwrap()).collect::<Vec<_>>();
+        assert!(crate::signature::assumption_closure(&arena, &prefix.signature, &roots).is_empty());
+    }
+}
+
+fn binary_integer(builder: &Builder<'_>, core: IntegerCore, value: u32) -> TermHandle {
+    let mut term = builder.c0(core.int_zero);
+    for bit in (0..(u32::BITS - value.leading_zeros())).rev() {
+        let step = if value & (1 << bit) == 0 {
+            core.int_double
+        } else {
+            core.int_odd
+        };
+        term = builder.app1(step, term);
+    }
+    term
+}
+
+#[test]
+fn append_ab_to_12_checks_as_12ab_in_signature() {
+    let (mut arena, mut declarations, theory) =
+        CheckedIntegerPrefix::get(IntegerTheoryTier::Core).instantiate();
+    let core = theory.core().unwrap();
+    let chains = theory.common_numerals().unwrap();
+    let builder = Builder::new(&mut arena);
+    let actual = builder.app1(
+        chains.append_byte_start + 0xab,
+        builder.c0(chains.byte_start + 0x12),
+    );
+    let integer = builder.c0(core.int);
+    let expected = binary_integer(&builder, core, 0x12ab);
+    declarations.push(Declaration::definition(
+        0,
+        builder.id(integer, actual, expected),
+        builder.refl(integer, actual),
+    ));
+    check_signature(
+        &mut arena,
+        &declarations,
+        &mut Budget::new(DEFAULT_CONVERSION_STEPS),
+    )
+    .unwrap();
+}
+
+#[test]
+fn checked_byte_ranges_match_binary_numerals_and_reject_wrong_values() {
+    let prefix = CheckedIntegerPrefix::get(IntegerTheoryTier::Order);
+    let (mut arena, _, theory) = prefix.instantiate();
+    let core = theory.core().unwrap();
+    let chains = theory.common_numerals().unwrap();
+    let order = theory.order().unwrap();
+    assert_eq!(
+        chains.byte_start,
+        chains.neg_pow2_start + chains.neg_pow2_count
+    );
+    assert_eq!(chains.neg_byte_start, chains.byte_start + 256);
+    assert_eq!(
+        chains.append_byte_start + 256,
+        u32::try_from(CheckedIntegerPrefix::get(IntegerTheoryTier::Core).signature_len()).unwrap()
+    );
+    assert_eq!(chains.append_byte_start, chains.neg_byte_start + 128);
+    assert_eq!(order.int_pos_append_byte_start, order.byte_pos_start + 255);
+    let context = Context::empty().with_signature(prefix.signature.clone());
+    for byte in 0..=255 {
+        let builder = Builder::new(&mut arena);
+        let integer = builder.c0(core.int);
+        let zero = builder.c0(core.int_zero);
+        let one = builder.c0(core.int_one);
+        let numeral = builder.c0(chains.byte_start + byte);
+        let append = chains.append_byte_start + byte;
+        let appended = builder.app1(append, one);
+        let positive = builder.app_decl(
+            order.int_pos_append_byte_start + byte,
+            &[one, builder.c0(order.int_zero_lt_one)],
+        );
+        let mut cases = vec![
+            (
+                builder.refl(integer, numeral),
+                builder.id(integer, numeral, binary_integer(&builder, core, byte)),
+                builder.id(integer, numeral, binary_integer(&builder, core, byte ^ 1)),
+            ),
+            (
+                builder.refl(integer, appended),
+                builder.id(
+                    integer,
+                    appended,
+                    binary_integer(&builder, core, 256 + byte),
+                ),
+                builder.id(
+                    integer,
+                    appended,
+                    binary_integer(&builder, core, 256 + (byte ^ 1)),
+                ),
+            ),
+            (
+                positive,
+                builder.app2(core.int_lt, zero, appended),
+                builder.app2(core.int_lt, appended, zero),
+            ),
+        ];
+        if byte > 0 {
+            cases.push((
+                builder.c0(order.byte_pos_start + byte - 1),
+                builder.app2(core.int_lt, zero, numeral),
+                builder.app2(core.int_lt, numeral, zero),
+            ));
+        }
+        if (1..=128).contains(&byte) {
+            let negative = builder.c0(chains.neg_byte_start + byte - 1);
+            let expected = builder.app1(core.int_neg, binary_integer(&builder, core, byte));
+            cases.push((
+                builder.refl(integer, negative),
+                builder.id(integer, negative, expected),
+                builder.id(integer, negative, numeral),
+            ));
+        }
+        for (proof, expected, wrong) in cases {
+            check_type(
+                &mut arena,
+                &context,
+                proof,
+                expected,
+                &mut Budget::new(DEFAULT_CONVERSION_STEPS),
+            )
+            .unwrap();
+            assert!(
+                matches!(
+                    check_type(
+                        &mut arena,
+                        &context,
+                        proof,
+                        wrong,
+                        &mut Budget::new(DEFAULT_CONVERSION_STEPS)
+                    ),
+                    Err(crate::argument_error_pair_pattern!())
+                ),
+                "byte {byte}"
+            );
+        }
+    }
+}
+
+#[test]
+fn combinators_check_only_with_matching_arguments() {
+    let prefix = CheckedIntegerPrefix::get(IntegerTheoryTier::Order);
+    let (mut arena, _, theory) = prefix.instantiate();
+    let core = theory.core().unwrap();
+    let order = theory.order().unwrap();
+    let context = Context::empty().with_signature(prefix.signature.clone());
+    let builder = Builder::new(&mut arena);
+    let integer = builder.c0(core.int);
+    let zero = builder.c0(core.int_zero);
+    let one = builder.c0(core.int_one);
+    let zero_eq = builder.refl(integer, zero);
+    let one_eq = builder.refl(integer, one);
+    let same = builder.id(integer, zero, zero);
+    let unary = builder.c0(core.int_neg);
+    let binary = builder.c0(core.int_sub);
+    let negated = builder.app1(core.int_neg, zero);
+    let unary_eq = builder.id(integer, negated, negated);
+    let difference = builder.app2(core.int_sub, zero, one);
+    let binary_eq = builder.id(integer, difference, difference);
+    let predicate = builder.app1(core.int_le, zero);
+    let reflexive = builder.app1(order.int_le_refl, zero);
+    let nonnegative = builder.app2(core.int_le, zero, zero);
+    let positive = builder.c0(order.int_zero_lt_one);
+    let strict = builder.app2(core.int_lt, zero, one);
+    let weak = builder.app2(core.int_le, zero, one);
+    let weak_proof = builder.app_decl(order.int_lt_to_le, &[zero, one, positive]);
+    let mut cases = Vec::new();
+    // Replace a well-typed argument with a witness at the wrong endpoint.
+    let mut case = |law, arguments: &[TermHandle], goal, index: usize, wrong| {
+        let valid = builder.app_decl(law, arguments);
+        let mut invalid = arguments.to_vec();
+        invalid[index] = wrong;
+        cases.push((law, valid, builder.app_decl(law, &invalid), goal));
+    };
+    case(core.id_fn_0, &[integer, zero], integer, 1, zero_eq);
+    case(
+        core.id_sym_0,
+        &[integer, zero, zero, zero_eq],
+        same,
+        3,
+        one_eq,
+    );
+    case(
+        core.id_trans_0,
+        &[integer, zero, zero, zero, zero_eq, zero_eq],
+        same,
+        5,
+        one_eq,
+    );
+    case(
+        core.id_cong_0,
+        &[integer, integer, unary, zero, zero, zero_eq],
+        unary_eq,
+        5,
+        one_eq,
+    );
+    case(
+        core.id_transport_0,
+        &[integer, predicate, zero, zero, zero_eq, reflexive],
+        nonnegative,
+        5,
+        weak_proof,
+    );
+    for law in [core.id_subst_left_0, core.id_subst_right_0] {
+        case(
+            law,
+            &[integer, zero, zero, zero, zero_eq, zero_eq],
+            same,
+            4,
+            one_eq,
+        );
+    }
+    case(
+        core.id_subst_both_0,
+        &[integer, zero, zero, zero, zero, zero_eq, zero_eq, zero_eq],
+        same,
+        6,
+        one_eq,
+    );
+    case(core.int_eq_sym, &[zero, zero, zero_eq], same, 2, one_eq);
+    case(
+        core.int_eq_trans,
+        &[zero, zero, zero, zero_eq, zero_eq],
+        same,
+        3,
+        one_eq,
+    );
+    case(
+        core.int_cong1,
+        &[unary, zero, zero, zero_eq],
+        unary_eq,
+        3,
+        one_eq,
+    );
+    case(
+        core.int_cong2_left,
+        &[binary, zero, zero, one, zero_eq],
+        binary_eq,
+        4,
+        one_eq,
+    );
+    case(
+        core.int_cong2_right,
+        &[binary, zero, one, one, one_eq],
+        binary_eq,
+        4,
+        zero_eq,
+    );
+    case(
+        core.int_cong2,
+        &[binary, zero, one, zero, one, zero_eq, one_eq],
+        binary_eq,
+        5,
+        one_eq,
+    );
+    case(
+        order.int_eq_sym_to_le,
+        &[zero, zero, zero_eq],
+        nonnegative,
+        2,
+        one_eq,
+    );
+    for (left, right, both, proof, goal) in [
+        (
+            order.int_le_subst_left_rev,
+            order.int_le_subst_right_rev,
+            order.int_le_subst_both,
+            weak_proof,
+            weak,
+        ),
+        (
+            order.int_lt_subst_left_rev,
+            order.int_lt_subst_right_rev,
+            order.int_lt_subst_both,
+            positive,
+            strict,
+        ),
+    ] {
+        case(left, &[zero, zero, one, zero_eq, proof], goal, 3, one_eq);
+        case(right, &[zero, one, one, one_eq, proof], goal, 3, zero_eq);
+        case(
+            both,
+            &[zero, one, zero, one, zero_eq, one_eq, proof],
+            goal,
+            4,
+            one_eq,
+        );
+    }
+    case(
+        order.int_sub_order,
+        &[one, one, zero, zero_eq, positive],
+        strict,
+        3,
+        one_eq,
+    );
+    case(
+        order.int_add_order,
+        &[zero, one, one, one_eq, positive],
+        strict,
+        3,
+        zero_eq,
+    );
+    case(
+        order.int_sub_antitone_eq,
+        &[one, zero, one, zero, one, zero_eq, one_eq, positive],
+        strict,
+        5,
+        one_eq,
+    );
+    for (law, valid, invalid, goal) in cases {
+        check_type(
+            &mut arena,
+            &context,
+            valid,
+            goal,
+            &mut Budget::new(DEFAULT_CONVERSION_STEPS),
+        )
+        .unwrap_or_else(|error| panic!("law {law}: {error:?}"));
+        assert!(
+            matches!(
+                check_type(
+                    &mut arena,
+                    &context,
+                    invalid,
+                    goal,
+                    &mut Budget::new(DEFAULT_CONVERSION_STEPS)
+                ),
+                Err(crate::argument_error_pair_pattern!())
+            ),
+            "law {law}"
+        );
+    }
+}
