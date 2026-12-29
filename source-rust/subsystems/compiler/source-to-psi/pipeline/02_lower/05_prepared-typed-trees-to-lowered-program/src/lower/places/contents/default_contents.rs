@@ -26,9 +26,21 @@ pub(in crate::lower) struct DefaultScratch {
     edge_bases: Vec<Option<ExactPlaceId>>,
     place_alias_offsets: Vec<u32>,
     place_alias_targets: Vec<Option<ExactPlaceId>>,
-    propagated_demands: Vec<Option<ScalarType>>,
+    propagated_demands: Vec<Option<(ScalarType, bool)>>,
     propagated_cases: Vec<Option<StructuralTypeId>>,
     pending_demand_slots: Vec<usize>,
+}
+
+fn content_already_propagated(
+    propagated: Option<(ScalarType, bool)>,
+    scalar_type: ScalarType,
+    entry_only: bool,
+) -> bool {
+    matches!(
+        propagated,
+        Some((previous_type, previous_entry_only))
+            if previous_type == scalar_type && (!previous_entry_only || entry_only)
+    )
 }
 
 impl DefaultScratch {
@@ -895,8 +907,13 @@ impl Lowering<'_> {
                 }
                 for slot in 0..demand_len {
                     let row = self.demanded_places[slot];
-                    let content_new =
-                        row.content.is_some() && propagated_demands[slot] != row.content;
+                    let content_new = row.content.is_some_and(|scalar_type| {
+                        !content_already_propagated(
+                            propagated_demands[slot],
+                            scalar_type,
+                            row.entry_only,
+                        )
+                    });
                     let case_new = row.case.is_some() && propagated_cases[slot] != row.case;
                     if content_new || case_new {
                         pending_demand_slots.push(slot);
@@ -912,15 +929,20 @@ impl Lowering<'_> {
                     if propagated_cases.len() <= slot {
                         propagated_cases.resize(slot + 1, None);
                     }
-                    let need_content = row
-                        .content
-                        .filter(|&ty| propagated_demands[slot] != Some(ty));
+                    let need_content = row.content.and_then(|scalar_type| {
+                        (!content_already_propagated(
+                            propagated_demands[slot],
+                            scalar_type,
+                            row.entry_only,
+                        ))
+                        .then_some((scalar_type, row.entry_only))
+                    });
                     let need_case = row.case.filter(|&ty| propagated_cases[slot] != Some(ty));
                     if need_content.is_none() && need_case.is_none() {
                         continue;
                     }
-                    if let Some(ty) = need_content {
-                        propagated_demands[slot] = Some(ty);
+                    if let Some((scalar_type, entry_only)) = need_content {
+                        propagated_demands[slot] = Some((scalar_type, entry_only));
                     }
                     if let Some(ty) = need_case {
                         propagated_cases[slot] = Some(ty);
@@ -970,15 +992,18 @@ impl Lowering<'_> {
                         }
                         let mapped_slot = (mapped.get() - 1) as usize;
                         let mut newly_demanded = false;
-                        if let Some(scalar_type) = need_content
-                            && self
+                        if let Some((scalar_type, source_entry_only)) = need_content {
+                            let existing = self
                                 .demanded_places
                                 .get(mapped_slot)
-                                .and_then(|existing| existing.content)
-                                != Some(scalar_type)
-                        {
-                            self.initial_content(mapped, scalar_type)?;
-                            newly_demanded = true;
+                                .copied()
+                                .unwrap_or_default();
+                            let already_covered = existing.content == Some(scalar_type)
+                                && (!existing.entry_only || source_entry_only);
+                            if !already_covered {
+                                self.demand_content(mapped, scalar_type, source_entry_only)?;
+                                newly_demanded = true;
+                            }
                         }
                         if let Some(sum_type) = need_case
                             && self
@@ -1120,7 +1145,9 @@ mod tests {
         scratch.seed_done.push(true);
         scratch.place_alias_targets.push(Some(leaf));
         scratch.pending_demand_slots.push(0);
-        scratch.propagated_demands.push(Some(ScalarType::Boolean));
+        scratch
+            .propagated_demands
+            .push(Some((ScalarType::Boolean, false)));
 
         scratch.clear();
         assert_eq!(

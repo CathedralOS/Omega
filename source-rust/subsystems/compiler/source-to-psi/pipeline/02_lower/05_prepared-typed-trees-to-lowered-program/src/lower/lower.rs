@@ -132,6 +132,27 @@ pub(crate) struct Lowered {
 pub(in crate::lower) struct DemandedPlace {
     pub content: Option<ScalarType>,
     pub case: Option<StructuralTypeId>,
+    pub entry_only: bool,
+}
+
+impl DemandedPlace {
+    /// Records a scalar content demand on this place, returning `false` if a
+    /// conflicting scalar type was already recorded. Speculative `entry_only`
+    /// demands apply only when the place had no prior content demand; any
+    /// non-`entry_only` demand upgrades `entry_only` to `false`.
+    pub(in crate::lower) fn record_content(
+        &mut self,
+        scalar_type: ScalarType,
+        requested_entry_only: bool,
+    ) -> bool {
+        if self.content.is_some_and(|previous| previous != scalar_type) {
+            return false;
+        }
+        let was_empty = self.content.is_none();
+        self.content = Some(scalar_type);
+        self.entry_only = requested_entry_only && (was_empty || self.entry_only);
+        true
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1356,11 +1377,42 @@ impl<'a> Lowering<'a> {
             self.begin_ranking(id)?;
             self.body(id, body)?;
         } else {
-            // Name scalar leaves of forwarded record parameters so inferred
-            // loop-head invariants can reference entry inputs.
+            // Name view extents and plain entry-only record scalar leaves on
+            // forwarded loop-head parameters so inferred invariants can
+            // reference entry inputs without emitting post-call snapshots for
+            // unread mutable-borrow containers.
             for formal in &formals.records {
                 let actual = self.exact_root(formal.place)?;
-                self.name_record_field_contents(actual, ValueType::record(formal.structural_type))?;
+                let is_descriptor_view = self
+                    .records
+                    .primitive_value_type(formal.structural_type)
+                    .is_none()
+                    && self
+                        .record_type(formal.structural_type)?
+                        .shape
+                        .descriptor_length_operation()
+                        .is_some();
+                if is_descriptor_view {
+                    self.name_contents(actual, ValueType::record(formal.structural_type))?;
+                    continue;
+                }
+                match formal.access {
+                    StructuralAccess::Owned => {
+                        self.name_record_field_contents_entry_only(
+                            actual,
+                            ValueType::record(formal.structural_type),
+                            None,
+                        )?;
+                    }
+                    StructuralAccess::SharedBorrow => {
+                        self.name_record_field_contents_entry_only(
+                            actual,
+                            ValueType::record(formal.structural_type),
+                            Some(1),
+                        )?;
+                    }
+                    StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => {}
+                }
             }
             let entered = formals.scalars.iter().map(|formal| formal.id).collect();
             let erased = formals
@@ -2029,8 +2081,35 @@ impl SeenLoopValues {
 
 #[cfg(test)]
 mod tests {
-    use super::SeenLoopValues;
-    use semantic_vocabulary::ValueId;
+    use super::{DemandedPlace, SeenLoopValues};
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, ValueId};
+
+    #[test]
+    fn demanded_place_entry_only_upgrades_monotonely_on_real_demand() {
+        let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let mut place = DemandedPlace::default();
+        assert!(!place.entry_only);
+        assert!(place.record_content(u32_scalar, true));
+        assert_eq!(place.content, Some(u32_scalar));
+        assert!(place.entry_only);
+
+        // Repeat speculative demand keeps `entry_only = true`.
+        assert!(place.record_content(u32_scalar, true));
+        assert!(place.entry_only);
+
+        // Any real read upgrades `entry_only` to `false`.
+        assert!(place.record_content(u32_scalar, false));
+        assert!(!place.entry_only);
+
+        // Later speculative demand never downgrades back to `entry_only = true`.
+        assert!(place.record_content(u32_scalar, true));
+        assert!(!place.entry_only);
+
+        // Conflicting scalar type is refused.
+        assert!(!place.record_content(u64_scalar, false));
+    }
 
     #[test]
     fn clearing_loop_values_restarts_the_inline_set() {

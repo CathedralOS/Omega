@@ -207,20 +207,25 @@ impl Lowering<'_> {
         };
         if has_contents {
             for slot in 0..self.demanded_places.len() {
-                let Some(scalar_type) = self.demanded_places[slot].content else {
+                let demand = self.demanded_places[slot];
+                let Some(scalar_type) = demand.content else {
                     continue;
                 };
                 let leaf = ExactPlaceId::new(slot as u64 + 1)
                     .ok_or_else(|| self.internal("a storage observation identity overflow"))?;
                 let named_entry = if topological && slot < place_count {
-                    collect_calls_fast(
-                        &self.tables.places,
-                        overwrite_ranges,
-                        has_overwrite_above,
-                        &overwrites,
-                        leaf,
-                        calls_scratch,
-                    );
+                    if demand.entry_only {
+                        calls_scratch.clear();
+                    } else {
+                        collect_calls_fast(
+                            &self.tables.places,
+                            overwrite_ranges,
+                            has_overwrite_above,
+                            &overwrites,
+                            leaf,
+                            calls_scratch,
+                        );
+                    }
                     entry_state_fast[slot] != 0
                 } else {
                     let (entry, calls) = snapshot_boundaries_in(
@@ -232,7 +237,11 @@ impl Lowering<'_> {
                         &overwrites,
                         |detail| self.internal(detail),
                     )?;
-                    *calls_scratch = calls;
+                    if demand.entry_only {
+                        calls_scratch.clear();
+                    } else {
+                        *calls_scratch = calls;
+                    }
                     entry
                 };
                 if named_entry {
@@ -244,14 +253,16 @@ impl Lowering<'_> {
                         },
                     );
                 }
-                for &call in calls_scratch.iter() {
-                    self.value(
-                        scalar_type,
-                        ValueOrigin::StorageContent {
-                            place: leaf,
-                            after: Some(call),
-                        },
-                    );
+                if !demand.entry_only {
+                    for &call in calls_scratch.iter() {
+                        self.value(
+                            scalar_type,
+                            ValueOrigin::StorageContent {
+                                place: leaf,
+                                after: Some(call),
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -493,12 +504,12 @@ pub(crate) fn append_resolved_storage_contents(
         .ok_or_else(|| internal("default clause subject identity"))?;
 
     // Separate the non-storage prefix from the StorageContent / StorageCase tail.
-    let mut demanded_contents: Vec<Option<ScalarType>> = vec![None; tables.places.len()];
+    let mut demanded_contents: Vec<Option<(ScalarType, bool)>> = vec![None; tables.places.len()];
     let mut saved_cases: Vec<ValueRow> = Vec::new();
     let mut tail_start = None;
     for (value, row) in tables.values.iter() {
         match row.origin {
-            ValueOrigin::StorageContent { place, .. } => {
+            ValueOrigin::StorageContent { place, after } => {
                 if tail_start.is_none() {
                     tail_start = Some((value.get() - 1) as usize);
                 }
@@ -506,7 +517,11 @@ pub(crate) fn append_resolved_storage_contents(
                 if demanded_contents.len() <= slot {
                     demanded_contents.resize(slot + 1, None);
                 }
-                demanded_contents[slot] = Some(row.scalar_type);
+                let entry_only = match demanded_contents[slot] {
+                    Some((_, previous_entry_only)) => previous_entry_only && after.is_none(),
+                    None => after.is_none(),
+                };
+                demanded_contents[slot] = Some((row.scalar_type, entry_only));
             }
             ValueOrigin::StorageCase { .. } => {
                 if tail_start.is_none() {
@@ -524,7 +539,7 @@ pub(crate) fn append_resolved_storage_contents(
         }
     }
 
-    let demand_leaf = |demanded: &mut Vec<Option<ScalarType>>,
+    let demand_leaf = |demanded: &mut Vec<Option<(ScalarType, bool)>>,
                        leaf: ExactPlaceId,
                        scalar_type: ScalarType|
      -> Checked<()> {
@@ -532,10 +547,10 @@ pub(crate) fn append_resolved_storage_contents(
         if demanded.len() <= slot {
             demanded.resize(slot + 1, None);
         }
-        if demanded[slot].is_some_and(|previous| previous != scalar_type) {
+        if demanded[slot].is_some_and(|(previous, _)| previous != scalar_type) {
             return Err(internal("a demanded storage leaf has two scalar types"));
         }
-        demanded[slot] = Some(scalar_type);
+        demanded[slot] = Some((scalar_type, false));
         Ok(())
     };
 
@@ -677,8 +692,8 @@ pub(crate) fn append_resolved_storage_contents(
     for row in tables.values.values().take(keep) {
         rebuilt.push(row);
     }
-    for (slot, scalar_type) in demanded_contents.iter().enumerate() {
-        let Some(scalar_type) = *scalar_type else {
+    for (slot, entry) in demanded_contents.iter().enumerate() {
+        let Some((scalar_type, entry_only)) = *entry else {
             continue;
         };
         let leaf = ExactPlaceId::new(slot as u64 + 1)
@@ -702,15 +717,17 @@ pub(crate) fn append_resolved_storage_contents(
                 rigid: None,
             });
         }
-        for call in calls {
-            rebuilt.push(ValueRow {
-                scalar_type,
-                origin: ValueOrigin::StorageContent {
-                    place: leaf,
-                    after: Some(call),
-                },
-                rigid: None,
-            });
+        if !entry_only {
+            for call in calls {
+                rebuilt.push(ValueRow {
+                    scalar_type,
+                    origin: ValueOrigin::StorageContent {
+                        place: leaf,
+                        after: Some(call),
+                    },
+                    rigid: None,
+                });
+            }
         }
     }
     for row in saved_cases {
