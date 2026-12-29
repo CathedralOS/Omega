@@ -1,0 +1,542 @@
+// Package-local test support helpers for compiler build/inputs tests.
+
+use {wire}/hashes/digest_encoder.omg;
+use build_handoffs.omg;
+use dependency_graph.omg;
+use input_identity.omg;
+use inputs.omg;
+use package_construction.omg;
+
+machine expect(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine fill_bytes_slice(
+    destination: @mutable [u8],
+    fill_byte: u8,
+    byte_index: u64
+)
+    requires byte_index <= destination.length
+    reaches none
+    terminates by destination.length - byte_index
+{
+    match byte_index < destination.length {
+        true -> {
+            destination[byte_index] = fill_byte;
+            fill_bytes_slice(destination, fill_byte, byte_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine make_digest(
+    tag: u8
+) -> |dependency_graph|::PackageKeyDigest {
+    mutable bytes: [u8; 32];
+    fill_bytes_slice(@mutable bytes[..], tag, 0u64);
+    |dependency_graph|::PackageKeyDigest { bytes: bytes }
+}
+
+machine bytes32_eq(
+    left_bytes: @[u8; 32],
+    right_bytes: @[u8; 32]
+) -> bool8 {
+    bytes32_eq_at(left_bytes, right_bytes, 0u64)
+}
+
+machine bytes32_eq_at(
+    left_bytes: @[u8; 32],
+    right_bytes: @[u8; 32],
+    byte_index: u64
+) -> bool8
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index
+{
+    let outcome: bool8 = match byte_index < 32u64 {
+        false -> true,
+        true ->
+            match left_bytes[byte_index] == right_bytes[byte_index] {
+                false -> false,
+                true -> bytes32_eq_at(left_bytes, right_bytes, byte_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine make_dependency_edge(
+    requester: |dependency_graph|::PackageKeyDigest,
+    target: |dependency_graph|::PackageKeyDigest,
+    purpose: u8,
+    alias_offset: u64,
+    alias_len: u64
+) -> |dependency_graph|::PackageDependencyEdge {
+    |dependency_graph|::PackageDependencyEdge {
+        requester: requester,
+        target: target,
+        purpose: purpose,
+        alias_offset: alias_offset,
+        alias_len: alias_len
+    }
+}
+
+machine make_handoff_bundle_row(
+    package_digest: |dependency_graph|::PackageKeyDigest,
+    purpose: u8,
+    closure_matches: bool8,
+    target_profile: u64,
+    has_execution_profile: bool8,
+    execution_profile: u64
+) -> |build_handoffs|::HandoffBundleRow {
+    |build_handoffs|::HandoffBundleRow {
+        package_digest: package_digest,
+        purpose: purpose,
+        closure_matches: closure_matches,
+        target_profile: target_profile,
+        has_execution_profile: has_execution_profile,
+        execution_profile: execution_profile
+    }
+}
+
+machine make_capture_entry(
+    path_offset: u64,
+    path_length: u64,
+    node_kind: u8,
+    content_digest: |dependency_graph|::PackageKeyDigest
+) -> |package_construction|::CaptureEntryRow {
+    |package_construction|::CaptureEntryRow {
+        path_offset: path_offset,
+        path_length: path_length,
+        node_kind: node_kind,
+        executable: false,
+        content_digest: content_digest
+    }
+}
+
+machine make_capture_directory(
+    path_offset: u64,
+    path_length: u64
+) -> |package_construction|::CaptureEntryRow {
+    make_capture_entry(path_offset, path_length, |package_construction|::NODE_DIRECTORY, make_digest(0u8))
+}
+
+machine make_capture_file(
+    path_offset: u64,
+    path_length: u64,
+    content_digest: |dependency_graph|::PackageKeyDigest
+) -> |package_construction|::CaptureEntryRow {
+    make_capture_entry(path_offset, path_length, |package_construction|::NODE_FILE, content_digest)
+}
+
+machine make_plain_package_row(
+    package_digest: |dependency_graph|::PackageKeyDigest,
+    name_offset: u64,
+    name_length: u64,
+    root_offset: u64,
+    root_length: u64,
+    has_canonical_metadata: bool8
+) -> |package_construction|::PackageSourceRow {
+    |package_construction|::PackageSourceRow {
+        package_digest: package_digest,
+        name_offset: name_offset,
+        name_length: name_length,
+        source_root_offset: root_offset,
+        source_root_length: root_length,
+        acquired_root_offset: root_offset,
+        acquired_root_length: root_length,
+        has_captured_source: false,
+        has_canonical_metadata: has_canonical_metadata,
+        has_preparing_source: false,
+        preparing_root_offset: 0u64,
+        preparing_root_length: 0u64,
+        has_acquired_capture: false,
+        capture_entry_start: 0u64,
+        capture_entry_count: 0u64
+    }
+}
+
+machine make_captured_package_row(
+    package_digest: |dependency_graph|::PackageKeyDigest,
+    name_offset: u64,
+    name_length: u64,
+    root_offset: u64,
+    root_length: u64,
+    has_canonical_metadata: bool8,
+    has_preparing_source: bool8,
+    preparing_root_offset: u64,
+    preparing_root_length: u64,
+    has_acquired_capture: bool8,
+    capture_entry_start: u64,
+    capture_entry_count: u64
+) -> |package_construction|::PackageSourceRow {
+    |package_construction|::PackageSourceRow {
+        package_digest: package_digest,
+        name_offset: name_offset,
+        name_length: name_length,
+        source_root_offset: root_offset,
+        source_root_length: root_length,
+        acquired_root_offset: root_offset,
+        acquired_root_length: root_length,
+        has_captured_source: true,
+        has_canonical_metadata: has_canonical_metadata,
+        has_preparing_source: has_preparing_source,
+        preparing_root_offset: preparing_root_offset,
+        preparing_root_length: preparing_root_length,
+        has_acquired_capture: has_acquired_capture,
+        capture_entry_start: capture_entry_start,
+        capture_entry_count: capture_entry_count
+    }
+}
+
+machine assert_closure_status(
+    root: @|dependency_graph|::PackageKeyDigest,
+    root_role: u8,
+    packages: @[|dependency_graph|::PackageKeyDigest],
+    edges: @[|dependency_graph|::PackageDependencyEdge],
+    alias_pool: @[u8],
+    expected_status: u8
+)
+    crashes? Trap
+{
+    mutable offsets: [u64; 8];
+    mutable targets: [u64; 8];
+    mutable inbound: [u64; 8];
+    mutable visited: [bool8; 8];
+    mutable stack: [u64; 8];
+    expect(|dependency_graph|::validate_canonical_closure(
+        root,
+        root_role,
+        packages,
+        edges,
+        alias_pool,
+        @mutable offsets[..],
+        @mutable targets[..],
+        @mutable inbound[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    ) == expected_status);
+}
+
+machine assert_construction_status(
+    root_package: @|dependency_graph|::PackageKeyDigest,
+    root_role: u8,
+    packages: @[|package_construction|::PackageSourceRow],
+    dependencies: @[|dependency_graph|::PackageDependencyEdge],
+    string_pool: @[u8],
+    capture_entries: @[|package_construction|::CaptureEntryRow],
+    capture_paths: @[u8],
+    digest_slots: @mutable [u64],
+    nodes: @mutable [|package_construction|::PackageVisit],
+    links: @mutable [|package_construction|::DependencyLink],
+    expected_status: u8
+)
+    crashes? Trap
+{
+    let validation: |package_construction|::ConstructionValidationResult = |package_construction|::validate_package_construction(
+        root_package,
+        root_role,
+        packages,
+        dependencies,
+        string_pool,
+        capture_entries,
+        capture_paths,
+        digest_slots,
+        nodes,
+        links
+    );
+    expect(validation.status == expected_status);
+}
+
+machine assert_construction_error_at(
+    root_package: @|dependency_graph|::PackageKeyDigest,
+    root_role: u8,
+    packages: @[|package_construction|::PackageSourceRow],
+    dependencies: @[|dependency_graph|::PackageDependencyEdge],
+    string_pool: @[u8],
+    capture_entries: @[|package_construction|::CaptureEntryRow],
+    capture_paths: @[u8],
+    digest_slots: @mutable [u64],
+    nodes: @mutable [|package_construction|::PackageVisit],
+    links: @mutable [|package_construction|::DependencyLink],
+    expected_status: u8,
+    expected_index: u64
+)
+    crashes? Trap
+{
+    let validation: |package_construction|::ConstructionValidationResult = |package_construction|::validate_package_construction(
+        root_package,
+        root_role,
+        packages,
+        dependencies,
+        string_pool,
+        capture_entries,
+        capture_paths,
+        digest_slots,
+        nodes,
+        links
+    );
+    expect(validation.status == expected_status && validation.failing_index == expected_index);
+}
+
+machine assert_bundle_status(
+    root_package: @|dependency_graph|::PackageKeyDigest,
+    known_packages: @[|dependency_graph|::PackageKeyDigest],
+    required_entries: @[|build_handoffs|::HandoffInstanceKey],
+    required_count: u64,
+    required_overflowed: bool8,
+    bundles: @[|build_handoffs|::HandoffBundleRow],
+    seen_flags: @mutable [bool8],
+    expected_status: u8
+)
+    crashes? Trap
+{
+    let validation: |build_handoffs|::BundleValidationResult = |build_handoffs|::validate_dependency_handoff_bundle_with_scratch(
+        root_package,
+        known_packages,
+        required_entries,
+        required_count,
+        required_overflowed,
+        bundles,
+        seen_flags
+    );
+    expect(validation.status == expected_status);
+}
+
+machine assert_bundle_error_at(
+    root_package: @|dependency_graph|::PackageKeyDigest,
+    known_packages: @[|dependency_graph|::PackageKeyDigest],
+    required_entries: @[|build_handoffs|::HandoffInstanceKey],
+    required_count: u64,
+    required_overflowed: bool8,
+    bundles: @[|build_handoffs|::HandoffBundleRow],
+    seen_flags: @mutable [bool8],
+    expected_status: u8,
+    expected_index: u64
+)
+    crashes? Trap
+{
+    let validation: |build_handoffs|::BundleValidationResult = |build_handoffs|::validate_dependency_handoff_bundle_with_scratch(
+        root_package,
+        known_packages,
+        required_entries,
+        required_count,
+        required_overflowed,
+        bundles,
+        seen_flags
+    );
+    expect(validation.status == expected_status && validation.failing_index == expected_index);
+}
+
+machine assert_inputs_bundle_status(
+    root_package: @|dependency_graph|::PackageKeyDigest,
+    known_packages: @[|dependency_graph|::PackageKeyDigest],
+    required_entries: @[|build_handoffs|::HandoffInstanceKey],
+    required_count: u64,
+    required_overflowed: bool8,
+    bundles: @[|build_handoffs|::HandoffBundleRow],
+    seen_flags: @mutable [bool8],
+    expected_status: u8
+)
+    crashes? Trap
+{
+    let validation: |build_handoffs|::BundleValidationResult = |inputs|::inputs_validate_dependency_handoff_bundle_with_scratch(
+        root_package,
+        known_packages,
+        required_entries,
+        required_count,
+        required_overflowed,
+        bundles,
+        seen_flags
+    );
+    expect(validation.status == expected_status);
+}
+
+machine assert_inputs_bundle_error_at(
+    root_package: @|dependency_graph|::PackageKeyDigest,
+    known_packages: @[|dependency_graph|::PackageKeyDigest],
+    required_entries: @[|build_handoffs|::HandoffInstanceKey],
+    required_count: u64,
+    required_overflowed: bool8,
+    bundles: @[|build_handoffs|::HandoffBundleRow],
+    seen_flags: @mutable [bool8],
+    expected_status: u8,
+    expected_index: u64
+)
+    crashes? Trap
+{
+    let validation: |build_handoffs|::BundleValidationResult = |inputs|::inputs_validate_dependency_handoff_bundle_with_scratch(
+        root_package,
+        known_packages,
+        required_entries,
+        required_count,
+        required_overflowed,
+        bundles,
+        seen_flags
+    );
+    expect(validation.status == expected_status && validation.failing_index == expected_index);
+}
+
+machine assert_required_contains(
+    entries: @[|build_handoffs|::HandoffInstanceKey],
+    entry_count: u64,
+    overflowed: bool8,
+    package_digest: |dependency_graph|::PackageKeyDigest,
+    purpose: u8,
+    expected_present: bool8
+)
+    crashes? Trap
+{
+    let present: bool8 = |build_handoffs|::required_slice_contains(
+        entries,
+        entry_count,
+        overflowed,
+        |build_handoffs|::HandoffInstanceKey { package_digest: package_digest, purpose: purpose }
+    );
+    expect(present == expected_present);
+}
+
+machine encode_full_input_digest(
+    domain: @[u8],
+    root: @|dependency_graph|::PackageKeyDigest,
+    root_role: u8,
+    packages: @[|dependency_graph|::PackageKeyDigest],
+    edges: @[|dependency_graph|::PackageDependencyEdge],
+    pool: @[u8],
+    commit: @[u8; 32],
+    metadata_rows: @[|input_identity|::MetadataRowRecord],
+    component: @|input_identity|::ComponentDescriptionRecord,
+    suppliers: @[|dependency_graph|::PackageKeyDigest]
+) -> [u8; 32]
+    crashes? Trap
+{
+    mutable encoder: |digest_encoder|::DomainDigestEncoder;
+    |digest_encoder|::dde_init(@mutable encoder, domain);
+    expect(|input_identity|::encode_dependency_closure(@mutable encoder, root, root_role, packages, edges, pool));
+    expect(|input_identity|::encode_metadata_index(@mutable encoder, 1u32, commit, metadata_rows, pool));
+    expect(|input_identity|::encode_component_description(@mutable encoder, component, suppliers, pool));
+    |digest_encoder|::dde_finish(@encoder)
+}
+
+machine fill_unbounded_packages(
+    packages: @mutable [|package_construction|::PackageSourceRow],
+    pool: @mutable [u8],
+    entry_index: u64,
+    count: u64
+)
+    requires count <= packages.length && count <= 64u64 && pool.length >= count * 12u64 && entry_index <= count
+    reaches none
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        true -> {
+            let base_offset: u64 = entry_index * 12u64;
+            let tens_digit: u8 = ((entry_index / 10u64) as u8) + 48u8;
+            let ones_digit: u8 = ((entry_index % 10u64) as u8) + 48u8;
+            let slot: @mutable [u8] = @mutable pool[base_offset..base_offset + 12u64];
+            // Name (4 bytes): "p_XY" at base_offset..base_offset+4
+            slot[0u64] = 112u8;
+            slot[1u64] = 95u8;
+            slot[2u64] = tens_digit;
+            slot[3u64] = ones_digit;
+            // Root (8 bytes): "/w/p_XY" (7 bytes) + padding at base_offset+4..base_offset+11
+            slot[4u64] = 47u8;
+            slot[5u64] = 119u8;
+            slot[6u64] = 47u8;
+            slot[7u64] = 112u8;
+            slot[8u64] = 95u8;
+            slot[9u64] = tens_digit;
+            slot[10u64] = ones_digit;
+            slot[11u64] = 0u8;
+            packages[entry_index] = make_plain_package_row(
+                make_digest((entry_index + 1u64) as u8),
+                base_offset,
+                4u64,
+                base_offset + 4u64,
+                7u64,
+                entry_index == 0u64
+            );
+            fill_unbounded_packages(packages, pool, entry_index + 1u64, count)
+        },
+        false -> {}
+    };
+}
+
+machine fill_unbounded_edges(
+    edges: @mutable [|dependency_graph|::PackageDependencyEdge],
+    edge_index: u64,
+    count: u64
+)
+    requires count <= edges.length && count <= 64u64 && edge_index <= count
+    reaches none
+    terminates by count - edge_index
+{
+    match edge_index < count {
+        true -> {
+            let next_index: u64 = edge_index + 1u64;
+            edges[edge_index] = make_dependency_edge(
+                make_digest((edge_index + 1u64) as u8),
+                make_digest((next_index + 1u64) as u8),
+                |dependency_graph|::PURPOSE_PRODUCT,
+                next_index * 12u64,
+                4u64
+            );
+            fill_unbounded_edges(edges, edge_index + 1u64, count)
+        },
+        false -> {}
+    };
+}
+
+machine fill_unbounded_handoff_fixtures(
+    known: @mutable [|dependency_graph|::PackageKeyDigest],
+    edges: @mutable [|dependency_graph|::PackageDependencyEdge],
+    bundles: @mutable [|build_handoffs|::HandoffBundleRow],
+    entry_index: u64,
+    dependency_count: u64
+)
+    requires dependency_count <= 60u64
+        && dependency_count + 1u64 <= known.length
+        && dependency_count <= edges.length
+        && dependency_count <= bundles.length
+        && entry_index <= dependency_count
+    reaches none
+    terminates by dependency_count - entry_index
+{
+    match entry_index < dependency_count {
+        true -> {
+            // Root is digest(1); deps are digest(2)..digest(dependency_count+1) in a chain.
+            let target_digest: |dependency_graph|::PackageKeyDigest = make_digest((entry_index + 2u64) as u8);
+            known[entry_index + 1u64] = target_digest;
+            edges[entry_index] = make_dependency_edge(make_digest((entry_index + 1u64) as u8), target_digest, |dependency_graph|::PURPOSE_PRODUCT, 0u64, 0u64);
+            bundles[entry_index] = make_handoff_bundle_row(target_digest, |dependency_graph|::PURPOSE_PRODUCT, true, 1u64, false, 0u64);
+            fill_unbounded_handoff_fixtures(known, edges, bundles, entry_index + 1u64, dependency_count)
+        },
+        false -> {}
+    };
+}
+
+machine poison_u64_slice(
+    destination: @mutable [u64],
+    fill_value: u64,
+    element_index: u64
+)
+    requires element_index <= destination.length
+    reaches none
+    terminates by destination.length - element_index
+{
+    match element_index < destination.length {
+        true -> {
+            destination[element_index] = fill_value;
+            poison_u64_slice(destination, fill_value, element_index + 1u64)
+        },
+        false -> {}
+    };
+}

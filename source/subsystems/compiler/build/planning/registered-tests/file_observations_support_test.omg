@@ -1,0 +1,334 @@
+// Package-private test support for registered-tests file observations and assessment suites.
+
+use bindings_inventory.omg;
+use file_observations.omg;
+use orchestration_contracts.omg;
+use plan_and_wasm.omg;
+use result_assessment.omg;
+
+machine expect(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_byte_span(
+    start: u64,
+    length: u64
+) -> |file_observations|::ByteSpan
+    ensures result.start == start && result.len == length
+{
+    |file_observations|::ByteSpan { start: start, len: length }
+}
+
+machine make_observed_file(
+    path: |file_observations|::ByteSpan,
+    kind: u8,
+    content: |file_observations|::ByteSpan
+) -> |file_observations|::ObservedFileEntry {
+    |file_observations|::ObservedFileEntry { path: path, kind: kind, content: content }
+}
+
+machine make_expectation(
+    path: |file_observations|::ByteSpan,
+    kind: u8,
+    expected: |file_observations|::ByteSpan
+) -> |file_observations|::FileExpectationEntry {
+    |file_observations|::FileExpectationEntry { path: path, kind: kind, expected: expected }
+}
+
+machine assert_lookup_observed(
+    pool: @[u8],
+    files: @[|file_observations|::ObservedFileEntry],
+    path: |file_observations|::ByteSpan,
+    expected_found: bool8,
+    expected_index: u64
+)
+    crashes? Trap
+{
+    match path.start <= pool.length && path.len <= pool.length - path.start {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let lookup_result: |file_observations|::LookupResult = |file_observations|::lookup_observed_file(pool, files, pool, path);
+            expect(lookup_result.found == expected_found && lookup_result.index == expected_index);
+        }
+    };
+}
+
+machine plan_same_host_engines(
+    profile: u8,
+    private_filesystem: bool8,
+    psi_policy: u8,
+    native_policy: u8,
+    execution_mode: u8
+) -> |plan_and_wasm|::PlannedEnginesResult {
+    |plan_and_wasm|::plan_test_engines(profile, true, profile, false, private_filesystem, psi_policy, native_policy, execution_mode)
+}
+
+machine assert_engines_unscheduled(
+    planned: |plan_and_wasm|::PlannedEnginesResult
+)
+    crashes? Trap
+{
+    expect(!planned.psi_scheduled && !planned.native_scheduled && !planned.has_native_destination);
+}
+
+machine make_exit_observation(
+    kind: u8,
+    code_or_signal: i32
+) -> |result_assessment|::ProcessExitObservation {
+    |result_assessment|::ProcessExitObservation { kind: kind, code_or_signal: code_or_signal }
+}
+
+machine assert_crash_presentation(
+    observation: |result_assessment|::ProcessExitObservation,
+    target_profile: u8,
+    host_profile: u8,
+    crash_cause: u8,
+    expected_match: u8
+)
+    crashes? Trap
+{
+    expect(|result_assessment|::matches_crash_presentation_for_target(observation, target_profile, host_profile, crash_cause) == expected_match);
+}
+
+machine compare_linux_observations_without_files(
+    psi_termination: |result_assessment|::PsiTermination,
+    psi_stdout: @[u8],
+    psi_stderr: @[u8],
+    native_termination: |result_assessment|::NativeTermination,
+    native_stdout: @[u8],
+    native_stderr: @[u8]
+) -> |result_assessment|::CompareObservationsResult {
+    let empty_pool: [u8; 1] = [0u8];
+    let empty_files: [|file_observations|::ObservedFileEntry; 0] = [];
+    |result_assessment|::compare_observations(
+        psi_termination,
+        psi_stdout,
+        psi_stderr,
+        @empty_pool[..],
+        @empty_files[..],
+        native_termination,
+        native_stdout,
+        native_stderr,
+        @empty_pool[..],
+        @empty_files[..],
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
+        true
+    )
+}
+
+machine stage_native_test(
+    has_retained_native: bool8,
+    temp_directory_ok: bool8
+) -> |orchestration_contracts|::StagedTestOutcome {
+    |orchestration_contracts|::stage_native_or_wasm_test(false, has_retained_native, false, false, 0u64, temp_directory_ok, true, true, true)
+}
+
+machine assert_format_description_text(
+    kind: u8,
+    byte_count: u64,
+    expected_text: @[u8]
+)
+    crashes? Trap
+{
+    mutable output_buffer: [u8; 256];
+    let formatted: |file_observations|::ObsFormatResult = |file_observations|::format_file_observation_description(
+        @mutable output_buffer[..],
+        0u64,
+        kind,
+        byte_count
+    );
+    expect(formatted.status == |file_observations|::OBS_FMT_OK && formatted.len <= output_buffer.length && |file_observations|::obs_text_equals(
+        @output_buffer[0u64..formatted.len],
+        expected_text
+    ));
+}
+
+machine make_expect_check(
+    verdict: u8,
+    diff_offset: u64
+) -> |file_observations|::ExpectCheckResult {
+    |file_observations|::ExpectCheckResult {
+        verdict: verdict,
+        entry_index: 0u64,
+        diff_offset: diff_offset
+    }
+}
+
+machine assert_format_expectation_text(
+    file_name: @[u8],
+    expected_bytes: @[u8],
+    has_observed: bool8,
+    observed_bytes: @[u8],
+    verdict: u8,
+    diff_offset: u64,
+    expected_message: @[u8]
+)
+    crashes? Trap
+{
+    mutable output_buffer: [u8; 256];
+    let formatted: |file_observations|::ObsFormatResult = |file_observations|::format_file_expectation_message(
+        @mutable output_buffer[..],
+        0u64,
+        file_name,
+        expected_bytes,
+        has_observed,
+        observed_bytes,
+        make_expect_check(verdict, diff_offset)
+    );
+    expect(formatted.status == |file_observations|::OBS_FMT_OK && formatted.len <= output_buffer.length && |file_observations|::obs_text_equals(
+        @output_buffer[0u64..formatted.len],
+        expected_message
+    ));
+}
+
+machine make_compare_files(
+    verdict: u8,
+    entry_index: u64,
+    diff_offset: u64
+) -> |file_observations|::CompareFilesResult {
+    |file_observations|::CompareFilesResult {
+        verdict: verdict,
+        entry_index: entry_index,
+        diff_offset: diff_offset
+    }
+}
+
+machine assert_format_comparison_text(
+    file_name: @[u8],
+    psi_kind: u8,
+    psi_bytes: @[u8],
+    native_kind: u8,
+    native_bytes: @[u8],
+    comparison: |file_observations|::CompareFilesResult,
+    expected_message: @[u8]
+)
+    crashes? Trap
+{
+    mutable output_buffer: [u8; 256];
+    let formatted: |file_observations|::ObsFormatResult = |file_observations|::format_file_comparison_message(
+        @mutable output_buffer[..],
+        0u64,
+        file_name,
+        psi_kind,
+        psi_bytes,
+        native_kind,
+        native_bytes,
+        comparison
+    );
+    expect(formatted.status == |file_observations|::OBS_FMT_OK && formatted.len <= output_buffer.length && |file_observations|::obs_text_equals(
+        @output_buffer[0u64..formatted.len],
+        expected_message
+    ));
+}
+
+machine make_compare_observations(
+    verdict: u8,
+    diff_offset: u64
+) -> |result_assessment|::CompareObservationsResult {
+    |result_assessment|::CompareObservationsResult {
+        verdict: verdict,
+        entry_index: 0u64,
+        diff_offset: diff_offset
+    }
+}
+
+machine assert_format_compare_verdict_text(
+    comparison: |result_assessment|::CompareObservationsResult,
+    file_name: @[u8],
+    psi_kind: u8,
+    psi_bytes: @[u8],
+    native_kind: u8,
+    native_bytes: @[u8],
+    expected_message: @[u8]
+)
+    crashes? Trap
+{
+    mutable output_buffer: [u8; 256];
+    let formatted: |file_observations|::ObsFormatResult = |result_assessment|::format_compare_observations_message(
+        @mutable output_buffer[..],
+        0u64,
+        comparison,
+        file_name,
+        psi_kind,
+        psi_bytes,
+        native_kind,
+        native_bytes
+    );
+    expect(formatted.status == |file_observations|::OBS_FMT_OK && formatted.len == expected_message.length && |file_observations|::obs_text_equals(
+        @output_buffer[0u64..formatted.len],
+        expected_message
+    ));
+}
+
+machine assert_format_compare_simple_verdict(
+    verdict: u8,
+    diff_offset: u64,
+    expected_message: @[u8]
+)
+    crashes? Trap
+{
+    let empty_bytes: [u8; 0] = [];
+    assert_format_compare_verdict_text(
+        make_compare_observations(verdict, diff_offset),
+        "",
+        |file_observations|::FILE_OBS_ABSENT,
+        @empty_bytes[..],
+        |file_observations|::FILE_OBS_ABSENT,
+        @empty_bytes[..],
+        expected_message
+    );
+}
+
+machine fill_reverse_bindings(
+    rows: @mutable [|bindings_inventory|::BindingInventoryRow],
+    entry_index: u64
+)
+    requires rows.length == 32u64 && entry_index <= 32u64
+    terminates by 32u64 - entry_index
+{
+    match entry_index < 32u64 {
+        false -> {},
+        true -> {
+            let reverse_index: u64 = 31u64 - entry_index;
+            rows[entry_index] = |bindings_inventory|::BindingInventoryRow {
+                program_fingerprint: reverse_index / 4u64,
+                boundary_id: (reverse_index % 4u64) as u32,
+                mechanism: |bindings_inventory|::BINDING_PROVIDER_MACHINE,
+                target_id: reverse_index * 10u64,
+                secondary_id: reverse_index
+            };
+            fill_reverse_bindings(rows, entry_index + 1u64)
+        }
+    };
+}
+
+machine verify_sorted_bindings(
+    rows: @[|bindings_inventory|::BindingInventoryRow],
+    entry_index: u64
+) -> bool8
+    requires rows.length == 32u64 && entry_index <= 32u64
+    terminates by 32u64 - entry_index
+{
+    let outcome: bool8 = match entry_index < 32u64 {
+        false -> true,
+        true ->
+            match rows[entry_index].program_fingerprint == entry_index / 4u64 && rows[entry_index].boundary_id == (entry_index % 4u64) as u32
+                    && rows[entry_index].target_id == entry_index * 10u64 {
+                false -> false,
+                true -> verify_sorted_bindings(rows, entry_index + 1u64)
+            }
+    };
+    outcome
+}
